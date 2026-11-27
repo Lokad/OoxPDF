@@ -103,6 +103,8 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   placement retain their constraints and clipping.
 - Font metrics, text overflow, automatic chart scales, point colors, dense/manual
   charts, rich label wrapping and exact Office geometry remain approximate.
+  Automatic scaling can omit negative segments in 100% stacked bar charts
+  while retaining their data labels. Short manual axis-title frames can clip text.
 - Source text clips follow shape placement when the transformed frame remains an
   exact rectangle. General oblique text crops retain approximate placement.
 - Stock/surface/3D charts, SmartArt, OLE, audio/video, animation and transitions
