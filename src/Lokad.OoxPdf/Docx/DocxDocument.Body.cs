@@ -59,7 +59,8 @@ internal sealed class DocxParagraphDrawingOwner { }
 internal sealed class DocxDrawingTextSource { }
 
 internal readonly record struct DocxDrawingTextPosition(
-    DocxDrawingTextSource Source, int RunIndex, int TextOffset, bool IsParagraphStart);
+    DocxDrawingTextSource Source, int RunIndex, int TextOffset, int DrawingOrder,
+    bool IsParagraphStart, int? InlineItemIndex = null);
 
 // One block-level w:body child in document order. Implementors wrap a single
 // source construct (paragraph, table, section break, page/manual break, or an

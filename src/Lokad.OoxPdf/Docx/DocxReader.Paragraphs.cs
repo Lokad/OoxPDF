@@ -495,18 +495,53 @@ internal sealed partial class DocxReader
             }
         }
 
-        void PublishInlineRunItems(int firstRun, int firstImage, int? firstBox = null)
+        void PublishInlineRunItems(int firstRun, int firstImage, int? firstBox = null, int? firstDrawingPosition = null)
         {
             // Drawings retain the same ordered ownership as math and text.
             // Capture the preceding source once, then append this run's text,
             // pictures and boxes together without duplicating current items.
-            if (inlineItems is null && (images.Count > firstImage ||
+            if (inlineItems is null && (firstDrawingPosition < drawingTextPositions?.Count || images.Count > firstImage ||
                 firstBox is int boxStart && inlineTextBoxes.Count > boxStart))
                 EnsureInlinePrefix(firstRun, firstImage, firstBox ?? inlineTextBoxes.Count);
             if (inlineItems is not null)
+            {
+                int firstItem = inlineItems.Count;
                 DocxInlineContent.AppendRun(inlineItems, runs.Skip(firstRun), images.Skip(firstImage), cancellationToken,
                     inlineTextBoxes.Skip(firstBox ?? inlineTextBoxes.Count));
+                if (firstDrawingPosition is int start && drawingTextPositions is { } positions)
+                    BindDrawingPositions(positions, start, firstItem, inlineItems);
+            }
         }
+
+        void BindDrawingPositions(List<DocxDrawingTextPosition> positions, int start, int item,
+            IReadOnlyList<DocxInlineItem> items)
+        {
+            for (; start < positions.Count; start++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var position = positions[start];
+                var boundary = (position.RunIndex, position.TextOffset, position.DrawingOrder);
+                while (item < items.Count)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var key = items[item] switch
+                    {
+                        DocxInlineText text => TextStart(text.Run, text.Start),
+                        DocxInlineTab tab => TextStart(tab.Run, tab.Offset),
+                        DocxInlineBreak lineBreak => TextStart(lineBreak.Run, lineBreak.Offset),
+                        DocxInlinePicture picture => (picture.Image.SourceRunIndex, picture.Image.SourceTextOffsetInRun, picture.Image.SourceOrderInRun),
+                        DocxInlineBox box => (box.Box.SourceRunIndex, box.Box.SourceTextOffsetInRun, box.Box.SourceOrderInRun),
+                        _ => throw new InvalidOperationException("Run publication produced an unexpected inline item.")
+                    };
+                    if (key.CompareTo(boundary) >= 0) break;
+                    item++;
+                }
+                positions[start] = position with { InlineItemIndex = item };
+            }
+        }
+
+        static (int, int, int) TextStart(DocxTextRun run, int offset) =>
+            (run.SourceRunIndex, run.SourceTextOffsetInRun + offset, run.SourceDrawingIndexInRun ?? int.MaxValue);
 
         void EnsureInlinePrefix(int firstRun, int firstImage, int firstBox) =>
             inlineItems ??= DocxInlineContent.FromPrefix(runs.Take(firstRun).ToArray(), images.Take(firstImage).ToArray(),
@@ -969,6 +1004,7 @@ internal sealed partial class DocxReader
         void AddParagraphRun(XElement run, DocxRevisionInfo? revision)
         {
             int firstRun = runs.Count;
+            int firstDrawingPosition = drawingTextPositions?.Count ?? 0;
             int firstReference = inlineReferences.Count;
             int firstImage = images.Count;
             int currentSourceRunIndex = sourceRunIndex;
@@ -1103,7 +1139,7 @@ internal sealed partial class DocxReader
                 // Retain it after cached-result handling, which may already own
                 // the complete revision set for this same source run.
                 if (text.Length == 0) RetainNonRenderingRunOwner(currentSourceRunIndex, runRevisions);
-                PublishInlineRunItems(firstRun, firstImage, firstBox);
+                PublishInlineRunItems(firstRun, firstImage, firstBox, firstDrawingPosition);
             }
         }
 
@@ -1334,7 +1370,8 @@ internal sealed partial class DocxReader
                         source = new DocxDrawingTextSource();
                         anchor.AddAnnotation(source);
                     }
-                    (drawingTextPositions ??= []).Add(new(source, currentSourceRunIndex, textOffset, atLeadingSource));
+                    var order = (positions ??= ReadRunInlinePositions(run, cancellationToken))[anchor].Order;
+                    (drawingTextPositions ??= []).Add(new(source, currentSourceRunIndex, textOffset, order, atLeadingSource));
                 }
                 atLeadingSource &= child.Name == WordprocessingNamespace + "rPr";
                 bool isInstructionText = IsFieldInstructionText(child);

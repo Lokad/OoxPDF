@@ -1803,6 +1803,10 @@ internal sealed partial class DocxLayoutEngine
                     firstBodyLineBaselineOffset ??= baseInset;
                     firstDocumentBodyBaselineOffset ??= baseInset;
                     var sourceCursor = new DocxInlineSourceCursor();
+                    var orderedDrawingPositions = paragraphSpacingScale == 1d && paragraph.InlineContent is not null &&
+                        paragraph.DrawingTextPositions.Count != 0
+                        ? MeasureDrawingTextPositions(paragraph.DrawingTextPositions, atoms.Fragments, cancellationToken) : [];
+                    int nextDrawingPosition = 0;
                     var bound = atoms;
                     var boundPage = CurrentPageNumber();
                     int referenceLine = 0;
@@ -1917,7 +1921,9 @@ internal sealed partial class DocxLayoutEngine
                         double available = Math.Max(1d, width - inset - rightInset);
                         double align = ResolveOrderedInlineAlignment(line, effective.Alignment, available);
                         var placed = PlaceOrderedInlineLine(paragraph, line, x + inset + align, x, cursorY - anchorInset,
-                            bodyLine.FontSize, paragraphSpacingScale, pages.Count + 1, elementIndex, 0, index, DocxStoryId.Body());
+                            bodyLine.FontSize, paragraphSpacingScale, pages.Count + 1, elementIndex, 0, index, DocxStoryId.Body(),
+                            TakeOrderedDrawingPositions(orderedDrawingPositions, line.EndCursor,
+                                ref nextDrawingPosition, cancellationToken), cancellationToken);
                         currentItems.Add(placed.Line with
                         {
                             // Text-bearing rows retain their typographic origin.

@@ -377,6 +377,71 @@ internal static class DocxGlyphlessAnchorTests
             new XAttribute(w + "lineRule", "exact"), new XAttribute(w + "before", "0"), new XAttribute(w + "after", "0"));
     }
 
+    public static void DocxRelativeFloatingPictureKeepsItsOrderAmongInlinePictures()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XDocument document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement paragraph = document.Descendants(w + "p").Single();
+        XElement run = paragraph.Element(w + "r")!;
+        XElement floating = run.Element(w + "drawing")!;
+        XElement anchor = floating.Element(wp + "anchor")!;
+        anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapNone"));
+        XElement graphic = anchor.Element(a + "graphic")!;
+        paragraph.AddFirst(new XElement(w + "pPr", new XElement(w + "spacing",
+            new XAttribute(w + "line", "480"), new XAttribute(w + "lineRule", "exact"),
+            new XAttribute(w + "before", "0"), new XAttribute(w + "after", "0"))));
+        run.AddBeforeSelf(new XElement(w + "r", new XElement(w + "t", "An earlier label"), new XElement(w + "br")));
+        run.AddAfterSelf(new XElement(w + "r", new XElement(w + "t", "Text follows both pictures")));
+
+        foreach (var (index, absoluteX) in new[] { (0, 90), (1, 110), (2, 134) })
+        {
+            run.RemoveNodes();
+            int picture = 0;
+            for (int position = 0; position < 3; position++)
+            {
+                if (position == index)
+                {
+                    run.Add(floating);
+                    continue;
+                }
+                int width = picture++ == 0 ? 20 : 24;
+                run.Add(new XElement(w + "drawing", new XElement(wp + "inline",
+                    new XElement(wp + "extent", new XAttribute("cx", width * 12700), new XAttribute("cy", 12 * 12700)),
+                    new XElement(wp + "docPr", new XAttribute("id", picture), new XAttribute("name", $"Inline {picture}")),
+                    new XElement(graphic))));
+            }
+            foreach (var (mode, geometry) in Views())
+            {
+                PdfPage literal = RenderAt("page", absoluteX, "page", 216);
+                PdfPage authored = RenderAt("character", 18, "line", 120);
+                TestAssert.Equal(3, Regex.Matches(authored.Content, @"/\w+ Do").Count);
+                TestAssert.Equal(literal.Content, authored.Content);
+
+                PdfPage RenderAt(string horizontal, int x, string vertical, int y)
+                {
+                    Position("positionH", horizontal, x);
+                    Position("positionV", vertical, y);
+                    parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                    bool unsupported = false;
+                    var page = Render(TestFixtures.WriteTempPackage(".docx", parts), new PortableRenderingTests.PinnedResolver(),
+                        mode, geometry, d => unsupported |= d.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING").Single();
+                    TestAssert.True(!unsupported, "Each source boundary has a placed picture frame.");
+                    return page;
+                }
+            }
+        }
+
+        void Position(string axis, string frame, int points)
+        {
+            XElement position = anchor.Element(wp + axis)!;
+            position.SetAttributeValue("relativeFrom", frame);
+            position.ReplaceNodes(new XElement(wp + "posOffset", points * 12700));
+        }
+    }
+
     public static void DocxFloatingPictureFollowsStandaloneEquationPageAndColumn()
     {
         var parts = ReadParts(CreateDocument());

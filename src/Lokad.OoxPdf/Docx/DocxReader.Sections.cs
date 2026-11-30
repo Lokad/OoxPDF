@@ -221,6 +221,10 @@ internal sealed partial class DocxReader
                 if ((source.Name == WordprocessingDrawingNamespace + "inline" || source.Name == VmlNamespace + "shape") &&
                     !IsInDrawingExtension(source))
                     positions[source] = (textOffset, order++);
+                else if (source.Name == WordprocessingDrawingNamespace + "anchor" &&
+                    ReferenceEquals(source.Parent, child) && child.Name == WordprocessingNamespace + "drawing" &&
+                    ReferencesDrawingSourcePosition(source))
+                    positions[source] = (textOffset, order);
             }
             textOffset += ReadRunTextChild(child).Length;
         }

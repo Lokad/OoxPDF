@@ -398,7 +398,11 @@ internal sealed partial class DocxReader
                 second.DrawingOwners.Count == 0 ? first.DrawingOwners : [.. first.DrawingOwners, .. second.DrawingOwners],
             DrawingTextPositions = second.DrawingTextPositions.Count == 0 ? first.DrawingTextPositions :
                 [.. first.DrawingTextPositions, .. second.DrawingTextPositions.Select(position =>
-                    position with { RunIndex = ShiftSourceRunIndex(position.RunIndex, sourceRunOffset), IsParagraphStart = false })],
+                    position with
+                    {
+                        RunIndex = ShiftSourceRunIndex(position.RunIndex, sourceRunOffset), IsParagraphStart = false,
+                        InlineItemIndex = hasItems ? ShiftSourceRunIndex(position.InlineItemIndex, itemOffset) : null
+                    })],
             HiddenDrawingEquationSourceCount = first.HiddenDrawingEquationSourceCount + second.HiddenDrawingEquationSourceCount,
             InlineContent = hasItems ? firstItems!.Concat(secondItems!.Select(ShiftItem)).ToArray() : null,
             SpacingAfterPoints = second.SpacingAfterPoints,

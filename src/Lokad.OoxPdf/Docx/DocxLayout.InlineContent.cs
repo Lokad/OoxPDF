@@ -35,6 +35,8 @@ internal readonly record struct DocxInlineSourceCursor(int AtomIndex, int TextOf
 {
     public bool IsComplete(DocxMeasuredInlineAtoms atoms) => AtomIndex == atoms.Fragments.Count + 1 && TextOffset == 0;
 }
+internal readonly record struct DocxMeasuredDrawingTextPosition(DocxDrawingTextPosition Source, int NextAtomIndex);
+
 internal sealed record DocxMeasuredInlineAtoms(DocxParagraph Paragraph,
     IReadOnlyList<DocxMeasuredInlineFragment> Fragments, IDocxTextMeasurer? Measurer,
     double FontSize, double BaselineInset, double LineHeight, double Scale, double DefaultTabStopPoints,
@@ -178,7 +180,8 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<DocxInlineTextBoxLayout> TextBoxes) PlaceOrderedInlineLine(
         DocxParagraph paragraph, DocxMeasuredInlineLine measured,
         double x, double frameOriginX, double top, double fontSize, double scale, int pageIndex,
-        int? sourceBlock, int? sourceParagraph, int sourceLine, DocxStoryId story)
+        int? sourceBlock, int? sourceParagraph, int sourceLine, DocxStoryId story,
+        ReadOnlySpan<DocxMeasuredDrawingTextPosition> drawingPositions = default, CancellationToken token = default)
     {
         var segments = new List<DocxTextSegmentLayout>();
         segments.AddRange(measured.ListLabelSegments.Select(segment => segment with { X = frameOriginX + segment.X }));
@@ -186,6 +189,8 @@ internal sealed partial class DocxLayoutEngine
         var boxes = new List<DocxInlineTextBoxLayout>();
         var equations = new List<DocxInlineMathPlacement>();
         List<DocxInlineSourceExtent>? sourceExtents = DocxInlineContent.RequiresMeasuredSourceRanges(paragraph) ? new() : null;
+        List<DocxPlacedDrawingTextPosition>? placedDrawingPositions = drawingPositions.IsEmpty ? null : [];
+        int nextDrawingPosition = 0;
         var text = new System.Text.StringBuilder();
         if (measured.ListLabelSegments.Count != 0 && paragraph.ListLabel is { } label)
             text.Append(label.DisplayText).Append(label.SuffixValue switch { "nothing" => string.Empty, "space" => " ", _ => "\t" });
@@ -193,6 +198,13 @@ internal sealed partial class DocxLayoutEngine
         foreach (var fragment in measured.Fragments)
         {
             offset += fragment.LeadingAdvance;
+            while (nextDrawingPosition < drawingPositions.Length &&
+                drawingPositions[nextDrawingPosition].Source.InlineItemIndex <= fragment.SourceItemIndex)
+            {
+                token.ThrowIfCancellationRequested();
+                var source = drawingPositions[nextDrawingPosition++].Source;
+                placedDrawingPositions!.Add(new(source.Source, source.IsParagraphStart ? 0d : offset, measured.BaselineInset));
+            }
             if (fragment.Text.Count != 0)
             {
                 foreach (var segment in fragment.TextSegments)
@@ -222,6 +234,12 @@ internal sealed partial class DocxLayoutEngine
                     : new(fragment.SourceItemIndex, offset, offset + fragment.Advance));
             offset += fragment.Advance;
         }
+        while (nextDrawingPosition < drawingPositions.Length)
+        {
+            token.ThrowIfCancellationRequested();
+            var source = drawingPositions[nextDrawingPosition++].Source;
+            placedDrawingPositions!.Add(new(source.Source, source.IsParagraphStart ? 0d : offset, measured.BaselineInset));
+        }
         var style = paragraph.Runs.FirstOrDefault() ?? paragraph.ParagraphMarkRun ??
             new DocxTextRun(string.Empty, fontSize, null, false, false, false, null, null);
         var line = new DocxTextLineLayout(text.ToString(), style, fontSize, x, top - measured.BaselineInset,
@@ -235,8 +253,45 @@ internal sealed partial class DocxLayoutEngine
         { FrameOriginOffsetX = frameOriginX - x, InlineMath = equations, MathScale = scale, InlineObjectEndOffsetX = measured.Advance,
             InlineFrame = new(measured.BaselineInset, measured.OccupiedHeight)
                 { TextBaselineInset = measured.IsDisplayGroup ? null : measured.TextBaselineInset },
-            InlineSourceExtents = sourceExtents is null ? [] : sourceExtents };
+            InlineSourceExtents = sourceExtents is null ? [] : sourceExtents,
+            DrawingTextPositions = placedDrawingPositions is null ? [] : placedDrawingPositions };
         return (line, images, boxes);
+    }
+
+    // Measure a boundary without adding an atom. The same source cursor that
+    // admits the line determines when that boundary becomes placed.
+    private static DocxMeasuredDrawingTextPosition[] MeasureDrawingTextPositions(
+        IReadOnlyList<DocxDrawingTextPosition> sources, IReadOnlyList<DocxMeasuredInlineFragment> atoms,
+        CancellationToken token)
+    {
+        var result = new List<DocxMeasuredDrawingTextPosition>(sources.Count);
+        int nextAtom = 0;
+        foreach (var source in sources)
+        {
+            token.ThrowIfCancellationRequested();
+            if (source.InlineItemIndex is not int itemIndex) continue;
+            while (nextAtom < atoms.Count && atoms[nextAtom].SourceItemIndex < itemIndex)
+            {
+                token.ThrowIfCancellationRequested();
+                nextAtom++;
+            }
+            result.Add(new(source, nextAtom));
+        }
+        return result.ToArray();
+    }
+
+    private static ReadOnlySpan<DocxMeasuredDrawingTextPosition> TakeOrderedDrawingPositions(
+        ReadOnlySpan<DocxMeasuredDrawingTextPosition> positions, DocxInlineSourceCursor end, ref int next,
+        CancellationToken token)
+    {
+        int first = next;
+        int exclusiveAtom = end.AtomIndex + (end.TextOffset > 0 ? 1 : 0);
+        while (next < positions.Length && positions[next].NextAtomIndex < exclusiveAtom)
+        {
+            token.ThrowIfCancellationRequested();
+            next++;
+        }
+        return positions[first..next];
     }
 
     // Wrapping splits a source run into word atoms. Painting retains one glyph
@@ -312,6 +367,7 @@ internal sealed partial class DocxLayoutEngine
             paragraph.Runs.All(run => run.FieldKind is not { } kind || !kind.IsDynamic() ||
                 DocxFieldText.CanResolve(kind, pageNumber, pageCount));
         var items = paragraph.InlineContent;
+        bool measureDrawingPositions = scale == 1d && items is not null && paragraph.DrawingTextPositions.Count != 0;
         bool retainPreparedContent = allowStaticFallback;
         bool omittedInlineBox = false;
         // Captured ordinary pictures share wrapping across containers.
@@ -497,10 +553,10 @@ internal sealed partial class DocxLayoutEngine
                     break;
                 default: return false;
             }
-            for (int fragmentIndex = firstFragment; sourceRanges && fragmentIndex < measured.Count; fragmentIndex++)
+            for (int fragmentIndex = firstFragment; (sourceRanges || measureDrawingPositions) && fragmentIndex < measured.Count; fragmentIndex++)
             {
                 var fragment = measured[fragmentIndex] with { SourceItemIndex = sourceItemIndex };
-                if (fragment.Math is { } math)
+                if (sourceRanges && fragment.Math is { } math)
                 {
                     double left = double.PositiveInfinity, right = double.NegativeInfinity;
                     foreach (var glyph in math.Box.Glyphs)
@@ -521,7 +577,7 @@ internal sealed partial class DocxLayoutEngine
                             { LiteralMathSelectionAscent = literalMathSelectionAscent,
                               ContinuesSourceItem = fragmentIndex + 1 < measured.Count } };
                 }
-                else if (fragment.TextBox is { } box)
+                else if (sourceRanges && fragment.TextBox is { } box)
                     fragment = fragment with { VisibleSourceExtent = new(sourceItemIndex, 0d, box.BoxWidth, box.BoxHeight, 0d) };
                 measured[fragmentIndex] = fragment;
             }
