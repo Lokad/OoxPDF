@@ -83,6 +83,14 @@ same bytes and publishes its summaries in `package-smoke-ubuntu-latest`.
 The console-test artifacts carry the hosted rendering reports. Use a local frozen
 build for the test runner and inspectors.
 
+Use `python -B tools/PrepareHostedPackage.py <stage> --check-local` to verify a
+`transfer-inputs.json` manifest with pinned qualification, platform reports and
+exact control arguments. After staging the predecessor, omit `--check-local`
+to write the local binding and transfer receipts.
+Set `Predecessor` to the stage path and `Qualification` to a `{Path, Sha256}` pin.
+Each named entry in `Reports` maps `windows` and `ubuntu` to report pins.
+Each entry in `Controls` selects a report set, a `Check` and its CLI `Options`.
+
 After the hosted jobs pass, bind the package and verify its binaries from the
 repository root. Use a stage directory under `artifacts/` containing
 `bound-inputs.json`, `hosted-trigger.json` and `hosted-ci.json`. The binding
