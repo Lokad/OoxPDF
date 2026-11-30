@@ -49,14 +49,17 @@ internal sealed record DocxFloatingDrawing(
     // published after filtering, splitting and joining.
     public int? LayoutBlockIndex { get; init; }
     public DocxParagraphDrawingOwner? ParagraphOwner { get; init; }
-    public DocxLeadingDrawingSource? LeadingSource { get; init; }
+    public DocxDrawingTextSource? TextSource { get; init; }
     public bool NeedsSourcePosition => SimplePositionPoints is null &&
         (string.Equals(HorizontalRelativeFromValue, "character", StringComparison.OrdinalIgnoreCase) ||
          string.Equals(VerticalRelativeFromValue, "line", StringComparison.OrdinalIgnoreCase));
 }
 
 internal sealed class DocxParagraphDrawingOwner { }
-internal sealed class DocxLeadingDrawingSource { }
+internal sealed class DocxDrawingTextSource { }
+
+internal readonly record struct DocxDrawingTextPosition(
+    DocxDrawingTextSource Source, int RunIndex, int TextOffset, bool IsParagraphStart);
 
 // One block-level w:body child in document order. Implementors wrap a single
 // source construct (paragraph, table, section break, page/manual break, or an

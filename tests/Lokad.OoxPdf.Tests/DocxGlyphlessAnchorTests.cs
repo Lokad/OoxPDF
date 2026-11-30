@@ -263,7 +263,7 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
-    public static void DocxLeadingFloatingPictureUsesPlacedLineAndCharacter()
+    public static void DocxFloatingPictureUsesPlacedLineAndCharacter()
     {
         const string uri = "https://example.invalid/leading-picture";
         var parts = ReadParts(CreateDocument());
@@ -290,36 +290,45 @@ internal static class DocxGlyphlessAnchorTests
             FixedSpacing()),
             new XElement(w + "r", new XElement(w + "t", "One fixed-height preceding line"))));
 
-        foreach (var (mode, geometry) in Views())
+        foreach (bool afterSoftBreak in new[] { false, true })
         {
-            PdfPage literal = RenderAt("page", 162, "page", 216);
-            foreach (var (horizontal, x, vertical, y) in new[]
+            if (afterSoftBreak)
+                paragraph.Element(w + "r")!.AddFirst(new XElement(w + "t", "The first line"),
+                    new XElement(w + "br"));
+            int pageX = afterSoftBreak ? 150 : 162;
+            int pageY = afterSoftBreak ? 240 : 216;
+            foreach (var (mode, geometry) in Views())
             {
-                ("character", 18, "page", 216),
-                ("page", 162, "line", 120),
-                ("character", 18, "line", 120)
-            })
-            {
-                PdfPage page = RenderAt(horizontal, x, vertical, y);
-                TestAssert.Equal(literal.Content, page.Content);
-                double[] frame = PaintedFrame(page);
-                TestAssert.True(frame.SequenceEqual(new double[] { 144d, 72d, 162d, 504d }),
-                    $"The first line owns the expected picture rectangle. Found {string.Join(", ", frame)}.");
-                var link = page.Annotations.Single();
-                TestAssert.Equal(uri, link.Uri);
-                TestAssert.Equal((162d, 504d, 144d, 72d), (link.X, link.Y, link.Width, link.Height));
-            }
+                PdfPage literal = RenderAt("page", pageX, "page", pageY);
+                foreach (var (horizontal, x, vertical, y) in new[]
+                {
+                    ("character", 18, "page", pageY),
+                    ("page", pageX, "line", 120),
+                    ("character", 18, "line", 120)
+                })
+                {
+                    PdfPage page = RenderAt(horizontal, x, vertical, y);
+                    TestAssert.Equal(literal.Content, page.Content);
+                    double[] frame = PaintedFrame(page);
+                    double bottom = 792d - pageY - 72d;
+                    TestAssert.True(frame.SequenceEqual(new double[] { 144d, 72d, pageX, bottom }),
+                        $"The owning line sets the expected picture rectangle. Found {string.Join(", ", frame)}.");
+                    var link = page.Annotations.Single();
+                    TestAssert.Equal(uri, link.Uri);
+                    TestAssert.Equal(((double)pageX, bottom, 144d, 72d), (link.X, link.Y, link.Width, link.Height));
+                }
 
-            PdfPage RenderAt(string horizontal, int x, string vertical, int y)
-            {
-                Position("positionH", horizontal, x);
-                Position("positionV", vertical, y);
-                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
-                bool unsupported = false;
-                var page = Render(TestFixtures.WriteTempPackage(".docx", parts), new PortableRenderingTests.PinnedResolver(),
-                    mode, geometry, d => unsupported |= d.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING").Single();
-                TestAssert.True(!unsupported, "The anchored picture has a placed source line.");
-                return page;
+                PdfPage RenderAt(string horizontal, int x, string vertical, int y)
+                {
+                    Position("positionH", horizontal, x);
+                    Position("positionV", vertical, y);
+                    parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                    bool unsupported = false;
+                    var page = Render(TestFixtures.WriteTempPackage(".docx", parts), new PortableRenderingTests.PinnedResolver(),
+                        mode, geometry, d => unsupported |= d.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING").Single();
+                    TestAssert.True(!unsupported, "The anchored picture has a placed source line.");
+                    return page;
+                }
             }
         }
 

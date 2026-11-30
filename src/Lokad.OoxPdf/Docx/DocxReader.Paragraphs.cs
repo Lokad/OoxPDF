@@ -56,7 +56,7 @@ internal sealed partial class DocxReader
         var equations = new List<DocxEquation>();
         List<DocxInlineItem>? inlineItems = leadingBookmarks is null ? null : [];
         var inlineTextBoxes = new List<DocxInlineTextBox>();
-        DocxLeadingDrawingSource? leadingDrawingSource = null;
+        List<DocxDrawingTextPosition>? drawingTextPositions = null;
         int hiddenDrawingEquationSourceCount = 0;
         var inlineReferences = new List<DocxInlineReference>();
         var commentRanges = new List<DocxCommentRange>();
@@ -450,7 +450,7 @@ internal sealed partial class DocxReader
                 ? styles.ContextualSpacingDefaultStyleId : null,
             InlineTextBoxes = inlineTextBoxes,
             DrawingOwners = paragraph.Annotation<DocxParagraphDrawingOwner>() is { } drawingOwner ? [drawingOwner] : [],
-            LeadingDrawingSource = leadingDrawingSource,
+            DrawingTextPositions = drawingTextPositions is null ? [] : drawingTextPositions,
             HiddenDrawingEquationSourceCount = hiddenDrawingEquationSourceCount,
             Equations = equations,
             // Page fields retain their canonical source placeholders. Layout
@@ -1324,17 +1324,17 @@ internal sealed partial class DocxReader
                 cancellationToken.ThrowIfCancellationRequested();
                 if (fieldPictureChildren?.Contains(child) == true) RecordComplexFieldResult();
                 DocxComplexFieldState? field = CurrentComplexField();
-                if (atLeadingSource && field is null && resolvedRun.Hidden != true &&
+                if (field is null && resolvedRun.Hidden != true &&
                     child.Name == WordprocessingNamespace + "drawing" &&
                     child.Element(WordprocessingDrawingNamespace + "anchor") is { } anchor &&
                     ReferencesDrawingSourcePosition(anchor))
                 {
-                    if (anchor.Annotation<DocxLeadingDrawingSource>() is not { } source)
+                    if (anchor.Annotation<DocxDrawingTextSource>() is not { } source)
                     {
-                        source = new DocxLeadingDrawingSource();
+                        source = new DocxDrawingTextSource();
                         anchor.AddAnnotation(source);
                     }
-                    leadingDrawingSource = source;
+                    (drawingTextPositions ??= []).Add(new(source, currentSourceRunIndex, textOffset, atLeadingSource));
                 }
                 atLeadingSource &= child.Name == WordprocessingNamespace + "rPr";
                 bool isInstructionText = IsFieldInstructionText(child);

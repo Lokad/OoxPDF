@@ -487,6 +487,7 @@ internal sealed partial class DocxLayoutEngine
         var layouts = new DocxFloatingDrawingLayout[drawings.Count];
         IReadOnlyDictionary<int, DocxLayoutSourceBlockBounds>? sourceBlocks = null;
         Dictionary<DocxParagraphDrawingOwner, DocxLayoutSourceBlockBounds>? cellAnchors = null;
+        Dictionary<DocxDrawingTextSource, DocxDrawingTextFrame>? textFrames = null;
         for (int i = 0; i < drawings.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -502,16 +503,25 @@ internal sealed partial class DocxLayoutEngine
                 sourceBlocks ??= BuildSourceBlockIndex(pages, cancellationToken);
                 sourceBlocks.TryGetValue(blockIndex, out sourceBlock);
             }
-            DocxLayoutPage? anchorPage = sourceBlock is null
-                ? pages.FirstOrDefault()
-                : pages[sourceBlock.FirstPageIndex];
+            DocxDrawingTextFrame? textFrame = null;
+            if (paragraphSpacingScale == 1d && drawing.NeedsSourcePosition &&
+                drawing.WrapKind == DocxFloatingWrapKind.None && drawing.TextSource is { } source)
+            {
+                textFrames ??= IndexDrawingTextFrames(pages, cancellationToken);
+                if (textFrames.TryGetValue(source, out var frame) &&
+                    (frame.PageIndex == sourceBlock?.FirstPageIndex ||
+                     !string.Equals(drawing.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase)))
+                    textFrame = frame;
+            }
+            int? anchorPageIndex = textFrame?.PageIndex ?? sourceBlock?.FirstPageIndex;
+            DocxLayoutPage? anchorPage = anchorPageIndex is int index ? pages[index] : pages.FirstOrDefault();
             layouts[i] = CreateFloatingDrawingLayout(
                 drawing,
                 anchorPage,
                 sourceBlock?.FirstPageIndex,
                 sourceBlock?.LastPageIndex,
-                sourceBlock?.FirstPageIndex,
-                sourceBlock?.FirstColumnIndex,
+                anchorPageIndex,
+                textFrame?.ColumnIndex ?? sourceBlock?.FirstColumnIndex,
                 sourceBlock,
                 story: null,
                 pageCount: null,
@@ -520,10 +530,100 @@ internal sealed partial class DocxLayoutEngine
                 paragraphSpacingScale: paragraphSpacingScale,
                 cancellationToken: cancellationToken,
                 unscaledTextMeasurer: unscaledTextMeasurer,
-                mathEquations: mathEquations);
+                mathEquations: mathEquations,
+                textFrame: textFrame);
         }
 
         return layouts;
+    }
+
+    private readonly record struct DocxDrawingTextFrame(
+        int PageIndex, int? ColumnIndex, double CharacterX, double Top, double Bottom);
+
+    private static Dictionary<DocxDrawingTextSource, DocxDrawingTextFrame> IndexDrawingTextFrames(
+        IReadOnlyList<DocxLayoutPage> pages, CancellationToken token)
+    {
+        var frames = new Dictionary<DocxDrawingTextSource, DocxDrawingTextFrame>();
+        for (int pageIndex = 0; pageIndex < pages.Count; pageIndex++)
+        {
+            token.ThrowIfCancellationRequested();
+            var page = pages[pageIndex];
+            foreach (var item in page.Items)
+            {
+                token.ThrowIfCancellationRequested();
+                if (item is not DocxTextLineLayout { LineHeight: { } height } line ||
+                    line.DrawingTextPositions.Count == 0) continue;
+                int? column = ResolveItemColumnIndex(page, line);
+                foreach (var position in line.DrawingTextPositions)
+                {
+                    token.ThrowIfCancellationRequested();
+                    double top = line.BaselineY + position.BaselineInset;
+                    frames.TryAdd(position.Source, new(pageIndex, column, line.X + position.OffsetX, top, top - height));
+                }
+            }
+        }
+        return frames;
+    }
+
+    // Text wrapping uses offsets in its concatenated, visible spans. Project
+    // the authored positions monotonically without adding a wrapping token.
+    private static IReadOnlyList<(DocxDrawingTextPosition Source, int Offset)> ProjectDrawingTextPositions(
+        IReadOnlyList<DocxDrawingTextPosition> positions, IReadOnlyList<DocxTextSpan> spans, CancellationToken token)
+    {
+        if (positions.Count == 0) return [];
+        var result = new (DocxDrawingTextPosition Source, int Offset)[positions.Count];
+        int spanIndex = 0, prefix = 0;
+        for (int index = 0; index < positions.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var position = positions[index];
+            int offset = 0;
+            while (spanIndex < spans.Count)
+            {
+                token.ThrowIfCancellationRequested();
+                var span = spans[spanIndex];
+                if (span.SourceTextRunIndex > position.RunIndex) break;
+                if (span.SourceTextRunIndex == position.RunIndex &&
+                    span.SourceTextOffsetInRun + span.Text.Length > position.TextOffset)
+                {
+                    offset = Math.Max(0, position.TextOffset - span.SourceTextOffsetInRun);
+                    break;
+                }
+                prefix += span.Text.Length;
+                spanIndex++;
+            }
+            result[index] = (position, prefix + offset);
+        }
+        return result;
+    }
+
+    // A boundary at the next wrapped start belongs to the next admitted line.
+    // Use placed segment origins so alignment and tabs are already resolved.
+    private static IReadOnlyList<DocxPlacedDrawingTextPosition> PlaceDrawingTextPositions(
+        IReadOnlyList<(DocxDrawingTextPosition Source, int Offset)> positions, ref int next, int nextLineStart,
+        double lineX, double lineWidth, double baselineInset, IReadOnlyList<DocxTextSegmentLayout> segments,
+        CancellationToken token)
+    {
+        if (next >= positions.Count || positions[next].Offset >= nextLineStart) return [];
+        var placed = new List<DocxPlacedDrawingTextPosition>();
+        int segmentIndex = 0;
+        while (next < positions.Count && positions[next].Offset < nextLineStart)
+        {
+            token.ThrowIfCancellationRequested();
+            var source = positions[next++].Source;
+            while (segmentIndex < segments.Count)
+            {
+                token.ThrowIfCancellationRequested();
+                var segment = segments[segmentIndex];
+                if (segment.SourceTextRunIndex > source.RunIndex || segment.SourceTextRunIndex == source.RunIndex &&
+                    segment.SourceTextOffsetInRun >= source.TextOffset) break;
+                segmentIndex++;
+            }
+            double offset = source.IsParagraphStart ? 0d :
+                segmentIndex < segments.Count ? segments[segmentIndex].X - lineX : lineWidth;
+            placed.Add(new(source.Source, offset, baselineInset));
+        }
+        return placed;
     }
 
     private static Dictionary<DocxParagraphDrawingOwner, DocxLayoutSourceBlockBounds> IndexBodyCellDrawingAnchors(
@@ -793,24 +893,30 @@ internal sealed partial class DocxLayoutEngine
         double paragraphSpacingScale,
         CancellationToken cancellationToken,
         IDocxTextMeasurer? unscaledTextMeasurer = null,
-        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null)
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
+        DocxDrawingTextFrame? textFrame = null)
     {
         var simplePosition = drawing.SimplePositionPoints;
         bool useSimplePosition = simplePosition.HasValue;
-        // A leading anchor can use the first placed text line, including after
-        // a page or column break. Scope this frame to unscaled body flow until
-        // the static-story and Review projections supply comparable geometry.
-        var leadingLine = story is null && paragraphSpacingScale == 1d && drawing.WrapKind == DocxFloatingWrapKind.None &&
-            drawing.LeadingSource is { } source &&
-            sourceBlock?.AnchorTextLine is { SourceParagraph: { } paragraph } line &&
-            ReferenceEquals(paragraph.LeadingDrawingSource, source) ? line : null;
+        // Paragraph-opening anchors also work when the body line uses the
+        // ordered media path. That path publishes its first line frame.
+        if (textFrame is null && story is null && paragraphSpacingScale == 1d &&
+            drawing.WrapKind == DocxFloatingWrapKind.None && drawing.TextSource is { } source &&
+            anchorPageIndex is int textPage &&
+            sourceBlock?.AnchorTextLine is { SourceParagraph: { } paragraph, FirstLineInsetPoints: { } inset,
+                LineHeight: { } height } line &&
+            paragraph.DrawingTextPositions is [{ IsParagraphStart: true } first, ..] && ReferenceEquals(first.Source, source))
+        {
+            double top = line.BaselineY + inset;
+            textFrame = new(textPage, anchorColumnIndex, line.X, top, top - height);
+        }
         string? horizontalRelativeFrom = useSimplePosition ? "page" : drawing.HorizontalRelativeFromValue?.ToLowerInvariant();
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
-            horizontalRelativeFrom, anchorPage, anchorPageIndex, sourceBlock,
-            string.IsNullOrEmpty(drawing.HorizontalAlignValue) && drawing.HorizontalOffsetValue is not null ? leadingLine : null);
+            horizontalRelativeFrom, anchorPage, anchorPageIndex, textFrame?.ColumnIndex ?? sourceBlock?.FirstColumnIndex,
+            string.IsNullOrEmpty(drawing.HorizontalAlignValue) && drawing.HorizontalOffsetValue is not null ? textFrame : null);
         DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(
             drawing.EffectiveVerticalRelativeFromValue, anchorPage, anchorPageIndex, sourceBlock,
-            string.IsNullOrEmpty(drawing.EffectiveVerticalAlignValue) && drawing.VerticalOffsetValue is not null ? leadingLine : null);
+            string.IsNullOrEmpty(drawing.EffectiveVerticalAlignValue) && drawing.VerticalOffsetValue is not null ? textFrame : null);
         double? extentWidth = ReadEmuPoints(drawing.ExtentCxValue);
         double? extentHeight = ReadEmuPoints(drawing.ExtentCyValue);
         double? horizontalOffset = simplePosition?.X ?? ResolveAnchorOffset(horizontalReference, drawing.HorizontalOffsetValue, drawing.HorizontalOffsetFraction);
@@ -990,8 +1096,8 @@ internal sealed partial class DocxLayoutEngine
         string? reference,
         DocxLayoutPage? page,
         int? pageIndex,
-        DocxLayoutSourceBlockBounds? sourceBlock,
-        DocxTextLineLayout? leadingLine)
+        int? sourceColumnIndex,
+        DocxDrawingTextFrame? textFrame)
     {
         if (page is null)
         {
@@ -1006,9 +1112,9 @@ internal sealed partial class DocxLayoutEngine
             // The review lane reserves body width without moving the physical margin band.
             "rightmargin" => new DocxAnchorReferenceFrame(page.Width - page.MarginRight + page.MarkupMarginReservePoints, page.Width),
             "column" when page.ColumnFrames.Count == 1 => new DocxAnchorReferenceFrame(page.ColumnFrames[0].X, page.ColumnFrames[0].X + page.ColumnFrames[0].Width),
-            "column" when sourceBlock?.FirstColumnIndex is { } columnIndex && columnIndex >= 0 && columnIndex < page.ColumnFrames.Count =>
+            "column" when sourceColumnIndex is { } columnIndex && columnIndex >= 0 && columnIndex < page.ColumnFrames.Count =>
                 new DocxAnchorReferenceFrame(page.ColumnFrames[columnIndex].X, page.ColumnFrames[columnIndex].X + page.ColumnFrames[columnIndex].Width),
-            "character" when leadingLine is not null => new(leadingLine.X, leadingLine.X),
+            "character" when textFrame is { } frame => new(frame.CharacterX, frame.CharacterX),
             _ => null
         };
     }
@@ -1018,7 +1124,7 @@ internal sealed partial class DocxLayoutEngine
         DocxLayoutPage? page,
         int? pageIndex,
         DocxLayoutSourceBlockBounds? sourceBlock,
-        DocxTextLineLayout? leadingLine)
+        DocxDrawingTextFrame? textFrame)
     {
         if (page is null)
         {
@@ -1032,8 +1138,7 @@ internal sealed partial class DocxLayoutEngine
             "topmargin" => new DocxAnchorReferenceFrame(page.Height, page.Height - page.MarginTop),
             "bottommargin" => new DocxAnchorReferenceFrame(page.MarginBottom, 0d),
             "paragraph" when sourceBlock is not null => new DocxAnchorReferenceFrame(sourceBlock.VerticalTop, sourceBlock.VerticalBottom),
-            "line" when leadingLine is { FirstLineInsetPoints: { } inset, LineHeight: { } height } =>
-                new(leadingLine.BaselineY + inset, leadingLine.BaselineY + inset - height),
+            "line" when textFrame is { } frame => new(frame.Top, frame.Bottom),
             _ => null
         };
     }

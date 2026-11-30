@@ -150,6 +150,7 @@ internal sealed record DocxTextLineLayout(
     public bool UsesUniformBodyTypographicBaseline { get; init; }
     public double? InlineObjectEndOffsetX { get; init; }
     public IReadOnlyList<DocxInlineSourceExtent> InlineSourceExtents { get; init; } = [];
+    public IReadOnlyList<DocxPlacedDrawingTextPosition> DrawingTextPositions { get; init; } = [];
     public DocxPreparedMathParagraph? Math { get; init; }
     public double MathScale { get; init; } = 1d;
     public bool IsInlineMath { get; init; }
@@ -176,6 +177,9 @@ internal sealed record DocxTextLineLayout(
 }
 
 internal readonly record struct DocxOccupiedLineBox(double Height, double BaselineInset);
+
+internal readonly record struct DocxPlacedDrawingTextPosition(
+    DocxDrawingTextSource Source, double OffsetX, double BaselineInset);
 
 internal sealed record DocxTextSegmentLayout(
     string Text,

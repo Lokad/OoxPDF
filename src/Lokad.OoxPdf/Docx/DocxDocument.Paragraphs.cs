@@ -33,7 +33,7 @@ internal sealed record DocxParagraph(
     public IReadOnlyList<DocxRevisionRange> RevisionRanges { get; init; } = [];
     public IReadOnlyList<DocxInlineTextBox> InlineTextBoxes { get; init; } = [];
     public IReadOnlyList<DocxParagraphDrawingOwner> DrawingOwners { get; init; } = [];
-    public DocxLeadingDrawingSource? LeadingDrawingSource { get; init; }
+    public IReadOnlyList<DocxDrawingTextPosition> DrawingTextPositions { get; init; } = [];
     // Known hidden drawing payloads do not represent a visible math omission.
     // Keep this source count when paragraph marks are consumed or stories move.
     public int HiddenDrawingEquationSourceCount { get; init; }

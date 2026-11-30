@@ -195,8 +195,8 @@ internal sealed partial class DocxReader
                                 if (blockIndex is { } index)
                                 {
                                     floatingBlocks![sourceAnchors.Current] = index;
-                                    if (clone.Annotation<DocxLeadingDrawingSource>() is { } leadingSource)
-                                        sourceAnchors.Current.AddAnnotation(leadingSource);
+                                    if (clone.Annotation<DocxDrawingTextSource>() is { } textSource)
+                                        sourceAnchors.Current.AddAnnotation(textSource);
                                 }
                             }
                         }
@@ -396,6 +396,9 @@ internal sealed partial class DocxReader
             InlineTextBoxes = first.InlineTextBoxes.Concat(second.InlineTextBoxes.Select(ShiftBox)).ToArray(),
             DrawingOwners = first.DrawingOwners.Count == 0 ? second.DrawingOwners :
                 second.DrawingOwners.Count == 0 ? first.DrawingOwners : [.. first.DrawingOwners, .. second.DrawingOwners],
+            DrawingTextPositions = second.DrawingTextPositions.Count == 0 ? first.DrawingTextPositions :
+                [.. first.DrawingTextPositions, .. second.DrawingTextPositions.Select(position =>
+                    position with { RunIndex = ShiftSourceRunIndex(position.RunIndex, sourceRunOffset), IsParagraphStart = false })],
             HiddenDrawingEquationSourceCount = first.HiddenDrawingEquationSourceCount + second.HiddenDrawingEquationSourceCount,
             InlineContent = hasItems ? firstItems!.Concat(secondItems!.Select(ShiftItem)).ToArray() : null,
             SpacingAfterPoints = second.SpacingAfterPoints,
@@ -427,6 +430,7 @@ internal sealed partial class DocxReader
                 .Concat(paragraph.Images.Select(image => image.SourceRunIndex))
                 .Concat(paragraph.Equations.Select(equation => equation.SourceRunIndex))
                 .Concat(paragraph.InlineTextBoxes.Select(box => box.SourceRunIndex))
+                .Concat(paragraph.DrawingTextPositions.Select(position => position.RunIndex))
                 .Concat(paragraph.NonRenderingRunOwners.Select(owner => owner.SourceRunIndex))
                 .Concat(paragraph.InlineReferences.Select(reference => reference.SourceRunIndex))
                 .Concat(paragraph.CommentRanges.SelectMany(range => new[] { range.StartSourceRunIndex, range.EndSourceRunIndex, range.ReferenceSourceRunIndex }).OfType<int>())

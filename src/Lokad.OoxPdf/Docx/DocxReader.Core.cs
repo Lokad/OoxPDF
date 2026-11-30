@@ -518,7 +518,7 @@ internal sealed partial class DocxReader
             WrapEffectExtentPoints = effectExtent.GetValueOrDefault(),
             LayoutBlockIndex = layoutBlockIndex,
             ParagraphOwner = anchor.Annotation<DocxParagraphDrawingOwner>(),
-            LeadingSource = anchor.Annotation<DocxLeadingDrawingSource>(),
+            TextSource = anchor.Annotation<DocxDrawingTextSource>(),
             Revisions = RevisionList(revision),
             TextBoxBodyElements = textBoxBodyElements
         };

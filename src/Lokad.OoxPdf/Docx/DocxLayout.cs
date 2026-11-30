@@ -1974,6 +1974,9 @@ internal sealed partial class DocxLayoutEngine
                         paragraphFontSize, textMeasurer, paragraphSpacingScale, defaultTabStopPoints, CurrentPageNumber(), cancellationToken)
                     : null;
                 bool canResumeText = paragraph.Equations.Count == 0 && paragraph.Images.Count == 0 && paragraph.InlineTextBoxes.Count == 0;
+                var drawingPositions = canResumeText && paragraphSpacingScale == 1d
+                    ? ProjectDrawingTextPositions(paragraph.DrawingTextPositions, textSpans, cancellationToken) : [];
+                int nextDrawingPosition = 0;
                 bool HasMovedPageCounter(int index) => index == 0 && wrappedPage != CurrentPageNumber() &&
                     paragraph.Runs.Any(run => run.FieldKind == DocxFieldKind.Page);
                 bool NeedsRewrap(int index) => canResumeText && (width != wrappedFrameWidth || HasMovedPageCounter(index));
@@ -1987,6 +1990,8 @@ internal sealed partial class DocxLayoutEngine
                         // so a changed page number can also change line breaks.
                         wrappedPage = CurrentPageNumber();
                         textSpans = CreateTextSpans(paragraph.Runs, wrappedPage, null);
+                        if (drawingPositions.Count != 0)
+                            drawingPositions = ProjectDrawingTextPositions(paragraph.DrawingTextPositions, textSpans, cancellationToken);
                         sourceStart = 0;
                     }
                     double firstWidth = Math.Max(1d, width - (index == 0 ? textStartOffset : continuationTextStartOffset) - rightInset);
@@ -2233,6 +2238,9 @@ internal sealed partial class DocxLayoutEngine
                         FirstLineInsetPoints: firstLine ? (double?)baselineOffset : null)
                     {
                         FrameOriginOffsetX = x - lineShape.X,
+                        DrawingTextPositions = PlaceDrawingTextPositions(drawingPositions, ref nextDrawingPosition,
+                            lineIndex + 1 < lines.Length ? lines[lineIndex + 1].SourceTextStart : int.MaxValue,
+                            lineShape.X, lineShape.Width, baselineOffset, emissionSegments, cancellationToken),
                         ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, HasFollowingParagraphShading(document.BodyElements, elementIndex), x, width, lineShape.X,
                             (usesPrintedNaturalPaint ? (rawBaselineOffset - sourceMinimumLeading) * paragraphSpacingScale
                                 : baselineOffset - sourceMinimumLeading) + extraAbove,
