@@ -1,4 +1,3 @@
-using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Fonts;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
@@ -33,22 +32,41 @@ internal sealed partial class PptxRenderer
     private static bool UsesMeasuredBarLegend(ChartBarPlotOptions options, PptxSceneChart chart, ChartLegendLayout legend) =>
         UsesAutomaticBarFrame(options, chart, legend) && legend.Visible;
 
-    private static IReadOnlySet<int>? ResolveBarSeriesLegendDeletions(PptxSceneChart chart, PptxSceneChartPlot plot)
+    private static bool RemoveDeletedBarLegendEntries(PptxSceneChart chart, List<ChartLegendEntry> entries,
+        CancellationToken cancellationToken)
     {
-        if (chart.Legend.DeletedEntryIndices is not { } deletions || chart.Plots.Count != 1) return null;
+        if (chart.Legend.DeletedEntryIndices is not { } deletions) return false;
 
-        // Authored index, plot order and legend slot agree in this case. A
-        // different identity mapping needs evidence before hiding any entry.
-        int slot = 0;
-        foreach (XElement series in plot.Source.Elements(ChartNamespace + "ser"))
+        // PowerPoint writes the completed legend's display slot. The renderer
+        // builds bar entries before line entries and can reverse stacked lines.
+        // Keep deletions inactive if the authored and assembled orders disagree.
+        int sourceCount = 0;
+        bool seenLine = false;
+        foreach (var plot in chart.Plots)
         {
-            if (!PptxSceneBuilder.TryReadChartNonNegativeIndex(series, out int index) || index != slot ||
-                PptxSceneBuilder.ReadChartElementIntWithValue(series, "order").Value != slot)
-                return null;
-            slot++;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (plot.PlotKind == PptxSceneChartPlotKind.Line &&
+                ReadSceneChartGrouping(plot, PptxSceneChartGrouping.Standard) == PptxSceneChartGrouping.Standard)
+                seenLine = true;
+            else if (plot.PlotKind != PptxSceneChartPlotKind.Bar || seenLine)
+                return false;
+
+            if (plot.Source.Elements(ChartNamespace + "ser").Any(series => series.Element(ChartNamespace + "trendline") is not null))
+                return false;
+
+            int previousOrder = -1;
+            foreach (var series in plot.Series)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (series.Order is not int order || order <= previousOrder) return false;
+                previousOrder = order;
+            }
+            sourceCount += plot.Series.Count;
         }
 
-        return deletions;
+        if (sourceCount != entries.Count) return false;
+        int slot = 0;
+        return entries.RemoveAll(_ => deletions.Contains(slot++)) != 0;
     }
 
     private static bool IsLegendBaselineClipped(ChartLegendBox box, double baseline) =>

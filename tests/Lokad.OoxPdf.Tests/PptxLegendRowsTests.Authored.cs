@@ -21,32 +21,48 @@ internal static partial class PptxLegendRowsTests
             Convert.ToHexString(SHA256.HashData(source)));
         XNamespace c = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 
-        PdfPage baseline = Render();
-        Check(baseline, ["Series 1", "Series 2"]);
-        TestAssert.Equal(baseline.Content, Render(Entry(1, "0"), Entry(8, "1")).Content);
+        foreach (bool combo in new[] { false, true })
+        {
+            // Moving the first source series to a line group changes its
+            // legend slot while preserving both its source index and order.
+            string first = combo ? "Series 2" : "Series 1";
+            string second = combo ? "Series 1" : "Series 2";
+            PdfPage baseline = Render(combo);
+            Check(baseline, [first, second], combo);
+            TestAssert.Equal(baseline.Content, Render(combo, Entry(1, "0"), Entry(8, "1")).Content);
 
-        Check(Render(Entry(1, "1")), ["Series 1"]);
-        Check(Render(Entry(0, null)), ["Series 2"]);
-        Check(Render(Entry(0, "true"), Entry(1, "1")), []);
+            Check(Render(combo, Entry(1, "1")), [first], combo);
+            Check(Render(combo, Entry(0, null)), [second], combo);
+            Check(Render(combo, Entry(0, "true"), Entry(1, "1")), [], combo);
+        }
 
         XElement Entry(int index, string? value) => new(c + "legendEntry",
             new XElement(c + "idx", new XAttribute("val", index)),
             new XElement(c + "delete", value is null ? null : new XAttribute("val", value)));
 
-        PdfPage Render(params XElement[] entries)
+        PdfPage Render(bool combo, params XElement[] entries)
         {
             using var stream = new MemoryStream();
             stream.Write(source);
             stream.Position = 0;
-            if (entries.Length > 0)
+            if (combo || entries.Length > 0)
             {
                 using var archive = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true);
                 const string part = "ppt/charts/chart1.xml";
                 ZipArchiveEntry chartEntry = archive.GetEntry(part)!;
                 XDocument chart;
                 using (Stream input = chartEntry.Open()) chart = XDocument.Load(input);
-                chart.Root!.Element(c + "chart")!.Element(c + "legend")!
-                    .Element(c + "legendPos")!.AddAfterSelf(entries);
+                XElement chartBody = chart.Root!.Element(c + "chart")!;
+                chartBody.Element(c + "legend")!.Element(c + "legendPos")!.AddAfterSelf(entries);
+                if (combo)
+                {
+                    XElement bars = chartBody.Element(c + "plotArea")!.Element(c + "barChart")!;
+                    XElement first = bars.Elements(c + "ser").First();
+                    first.Remove();
+                    bars.AddAfterSelf(new XElement(c + "lineChart",
+                        new XElement(c + "grouping", new XAttribute("val", "standard")), first,
+                        bars.Elements(c + "axId")));
+                }
                 chartEntry.Delete();
                 using Stream output = archive.CreateEntry(part).Open();
                 chart.Save(output);
@@ -59,7 +75,7 @@ internal static partial class PptxLegendRowsTests
                 .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
         }
 
-        static void Check(PdfPage page, string[] expectedNames)
+        static void Check(PdfPage page, string[] expectedNames, bool combo)
         {
             var names = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false,
                 fontResourceFilter: name => name.StartsWith("CL", StringComparison.Ordinal));
@@ -68,8 +84,9 @@ internal static partial class PptxLegendRowsTests
             var fills = Regex.Matches(page.Content, @"[-\d.]+ [-\d.]+ ([-\d.]+) ([-\d.]+) re f")
                 .Select(match => (Width: double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
                     Height: double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture))).ToArray();
-            TestAssert.Equal(expectedNames.Length, fills.Count(fill => fill.Width is > 3d and < 10d && fill.Width == fill.Height));
-            TestAssert.Equal(12, fills.Count(fill => fill.Width is > 15d and < 100d && fill.Height > 100d));
+            if (!combo)
+                TestAssert.Equal(expectedNames.Length, fills.Count(fill => fill.Width is > 3d and < 10d && fill.Width == fill.Height));
+            TestAssert.Equal(combo ? 6 : 12, fills.Count(fill => fill.Width is > 15d and < 100d && fill.Height > 100d));
         }
     }
 

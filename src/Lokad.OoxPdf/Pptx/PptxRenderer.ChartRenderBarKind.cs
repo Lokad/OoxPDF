@@ -78,27 +78,10 @@ internal sealed partial class PptxRenderer
                 IReadOnlyList<IReadOnlyDictionary<int, ChartSeriesStroke>> pointStrokes = ReadSceneSeriesPointStrokes(barPlot);
                 bool categoryLegend = barSeriesVectors.Count == 1 && sceneChart.Plots.Sum(plot => plot.Series.Count) == 1 &&
                     (barOptions.VaryColors || barPlot.Series.FirstOrDefault()?.PointStyles.Any(point => point.HasShapeProperties) == true);
-                IReadOnlySet<int>? deletedEntries = categoryLegend ? null : ResolveBarSeriesLegendDeletions(sceneChart, barPlot);
                 var legendEntries = new List<ChartLegendEntry>(categoryLegend
                     ? BuildBarCategoryLegendEntries(theme, colorMap, barPalette, barPlot, barSeriesVectors[0], barOptions, seriesFills, seriesStrokes, pointFills, pointStrokes, workbook, plotVisibleOnly)
                     : BuildFillLegendEntries(theme, colorMap, barPalette, barPlot, seriesFills, seriesStrokes,
-                        paletteOffset: 0, workbook: workbook, deletedEntries: deletedEntries));
-                ChartLegendLayout sourceLegend = deletedEntries is not null && legendEntries.Count == 0
-                    ? ChartLegendLayout.Hidden
-                    : ReadSceneChartLegendLayout(sceneChart);
-                ChartAxisTitleReserveSides axisTitles = ReadDefaultAxisTitleReserveSides(sceneChart);
-                ChartAxisPlacement? numericPlacement = horizontalBars &&
-                    barOptions.Grouping == PptxSceneChartGrouping.Clustered && resolvedCategory is not null &&
-                    UsesAutomaticBarFrame(barOptions, sceneChart, sourceLegend) && !sceneChart.Title.Layout.HasGeometryValues &&
-                    !axisTitles.HasHorizontalTitle && !axisTitles.HasVerticalTitle &&
-                    valueSceneAxis is { CrossesAt: null, CrossesKind: not PptxSceneChartAxisCrosses.Unknown }
-                    // Numeric X bounds do not describe this crossing: it lies on
-                    // the paired ordinal Y axis. Reuse its direction and edges.
-                    ? ReadChartAxisPlacement(valueAxisSource.SceneAxis, new(0d, Math.Max(1, MaxDensePointCount(barSeriesVectors))),
-                        barOptions.CategoryAxisReversed)
-                    : null;
-                if (numericPlacement is { } numeric)
-                    axesStyle = axesStyle with { ValueAxisBottomSide = !numeric.AxisHighSide };
+                        paletteOffset: 0, workbook: workbook));
                 int? barStyleId = sceneChart.SeriesStyleId;
                 int legendSeriesOffset = barSeriesCount;
                 // Collect every painted plot before measuring rows. A prepared
@@ -124,6 +107,23 @@ internal sealed partial class PptxRenderer
                     legendEntries.AddRange(BuildStrokeLegendEntries(theme, colorMap, chartPalette, plot,
                         strokes, markers, reverseOrder: options.Stacked, workbook: workbook, chartStyleId: barStyleId));
                 }
+                ChartLegendLayout sourceLegend = !categoryLegend &&
+                    RemoveDeletedBarLegendEntries(sceneChart, legendEntries, context.CancellationToken) && legendEntries.Count == 0
+                    ? ChartLegendLayout.Hidden
+                    : ReadSceneChartLegendLayout(sceneChart);
+                ChartAxisTitleReserveSides axisTitles = ReadDefaultAxisTitleReserveSides(sceneChart);
+                ChartAxisPlacement? numericPlacement = horizontalBars &&
+                    barOptions.Grouping == PptxSceneChartGrouping.Clustered && resolvedCategory is not null &&
+                    UsesAutomaticBarFrame(barOptions, sceneChart, sourceLegend) && !sceneChart.Title.Layout.HasGeometryValues &&
+                    !axisTitles.HasHorizontalTitle && !axisTitles.HasVerticalTitle &&
+                    valueSceneAxis is { CrossesAt: null, CrossesKind: not PptxSceneChartAxisCrosses.Unknown }
+                    // Numeric X bounds do not describe this crossing: it lies on
+                    // the paired ordinal Y axis. Reuse its direction and edges.
+                    ? ReadChartAxisPlacement(valueAxisSource.SceneAxis, new(0d, Math.Max(1, MaxDensePointCount(barSeriesVectors))),
+                        barOptions.CategoryAxisReversed)
+                    : null;
+                if (numericPlacement is { } numeric)
+                    axesStyle = axesStyle with { ValueAxisBottomSide = !numeric.AxisHighSide };
                 IReadOnlyList<ChartIndexedTextPoint?> categoryLabels = ReadSharedCategoryLabels(barPlot, workbook, plotVisibleOnly);
                 ChartLayout chartLayout = (await GetBarChartLayoutAsync(document, theme, bounds, sceneChart, barPlot, barOptions, workbook, plotVisibleOnly, categoryLabels, fontResolver, resolvedCategory, sourceLegend, numericPlacement, context: context,
                     resolvedValueScale: sharedValueAxis || horizontalBars && CanOwnCartesianChartSourceRange(sceneChart, valueSceneAxis)
