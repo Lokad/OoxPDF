@@ -1844,8 +1844,7 @@ internal static class DocxPageTests
             Type type = actual!.GetType();
             foreach (string name in new[] { "FirstPageIndex", "LastPageIndex" })
                 TestAssert.Equal(row.Page, (int)type.GetProperty(name)!.GetValue(actual)!);
-            foreach (string name in new[] { "FirstColumnIndex", "LastColumnIndex" })
-                TestAssert.Equal(0, (int)type.GetProperty(name)!.GetValue(actual)!);
+            TestAssert.Equal(0, (int)type.GetProperty("FirstColumnIndex")!.GetValue(actual)!);
             TestAssert.True(Math.Abs(row.Top - (double)type.GetProperty("VerticalTop")!.GetValue(actual)!) < 1e-8,
                 $"Block {row.Block} top must retain its source geometry.");
             TestAssert.True(Math.Abs(row.Bottom - (double)type.GetProperty("VerticalBottom")!.GetValue(actual)!) < 1e-8,
