@@ -937,11 +937,17 @@ internal sealed partial class DocxReader
             DocxResolvedRunProperties resolvedRun = ResolveRunProperties(
                 runProperties, paragraphStyleId, characterStyleId, styles, tableCellStyle?.Run,
                 out DocxRunStyleResolution runStyleResolution);
-            string text = ReadRunText(run);
             IReadOnlyList<DocxRevisionInfo> runRevisions = ReadRunPropertyChangeRevisions(runProperties,
                 paragraphStyleId, characterStyleId, styles, tableCellStyle?.Run, resolvedRun);
             AddRevisions(paragraphRevisions, runRevisions);
             IReadOnlyList<DocxRevisionInfo> effectiveRevisions = MergeRevisionLists(revision, runRevisions);
+            if (resolvedRun.Hidden != true && run.Element(WordprocessingNamespace + "ruby") is not null)
+            {
+                AddRubyBaseRuns(run, revision);
+                if (sourceRunIndex == currentSourceRunIndex) sourceRunIndex++;
+                RetainNonRenderingRunOwner(currentSourceRunIndex, runRevisions);
+                return;
+            }
             if (resolvedRun.Hidden != true && SplitVmlTextBoxRun(run) is { } pieces)
             {
                 foreach (XElement piece in pieces)
@@ -955,6 +961,7 @@ internal sealed partial class DocxReader
                 RetainNonRenderingRunOwner(currentSourceRunIndex, runRevisions);
                 return;
             }
+            string text = ReadRunText(run);
             // Record authored picture children before processing field boundaries.
             bool hasComplexFieldMarkup = run.Elements().Any(IsComplexFieldMarkupElement);
             HashSet<XElement>? fieldPictureChildren = null;
@@ -1059,6 +1066,34 @@ internal sealed partial class DocxReader
             }
         }
 
+        void AddRubyBaseRuns(XElement run, DocxRevisionInfo? revision)
+        {
+            // The base owns its runs and markup. Only the surrounding text uses
+            // the outer run's formatting. The phonetic annotation is omitted.
+            var fragment = new List<XElement>();
+            foreach (XElement child in run.Elements())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (child.Name == WordprocessingNamespace + "rPr") continue;
+                if (child.Name == WordprocessingNamespace + "ruby")
+                {
+                    FlushFragment();
+                    if (child.Element(WordprocessingNamespace + "rubyBase") is { } rubyBase)
+                        AddVisibleRunContainer(rubyBase, revision);
+                }
+                else
+                {
+                    fragment.Add(child);
+                }
+            }
+            FlushFragment();
+
+            void FlushFragment()
+            {
+                if (fragment.Count != 0) AddParagraphRun(CopyRunFragment(run, fragment), revision);
+            }
+        }
+
         RunDrawings ReadRunDrawings(XElement run, int index, bool hidden, DocxRevisionInfo? revision,
             Action<XElement>? recordPictureSource = null)
         {
@@ -1097,28 +1132,28 @@ internal sealed partial class DocxReader
                             fragment.Add(new XElement(child.Name, child.Attributes(), new XElement(shape)));
                             continue;
                         }
-                        if (fragment.Count != 0) yield return CopyFragment(fragment);
+                        if (fragment.Count != 0) yield return CopyRunFragment(run, fragment);
                         foreach (var box in textBoxes[shape])
                         foreach (var content in box.Elements(WordprocessingNamespace + "txbxContent"))
                             yield return content;
                     }
                 }
-                if (fragment.Count != 0) yield return CopyFragment(fragment);
+                if (fragment.Count != 0) yield return CopyRunFragment(run, fragment);
             }
+        }
 
-            XElement CopyFragment(List<XElement> fragment)
+        static XElement CopyRunFragment(XElement run, List<XElement> fragment)
+        {
+            var view = new XElement(run.Name, run.Attributes(),
+                run.Element(WordprocessingNamespace + "rPr") is { } properties ? new XElement(properties) : null);
+            foreach (var source in fragment)
             {
-                var view = new XElement(run.Name, run.Attributes(),
-                    run.Element(WordprocessingNamespace + "rPr") is { } properties ? new XElement(properties) : null);
-                foreach (var source in fragment)
-                {
-                    var copy = new XElement(source);
-                    if (source.Annotation<AutomaticNoteStoryMarker>() is { } marker) copy.AddAnnotation(marker);
-                    view.Add(copy);
-                }
-                fragment.Clear();
-                return view;
+                var copy = new XElement(source);
+                if (source.Annotation<AutomaticNoteStoryMarker>() is { } marker) copy.AddAnnotation(marker);
+                view.Add(copy);
             }
+            fragment.Clear();
+            return view;
         }
 
         void AddVmlTextBoxContent(XElement content, DocxRevisionInfo? revision)

@@ -54,7 +54,7 @@ internal sealed partial class DocxReader
         {
             cancellationToken.ThrowIfCancellationRequested();
             string key = id is "DOCX_UNSUPPORTED_EQUATION" or "DOCX_UNSUPPORTED_SYMBOL" or
-                "DOCX_INLINE_BIDI_APPROXIMATION" or "DOCX_POSITIONAL_TAB_APPROXIMATION"
+                "DOCX_INLINE_BIDI_APPROXIMATION" or "DOCX_POSITIONAL_TAB_APPROXIMATION" or "DOCX_PHONETIC_GUIDE_APPROXIMATION"
                 ? id + "\0" + diagnosticPartName : id;
             if (!emitted.Add(key))
             {
@@ -64,7 +64,7 @@ internal sealed partial class DocxReader
             diagnosticSink(new OoxPdfDiagnostic(
                 id,
                 OoxPdfSeverity.Warning,
-                fallback is "Approximated" or "Source order" or "Space"
+                fallback is "Approximated" or "Source order" or "Space" or "Base text"
                     ? $"DOCX feature '{feature}' was detected and approximated."
                     : $"Unsupported DOCX feature '{feature}' was detected and ignored or approximated.",
                 diagnosticPartName.Length == 0 ? partName : diagnosticPartName,
@@ -102,6 +102,15 @@ internal sealed partial class DocxReader
                     HasIncludedInlineOwner(tab, run.Ancestors()))
                 {
                     Emit("DOCX_POSITIONAL_TAB_APPROXIMATION", "absolute alignment tab", probePartName, "Space");
+                    break;
+                }
+            }
+            foreach (XElement ruby in EnumerateDrawingPayload(probeDocument, WordprocessingNamespace + "ruby", cancellationToken))
+            {
+                if (ruby.Parent is { } run && run.Name == WordprocessingNamespace + "r" &&
+                    HasIncludedInlineOwner(ruby, run.Ancestors()))
+                {
+                    Emit("DOCX_PHONETIC_GUIDE_APPROXIMATION", "phonetic guide", probePartName, "Base text");
                     break;
                 }
             }
