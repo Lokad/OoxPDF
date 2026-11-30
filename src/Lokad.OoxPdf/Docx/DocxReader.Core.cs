@@ -494,11 +494,21 @@ internal sealed partial class DocxReader
             TextBoxStrokeColorHex: textBoxStrokeColorHex)
         {
             SimplePositionPoints = ReadSimpleAnchorPosition(anchor),
+            HorizontalOffsetFraction = ReadPercentageOffset(positionH),
+            VerticalOffsetFraction = ReadPercentageOffset(positionV),
             LayoutBlockIndex = layoutBlockIndex,
             ParagraphOwner = anchor.Annotation<DocxParagraphDrawingOwner>(),
             Revisions = RevisionList(revision),
             TextBoxBodyElements = textBoxBodyElements
         };
+    }
+
+    private static double? ReadPercentageOffset(XElement? position)
+    {
+        string name = position?.Name.LocalName == "positionH" ? "pctPosHOffset" : "pctPosVOffset";
+        XElement? offset = position?.Element(Office2010WordDrawingNamespace + name);
+        return offset is { HasElements: false } && OoxXml.TryParsePercentage(offset.Value, out double fraction)
+            ? fraction : null;
     }
 
     private static (double X, double Y)? ReadSimpleAnchorPosition(XElement anchor)

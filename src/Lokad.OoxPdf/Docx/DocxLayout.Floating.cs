@@ -804,8 +804,8 @@ internal sealed partial class DocxLayoutEngine
             drawing.EffectiveVerticalRelativeFromValue, anchorPage, anchorPageIndex, sourceBlock);
         double? extentWidth = ReadEmuPoints(drawing.ExtentCxValue);
         double? extentHeight = ReadEmuPoints(drawing.ExtentCyValue);
-        double? horizontalOffset = simplePosition?.X ?? ReadEmuPoints(drawing.HorizontalOffsetValue);
-        double? verticalOffset = simplePosition?.Y ?? ReadEmuPoints(drawing.VerticalOffsetValue);
+        double? horizontalOffset = simplePosition?.X ?? ResolveAnchorOffset(horizontalReference, drawing.HorizontalOffsetValue, drawing.HorizontalOffsetFraction);
+        double? verticalOffset = simplePosition?.Y ?? ResolveAnchorOffset(verticalReference, drawing.VerticalOffsetValue, drawing.VerticalOffsetFraction);
         double? distanceTop = ReadEmuPoints(drawing.DistanceTopValue);
         double? distanceBottom = ReadEmuPoints(drawing.DistanceBottomValue);
         double? distanceLeft = ReadEmuPoints(drawing.DistanceLeftValue);
@@ -1041,6 +1041,9 @@ internal sealed partial class DocxLayoutEngine
             ? OoxUnits.EmuToPoints(emu)
             : null;
     }
+
+    private static double? ResolveAnchorOffset(DocxAnchorReferenceFrame? reference, string? emus, double? fraction) =>
+        ReadEmuPoints(emus) ?? reference?.Size * fraction;
 
     // Index source-block geometry once per stable page list: first/last page,
     // min/max column and full vertical extent. Rebuild after placement changes

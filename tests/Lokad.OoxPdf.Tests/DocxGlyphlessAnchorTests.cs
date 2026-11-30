@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Ooxml;
@@ -143,6 +144,65 @@ internal static class DocxGlyphlessAnchorTests
                 return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry);
             }
         }
+    }
+
+    public static void DocxFloatingPicturesUseOwnedPercentageOffsets()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace w14 = OoxNamespaces.Office2010WordDrawingNamespace;
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace mc = OoxNamespaces.MarkupCompatibilityNamespace;
+        XDocument document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        document.Root!.SetAttributeValue(XNamespace.Xmlns + "wp14", w14.NamespaceName);
+        document.Root.SetAttributeValue(mc + "Ignorable", "wp14");
+        XElement anchor = document.Descendants(wp + "anchor").Single();
+        anchor.Element(wp + "extent")!.SetAttributeValue("cx", 24 * 12700);
+        anchor.Element(wp + "extent")!.SetAttributeValue("cy", 16 * 12700);
+        anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapNone"));
+        document.Descendants(w + "pgMar").Single().SetAttributeValue(w + "bottom", "960");
+        XElement h = anchor.Element(wp + "positionH")!;
+        h.SetAttributeValue("relativeFrom", "page");
+        XElement v = anchor.Element(wp + "positionV")!;
+        v.SetAttributeValue("relativeFrom", "bottomMargin");
+
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage literal = RenderAt(Absolute(153), Absolute(-12));
+            PdfPage declaration = RenderAt(new XElement(w14 + "pctPosHOffset", "25%"), new XElement(w14 + "pctPosVOffset", "-25000"));
+            PdfPage choice = RenderAt(
+                Alternate(new XElement(w14 + "pctPosHOffset", "25000"), 120),
+                Alternate(new XElement(w14 + "pctPosVOffset", "-25%"), -24));
+            PdfPage fallback = RenderAt(
+                Alternate(new XElement(w14 + "pctPosHOffset", "unusable"), 153),
+                Alternate(new XElement(w14 + "unrecognizedPosition", "50000"), -12));
+            PdfPage malformed = RenderAt(new XElement(w14 + "pctPosHOffset", "unusable"), Absolute(-12), expectUnsupported: true);
+
+            double[] frame = PaintedFrame(literal);
+            TestAssert.True(frame.SequenceEqual(new double[] { 24d, 16d, 153d, 44d }),
+                "A quarter-page offset and a negative quarter of the bottom margin place the picture at the literal frame.");
+            TestAssert.Equal(literal.Content, declaration.Content);
+            TestAssert.Equal(literal.Content, choice.Content);
+            TestAssert.Equal(literal.Content, fallback.Content);
+            TestAssert.Equal(0, malformed.Images.Count);
+
+            PdfPage RenderAt(XElement x, XElement y, bool expectUnsupported = false)
+            {
+                h.ReplaceNodes(x);
+                v.ReplaceNodes(y);
+                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                bool unsupported = false;
+                var page = Render(TestFixtures.WriteTempPackage(".docx", parts), new EmptyProgramResolver(), mode, geometry,
+                    diagnostic => unsupported |= diagnostic.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING").Single();
+                TestAssert.Equal(expectUnsupported, unsupported);
+                return page;
+            }
+        }
+
+        XElement Absolute(int offset) => new(wp + "posOffset", offset * 12700);
+        XElement Alternate(XElement preferred, int fallback) => new(mc + "AlternateContent",
+            new XElement(mc + "Choice", new XAttribute("Requires", "wp14"), preferred),
+            new XElement(mc + "Fallback", Absolute(fallback)));
     }
 
     public static void DocxRightBindingGutterFollowsSection()
@@ -1150,12 +1210,13 @@ internal static class DocxGlyphlessAnchorTests
         (OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
     ];
 
-    private static PdfPage[] Render(string input, IFontResolver resolver, OoxPdfDocxMarkupMode mode, OoxPdfDocxMarkupGeometryMode geometry)
+    private static PdfPage[] Render(string input, IFontResolver resolver, OoxPdfDocxMarkupMode mode,
+        OoxPdfDocxMarkupGeometryMode geometry, Action<OoxPdfDiagnostic>? diagnosticSink = null)
     {
         using var stream = File.OpenRead(input);
         using var package = OoxPackage.Open(stream, default);
-        var document = new DocxReader().Read(package, null, default, markupMode: mode);
-        return new DocxRenderer(resolver, mode, geometry).RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+        var document = new DocxReader().Read(package, diagnosticSink, default, markupMode: mode);
+        return new DocxRenderer(resolver, mode, geometry).RenderPagesAsync(document, diagnosticSink, default).ToBlockingEnumerable().ToArray();
     }
 
     private static double[] PaintedFrame(PdfPage page) => PaintedFrame(page, page.Images.Single());

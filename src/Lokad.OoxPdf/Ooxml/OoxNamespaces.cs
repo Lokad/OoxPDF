@@ -17,6 +17,7 @@ internal static class OoxNamespaces
     public static readonly XNamespace DiagramNamespace = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
     public static readonly XNamespace WordprocessingNamespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     public static readonly XNamespace WordprocessingDrawingNamespace = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+    public static readonly XNamespace Office2010WordDrawingNamespace = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing";
     public static readonly XNamespace MathNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/math";
     public static readonly XNamespace RelationshipsNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     public static readonly XNamespace PackageRelationshipsNamespace = "http://schemas.openxmlformats.org/package/2006/relationships";

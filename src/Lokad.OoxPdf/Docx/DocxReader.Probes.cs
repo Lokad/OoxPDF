@@ -551,7 +551,7 @@ internal sealed partial class DocxReader
             (string?)position.Element(WordprocessingDrawingNamespace + "posOffset"),
             NumberStyles.Integer,
             CultureInfo.InvariantCulture,
-            out _);
+            out _) || ReadPercentageOffset(position).HasValue;
     }
 
     private static bool IsSupportedFloatingWrap(XElement anchor)
