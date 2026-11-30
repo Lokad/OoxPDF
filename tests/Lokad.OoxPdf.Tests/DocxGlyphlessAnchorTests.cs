@@ -442,6 +442,94 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxRelativeFloatingPictureUsesCellHeaderAndFooterLines()
+    {
+        var source = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        foreach (var (owner, top) in new[] { ("cell", 100), ("header", 40), ("footer", 760) })
+        {
+            var parts = new Dictionary<string, byte[]>(source);
+            XDocument document = Xml("word/document.xml");
+            XElement paragraph = document.Descendants(w + "p").Single();
+            XElement anchor = paragraph.Descendants(wp + "anchor").Single();
+            anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapNone"));
+            anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 40 * 12700), new XAttribute("cy", 16 * 12700));
+            paragraph.AddFirst(new XElement(w + "pPr", new XElement(w + "spacing",
+                new XAttribute(w + "line", "480"), new XAttribute(w + "lineRule", "exact"),
+                new XAttribute(w + "before", "0"), new XAttribute(w + "after", "0"))));
+            paragraph.Element(w + "r")!.AddBeforeSelf(new XElement(w + "r", new XElement(w + "t", "An earlier label"), new XElement(w + "br")));
+            paragraph.Add(new XElement(w + "r", new XElement(w + "t", "Text beside the drawing")));
+            XElement section = document.Descendants(w + "sectPr").Single();
+            XElement margins = section.Element(w + "pgMar")!;
+            string ownerPart = "word/document.xml";
+            XElement renderedPart = document.Root!;
+            if (owner == "cell")
+            {
+                var cellMargins = new XElement(w + "tblCellMar", new[] { "top", "left", "bottom", "right" }.Select(edge =>
+                    new XElement(w + edge, new XAttribute(w + "w", "0"), new XAttribute(w + "type", "dxa"))));
+                paragraph.Remove();
+                section.AddBeforeSelf(new XElement(w + "tbl",
+                    new XElement(w + "tblPr", new XElement(w + "tblW", new XAttribute(w + "w", "9360"), new XAttribute(w + "type", "dxa")),
+                        new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed")), cellMargins),
+                    new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", "9360"))),
+                    new XElement(w + "tr", new XElement(w + "tc", paragraph))));
+            }
+            else
+            {
+                bool header = owner == "header";
+                string filename = owner + "1.xml";
+                ownerPart = "word/" + filename;
+                paragraph.Remove();
+                renderedPart = new XElement(w + (header ? "hdr" : "ftr"), paragraph);
+                section.AddFirst(new XElement(w + (owner + "Reference"), new XAttribute(w + "type", "default"),
+                    new XAttribute(r + "id", "rIdStory")));
+                margins.SetAttributeValue(w + owner, "240");
+                parts["word/_rels/" + filename + ".rels"] = parts["word/_rels/document.xml.rels"];
+                var relations = Xml("word/_rels/document.xml.rels").Root!;
+                relations.Add(new XElement(relations.Name.Namespace + "Relationship", new XAttribute("Id", "rIdStory"),
+                    new XAttribute("Type", r.NamespaceName + "/" + owner), new XAttribute("Target", filename)));
+                Publish("word/_rels/document.xml.rels", relations);
+                var types = Xml("[Content_Types].xml").Root!;
+                types.Add(new XElement(types.Name.Namespace + "Override", new XAttribute("PartName", "/" + ownerPart),
+                    new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml." + owner + "+xml")));
+                Publish("[Content_Types].xml", types);
+                Publish("word/document.xml", document.Root!);
+            }
+            foreach (var (mode, geometry) in Views())
+            {
+                PdfPage literal = RenderAt("page", 252, "page", top);
+                PdfPage actual = RenderAt("character", 180, "line", 4);
+                TestAssert.Equal(literal.Content, actual.Content);
+                double[] frame = PaintedFrame(actual);
+                TestAssert.True(frame.SequenceEqual(new double[] { 40d, 16d, 252d, 792d - top - 16d }),
+                    $"The {owner} line owns the picture frame. Found {string.Join(", ", frame)}.");
+
+                PdfPage RenderAt(string horizontal, int x, string vertical, int y)
+                {
+                    Position("positionH", horizontal, x);
+                    Position("positionV", vertical, y);
+                    Publish(ownerPart, renderedPart);
+                    bool unsupported = false;
+                    var page = Render(TestFixtures.WriteTempPackage(".docx", parts), new PortableRenderingTests.PinnedResolver(),
+                        mode, geometry, d => unsupported |= d.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING").Single();
+                    TestAssert.True(!unsupported, $"The {owner} drawing has a placed source line.");
+                    return page;
+                }
+            }
+
+            XDocument Xml(string part) => XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts[part]));
+            void Publish(string part, XElement root) => parts[part] = TestFixtures.Utf8(root.ToString(SaveOptions.DisableFormatting));
+            void Position(string axis, string frame, int points)
+            {
+                XElement position = anchor.Element(wp + axis)!;
+                position.SetAttributeValue("relativeFrom", frame);
+                position.ReplaceNodes(new XElement(wp + "posOffset", points * 12700));
+            }
+        }
+    }
+
     public static void DocxFloatingPictureFollowsStandaloneEquationPageAndColumn()
     {
         var parts = ReadParts(CreateDocument());
