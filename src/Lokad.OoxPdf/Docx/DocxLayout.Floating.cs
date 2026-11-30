@@ -795,18 +795,24 @@ internal sealed partial class DocxLayoutEngine
         IDocxTextMeasurer? unscaledTextMeasurer = null,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null)
     {
-        DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(drawing, anchorPage, sourceBlock);
-        DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(drawing, anchorPage, sourceBlock);
+        var simplePosition = drawing.SimplePositionPoints;
+        bool useSimplePosition = simplePosition.HasValue;
+        DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
+            useSimplePosition ? "page" : drawing.HorizontalRelativeFromValue, anchorPage, sourceBlock);
+        DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(
+            useSimplePosition ? "page" : drawing.VerticalRelativeFromValue, anchorPage, sourceBlock);
         double? extentWidth = ReadEmuPoints(drawing.ExtentCxValue);
         double? extentHeight = ReadEmuPoints(drawing.ExtentCyValue);
-        double? horizontalOffset = ReadEmuPoints(drawing.HorizontalOffsetValue);
-        double? verticalOffset = ReadEmuPoints(drawing.VerticalOffsetValue);
+        double? horizontalOffset = simplePosition?.X ?? ReadEmuPoints(drawing.HorizontalOffsetValue);
+        double? verticalOffset = simplePosition?.Y ?? ReadEmuPoints(drawing.VerticalOffsetValue);
         double? distanceTop = ReadEmuPoints(drawing.DistanceTopValue);
         double? distanceBottom = ReadEmuPoints(drawing.DistanceBottomValue);
         double? distanceLeft = ReadEmuPoints(drawing.DistanceLeftValue);
         double? distanceRight = ReadEmuPoints(drawing.DistanceRightValue);
-        DocxAnchorPlacement horizontalPlacement = ResolveHorizontalPlacement(horizontalReference, extentWidth, drawing.HorizontalAlignValue, horizontalOffset);
-        DocxAnchorPlacement verticalPlacement = ResolveVerticalPlacement(verticalReference, extentHeight, drawing.VerticalAlignValue, verticalOffset);
+        DocxAnchorPlacement horizontalPlacement = ResolveHorizontalPlacement(horizontalReference, extentWidth,
+            useSimplePosition ? null : drawing.HorizontalAlignValue, horizontalOffset);
+        DocxAnchorPlacement verticalPlacement = ResolveVerticalPlacement(verticalReference, extentHeight,
+            useSimplePosition ? null : drawing.VerticalAlignValue, verticalOffset);
         double? placedX = horizontalPlacement.Position;
         double? placedTop = verticalPlacement.Position;
         DocxWrapExclusionFrame? wrapExclusion = CreateWrapExclusionFrame();
@@ -959,7 +965,7 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static DocxAnchorReferenceFrame? ResolveHorizontalReferenceFrame(
-        DocxFloatingDrawing drawing,
+        string? relativeFrom,
         DocxLayoutPage? page,
         DocxLayoutSourceBlockBounds? sourceBlock)
     {
@@ -968,7 +974,7 @@ internal sealed partial class DocxLayoutEngine
             return null;
         }
 
-        return drawing.HorizontalRelativeFromValue?.ToLowerInvariant() switch
+        return relativeFrom?.ToLowerInvariant() switch
         {
             "page" => new DocxAnchorReferenceFrame(0d, page.Width),
             "margin" => new DocxAnchorReferenceFrame(page.MarginLeft, page.Width - page.MarginRight),
@@ -983,7 +989,7 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static DocxAnchorReferenceFrame? ResolveVerticalReferenceFrame(
-        DocxFloatingDrawing drawing,
+        string? relativeFrom,
         DocxLayoutPage? page,
         DocxLayoutSourceBlockBounds? sourceBlock)
     {
@@ -992,7 +998,7 @@ internal sealed partial class DocxLayoutEngine
             return null;
         }
 
-        return drawing.VerticalRelativeFromValue?.ToLowerInvariant() switch
+        return relativeFrom?.ToLowerInvariant() switch
         {
             "page" => new DocxAnchorReferenceFrame(page.Height, 0d),
             "margin" => new DocxAnchorReferenceFrame(page.Height - page.MarginTop, page.MarginBottom),

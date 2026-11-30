@@ -84,6 +84,48 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxFloatingPicturesUseSimplePagePosition()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XDocument document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement anchor = document.Descendants(wp + "anchor").Single();
+        var point = new XElement(wp + "simplePos");
+        anchor.AddFirst(point);
+        var resolver = new EmptyProgramResolver();
+
+        foreach (var (mode, geometry) in Views())
+        foreach (var (x, y) in new[] { (0, 0), (96, 72) })
+        {
+            PdfPage control = RenderAt("0", 800, 0, x, y);
+            PdfPage simple = RenderAt("true", x, y, 800, 700);
+            PdfPage incomplete = RenderAt("1", 800, null, x, y);
+            TestAssert.Equal(control.Content, simple.Content);
+            TestAssert.Equal(control.Content, incomplete.Content);
+            double[] actual = PaintedFrame(simple);
+            TestAssert.True(actual.SequenceEqual([144d, 72d, x, simple.Height - y - 72d]),
+                "Complete simple coordinates are measured from the page's top left.");
+
+            PdfPage RenderAt(string flag, int simpleX, int? simpleY, int offsetX, int offsetY)
+            {
+                anchor.SetAttributeValue("simplePos", flag);
+                point.SetAttributeValue("x", simpleX * 12700);
+                point.SetAttributeValue("y", simpleY * 12700);
+                SetPageOffset("positionH", offsetX);
+                SetPageOffset("positionV", offsetY);
+                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry).Single();
+            }
+        }
+
+        void SetPageOffset(string name, int offset)
+        {
+            XElement position = anchor.Element(wp + name)!;
+            position.SetAttributeValue("relativeFrom", "page");
+            position.ReplaceNodes(new XElement(wp + "posOffset", offset * 12700));
+        }
+    }
+
     public static void DocxGlyphlessTablePicturesSurviveNestedCellsAndHeaders()
     {
         byte[] png = TestFixtures.CreateRgbPng(1, 1, [0, 255, 0]);

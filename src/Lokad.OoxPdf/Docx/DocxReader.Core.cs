@@ -487,11 +487,21 @@ internal sealed partial class DocxReader
             TextBoxStrokeWidthEmuValue: textBoxStrokeWidthEmuValue,
             TextBoxStrokeColorHex: textBoxStrokeColorHex)
         {
+            SimplePositionPoints = ReadSimpleAnchorPosition(anchor),
             LayoutBlockIndex = layoutBlockIndex,
             ParagraphOwner = anchor.Annotation<DocxParagraphDrawingOwner>(),
             Revisions = RevisionList(revision),
             TextBoxBodyElements = textBoxBodyElements
         };
+    }
+
+    private static (double X, double Y)? ReadSimpleAnchorPosition(XElement anchor)
+    {
+        if (!OoxBoolean.IsTrue((string?)anchor.Attribute("simplePos"))) return null;
+        XElement? point = anchor.Element(WordprocessingDrawingNamespace + "simplePos");
+        return long.TryParse((string?)point?.Attribute("x"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long x) &&
+            long.TryParse((string?)point?.Attribute("y"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long y)
+            ? (OoxUnits.EmuToPoints(x), OoxUnits.EmuToPoints(y)) : null;
     }
 
     // Resolved outline color hex (RRGGBB) for frame stroking.

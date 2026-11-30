@@ -37,6 +37,7 @@ internal sealed record DocxFloatingDrawing(
     // unresolvable colors).
     string? TextBoxStrokeColorHex = null)
 {
+    public (double X, double Y)? SimplePositionPoints { get; init; }
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
     public IReadOnlyList<DocxBodyElement> TextBoxBodyElements { get; init; } = [];
     // SourceBlockIndex identifies the authored source. Layout uses the block
