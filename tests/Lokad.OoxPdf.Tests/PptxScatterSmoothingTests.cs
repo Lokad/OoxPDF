@@ -128,6 +128,10 @@ internal static class PptxScatterSmoothingTests
             fontResourceFilter: name => name.StartsWith("CL", StringComparison.Ordinal));
         TestAssert.True(names.Select(show => show.Text).SequenceEqual(["Points"]),
             "The legend removes the column entry at slot zero while retaining scatter source index zero.");
+        var numericLabels = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false,
+            fontResourceFilter: name => name.StartsWith("CVA", StringComparison.Ordinal));
+        TestAssert.True(numericLabels.GroupBy(show => (show.Text, show.X, show.Y)).All(group => group.Count() == 1),
+            "The independently scaled scatter axis owns its captions once.");
         TestAssert.True(Regex.IsMatch(page.Content, @"(?m)^[^\r\n]+ m\r?\n(?:[^\r\n]+ l\r?\n){2}S\r?$"),
             "The three scatter points paint as one connected path in the mixed chart.");
         TestAssert.Equal(3, Regex.Matches(page.Content, @"[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+) re f(?:\r?\n|$)")

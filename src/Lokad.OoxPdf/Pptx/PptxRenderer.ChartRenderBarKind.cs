@@ -448,7 +448,7 @@ internal sealed partial class PptxRenderer
                             }
                             await RenderChartValueAxisLabelsAsync(theme, graphics, plotBox, sceneChart, secondaryValueSceneAxis, secondaryValueExtents, secondaryAxisUnits, secondaryAxisReversed, horizontalBars: false, rightSide: secondaryValueAxisRightSide, axisSideSlot: sideSlot, useTextSizedWidth: sideSlot > 0, manualPlotLayoutApplied: false, defaultNumberFormat: null, fontResolver: fontResolver, chartFonts: fonts, innerStripInkEdge: secondaryInkAnchor, context: context).ConfigureAwait(false);
                         }
-                        else
+                        else if (scatter is null)
                         {
                             await RenderSecondaryChartValueAxisLabelsAsync(theme, graphics, plotBox, sceneChart,
                                 primaryDataExtents, fontResolver, chartFonts: fonts, primarySceneAxis: valueSceneAxis,

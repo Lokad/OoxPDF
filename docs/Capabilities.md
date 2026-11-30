@@ -92,8 +92,9 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   opacity transforms. Follow-text bullet opacity retains the current opaque
   fallback; its Office behavior is uncalibrated.
 - Renders cached-data bar/column, line, area, pie/doughnut, scatter, bubble and radar
-  charts, including supported axes, labels, legends and explicit styles. Numeric
-  chart-side caches are required. Embedded workbooks provide source provenance and
+  charts, including supported axes, labels, legends and explicit styles. Scatter
+  and bubble plots use ordinal X positions when X is omitted or cached as text.
+  Numeric chart-side caches supply the plotted values. Embedded workbooks provide source provenance and
   row/column visibility; formulas are not recalculated and formula-only series
   do not fall back to workbook values. Supported Value From Cells labels use
   their chart-side string caches. A field with a missing cache keeps its saved
@@ -105,7 +106,8 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   Left and right radar legends render when their entries fit inside the chart frame.
   Non-overlay legends need a separate band, and an authored plot stays in place.
   Per-entry deletions use legend display order for bar and column series,
-  including combinations with ordinary line plots when the source order agrees.
+  including combinations with ordinary line plots and a scatter plot with its own
+  top and right numeric axes when the source order agrees.
   Automatic right bar legends reserve plot space when their names would cross the
   physical page and the chart itself fits. Authored manual, overlay and off-page
   placement retain their constraints and clipping.
