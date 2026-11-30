@@ -55,11 +55,14 @@ internal static partial class DocxNumberingTests
             AssertFormatLabels(ReadFormatNumbering(levels, FormatParagraph(0) + FormatParagraph(1) + FormatParagraph(2)),
                 ["IV.", "IV/aa", enabled ? "4/27/3" : "IV/aa/03"]);
         }
-        string definitions = FormatLevel(0, "lowerRoman", 9, "%1/%2/%9 literal %x") +
-            FormatLevel(1, "upperLetter", 2, "%1-%2", "<w:isLgl/>");
         string replacement = "<w:lvlOverride w:ilvl=\"1\">" + FormatLevel(1, "upperLetter", 2, "%1-%2", "<w:isLgl w:val=\"false\"/>") + "</w:lvlOverride>";
-        AssertFormatLabels(ReadFormatNumbering(definitions, FormatParagraph(0) + FormatParagraph(1), replacement),
-            ["ix// literal %x", "ix-B"]);
+        foreach (var (template, rootLabel) in new[] { ("%1 literal %x", "ix literal %x"), ("%1/%2/%9 literal %x", "") })
+        {
+            string definitions = FormatLevel(0, "lowerRoman", 9, template) +
+                FormatLevel(1, "upperLetter", 2, "%1-%2", "<w:isLgl/>");
+            AssertFormatLabels(ReadFormatNumbering(definitions, FormatParagraph(0) + FormatParagraph(1), replacement),
+                [rootLabel, "ix-B"]);
+        }
     }
 
     public static void DocxListFormatsKeepOriginalAndCurrentRevisionCounters()
