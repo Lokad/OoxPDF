@@ -124,9 +124,15 @@ internal static class PptxTextSpacingTests
             PdfLinkAnnotation link = authored.Annotations.Single();
             PdfLinkAnnotation expectedLink = literal.Annotations.Single();
             TestAssert.Equal(uri, link.Uri);
-            TestAssert.True(Math.Abs(link.X - expectedLink.X) < .002d && Math.Abs(link.Y - expectedLink.Y) < .002d &&
-                Math.Abs(link.Width - expectedLink.Width) < .002d && Math.Abs(link.Height - expectedLink.Height) < .002d,
-                $"The link follows the spaced label for anchor {anchor}.");
+            double literalLinkBottom = Math.Max(link.Y, literal.Height - y - 104 + 12);
+            double literalLinkTop = Math.Min(link.Y + link.Height, literal.Height - y - 24);
+            TestAssert.True(Math.Abs(link.X - expectedLink.X) < .002d && Math.Abs(link.Width - expectedLink.Width) < .002d &&
+                Math.Abs(literalLinkBottom - expectedLink.Y) < .002d && Math.Abs(literalLinkTop - expectedLink.Y - expectedLink.Height) < .002d,
+                $"The spaced label's link follows its ink and the literal inset's clip for anchor {anchor}.");
+            TestAssert.True(actual.All(glyph => glyph.Ink.X >= link.X - .002d && glyph.Ink.Y >= link.Y - .002d &&
+                glyph.Ink.X + glyph.Ink.Width <= link.X + link.Width + .002d &&
+                glyph.Ink.Y + glyph.Ink.Height <= link.Y + link.Height + .002d),
+                $"The authored frame preserves full linked ink for anchor {anchor}.");
         }
 
         PdfPage defaultTop = Render("t", -20, null, 0, 0);
