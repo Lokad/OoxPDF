@@ -49,7 +49,7 @@ internal static partial class DocxInlineCompositionTests
 
     public static void DocxInlineCompositionNestedCellNeighborsRetainUnqualifiedAncestorAndChildFallbacks()
     {
-        foreach (string variant in new[] { "merge-restart", "merge-continuation", "merge-unknown", "fit", "vertical", "height", "move", "nested-vertical" })
+        foreach (string variant in new[] { "merge-restart", "merge-continuation", "merge-unmatched", "merge-unknown", "fit", "vertical", "height", "move", "nested-vertical" })
         {
             var source = ReadMutation("CompositionProbes/mixed-nested-cell-" + (variant == "nested-vertical" ? "inside" : "after"),
                 OoxPdfDocxMarkupMode.Final, false, false, (xml, w, _) =>
@@ -67,18 +67,33 @@ internal static partial class DocxInlineCompositionTests
                         cell.Element(w + "p")!.ReplaceWith(new XElement(w + "moveTo",
                             new XAttribute(w + "id", "71"), new XAttribute(w + "author", "Public author"), cell.Element(w + "p")));
                     else
+                    {
                         cell.Element(w + "tcPr")!.Add(variant switch
                         {
                             "merge-restart" => new XElement(w + "vMerge", new XAttribute(w + "val", "restart")),
-                            "merge-continuation" => new XElement(w + "vMerge"),
+                            "merge-continuation" or "merge-unmatched" => new XElement(w + "vMerge"),
                             "merge-unknown" => new XElement(w + "vMerge", new XAttribute(w + "val", "unknown")),
                             "fit" => new XElement(w + "tcFitText"),
                             _ => new XElement(w + "textDirection", new XAttribute(w + "val", "tbRl"))
                         });
+                        if (variant == "merge-continuation")
+                        {
+                            var owner = new XElement(cell.Element(w + "tcPr")!);
+                            owner.Element(w + "vMerge")!.SetAttributeValue(w + "val", "restart");
+                            row.AddBeforeSelf(new XElement(w + "tr", new XElement(w + "tc", owner, new XElement(w + "p"))));
+                        }
+                    }
                 });
             var candidates = DocxMathParagraphPolicy.EnumeratePreparationCandidates(source, default)
                 .Where(paragraph => paragraph.Equations.Count != 0).ToArray();
-            TestAssert.Equal(variant == "merge-restart" ? 2 : 0, candidates.Sum(paragraph => paragraph.Equations.Count));
+            TestAssert.Equal(variant is "merge-restart" or "merge-unmatched" or "merge-unknown" ? 2 : 0,
+                candidates.Sum(paragraph => paragraph.Equations.Count));
+            if (variant == "merge-continuation")
+                TestAssert.True(source.Tables[0].Rows[1].Cells[0].IsVerticalMergeContinuation,
+                    "The continuation uses its matching predecessor's grid interval.");
+            if (variant is "merge-unmatched" or "merge-unknown")
+                TestAssert.True(source.Tables[0].Rows[0].Cells[0].HasUnmatchedVerticalMerge,
+                    "An unmatched declaration leaves the cell's own equations available.");
             if (variant == "merge-restart")
                 TestAssert.True(!(DocxMathParagraphPolicy.IsSupportedCellProperties(source.Tables[0].Rows[0].Cells[0]) && source.Tables[0].Rows[0].Cells[0].BodyElements.All(child => child is DocxParagraphElement)),
                     "Preparing the explicit owning source retains whole-cell placement guards.");
