@@ -240,18 +240,18 @@ internal sealed partial class DocxLayoutEngine
         var (marginLeft, marginRight, gutter) = ResolveAuthoredHorizontalMargins(document, effectiveSettings);
         // Keep the authored right edge for the fixed review lane. Word mirrors
         // the body and inside gutter, while balloons remain at this odd-page edge.
-        double oddAuthoredMarginLeft = marginLeft;
         double oddAuthoredMarginRight = marginRight;
+        bool evenMirroredPage = IsEvenMirroredPage(document, pageNumber);
         bool scaledMarkupReserve = reserveMarkupMargin && retuneReserve && Math.Abs(printScale - 1d) >= 0.000000001d;
-        if (scaledMarkupReserve && IsEvenMirroredPage(document, pageNumber))
+        if (evenMirroredPage && (!reserveMarkupMargin || scaledMarkupReserve))
         {
-            // Swap before charging the gutter and retuning the reserve so
-            // identical odd/even content has the same scaled wrap width.
+            // Swap the authored margins before adding the inside gutter so
+            // facing pages share the same body width.
             (marginLeft, marginRight) = (marginRight, marginLeft);
         }
         if (gutter > 0d)
         {
-            if (ShouldApplyGutterToRightMargin(document, pageNumber))
+            if (evenMirroredPage)
             {
                 marginRight += gutter;
             }
@@ -265,23 +265,17 @@ internal sealed partial class DocxLayoutEngine
         double authoredMarginRight = marginRight;
         if (reserveMarkupMargin)
         {
-            // Office (mirrored-margin reference, Word-COM rendered): even mirrored pages
-            // keep the balloon lane on the right like odd pages (balloons at 437.33 on both
-            // pages), so the review reserve never mirrors left. The 2026-06 mirroring
-            // assumption is retired; page gutters still mirror via ShouldApplyGutterToRightMargin.
+            // The mirrored Word reference keeps the balloon lane on the right
+            // on both pages. Only the inside gutter changes sides.
             marginRight = ResolveReservedMarkupRightMargin(width, marginLeft, marginRight, printScale, retuneReserve);
         }
 
         double markupMarginReservePoints = Math.Max(0d, Math.Max(marginLeft - authoredMarginLeft, marginRight - authoredMarginRight));
-        if (!scaledMarkupReserve && IsEvenMirroredPage(document, pageNumber))
+        if (evenMirroredPage && reserveMarkupMargin && !scaledMarkupReserve)
         {
-            // Preserve the existing unscaled geometry profiles: body margins
-            // fully mirror without reserve; the fixed reserve stays on the right.
+            // The unscaled review profile sizes the right lane before mirroring
+            // the opposite body edge.
             marginLeft = oddAuthoredMarginRight;
-            if (!reserveMarkupMargin)
-            {
-                marginRight = oddAuthoredMarginLeft;
-            }
         }
         double marginTop = ReadOptionalTwipsValue(effectiveSettings.MarginTopValue) ?? document.MarginTopPoints;
         double marginBottom = ReadOptionalTwipsValue(effectiveSettings.MarginBottomValue) ?? document.MarginBottomPoints;
@@ -368,11 +362,6 @@ internal sealed partial class DocxLayoutEngine
         return Math.Max(marginRight, Math.Min(preferredMargin, maxRightMargin));
     }
 
-
-    private static bool ShouldApplyGutterToRightMargin(DocxDocument document, int pageNumber)
-    {
-        return IsEvenMirroredPage(document, pageNumber);
-    }
 
     private static (double Left, double Right, double Gutter) ResolveAuthoredHorizontalMargins(
         DocxDocument document, DocxPageSettings settings) =>

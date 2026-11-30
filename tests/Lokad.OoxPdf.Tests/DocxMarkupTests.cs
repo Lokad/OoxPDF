@@ -1088,6 +1088,16 @@ internal static class DocxMarkupTests
         // frames differ by exactly the alternating inside gutter (363 vs 375).
         TestAssert.Equal(363d, layout.Pages[0].ColumnFrames[0].Width);
         TestAssert.Equal(375d, layout.Pages[1].ColumnFrames[0].Width);
+
+        DocxLayout preserved = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None);
+        TestAssert.Equal(2, preserved.Pages.Count);
+        TestAssert.Equal(30d, preserved.Pages[0].MarginLeft);
+        TestAssert.Equal(18d, preserved.Pages[0].MarginRight);
+        TestAssert.Equal(18d, preserved.Pages[1].MarginLeft);
+        TestAssert.Equal(30d, preserved.Pages[1].MarginRight);
+        TestAssert.Equal(552d, preserved.Pages[0].ColumnFrames[0].Width);
+        TestAssert.Equal(552d, preserved.Pages[1].ColumnFrames[0].Width);
     }
 
     public static void DocxMarkupWordCompatibleGeometryUsesDistinctPrintScale()
