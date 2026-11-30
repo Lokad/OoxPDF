@@ -1503,6 +1503,21 @@ internal static class DocxTablesLayoutTests
         TestAssert.Equal(2, fragments.Length);
         TestAssert.True(fragments.SelectMany(fragment => fragment.Cells.Single().TextLines.Select(line => line.Text))
             .SequenceEqual(labels), "All source lines survive an impossible row keep in order.");
+
+        var headingCell = new DocxTableCell([DocxTests.CreateDocxLayoutParagraph("Repeating heading")],
+            null, null, null, null, [], DocxTableCellMargins.Empty);
+        var heading = new DocxTableRow([headingCell], null) { IsHeader = true };
+        var withHeading = new DocxTableElement(table with { Rows = [heading, row] });
+        var headedLayout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(DocxTests.CreateLayoutTestDocument([withHeading]), new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None);
+        TestAssert.Equal(2, headedLayout.Pages.Count);
+        foreach (DocxLayoutPage page in headedLayout.Pages)
+        {
+            var pageRows = page.Items.OfType<DocxTableRowLayout>().ToArray();
+            TestAssert.Equal(2, pageRows.Length);
+            TestAssert.Equal("Repeating heading", pageRows[0].Cells.Single().TextLines.Single().Text);
+            TestAssert.True(pageRows[1].Cells.Single().TextLines.Count > 0, "A heading shares its fresh frame with its first body fragment.");
+        }
     }
 
     public static void DocxTableCellExactFirstBaselineFollowsOfficeRatio()

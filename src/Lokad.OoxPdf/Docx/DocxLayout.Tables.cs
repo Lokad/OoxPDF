@@ -489,7 +489,13 @@ internal sealed partial class DocxLayoutEngine
             .TakeWhile(entry => entry.row.IsHeader)
             .Select(entry => (entry.row, entry.rowIndex))
             .ToArray();
-        Action advanceFrame = () => advanceBoundary(false);
+        bool frameContainsNonHeadingContent = hasFrameContent();
+        Action advanceFrame = () => AdvanceTableFrame(physicalPage: false);
+        void AdvanceTableFrame(bool physicalPage)
+        {
+            advanceBoundary(physicalPage);
+            frameContainsNonHeadingContent = hasFrameContent();
+        }
         for (int rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -497,7 +503,7 @@ internal sealed partial class DocxLayoutEngine
             // Page break before at the row start is a physical page boundary,
             // even when ordinary table overflow would move to another column.
             bool startedPage = row.PageBreakBefore && hasPageContent();
-            if (startedPage) advanceBoundary(true);
+            if (startedPage) AdvanceTableFrame(physicalPage: true);
             DocxTableLayoutFrame frame = resolveFrame();
             IReadOnlyList<double> rowHeights = frame.RowHeights;
             if (startedPage && !row.IsHeader)
@@ -535,6 +541,7 @@ internal sealed partial class DocxLayoutEngine
                     frame.Scale, textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems,
                     ref cursorY, paragraphSpacingScale, cellMemo, admittedHeight: remainingPageHeight);
                 markBoundaryContent();
+                frameContainsNonHeadingContent |= !row.IsHeader;
                 continue;
             }
 
@@ -543,7 +550,8 @@ internal sealed partial class DocxLayoutEngine
             {
                 // A kept row first tries an empty frame. If its automatic content
                 // exceeds even that capacity, the normal fragment planner owns it.
-                bool canSplit = !row.CantSplit || (triedFreshPage || !hasFrameContent()) && !row.IsHeader &&
+                // This table's headings reserve space on a fresh frame.
+                bool canSplit = !row.CantSplit || (triedFreshPage || !frameContainsNonHeadingContent) && !row.IsHeader &&
                     HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) &&
                     rowHeight > ResolveTableRowContinuationCapacity(row, frame, headerRows, continuationContentHeight) + .001d;
                 if (canSplit && !nestedMath && remainingPageHeight > 0.001d &&
@@ -555,6 +563,7 @@ internal sealed partial class DocxLayoutEngine
                     // the qualified median-pitch capacity and fragmentation fallback.
                     AddSplitTableRowLayout(table, row, rowIndex, headerRows, headerSourcePages, textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, resolveFrame, fragmentBoundaries, advanceFrame, paragraphSpacingScale, splitPitch, continuationContentHeight, cellMemo, cellFragments);
                     markBoundaryContent();
+                    frameContainsNonHeadingContent |= !row.IsHeader;
                     fragmented = true;
                     break;
                 }
@@ -580,6 +589,7 @@ internal sealed partial class DocxLayoutEngine
             if (rowIndex < headerSourcePages.Length) headerSourcePages[rowIndex] = getPageNumber();
             AddTableRowLayout(table, frame.Context, row, rowIndex, rowHeights, frame.EffectiveColumns, frame.Scale, textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, paragraphSpacingScale, cellMemo);
             markBoundaryContent();
+            frameContainsNonHeadingContent |= !row.IsHeader;
         }
 
         // RV06 pagination probe (edge-page-auto, Word 16.0): split fragments pack whole
