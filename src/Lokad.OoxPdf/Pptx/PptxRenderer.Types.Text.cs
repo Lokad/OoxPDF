@@ -148,7 +148,8 @@ internal sealed partial class PptxRenderer
         double SpacingAfter,
         LineSpacing LineSpacing,
         ParagraphIndent Indent,
-        IReadOnlyList<double> TabStops);
+        IReadOnlyList<double> TabStops,
+        double DefaultTabSize);
 
     private readonly record struct ResolvedEndParagraphTextStyle(
         double FontSize,

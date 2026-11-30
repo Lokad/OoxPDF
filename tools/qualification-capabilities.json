@@ -19172,6 +19172,7 @@
     "PptxLineLabelsReserveAuthoredMarkerExtentInEachPosition"
   ],
   "pptx-text-oracle-portability": [
+    "=PptxAuthoredDefaultTabSizeResolvesAcrossTheParagraphCascade",
     "=PptxRightToLeftTextColumnsKeepEachLabelVisible",
     "PptxWrappedNoBreakClusterKeepsInkAndLinkInNextColumn",
     "PptxWrappedNoBreakPhrasePreservesMeasuredAdvances",

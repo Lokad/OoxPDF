@@ -44,7 +44,8 @@ internal sealed partial class PptxRenderer
                 compatibleLineSpacing && HasManualLineBreak(paragraph) && !HasExplicitParagraphSpacing(paragraphProperties),
                 compatibleDefaultLineSpacingFactor).ScaleExplicit(lineSpacingScale),
             ReadParagraphIndent(paragraphProperties, defaultParagraphProperties),
-            ReadTabStops(paragraphProperties, defaultParagraphProperties));
+            ReadTabStops(paragraphProperties, defaultParagraphProperties),
+            ReadDefaultTabSize(paragraphProperties, defaultParagraphProperties));
     }
 
     private static bool HasManualLineBreak(XElement paragraph)

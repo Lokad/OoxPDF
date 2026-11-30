@@ -224,7 +224,16 @@ internal sealed partial class PptxRenderer
             .ToArray();
     }
 
-    private static double ResolveNextTabX(double cursorX, double paragraphTextX, IReadOnlyList<double> tabStops)
+    private static double ReadDefaultTabSize(XElement? paragraphProperties, XElement? defaultParagraphProperties)
+    {
+        string? value = (string?)(paragraphProperties?.Attribute("defTabSz") ?? defaultParagraphProperties?.Attribute("defTabSz"));
+        const int defaultTabStopEmus = 914400;
+        int size = int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int authored) && authored > 0
+            ? authored : defaultTabStopEmus;
+        return OoxUnits.EmuToPoints(size);
+    }
+
+    private static double ResolveNextTabX(double cursorX, double paragraphTextX, IReadOnlyList<double> tabStops, double defaultTabSize)
     {
         double current = cursorX - paragraphTextX;
         foreach (double tabStop in tabStops)
@@ -235,9 +244,7 @@ internal sealed partial class PptxRenderer
             }
         }
 
-        const long defaultTabStopEmus = 914400;
-        double defaultTabStop = OoxUnits.EmuToPoints(defaultTabStopEmus);
-        return paragraphTextX + Math.Ceiling((current + PptxTextMetricRules.CoordinateTolerance) / defaultTabStop) * defaultTabStop;
+        return paragraphTextX + Math.Ceiling((current + PptxTextMetricRules.CoordinateTolerance) / defaultTabSize) * defaultTabSize;
     }
 
     private static LineSpacing ReadLineSpacing(XElement? paragraphProperties, XElement? defaultParagraphProperties)

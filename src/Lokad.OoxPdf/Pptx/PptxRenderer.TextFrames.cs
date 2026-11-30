@@ -324,7 +324,7 @@ internal sealed partial class PptxRenderer
                         double tabSpaceWidth = advanceEstimator.Measure(" ", runStyle.FontSize, runStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, runStyle.KerningEnabled);
                         TextRun tabRun = new(" ", cursorX, cursorY, PptxTextMetricRules.MinimumWidth(tabSpaceWidth), frame.TextHeight, columnClipX, frame.TextClipY, columnClipWidth, frame.TextClipHeight, runStyle.FontSize, runStyle.CharacterSpacing, runStyle.BaselineOffset, runStyle.Color, runStyle.Alpha, runStyle.Highlight, runStyle.Bold, runStyle.Italic, runStyle.Underline, runStyle.Strike, runStyle.KerningEnabled, paragraphStyle.Alignment, runStyle.Typeface, frame.TextRotationDegrees, frame.RotationCenterX, frame.RotationCenterY, FlipHorizontal: false, FlipVertical: false, PreventCoalesce: true, Outline: runStyle.Outline, StrictClip: strictClip);
                         line.Add(modelRun, tabRun, cursorX + tabSpaceWidth, BuildTextAtoms(tabRun, advanceEstimator, PptxTextAtomKind.Tab), BuildGlyphSpan(tabRun, advanceEstimator, 0d));
-                        cursorX = ResolveNextTabX(cursorX, paragraphTextX, paragraphStyle.TabStops);
+                        cursorX = ResolveNextTabX(cursorX, paragraphTextX, paragraphStyle.TabStops, paragraphStyle.DefaultTabSize);
                         line.AdvanceTo(cursorX);
                         previousAdvanceCodePoint = null;
                         pendingVisibleLeadingAdjustment = 0d;

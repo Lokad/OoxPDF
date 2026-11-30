@@ -38,6 +38,22 @@ internal static class PptxTextSpacingTests
         AssertTabPosition(page, 144d);
     }
 
+    public static void PptxAuthoredDefaultTabSizeResolvesAcrossTheParagraphCascade()
+    {
+        const string inherited = """<a:lstStyle><a:lvl1pPr defTabSz="304800"/></a:lstStyle>""";
+        const string direct = """<a:pPr defTabSz="304800"/>""";
+        AssertTabPosition(RenderTabProbe(direct + TabProbeRun(TabbedText)), 96d);
+        AssertTabPosition(RenderTabProbe("<a:pPr/>" + TabProbeRun(TabbedText), listStyle: inherited), 96d);
+        AssertTabPosition(RenderTabProbe("""<a:pPr defTabSz="508000"/>""" + TabProbeRun(TabbedText), listStyle: inherited), 112d);
+        AssertTabPosition(RenderTabProbe("""<a:pPr defTabSz="0"/>""" + TabProbeRun(TabbedText)), 144d);
+
+        const string withExplicit = """<a:pPr defTabSz="304800"><a:tabLst><a:tab pos="381000" algn="l"/></a:tabLst></a:pPr>""";
+        var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(RenderTabProbe(withExplicit + TabProbeRun("A\tB\tC")), "ABC");
+        TestAssert.Equal(3, glyphs.Count);
+        TestAssert.True(Math.Abs(glyphs[1].Origin.X - 102d) < .002d && Math.Abs(glyphs[2].Origin.X - 120d) < .002d,
+            "The explicit first stop takes precedence and subsequent tabs use the authored grid.");
+    }
+
     public static void PptxSyntheticTextBoxIgnoresStandaloneTabElements() => AssertStandaloneTabPaint("");
 
     public static void PptxSyntheticTextBoxIgnoresStandaloneExplicitTabStops() => AssertStandaloneTabPaint(ExplicitTabStop);
@@ -78,9 +94,9 @@ internal static class PptxTextSpacingTests
             $"A and B paint on one baseline, with B at X={expectedX}pt.");
     }
 
-    private static PdfPage RenderTabProbe(string paragraph, int leftEmu = 914400)
+    private static PdfPage RenderTabProbe(string paragraph, int leftEmu = 914400, string listStyle = "<a:lstStyle/>")
     {
-        using var input = PptxTests.CreateSingleTextShapePackage(paragraph, leftEmu: leftEmu);
+        using var input = PptxTests.CreateSingleTextShapePackage(paragraph, listStyle, leftEmu);
         using var package = OoxPackage.Open(input, default);
         var document = new PptxReader().Read(package, default);
         return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
