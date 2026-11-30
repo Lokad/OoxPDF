@@ -125,7 +125,11 @@ internal static partial class PptxChartLabelDefaultsTests
             }
             else
             {
-                var (_, plot) = Source("""<c:dLbls><c:showVal val="1"/></c:dLbls>""");
+                const string flags = """
+                    <c:dLbls><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/>
+                      <c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>
+                    """;
+                var (_, plot) = Source(flags);
                 plot.AddFirst(new XElement(C + "barDir", new XAttribute("val", orientation)));
                 source = plot.Document!;
                 owner = plot.Element(C + "ser")!;
@@ -136,7 +140,7 @@ internal static partial class PptxChartLabelDefaultsTests
             }
 
             var shape = new XElement(C + "spPr", new XElement(drawing + "noFill"));
-            owner.Add(shape);
+            owner.Element(C + (orientation == "line" ? "size" : "tx"))!.AddAfterSelf(shape);
             PdfPage authored = RenderChartPage(source);
 
             shape.ReplaceNodes(new XElement(drawing + "solidFill",
@@ -150,8 +154,9 @@ internal static partial class PptxChartLabelDefaultsTests
                 $"An omitted fill retains automatic paint for the {orientation} series.");
             TestAssert.True(PptxChartPaletteTests.ReadColoredPaints(authored.Content).Contains(new RgbColor(255, 0, 0)),
                 $"The {orientation} series preserves the authored point override.");
+            string labelFont = orientation == "line" ? "CLD" : "CBD";
             var labels = DocxCommentsTests.ReadEmbeddedGlyphTextShows(authored, false,
-                fontResourceFilter: resource => resource.StartsWith("CLD", StringComparison.Ordinal));
+                fontResourceFilter: resource => resource.StartsWith(labelFont, StringComparison.Ordinal));
             TestAssert.Equal("234", new string(labels.SelectMany(show => show.Text).Order().ToArray()));
         }
     }
