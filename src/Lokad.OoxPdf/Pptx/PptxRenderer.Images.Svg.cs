@@ -1584,7 +1584,7 @@ internal sealed partial class PptxRenderer
                 }
             }
 
-            if (IsInvalidSvgVisibilityOrDisplayKeyword(name, value))
+            if (IsInvalidSvgPresentationKeyword(name, value))
             {
                 continue;
             }
@@ -2413,7 +2413,7 @@ internal sealed partial class PptxRenderer
             return styleValue;
         }
         string? value = (string?)path.Attribute(name);
-        return value is not null && IsInvalidSvgVisibilityOrDisplayKeyword(name, value) ? null : value;
+        return value is not null && IsInvalidSvgPresentationKeyword(name, value) ? null : value;
     }
 
     private static bool IsInvalidSvgOpacityKeyword(string name, string value)
@@ -2439,16 +2439,18 @@ internal sealed partial class PptxRenderer
         token.Equals("revert-layer", StringComparison.OrdinalIgnoreCase) ||
         token.Equals("revert-rule", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsInvalidSvgVisibilityOrDisplayKeyword(string name, string value)
+    private static bool IsInvalidSvgPresentationKeyword(string name, string value)
     {
         bool visibility = name.Equals("visibility", StringComparison.OrdinalIgnoreCase);
-        if (!visibility && !name.Equals("display", StringComparison.OrdinalIgnoreCase))
+        bool fillRule = name.Equals("fill-rule", StringComparison.OrdinalIgnoreCase);
+        bool display = name.Equals("display", StringComparison.OrdinalIgnoreCase);
+        if (!visibility && !fillRule && !display)
         {
             return false;
         }
 
         ReadOnlySpan<char> token = value.AsSpan().Trim();
-        if (token.IsEmpty || !visibility && token[0] == '-')
+        if (token.IsEmpty || display && token[0] == '-')
         {
             return false;
         }
@@ -2462,6 +2464,12 @@ internal sealed partial class PptxRenderer
         if (visibility)
         {
             return !token.Equals("visible", StringComparison.OrdinalIgnoreCase) && !IsSvgVisibilityHidden(value);
+        }
+
+        if (fillRule)
+        {
+            return !token.Equals("evenodd", StringComparison.OrdinalIgnoreCase) &&
+                !token.Equals("nonzero", StringComparison.OrdinalIgnoreCase);
         }
 
         // Single-keyword CSS display values. SVG only needs the resulting
