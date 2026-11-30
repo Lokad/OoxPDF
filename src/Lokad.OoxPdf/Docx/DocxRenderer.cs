@@ -592,9 +592,9 @@ internal sealed partial class DocxRenderer
         // and change nothing (empty map returns the first layout untouched). Footer
         // content tops raise the body frame symmetrically (w48 multi-line footer plus
         // long body: body breaks before footer content instead of overlapping it).
-        // R06.2 repagination control: at most two full layouts per call (first pass
-        // plus one conditional displaced pass; no loop), and page/content charges apply
-        // once per emitted final page in RenderParagraphs, never per pass.
+        // A combined retry admits static frames and floating wrap. If the retry
+        // moves a drawing's anchor, the static frames still get their own pass.
+        // Page/content charges apply once per emitted final page.
         DocxLayoutEngine engine = new(geometryMode, markupContext.WordCompatiblePrintScale, markupContext.CommentMarkerLabels,
             useCompleteFootnoteReserve, requestedGeometryMode: markupContext.GeometryMode, knownPageCount: pageCount)
         {
@@ -625,14 +625,16 @@ internal sealed partial class DocxRenderer
         }
 
         if (markupContext.WordCompatiblePrintScale == 1d && first.FloatingDrawings.Count != 0 &&
-            ResolveFloatingTopDisplacement(document, first, headerDisplacementByPage, footerDisplacementByPage,
-                cancellationToken, out var affectedDrawings) is { } floatingDisplacement)
+            ResolveFloatingWrapBands(document, first, headerDisplacementByPage, footerDisplacementByPage,
+                cancellationToken, out var affectedDrawings) is { } floatingBands)
         {
             DocxLayout displaced = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
-                headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations, floatingDisplacement);
-            // A page-anchored picture reserves its own page's opening strip.
-            // Keep the original pagination when the reservation moves its owner.
-            if (affectedDrawings.All(index => OwnsSamePageFrame(first.FloatingDrawings[index], displaced.FloatingDrawings[index])))
+                headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations, floatingBands);
+            // Wrap is owned by physical drawings. A changed owner invalidates
+            // the band's position. Fragmented rows keep their existing fallback
+            // when their independent continuation planner crosses a band.
+            if (affectedDrawings.All(index => OwnsSamePageFrame(first.FloatingDrawings[index], displaced.FloatingDrawings[index])) &&
+                TableRowsClearWrapBands(displaced, floatingBands, cancellationToken))
                 return displaced;
         }
 
@@ -641,12 +643,12 @@ internal sealed partial class DocxRenderer
             : engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer, headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations);
     }
 
-    private static IReadOnlyDictionary<int, double>? ResolveFloatingTopDisplacement(DocxDocument document, DocxLayout layout,
+    private static IReadOnlyDictionary<int, List<DocxVerticalWrapBand>>? ResolveFloatingWrapBands(DocxDocument document, DocxLayout layout,
         IReadOnlyDictionary<int, double> headerDisplacements, IReadOnlyDictionary<int, double> footerDisplacements,
         CancellationToken cancellationToken, out List<int> affectedDrawings)
     {
         affectedDrawings = [];
-        Dictionary<int, double>? displacements = null;
+        Dictionary<int, List<DocxVerticalWrapBand>>? bandsByPage = null;
         var drawings = layout.FloatingDrawings;
         foreach (int index in Enumerable.Range(0, drawings.Count)
             .Where(i => drawings[i].Drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom)
@@ -665,18 +667,38 @@ internal sealed partial class DocxRenderer
                 continue;
 
             var page = layout.Pages[pageIndex];
-            double frameTop = page.Height - page.MarginTop;
-            double currentTop = frameTop - (displacements?.TryGetValue(pageIndex, out double displacement) == true
-                ? displacement : headerDisplacements[pageIndex]);
+            double frameTop = page.Height - page.MarginTop - headerDisplacements[pageIndex];
             double bottom = top - height;
             if (page.ColumnFrames.Count > 1 || x >= page.Width - page.MarginRight || x + width <= page.MarginLeft ||
-                top < currentTop || bottom >= currentTop || bottom <= page.MarginBottom + footerDisplacements[pageIndex])
+                bottom >= frameTop || bottom <= page.MarginBottom + footerDisplacements[pageIndex])
                 continue;
 
-            (displacements ??= [])[pageIndex] = frameTop - bottom;
+            bandsByPage ??= [];
+            if (!bandsByPage.TryGetValue(pageIndex, out var bands)) bandsByPage.Add(pageIndex, bands = []);
+            top = Math.Min(top, frameTop);
+            if (bands.Count > 0 && bands[^1].Bottom <= top)
+                bands[^1] = bands[^1] with { Bottom = Math.Min(bottom, bands[^1].Bottom) };
+            else bands.Add(new(top, bottom));
             affectedDrawings.Add(index);
         }
-        return displacements;
+        return bandsByPage;
+    }
+
+    private static bool TableRowsClearWrapBands(DocxLayout layout, IReadOnlyDictionary<int, List<DocxVerticalWrapBand>> bandsByPage,
+        CancellationToken cancellationToken)
+    {
+        foreach (var (index, bands) in bandsByPage)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (index >= layout.Pages.Count || layout.Pages[index].ColumnFrames.Count > 1) return false;
+            foreach (var row in layout.Pages[index].Items.OfType<DocxTableRowLayout>())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                double top = row.Y + row.Height;
+                if (DocxVerticalWrapBand.ResolveCursor(bands, top, row.Height, cancellationToken) != top) return false;
+            }
+        }
+        return true;
     }
 
     private static bool OwnsSamePageFrame(DocxFloatingDrawingLayout original, DocxFloatingDrawingLayout adjusted) =>

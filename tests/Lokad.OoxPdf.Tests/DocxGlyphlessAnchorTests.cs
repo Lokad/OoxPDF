@@ -338,7 +338,7 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
-    public static void DocxTopBottomWrappedPictureClearsItsPageOpening()
+    public static void DocxTopBottomWrappedPictureClearsBodyFlowBands()
     {
         var parts = ReadParts(CreateDocument());
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
@@ -365,20 +365,31 @@ internal static class DocxGlyphlessAnchorTests
         foreach (string edge in new[] { "top", "right", "bottom", "left" })
             document.Descendants(w + "pgMar").Single().SetAttributeValue(w + edge, 720);
         var resolver = new PortableRenderingTests.PinnedResolver();
-        string literal = Write("wrapNone", 1120);
-        string overlap = Write("wrapNone", 0);
-        string wrapped = Write("wrapTopAndBottom", 0);
-        foreach (var (mode, geometry) in Views())
+        foreach (bool hasOpeningLine in new[] { false, true })
         {
-            var before = Render(overlap, resolver, mode, geometry);
-            var expected = Render(literal, resolver, mode, geometry);
-            var actual = Render(wrapped, resolver, mode, geometry);
-            TestAssert.Equal(2, actual.Length);
-            TestAssert.Equal(expected[0].Content, actual[0].Content);
-            TestAssert.True(before[0].Content != actual[0].Content, "An intentional overlay keeps its text origin.");
-            TestAssert.True(PaintedFrame(before[0]).SequenceEqual(PaintedFrame(actual[0])), "The picture retains its authored page position.");
-            TestAssert.Equal(before[1].Content, actual[1].Content);
-            TestAssert.Equal(0, actual[1].Images.Count);
+            if (hasOpeningLine)
+            {
+                anchor.Element(wp + "positionV")!.Element(wp + "posOffset")!.Value = "762000";
+                var leadingSpacing = new XElement(space);
+                leadingSpacing.SetAttributeValue(w + "before", 0);
+                source.AddBeforeSelf(new XElement(w + "p", new XElement(w + "pPr", leadingSpacing),
+                    new XElement(w + "r", new XElement(w + "t", "OPENING LINE"))));
+            }
+            string literal = Write("wrapNone", 1120);
+            string overlap = Write("wrapNone", 0);
+            string wrapped = Write("wrapTopAndBottom", 0);
+            foreach (var (mode, geometry) in Views())
+            {
+                var before = Render(overlap, resolver, mode, geometry);
+                var expected = Render(literal, resolver, mode, geometry);
+                var actual = Render(wrapped, resolver, mode, geometry);
+                TestAssert.Equal(2, actual.Length);
+                TestAssert.Equal(expected[0].Content, actual[0].Content);
+                TestAssert.True(before[0].Content != actual[0].Content, "An intentional overlay keeps its text origin.");
+                TestAssert.True(PaintedFrame(before[0]).SequenceEqual(PaintedFrame(actual[0])), "The picture retains its authored page position.");
+                TestAssert.Equal(before[1].Content, actual[1].Content);
+                TestAssert.Equal(0, actual[1].Images.Count);
+            }
         }
 
         string Write(string wrapMode, int before)

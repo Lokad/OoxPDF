@@ -108,6 +108,31 @@ internal sealed record DocxWrapExclusionFrame(
     double Width,
     double Height);
 
+internal readonly record struct DocxVerticalWrapBand(double Top, double Bottom)
+{
+    public static double ResolveCursor(IReadOnlyList<DocxVerticalWrapBand> bands, double top, double height,
+        CancellationToken cancellationToken)
+    {
+        // Merged, descending bands let admission start at the first lower
+        // obstruction, even on a page with many independent drawings.
+        int low = 0, high = bands.Count;
+        while (low < high)
+        {
+            int middle = low + (high - low) / 2;
+            if (top > bands[middle].Bottom) high = middle;
+            else low = middle + 1;
+        }
+        for (int i = low; i < bands.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var band = bands[i];
+            if (height == 0d ? top > band.Top : top - height >= band.Top) break;
+            top = band.Bottom;
+        }
+        return top;
+    }
+}
+
 internal enum DocxAnchorPlacementSource
 {
     Align,
@@ -321,13 +346,13 @@ internal sealed partial class DocxLayoutEngine
 
     internal DocxLayout Create(DocxDocument document, IDocxTextMeasurer? textMeasurer, CancellationToken cancellationToken, IDocxTextMeasurer? unscaledTextMeasurer = null, IReadOnlyDictionary<int, double>? headerOverflowDisplacementByPage = null, IReadOnlyDictionary<int, double>? footerFrameBottomDisplacementByPage = null,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
-        IReadOnlyDictionary<int, double>? floatingTopDisplacementByPage = null)
+        IReadOnlyDictionary<int, List<DocxVerticalWrapBand>>? floatingWrapBandsByPage = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         document = DocxFinalSectionParagraph.Materialize(document, cancellationToken, paragraphSpacingScale);
         DocxLayout first = CreateLayout(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
             headerOverflowDisplacementByPage, footerFrameBottomDisplacementByPage, mathEquations,
-            floatingTopDisplacementByPage, null, out var notePageShifts);
+            floatingWrapBandsByPage, null, out var notePageShifts);
         if (notePageShifts is null ||
             (!first.Pages.Any(page => page.PageSettings.DecimalPageNumberStart is not null ||
                 page.SectionProperties.BreakTypeValue is "oddPage" or "evenPage") &&
@@ -340,7 +365,7 @@ internal sealed partial class DocxLayoutEngine
         // widths or the added space can change how many pages fit.
         DocxLayout adjusted = CreateLayout(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
             headerOverflowDisplacementByPage, footerFrameBottomDisplacementByPage, mathEquations,
-            floatingTopDisplacementByPage, notePageShifts,
+            floatingWrapBandsByPage, notePageShifts,
             out var confirmedShifts);
         return confirmedShifts is not null && notePageShifts.AsSpan().SequenceEqual(confirmedShifts) ? adjusted : first;
 
@@ -352,7 +377,7 @@ internal sealed partial class DocxLayoutEngine
         IDocxTextMeasurer? unscaledTextMeasurer, IReadOnlyDictionary<int, double>? headerOverflowDisplacementByPage,
         IReadOnlyDictionary<int, double>? footerFrameBottomDisplacementByPage,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
-        IReadOnlyDictionary<int, double>? floatingTopDisplacementByPage, int[]? projectedNotePageShifts,
+        IReadOnlyDictionary<int, List<DocxVerticalWrapBand>>? floatingWrapBandsByPage, int[]? projectedNotePageShifts,
         out int[]? actualNotePageShifts)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -636,10 +661,16 @@ internal sealed partial class DocxLayoutEngine
             // Pages beyond a short map reuse its last entry (extra pages arise from the
             // displacement itself under a repeated header).
             double displacement = page.HasFixedTopMargin ? 0d : ResolvePagedDisplacement(headerOverflowDisplacementByPage);
-            if (page.ColumnFrames.Count <= 1 &&
-                floatingTopDisplacementByPage?.TryGetValue(ProjectCurrentPageNumber() - 1, out double pictureDisplacement) == true)
-                displacement = Math.Max(displacement, pictureDisplacement);
-            return page.Height - page.MarginTop - displacement;
+            return ResolveBodyWrapCursor(page.Height - page.MarginTop - displacement, 0d);
+        }
+
+        double ResolveBodyWrapCursor(double top, double height)
+        {
+            if (floatingWrapBandsByPage is null || page.ColumnFrames.Count > 1 ||
+                !floatingWrapBandsByPage.TryGetValue(ProjectCurrentPageNumber() - 1, out var bands))
+                return top;
+
+            return DocxVerticalWrapBand.ResolveCursor(bands, top, height, cancellationToken);
         }
 
         double ResolvePagedDisplacement(IReadOnlyDictionary<int, double>? displacementByPage, int? pageIndex = null)
@@ -705,11 +736,13 @@ internal sealed partial class DocxLayoutEngine
             Func<double> frameBottom = admissionBottom ?? CurrentFrameBottom;
             AdvanceColumnOrPage();
             RegisterInFlightFootnotesForSourceBlock(sourceBlockIndex);
+            cursorY = ResolveBodyWrapCursor(cursorY, itemHeight);
             while (!HasCurrentColumnContent() && cursorY - itemHeight < frameBottom() && CanDrainFootnoteReserve())
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 AdvanceColumnOrPage();
                 RegisterInFlightFootnotesForSourceBlock(sourceBlockIndex);
+                cursorY = ResolveBodyWrapCursor(cursorY, itemHeight);
             }
         }
 
@@ -1317,6 +1350,7 @@ internal sealed partial class DocxLayoutEngine
                     double breakFontSize = GetParagraphFontSize(breakParagraph);
                     double breakLineHeight = ResolveLineHeight(breakParagraph, breakFontSize, textMeasurer);
                     double paragraphAdvance = breakSpacingProfile.AppliedBeforeSpacing + breakLineHeight;
+                    cursorY = ResolveBodyWrapCursor(cursorY, paragraphAdvance);
                     if (cursorY - paragraphAdvance < CurrentFrameBottom() && (HasCurrentColumnContent() || CanDrainFootnoteReserve()))
                     {
                         AdvanceForOverflowingItem(paragraphAdvance, elementIndex);
@@ -1599,6 +1633,7 @@ internal sealed partial class DocxLayoutEngine
 
                 LayoutTable(bodyTable, CurrentTableFrameBottom, continuationTableHeight, page.Height - page.MarginTop - page.MarginBottom,
                     textMeasurer, defaultTabStopPoints, CurrentPageNumber, ref currentItems, ref cursorY, ResolveCurrentTableFrame, AdvanceTableBoundary, hasTableBoundaryContent, HasPageContent, MarkTableBoundaryContent, cancellationToken, paragraphSpacingScale, headerSourcePages, new DocxTableCellTextLinesMemo(),
+                    resolveWrapCursor: floatingWrapBandsByPage is null ? null : ResolveBodyWrapCursor,
                     resolveNoteFragments: noteAdmission is null ? null : (row, fragments) => noteAdmission.TryPlan(row, fragments,
                         NoteFrameBottom, cursorY, page.Height - page.MarginTop, cancellationToken));
                 if (scaleBaselineOffsetTransitions &&
@@ -1626,6 +1661,7 @@ internal sealed partial class DocxLayoutEngine
                 DocxTextRun markRun = DocxImplicitParagraphElement.CreateParagraphMarkRun(implicitParagraph.MarkFontSizePoints);
                 double markFontSize = markRun.EffectiveProperties.FontSize;
                 double baselineOffset = DocxLineMetrics.ResolveBodyBaselineOffset(markFontSize, markFontSize, hasExplicitLineSpacing: false);
+                cursorY = ResolveBodyWrapCursor(cursorY, markFontSize);
                 currentItems.Add(new DocxTextLineLayout(
                     string.Empty,
                     markRun,
@@ -1700,11 +1736,13 @@ internal sealed partial class DocxLayoutEngine
                         allowAutomaticMinimumGridPlacement: page.ColumnFrames.Count <= 1,
                         cancellationToken, mathEquations, knownPageCount,
                         scaleMinimumBodyAdvances: UsesPrintedBodyFrame() && unscaledTextMeasurer is IDocxLineMetricsProvider);
-                    if (cursorY - keepHeight < keepBottom)
+                    double keptTop = ResolveBodyWrapCursor(cursorY, keepHeight);
+                    if (keptTop - keepHeight < keepBottom)
                     {
                         AdvanceColumnOrPage();
                         RegisterInFlightFootnotesForSourceBlock(elementIndex);
                     }
+                    else cursorY = keptTop;
                 }
             }
 
@@ -1714,6 +1752,7 @@ internal sealed partial class DocxLayoutEngine
                 math.LineHeight * paragraphSpacingScale <= page.Height - page.MarginTop - page.MarginBottom)
             {
                 double advance = math.LineHeight * paragraphSpacingScale;
+                cursorY = ResolveBodyWrapCursor(cursorY, advance);
                 if (cursorY - advance < CurrentParagraphFrameBottom() && (HasCurrentColumnContent() || CanDrainFootnoteReserve()))
                 { AdvanceForOverflowingItem(advance, elementIndex, () => CurrentParagraphFrameBottom()); }
                 if (cursorY - advance >= CurrentParagraphFrameBottom())
@@ -1864,6 +1903,7 @@ internal sealed partial class DocxLayoutEngine
                         var bodyLineProfile = bodyLine.Profile ?? lineHeightProfile;
                         if (completeFootnoteAdmission is not null)
                             RegisterInFlightFootnotesForSourceBlock(elementIndex, line.Fragments.SelectMany(fragment => fragment.Text));
+                        cursorY = ResolveBodyWrapCursor(cursorY, line.OccupiedHeight);
                         if (cursorY - line.OccupiedHeight < CurrentParagraphFrameBottom(
                             line.EndCursor.IsComplete(atoms) ? spacingProfile.ParagraphAfterSpacing : 0d) &&
                             (HasCurrentColumnContent() || CanDrainFootnoteReserve()))
@@ -2017,6 +2057,7 @@ internal sealed partial class DocxLayoutEngine
                         admissionAdvance += scalesExactBodyAdvance ? lineHeight : nextHeight;
                     }
                     double admissionAfter = lineIndex == lines.Length - 1 || reserveTail ? spacingProfile.ParagraphAfterSpacing : 0d;
+                    cursorY = ResolveBodyWrapCursor(cursorY, extraAbove + extraBelow + admissionAdvance);
                     if (cursorY - extraAbove - extraBelow - admissionAdvance < CurrentParagraphFrameBottom(admissionAfter) &&
                         (HasCurrentColumnContent() || CanDrainFootnoteReserve()))
                     {
@@ -2312,6 +2353,7 @@ internal sealed partial class DocxLayoutEngine
                     // other overflowing item instead of painting below the margin; fit
                     // accounting stays zero-consumption so the following break still
                     // fits on the fresh page.
+                    cursorY = ResolveBodyWrapCursor(cursorY, breakSpillAfterSpacing + lineHeight);
                     bool breakSpillTurnedPage = cursorY - breakSpillAfterSpacing - lineHeight < CurrentParagraphFrameBottom() && (HasCurrentColumnContent() || CanDrainFootnoteReserve());
                     if (breakSpillTurnedPage)
                     {
@@ -2390,6 +2432,7 @@ internal sealed partial class DocxLayoutEngine
             }
             else if (paragraph.Images.Count == 0 && paragraph.InlineTextBoxes.Count == 0)
             {
+                cursorY = ResolveBodyWrapCursor(cursorY, lineHeight);
                 if (cursorY - lineHeight < CurrentParagraphFrameBottom() && (HasCurrentColumnContent() || CanDrainFootnoteReserve()))
                 {
                     AdvanceForOverflowingItem(lineHeight, elementIndex, () => CurrentParagraphFrameBottom());
@@ -2425,6 +2468,7 @@ internal sealed partial class DocxLayoutEngine
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 var (imageWidth, imageHeight) = ResolveInlineImageSize(image, width, paragraphSpacingScale);
+                cursorY = ResolveBodyWrapCursor(cursorY, imageHeight);
 
                 if (cursorY - imageHeight < CurrentFrameBottom() && (HasCurrentColumnContent() || CanDrainFootnoteReserve()))
                 {
@@ -2458,19 +2502,27 @@ internal sealed partial class DocxLayoutEngine
             foreach (DocxInlineTextBox textBox in paragraph.InlineTextBoxes)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                DocxInlineTextBoxLayout? PlaceTextBox() => CreateInlineTextBoxLayout(
-                    textBox,
-                    elementIndex,
-                    x,
-                    width,
-                    cursorY,
-                    effective.Alignment,
-                    textMeasurer,
-                    defaultTabStopPoints,
-                    paragraphSpacingScale,
-                    CurrentPageNumber(),
-                    cancellationToken,
-                    mathEquations: mathEquations, pageCount: knownPageCount);
+                DocxInlineTextBoxLayout? PlaceTextBox()
+                {
+                    var box = CreateInlineTextBoxLayout(
+                        textBox,
+                        elementIndex,
+                        x,
+                        width,
+                        cursorY,
+                        effective.Alignment,
+                        textMeasurer,
+                        defaultTabStopPoints,
+                        paragraphSpacingScale,
+                        CurrentPageNumber(),
+                        cancellationToken,
+                        mathEquations: mathEquations, pageCount: knownPageCount);
+                    if (box is null) return null;
+                    double top = ResolveBodyWrapCursor(cursorY, box.BoxHeight);
+                    double delta = top - cursorY;
+                    cursorY = top;
+                    return delta == 0d ? box : ShiftInlineTextBox(box, delta, 0d);
+                }
                 DocxInlineTextBoxLayout? textBoxLayout = PlaceTextBox();
                 while (textBoxLayout is not null && cursorY - textBoxLayout.BoxHeight < CurrentFrameBottom() &&
                     (HasCurrentColumnContent() || CanDrainFootnoteReserve()))

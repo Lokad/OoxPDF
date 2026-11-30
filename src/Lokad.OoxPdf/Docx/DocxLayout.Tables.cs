@@ -482,6 +482,7 @@ internal sealed partial class DocxLayoutEngine
         double paragraphSpacingScale,
         DocxPageNumber?[] headerSourcePages,
         DocxTableCellTextLinesMemo? cellMemo = null,
+        Func<double, double, double>? resolveWrapCursor = null,
         Func<DocxTableRow, IReadOnlyList<IReadOnlyList<DocxTextLineLayout>>, DocxTableNoteFragmentPlan?>? resolveNoteFragments = null)
     {
         IReadOnlyList<(DocxTableRow Row, int RowIndex)> headerRows = table.Rows
@@ -516,9 +517,10 @@ internal sealed partial class DocxLayoutEngine
             double rowHeight = rowHeights[rowIndex];
             bool nestedMath = HasPreparedNestedTableMath(row, frame.Context.MathEquations, cancellationToken);
             // Use the active printed frame. Advancing can change note and footer reserves.
-            double remainingPageHeight = Math.Max(0d, cursorY - getFrameBottom());
             double initialGroupHeight = rowIndex == 0 && hasFrameContent()
                 ? ResolveInitialTableRowGroupHeight(table, rowHeights, continuationContentHeight, cancellationToken) : rowHeight;
+            if (resolveWrapCursor is not null) cursorY = resolveWrapCursor(cursorY, initialGroupHeight);
+            double remainingPageHeight = Math.Max(0d, cursorY - getFrameBottom());
             // Only the additional header extent needs group admission. Ordinary
             // rows keep their admission below.
             if (initialGroupHeight > rowHeight && initialGroupHeight > remainingPageHeight)
@@ -527,6 +529,7 @@ internal sealed partial class DocxLayoutEngine
                 frame = resolveFrame();
                 rowHeights = frame.RowHeights;
                 rowHeight = rowHeights[0];
+                if (resolveWrapCursor is not null) cursorY = resolveWrapCursor(cursorY, rowHeight);
                 remainingPageHeight = Math.Max(0d, cursorY - getFrameBottom());
             }
             if (rowIndex == table.Rows.Count - 1 && rowHeight > remainingPageHeight && hasFrameContent() &&
@@ -580,6 +583,7 @@ internal sealed partial class DocxLayoutEngine
                     markBoundaryContent();
                 }
                 rowHeight = rowHeights[rowIndex];
+                if (resolveWrapCursor is not null) cursorY = resolveWrapCursor(cursorY, rowHeight);
                 remainingPageHeight = Math.Max(0d, cursorY - getFrameBottom());
             }
             if (fragmented) continue;
