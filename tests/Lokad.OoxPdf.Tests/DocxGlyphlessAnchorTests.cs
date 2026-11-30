@@ -106,28 +106,30 @@ internal static class DocxGlyphlessAnchorTests
         var resolver = new EmptyProgramResolver();
 
         foreach (var (mode, geometry) in Views())
-        foreach (var (reference, onOdd, onEven, placement, value) in new[]
+        foreach (var (authored, onOdd, onEven, placement) in new[]
         {
-            ("insideMargin", "leftMargin", "rightMargin", "posOffset", "152400"),
-            ("outsideMargin", "rightMargin", "leftMargin", "align", "center")
+            (("insideMargin", "152400"), ("leftMargin", "152400"), ("rightMargin", "152400"), "posOffset"),
+            (("outsideMargin", "center"), ("rightMargin", "center"), ("leftMargin", "center"), "align"),
+            (("page", "inside"), ("page", "left"), ("page", "right"), "align"),
+            (("margin", "outside"), ("margin", "right"), ("margin", "left"), "align")
         })
         {
             PdfPage[] expected = RenderAt(onOdd, onEven);
-            PdfPage[] actual = RenderAt(reference, reference);
+            PdfPage[] actual = RenderAt(authored, authored);
             TestAssert.Equal(2, actual.Length);
             for (int page = 0; page < actual.Length; page++)
             {
                 TestAssert.True(PaintedFrame(expected[page]).SequenceEqual(PaintedFrame(actual[page])),
-                    "Facing margins follow the physical page of each drawing.");
+                    "Facing margins and alignment follow the physical page of each drawing.");
                 TestAssert.Equal(expected[page].Content, actual[page].Content);
             }
 
-            PdfPage[] RenderAt(string odd, string even)
+            PdfPage[] RenderAt((string Reference, string Value) odd, (string Reference, string Value) even)
             {
-                positions[0].SetAttributeValue("relativeFrom", odd);
-                positions[1].SetAttributeValue("relativeFrom", even);
-                foreach (XElement position in positions)
-                    position.ReplaceNodes(new XElement(wp + placement, value));
+                positions[0].SetAttributeValue("relativeFrom", odd.Reference);
+                positions[1].SetAttributeValue("relativeFrom", even.Reference);
+                positions[0].ReplaceNodes(new XElement(wp + placement, odd.Value));
+                positions[1].ReplaceNodes(new XElement(wp + placement, even.Value));
                 parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
                 return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry);
             }

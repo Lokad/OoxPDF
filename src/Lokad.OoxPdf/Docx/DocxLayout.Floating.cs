@@ -797,8 +797,9 @@ internal sealed partial class DocxLayoutEngine
     {
         var simplePosition = drawing.SimplePositionPoints;
         bool useSimplePosition = simplePosition.HasValue;
+        string? horizontalRelativeFrom = useSimplePosition ? "page" : drawing.HorizontalRelativeFromValue?.ToLowerInvariant();
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
-            useSimplePosition ? "page" : drawing.HorizontalRelativeFromValue, anchorPage, anchorPageIndex, sourceBlock);
+            horizontalRelativeFrom, anchorPage, anchorPageIndex, sourceBlock);
         DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(
             drawing.EffectiveVerticalRelativeFromValue, anchorPage, sourceBlock);
         double? extentWidth = ReadEmuPoints(drawing.ExtentCxValue);
@@ -809,8 +810,19 @@ internal sealed partial class DocxLayoutEngine
         double? distanceBottom = ReadEmuPoints(drawing.DistanceBottomValue);
         double? distanceLeft = ReadEmuPoints(drawing.DistanceLeftValue);
         double? distanceRight = ReadEmuPoints(drawing.DistanceRightValue);
+        string? horizontalAlign = useSimplePosition ? null : drawing.HorizontalAlignValue?.ToLowerInvariant();
+        if (anchorPageIndex is { } pageIndex && horizontalRelativeFrom is "page" or "margin")
+        {
+            bool oddPage = pageIndex % 2 == 0;
+            horizontalAlign = horizontalAlign switch
+            {
+                "inside" => oddPage ? "left" : "right",
+                "outside" => oddPage ? "right" : "left",
+                _ => horizontalAlign
+            };
+        }
         DocxAnchorPlacement horizontalPlacement = ResolveHorizontalPlacement(horizontalReference, extentWidth,
-            useSimplePosition ? null : drawing.HorizontalAlignValue, horizontalOffset);
+            horizontalAlign, horizontalOffset);
         DocxAnchorPlacement verticalPlacement = ResolveVerticalPlacement(verticalReference, extentHeight,
             drawing.EffectiveVerticalAlignValue, verticalOffset);
         double? placedX = horizontalPlacement.Position;
@@ -931,7 +943,7 @@ internal sealed partial class DocxLayoutEngine
             return new DocxAnchorPlacement(null, DocxAnchorPlacementSource.MissingReferenceOrExtent);
         }
 
-        return alignValue?.ToLowerInvariant() switch
+        return alignValue switch
         {
             "left" => new DocxAnchorPlacement(reference.Start, DocxAnchorPlacementSource.Align),
             "center" => new DocxAnchorPlacement(reference.Start + Math.Max(0d, reference.Size - extentWidth.Value) / 2d, DocxAnchorPlacementSource.Align),
@@ -965,7 +977,7 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static DocxAnchorReferenceFrame? ResolveHorizontalReferenceFrame(
-        string? relativeFrom,
+        string? reference,
         DocxLayoutPage? page,
         int? pageIndex,
         DocxLayoutSourceBlockBounds? sourceBlock)
@@ -975,7 +987,6 @@ internal sealed partial class DocxLayoutEngine
             return null;
         }
 
-        string? reference = relativeFrom?.ToLowerInvariant();
         if (pageIndex is { } index)
         {
             bool oddPage = index % 2 == 0;

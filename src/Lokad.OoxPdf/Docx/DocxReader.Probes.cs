@@ -502,12 +502,13 @@ internal sealed partial class DocxReader
 
     private static bool IsSupportedHorizontalAnchorPosition(XElement? position)
     {
+        bool hasPageOwner = position?.Document?.Root?.Name.LocalName is "document" or "hdr" or "ftr";
         return IsSupportedAnchorPosition(
             position,
             relativeFrom => relativeFrom is "page" or "margin" or "column" or "leftmargin" or "rightmargin" ||
-                relativeFrom is "insidemargin" or "outsidemargin" &&
-                position?.Document?.Root?.Name.LocalName is "document" or "hdr" or "ftr",
-            static align => align is "left" or "center" or "right");
+                hasPageOwner && relativeFrom is "insidemargin" or "outsidemargin",
+            (relativeFrom, align) => align is "left" or "center" or "right" ||
+                hasPageOwner && relativeFrom is "page" or "margin" && align is "inside" or "outside");
     }
 
     private static bool IsSupportedVerticalAnchorPosition(XElement? position)
@@ -515,13 +516,13 @@ internal sealed partial class DocxReader
         return IsSupportedAnchorPosition(
             position,
             static relativeFrom => relativeFrom is "page" or "margin" or "paragraph" or "topmargin" or "bottommargin",
-            static align => align is "top" or "center" or "bottom");
+            static (_, align) => align is "top" or "center" or "bottom");
     }
 
     private static bool IsSupportedAnchorPosition(
         XElement? position,
         Func<string, bool> supportsRelativeFrom,
-        Func<string, bool> supportsAlign)
+        Func<string, string, bool> supportsAlign)
     {
         if (position is null)
         {
@@ -537,7 +538,7 @@ internal sealed partial class DocxReader
         string? align = ((string?)position.Element(WordprocessingDrawingNamespace + "align"))?.ToLowerInvariant();
         if (align is not null)
         {
-            return supportsAlign(align);
+            return supportsAlign(relativeFrom, align);
         }
 
         return long.TryParse(
