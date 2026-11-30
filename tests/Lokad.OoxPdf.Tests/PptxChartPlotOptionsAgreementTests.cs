@@ -475,11 +475,20 @@ internal static class PptxChartPlotOptionsAgreementTests
         }
     }
 
-    public static void ParsedPercentStackedAxisUsesAutomaticTenth()
+    public static void ParsedPercentStackedAxisUsesTheResolvedRangeForAutomaticUnits()
     {
-        object options = ReadValueAxisRenderOptions(LoadAxis(""), percentStacked: true);
-        object units = TestAssert.NotNull(options.GetType().GetProperty("Units")!.GetValue(options));
-        TestAssert.Equal(0.1d, (double?)units.GetType().GetProperty("MajorUnit")!.GetValue(units));
+        foreach (var (minimum, axis, expected) in new[]
+        {
+            (0d, "", 0.1d),
+            (-0.2d, "", 0.2d),
+            (-0.2d, """<c:majorUnit val="0.125"/>""", 0.125d),
+        })
+        {
+            object options = ReadValueAxisRenderOptions(LoadAxis(axis), percentStacked: true,
+                extents: new PptxRenderer.ChartValueExtents(minimum, 1d));
+            object units = TestAssert.NotNull(options.GetType().GetProperty("Units")!.GetValue(options));
+            TestAssert.Equal<double?>(expected, (double?)units.GetType().GetProperty("MajorUnit")!.GetValue(units));
+        }
     }
 
     public static void ParsedAxisGridlineOptionsKeepVisibilityAndStroke()
@@ -520,10 +529,11 @@ internal static class PptxChartPlotOptionsAgreementTests
         TestAssert.Equal(null, Property(emptyStyle, "Minor"));
     }
 
-    private static object ReadValueAxisRenderOptions(PptxSceneChartAxis? axis, bool percentStacked = false) =>
+    private static object ReadValueAxisRenderOptions(PptxSceneChartAxis? axis, bool percentStacked = false,
+        PptxRenderer.ChartValueExtents? extents = null) =>
         TestAssert.NotNull(Invoke("ReadSceneChartValueAxisRenderOptions",
             [typeof(PptxSceneChartAxis), typeof(PptxRenderer.ChartValueExtents), typeof(bool)],
-            [axis, new PptxRenderer.ChartValueExtents(-5d, 5d), percentStacked]));
+            [axis, extents ?? new PptxRenderer.ChartValueExtents(-5d, 5d), percentStacked]));
 
     public static void ParsedAxisVisibilityKeepsAbsentDeletedAndUnknownDefaults()
     {

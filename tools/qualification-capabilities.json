@@ -4750,7 +4750,7 @@
     "=ParsedAxisNumericOptionsKeepUnitsAndOrientation",
     "=ParsedAxisGridlineOptionsKeepVisibilityAndStroke",
     "=ParsedValueAxisCrossingKeepsAuthoredPrecedence",
-    "=ParsedPercentStackedAxisUsesAutomaticTenth",
+    "=ParsedPercentStackedAxisUsesTheResolvedRangeForAutomaticUnits",
     "PptxScatterAndBubble",
     "PptxScatterDirections",
     "PptxBubbleLabelPlacement",
@@ -4770,7 +4770,7 @@
     "=ParsedAxisNumericOptionsKeepUnitsAndOrientation",
     "=ParsedAxisGridlineOptionsKeepVisibilityAndStroke",
     "=ParsedValueAxisCrossingKeepsAuthoredPrecedence",
-    "=ParsedPercentStackedAxisUsesAutomaticTenth",
+    "=ParsedPercentStackedAxisUsesTheResolvedRangeForAutomaticUnits",
     "PptxPointAxisFallback",
     "ConvertPptxObservesCancellationAfterWorkBegins",
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
@@ -4784,7 +4784,7 @@
     "=ParsedAxisNumericOptionsKeepUnitsAndOrientation",
     "=ParsedAxisGridlineOptionsKeepVisibilityAndStroke",
     "=ParsedValueAxisCrossingKeepsAuthoredPrecedence",
-    "=ParsedPercentStackedAxisUsesAutomaticTenth",
+    "=ParsedPercentStackedAxisUsesTheResolvedRangeForAutomaticUnits",
     "PptxSyntheticChartAxisTickLabelOptionsUsePortableFontSemantics",
     "PptxAutomaticColumnInsetsRespectHiddenAndOppositeAxisLabels",
     "PptxHorizontalFrame",
@@ -6040,7 +6040,7 @@
     "FontLeasesAdmissionRefusalNeverRetriesOrBecomesFontFallback",
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents",
     "PptxSourceIntervalsShareAutomaticUnitsAcrossLineAndArea",
-    "ParsedPercentStackedAxisUsesAutomaticTenth"
+    "ParsedPercentStackedAxisUsesTheResolvedRangeForAutomaticUnits"
   ],
   "pptx-line-point-style": [
     "PptxSceneBuilderBuildsResolvedNodeLists",
@@ -6191,7 +6191,7 @@
     "PortableRenderingPptxPreservesCompositeChartAndText",
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents",
     "ParsedAxisGridlineOptionsKeepVisibilityAndStroke",
-    "ParsedPercentStackedAxisUsesAutomaticTenth",
+    "ParsedPercentStackedAxisUsesTheResolvedRangeForAutomaticUnits",
     "PptxBubbleSceneScaleAndRejectedDeclarationsKeepOwnership",
     "PptxScatterAndBubbleIntervalsUseAuthoredMinima",
     "PptxScatterAndBubbleMarksAndGridsShareSourceIntervals",
@@ -16890,7 +16890,7 @@
     "PptxChartUnknownGroupingUsesSceneAuthoritativeDefault",
     "PptxChartUnknownScatterStyleKeepsSceneLineConnectionDefault",
     "ParsedAxisVisibilityKeepsAbsentDeletedAndUnknownDefaults",
-    "ParsedPercentStackedAxisUsesAutomaticTenth",
+    "ParsedPercentStackedAxisUsesTheResolvedRangeForAutomaticUnits",
     "PptxChartMissingSceneAxesDoNotFallBackToMismatchedXmlAxes",
     "BarScalarOptionsFollowSourceDefaultsAndClamps",
     "PptxChartVerticalValueAxisAutoTicksUseOfficeDenseDefault",
