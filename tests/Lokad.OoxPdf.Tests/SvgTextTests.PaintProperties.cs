@@ -1176,10 +1176,8 @@ internal static partial class SvgTextTests
             """ + neighbors), pdf =>
         {
             TestAssert.DoesNotContain("1 0 0 rg", pdf);
-            TestAssert.DoesNotContain("0 1 0 rg", pdf);
-            TestAssert.DoesNotContain("0 1 1 rg", pdf);
             TestAssert.Equal(9, LabelPaths(pdf));
-        }, "0 0 1 rg", "1 1 0 rg");
+        }, "0 0 1 rg", "1 1 0 rg", "/ca 0 /CA 1");
 
         var diagnostics = new List<OoxPdfDiagnostic>();
         string expression = Svg("""
