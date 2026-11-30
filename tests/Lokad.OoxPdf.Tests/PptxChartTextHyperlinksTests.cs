@@ -461,7 +461,7 @@ internal static partial class PptxChartTextHyperlinksTests
             var chart = XElement.Parse(AxisTitleChart("l", run, layout));
             XElement title = chart.Descendants(c + "title").Single();
             if (ellipsis)
-                title.Descendants(OoxNamespaces.DrawingNamespace + "bodyPr").Single().SetAttributeValue("vertOverflow", "ellipsis");
+                RequestChartTitleEllipsis(title);
             if (!axis)
             {
                 title.Remove();
@@ -494,9 +494,16 @@ internal static partial class PptxChartTextHyperlinksTests
         (IReadOnlyList<PdfPage> Pages, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(string text)
         {
             var chart = XElement.Parse(AxisTitleChart("l", $"""<a:r><a:rPr sz="1800"/><a:t>{text}</a:t></a:r>"""));
-            chart.Descendants(OoxNamespaces.DrawingNamespace + "bodyPr").Single().SetAttributeValue("vertOverflow", "ellipsis");
+            RequestChartTitleEllipsis(chart.Descendants(OoxNamespaces.ChartNamespace + "title").Single());
             return RenderChartTitlePage("", null, chart.ToString(), resolver);
         }
+    }
+
+    private static void RequestChartTitleEllipsis(XElement title)
+    {
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        title.Add(new XElement(OoxNamespaces.ChartNamespace + "txPr",
+            new XElement(a + "bodyPr", new XAttribute("vertOverflow", "ellipsis")), new XElement(a + "p")));
     }
 
     private const string AxisTitleRelationships = """
