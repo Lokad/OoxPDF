@@ -606,6 +606,7 @@
     "DocxParagraphLayoutUsesAuthoredCenterTabStops",
     "DocxParagraphLayoutUsesAuthoredDecimalTabStops",
     "DocxParagraphLayoutDoesNotUseBarOrClearTabsAsPositioningStops",
+    "=DocxPositionalTabsPreserveWordsAcrossStoriesAndViews",
     "DocxInlineCompositionInheritedIntegralLimitsKeepWordContainerPlacement",
     "PortableRenderingInheritedIntegralLimitsKeepContentDefaultsAndNeutralOrigins",
     "DocxContainerTableGrids",

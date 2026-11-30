@@ -2234,6 +2234,13 @@ internal sealed partial class DocxReader
             return "\t";
         }
 
+        // Absolute tabs use a container-relative anchor rather than the
+        // ordinary tab grid. Preserve the word boundary in the fallback.
+        if (child.Name == WordprocessingNamespace + "ptab")
+        {
+            return " ";
+        }
+
         if (child.Name == WordprocessingNamespace + "noBreakHyphen")
         {
             return "\u2011";

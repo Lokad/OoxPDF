@@ -53,7 +53,8 @@ internal sealed partial class DocxReader
         void Emit(string id, string feature, string diagnosticPartName = "", string fallback = "Ignored")
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string key = id is "DOCX_UNSUPPORTED_EQUATION" or "DOCX_UNSUPPORTED_SYMBOL" or "DOCX_INLINE_BIDI_APPROXIMATION"
+            string key = id is "DOCX_UNSUPPORTED_EQUATION" or "DOCX_UNSUPPORTED_SYMBOL" or
+                "DOCX_INLINE_BIDI_APPROXIMATION" or "DOCX_POSITIONAL_TAB_APPROXIMATION"
                 ? id + "\0" + diagnosticPartName : id;
             if (!emitted.Add(key))
             {
@@ -63,7 +64,7 @@ internal sealed partial class DocxReader
             diagnosticSink(new OoxPdfDiagnostic(
                 id,
                 OoxPdfSeverity.Warning,
-                fallback is "Approximated" or "Source order"
+                fallback is "Approximated" or "Source order" or "Space"
                     ? $"DOCX feature '{feature}' was detected and approximated."
                     : $"Unsupported DOCX feature '{feature}' was detected and ignored or approximated.",
                 diagnosticPartName.Length == 0 ? partName : diagnosticPartName,
@@ -89,16 +90,22 @@ internal sealed partial class DocxReader
                 .Concat(EnumerateDrawingPayload(probeDocument, WordprocessingNamespace + "bdo", cancellationToken));
             foreach (XElement source in directionalScopes)
             {
-                if (!source.HasElements) continue;
-                XName? owner = source.Ancestors().FirstOrDefault(ancestor => !IsVisibleRunContainer(ancestor, revisionFilteringMarkupMode))?.Name;
-                if ((owner == WordprocessingNamespace + "p" || DocxMathParser.IsMathRow(owner)) &&
-                    !IsInsideExcludedRevisionContainer(source, revisionFilteringMarkupMode) &&
-                    !source.Ancestors(WordprocessingNamespace + "tr").Any(row => !IsIncludedTableRow(row, revisionFilteringMarkupMode, cancellationToken)))
+                if (source.HasElements && HasIncludedInlineOwner(source, source.Ancestors()))
                 {
                     Emit("DOCX_INLINE_BIDI_APPROXIMATION", "inline bidirectional direction", probePartName, "Source order");
                     break;
                 }
             }
+            foreach (XElement tab in EnumerateDrawingPayload(probeDocument, WordprocessingNamespace + "ptab", cancellationToken))
+            {
+                if (tab.Parent is { } run && run.Name == WordprocessingNamespace + "r" &&
+                    HasIncludedInlineOwner(tab, run.Ancestors()))
+                {
+                    Emit("DOCX_POSITIONAL_TAB_APPROXIMATION", "absolute alignment tab", probePartName, "Space");
+                    break;
+                }
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             if (HasUnsupportedComplexFields(probeDocument, revisionFilteringMarkupMode, cancellationToken))
             {
@@ -132,6 +139,14 @@ internal sealed partial class DocxReader
                 Emit("DOCX_UNSUPPORTED_SMARTART", "SmartArt diagram payload", probePartName, "Ignored");
             }
 
+        }
+
+        bool HasIncludedInlineOwner(XElement source, IEnumerable<XElement> ancestors)
+        {
+            XName? owner = ancestors.FirstOrDefault(ancestor => !IsVisibleRunContainer(ancestor, revisionFilteringMarkupMode))?.Name;
+            return (owner == WordprocessingNamespace + "p" || DocxMathParser.IsMathRow(owner)) &&
+                !IsInsideExcludedRevisionContainer(source, revisionFilteringMarkupMode) &&
+                !source.Ancestors(WordprocessingNamespace + "tr").Any(row => !IsIncludedTableRow(row, revisionFilteringMarkupMode, cancellationToken));
         }
 
         void EmitDrawingPayloadDiagnostics(XDocument probeDocument, string probePartName,
