@@ -31,6 +31,34 @@ internal static partial class PptxTableMergeTests
         }
     }
 
+    public static void PptxRightToLeftTableKeepsMergedCellAndTailWidths()
+    {
+        foreach (bool rightToLeft in new[] { false, true })
+        {
+            WithSlide("rectangle", slide =>
+            {
+                slide.Descendants(A + "tblPr").Single().SetAttributeValue("rtl", rightToLeft ? "1" : "0");
+                foreach (var (column, width) in slide.Descendants(A + "gridCol").Zip(new[] { 72, 144, 216 }))
+                    column.SetAttributeValue("w", width * 12700);
+            }, path =>
+            {
+                var (document, package) = Read(path);
+                using (package)
+                {
+                    var renderer = new PptxRenderer(new TestFaceFontResolver());
+                    PdfPage page = renderer.RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+                    var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true).ToArray();
+                    double mergedX = shows.Single(show => show.Text == "Merged block").X;
+                    double tailX = shows.Single(show => show.Text == "Right tail").X;
+                    double belowX = shows.Single(show => show.Text == "Below right").X;
+                    Near(216d, Math.Abs(mergedX - tailX), .001d, "The merged span and its neighboring cell each occupy 216pt.");
+                    Near(tailX, belowX, .001d, "The two rows use the same physical column edge.");
+                    TestAssert.Equal(rightToLeft, tailX < mergedX);
+                }
+            });
+        }
+    }
+
     public static void PptxMergedTableColumnsKeepStyleAndLinkOwnership()
     {
         var (document, package) = Read(Case("styled-body.pptx"));

@@ -15,7 +15,7 @@ internal sealed partial class PptxRenderer
             .Any(cell => cell.Borders.HasExplicitBorder);
     }
 
-    private static void StrokeDefaultTableGrid(PdfGraphicsBuilder graphics, double x, double yTop, double width, double height, IReadOnlyList<double> columnWidths, IReadOnlyList<double> rowTops, PptxSceneTableStyle tableStyle, int rowCount, bool[,] skippedVerticalGridSegments, bool[,] skippedHorizontalGridSegments)
+    private static void StrokeDefaultTableGrid(PdfGraphicsBuilder graphics, double x, double yTop, double width, double height, IReadOnlyList<double> columnEdges, IReadOnlyList<double> rowTops, PptxSceneTableStyle tableStyle, int rowCount, bool[,] skippedVerticalGridSegments, bool[,] skippedHorizontalGridSegments)
     {
         if (tableStyle.HasStyle)
         {
@@ -26,13 +26,10 @@ internal sealed partial class PptxRenderer
             graphics.SetStrokeRgb(0, 0, 0);
         }
 
-        double cursorX = x;
         graphics.SetLineWidth(1d);
-        StrokeDefaultVerticalGridLine(graphics, cursorX, yTop, height, rowTops, skippedVerticalGridSegments, 0);
-        for (int columnIndex = 0; columnIndex < columnWidths.Count; columnIndex++)
+        for (int boundary = 0; boundary < columnEdges.Count; boundary++)
         {
-            cursorX += columnWidths[columnIndex];
-            StrokeDefaultVerticalGridLine(graphics, cursorX, yTop, height, rowTops, skippedVerticalGridSegments, columnIndex + 1);
+            StrokeDefaultVerticalGridLine(graphics, columnEdges[boundary], yTop, height, rowTops, skippedVerticalGridSegments, boundary);
         }
 
         for (int i = 0; i < rowTops.Count; i++)
@@ -41,7 +38,7 @@ internal sealed partial class PptxRenderer
                 tableStyle.FirstRow &&
                 rowCount > 1;
             graphics.SetLineWidth(firstRowBoundary ? 3d : 1d);
-            StrokeDefaultHorizontalGridLine(graphics, x, width, rowTops[i], columnWidths, skippedHorizontalGridSegments, i);
+            StrokeDefaultHorizontalGridLine(graphics, x, width, rowTops[i], columnEdges, skippedHorizontalGridSegments, i);
         }
     }
 
@@ -81,7 +78,7 @@ internal sealed partial class PptxRenderer
         }
     }
 
-    private static void StrokeDefaultHorizontalGridLine(PdfGraphicsBuilder graphics, double x, double width, double y, IReadOnlyList<double> columnWidths, bool[,] skippedSegments, int boundaryIndex)
+    private static void StrokeDefaultHorizontalGridLine(PdfGraphicsBuilder graphics, double x, double width, double y, IReadOnlyList<double> columnEdges, bool[,] skippedSegments, int boundaryIndex)
     {
         if (boundaryIndex == 0 || boundaryIndex == skippedSegments.GetLength(0) - 1)
         {
@@ -90,13 +87,7 @@ internal sealed partial class PptxRenderer
         }
 
         int columnCount = skippedSegments.GetLength(1);
-        var columnLefts = new double[columnCount + 1];
-        columnLefts[0] = x;
-        for (int i = 0; i < columnCount; i++)
-        {
-            columnLefts[i + 1] = columnLefts[i] + columnWidths[i];
-        }
-
+        double direction = columnEdges[0] <= columnEdges[^1] ? 1d : -1d;
         int columnIndex = 0;
         while (columnIndex < columnCount)
         {
@@ -116,13 +107,9 @@ internal sealed partial class PptxRenderer
                 columnIndex++;
             }
 
-            double x1 = startColumn == 0
-                ? columnLefts[startColumn]
-                : columnLefts[startColumn] - 0.5d;
-            double x2 = columnIndex == columnCount
-                ? columnLefts[columnIndex]
-                : columnLefts[columnIndex] + 0.5d;
-            graphics.StrokeLine(x1, y, x2, y);
+            double start = columnEdges[startColumn] - (startColumn == 0 ? 0d : 0.5d * direction);
+            double end = columnEdges[columnIndex] + (columnIndex == columnCount ? 0d : 0.5d * direction);
+            graphics.StrokeLine(Math.Min(start, end), y, Math.Max(start, end), y);
         }
     }
 

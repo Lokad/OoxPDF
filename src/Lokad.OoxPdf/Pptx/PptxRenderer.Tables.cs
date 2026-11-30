@@ -55,7 +55,7 @@ internal sealed partial class PptxRenderer
         double YTop,
         double Width,
         double Height,
-        IReadOnlyList<double> ColumnWidths,
+        IReadOnlyList<double> ColumnEdges,
         IReadOnlyList<double> RowTops,
         PptxSceneTableStyle TableStyle,
         int RowCount,
@@ -231,6 +231,15 @@ internal sealed partial class PptxRenderer
 
         var (rowHeights, textMeasurements, grewToFitText) = await ResolveTableRowHeightsAsync(context, table, rawColumnWidths, rawRowHeights,
             columnScale, frameHeight, tableHeightSlackFactor, colorMap).ConfigureAwait(false);
+        // Edges follow logical column order. Cells, fills and both components
+        // of the default grid read the same physical coordinates.
+        var columnEdges = new double[rawColumnWidths.Count + 1];
+        columnEdges[0] = table.RightToLeft ? frameX + frameWidth : frameX;
+        double signedColumnScale = table.RightToLeft ? -columnScale : columnScale;
+        for (int column = 0; column < rawColumnWidths.Count; column++)
+        {
+            columnEdges[column + 1] = columnEdges[column] + rawColumnWidths[column] * signedColumnScale;
+        }
         double yTop = frameTop;
         var rowTops = new double[rows.Count + 1];
         var skippedVerticalGridSegments = new bool[rawColumnWidths.Count + 1, rows.Count];
@@ -243,8 +252,6 @@ internal sealed partial class PptxRenderer
             double rowHeight = rowHeights[rowIndex];
             IReadOnlyList<PptxSceneTableCell> cells = rows[rowIndex].Cells;
 
-            double cellX = frameX;
-            int nextColumn = 0;
             foreach (PptxSceneTableCell sceneCell in cells)
             {
                 if (sceneCell.IsMergedContinuation) { continue; }
@@ -254,13 +261,9 @@ internal sealed partial class PptxRenderer
                     break;
                 }
 
-                while (nextColumn < columnIndex)
-                {
-                    cellX += rawColumnWidths[nextColumn++] * columnScale;
-                }
-
                 int columnSpan = Math.Min(sceneCell.ColumnSpan, rawColumnWidths.Count - columnIndex);
                 int rowSpan = Math.Min(sceneCell.RowSpan, rows.Count - rowIndex);
+                double cellX = Math.Min(columnEdges[columnIndex], columnEdges[columnIndex + columnSpan]);
                 for (int boundary = columnIndex + 1; boundary < columnIndex + columnSpan; boundary++)
                 {
                     skippedVerticalGridSegments[boundary, rowIndex] = true;
@@ -320,8 +323,6 @@ internal sealed partial class PptxRenderer
                         textClippedCellCount++;
                     }
                 }
-                cellX += columnWidth;
-                nextColumn = columnIndex + columnSpan;
             }
 
             yTop -= rowHeight;
@@ -336,7 +337,7 @@ internal sealed partial class PptxRenderer
                 frameTop,
                 frameWidth,
                 paintedTableHeight,
-                rawColumnWidths.Select(width => width * columnScale).ToArray(),
+                columnEdges,
                 rowTops,
                 tableStyle,
                 rows.Count,
@@ -544,7 +545,7 @@ internal sealed partial class PptxRenderer
                 defaultGrid.YTop,
                 defaultGrid.Width,
                 defaultGrid.Height,
-                defaultGrid.ColumnWidths,
+                defaultGrid.ColumnEdges,
                 defaultGrid.RowTops,
                 defaultGrid.TableStyle,
                 defaultGrid.RowCount,

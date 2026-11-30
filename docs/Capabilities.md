@@ -84,7 +84,8 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
 - Horizontal table cells can grow their rows to fit text. Following rows
   keep their declared heights in tightly framed tables. Authored clipping
   remains supported, and `PPTX_TABLE_CELL_TEXT_CLIPPED` reports completely
-  omitted cell text.
+  omitted cell text. DrawingML right-to-left grids position logical columns
+  from the right edge, including merged cells and their borders.
 - Solid fills and uniform-alpha linear gradients use slide, layout and
   master background precedence, including theme fill references.
   Other referenced paints, mixed-alpha gradients and title-relative

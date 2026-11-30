@@ -822,7 +822,8 @@
     "PptxSyntheticTableRendersGridAndText",
     "PptxSyntheticTableMerged",
     "PptxMergedTableNeighborsKeepAllSourceContent",
-    "PptxMergedTableColumnsKeepStyleAndLinkOwnership"
+    "PptxMergedTableColumnsKeepStyleAndLinkOwnership",
+    "PptxRightToLeftTableKeepsMergedCellAndTailWidths"
   ],
   "pptx-table-paint-ownership": [
     "PptxTableCellFillsKeepExplicitRemovalAndDirectAlpha",

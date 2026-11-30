@@ -18,6 +18,7 @@ internal sealed partial class PptxSceneBuilder
             rowHeights,
             ReadTableRows(table, theme, colorMap, style, rowHeights.Count, columnWidths.Count),
             style,
+            ReadTablePropertyFlag(table?.Element(DrawingNamespace + "tblPr"), "rtl"),
             table);
     }
 

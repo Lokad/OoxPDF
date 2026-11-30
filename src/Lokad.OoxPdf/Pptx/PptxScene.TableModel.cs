@@ -7,6 +7,7 @@ internal sealed record PptxSceneTable(
     IReadOnlyList<double> RowHeights,
     IReadOnlyList<PptxSceneTableRow> Rows,
     PptxSceneTableStyle Style,
+    bool RightToLeft,
     XElement? Source);
 
 internal readonly record struct PptxSceneTableStyle(
