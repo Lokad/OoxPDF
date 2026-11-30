@@ -671,6 +671,7 @@
     "=SvgAbsoluteViewportAndShapeLengthsMatchUserUnits",
     "=SvgPercentageDashLengthsMatchViewportUnitsInBothFormats",
     "=SvgDashOffsetsAndWhitespacePreserveSignedStrokePhaseInBothFormats",
+    "=SvgInvalidStrokeKeywordsPreserveWidthsAndDashesInBothFormats",
     "=SvgPointListsWithTrailingCoordinateKeepCompletePairsInBothFormats",
     "=SvgSmoothCubicsMatchExplicitCurvesInBothFormats",
     "=SvgQuadraticCurvesMatchExplicitCubicsInBothFormats",

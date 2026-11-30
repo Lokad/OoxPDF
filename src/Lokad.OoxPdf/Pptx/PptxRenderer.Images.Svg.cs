@@ -2444,7 +2444,10 @@ internal sealed partial class PptxRenderer
         bool visibility = name.Equals("visibility", StringComparison.OrdinalIgnoreCase);
         bool fillRule = name.Equals("fill-rule", StringComparison.OrdinalIgnoreCase);
         bool display = name.Equals("display", StringComparison.OrdinalIgnoreCase);
-        if (!visibility && !fillRule && !display)
+        bool strokeLength = name.Equals("stroke-width", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("stroke-dashoffset", StringComparison.OrdinalIgnoreCase);
+        bool dashArray = name.Equals("stroke-dasharray", StringComparison.OrdinalIgnoreCase);
+        if (!visibility && !fillRule && !display && !strokeLength && !dashArray)
         {
             return false;
         }
@@ -2470,6 +2473,11 @@ internal sealed partial class PptxRenderer
         {
             return !token.Equals("evenodd", StringComparison.OrdinalIgnoreCase) &&
                 !token.Equals("nonzero", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (strokeLength || dashArray)
+        {
+            return strokeLength || !token.Equals("none", StringComparison.OrdinalIgnoreCase);
         }
 
         // Single-keyword CSS display values. SVG only needs the resulting

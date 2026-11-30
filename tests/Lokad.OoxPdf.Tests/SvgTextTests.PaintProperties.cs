@@ -1010,6 +1010,37 @@ internal static partial class SvgTextTests
         }
     }
 
+    public static void SvgInvalidStrokeKeywordsPreserveWidthsAndDashesInBothFormats()
+    {
+        AssertSvgPaintInBothFormats(Picture(false), Picture(true), pdf =>
+            TestAssert.Equal(2, Regex.Matches(pdf, @"\[[\d.]+ [\d.]+ \] [-\d.]+ d\r?\n").Count),
+            "1 0 0 RG", "/PatternType 2", "0 1 0 RG", "1 0 1 RG");
+
+        static string Picture(bool competing)
+        {
+            string width = competing ? "style=\"stroke-width:bogus\"" : "";
+            string inherited = competing ? "stroke-width=\"bogus\"" : "";
+            string array = competing ? ";stroke-dasharray:bogus !important" : "";
+            string offset = competing ? "style=\"stroke-dashoffset:bogus\"" : "";
+            return Svg($"""
+                <defs>
+                  <linearGradient id="stroke" gradientUnits="userSpaceOnUse" x1="14" x2="150" y1="0" y2="0">
+                    <stop stop-color="blue"/><stop offset="1" stop-color="cyan"/>
+                  </linearGradient>
+                </defs>
+                <path d="M14 12 H150" fill="none" stroke="red" stroke-width="6" {width}/>
+                <g stroke-width="6"><path d="M14 29 H150" fill="none" stroke="url(#stroke)" {inherited}/></g>
+                <path d="M14 47 H150" fill="none" stroke="lime" stroke-width="4"
+                      style="stroke-dasharray:14 10{array}"/>
+                <path d="M14 65 H150" fill="none" stroke="magenta" stroke-width="4"
+                      stroke-dasharray="14 10" stroke-dashoffset="2" {offset}/>
+                <path d="M164 12 H190" fill="none" stroke="orange" stroke-width="6" style="stroke-width:0"/>
+                <path d="M164 29 H190" fill="none" stroke="brown" stroke-width="6"
+                      stroke-dasharray="14 10" style="stroke-dasharray:none"/>
+                """);
+        }
+    }
+
     public static void SvgPointListsWithTrailingCoordinateKeepCompletePairsInBothFormats()
     {
         AssertSvgPaintInBothFormats(Picture("", ""), Picture(" 80", " 140"),
