@@ -811,6 +811,7 @@ internal static partial class SvgTextTests
             <g transform="matrix(1 0 0 1 185 32)"><rect width="44" height="24" fill="cyan"/></g>
             <rect width="44" height="24" fill="blue" transform="translate(246 20)"/>
             <rect width="44" height="24" fill="yellow" transform="translate(304 20)"/>
+            <rect width="44" height="24" fill="magenta" transform="translate(304 60)"/>
             """);
         string inline = Svg("""
             <defs><rect id="chip" width="44" height="24" fill="cyan"/></defs>
@@ -820,8 +821,10 @@ internal static partial class SvgTextTests
             <rect width="44" height="24" fill="blue" transform="translate(246 20)" style="transform:matrix(1,0,0,1,800%,0)"/>
             <rect width="44" height="24" fill="yellow" transform="translate(304 20)"
                 style="transform:matrix(1,0,0,1,800,0);transform-origin:center"/>
+            <rect width="44" height="24" fill="magenta" transform="translate(304 60)"
+                style="transform:matrix(1,0,.25,1,800,0);transform-origin:initial"/>
             """);
-        AssertSvgPaintInBothFormats(literal, inline, "1 0 0 rg", "0 1 0 rg", "0 1 1 rg", "0 0 1 rg", "1 1 0 rg");
+        AssertSvgPaintInBothFormats(literal, inline, "1 0 0 rg", "0 1 0 rg", "0 1 1 rg", "0 0 1 rg", "1 1 0 rg", "1 0 1 rg");
     }
 
     public static void SvgLocalShapeGroupsResolveNestedPaintServersFromTheirSource()

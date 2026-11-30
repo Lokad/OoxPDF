@@ -3996,7 +3996,9 @@ internal sealed partial class PptxRenderer
         if (IsSvgInlineIdentityTransform(value)) return true;
 
         if (!value.StartsWith("matrix(", StringComparison.OrdinalIgnoreCase) || value[^1] != ')' ||
-            !HasDefaultCoordinates("transform-origin") || !HasDefaultCoordinates("transform-box")) return false;
+            ReadSvgPresentationAttribute(element, style, "transform-origin") is not null ||
+            ReadSvgPresentationAttribute(element, style, "transform-box") is { } box &&
+                !IsSvgNonInheritedDefault(box.AsSpan().Trim())) return false;
 
         // The CSS function requires six comma-separated numbers. After checking
         // its syntax, use the same matrix composition as the SVG attribute.
@@ -4011,9 +4013,6 @@ internal sealed partial class PptxRenderer
 
         transform = value.StartsWith("matrix(", StringComparison.Ordinal) ? value : "matrix" + value[6..];
         return true;
-
-        bool HasDefaultCoordinates(string name) => ReadSvgPresentationAttribute(element, style, name) is not { } coordinate ||
-            IsSvgNonInheritedDefault(coordinate.AsSpan().Trim());
     }
 
     private static bool IsSvgInlineIdentityTransform(ReadOnlySpan<char> text) =>
