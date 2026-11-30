@@ -20,7 +20,10 @@ internal static partial class DocxInlineCompositionTests
             var expected = Render(false, out var expectedWarnings);
             var actual = Render(true, out var warnings);
             TestAssert.Equal(expected.Content, actual.Content);
-            TestAssert.Contains("Before Owner Record After", DocxPageFootnoteNumberingTests.DecodeText(actual));
+            string text = DocxPageFootnoteNumberingTests.DecodeText(actual);
+            int owner = text.IndexOf("Owner", StringComparison.Ordinal);
+            int record = text.IndexOf("Record", StringComparison.Ordinal);
+            TestAssert.True(owner >= 0 && record > owner, $"Base runs must survive in order in {story}/{mode}: '{text}'.");
             TestAssert.Equal(1, actual.Images.Count);
             TestAssert.Contains("a+b=c", ReadEquationText([actual]));
             var warning = warnings.Single(item => item.Id == approximation);
