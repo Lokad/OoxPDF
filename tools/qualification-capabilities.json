@@ -19170,6 +19170,7 @@
     "PptxLineLabelsReserveAuthoredMarkerExtentInEachPosition"
   ],
   "pptx-text-oracle-portability": [
+    "=PptxRightToLeftTextColumnsKeepEachLabelVisible",
     "PptxWrappedNoBreakClusterKeepsInkAndLinkInNextColumn",
     "PptxWrappedNoBreakPhrasePreservesMeasuredAdvances",
     "PptxSyntheticTextBoxNoBreakSpaceKeepsWrappedClusterTogether",

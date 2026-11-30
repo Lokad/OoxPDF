@@ -174,12 +174,7 @@ internal sealed partial class PptxRenderer
     private static void MoveToNextColumnIfNeeded(
         ref double cursorLineTop,
         ref int columnIndex,
-        ref double columnStartX,
         ref int linesInCurrentColumn,
-        double firstColumnTop,
-        double frameTextX,
-        double columnWidth,
-        double columnSpacing,
         int columnCount,
         PptxTextFlowBox box,
         PptxTextVerticalOverflow verticalOverflow,
@@ -206,27 +201,22 @@ internal sealed partial class PptxRenderer
             {
                 return;
             }
-
-            columnIndex++;
-            columnStartX = frameTextX + columnIndex * (columnWidth + columnSpacing);
-            cursorLineTop = firstColumnTop;
-            linesInCurrentColumn = 0;
-            return;
         }
-
-        double bottom = box.CursorTop - box.TextHeight;
-        double nextLineThreshold = verticalOverflow == PptxTextVerticalOverflow.Overflow &&
-            columnBreakMode == PptxTextColumnBreakMode.OverflowBalance
-            ? cursorLineTop
-            : cursorLineTop - lineAdvance;
-        if (nextLineThreshold >= bottom - PptxTextMetricRules.TextStateTolerance)
+        else
         {
-            return;
+            double bottom = box.CursorTop - box.TextHeight;
+            double nextLineThreshold = verticalOverflow == PptxTextVerticalOverflow.Overflow &&
+                columnBreakMode == PptxTextColumnBreakMode.OverflowBalance
+                ? cursorLineTop
+                : cursorLineTop - lineAdvance;
+            if (nextLineThreshold >= bottom - PptxTextMetricRules.TextStateTolerance)
+            {
+                return;
+            }
         }
 
         columnIndex++;
-        columnStartX = frameTextX + columnIndex * (columnWidth + columnSpacing);
-        cursorLineTop = firstColumnTop;
+        cursorLineTop = box.CursorTop;
         linesInCurrentColumn = 0;
     }
 

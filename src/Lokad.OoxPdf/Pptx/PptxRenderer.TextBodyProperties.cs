@@ -17,6 +17,8 @@ internal sealed partial class PptxRenderer
             ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "numCol");
         (string? columnSpacingValue, PptxTextBodyPropertySource columnSpacingSource) =
             ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "spcCol");
+        (string? rightToLeftColumns, _) =
+            ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "rtlCol");
         int columnCount = int.TryParse(columnCountValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int count)
             ? Math.Clamp(count, 1, 16) : 1;
         double columnSpacing = long.TryParse(columnSpacingValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out long spacing)
@@ -76,6 +78,7 @@ internal sealed partial class PptxRenderer
             rotationSource)
         {
             AutofitMode = ParseTextAutofitMode(autofitMode),
+            RightToLeftColumns = OoxBoolean.IsTrue(rightToLeftColumns),
             ClipsHorizontalOverflow = string.Equals(horizontalOverflow, "clip", StringComparison.OrdinalIgnoreCase) ? true :
                 string.Equals(horizontalOverflow, "overflow", StringComparison.OrdinalIgnoreCase) ? false : null
         };

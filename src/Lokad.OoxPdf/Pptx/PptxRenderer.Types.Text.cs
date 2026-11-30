@@ -297,6 +297,7 @@ internal sealed partial class PptxRenderer
         PptxTextBodyPropertySource RotationDegreesSource)
     {
         public PptxTextAutofitMode AutofitMode { get; init; } = PptxTextAutofitMode.Absent;
+        public bool RightToLeftColumns { get; init; }
         public bool? ClipsHorizontalOverflow { get; init; }
         // The existing frame fallback applies when there is no recognized
         // horizontal setting. An explicit overflow leaves that axis open.

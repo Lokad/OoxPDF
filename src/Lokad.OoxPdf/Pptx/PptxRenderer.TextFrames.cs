@@ -152,7 +152,7 @@ internal sealed partial class PptxRenderer
         double columnWrapWidth = frame.ColumnCount <= 1
             ? frame.TextWrapWidth
             : Math.Max(1d, (frame.TextWrapWidth - totalColumnSpacing) / frame.ColumnCount);
-        double columnStartX = frame.TextX;
+        double columnStartX = ColumnStartX(0);
         bool clipsColumnsIndividually = !frame.TableRowIndex.HasValue && (frame.TextClipX != 0d ||
             frame.TextClipWidth < document.SlideWidthPoints - PptxTextMetricRules.CoordinateTolerance);
         bool strictClip = ClipsTextVerticalOverflow(frame.BodyProperties.VerticalOverflow);
@@ -733,10 +733,19 @@ internal sealed partial class PptxRenderer
             ? (columnStartX, columnWidth)
             : (frame.TextClipX, frame.TextClipWidth);
 
-        void MoveColumn(double advance, bool linePlaced) => MoveToNextColumnIfNeeded(
-            ref cursorLineTop, ref columnIndex, ref columnStartX, ref linesInCurrentColumn,
-            flowFrame.Box.CursorTop, frame.TextX, columnWidth, frame.ColumnSpacing, frame.ColumnCount,
-            flowFrame.Box, frame.BodyProperties.VerticalOverflow, columnBreakMode, advance,
-            lineBalanceTarget, lineBalanceStartColumn, linePlaced);
+        double ColumnStartX(int logicalIndex)
+        {
+            int physicalIndex = frame.BodyProperties.RightToLeftColumns ? frame.ColumnCount - 1 - logicalIndex : logicalIndex;
+            return frame.TextX + physicalIndex * (columnWidth + frame.ColumnSpacing);
+        }
+
+        void MoveColumn(double advance, bool linePlaced)
+        {
+            MoveToNextColumnIfNeeded(
+                ref cursorLineTop, ref columnIndex, ref linesInCurrentColumn, frame.ColumnCount,
+                flowFrame.Box, frame.BodyProperties.VerticalOverflow, columnBreakMode, advance,
+                lineBalanceTarget, lineBalanceStartColumn, linePlaced);
+            columnStartX = ColumnStartX(columnIndex);
+        }
     }
 }
