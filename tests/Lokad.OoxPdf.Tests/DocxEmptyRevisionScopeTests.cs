@@ -23,17 +23,18 @@ internal static partial class DocxEmptyRevisionScopeTests
             var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
                 mode == OoxPdfDocxMarkupMode.AllMarkup ? OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup :
                     OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
-            var baseline = Read(source, mode, null);
-            var expected = renderer.RenderPagesAsync(baseline, null, default).ToBlockingEnumerable().ToArray();
+            var expected = renderer.RenderPagesAsync(Read(source, mode, null), null, default).ToBlockingEnumerable().ToArray();
             foreach (string kind in new[] { "ins", "del" })
+            foreach (string carrier in new[] { "direct", "hyperlink" })
             foreach (string payload in new[] { "empty", "bookmark" })
             {
-                var document = Read(source, mode, kind, payload);
+                var document = Read(source, mode, kind, payload, carrier);
                 var diagnostics = new List<OoxPdfDiagnostic>();
                 var actual = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
-                AssertPaint(expected, actual, source.Fixture + "/" + kind + "/" + payload + "/" + mode);
+                string context = source.Fixture + "/" + kind + "/" + carrier + "/" + payload + "/" + mode;
+                AssertPaint(expected, actual, context);
                 TestAssert.True(diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"),
-                    "A source-range-only revision cannot discard supported neighboring mathematics.");
+                    "A source-range-only revision cannot discard supported neighboring mathematics. " + context);
             }
         }
     }
@@ -71,28 +72,6 @@ internal static partial class DocxEmptyRevisionScopeTests
         }
     }
 
-    public static void DocxHyperlinkScopesShareParsedSourceOwnership()
-    {
-        foreach (var source in Cases)
-        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
-        {
-            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
-                mode == OoxPdfDocxMarkupMode.AllMarkup ? OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup :
-                    OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
-            var expected = renderer.RenderPagesAsync(Read(source, mode, null), null, default).ToBlockingEnumerable().ToArray();
-            foreach (string kind in new[] { "ins", "del" })
-            foreach (string payload in new[] { "empty", "bookmark" })
-            {
-                var document = Read(source, mode, kind, payload, "hyperlink");
-                var diagnostics = new List<OoxPdfDiagnostic>();
-                var actual = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
-                AssertPaint(expected, actual, source.Fixture + "/hyperlink/" + kind + "/" + payload + "/" + mode);
-                TestAssert.True(diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"),
-                    "A hyperlink with only source annotations cannot suppress neighboring mathematics.");
-            }
-        }
-    }
-
     public static void DocxHyperlinkScopesRetainActualAndUnknownOwnerGuards()
     {
         foreach (var mode in Enum.GetValues<OoxPdfDocxMarkupMode>())
@@ -116,7 +95,7 @@ internal static partial class DocxEmptyRevisionScopeTests
         }
     }
 
-    public static void DocxMetadataPropertiesKeepRevisionScopedContentAcrossStories()
+    public static void DocxMetadataPropertiesAndEditingMarkersKeepRevisionScopedContentAcrossStories()
     {
         foreach (var source in Cases)
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
@@ -126,15 +105,25 @@ internal static partial class DocxEmptyRevisionScopeTests
                     OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
             var expected = renderer.RenderPagesAsync(Read(source, mode, null), null, default).ToBlockingEnumerable().ToArray();
             foreach (string kind in new[] { "ins", "del" })
-            foreach (string carrier in new[] { "customXml-properties", "smartTag-properties" })
-            foreach (string payload in new[] { "empty", "bookmark" })
+            {
+                foreach (string carrier in new[] { "customXml-properties", "smartTag-properties" })
+                foreach (string payload in new[] { "empty", "bookmark" })
+                    CheckVariant(kind, carrier, payload);
+
+                foreach (string carrier in new[] { "direct", "hyperlink", "customXml-properties" })
+                foreach (string payload in new[] { "proofing", "permissions" })
+                    CheckVariant(kind, carrier, payload);
+            }
+
+            void CheckVariant(string kind, string carrier, string payload)
             {
                 var document = Read(source, mode, kind, payload, carrier);
                 var diagnostics = new List<OoxPdfDiagnostic>();
                 var actual = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
-                AssertPaint(expected, actual, source.Fixture + "/" + kind + "/" + carrier + "/" + payload + "/" + mode);
+                string context = source.Fixture + "/" + kind + "/" + carrier + "/" + payload + "/" + mode;
+                AssertPaint(expected, actual, context);
                 TestAssert.True(diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"),
-                    "Owned metadata properties cannot turn an annotation-only scope into revised payload.");
+                    "Nonprinting metadata and editing markers cannot suppress neighboring mathematics. " + context);
             }
         }
     }
@@ -163,29 +152,6 @@ internal static partial class DocxEmptyRevisionScopeTests
                 DocxMathParagraphPolicy.GetPreparationEquations(paragraph).Count);
             TestAssert.Equal(included && payload == "bookmark",
                 paragraph.BookmarkAnchors.Any(a => a.Name == "EmptyRevisionScope"));
-        }
-    }
-
-    public static void DocxNonprintingRevisionMarkersPreserveMixedContentAcrossStories()
-    {
-        foreach (var source in Cases)
-        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
-        {
-            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
-                mode == OoxPdfDocxMarkupMode.AllMarkup ? OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup :
-                    OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
-            var expected = renderer.RenderPagesAsync(Read(source, mode, null), null, default).ToBlockingEnumerable().ToArray();
-            foreach (string kind in new[] { "ins", "del" })
-            foreach (string carrier in new[] { "direct", "hyperlink", "customXml-properties" })
-            foreach (string payload in new[] { "proofing", "permissions" })
-            {
-                var document = Read(source, mode, kind, payload, carrier);
-                var diagnostics = new List<OoxPdfDiagnostic>();
-                var actual = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
-                AssertPaint(expected, actual, source.Fixture + "/" + kind + "/" + carrier + "/" + payload + "/" + mode);
-                TestAssert.True(diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"),
-                    "Nonprinting editing boundaries cannot suppress supported neighboring mathematics.");
-            }
         }
     }
 

@@ -11457,7 +11457,6 @@
     "DocxEmptyFieldRevisionScopesRetainActualComputedAndUnknownOwners",
     "DocxNonprintingRevisionMarkers",
     "DocxMetadataProperties",
-    "DocxHyperlinkScopesShareParsedSourceOwnership",
     "DocxHyperlinkScopesRetainActualAndUnknownOwnerGuards",
     "DocxEmptyRevisionScopesKeepMixedContentAcrossStories",
     "DocxEmptyRevisionScopesKeepSourceRangesThroughTransparentContainers",
@@ -11477,7 +11476,6 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "docx-empty-revision-owners": [
-    "DocxHyperlinkScopesShareParsedSourceOwnership",
     "DocxHyperlinkScopesRetainActualAndUnknownOwnerGuards",
     "DocxEmptyRevisionScopesKeepMixedContentAcrossStories",
     "DocxEmptyRevisionScopesKeepSourceRangesThroughTransparentContainers",
@@ -11523,7 +11521,6 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "docx-hyperlink-source-owners": [
-    "DocxHyperlinkScopesShareParsedSourceOwnership",
     "DocxHyperlinkScopesRetainActualAndUnknownOwnerGuards",
     "DocxEmptyRevisionScopesKeepMixedContentAcrossStories",
     "DocxEmptyRevisionScopesKeepSourceRangesThroughTransparentContainers",
