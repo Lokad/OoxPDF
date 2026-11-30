@@ -19384,6 +19384,7 @@
     "DocxGlyphlessFloatingFramesMatchAnExplicitFontControl",
     "=DocxFloatingPicturesUseFixedPageMarginFrames",
     "=DocxFloatingPicturesResolveFacingPageMarginBands",
+    "=DocxTopBindingGutterUsesVerticalPageFrame",
     "=DocxFloatingPicturesUseSimplePagePosition",
     "=DocxSimpleTextBoxKeepsPageOriginInScaledReview",
     "DocxGlyphlessAnchorsFollowBlankSlotsAndPageBreaks",

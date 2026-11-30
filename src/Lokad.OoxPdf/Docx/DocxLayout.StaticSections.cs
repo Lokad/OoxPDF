@@ -238,6 +238,7 @@ internal sealed partial class DocxLayoutEngine
         (width, height) = DocxPageSettings.NormalizeDimensions(width, height, effectiveSettings.OrientationValue);
 
         var (marginLeft, marginRight, gutter) = ResolveAuthoredHorizontalMargins(document, effectiveSettings);
+        double marginTop = ReadOptionalTwipsValue(effectiveSettings.MarginTopValue) ?? document.MarginTopPoints;
         // Keep the authored right edge for the fixed review lane. Word mirrors
         // the body and inside gutter, while balloons remain at this odd-page edge.
         double oddAuthoredMarginRight = marginRight;
@@ -251,7 +252,11 @@ internal sealed partial class DocxLayoutEngine
         }
         if (gutter > 0d)
         {
-            if (evenMirroredPage)
+            if (document.Settings.GutterAtTop)
+            {
+                marginTop += gutter;
+            }
+            else if (evenMirroredPage)
             {
                 marginRight += gutter;
             }
@@ -277,7 +282,6 @@ internal sealed partial class DocxLayoutEngine
             // the opposite body edge.
             marginLeft = oddAuthoredMarginRight;
         }
-        double marginTop = ReadOptionalTwipsValue(effectiveSettings.MarginTopValue) ?? document.MarginTopPoints;
         double marginBottom = ReadOptionalTwipsValue(effectiveSettings.MarginBottomValue) ?? document.MarginBottomPoints;
 
         return new DocxPageGeometry(

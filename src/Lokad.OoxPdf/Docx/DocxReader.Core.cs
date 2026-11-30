@@ -218,6 +218,7 @@ internal sealed partial class DocxReader
         XElement? defaultTabStop = root.Element(WordprocessingNamespace + "defaultTabStop");
         XElement? revisionView = root.Element(WordprocessingNamespace + "revisionView");
         XElement? mirrorMargins = root.Element(WordprocessingNamespace + "mirrorMargins");
+        bool? hasMirroredMargins = ReadOnOff(mirrorMargins);
         DocxNoteReferenceSettings footnoteReferenceSettings = ReadNoteReferenceSettings(root.Element(WordprocessingNamespace + "footnotePr"));
         DocxNoteReferenceSettings endnoteReferenceSettings = ReadNoteReferenceSettings(root.Element(WordprocessingNamespace + "endnotePr"));
         bool hasCompatibilityMode = root.Element(WordprocessingNamespace + "compat")?
@@ -235,9 +236,14 @@ internal sealed partial class DocxReader
             footnoteReferenceSettings,
             endnoteReferenceSettings,
             (string?)mirrorMargins?.Attribute(WordprocessingNamespace + "val"),
-            ReadOnOff(mirrorMargins),
+            hasMirroredMargins,
             hasCompatibilityMode)
         {
+            GutterAtTop = ReadOnOff(root.Element(WordprocessingNamespace + "gutterAtTop")) == true &&
+                hasMirroredMargins != true &&
+                ReadOnOff(root.Element(WordprocessingNamespace + "bookFoldPrinting")) != true &&
+                ReadOnOff(root.Element(WordprocessingNamespace + "bookFoldRevPrinting")) != true &&
+                ReadOnOff(root.Element(WordprocessingNamespace + "printTwoOnOne")) != true,
             MathFontFamily = (string?)root.Element(MathNamespace + "mathPr")?.Element(MathNamespace + "mathFont")?.Attribute(MathNamespace + "val"),
             MathParagraphAlignmentValue = (string?)root.Element(MathNamespace + "mathPr")?.Element(MathNamespace + "defJc")?.Attribute(MathNamespace + "val"),
             MathLimitSettings = DocxMathLimitSettings.Read(root, cancellationToken)

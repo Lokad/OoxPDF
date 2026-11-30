@@ -134,6 +134,55 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxTopBindingGutterUsesVerticalPageFrame()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement margins = document.Descendants(w + "pgMar").Single();
+        XElement anchor = document.Descendants(wp + "anchor").Single();
+        anchor.Element(wp + "positionV")!.SetAttributeValue("relativeFrom", "margin");
+        anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapNone"));
+        XElement relationships = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["word/_rels/document.xml.rels"]));
+        relationships.Add(new XElement(relationships.Name.Namespace + "Relationship",
+            new XAttribute("Id", "rIdSettings"), new XAttribute("Type", OoxNamespaces.RelationshipsNamespace.NamespaceName + "/settings"),
+            new XAttribute("Target", "settings.xml")));
+        parts["word/_rels/document.xml.rels"] = TestFixtures.Utf8(relationships.ToString(SaveOptions.DisableFormatting));
+        var resolver = new EmptyProgramResolver();
+
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage control = Render(Write(2400, 0), resolver, mode, geometry).Single();
+            PdfPage gutter = Render(Write(1440, 960, new XElement(w + "gutterAtTop")), resolver, mode, geometry).Single();
+            double[] frame = PaintedFrame(gutter);
+            TestAssert.Equal(gutter.Height - 120d - 5d - 72d, frame[3]);
+            TestAssert.Equal(control.Content, gutter.Content);
+        }
+
+        const OoxPdfDocxMarkupMode final = OoxPdfDocxMarkupMode.Final;
+        const OoxPdfDocxMarkupGeometryMode preserve = OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout;
+        PdfPage ordinary = Render(Write(1440, 960), resolver, final, preserve).Single();
+        foreach (string conflict in new[] { "mirrorMargins", "bookFoldPrinting", "bookFoldRevPrinting", "printTwoOnOne" })
+        {
+            PdfPage page = Render(Write(1440, 960, new XElement(w + "gutterAtTop"), new XElement(w + conflict)),
+                resolver, final, preserve).Single();
+            TestAssert.Equal(ordinary.Content, page.Content);
+        }
+        PdfPage disabled = Render(Write(1440, 960, new XElement(w + "gutterAtTop", new XAttribute(w + "val", "0"))),
+            resolver, final, preserve).Single();
+        TestAssert.Equal(ordinary.Content, disabled.Content);
+
+        string Write(int top, int gutter, params XElement[] settings)
+        {
+            margins.SetAttributeValue(w + "top", top);
+            margins.SetAttributeValue(w + "gutter", gutter);
+            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+            parts["word/settings.xml"] = TestFixtures.Utf8(new XElement(w + "settings", settings).ToString(SaveOptions.DisableFormatting));
+            return TestFixtures.WriteTempPackage(".docx", parts);
+        }
+    }
+
     public static void DocxFloatingPicturesUseSimplePagePosition()
     {
         var parts = ReadParts(CreateDocument());
