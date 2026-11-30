@@ -98,14 +98,15 @@ internal static partial class PortableRenderingTests
                 if (index == 0)
                 {
                     var frame = record.GetProperty("ChartBox");
-                    foreach (string name in names)
+                    var legendGlyphs = ReadPaintedSourceLabels(page, names, fontPrefix: "CL");
+                    for (int nameIndex = 0; nameIndex < names.Length; nameIndex++)
                     {
-                        var glyphs = ReadPaintedSourceLabel(page, name, fontPrefix: "CL");
+                        var glyphs = legendGlyphs[nameIndex];
                         TestAssert.True(glyphs.All(glyph => glyph.Ink.X >= frame[0].GetDouble() - .01d &&
                             glyph.Ink.X + glyph.Ink.Width <= frame[0].GetDouble() + frame[2].GetDouble() + .01d &&
                             glyph.Ink.Y >= page.Height - frame[1].GetDouble() - frame[3].GetDouble() - .01d &&
                             glyph.Ink.Y + glyph.Ink.Height <= page.Height - frame[1].GetDouble() + .01d),
-                            "Every named legend owns complete visible ink inside the chart: " + record.GetProperty("Id").GetString() + "/" + name);
+                            "Every named legend owns complete visible ink inside the chart: " + record.GetProperty("Id").GetString() + "/" + names[nameIndex]);
                     }
                 }
                 TestAssert.Equal(1, page.Images.Count);

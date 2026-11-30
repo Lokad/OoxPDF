@@ -264,7 +264,11 @@ internal static partial class PortableRenderingTests
             "The equivalent single-line alignment keeps its source origin and physical font size.");
 
     internal static IReadOnlyList<(Vector2 Origin, double Size, PdfRectangle Ink)> ReadPaintedSourceLabel(PdfPage page,
-        string label, bool mathOnly = false, string? fontPrefix = null, PdfRectangle? requiredClip = null)
+        string label, bool mathOnly = false, string? fontPrefix = null, PdfRectangle? requiredClip = null) =>
+        ReadPaintedSourceLabels(page, [label], mathOnly, fontPrefix, requiredClip)[0];
+
+    internal static IReadOnlyList<IReadOnlyList<(Vector2 Origin, double Size, PdfRectangle Ink)>> ReadPaintedSourceLabels(
+        PdfPage page, IReadOnlyList<string> labels, bool mathOnly = false, string? fontPrefix = null, PdfRectangle? requiredClip = null)
     {
         // Match source characters across text-show boundaries, then check their
         // font ink against each physical paint frame. Existing readers own PDF syntax.
@@ -308,44 +312,49 @@ internal static partial class PortableRenderingTests
             }
             return Math.Round(binding.Program.GetAdvanceWidth(glyph) * 1000d / binding.Program.UnitsPerEm) * paint.Size / 1000d;
         })) { }
-        string wanted = string.Concat(label.Where(c => !char.IsWhiteSpace(c))).Normalize(NormalizationForm.FormKC);
         string actual = text.ToString();
-        int start = actual.IndexOf(wanted, StringComparison.Ordinal);
-        TestAssert.True(start >= 0 && start == actual.LastIndexOf(wanted, StringComparison.Ordinal),
-            "Each complete source label paints once: " + label);
-        var result = new List<(Vector2 Origin, double Size, PdfRectangle Ink)>();
-        int covered = start;
-        foreach (var character in characters.Where(c => c.Offset >= start && c.Offset < start + wanted.Length))
+        return labels.Select(ReadLabel).ToArray();
+
+        IReadOnlyList<(Vector2 Origin, double Size, PdfRectangle Ink)> ReadLabel(string label)
         {
-            if (requiredClip is { } clip)
-                TestAssert.True(character.Clip == clip, "Source text must use the required clip: " + label);
-            TestAssert.True(character.VisiblePaint is true,
-                "Every source glyph must have known visible fill paint: " + label);
-            // A normalized UTF-16 span can belong to one supplementary scalar
-            // or compatibility glyph. Require complete span ownership rather
-            // than equating UTF-16 length with the number of painted glyphs.
-            TestAssert.Equal(covered, character.Offset);
-            covered += character.Length;
-            TestAssert.True(covered <= start + wanted.Length, "A source label must own complete glyphs: " + label);
-            var font = character.Font;
-            TestAssert.True(font.TryGetGlyphBounds(character.Glyph, out var ink), "Pinned fonts supply the source glyph ink.");
-            double scale = character.Size / font.UnitsPerEm;
-            double left = double.PositiveInfinity, bottom = double.PositiveInfinity;
-            double right = double.NegativeInfinity, top = double.NegativeInfinity;
-            foreach (double x in new[] { ink.XMin, ink.XMax })
-            foreach (double y in new[] { ink.YMin, ink.YMax })
+            string wanted = string.Concat(label.Where(c => !char.IsWhiteSpace(c))).Normalize(NormalizationForm.FormKC);
+            int start = actual.IndexOf(wanted, StringComparison.Ordinal);
+            TestAssert.True(start >= 0 && start == actual.LastIndexOf(wanted, StringComparison.Ordinal),
+                "Each complete source label paints once: " + label);
+            var result = new List<(Vector2 Origin, double Size, PdfRectangle Ink)>();
+            int covered = start;
+            foreach (var character in characters.Where(c => c.Offset >= start && c.Offset < start + wanted.Length))
             {
-                var point = Vector2.Transform(new((float)(x * scale), (float)(y * scale)), character.Transform);
-                left = Math.Min(left, point.X); right = Math.Max(right, point.X);
-                bottom = Math.Min(bottom, point.Y); top = Math.Max(top, point.Y);
-                TestAssert.True(point.X >= character.Clip.X - .01d && point.X <= character.Clip.X + character.Clip.Width + .01d &&
-                    point.Y >= character.Clip.Y - .01d && point.Y <= character.Clip.Y + character.Clip.Height + .01d,
-                    "Every source glyph must remain inside the paper and effective clips: " + label);
+                if (requiredClip is { } clip)
+                    TestAssert.True(character.Clip == clip, "Source text must use the required clip: " + label);
+                TestAssert.True(character.VisiblePaint is true,
+                    "Every source glyph must have known visible fill paint: " + label);
+                // A normalized UTF-16 span can belong to one supplementary scalar
+                // or compatibility glyph. Require complete span ownership rather
+                // than equating UTF-16 length with the number of painted glyphs.
+                TestAssert.Equal(covered, character.Offset);
+                covered += character.Length;
+                TestAssert.True(covered <= start + wanted.Length, "A source label must own complete glyphs: " + label);
+                var font = character.Font;
+                TestAssert.True(font.TryGetGlyphBounds(character.Glyph, out var ink), "Pinned fonts supply the source glyph ink.");
+                double scale = character.Size / font.UnitsPerEm;
+                double left = double.PositiveInfinity, bottom = double.PositiveInfinity;
+                double right = double.NegativeInfinity, top = double.NegativeInfinity;
+                foreach (double x in new[] { ink.XMin, ink.XMax })
+                foreach (double y in new[] { ink.YMin, ink.YMax })
+                {
+                    var point = Vector2.Transform(new((float)(x * scale), (float)(y * scale)), character.Transform);
+                    left = Math.Min(left, point.X); right = Math.Max(right, point.X);
+                    bottom = Math.Min(bottom, point.Y); top = Math.Max(top, point.Y);
+                    TestAssert.True(point.X >= character.Clip.X - .01d && point.X <= character.Clip.X + character.Clip.Width + .01d &&
+                        point.Y >= character.Clip.Y - .01d && point.Y <= character.Clip.Y + character.Clip.Height + .01d,
+                        "Every source glyph must remain inside the paper and effective clips: " + label);
+                }
+                result.Add((Vector2.Transform(Vector2.Zero, character.Transform), character.Size,
+                    new PdfRectangle(left, bottom, right - left, top - bottom)));
             }
-            result.Add((Vector2.Transform(Vector2.Zero, character.Transform), character.Size,
-                new PdfRectangle(left, bottom, right - left, top - bottom)));
+            TestAssert.Equal(start + wanted.Length, covered);
+            return result;
         }
-        TestAssert.Equal(start + wanted.Length, covered);
-        return result;
     }
 }

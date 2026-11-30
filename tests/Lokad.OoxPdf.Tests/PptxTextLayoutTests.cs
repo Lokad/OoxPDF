@@ -928,9 +928,10 @@ internal static class PptxTextLayoutTests
             PptxDocument document = new PptxReader().Read(package, default);
             PdfPage page = new PptxRenderer(fonts).RenderPagesAsync(document, package, null, default)
                 .ToBlockingEnumerable().Single();
+            var paintedLabels = PortableRenderingTests.ReadPaintedSourceLabels(page, labels);
             for (int i = 0; i < labels.Length; i++)
             {
-                var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, labels[i]);
+                var glyphs = paintedLabels[i];
                 TestAssert.True(Math.Abs(glyphs[0].Origin.X - positions[i]) < .02d,
                     $"{direction} {labels[i]} must paint at {positions[i]}pt, got {glyphs[0].Origin.X}pt.");
             }
