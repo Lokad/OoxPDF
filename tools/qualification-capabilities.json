@@ -40,6 +40,7 @@
     "DocxLockedFieldsSurviveCellsStaticStoriesAndCancellation",
     "DocxComputedFieldCachesUseResultOwnershipAcrossRunBoundaries",
     "DocxComputedFieldCacheOwnersKeepStoredLocksAndNestedResults",
+    "DocxComputedFieldResultsKeepAutomaticNoteOwners",
     "DocxComputedOuterFieldsSuppressNestedCountersInTheirReplacedResult",
     "DocxFieldInstructionSplittingPreservesCompleteOpcodesAndCachedValues",
     "DocxFieldInstructionBoundariesConfirmRealCountersAndKeepFollowingNumbers",

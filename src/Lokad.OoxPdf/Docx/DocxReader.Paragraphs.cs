@@ -663,6 +663,7 @@ internal sealed partial class DocxReader
             string? placeholder = ResolveSimpleFieldPlaceholder(field, kind);
             int fieldSourceRunIndex = sourceRunIndex;
             int fieldTextRunIndex = runs.Count;
+            int fieldReferenceIndex = inlineReferences.Count;
             int fieldImageIndex = images.Count;
             int fieldBoxIndex = inlineTextBoxes.Count;
             int fieldTextLengthStart = runs.Sum(run => run.Text.Length);
@@ -734,7 +735,7 @@ internal sealed partial class DocxReader
                         paragraphStyleId, ReadCharacterStyleId(resultRun), styles, tableCellStyle?.Run, out var resultResolution);
                     if (resultStyle.Hidden == true || SplitVmlTextBoxRun(resultRun) is not { } pieces)
                     {
-                        AddCachedDrawings(resultRun, storedScope.Revision, resultStyle, resultResolution);
+                        AddCachedRunPayload(resultRun, storedScope.Revision, resultStyle, resultResolution);
                         continue;
                     }
 
@@ -745,7 +746,7 @@ internal sealed partial class DocxReader
                             // A flattened box is placed between the cached drawings
                             // on each side. Publish the prefix before visiting it.
                             PublishInlineRunItems(pendingRun, pendingImage, pendingBox);
-                            RetainDrawingRevision(storedScope.Revision);
+                            RetainCachedPayloadRevision(storedScope.Revision);
                             AddVmlTextBoxContent(piece, storedScope.Revision);
                             pendingRun = runs.Count;
                             pendingImage = images.Count;
@@ -758,7 +759,7 @@ internal sealed partial class DocxReader
                         }
                         else
                         {
-                            AddCachedDrawings(piece, storedScope.Revision, resultStyle, resultResolution);
+                            AddCachedRunPayload(piece, storedScope.Revision, resultStyle, resultResolution);
                         }
                     }
                 }
@@ -786,7 +787,8 @@ internal sealed partial class DocxReader
                         cancellationToken.ThrowIfCancellationRequested();
                         RecordCommentBoundary(marker, sourceRunIndex, GetInlineItemCount());
                     }
-                return ownsCounter || hasVmlStory || images.Count != fieldImageIndex || inlineTextBoxes.Count != fieldBoxIndex;
+                return ownsCounter || hasVmlStory || images.Count != fieldImageIndex ||
+                    inlineTextBoxes.Count != fieldBoxIndex || inlineReferences.Count != fieldReferenceIndex;
 
                 void NoteStoredContent()
                 {
@@ -795,15 +797,17 @@ internal sealed partial class DocxReader
                     trailingCommentBoundaries?.Clear();
                 }
 
-                void AddCachedDrawings(XElement resultRun, DocxRevisionInfo? runRevision,
+                void AddCachedRunPayload(XElement resultRun, DocxRevisionInfo? runRevision,
                     DocxResolvedRunProperties resultStyle, DocxRunStyleResolution resultResolution)
                 {
                     int ownerIndex = drawingSourceIndex ?? sourceRunIndex;
                     RunDrawings stored = ReadRunDrawings(resultRun, ownerIndex, resultStyle.Hidden == true, runRevision);
+                    int firstDrawing = resultDrawingOrder;
+                    List<DocxInlineItem>? drawings = null;
                     if (stored.Pictures.Count != 0 || stored.TextBoxes.Count != 0)
                     {
                         NoteStoredContent();
-                        RetainDrawingRevision(runRevision);
+                        RetainCachedPayloadRevision(runRevision);
                         drawingSourceIndex ??= sourceRunIndex++;
                         DocxTextRun? pictureOwner = null;
                         if (stored.Pictures.Count != 0 && runRevision is { Kind: DocxRevisionKind.Insertion } owner)
@@ -812,7 +816,7 @@ internal sealed partial class DocxReader
                                 CreateResolvedTextRun(string.Empty, ApplyMarkupRevisionStyle(resultStyle, owner, markupMode),
                                     resultResolution, complexScript: false, ownerIndex, resultTextOffset, owner, RevisionList(owner));
                         }
-                        var drawings = new List<DocxInlineItem>();
+                        drawings = [];
                         DocxInlineContent.AppendRun(drawings, [], stored.Pictures, cancellationToken, stored.TextBoxes);
                         foreach (var drawing in drawings)
                         {
@@ -832,16 +836,50 @@ internal sealed partial class DocxReader
                                 });
                         }
                     }
+                    if (resultStyle.Hidden != true)
+                    {
+                        // The computed counter replaces text. Ordinary note
+                        // references keep the same independent ownership as
+                        // they do inside a complex field result.
+                        var positions = stored.Positions;
+                        int nextDrawing = 0, childIndex = 0;
+                        foreach (XElement child in resultRun.Elements())
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (ResolveInlineReferenceKind(child) is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote &&
+                                !OoxBoolean.IsTrue((string?)child.Attribute(WordprocessingNamespace + "customMarkFollows")))
+                            {
+                                NoteStoredContent();
+                                RetainCachedPayloadRevision(runRevision);
+                                drawingSourceIndex ??= sourceRunIndex++;
+                                var position = (positions ??= ReadRunInlinePositions(resultRun, cancellationToken))[child];
+                                while (drawings is not null && nextDrawing < drawings.Count &&
+                                    DrawingOrder(drawings[nextDrawing]) < position.Order)
+                                    nextDrawing++;
+                                var style = ApplyMarkupRevisionStyle(resultStyle, runRevision, markupMode);
+                                AddOrderedInlineReference(child, ownerIndex, childIndex, resultTextOffset + position.Offset,
+                                    style, resultResolution, runRevision, RevisionList(runRevision), firstDrawing + nextDrawing);
+                            }
+                            childIndex++;
+                        }
+                    }
                     int storedTextLength = ReadRunText(resultRun).Length;
                     if (storedTextLength != 0) NoteStoredContent();
                     resultTextOffset += storedTextLength;
                 }
 
-                void RetainDrawingRevision(DocxRevisionInfo? drawingRevision)
+                static int DrawingOrder(DocxInlineItem drawing) => drawing switch
                 {
-                    if (drawingRevision is not null && !ReferenceEquals(drawingRevision, revision) &&
-                        !paragraphRevisions.Contains(drawingRevision, ReferenceEqualityComparer.Instance))
-                        paragraphRevisions.Add(drawingRevision);
+                    DocxInlinePicture picture => picture.Image.SourceOrderInRun,
+                    DocxInlineBox box => box.Box.SourceOrderInRun,
+                    _ => throw new InvalidOperationException("Unexpected cached drawing item.")
+                };
+
+                void RetainCachedPayloadRevision(DocxRevisionInfo? payloadRevision)
+                {
+                    if (payloadRevision is not null && !ReferenceEquals(payloadRevision, revision) &&
+                        !paragraphRevisions.Contains(payloadRevision, ReferenceEqualityComparer.Instance))
+                        paragraphRevisions.Add(payloadRevision);
                 }
             }
 
@@ -1306,13 +1344,8 @@ internal sealed partial class DocxReader
                 else if (IsInlineReferenceElement(child))
                 {
                     var position = (positions ??= ReadRunInlinePositions(run, cancellationToken))[child];
-                    AddInlineReference(child, currentSourceRunIndex, childIndex, textOffset, resolvedRun, runStyleResolution, emitDisplayRun: true, revision, revisions,
-                        inlineReferences: inlineReferences,
-                        commentRanges: commentRanges,
-                        openCommentRanges: openCommentRanges,
-                        inlineReferenceCounters: inlineReferenceCounters,
-                        documentSettings: documentSettings,
-                        runs: runs, cancellationToken: cancellationToken, sourceDrawingIndex: position.Order);
+                    AddOrderedInlineReference(child, currentSourceRunIndex, childIndex, textOffset, resolvedRun,
+                        runStyleResolution, revision, revisions, position.Order);
                 }
                 else
                 {
@@ -1632,6 +1665,13 @@ internal sealed partial class DocxReader
                 childIndex++;
             }
         }
+
+        void AddOrderedInlineReference(XElement child, int runIndex, int childIndex, int textOffset,
+            DocxResolvedRunProperties style, DocxRunStyleResolution resolution, DocxRevisionInfo? revision,
+            IReadOnlyList<DocxRevisionInfo> revisions, int drawingOrder) =>
+            AddInlineReference(child, runIndex, childIndex, textOffset, style, resolution, emitDisplayRun: true,
+                revision, revisions, inlineReferences, commentRanges, openCommentRanges,
+                inlineReferenceCounters, documentSettings, runs, cancellationToken, drawingOrder);
 
         static bool IsInlineReferenceElement(XElement element)
         {

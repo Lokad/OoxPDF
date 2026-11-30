@@ -69,6 +69,32 @@ internal static class DocxFieldInstructionTests
         }
     }
 
+    public static void DocxComputedFieldResultsKeepAutomaticNoteOwners()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (bool simple in new[] { false, true })
+        foreach (string note in new[] { "footnote", "endnote" })
+        foreach (bool packed in new[] { false, true })
+        {
+            var reference = new XElement(W + (note + "Reference"), new XAttribute(W + "id", 2));
+            var cached = Run("Stored text");
+            if (packed) cached.Add(reference);
+            XElement[] stored = packed ? [cached] : [cached, new XElement(W + "r", reference)];
+            XElement[] field = simple
+                ? new[] { new XElement(W + "fldSimple", new XAttribute(W + "instr", " PAGE "), stored) }
+                : [.. Field([" PAGE "], null, end: false), .. stored,
+                    new XElement(W + "r", new XElement(W + "fldChar", new XAttribute(W + "fldCharType", "end")))];
+            var paragraph = Read([Run("Before "), .. field, Run(" After.")], mode).Paragraphs.Single();
+            var owner = paragraph.InlineReferences.Single();
+            TestAssert.Equal("2", owner.Id);
+            TestAssert.Equal(note == "footnote" ? DocxRelatedStoryKind.Footnote : DocxRelatedStoryKind.Endnote, owner.Kind);
+            TestAssert.True(owner.DisplayRun?.IsAutomaticNoteReferenceMarker == true,
+                "The note retains its generated reference marker and source owner.");
+            string expected = note == "footnote" ? "1" : "i";
+            TestAssert.Equal($"Before {{PAGE}}{expected} After.", string.Concat(paragraph.Runs.Select(run => run.Text)));
+        }
+    }
+
     public static void DocxComputedOuterFieldsSuppressNestedCountersInTheirReplacedResult()
     {
         var resolver = new PortableRenderingTests.PinnedResolver();
