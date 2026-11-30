@@ -107,8 +107,25 @@ internal sealed partial class PptxRenderer
                     legendEntries.AddRange(BuildStrokeLegendEntries(theme, colorMap, chartPalette, plot,
                         strokes, markers, reverseOrder: options.Stacked, workbook: workbook, chartStyleId: barStyleId));
                 }
+                var scatterPlots = ReadSceneChartPlots(sceneChart, PptxSceneChartPlotKind.Scatter);
+                PreparedScatterPlot? scatter = !horizontalBars && scatterPlots.Count == 1
+                    ? PrepareScatterPlot(theme, sceneChart, scatterPlots[0], GetChartFrameBox(document, bounds),
+                        workbook, plotVisibleOnly, context.CancellationToken)
+                    : null;
+                if (scatter is not null && !HasIndependentTopRightAxes(scatter, sceneChart)) scatter = null;
+                if (scatter is not null)
+                {
+                    legendEntries.AddRange(BuildStrokeLegendEntries(theme, colorMap, WithSourceSeries(chartPalette, scatter.Plot), scatter.Plot,
+                        scatter.Strokes, scatter.Markers, reverseOrder: false, workbook, scatter.HiddenLines));
+                }
+                else if (scatterPlots.Count != 0)
+                {
+                    EmitChartDiagnostic(context.DiagnosticSink, "PPTX_CHART_SCATTER_COMBINATION_OMITTED", OoxPdfSeverity.Warning,
+                        "The mixed chart's scatter group could not be drawn with a separate top and right numeric axis pair.",
+                        sceneChart.TargetPartName, context.SlideNumber, "Omitted");
+                }
                 ChartLegendLayout sourceLegend = !categoryLegend &&
-                    RemoveDeletedBarLegendEntries(sceneChart, legendEntries, context.CancellationToken) && legendEntries.Count == 0
+                    RemoveDeletedBarLegendEntries(sceneChart, legendEntries, scatter?.Plot, context.CancellationToken) && legendEntries.Count == 0
                     ? ChartLegendLayout.Hidden
                     : ReadSceneChartLegendLayout(sceneChart);
                 ChartAxisTitleReserveSides axisTitles = ReadDefaultAxisTitleReserveSides(sceneChart);
@@ -186,6 +203,13 @@ internal sealed partial class PptxRenderer
                 var categoryPlacement = resolvedCategory is { } placed ? (placed.LabelPlotRatio, placed.LabelsHighSide) :
                     ResolveChartAxisLabelPlacement(categoryAxis.SceneAxis,
                         GetChartValuePlotRatio(valueExtents, valueAxisOptions.CrossingValue ?? 0d, valueAxisOptions.Reversed), valueAxisOptions.Reversed);
+                if (scatter is not null)
+                {
+                    var (x, y) = (scatter.X, scatter.Y);
+                    chartLayout = await AdmitScatterSourcePlotAsync(theme, sceneChart, chartLayout,
+                        x.Source, y.Source, x.Extents, y.Extents, x.Options, y.Options, x.Placement, y.Placement,
+                        fontResolver, context, sharedPlot: true).ConfigureAwait(false);
+                }
                 if (!horizontalBars)
                     chartLayout = await PrepareCartesianCategoryFramesAsync(chartLayout, theme, sceneChart,
                         valueAxisSource, valueExtents, valueAxisOptions,
@@ -374,6 +398,16 @@ internal sealed partial class PptxRenderer
                         ReadSceneSeriesDataLabelOptions(sceneChart, linePlot),
                         ReadSceneCategoryLabelVector(linePlot, workbook, plotVisibleOnly),
                         ReadSharedChartSeriesNames(linePlot, workbook), fontResolver, fonts, context, sceneChart, linkAnnotations, reportedHyperlinkIds, chartRootFontSize: sceneChart.TextStyle.FontSize).ConfigureAwait(false);
+                }
+
+                if (scatter is not null)
+                {
+                    await RenderScatterPlotAsync(graphics, theme, colorMap, WithSourceSeries(chartPalette, scatter.Plot),
+                        sceneChart, plotBox, scatter, workbook, fontResolver, fonts, context, linkAnnotations,
+                        reportedHyperlinkIds).ConfigureAwait(false);
+                    var (x, y) = (scatter.X, scatter.Y);
+                    RenderScatterBubbleMajorTicks(graphics, theme, sceneChart, plotBox, x.Source, y.Source,
+                        x.Extents, y.Extents, x.Options, y.Options, x.Placement, y.Placement, context);
                 }
 
                 if (axesStyle.CategoryAxisVisible && IsSceneChartAxisLabelVisible(categoryAxis.SceneAxis))

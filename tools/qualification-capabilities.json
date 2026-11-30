@@ -575,6 +575,8 @@
     "PortableRenderingTableFractionsKeepFollowingNestedContentBelowTheirInk"
   ],
   "pptx-workbook-source-semantics": [
+    "=PptxScatterTextAndMissingXUseTheNumericYSlots",
+    "=PptxColumnScatterKeepsPlotAndLegendOwners",
     "PptxWorkbook",
     "HiddenColumnRunBeyondGridIsClamped",
     "NarrowHiddenColumnRunPreservesSemantics",

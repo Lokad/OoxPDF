@@ -10,6 +10,46 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
+    private sealed record PreparedScatterPlot(PptxSceneChartPlot Plot, IReadOnlyList<ScatterSeries> Series,
+        ChartScatterPlotOptions Options, IReadOnlyList<ChartSeriesFill?> Fills, IReadOnlyList<ChartSeriesStroke?> Strokes,
+        IReadOnlyList<bool> HiddenLines, IReadOnlyList<ChartMarkerStyle> Markers, double? XTickTargetCount,
+        ScatterAxis X, ScatterAxis Y);
+
+    private readonly record struct ScatterAxis(ChartAxisSource Source, ChartValueExtents Extents,
+        ChartValueAxisRenderOptions Options, ChartAxisPlacement Placement);
+
+    private static bool HasIndependentTopRightAxes(PreparedScatterPlot scatter, PptxSceneChart chart) =>
+        scatter.X.Source.SceneAxis is { PositionKind: PptxSceneChartAxisPosition.Top, IsDeleted: not true, HasLogarithmicScale: false } x &&
+        scatter.Y.Source.SceneAxis is { PositionKind: PptxSceneChartAxisPosition.Right, IsDeleted: not true, HasLogarithmicScale: false } y &&
+        x.CrossAxisId == y.Id && y.CrossAxisId == x.Id &&
+        !chart.Plots.Any(plot => !ReferenceEquals(plot, scatter.Plot) &&
+            (plot.AxisIds.Contains(x.Id) || plot.AxisIds.Contains(y.Id)));
+
+    private static PreparedScatterPlot? PrepareScatterPlot(PptxTheme theme, PptxSceneChart chart, PptxSceneChartPlot plot,
+        ChartFrameBox frame, ChartWorkbookData? workbook, bool plotVisibleOnly, CancellationToken cancellationToken)
+    {
+        var series = ReadSceneScatterSeries(plot, readBubbleSize: false, workbook, plotVisibleOnly);
+        if (series.Count == 0) return null;
+
+        var options = ReadSceneChartScatterOptions(plot);
+        var hiddenLines = ReadSceneSeriesLineHidden(plot);
+        var axes = ReadChartValueAxesForPlot(chart, plot);
+        ChartAxisSource xAxis = axes.Count > 0 ? axes[0] : default;
+        ChartAxisSource yAxis = axes.Count > 1 ? axes[1] : xAxis;
+        double? xTickTargetCount = ReadScatterSourceIntervalTarget(theme, chart, frame, xAxis);
+        var measured = MeasureScatterChartExtents(series, options, hiddenLines, cancellationToken);
+        var (xExtents, xOptions) = ReadChartPointValueAxisScale(xAxis, measured.DataX, measured.PathX,
+            bubble: false, horizontal: true, xTickTargetCount);
+        var (yExtents, yOptions) = ReadChartPointValueAxisScale(yAxis, measured.DataY, measured.PathY,
+            bubble: false, horizontal: false);
+        var xPlacement = ResolvePointChartAxisPlacement(xAxis, yExtents, yOptions.Reversed);
+        var yPlacement = ResolvePointChartAxisPlacement(yAxis, xExtents, xOptions.Reversed, horizontal: false);
+        return new(plot, series, options, ReadSceneSeriesFills(plot), ReadSceneSeriesStrokes(plot, null),
+            hiddenLines, ReadSceneMarkerStyles(plot), xTickTargetCount,
+            new(xAxis, xExtents, xOptions with { CrossingValue = yPlacement.CrossingValue }, xPlacement),
+            new(yAxis, yExtents, yOptions with { CrossingValue = xPlacement.CrossingValue }, yPlacement));
+    }
+
     private static async ValueTask<bool> TryRenderScatterChartKindAsync(
         PdfGraphicsBuilder graphics,
         PptxDocument document,
@@ -27,61 +67,57 @@ internal sealed partial class PptxRenderer
         HashSet<string> reportedHyperlinkIds)
     {
         PptxSceneChartPlot? scatterPlot = ReadFirstSceneChartPlot(sceneChart, PptxSceneChartPlotKind.Scatter);
-        if (scatterPlot is not null)
-        {
-            IReadOnlyList<ScatterSeries> scatterSeries = ReadSceneScatterSeries(scatterPlot, readBubbleSize: false, workbook: workbook, plotVisibleOnly: plotVisibleOnly);
-            if (scatterSeries.Count != 0)
-            {
-                ChartScatterPlotOptions scatterOptions = ReadSceneChartScatterOptions(scatterPlot);
-                IReadOnlyList<ChartSeriesFill?> seriesFills = ReadSceneSeriesFills(scatterPlot);
-                IReadOnlyList<ChartSeriesStroke?> seriesStrokes = ReadSceneSeriesStrokes(scatterPlot, null);
-                IReadOnlyList<bool> seriesLineHidden = ReadSceneSeriesLineHidden(scatterPlot);
-                IReadOnlyList<ChartMarkerStyle> markerStyles = ReadSceneMarkerStyles(scatterPlot);
-                IReadOnlyList<ChartAxisSource> valueAxes = ReadChartValueAxesForPlot(sceneChart, scatterPlot);
-                ChartAxisSource xValueAxis = valueAxes.Count > 0 ? valueAxes[0] : default;
-                ChartAxisSource yValueAxis = valueAxes.Count > 1 ? valueAxes[1] : xValueAxis;
-                double? xTickTargetCount = ReadScatterSourceIntervalTarget(theme, sceneChart, GetChartFrameBox(document, bounds), xValueAxis);
-                ChartLayout chartLayout = (await GetCartesianChartLayoutAsync(document, theme, bounds, sceneChart, workbook, plotVisibleOnly, fontResolver, resolvedValueExtents: null, xTickTargetCount, context: context).ConfigureAwait(false));
-                chartLayout = await PrepareDefaultAxisTitleBandsAsync(chartLayout, theme, sceneChart, fontResolver).ConfigureAwait(false);
-                var measured = MeasureScatterChartExtents(scatterSeries, scatterOptions, seriesLineHidden, context.CancellationToken);
-                var (xExtents, xAxisOptions) = ReadChartPointValueAxisScale( xValueAxis, measured.DataX, measured.PathX, bubble: false, horizontal: true, xTickTargetCount);
-                var (yExtents, yAxisOptions) = ReadChartPointValueAxisScale( yValueAxis, measured.DataY, measured.PathY, bubble: false, horizontal: false);
-                ChartAxisPlacement xPlacement = ResolvePointChartAxisPlacement(xValueAxis, yExtents, yAxisOptions.Reversed);
-                ChartAxisPlacement yPlacement = ResolvePointChartAxisPlacement(yValueAxis, xExtents, xAxisOptions.Reversed, horizontal: false);
-                chartLayout = await AdmitScatterSourcePlotAsync(theme, sceneChart, chartLayout,
-                    xValueAxis, yValueAxis, xExtents, yExtents, xAxisOptions, yAxisOptions, xPlacement, yPlacement, fontResolver, context: context).ConfigureAwait(false);
-                ChartPlotBox plotBox = chartLayout.PlotBox;
-                // Each axis declares its crossing in the perpendicular scale.
-                xAxisOptions = xAxisOptions with { CrossingValue = yPlacement.CrossingValue };
-                yAxisOptions = yAxisOptions with { CrossingValue = xPlacement.CrossingValue };
-                RenderChartAreaStyle(graphics, document, bounds, sceneChart);
-                DrawHorizontalChartGridlines(graphics, plotBox.X, plotBox.Y, plotBox.Width, plotBox.Height, yExtents, yAxisOptions.Units, yAxisOptions.CrossingValue, yAxisOptions.Reversed, major: true, yAxisOptions.GridlineStyle.Major, hasMajorGridlineElement: true, yAxisOptions.TickPolicy, context: context);
-                RenderScatterChart(graphics, theme, colorMap, chartPalette, plotBox, scatterSeries, scatterOptions.ConnectLines, bubble: false, seriesFills, seriesStrokes, markerStyles, scatterOptions.SmoothSeries, seriesLineHidden, xExtents, yExtents, xAxisOptions, yAxisOptions);
-                await RenderScatterDataLabelsAsync(
-                    theme,
-                    colorMap,
-                    graphics,
-                    plotBox,
-                    scatterSeries,
-                    bubble: false,
-                    xExtents,
-                    yExtents,
-                    xAxisOptions.Reversed,
-                    yAxisOptions.Reversed,
-                    seriesFills,
-                    ReadSceneDataLabelOptions(sceneChart, scatterPlot),
-                    ReadSceneSeriesDataLabelOptions(sceneChart, scatterPlot),
-                    ReadSharedChartSeriesNames(scatterPlot, workbook), fontResolver, fonts, context, sceneChart, linkAnnotations, reportedHyperlinkIds).ConfigureAwait(false);
-                await RenderChartValueAxisLabelsAsync(theme, graphics, plotBox, sceneChart, xValueAxis.SceneAxis, xExtents, xAxisOptions.Units, xAxisOptions.Reversed, horizontalBars: true, rightSide: false, axisSideSlot: 0, manualPlotLayoutApplied: false, useTextSizedWidth: false, defaultNumberFormat: null, fontResolver, chartFonts: fonts, tickPolicy: xAxisOptions.TickPolicy, placement: xPlacement, context: context).ConfigureAwait(false);
-                await RenderChartValueAxisLabelsAsync(theme, graphics, plotBox, sceneChart, yValueAxis.SceneAxis, yExtents, yAxisOptions.Units, yAxisOptions.Reversed, horizontalBars: false, rightSide: false, axisSideSlot: 0, manualPlotLayoutApplied: false, useTextSizedWidth: false, defaultNumberFormat: null, fontResolver, chartFonts: fonts, tickPolicy: yAxisOptions.TickPolicy, placement: yPlacement, context: context).ConfigureAwait(false);
-                await RenderDefaultChartAxisTitlesAsync(theme, graphics, chartLayout, sceneChart, fontResolver, fonts, context, linkAnnotations, reportedHyperlinkIds).ConfigureAwait(false);
-                RenderScatterBubbleMajorTicks(graphics, theme, sceneChart, plotBox, xValueAxis, yValueAxis, xExtents, yExtents, xAxisOptions, yAxisOptions, xPlacement, yPlacement, context: context);
-                double scatterLegendLeadExtra = 0.5d * (await MeasureScatterLegendEndLabelWidthAsync(theme, sceneChart, scatterPlot, workbook, plotVisibleOnly, fontResolver, xTickTargetCount, context: context).ConfigureAwait(false));
-                await RenderChartLegendAsync(graphics, chartLayout.Frame, plotBox, BuildStrokeLegendEntries(theme, colorMap, chartPalette, scatterPlot, seriesStrokes, markerStyles, reverseOrder: false, workbook: workbook, seriesLineHidden: seriesLineHidden), chartLayout.Legend, ReadSceneChartLegendTextStyle(theme, sceneChart), fontResolver, ChartLegendPlacement.Default, chartFonts: fonts, legendLeadExtra: scatterLegendLeadExtra, scatterLegend: true).ConfigureAwait(false);
-                return true;
-            }
-        }
-        return false;
+        if (scatterPlot is null || PrepareScatterPlot(theme, sceneChart, scatterPlot, GetChartFrameBox(document, bounds),
+            workbook, plotVisibleOnly, context.CancellationToken) is not { } scatter) return false;
+
+        var (x, y) = (scatter.X, scatter.Y);
+        ChartLayout chartLayout = await GetCartesianChartLayoutAsync(document, theme, bounds, sceneChart,
+            workbook, plotVisibleOnly, fontResolver, resolvedValueExtents: null, scatter.XTickTargetCount, context: context).ConfigureAwait(false);
+        chartLayout = await PrepareDefaultAxisTitleBandsAsync(chartLayout, theme, sceneChart, fontResolver).ConfigureAwait(false);
+        chartLayout = await AdmitScatterSourcePlotAsync(theme, sceneChart, chartLayout, x.Source, y.Source, x.Extents,
+            y.Extents, x.Options, y.Options, x.Placement, y.Placement, fontResolver, context: context).ConfigureAwait(false);
+        ChartPlotBox plotBox = chartLayout.PlotBox;
+        RenderChartAreaStyle(graphics, document, bounds, sceneChart);
+        DrawHorizontalChartGridlines(graphics, plotBox.X, plotBox.Y, plotBox.Width, plotBox.Height, y.Extents,
+            y.Options.Units, y.Options.CrossingValue, y.Options.Reversed, major: true, y.Options.GridlineStyle.Major,
+            hasMajorGridlineElement: true, y.Options.TickPolicy, context: context);
+        await RenderScatterPlotAsync(graphics, theme, colorMap, chartPalette, sceneChart, plotBox, scatter, workbook,
+            fontResolver, fonts, context, linkAnnotations, reportedHyperlinkIds).ConfigureAwait(false);
+        await RenderDefaultChartAxisTitlesAsync(theme, graphics, chartLayout, sceneChart, fontResolver, fonts,
+            context, linkAnnotations, reportedHyperlinkIds).ConfigureAwait(false);
+        RenderScatterBubbleMajorTicks(graphics, theme, sceneChart, plotBox, x.Source, y.Source, x.Extents, y.Extents,
+            x.Options, y.Options, x.Placement, y.Placement, context);
+        double legendLeadExtra = 0.5d * await MeasureScatterLegendEndLabelWidthAsync(theme, sceneChart, scatterPlot,
+            workbook, plotVisibleOnly, fontResolver, scatter.XTickTargetCount, context).ConfigureAwait(false);
+        await RenderChartLegendAsync(graphics, chartLayout.Frame, plotBox, BuildStrokeLegendEntries(theme, colorMap,
+            chartPalette, scatterPlot, scatter.Strokes, scatter.Markers, reverseOrder: false, workbook,
+            scatter.HiddenLines), chartLayout.Legend, ReadSceneChartLegendTextStyle(theme, sceneChart), fontResolver,
+            ChartLegendPlacement.Default, chartFonts: fonts, legendLeadExtra: legendLeadExtra, scatterLegend: true).ConfigureAwait(false);
+        return true;
+    }
+
+    private static async ValueTask RenderScatterPlotAsync(PdfGraphicsBuilder graphics, PptxTheme theme, PptxColorMap colorMap,
+        ChartColorPalette palette, PptxSceneChart chart, ChartPlotBox plotBox, PreparedScatterPlot scatter, ChartWorkbookData? workbook,
+        PresentationFontResolver fontResolver, List<PdfFontResource> fonts, PptxRenderContext context,
+        List<PdfLinkAnnotation> linkAnnotations, HashSet<string> reportedHyperlinkIds)
+    {
+        var (x, y) = (scatter.X, scatter.Y);
+        RenderScatterChart(graphics, theme, colorMap, palette, plotBox, scatter.Series, scatter.Options.ConnectLines,
+            bubble: false, scatter.Fills, scatter.Strokes, scatter.Markers, scatter.Options.SmoothSeries,
+            scatter.HiddenLines, x.Extents, y.Extents, x.Options, y.Options);
+        await RenderScatterDataLabelsAsync(theme, colorMap, graphics, plotBox, scatter.Series, bubble: false,
+            x.Extents, y.Extents, x.Options.Reversed, y.Options.Reversed, scatter.Fills,
+            ReadSceneDataLabelOptions(chart, scatter.Plot), ReadSceneSeriesDataLabelOptions(chart, scatter.Plot),
+            ReadSharedChartSeriesNames(scatter.Plot, workbook), fontResolver, fonts, context, chart,
+            linkAnnotations, reportedHyperlinkIds).ConfigureAwait(false);
+        await RenderScatterAxisLabelsAsync(x, horizontal: true).ConfigureAwait(false);
+        await RenderScatterAxisLabelsAsync(y, horizontal: false).ConfigureAwait(false);
+
+        ValueTask RenderScatterAxisLabelsAsync(ScatterAxis axis, bool horizontal) =>
+            RenderChartValueAxisLabelsAsync(theme, graphics, plotBox, chart, axis.Source.SceneAxis, axis.Extents,
+                axis.Options.Units, axis.Options.Reversed, horizontalBars: horizontal, rightSide: false, axisSideSlot: 0,
+                manualPlotLayoutApplied: false, useTextSizedWidth: false, defaultNumberFormat: null, fontResolver,
+                chartFonts: fonts, tickPolicy: axis.Options.TickPolicy, placement: axis.Placement, context: context);
     }
 
     private static ChartAxisPlacement ResolvePointChartAxisPlacement(ChartAxisSource axis, ChartValueExtents perpendicular,
@@ -95,13 +131,14 @@ internal sealed partial class PptxRenderer
     private static async ValueTask<ChartLayout> AdmitScatterSourcePlotAsync(PptxTheme theme, PptxSceneChart chart,
         ChartLayout layout, ChartAxisSource xAxis, ChartAxisSource yAxis, ChartValueExtents xExtents, ChartValueExtents yExtents,
         ChartValueAxisRenderOptions xOptions, ChartValueAxisRenderOptions yOptions, ChartAxisPlacement xPlacement, ChartAxisPlacement yPlacement,
-        PresentationFontResolver fontResolver, PptxRenderContext? context = null)
+        PresentationFontResolver fontResolver, PptxRenderContext? context = null, bool sharedPlot = false)
     {
         PptxSceneChartManualLayout source = chart.PlotAreaLayout;
         bool outer = source.LayoutTargetKind == PptxSceneChartManualLayoutTarget.Outer;
-        if (source.X is null || (!outer && source.XModeKind != PptxSceneChartManualLayoutMode.Factor) ||
+        if (sharedPlot && layout.ManualPlotLayoutApplied) return layout;
+        if (!sharedPlot && (source.X is null || (!outer && source.XModeKind != PptxSceneChartManualLayoutMode.Factor) ||
             (outer && (chart.Plots.Count != 1 || source.Y is null || source.HeightModeKind != PptxSceneChartManualLayoutMode.Factor || source.Height is null)) ||
-            !TryResolveCartesianPlotWidth(source, layout.Frame, layout.PlotBox, out _))
+            !TryResolveCartesianPlotWidth(source, layout.Frame, layout.PlotBox, out _)))
             return layout;
         var measurer = new ChartTextMeasurer(fontResolver, kerningEnabled: false);
         double firstWidth = 0d, lastWidth = 0d, sideWidth = 0d, xLine = 0d, yLine = 0d;
@@ -109,7 +146,7 @@ internal sealed partial class PptxRenderer
         {
             ChartTextStyle style = ReadSceneChartTextStyle(theme, chart, xAxis.SceneAxis,
                 PptxChartMetricRules.ValueAxisFallbackFontSize, "valueAxis");
-            if (outer)
+            if (outer || sharedPlot)
             {
                 if (await measurer.TryMeasureNormalLineHeightAsync(style).ConfigureAwait(false) is not { } line) return layout;
                 xLine = line;
@@ -130,13 +167,34 @@ internal sealed partial class PptxRenderer
             var captions = await MeasureChartValueAxisCaptionsAsync(measurer, style, yAxis, yExtents, yOptions.Units,
                 PptxChartMetricRules.AxisNiceVerticalValueTickTargetCount, yOptions.TickPolicy, null, reserveEndpoints: true, context: context).ConfigureAwait(false);
             sideWidth = captions.SlotWidth;
-            if (outer)
+            if (outer || sharedPlot)
             {
                 if (await measurer.TryMeasureNormalLineHeightAsync(style).ConfigureAwait(false) is not { } line) return layout;
                 yLine = line;
                 sideWidth = captions.MaximumWidth + PptxChartMetricRules.OuterPlotCaptionLineClearanceFactor * line +
                     PptxChartMetricRules.OuterPlotCaptionPadding;
             }
+        }
+        if (sharedPlot)
+        {
+            // Keep the primary bottom and left bands. The secondary axes use
+            // the same data rectangle after reserving their right and top captions.
+            ChartPlotBox plot = layout.PlotBox;
+            double inset = PptxChartMetricRules.ChartContentFrameInset;
+            double right = Math.Max(lastWidth / 2d, sideWidth) + inset;
+            double top = Math.Max(yLine / 2d, 2d * PptxChartMetricRules.OuterPlotCaptionLineClearanceFactor * xLine) + inset;
+            double width = Math.Min(plot.Width, layout.Frame.X + layout.Frame.Width - plot.X - right);
+            double height = Math.Min(plot.Height, layout.Frame.Y + layout.Frame.Height - plot.Y - top);
+            if (width < 1d || height < 1d) return layout;
+            return layout with
+            {
+                PlotBox = plot with { Width = width, Height = height },
+                PlotAreaBox = layout.PlotAreaBox with
+                {
+                    Width = Math.Max(1d, layout.PlotAreaBox.Width + width - plot.Width),
+                    Height = Math.Max(1d, layout.PlotAreaBox.Height + height - plot.Height),
+                },
+            };
         }
         if (outer)
         {

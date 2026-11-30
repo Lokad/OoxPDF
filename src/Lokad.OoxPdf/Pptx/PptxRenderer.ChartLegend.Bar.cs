@@ -33,23 +33,27 @@ internal sealed partial class PptxRenderer
         UsesAutomaticBarFrame(options, chart, legend) && legend.Visible;
 
     private static bool RemoveDeletedBarLegendEntries(PptxSceneChart chart, List<ChartLegendEntry> entries,
-        CancellationToken cancellationToken)
+        PptxSceneChartPlot? scatterPlot, CancellationToken cancellationToken)
     {
         if (chart.Legend.DeletedEntryIndices is not { } deletions) return false;
 
         // PowerPoint writes the completed legend's display slot. The renderer
-        // builds bar entries before line entries and can reverse stacked lines.
+        // assembles bars, lines and an independently placed scatter group in that order.
         // Keep deletions inactive if the authored and assembled orders disagree.
         int sourceCount = 0;
-        bool seenLine = false;
+        int previousGroup = -1;
         foreach (var plot in chart.Plots)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (plot.PlotKind == PptxSceneChartPlotKind.Line &&
-                ReadSceneChartGrouping(plot, PptxSceneChartGrouping.Standard) == PptxSceneChartGrouping.Standard)
-                seenLine = true;
-            else if (plot.PlotKind != PptxSceneChartPlotKind.Bar || seenLine)
-                return false;
+            int group = plot.PlotKind switch
+            {
+                PptxSceneChartPlotKind.Bar => 0,
+                PptxSceneChartPlotKind.Line when ReadSceneChartGrouping(plot, PptxSceneChartGrouping.Standard) == PptxSceneChartGrouping.Standard => 1,
+                PptxSceneChartPlotKind.Scatter when ReferenceEquals(plot, scatterPlot) => 2,
+                _ => -1,
+            };
+            if (group < 0 || group < previousGroup) return false;
+            previousGroup = group;
 
             int previousOrder = -1;
             // The scene already sorts each group. Compare the source order

@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Ooxml;
+using Lokad.OoxPdf.Pdf;
 using Lokad.OoxPdf.Pptx;
 
 namespace Lokad.OoxPdf.Tests;
@@ -84,7 +85,7 @@ internal static class PptxScatterSmoothingTests
         // Slot 1 has no Y value. The last point must keep position 3.
         series.Element(c + "yVal")!.Descendants(c + "pt").ElementAt(1).Remove();
         string expected = Render(chart.ToString());
-        xValues.ReplaceNodes(new XElement(c + "strRef", new XElement(c + "strCache",
+        xValues.ReplaceNodes(new XElement(c + "strRef", new XElement(c + "f", "Sheet1!$A$2:$A$4"), new XElement(c + "strCache",
             new XElement(c + "ptCount", new XAttribute("val", 3)),
             new[] { "2023", "2024", "2025e" }.Select((text, index) =>
                 new XElement(c + "pt", new XAttribute("idx", index), new XElement(c + "v", text))))));
@@ -93,13 +94,55 @@ internal static class PptxScatterSmoothingTests
         TestAssert.Equal(expected, Render(chart.ToString()));
     }
 
-    private static string Render(string source)
+    public static void PptxColumnScatterKeepsPlotAndLegendOwners()
+    {
+        XDocument chart = XDocument.Parse(Chart("lineMarker", "0"));
+        XNamespace c = chart.Root!.Name.Namespace;
+        XElement plot = chart.Descendants(c + "plotArea").Single();
+        XElement series = plot.Descendants(c + "ser").Single();
+        series.Element(c + "order")!.AddAfterSelf(new XElement(c + "tx", new XElement(c + "v", "Points")));
+        series.Element(c + "xVal")!.Remove();
+        foreach (XElement axis in plot.Elements(c + "valAx"))
+        {
+            XElement position = axis.Element(c + "axPos")!;
+            position.SetAttributeValue("val", (string?)position.Attribute("val") == "b" ? "t" : "r");
+            axis.Element(c + "crossAx")!.AddAfterSelf(new XElement(c + "crosses", new XAttribute("val", "max")));
+        }
+
+        plot.AddFirst(XElement.Parse($"""
+            <c:barChart xmlns:c="{c}"><c:barDir val="col"/><c:grouping val="clustered"/>
+              <c:ser><c:idx val="1"/><c:order val="1"/><c:tx><c:v>Columns</c:v></c:tx>
+                <c:cat><c:strLit><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt><c:pt idx="2"><c:v>C</c:v></c:pt></c:strLit></c:cat>
+                <c:val><c:numLit><c:pt idx="0"><c:v>2</c:v></c:pt><c:pt idx="1"><c:v>4</c:v></c:pt><c:pt idx="2"><c:v>6</c:v></c:pt></c:numLit></c:val>
+              </c:ser><c:axId val="3"/><c:axId val="4"/>
+            </c:barChart>
+            """));
+        plot.Add(XElement.Parse($"""<c:catAx xmlns:c="{c}"><c:axId val="3"/><c:scaling/><c:axPos val="b"/><c:crossAx val="4"/></c:catAx>"""),
+            XElement.Parse($"""<c:valAx xmlns:c="{c}"><c:axId val="4"/><c:scaling/><c:axPos val="l"/><c:crossAx val="3"/></c:valAx>"""));
+        plot.AddAfterSelf(XElement.Parse($"""
+            <c:legend xmlns:c="{c}"><c:legendPos val="b"/><c:legendEntry><c:idx val="0"/><c:delete val="1"/></c:legendEntry></c:legend>
+            """));
+
+        PdfPage page = RenderPage(chart.ToString());
+        var names = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false,
+            fontResourceFilter: name => name.StartsWith("CL", StringComparison.Ordinal));
+        TestAssert.True(names.Select(show => show.Text).SequenceEqual(["Points"]),
+            "The legend removes the column entry at slot zero while retaining scatter source index zero.");
+        TestAssert.True(Regex.IsMatch(page.Content, @"(?m)^[^\r\n]+ m\r?\n(?:[^\r\n]+ l\r?\n){2}S\r?$"),
+            "The three scatter points paint as one connected path in the mixed chart.");
+        TestAssert.Equal(3, Regex.Matches(page.Content, @"[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+) re f(?:\r?\n|$)")
+            .Count(match => double.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) is > 20 and < 150 &&
+                            double.Parse(match.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture) > 20));
+    }
+
+    private static string Render(string source) => RenderPage(source).Content;
+
+    private static PdfPage RenderPage(string source)
     {
         using var stream = PptxTests.CreateSingleChartPackageStream(source);
         using var package = OoxPackage.Open(stream, default);
-        var page = new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+        return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
             .RenderPagesAsync(new PptxReader().Read(package, default), package, null, default).ToBlockingEnumerable().Single();
-        return page.Content;
     }
 
     private static string Chart(string? style, string? smooth, bool hidden = false) => $$"""
