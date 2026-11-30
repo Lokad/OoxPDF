@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
 using Lokad.OoxPdf.Pptx;
 
@@ -107,6 +108,51 @@ internal static partial class PptxChartLabelDefaultsTests
             string labels = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, false,
                 fontResourceFilter: resource => resource.StartsWith("CLD", StringComparison.Ordinal)).Select(s => s.Text));
             TestAssert.Equal("243", labels);
+        }
+    }
+
+    public static void PptxSeriesAndMarkerNoFillKeepPointOverridesAndLabels()
+    {
+        XNamespace drawing = OoxNamespaces.DrawingNamespace;
+        foreach (string orientation in new[] { "bar", "col", "line" })
+        {
+            XDocument source;
+            XElement owner;
+            if (orientation == "line")
+            {
+                source = MarkerSource([PointMarker(1, RedMarker)]);
+                owner = source.Descendants(C + "ser").Single().Element(C + "marker")!;
+            }
+            else
+            {
+                var (_, plot) = Source("""<c:dLbls><c:showVal val="1"/></c:dLbls>""");
+                plot.AddFirst(new XElement(C + "barDir", new XAttribute("val", orientation)));
+                source = plot.Document!;
+                owner = plot.Element(C + "ser")!;
+                owner.Element(C + "cat")!.AddBeforeSelf(new XElement(C + "dPt",
+                    new XElement(C + "idx", new XAttribute("val", 1)),
+                    new XElement(C + "spPr",
+                        new XElement(drawing + "solidFill", new XElement(drawing + "srgbClr", new XAttribute("val", "FF0000"))))));
+            }
+
+            var shape = new XElement(C + "spPr", new XElement(drawing + "noFill"));
+            owner.Add(shape);
+            PdfPage authored = RenderChartPage(source);
+
+            shape.ReplaceNodes(new XElement(drawing + "solidFill",
+                new XElement(drawing + "srgbClr", new XAttribute("val", "000000"),
+                    new XElement(drawing + "alpha", new XAttribute("val", "0")))));
+            TestAssert.Equal(RenderChartPage(source).Content, authored.Content);
+
+            shape.RemoveNodes();
+            int painted = PptxChartPaletteTests.ReadColoredPaints(authored.Content).Count();
+            TestAssert.True(PptxChartPaletteTests.ReadColoredPaints(RenderChartPage(source).Content).Count() > painted,
+                $"An omitted fill retains automatic paint for the {orientation} series.");
+            TestAssert.True(PptxChartPaletteTests.ReadColoredPaints(authored.Content).Contains(new RgbColor(255, 0, 0)),
+                $"The {orientation} series preserves the authored point override.");
+            var labels = DocxCommentsTests.ReadEmbeddedGlyphTextShows(authored, false,
+                fontResourceFilter: resource => resource.StartsWith("CLD", StringComparison.Ordinal));
+            TestAssert.Equal("234", new string(labels.SelectMany(show => show.Text).Order().ToArray()));
         }
     }
 

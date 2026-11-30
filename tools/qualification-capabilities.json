@@ -6316,6 +6316,7 @@
     "PptxThemeColorMapResolvesSceneTextAndShapeColors",
     "PptxSyntheticBarChartsRenderNativeCharts",
     "PptxChartSeriesLineNoFillSuppressesBarOutlines",
+    "PptxSeriesAndMarkerNoFillKeepPointOverridesAndLabels",
     "PptxChartMissingLegendUsesSceneAuthoritativeHiddenLayout",
     "PptxChartCffTextSubstitutesFallbackWithDiagnostic",
     "PptxCffSubstitutionMatchesTrueTypeRendering",

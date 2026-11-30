@@ -52,9 +52,9 @@ internal sealed partial class PptxSceneBuilder
                 ReadChartSeriesNumberPoints(seriesElement, "bubbleSize"),
                 ReadChartSeriesPointCount(seriesElement, "bubbleSize"),
                 ReadChartSeriesNumberFormatCode(seriesElement, "bubbleSize"),
-                ReadChartSeriesFill(seriesElement, theme, colorMap),
+                ReadChartFill(shapeProperties, theme, colorMap),
                 ReadChartPatternFill(shapeProperties, theme, colorMap),
-                ReadChartSeriesLine(seriesElement, theme, colorMap),
+                ReadChartLine(shapeProperties, theme, colorMap),
                 ReadEffects(shapeProperties),
                 seriesMarker,
                 ReadChartPointStyles(seriesElement, theme, colorMap, plotKind, seriesIndex, seriesMarker),
@@ -88,19 +88,6 @@ internal sealed partial class PptxSceneBuilder
         return new PptxSceneChartNegativeInversion(seriesValue, points);
     }
 
-    private static PptxSceneFillStyle ReadChartSeriesFill(XElement series, PptxTheme theme, PptxColorMap colorMap)
-    {
-        XElement? shapeProperties = series.Element(ChartNamespace + "spPr");
-        return PptxColorResolver.TryReadSolidColorWithAlpha(shapeProperties, theme, colorMap, out RgbColor color, out double alpha)
-            ? new PptxSceneFillStyle(true, color, alpha)
-            : default;
-    }
-
-    private static PptxSceneLineStyle ReadChartSeriesLine(XElement series, PptxTheme theme, PptxColorMap colorMap)
-    {
-        return ReadChartLine(series.Element(ChartNamespace + "spPr"), theme, colorMap);
-    }
-
     private static PptxScenePatternFill ReadChartPatternFill(XElement? shapeProperties, PptxTheme theme, PptxColorMap colorMap)
     {
         XElement? patternFill = shapeProperties?.Element(DrawingNamespace + "pattFill");
@@ -130,9 +117,7 @@ internal sealed partial class PptxSceneBuilder
             shapeProperties is not null,
             scatterPointCount,
             symbolElement is not null);
-        PptxSceneFillStyle fill = PptxColorResolver.TryReadSolidColorWithAlpha(shapeProperties, theme, colorMap, out RgbColor fillColor, out double fillAlpha)
-            ? new PptxSceneFillStyle(true, fillColor, fillAlpha)
-            : default;
+        PptxSceneFillStyle fill = ReadChartFill(shapeProperties, theme, colorMap);
         return new PptxSceneChartMarker(marker is not null, ParseChartMarkerSymbol(symbol), symbol, sizeValue, size, fill, ReadChartLine(shapeProperties, theme, colorMap))
         {
             SymbolSpecified = symbolElement is not null
@@ -159,14 +144,13 @@ internal sealed partial class PptxSceneBuilder
                     Size = plotKind == PptxSceneChartPlotKind.Line && marker.SizeValue is null
                         ? marker.SymbolSpecified ? PptxChartMarkerMetricRules.UnsetMarkerSize : seriesMarker.Size : marker.Size,
                     SymbolKind = plotKind == PptxSceneChartPlotKind.Line && !marker.SymbolSpecified ? seriesMarker.SymbolKind : marker.SymbolKind,
-                    Symbol = plotKind == PptxSceneChartPlotKind.Line && !marker.SymbolSpecified ? seriesMarker.Symbol : marker.Symbol,
-                    Fill = ReadChartPointFill(markerElement!.Element(ChartNamespace + "spPr"), theme, colorMap)
+                    Symbol = plotKind == PptxSceneChartPlotKind.Line && !marker.SymbolSpecified ? seriesMarker.Symbol : marker.Symbol
                 };
             }
             (double? explosion, string explosionValue) = ReadChartElementDoubleWithValue(point, "explosion");
             styles.Add(new PptxSceneChartPointStyle(
                 index,
-                ReadChartPointFill(shapeProperties, theme, colorMap),
+                ReadChartFill(shapeProperties, theme, colorMap),
                 ReadChartPatternFill(shapeProperties, theme, colorMap),
                 ReadChartLine(shapeProperties, theme, colorMap),
                 ReadEffects(shapeProperties),
@@ -187,7 +171,7 @@ internal sealed partial class PptxSceneBuilder
             index >= 0;
     }
 
-    private static PptxSceneFillStyle ReadChartPointFill(XElement? shapeProperties, PptxTheme theme, PptxColorMap colorMap)
+    private static PptxSceneFillStyle ReadChartFill(XElement? shapeProperties, PptxTheme theme, PptxColorMap colorMap)
     {
         if (shapeProperties?.Element(DrawingNamespace + "noFill") is not null)
         {
