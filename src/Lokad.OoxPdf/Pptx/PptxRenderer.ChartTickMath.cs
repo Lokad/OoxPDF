@@ -71,7 +71,10 @@ internal sealed partial class PptxRenderer
 
             if (value > extents.Min + PptxChartMetricRules.AxisValueEpsilon)
             {
-                values.Add(value);
+                // A zero-aligned interval is a multiple of the unit. Remove
+                // rounding residue at zero without changing a source anchor.
+                values.Add(tickPolicy == ChartAxisTickPolicy.ZeroAlignedWithEndpoints &&
+                    Math.Abs(value) < unit / 2d ? 0d : value);
             }
 
             double next = value + unit;

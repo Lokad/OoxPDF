@@ -36,6 +36,7 @@ internal sealed partial class PptxRenderer
     private static (double Min, double Max) GetStackedPointValueExtents(
         IReadOnlyList<IReadOnlyList<double?>> series, bool percentStacked = false)
     {
+        if (series.Count == 0) return (0d, 0d);
         int categoryCount = Math.Max(1, series.Max(values => values.Count));
         double minValue = 0d;
         double maxValue = 0d;

@@ -153,7 +153,7 @@ internal static class PptxChartNegativeInversionTests
 
         static (double Start, double Length)[] ReadSegments(PdfPage page, bool horizontal)
         {
-            const string rectangle = @"(?m)^([-\d.]+) ([-\d.]+) m\s+[-\d.]+ [-\d.]+ l\s+([-\d.]+) ([-\d.]+) l\s+[-\d.]+ [-\d.]+ l\s+h\s+f$";
+            const string rectangle = @"(?m)^([-\d.]+) ([-\d.]+) m\s+[-\d.]+ [-\d.]+ l\s+([-\d.]+) ([-\d.]+) l\s+[-\d.]+ [-\d.]+ l\s+h\s+f\r?$";
             return Regex.Matches(page.Content, rectangle).Select(match =>
             {
                 int index = horizontal ? 1 : 2;
