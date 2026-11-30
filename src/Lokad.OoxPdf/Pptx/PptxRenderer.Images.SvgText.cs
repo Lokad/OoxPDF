@@ -675,9 +675,17 @@ internal sealed partial class PptxRenderer
                 // Effective paint is checked where the glyphs are owned.
                 "fill" or "color" or "stroke" or "stroke-opacity" or "stroke-width" or "stroke-linecap" or "stroke-linejoin" or
                     "stroke-miterlimit" or "stroke-dasharray" or "stroke-dashoffset" or "paint-order" => true,
-                "fill-opacity" => InheritsSvgPropertyValue(value) || ParseSvgOpacity(value) is not null,
+                "fill-opacity" => RetainsLabelFillOpacity(value),
                 _ => IsNeutralSvgTextStyle(name, value),
             };
+
+            bool RetainsLabelFillOpacity(string value)
+            {
+                const string property = "fill-opacity";
+                if (IsInvalidSvgOpacityKeyword(property, value))
+                    value = ReadSvgInheritedAttribute(child, style, property) ?? "initial";
+                return InheritsSvgPropertyValue(value) || ParseSvgOpacity(value) is not null;
+            }
         }
 
         bool AppendCharacter(char character, bool characterHidden, string ownerAnchor, SvgTextMetrics ownerMetrics,

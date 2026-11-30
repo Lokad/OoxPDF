@@ -1188,6 +1188,43 @@ internal static partial class SvgTextTests
             "An opacity expression retains the existing fallback.");
     }
 
+    public static void SvgCompetingPaintOpacityPreservesInheritedAndLocalPaint()
+    {
+        const string invalid = """style="fill-opacity:bogus" """;
+        string literal = Picture("""fill-opacity="0" """, "", """style="stroke-opacity:0" """,
+            """stop-opacity=".5" """, """fill-opacity="1" """);
+        string competing = Picture("""fill-opacity="0" """ + invalid, invalid,
+            """style="stroke-opacity:0;stroke-opacity:bogus !important" """,
+            """stop-opacity=".5" style="stop-opacity:bogus" """, """fill-opacity="1" """ + invalid);
+        string inheritedLabel = Picture("""fill-opacity="0" """, "", """style="stroke-opacity:0" """,
+            """style="stop-opacity:bogus !important;stop-opacity:50%" """, invalid);
+        AssertSvgPaintInBothFormats(literal, [competing, inheritedLabel],
+            pdf => TestAssert.Equal(9, LabelPaths(pdf)),
+            "0 0 1 rg", "/ca 0 /CA 1", "/ca 1 /CA 0", "/ca 0.5 /CA 1");
+
+        foreach (string value in new[] { "bogus", "calc(0.5)" })
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            string noAlternate = Svg($"""
+                <text x="12" y="90" fill="#112233"><tspan style="fill-opacity:{value}">AXIS LABEL</tspan></text>
+                """);
+            TestAssert.DoesNotContain(LabelColor, Paint(noAlternate, diagnostics).ToString());
+            TestAssert.True(diagnostics.Any(d => d.Message == "SVG picture omits 1 unsupported text element."),
+                "Unresolved fill-opacity keeps its existing label diagnostic.");
+        }
+
+        static string Picture(string fill, string inherited, string stroke, string stop, string label) => Svg($"""
+            <defs><linearGradient id="ramp"><stop offset="0" stop-color="#ff00ff" {stop}/>
+              <stop offset="1" stop-color="#ff00ff" stop-opacity=".5"/></linearGradient></defs>
+            <rect x="10" y="10" width="58" height="60" fill="red" {fill}/>
+            <g fill-opacity="0"><rect x="80" y="10" width="58" height="60" fill="lime" {inherited}/></g>
+            <line x1="152" x2="206" y1="40" y2="40" stroke="cyan" stroke-width="15" {stroke}/>
+            <rect x="224" y="10" width="58" height="60" fill="blue"/>
+            <rect x="300" y="10" width="58" height="60" fill="url(#ramp)"/>
+            <text x="12" y="132" font-size="36" fill="#112233" fill-opacity="1"><tspan {label}>AXIS LABEL</tspan></text>
+            """);
+    }
+
     private static string CurveStrokeSvg(string solid, string gradient) => Svg($"""
         <defs><linearGradient id="ramp"><stop stop-color="blue"/>
           <stop offset="1" stop-color="purple"/></linearGradient></defs>

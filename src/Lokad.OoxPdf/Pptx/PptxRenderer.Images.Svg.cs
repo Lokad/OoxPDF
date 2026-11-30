@@ -1625,8 +1625,11 @@ internal sealed partial class PptxRenderer
             return !TryReadSvgGeometryValue(element, property, value, percentageBasis: null, out _);
         }
 
-        return IsMalformedSvgHexPaintValue(property, value) || IsInvalidSvgOpacityKeyword(property, value);
+        return IsMalformedSvgPaintValue(property, value);
     }
+
+    private static bool IsMalformedSvgPaintValue(string property, string value) =>
+        IsMalformedSvgHexPaintValue(property, value) || IsInvalidSvgOpacityKeyword(property, value);
 
     private static bool IsMalformedSvgHexPaintValue(string property, string value)
     {
@@ -2345,17 +2348,11 @@ internal sealed partial class PptxRenderer
                 continue;
             }
 
-            if (IsMalformedSvgHexPaintValue(name, value))
+            if (IsMalformedSvgPaintValue(name, value))
             {
-                // An invalid declaration cannot displace a usable presentation or inherited value.
-                string? attributeValue = (string?)source.Attribute(name);
-                if (string.IsNullOrWhiteSpace(attributeValue) || attributeValue == value ||
-                    IsMalformedSvgHexPaintValue(name, attributeValue))
-                {
-                    malformedPaint ??= value;
-                    continue;
-                }
-                value = attributeValue;
+                // Keep the unresolved value only if no usable inherited value is found.
+                malformedPaint ??= value;
+                continue;
             }
 
             if (InheritsSvgPropertyValue(value) || name == "color" && IsSvgCurrentColor(value))
@@ -2406,9 +2403,10 @@ internal sealed partial class PptxRenderer
     {
         if (style.TryGetValue(name, out string? styleValue) && !string.IsNullOrWhiteSpace(styleValue))
         {
-            if (IsInvalidSvgOpacityKeyword(name, styleValue) &&
+            if (IsMalformedSvgPaintValue(name, styleValue) &&
                 (string?)path.Attribute(name) is { } presentation &&
-                (ParseSvgOpacity(presentation) is not null || IsSvgExplicitInherit(presentation)))
+                !string.IsNullOrWhiteSpace(presentation) &&
+                !IsMalformedSvgPaintValue(name, presentation))
             {
                 return presentation;
             }
@@ -2420,7 +2418,7 @@ internal sealed partial class PptxRenderer
 
     private static bool IsInvalidSvgOpacityKeyword(string name, string value)
     {
-        if (name != "opacity") return false;
+        if (name is not ("opacity" or "fill-opacity" or "stroke-opacity" or "stop-opacity")) return false;
         ReadOnlySpan<char> token = value.AsSpan().Trim();
         // Retain authored expressions and escapes for the existing fallback.
         return IsPlainSvgKeyword(token) && !IsSvgGlobalKeyword(token);

@@ -675,6 +675,7 @@
     "=SvgMalformedVisibilityKeywordsPreserveHiddenAndVisibleArtwork",
     "=SvgMalformedDisplayKeywordsPreserveSuppressedSubtrees",
     "=SvgCompetingInvalidOpacityPreservesHiddenShapesAndLabels",
+    "=SvgCompetingPaintOpacityPreservesInheritedAndLocalPaint",
     "=SvgTransparentFillKeepsTranslucentGradientStrokeInBothFormats",
     "=SvgUserSpaceGradientsFollowTranslatedAndUniformlyScaledGroups",
     "=SvgLinearGradientResourcesPreserveTranslatedAndUniformlyScaledPaint",
