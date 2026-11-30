@@ -84,6 +84,56 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxFloatingPicturesResolveFacingPageMarginBands()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement first = document.Descendants(w + "p").Single();
+        XElement anchor = first.Descendants(wp + "anchor").Single();
+        anchor.Element(wp + "extent")!.SetAttributeValue("cx", 24 * 12700);
+        anchor.Element(wp + "extent")!.SetAttributeValue("cy", 16 * 12700);
+        anchor.Element(wp + "positionV")!.SetAttributeValue("relativeFrom", "page");
+        anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapNone"));
+        var second = new XElement(first);
+        second.AddFirst(new XElement(w + "pPr", new XElement(w + "pageBreakBefore")));
+        first.AddAfterSelf(second);
+        XElement[] positions = document.Descendants(wp + "positionH").ToArray();
+        XElement margins = document.Descendants(w + "pgMar").Single();
+        margins.SetAttributeValue(w + "left", 1680);
+        margins.SetAttributeValue(w + "right", 1200);
+        var resolver = new EmptyProgramResolver();
+
+        foreach (var (mode, geometry) in Views())
+        foreach (var (reference, onOdd, onEven, placement, value) in new[]
+        {
+            ("insideMargin", "leftMargin", "rightMargin", "posOffset", "152400"),
+            ("outsideMargin", "rightMargin", "leftMargin", "align", "center")
+        })
+        {
+            PdfPage[] expected = RenderAt(onOdd, onEven);
+            PdfPage[] actual = RenderAt(reference, reference);
+            TestAssert.Equal(2, actual.Length);
+            for (int page = 0; page < actual.Length; page++)
+            {
+                TestAssert.True(PaintedFrame(expected[page]).SequenceEqual(PaintedFrame(actual[page])),
+                    "Facing margins follow the physical page of each drawing.");
+                TestAssert.Equal(expected[page].Content, actual[page].Content);
+            }
+
+            PdfPage[] RenderAt(string odd, string even)
+            {
+                positions[0].SetAttributeValue("relativeFrom", odd);
+                positions[1].SetAttributeValue("relativeFrom", even);
+                foreach (XElement position in positions)
+                    position.ReplaceNodes(new XElement(wp + placement, value));
+                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry);
+            }
+        }
+    }
+
     public static void DocxFloatingPicturesUseSimplePagePosition()
     {
         var parts = ReadParts(CreateDocument());

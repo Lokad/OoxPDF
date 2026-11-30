@@ -504,7 +504,9 @@ internal sealed partial class DocxReader
     {
         return IsSupportedAnchorPosition(
             position,
-            static relativeFrom => relativeFrom is "page" or "margin" or "column" or "leftmargin" or "rightmargin",
+            relativeFrom => relativeFrom is "page" or "margin" or "column" or "leftmargin" or "rightmargin" ||
+                relativeFrom is "insidemargin" or "outsidemargin" &&
+                position?.Document?.Root?.Name.LocalName is "document" or "hdr" or "ftr",
             static align => align is "left" or "center" or "right");
     }
 

@@ -798,7 +798,7 @@ internal sealed partial class DocxLayoutEngine
         var simplePosition = drawing.SimplePositionPoints;
         bool useSimplePosition = simplePosition.HasValue;
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
-            useSimplePosition ? "page" : drawing.HorizontalRelativeFromValue, anchorPage, sourceBlock);
+            useSimplePosition ? "page" : drawing.HorizontalRelativeFromValue, anchorPage, anchorPageIndex, sourceBlock);
         DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(
             drawing.EffectiveVerticalRelativeFromValue, anchorPage, sourceBlock);
         double? extentWidth = ReadEmuPoints(drawing.ExtentCxValue);
@@ -967,6 +967,7 @@ internal sealed partial class DocxLayoutEngine
     private static DocxAnchorReferenceFrame? ResolveHorizontalReferenceFrame(
         string? relativeFrom,
         DocxLayoutPage? page,
+        int? pageIndex,
         DocxLayoutSourceBlockBounds? sourceBlock)
     {
         if (page is null)
@@ -974,7 +975,19 @@ internal sealed partial class DocxLayoutEngine
             return null;
         }
 
-        return relativeFrom?.ToLowerInvariant() switch
+        string? reference = relativeFrom?.ToLowerInvariant();
+        if (pageIndex is { } index)
+        {
+            bool oddPage = index % 2 == 0;
+            reference = reference switch
+            {
+                "insidemargin" => oddPage ? "leftmargin" : "rightmargin",
+                "outsidemargin" => oddPage ? "rightmargin" : "leftmargin",
+                _ => reference
+            };
+        }
+
+        return reference switch
         {
             "page" => new DocxAnchorReferenceFrame(0d, page.Width),
             "margin" => new DocxAnchorReferenceFrame(page.MarginLeft, page.Width - page.MarginRight),
