@@ -2348,6 +2348,7 @@
     "DocxTableLayoutStageNaturalAutoWidthIgnoresEmptyParagraphMarks"
   ],
   "docx-picture-placement": [
+    "=DocxVmlCropUsesTheSharedPictureViewport",
     "=DocxPictureOpacityFollowsAuthoredBlipThroughSvgAndPreview",
     "=DocxDrawingSelectsLastPlacementWithinEachDrawing",
     "=DocxComputedFieldPicturesFollowCachedRevisions",

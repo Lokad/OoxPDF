@@ -358,6 +358,7 @@ internal sealed partial class DocxReader
                 shape,
                 relationships,
                 out OoxRelationship? relationship,
+                out XElement? imageData,
                 out double widthPoints,
                 out double heightPoints) ||
             relationship is null ||
@@ -367,6 +368,9 @@ internal sealed partial class DocxReader
         }
 
         OoxPart? imagePart = package.GetPart(relationship.ResolvedTarget);
+        var crop = new DocxPictureCrop(ReadVmlCropFraction(imageData, "cropleft"), ReadVmlCropFraction(imageData, "croptop"),
+            ReadVmlCropFraction(imageData, "cropright"), ReadVmlCropFraction(imageData, "cropbottom"));
+        double horizontalCrop = crop.Left + crop.Right, verticalCrop = crop.Top + crop.Bottom;
         return new DocxInlineImage(
             widthPoints,
             heightPoints,
@@ -374,21 +378,38 @@ internal sealed partial class DocxReader
             imagePart?.Bytes,
             relationship.ResolvedTarget)
         {
-            Revisions = RevisionList(revision)
+            Revisions = RevisionList(revision),
+            Crop = crop,
+            IsCroppedOut = horizontalCrop == 1d && verticalCrop <= 1d || verticalCrop == 1d && horizontalCrop <= 1d
         };
+    }
+
+    private static double ReadVmlCropFraction(XElement? imageData, string name)
+    {
+        if (imageData?.Attribute(name) is not { } attribute) return 0d;
+        ReadOnlySpan<char> value = attribute.Value.AsSpan().Trim();
+        double fraction;
+        if (value.EndsWith("f", StringComparison.OrdinalIgnoreCase))
+            fraction = int.TryParse(value[..^1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int fixedPoint)
+                ? fixedPoint / 65536d : double.NaN;
+        else
+            fraction = double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double decimalValue)
+                ? decimalValue : double.NaN;
+        return fraction is >= -1d and <= 1d ? fraction : double.NaN;
     }
 
     private static bool TryReadVmlImageShape(
         XElement shape,
         IReadOnlyDictionary<string, OoxRelationship> relationships,
         out OoxRelationship? relationship,
+        out XElement? imageData,
         out double widthPoints,
         out double heightPoints)
     {
         relationship = null;
         widthPoints = 0d;
         heightPoints = 0d;
-        XElement? imageData = shape.Descendants(VmlNamespace + "imagedata").FirstOrDefault();
+        imageData = shape.Descendants(VmlNamespace + "imagedata").FirstOrDefault();
         string? relationshipId = (string?)imageData?.Attribute(RelationshipsNamespace + "id");
         if (relationshipId is null ||
             !relationships.TryGetValue(relationshipId, out OoxRelationship? resolvedRelationship) ||

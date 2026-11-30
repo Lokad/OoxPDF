@@ -518,6 +518,50 @@ internal static class DocxImagesTests
             </w:pict></w:r></w:p>
             """, [32, 64, 96, 128, 160, 192], "72 0 0 36 72 684");
 
+    public static void DocxVmlCropUsesTheSharedPictureViewport()
+    {
+        PdfPage uncropped = Render("");
+        PdfPage cropped = Render("""cropleft=".5" """);
+        PdfPage fixedPoint = Render("""cropleft="32768f" """);
+        PdfPage withoutPaint = Render("""cropleft="65536f" """);
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        PdfPage malformed = Render("""cropleft="invalid" """, diagnostics.Add);
+
+        TestAssert.Equal(cropped.Content, fixedPoint.Content);
+        TestAssert.Contains("72 684 72 36 re", cropped.Content);
+        TestAssert.Contains("144 0 0 36 0 684 cm", cropped.Content);
+        TestAssert.Equal(1, cropped.Images.Count);
+        TestAssert.Equal(0, withoutPaint.Images.Count);
+        TestAssert.Equal(uncropped.Content, malformed.Content);
+        TestAssert.Equal("DOCX_UNSUPPORTED_IMAGE_CROP", diagnostics.Single().Id);
+        var uncroppedWord = PortableRenderingTests.ReadPaintedSourceLabel(uncropped, "Following");
+        var croppedWord = PortableRenderingTests.ReadPaintedSourceLabel(withoutPaint, "Following");
+        TestAssert.Equal(uncroppedWord[0].Origin, croppedWord[0].Origin);
+
+        static PdfPage Render(string crop, Action<OoxPdfDiagnostic>? diagnosticSink = null)
+        {
+            string input = TestFixtures.WriteDocxInlinePng($$"""
+                <w:p xmlns:v="urn:schemas-microsoft-com:vml"><w:r><w:pict>
+                  <v:shape style="width:72pt;height:36pt" filled="f" stroked="f">
+                    <v:imagedata r:id="rIdImage1" {{crop}}/>
+                  </v:shape>
+                </w:pict></w:r></w:p>
+                <w:p><w:r><w:t>Following</w:t></w:r></w:p>
+                """, TestFixtures.CreateRgbPng(2, 1, [255, 0, 0, 0, 0, 255]));
+            try
+            {
+                var mode = OoxPdfDocxMarkupMode.Final;
+                var document = DocxTests.ReadDocx(input, mode);
+                var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                    OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+                PdfPage page = renderer.RenderPagesAsync(document, diagnosticSink, default).ToBlockingEnumerable().Single();
+                PdfContentValidator.ValidatePage(page, 0, default);
+                return page;
+            }
+            finally { File.Delete(input); }
+        }
+    }
+
     private static void AssertInlinePngPaint(string body, byte[] rgb, string expectedTransform)
     {
         string input = TestFixtures.WriteDocxInlinePng(body, TestFixtures.CreateRgbPng(2, 1, rgb));

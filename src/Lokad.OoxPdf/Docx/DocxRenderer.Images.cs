@@ -30,10 +30,9 @@ internal sealed partial class DocxRenderer
     {
         cancellationToken.ThrowIfCancellationRequested();
         axisAlignedFrame = null;
-        // A zero-area source frame still owns layout advance/height, but has
-        // no image paint. Do not emit a singular image transform or resource.
+        // An empty picture still owns its authored layout frame.
         var (x, y, width, height) = frame;
-        if (width == 0d || height == 0d) return false;
+        if (width == 0d || height == 0d || image.IsCroppedOut) return false;
         DocxPictureCrop crop = image.Crop;
         bool hasFlip = image.FlipHorizontal || image.FlipVertical;
         bool rotates = rotatedFrame.HasValue;

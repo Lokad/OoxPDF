@@ -835,6 +835,7 @@ internal sealed record DocxInlineImage(double WidthPoints, double HeightPoints, 
     // Owning w:r properties for review decoration; an image-only run has no text.
     public DocxTextRun? SourceRunStyle { get; init; }
     public DocxPictureCrop Crop { get; init; }
+    public bool IsCroppedOut { get; init; }
     public double Opacity { get; init; } = 1d;
     public bool FlipHorizontal { get; init; }
     public bool FlipVertical { get; init; }

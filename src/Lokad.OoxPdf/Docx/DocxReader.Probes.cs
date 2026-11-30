@@ -493,6 +493,7 @@ internal sealed partial class DocxReader
                 relationships,
                 out _,
                 out _,
+                out _,
                 out _) &&
             shape
                 .Descendants()
