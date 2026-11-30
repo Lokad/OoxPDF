@@ -284,10 +284,10 @@ internal static class DocxGlyphlessAnchorTests
             new XAttribute("name", "Leading picture"), new XElement(a + "hlinkClick", new XAttribute(r + "id", "rIdLink"))));
         paragraph.AddFirst(new XElement(w + "pPr",
             new XElement(w + "ind", new XAttribute(w + "left", "1200"), new XAttribute(w + "firstLine", "240")),
-            new XElement(w + "spacing", new XAttribute(w + "line", "480"), new XAttribute(w + "lineRule", "exact"))));
+            FixedSpacing()));
         paragraph.Add(new XElement(w + "r", new XElement(w + "t", "The owning text line")));
         paragraph.AddBeforeSelf(new XElement(w + "p", new XElement(w + "pPr",
-            new XElement(w + "spacing", new XAttribute(w + "line", "480"), new XAttribute(w + "lineRule", "exact"))),
+            FixedSpacing()),
             new XElement(w + "r", new XElement(w + "t", "One fixed-height preceding line"))));
 
         foreach (var (mode, geometry) in Views())
@@ -329,6 +329,9 @@ internal static class DocxGlyphlessAnchorTests
             position.SetAttributeValue("relativeFrom", frame);
             position.ReplaceNodes(new XElement(wp + "posOffset", points * 12700));
         }
+
+        XElement FixedSpacing() => new(w + "spacing", new XAttribute(w + "line", "480"),
+            new XAttribute(w + "lineRule", "exact"), new XAttribute(w + "before", "0"), new XAttribute(w + "after", "0"));
     }
 
     public static void DocxFloatingPictureFollowsStandaloneEquationPageAndColumn()
