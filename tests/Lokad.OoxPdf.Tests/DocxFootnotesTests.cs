@@ -1625,9 +1625,9 @@ internal static partial class DocxFootnotesTests
         public double MeasureWindowsDescender(DocxTextRun? run, double fontSize) => fontSize * .2d;
     }
 
-    private static DocxDocument ReadWrappedFootnoteFlowFixture(int repeats)
+    private static DocxDocument ReadWrappedFootnoteFlowFixture(int repeats, string? customMark = null)
     {
-        DocxDocument source = ReadNotePrecedenceFixture("footnote", "decimal", null, null, true);
+        DocxDocument source = ReadNotePrecedenceFixture("footnote", "decimal", null, null, true, customMark: customMark);
         return source with { RelatedStories = source.RelatedStories.Where(s => s.Kind == DocxRelatedStoryKind.Footnote).Select(s => s.IsNormalStoryType ? s with
         {
             BodyElements = s.Paragraphs.Select(p => (DocxBodyElement)new DocxParagraphElement(p with
@@ -1682,9 +1682,9 @@ internal static partial class DocxFootnotesTests
         } : s).ToArray() };
     }
 
-    private static DocxDocument ReadDocumentEndnoteFlowFixture(int before, int after)
+    private static DocxDocument ReadDocumentEndnoteFlowFixture(int before, int after, string? customMark = null)
     {
-        DocxDocument document = ReadNotePrecedenceFixture("endnote", "decimal", null, null, true);
+        DocxDocument document = ReadNotePrecedenceFixture("endnote", "decimal", null, null, true, customMark: customMark);
         return document with { RelatedStories = document.RelatedStories.Select(s =>
             s.Kind == DocxRelatedStoryKind.Endnote && s.IsNormalStoryType ? s with
             {

@@ -306,24 +306,15 @@ internal static partial class DocxFootnotesTests
 
     private static DocxDocument ReadCustomDocumentNoteFlowFixture(string mark, bool footnote)
     {
-        DocxDocument source = footnote ? WithPlainFootnoteTestHeader(ReadWrappedFootnoteFlowFixture(200)) :
-            ReadDocumentEndnoteFlowFixture(0, 0);
+        DocxDocument source = footnote ? WithPlainFootnoteTestHeader(ReadWrappedFootnoteFlowFixture(200, mark)) :
+            ReadDocumentEndnoteFlowFixture(0, 0, mark);
         return source with
         {
-            BodyElements = source.BodyElements.Select(e => e is DocxParagraphElement pe && pe.Paragraph.InlineReferences.Count > 0
-                ? pe with { Paragraph = pe.Paragraph with
-                {
-                    Runs = pe.Paragraph.Runs.Select(r => pe.Paragraph.InlineReferences.Any(reference =>
-                        r.SourceRunIndex == reference.SourceRunIndex && r.SourceTextOffsetInRun == reference.TextOffsetInRun)
-                        ? r with { Text = mark } : r).ToArray(),
-                    InlineReferences = pe.Paragraph.InlineReferences.Select(r => r with
-                    { DisplayText = null, CustomMarkFollowsValue = "1", CustomMarkText = "*" }).ToArray(),
-                } } : e).ToArray(),
             RelatedStories = source.RelatedStories.Select(s => s.IsNormalStoryType ? s with
             {
                 BodyElements = s.Paragraphs.Select(p => (DocxBodyElement)new DocxParagraphElement(p with
                 {
-                    Runs = [p.Runs[0] with { Text = mark, VerticalAlignmentValue = "baseline", IsAutomaticNoteStoryMarker = false,
+                    Runs = [p.Runs[0] with { VerticalAlignmentValue = "baseline",
                         KerningMinimumHalfPointsValue = "0", PairKerningEnabled = true },
                         p.Runs[1] with { KerningMinimumHalfPointsValue = "0", PairKerningEnabled = true }],
                 })).ToArray(),

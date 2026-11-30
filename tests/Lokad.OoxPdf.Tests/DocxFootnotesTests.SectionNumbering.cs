@@ -432,7 +432,7 @@ internal static partial class DocxFootnotesTests
     }
 
     private static DocxDocument ReadNotePrecedenceFixture(string kind, string documentFormat, string? sectionFormat,
-        int? sectionStart, bool sectionProperties, Action<XDocument, XDocument>? modify = null)
+        int? sectionStart, bool sectionProperties, Action<XDocument, XDocument>? modify = null, string? customMark = null)
     {
         string seed = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "note-nav-numbered-ids.docx"));
         var parts = new Dictionary<string, string>();
@@ -456,6 +456,23 @@ internal static partial class DocxFootnotesTests
             parts.Remove("word/footnotes.xml");
             foreach (string part in new[] { "[Content_Types].xml", "word/_rels/document.xml.rels" })
                 parts[part] = parts[part].Replace("footnotes", "endnotes", StringComparison.Ordinal);
+        }
+        if (customMark is not null)
+        {
+            foreach (XElement reference in document.Descendants(word + kind + "Reference"))
+            {
+                reference.SetAttributeValue(word + "customMarkFollows", "1");
+                reference.AddAfterSelf(new XElement(word + "t", customMark));
+            }
+
+            string part = $"word/{kind}s.xml";
+            XDocument notes = XDocument.Parse(parts[part]);
+            foreach (XElement marker in notes.Descendants(word + kind + "Ref").ToArray())
+            {
+                marker.Name = word + "t";
+                marker.Value = customMark;
+            }
+            parts[part] = notes.ToString();
         }
         if (sectionProperties)
         {
