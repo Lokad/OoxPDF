@@ -1183,7 +1183,7 @@ internal static partial class SvgTextTests
         string expression = Svg("""
             <text x="12" y="132" font-size="36" fill="#112233"><tspan opacity="1" style="opacity:calc(0.5)">AXIS LABEL</tspan></text>
             """);
-        TestAssert.Equal(0, LabelPaths(Paint(expression, diagnostics).ToString()));
+        TestAssert.DoesNotContain(LabelColor, Paint(expression, diagnostics).ToString());
         TestAssert.True(diagnostics.Any(d => d.Message == "SVG picture omits 1 unsupported text element."),
             "An opacity expression retains the existing fallback.");
     }
