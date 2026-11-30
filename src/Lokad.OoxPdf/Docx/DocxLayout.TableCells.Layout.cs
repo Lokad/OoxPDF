@@ -682,8 +682,7 @@ internal sealed partial class DocxLayoutEngine
                     // above cancel out of it), so it joins the hhea-ascender opt-in while the
                     // midline image-attach offset below keeps legacy (unprobed for images).
                     double lineBaselineTransition = (baselineOffset - cellFirstBaselineInset) * context.ParagraphSpacingScale;
-                    var drawingPositions = ProjectDrawingTextPositions(paragraph, textSpans, context.ParagraphSpacingScale,
-                        context.CancellationToken);
+                    var drawingPositions = ProjectDrawingTextPositions(paragraph, textSpans, context.CancellationToken);
                     int nextDrawingPosition = 0;
                     for (int lineIndex = 0; lineIndex < wrappedLines.Length; lineIndex++)
                     {

@@ -460,7 +460,7 @@ internal sealed partial class DocxRenderer
                 .Select(image => image.Bytes).OfType<byte[]>(),
             resolver, (face, token) => LoadFontAsync(face, fontCache, token), diagnostics, cancellationToken).ConfigureAwait(false);
         return (first.Document, first.FontResources with { SvgTextFonts = svgFonts },
-            ReframeFloatingParagraphTops(first.Layout, context, cancellationToken));
+            ReframeFloatingDrawings(first.Layout, context, cancellationToken));
     }
 
     private static async ValueTask<(DocxDocument Document, DocxFontResources FontResources, DocxLayout Layout)> PrepareNoteAdjustedLayoutAsync(

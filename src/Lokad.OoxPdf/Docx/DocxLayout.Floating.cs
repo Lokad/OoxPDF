@@ -504,7 +504,7 @@ internal sealed partial class DocxLayoutEngine
                 sourceBlocks.TryGetValue(blockIndex, out sourceBlock);
             }
             DocxDrawingTextFrame? textFrame = null;
-            if (paragraphSpacingScale == 1d && drawing.NeedsSourcePosition &&
+            if (drawing.NeedsSourcePosition &&
                 drawing.WrapKind == DocxFloatingWrapKind.None && drawing.TextSource is { } source)
             {
                 textFrames ??= IndexDrawingTextFrames(pages, cancellationToken);
@@ -538,7 +538,7 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private readonly record struct DocxDrawingTextFrame(
-        int PageIndex, int? ColumnIndex, double CharacterX, double Top, double Bottom);
+        int PageIndex, int? ColumnIndex, double CharacterX, double Top, double Bottom, DocxTextLineLayout Line);
 
     private static Dictionary<DocxDrawingTextSource, DocxDrawingTextFrame> IndexDrawingTextFrames(
         IReadOnlyList<DocxLayoutPage> pages, CancellationToken token)
@@ -564,17 +564,17 @@ internal sealed partial class DocxLayoutEngine
         {
             token.ThrowIfCancellationRequested();
             double top = line.BaselineY + position.BaselineInset;
-            frames.TryAdd(position.Source, new(pageIndex, column, line.X + position.OffsetX, top, top - height));
+            frames.TryAdd(position.Source, new(pageIndex, column, line.X + position.OffsetX, top, top - height, line));
         }
     }
 
     // Text wrapping uses offsets in its concatenated, visible spans. Project
     // the authored positions monotonically without adding a wrapping token.
     private static IReadOnlyList<(DocxDrawingTextPosition Source, int Offset)> ProjectDrawingTextPositions(
-        DocxParagraph paragraph, IReadOnlyList<DocxTextSpan> spans, double scale, CancellationToken token)
+        DocxParagraph paragraph, IReadOnlyList<DocxTextSpan> spans, CancellationToken token)
     {
         var positions = paragraph.DrawingTextPositions;
-        if (positions.Count == 0 || scale != 1d || paragraph.Images.Count != 0 ||
+        if (positions.Count == 0 || paragraph.Images.Count != 0 ||
             paragraph.Equations.Count != 0 || paragraph.InlineTextBoxes.Count != 0) return [];
         var result = new (DocxDrawingTextPosition Source, int Offset)[positions.Count];
         int spanIndex = 0, prefix = 0;
@@ -714,7 +714,7 @@ internal sealed partial class DocxLayoutEngine
                 }
             }
             DocxDrawingTextFrame? textFrame = null;
-            if (placedStory is not null && paragraphSpacingScale == 1d && drawing.NeedsSourcePosition &&
+            if (placedStory is not null && drawing.NeedsSourcePosition &&
                 drawing.WrapKind == DocxFloatingWrapKind.None && drawing.TextSource is { } source)
             {
                 if (textFrames is null)
@@ -726,7 +726,9 @@ internal sealed partial class DocxLayoutEngine
                     foreach (var (line, _) in DocxTableCellClipGeometry.EnumerateCellLines(row, null, cancellationToken))
                         AddDrawingTextFrames(textFrames, page, pageIndex, line, cancellationToken);
                 }
-                if (textFrames.TryGetValue(source, out var frame)) textFrame = frame;
+                if (textFrames.TryGetValue(source, out var frame) &&
+                    (paragraphSpacingScale == 1d || !placedStory.DrawingAnchorsUseDesignY || frame.Line.StaticStoryUsesPhysicalY))
+                    textFrame = frame;
             }
             yield return CreateFloatingDrawingLayout(
                 drawing,
@@ -930,7 +932,7 @@ internal sealed partial class DocxLayoutEngine
             paragraph.DrawingTextPositions is [{ IsParagraphStart: true } first, ..] && ReferenceEquals(first.Source, source))
         {
             double top = line.BaselineY + inset;
-            textFrame = new(textPage, anchorColumnIndex, line.X, top, top - height);
+            textFrame = new(textPage, anchorColumnIndex, line.X, top, top - height, line);
         }
         string? horizontalRelativeFrom = useSimplePosition ? "page" : drawing.HorizontalRelativeFromValue?.ToLowerInvariant();
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
@@ -996,7 +998,7 @@ internal sealed partial class DocxLayoutEngine
             wrapExclusion?.Width,
             wrapExclusion?.Height,
             story,
-            textBoxLayout) { AnchorTextLine = sourceBlock?.AnchorTextLine };
+            textBoxLayout) { AnchorTextLine = sourceBlock?.AnchorTextLine, SourcePositionLine = textFrame?.Line };
 
         DocxRelatedStoryLayout? CreateFloatingTextBoxLayout(DocxPageNumber? pageNumber)
         {

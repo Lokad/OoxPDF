@@ -390,7 +390,7 @@ internal sealed partial class DocxLayoutEngine
                 // RV05: ordered inline atoms (static header/footer path). Affined images in
                 // text-mixed paragraphs attach to wrapped lines at run position.
                 DocxMidLinePlan? staticMidLinePlan = CreateStaticMidLinePlan(paragraph, spans, staticLines, width, isHeader, staticMetrics, unscaledLineMetrics, paragraphSpacingScale, cancellationToken);
-                var drawingPositions = ProjectDrawingTextPositions(paragraph, spans, paragraphSpacingScale, cancellationToken);
+                var drawingPositions = ProjectDrawingTextPositions(paragraph, spans, cancellationToken);
                 int nextDrawingPosition = 0;
                 for (int staticLineIndex = 0; staticLineIndex < staticLines.Length; staticLineIndex++)
                 {

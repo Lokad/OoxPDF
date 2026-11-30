@@ -303,7 +303,7 @@ internal sealed partial class DocxRenderer
                 graphics.SaveState();
                 graphics.ClipRectangle(clip.X, clip.Y, clip.Width, clip.Height);
             }
-            if (storyMap is null && drawing.StaticAnchorY is not null &&
+            if (storyMap is null && (drawing.StaticAnchorY is not null || drawing.SourcePositionLine is not null) &&
                 FloatingTextBoxEmissionMap.TryCreate(markupContext, navigation.Viewport.Height, out var staticMap))
                 storyMap = staticMap;
             var (x, y, pictureWidth, pictureHeight) = storyMap is { } pictureMap

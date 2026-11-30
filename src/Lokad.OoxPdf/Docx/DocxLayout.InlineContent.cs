@@ -267,7 +267,7 @@ internal sealed partial class DocxLayoutEngine
     {
         var paragraph = atoms.Paragraph;
         var sources = paragraph.DrawingTextPositions;
-        if (atoms.Scale != 1d || paragraph.InlineContent is null || sources.Count == 0) return [];
+        if (paragraph.InlineContent is null || sources.Count == 0) return [];
         var fragments = atoms.Fragments;
         var result = new List<DocxMeasuredDrawingTextPosition>(sources.Count);
         int nextAtom = 0;
@@ -375,7 +375,7 @@ internal sealed partial class DocxLayoutEngine
             paragraph.Runs.All(run => run.FieldKind is not { } kind || !kind.IsDynamic() ||
                 DocxFieldText.CanResolve(kind, pageNumber, pageCount));
         var items = paragraph.InlineContent;
-        bool measureDrawingPositions = scale == 1d && items is not null && paragraph.DrawingTextPositions.Count != 0;
+        bool measureDrawingPositions = items is not null && paragraph.DrawingTextPositions.Count != 0;
         bool retainPreparedContent = allowStaticFallback;
         bool omittedInlineBox = false;
         // Captured ordinary pictures share wrapping across containers.

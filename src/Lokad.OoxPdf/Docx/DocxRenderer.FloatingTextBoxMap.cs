@@ -2,7 +2,7 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxRenderer
 {
-    private static DocxLayout ReframeFloatingParagraphTops(DocxLayout layout, DocxMarkupContext context,
+    private static DocxLayout ReframeFloatingDrawings(DocxLayout layout, DocxMarkupContext context,
         CancellationToken cancellationToken)
     {
         if ((layout.FloatingDrawings.Count == 0 && layout.StaticFloatingDrawings.Count == 0) || layout.Pages.Count == 0 ||
@@ -15,6 +15,13 @@ internal sealed partial class DocxRenderer
         {
             cancellationToken.ThrowIfCancellationRequested();
             var drawing = layout.FloatingDrawings[index];
+            if (drawing.SourcePositionLine is not null && drawing.AnchorPageIndex is int sourcePageIndex)
+            {
+                changed ??= layout.FloatingDrawings.ToArray();
+                drawing = changed[index] = ReframeSourcePosition(drawing,
+                    PageContext(sourcePageIndex), layout.Pages[sourcePageIndex].Height);
+                if (UsesSourceLine(drawing)) continue;
+            }
             // Top-offset anchors follow the measured printed paragraph, not a
             // second scaling of its already spaced body coordinates. Wrapped,
             // fragmented, non-body and unmeasured owners retain their fallback.
@@ -47,6 +54,13 @@ internal sealed partial class DocxRenderer
         {
             cancellationToken.ThrowIfCancellationRequested();
             var drawing = layout.StaticFloatingDrawings[index];
+            if (drawing.SourcePositionLine is not null && drawing.AnchorPageIndex is int sourcePageIndex)
+            {
+                staticChanged ??= layout.StaticFloatingDrawings.ToArray();
+                drawing = staticChanged[index] = ReframeSourcePosition(drawing,
+                    PageContext(sourcePageIndex), layout.Pages[sourcePageIndex].Height);
+                if (UsesSourceLine(drawing)) continue;
+            }
             if (drawing.StaticAnchorY is not (DocxStaticAnchorY.Text or DocxStaticAnchorY.Physical) ||
                 drawing.AnchorPageIndex is not int pageIndex ||
                 drawing.VerticalReferenceTop is not double textTop || drawing.VerticalReferenceBottom is not double textBottom)
@@ -85,6 +99,40 @@ internal sealed partial class DocxRenderer
             }
             return pageContext;
         }
+    }
+
+    private static bool UsesSourceLine(DocxFloatingDrawingLayout drawing) =>
+        string.Equals(drawing.Drawing.EffectiveVerticalRelativeFromValue, "line", StringComparison.OrdinalIgnoreCase);
+
+    private static DocxFloatingDrawingLayout ReframeSourcePosition(DocxFloatingDrawingLayout drawing,
+        DocxMarkupContext context, double pageHeight)
+    {
+        // The layout already measured the source in printed units. Invert the
+        // uniform floating frame at the painted caret and line edges so that
+        // the drawing's authored offsets and extent scale once during paint.
+        double scale = context.WordCompatiblePrintScale;
+        if (string.Equals(drawing.Drawing.HorizontalRelativeFromValue, "character", StringComparison.OrdinalIgnoreCase) &&
+            drawing.HorizontalReferenceX is double x)
+        {
+            double designX = (x + ResolveTextEmissionXOffset(context)) / scale;
+            drawing = drawing with { HorizontalReferenceX = designX, PlacedX = drawing.PlacedX + (designX - x) };
+        }
+        if (UsesSourceLine(drawing) && drawing.SourcePositionLine is { } line &&
+            drawing.VerticalReferenceTop is double top && drawing.VerticalReferenceBottom is double bottom)
+        {
+            double offset = line.StaticStoryUsesPhysicalY ? 0d : -ResolveTextEmissionBaselineOffset(context);
+            if (!line.StaticStoryUsesPhysicalY && drawing.Story is not null && line.Story?.Kind != DocxStoryKind.TableCell)
+                offset += context.WordCompatibleStaticTextYAdjustmentPoints;
+            var frame = new DocxPrintedPageFrame(pageHeight, scale);
+            double designTop = frame.UnmapY(top + offset);
+            drawing = drawing with
+            {
+                VerticalReferenceTop = designTop,
+                VerticalReferenceBottom = frame.UnmapY(bottom + offset),
+                PlacedTop = drawing.PlacedTop + (designTop - top)
+            };
+        }
+        return drawing;
     }
 
     // Floating placement stays in design coordinates. On scaled Word-compatible

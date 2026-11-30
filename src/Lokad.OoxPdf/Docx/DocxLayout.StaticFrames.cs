@@ -150,6 +150,11 @@ internal sealed partial class DocxLayoutEngine
                 OccupiedLineBox = line.OccupiedLineBox is { } occupied
                     ? new(occupied.Height * scale, occupied.BaselineInset * scale) : null,
                 InlineObjectEndOffsetX = line.InlineObjectEndOffsetX * scale,
+                DrawingTextPositions = line.DrawingTextPositions.Count == 0 ? [] : line.DrawingTextPositions.Select(position =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    return position with { OffsetX = position.OffsetX * scale, BaselineInset = position.BaselineInset * scale };
+                }).ToArray(),
                 InlineSourceExtents = line.InlineSourceExtents.Select(extent =>
                 {
                     token.ThrowIfCancellationRequested();

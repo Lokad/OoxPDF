@@ -95,6 +95,7 @@ internal sealed record DocxFloatingDrawingLayout(
 {
     // The measured body line owning a paragraph-top reference, when resolved.
     public DocxTextLineLayout? AnchorTextLine { get; init; }
+    public DocxTextLineLayout? SourcePositionLine { get; init; }
     // Paragraph-relative static drawings can come from either static text path.
     public DocxStaticAnchorY? StaticAnchorY { get; init; }
     public PdfRectangle? StaticCellClip { get; init; }
@@ -1979,7 +1980,7 @@ internal sealed partial class DocxLayoutEngine
                         paragraphFontSize, textMeasurer, paragraphSpacingScale, defaultTabStopPoints, CurrentPageNumber(), cancellationToken)
                     : null;
                 bool canResumeText = paragraph.Equations.Count == 0 && paragraph.Images.Count == 0 && paragraph.InlineTextBoxes.Count == 0;
-                var drawingPositions = ProjectDrawingTextPositions(paragraph, textSpans, paragraphSpacingScale, cancellationToken);
+                var drawingPositions = ProjectDrawingTextPositions(paragraph, textSpans, cancellationToken);
                 int nextDrawingPosition = 0;
                 bool HasMovedPageCounter(int index) => index == 0 && wrappedPage != CurrentPageNumber() &&
                     paragraph.Runs.Any(run => run.FieldKind == DocxFieldKind.Page);
@@ -1995,7 +1996,7 @@ internal sealed partial class DocxLayoutEngine
                         wrappedPage = CurrentPageNumber();
                         textSpans = CreateTextSpans(paragraph.Runs, wrappedPage, null);
                         if (drawingPositions.Count != 0)
-                            drawingPositions = ProjectDrawingTextPositions(paragraph, textSpans, paragraphSpacingScale, cancellationToken);
+                            drawingPositions = ProjectDrawingTextPositions(paragraph, textSpans, cancellationToken);
                         sourceStart = 0;
                     }
                     double firstWidth = Math.Max(1d, width - (index == 0 ? textStartOffset : continuationTextStartOffset) - rightInset);
