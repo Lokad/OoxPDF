@@ -24,14 +24,15 @@ def prepare(stage, check_local):
 
     old = read(physical(prior / "bound-inputs.json"))
     revision = git("rev-parse", "HEAD").decode().strip()
-    require(old["Revision"] == git("rev-parse", REMOTE).decode().strip(), "Remote master differs from the predecessor")
+    remote = git("rev-parse", REMOTE).decode().strip()
     proof = manifest["Qualification"]
     qualification = read(checked(proof))
     runtime = qualification["Runtime"]
     local_revision = qualification["Revision"]
     runtimes = local_runtime(dict(LocalIdentity=runtime, LocalRevision=local_revision))
     library_hash = runtimes["net11.0"][1]
-    git("merge-base", "--is-ancestor", old["Revision"], local_revision)
+    git("merge-base", "--is-ancestor", old["Revision"], remote)
+    git("merge-base", "--is-ancestor", remote, local_revision)
     git("merge-base", "--is-ancestor", local_revision, revision)
     portfolio = qualification["Portfolio"]
     require(read(checked(old["LocalQualification"]))["Portfolio"] == portfolio, "Portfolio differs from the predecessor")
