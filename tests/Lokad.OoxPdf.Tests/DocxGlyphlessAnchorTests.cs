@@ -332,6 +332,40 @@ internal static class DocxGlyphlessAnchorTests
             }
         }
 
+        // The text runs remain in one source paragraph. Page admission, not
+        // an authored page break, moves the drawing's line to the second page.
+        paragraph.ElementsBeforeSelf().Single().Remove();
+        XElement properties = paragraph.Element(w + "pPr")!;
+        properties.Element(w + "ind")!.Remove();
+        properties.Add(new XElement(w + "widowControl", new XAttribute(w + "val", "0")));
+        document.Descendants(w + "pgSz").Single().SetAttributeValue(w + "h", "3600");
+        XElement margins = document.Descendants(w + "pgMar").Single();
+        foreach (string edge in new[] { "left", "right", "top", "bottom" })
+            margins.SetAttributeValue(w + edge, "720");
+        XElement drawingRun = paragraph.Element(w + "r")!;
+        drawingRun.Element(w + "t")!.Remove();
+        drawingRun.Element(w + "br")!.Remove();
+        for (int line = 0; line < 4; line++)
+            drawingRun.Element(w + "drawing")!.AddBeforeSelf(new XElement(w + "t", "An earlier line"), new XElement(w + "br"));
+        anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 40 * 12700), new XAttribute("cy", 16 * 12700));
+        Position("positionH", "character", 200);
+        Position("positionV", "line", 40);
+        parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+        string input = TestFixtures.WriteTempPackage(".docx", parts);
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage[] pages = Render(input, new PortableRenderingTests.PinnedResolver(), mode, geometry);
+            TestAssert.Equal(2, pages.Length);
+            TestAssert.Equal(0, pages[0].Images.Count);
+            TestAssert.Equal(0, pages[0].Annotations.Count);
+            double[] frame = PaintedFrame(pages[1]);
+            TestAssert.True(frame.SequenceEqual(new double[] { 40d, 16d, 236d, 88d }),
+                $"Automatic pagination must carry the picture to page two. Found {string.Join(", ", frame)}.");
+            var link = pages[1].Annotations.Single();
+            TestAssert.Equal(uri, link.Uri);
+            TestAssert.Equal((236d, 88d, 40d, 16d), (link.X, link.Y, link.Width, link.Height));
+        }
+
         void Position(string axis, string frame, int points)
         {
             XElement position = anchor.Element(wp + axis)!;
