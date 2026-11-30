@@ -256,7 +256,7 @@ internal sealed partial class DocxLayoutEngine
             {
                 marginTop += gutter;
             }
-            else if (evenMirroredPage)
+            else if (document.Settings.MirrorMargins == true ? evenMirroredPage : effectiveSettings.GutterOnRight)
             {
                 marginRight += gutter;
             }

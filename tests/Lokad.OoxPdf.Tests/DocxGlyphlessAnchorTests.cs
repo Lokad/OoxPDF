@@ -134,6 +134,51 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxRightBindingGutterFollowsSection()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement first = document.Descendants(w + "p").Single();
+        XElement anchor = first.Descendants(wp + "anchor").Single();
+        XElement position = anchor.Element(wp + "positionH")!;
+        position.SetAttributeValue("relativeFrom", "margin");
+        position.ReplaceNodes(new XElement(wp + "align", "right"));
+        anchor.Element(wp + "positionV")!.SetAttributeValue("relativeFrom", "page");
+        anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapNone"));
+        var second = new XElement(first);
+        first.AddAfterSelf(second);
+        XElement finalSection = document.Descendants(w + "sectPr").Single();
+        XElement margins = finalSection.Element(w + "pgMar")!;
+        margins.SetAttributeValue(w + "gutter", 960);
+        var firstSection = new XElement(finalSection);
+        firstSection.Add(new XElement(w + "rtlGutter", new XAttribute(w + "val", "0")));
+        first.AddFirst(new XElement(w + "pPr", firstSection));
+        var resolver = new EmptyProgramResolver();
+
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage[] control = RenderAt(folded: true);
+            PdfPage[] authored = RenderAt(folded: false);
+            TestAssert.Equal(2, authored.Length);
+            TestAssert.Equal(396d, PaintedFrame(authored[0])[2]);
+            TestAssert.Equal(348d, PaintedFrame(authored[1])[2]);
+            TestAssert.True(control.Select(page => page.Content).SequenceEqual(authored.Select(page => page.Content)),
+                "The right binding gutter uses the second section only.");
+
+            PdfPage[] RenderAt(bool folded)
+            {
+                margins.SetAttributeValue(w + "right", folded ? 2400 : 1440);
+                margins.SetAttributeValue(w + "gutter", folded ? 0 : 960);
+                finalSection.Element(w + "rtlGutter")?.Remove();
+                if (!folded) finalSection.Add(new XElement(w + "rtlGutter"));
+                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry);
+            }
+        }
+    }
+
     public static void DocxTopBindingGutterUsesVerticalPageFrame()
     {
         var parts = ReadParts(CreateDocument());
