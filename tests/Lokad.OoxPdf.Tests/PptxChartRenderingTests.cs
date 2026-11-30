@@ -3856,26 +3856,19 @@ internal static class PptxChartRenderingTests
             </c:chartSpace>
             """;
         (PptxDocument document, OoxPackage package) = PptxTests.BuildSingleChartPackage(chartXml);
+        using var ownedPackage = package;
         PptxSceneSlide sceneSlide = new PptxSceneBuilder().Build(document, package, CancellationToken.None).Slides[0];
         TestAssert.Equal("futureVert", sceneSlide.SlideNodes[0].Chart?.Title.TextBodyProperties.OrientationValue ?? string.Empty);
         TestAssert.Equal("ellipsis", sceneSlide.SlideNodes[0].Chart?.Title.TextBodyProperties.VerticalOverflowValue ?? string.Empty);
 
         var diagnostics = new List<OoxPdfDiagnostic>();
-        XDocument slideXmlWithoutBodyProperties = XDocument.Parse("""
-            <?xml version="1.0" encoding="UTF-8"?>
-            <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
-                   xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-              <p:cSld><p:spTree/></p:cSld>
-            </p:sld>
-            """);
-        System.Reflection.MethodInfo emitDiagnostics = typeof(PptxRenderer).GetMethod(
-            "EmitUnsupportedFeatureDiagnostics",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static) ?? throw new InvalidOperationException("Expected unsupported feature diagnostic emitter.");
-        Action<OoxPdfDiagnostic> sink = diagnostics.Add;
-        emitDiagnostics.Invoke(null, [sceneSlide, slideXmlWithoutBodyProperties, "/ppt/slides/slide1.xml", 1, sink, new HashSet<string>(StringComparer.Ordinal), null]);
-
-        TestAssert.True(diagnostics.Any(d => d.Id == "PPTX_UNSUPPORTED_TEXT_ORIENTATION"), "Unsupported chart text orientation should be diagnostic-covered from scene-owned text-body provenance.");
-        TestAssert.True(diagnostics.Any(d => d.Id == "PPTX_UNSUPPORTED_TEXT_OVERFLOW"), "Unsupported chart text overflow should be diagnostic-covered from scene-owned text-body provenance.");
+        var renderer = new PptxRenderer(new PortableRenderingTests.PinnedResolver());
+        PdfPage page = renderer.RenderPagesAsync(document, package, diagnostics.Add, default).ToBlockingEnumerable().Single();
+        PortableRenderingTests.ReadPaintedSourceLabel(page, "Title", fontPrefix: "CT");
+        TestAssert.True(diagnostics.Any(d => d.Id == "PPTX_UNSUPPORTED_TEXT_ORIENTATION"),
+            "Unsupported chart text orientation uses scene-owned text-body provenance.");
+        TestAssert.True(diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_TEXT_OVERFLOW"),
+            "An automatic chart title with complete ink needs no ellipsis warning.");
     }
 
     public static void PptxChartLegendAndDataLabelEllipsisDoesNotWarnWithoutObservedOverflow()

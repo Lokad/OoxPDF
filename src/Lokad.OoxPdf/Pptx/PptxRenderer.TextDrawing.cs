@@ -633,18 +633,33 @@ internal sealed partial class PptxRenderer
     private static bool HasVerticallyClippedGlyphs(TextGlyphRun glyphRun, CancellationToken cancellationToken)
     {
         TextRun run = glyphRun.Source;
-        if (run.Alpha <= 0d || HasTextTransform(run) || run.GlyphRotationQuarterTurns != 0) return false;
+        if ((run.Alpha <= 0d && run.Outline is not { Alpha: > 0d }) || run.GlyphRotationQuarterTurns != 0) return false;
 
+        // A rotated title clips in physical coordinates. Otherwise the clip and
+        // glyph ink share the run's local coordinates, including unrotated flips.
+        var (_, b, _, d, _, f) = TextClipUsesPhysicalCoordinates(run) ? TextTransformMatrix(run) : (1d, 0d, 0d, 1d, 0d, 0d);
         var font = glyphRun.Font.Font;
         double scale = glyphRun.PdfFontSize / font.UnitsPerEm;
+        double shear = glyphRun.SyntheticItalic ? PdfGraphicsBuilder.SyntheticItalicShear : 0d;
+        double xScale = b * scale;
+        double yScale = (d + b * shear) * scale;
         double bottom = run.ClipY - PptxTextMetricRules.CoordinateTolerance;
         double top = run.ClipY + run.ClipHeight + PptxTextMetricRules.CoordinateTolerance;
+        double cursor = glyphRun.X;
         foreach (TextGlyphAtom glyph in glyphRun.Glyphs)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (font.TryGetGlyphBounds(glyph.GlyphId, out var bounds) && bounds.YMin < bounds.YMax &&
-                (glyphRun.BaselineY + bounds.YMin * scale < bottom || glyphRun.BaselineY + bounds.YMax * scale > top))
-                return true;
+            cursor += glyph.AdjustmentBefore;
+            if (font.TryGetGlyphBounds(glyph.GlyphId, out var bounds) && bounds.YMin < bounds.YMax)
+            {
+                double baseline = b * cursor + d * glyphRun.BaselineY + f;
+                double x0 = bounds.XMin * xScale, x1 = bounds.XMax * xScale;
+                double y0 = bounds.YMin * yScale, y1 = bounds.YMax * yScale;
+                if (baseline + Math.Min(x0, x1) + Math.Min(y0, y1) < bottom ||
+                    baseline + Math.Max(x0, x1) + Math.Max(y0, y1) > top)
+                    return true;
+            }
+            cursor += glyph.Advance;
         }
         return false;
     }

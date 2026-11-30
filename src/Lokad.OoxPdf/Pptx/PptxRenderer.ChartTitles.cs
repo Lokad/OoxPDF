@@ -41,8 +41,8 @@ internal sealed partial class PptxRenderer
             PaintChartTitleShape(graphics, paintBox, titleShape, fitToText ? frame : null);
         }
         var titlePaint = await RenderChartTextRunsAsync(runs, graphics, chartFonts, "CT", fontResolver, diagnosticSink,
-            titleLinks, titleManualLayoutApplied && diagnosticSink is not null
-                ? ManualTitleClipWarning(sceneChart, context.SlideNumber, "chart title") : null).ConfigureAwait(false);
+            titleLinks, diagnosticSink is not null ? TitleClipWarning(sceneChart, context.SlideNumber,
+                sceneChart.Title, "chart title", titleManualLayoutApplied) : null).ConfigureAwait(false);
         AddChartTextRunHyperlinkAnnotations(titleLinks, sceneChart, context, titlePaint, linkAnnotations, reportedHyperlinkIds);
     }
 
@@ -227,16 +227,26 @@ internal sealed partial class PptxRenderer
                 manualLayout: true, fitToText ? frame : null, style, fontResolver, axisLinks).ConfigureAwait(false);
             PaintChartTitleShape(graphics, placedBox, ToChartShapeStyle(axis.Title.ShapeStyle), fitToText ? frame : null);
             var axisPaint = await RenderChartTextRunsAsync(runs, graphics, chartFonts, "CAT", fontResolver, diagnosticSink,
-                axisLinks, diagnosticSink is not null ? ManualTitleClipWarning(sceneChart, context.SlideNumber, "axis title") : null)
+                axisLinks, diagnosticSink is not null ? TitleClipWarning(sceneChart, context.SlideNumber,
+                    axis.Title, "axis title", manual: true) : null)
                 .ConfigureAwait(false);
             AddChartTextRunHyperlinkAnnotations(axisLinks, sceneChart, context, axisPaint, linkAnnotations, reportedHyperlinkIds);
         }
     }
 
-    private static OoxPdfDiagnostic ManualTitleClipWarning(PptxSceneChart chart, int slideNumber, string title) =>
-        new("PPTX_CHART_TITLE_TEXT_CLIPPED", OoxPdfSeverity.Warning,
-            $"Text in the manually placed {title} extends beyond its vertical clip.",
-            chart.TargetPartName, SlideIndex: slideNumber, PageIndex: null, Feature: title, Fallback: "Clipped");
+    private static OoxPdfDiagnostic? TitleClipWarning(PptxSceneChart chart, int slideNumber,
+        PptxSceneChartTitle title, string role, bool manual)
+    {
+        bool ellipsis = ParseTextVerticalOverflow(title.TextBodyProperties.VerticalOverflowValue) == PptxTextVerticalOverflow.Ellipsis;
+        if (!manual && !ellipsis) return null;
+
+        string id = manual ? "PPTX_CHART_TITLE_TEXT_CLIPPED" : "PPTX_UNSUPPORTED_TEXT_OVERFLOW";
+        string subject = manual ? $"the manually placed {role}" : $"the {role}";
+        string message = $"Text in {subject} extends beyond its vertical clip.";
+        if (ellipsis) message += " The requested ellipsis marker is unavailable.";
+        return new(id, OoxPdfSeverity.Warning, message,
+            chart.TargetPartName, SlideIndex: slideNumber, PageIndex: null, Feature: role, Fallback: "Clipped");
+    }
 
     private static async ValueTask RenderDefaultChartAxisTitlesAsync(
         PptxTheme theme,
@@ -270,7 +280,9 @@ internal sealed partial class PptxRenderer
                     fontResolver, runs, axisLinks).ConfigureAwait(false);
             }
             var axisPaint = await RenderChartTextRunsAsync(runs, graphics, chartFonts, "CAT", fontResolver,
-                context.DiagnosticSink, axisLinks).ConfigureAwait(false);
+                context.DiagnosticSink, axisLinks, context.DiagnosticSink is not null
+                    ? TitleClipWarning(sceneChart, context.SlideNumber, axis.Title, "axis title", manual: false) : null)
+                .ConfigureAwait(false);
             AddChartTextRunHyperlinkAnnotations(axisLinks, sceneChart, context, axisPaint, linkAnnotations, reportedHyperlinkIds);
         }
     }

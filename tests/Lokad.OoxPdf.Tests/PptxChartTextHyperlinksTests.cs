@@ -417,10 +417,13 @@ internal static partial class PptxChartTextHyperlinksTests
             var anchor = Render(axis, "", "0.18", "100000");
             var shortBox = Render(axis, """<c:w val="0.015"/><c:h val="0.02"/>""", "0.18", "100000");
             var tallBox = Render(axis, """<c:w val="0.7"/><c:h val="0.52"/>""", "0.18", "100000");
+            var fittingEllipsis = Render(axis, "", "0.18", "100000", ellipsis: true);
             PortableRenderingTests.ReadPaintedSourceLabel(anchor.Pages.Single(), caption, fontPrefix: fontPrefix);
             TestAssert.Equal(anchor.Pages.Single().Content, shortBox.Pages.Single().Content);
             TestAssert.Equal(anchor.Pages.Single().Content, tallBox.Pages.Single().Content);
-            TestAssert.True(anchor.Diagnostics.Concat(shortBox.Diagnostics).Concat(tallBox.Diagnostics).All(item => item.Id != id),
+            TestAssert.Equal(anchor.Pages.Single().Content, fittingEllipsis.Pages.Single().Content);
+            TestAssert.True(anchor.Diagnostics.Concat(shortBox.Diagnostics).Concat(tallBox.Diagnostics).Concat(fittingEllipsis.Diagnostics)
+                .All(item => item.Id is not (id or "PPTX_UNSUPPORTED_TEXT_OVERFLOW")),
                 "The declared extents do not clip title ink.");
 
             var clipped = Render(axis, "", "0.965", "100000");
@@ -433,13 +436,19 @@ internal static partial class PptxChartTextHyperlinksTests
                 PortableRenderingTests.ReadPaintedSourceLabel(clipped.Pages.Single(), caption, fontPrefix: fontPrefix));
             TestAssert.Contains("Every source glyph must remain inside the paper and effective clips", clipping.Message);
 
-            var transparent = Render(axis, "", "0.965", "0");
-            TestAssert.True(transparent.Diagnostics.All(item => item.Id != id),
+            var clippedEllipsis = Render(axis, "", "0.965", "100000", ellipsis: true);
+            TestAssert.Equal(clipped.Pages.Single().Content, clippedEllipsis.Pages.Single().Content);
+            var ellipsisWarning = clippedEllipsis.Diagnostics.Single(item => item.Id is id or "PPTX_UNSUPPORTED_TEXT_OVERFLOW");
+            TestAssert.Equal(id, ellipsisWarning.Id);
+            TestAssert.Contains("requested ellipsis marker", ellipsisWarning.Message);
+
+            var transparent = Render(axis, "", "0.965", "0", ellipsis: true);
+            TestAssert.True(transparent.Diagnostics.All(item => item.Id is not (id or "PPTX_UNSUPPORTED_TEXT_OVERFLOW")),
                 "An intentionally transparent title has no visible ink to clip.");
         }
 
         (IReadOnlyList<PdfPage> Pages, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(
-            bool axis, string extents, string y, string alpha)
+            bool axis, string extents, string y, string alpha, bool ellipsis = false)
         {
             string layout = $$"""
                 <c:layout><c:manualLayout><c:x val="0.15"/><c:y val="{{y}}"/>{{extents}}
@@ -450,13 +459,42 @@ internal static partial class PptxChartTextHyperlinksTests
                   <a:t>{{caption}}</a:t></a:r>
                 """;
             var chart = XElement.Parse(AxisTitleChart("l", run, layout));
+            XElement title = chart.Descendants(c + "title").Single();
+            if (ellipsis)
+                title.Descendants(OoxNamespaces.DrawingNamespace + "bodyPr").Single().SetAttributeValue("vertOverflow", "ellipsis");
             if (!axis)
             {
-                XElement title = chart.Descendants(c + "title").Single();
                 title.Remove();
                 chart.Element(c + "chart")!.AddFirst(title);
             }
 
+            return RenderChartTitlePage("", null, chart.ToString(), resolver);
+        }
+    }
+
+    public static void PptxRotatedAxisTitleEllipsisReportsObservedInkClipping()
+    {
+        const string id = "PPTX_UNSUPPORTED_TEXT_OVERFLOW";
+        const string shortCaption = "Northern Sales";
+        string longCaption = string.Join(" ", Enumerable.Repeat(shortCaption, 9));
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        var fitted = Render(shortCaption);
+        PortableRenderingTests.ReadPaintedSourceLabel(fitted.Pages.Single(), shortCaption, fontPrefix: "CAT");
+        TestAssert.True(fitted.Diagnostics.All(item => item.Id != id), "Fitting rotated ink needs no ellipsis warning.");
+
+        var clipped = Render(longCaption);
+        var error = TestAssert.Throws<InvalidOperationException>(() =>
+            PortableRenderingTests.ReadPaintedSourceLabel(clipped.Pages.Single(), longCaption, fontPrefix: "CAT"));
+        TestAssert.Contains("Every source glyph must remain inside the paper and effective clips", error.Message);
+        var warning = clipped.Diagnostics.Single(item => item.Id == id);
+        TestAssert.Equal("/ppt/charts/chart1.xml", warning.PartName);
+        TestAssert.Equal("axis title", warning.Feature);
+        TestAssert.Contains("requested ellipsis marker", warning.Message);
+
+        (IReadOnlyList<PdfPage> Pages, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(string text)
+        {
+            var chart = XElement.Parse(AxisTitleChart("l", $"""<a:r><a:rPr sz="1800"/><a:t>{text}</a:t></a:r>"""));
+            chart.Descendants(OoxNamespaces.DrawingNamespace + "bodyPr").Single().SetAttributeValue("vertOverflow", "ellipsis");
             return RenderChartTitlePage("", null, chart.ToString(), resolver);
         }
     }

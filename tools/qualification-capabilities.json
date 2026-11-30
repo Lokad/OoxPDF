@@ -7247,6 +7247,8 @@
       "=PptxDefaultBarTopAxisTitleUsesMeasuredInkBand",
       "=PptxManualAxisTitleKeepsAuthoredLinesAndLinkedInk",
       "=PptxManualChartTitlesFitTheirTextInsideTheChart",
+      "=PptxRotatedAxisTitleEllipsisReportsObservedInkClipping",
+      "=PptxUnsupportedTextDiagnosticsUseSceneChartTextBodyProperties",
       "=PptxManualTitleShapesFitTheCaptionAtTheAuthoredAnchor",
       "=PptxRotatedAxisTitleRunsSharePaintAndNavigationFrame",
       "=PptxChartTitleLinksCoverVisibleFallbackGlyphInk",

@@ -337,22 +337,10 @@ internal sealed partial class PptxRenderer
             HasUnsupportedTextOrientation(bodyProperties);
     }
 
-    private static bool HasUnsupportedTextVerticalOverflow(XElement bodyProperties)
-    {
-        string? overflow = (string?)bodyProperties.Attribute("vertOverflow");
-        return HasUnsupportedTextVerticalOverflow(overflow);
-    }
-
-    private static bool HasUnsupportedTextVerticalOverflow(string? overflow)
-    {
-        return overflow?.Equals("ellipsis", StringComparison.OrdinalIgnoreCase) == true;
-    }
-
     private static bool HasUnsupportedSceneTextVerticalOverflow(PptxSceneNode node, PptxColorMap colorMap, bool renderPlaceholders,
         IReadOnlyDictionary<PptxTextSpanMemoKey, IReadOnlyList<PptxPositionedTextSpan>>? textSpanMemo)
     {
-        return HasUnmarkedShapeTextOverflow() || HasUnsupportedTableTextVerticalOverflow(node.Table) ||
-            HasUnsupportedChartTextVerticalOverflow(node.Chart);
+        return HasUnmarkedShapeTextOverflow() || HasUnsupportedTableTextVerticalOverflow(node.Table);
 
         bool HasUnmarkedShapeTextOverflow()
         {
@@ -360,13 +348,6 @@ internal sealed partial class PptxRenderer
                 textSpanMemo.TryGetValue(new PptxTextSpanMemoKey(node, colorMap, renderPlaceholders), out var spans) &&
                 spans.Count > 0 && spans[0].FrameVerticalOverflowMode == PptxTextVerticalOverflow.Ellipsis &&
                 spans.Any(UsesEllipsisClipFallback);
-        }
-
-        static bool HasUnsupportedChartTextVerticalOverflow(PptxSceneChart? chart)
-        {
-            return chart is not null &&
-                (HasUnsupportedTextVerticalOverflow(chart.Title.TextBodyProperties.VerticalOverflowValue) ||
-                    chart.Axes.Any(axis => HasUnsupportedTextVerticalOverflow(axis.Title.TextBodyProperties.VerticalOverflowValue)));
         }
 
         static bool HasUnsupportedTableTextVerticalOverflow(PptxSceneTable? table)
@@ -403,7 +384,7 @@ internal sealed partial class PptxRenderer
     private static bool IsUnsupportedNonShapeTextVerticalOverflow(XElement bodyProperties)
     {
         return !IsSceneTextBodyProperties(bodyProperties) &&
-            HasUnsupportedTextVerticalOverflow(bodyProperties);
+            ParseTextVerticalOverflow((string?)bodyProperties.Attribute("vertOverflow")) == PptxTextVerticalOverflow.Ellipsis;
     }
 
     private static bool IsSceneTextBodyProperties(XElement bodyProperties)

@@ -115,7 +115,8 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   reports `PPTX_CHART_PERCENT_STACK_CLIPPED` for these omissions. Chart and
   axis titles with valid paired manual coordinates size to their text. They
   report `PPTX_CHART_TITLE_TEXT_CLIPPED` when visible embedded glyphs extend
-  beyond their vertical clip.
+  beyond their vertical clip. When clipped title text requests an ellipsis,
+  the warning reports the unavailable marker.
 - Source text clips follow shape placement when the transformed frame remains an
   exact rectangle. General oblique text crops retain approximate placement.
 - Stock/surface/3D charts, SmartArt, OLE, audio/video, animation and transitions
