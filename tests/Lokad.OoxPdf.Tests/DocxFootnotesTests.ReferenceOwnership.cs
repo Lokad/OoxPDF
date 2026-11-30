@@ -108,8 +108,8 @@ internal static partial class DocxFootnotesTests
     {
         foreach (string kind in new[] { "footnote", "endnote" })
         {
-            foreach (string mark in new[] { "", " ", "\ud83d\ude00" })
-                TestAssert.Equal(3, RenderCustomNoteLinks(ReadCustomMarkFixture(kind, mark)).Length);
+            foreach (var (mark, links) in new[] { ("", 3), (" ", 3), ("\U0001F600", 4) })
+                TestAssert.Equal(links, RenderCustomNoteLinks(ReadCustomMarkFixture(kind, mark)).Length);
             DocxDocument source = ReadCustomMarkFixture(kind, "*");
             TestAssert.Equal(3, RenderCustomNoteLinks(source with
                 { RelatedStories = source.RelatedStories.Where(s => s.Id != "37").ToArray() }).Length);

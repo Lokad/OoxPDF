@@ -62,12 +62,12 @@ internal static partial class DocxInlineCompositionTests
 
     public static void DocxSharedCustomRunReferencesKeepImmediateCharacterFallbacks()
     {
-        foreach (string text in new[] { "", " ", "\ud83d\ude00" })
+        foreach (var (text, mark) in new (string Text, string? Mark)[]
+            { ("", null), (" ", null), ("\U0001F600tail", "\U0001F600") })
         {
             var source = ReadCustomRunReferences("math-custom-note-footnote-1", OoxPdfDocxMarkupMode.Final, merge: true,
                 (xml, w) => xml.Descendants(w + "footnoteReference").First().ElementsAfterSelf().First(e => e.Name == w + "t").Value = text);
-            TestAssert.True(source.Paragraphs.SelectMany(p => p.InlineReferences).First().CustomMarkText is null,
-                "Empty, whitespace and surrogate custom marks retain their unsupported-source fallback.");
+            TestAssert.Equal(mark, source.Paragraphs.SelectMany(p => p.InlineReferences).First().CustomMarkText);
         }
         var acrossRuns = ReadCustomRunReferences("math-custom-note-footnote-1", OoxPdfDocxMarkupMode.Final, merge: true,
             (xml, w) => {
