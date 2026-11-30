@@ -62,8 +62,10 @@ fonts and coverage matter.
 Floating charts, SmartArt, OLE, macros, external images and general Word field
 execution are unsupported. Supported counters are computed; other fields retain
 usable stored results rather than executing arbitrary instructions.
-Computed fields preserve ordinary footnote and endnote references inside their
-stored runs while replacing the stored text.
+Computed fields preserve footnote and endnote references while replacing the
+stored text. An attached custom mark consisting of one basic multilingual
+plane character stays visible and can link to its note when the renderer
+identifies its source run.
 PAGE respects positive decimal starts and restarts across ordinary next-page
 sections and next-column sections that open a physical page. Supported odd- and
 even-page starts also honor restarts whose number matches the requested parity,
