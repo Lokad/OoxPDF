@@ -165,12 +165,59 @@ internal static class DocxSectionNavigationTests
             TestAssert.Contains("FOOTER 40 OF 2", following);
             TestAssert.Equal(1, pages[0].Annotations.Single().Destination?.PageIndex);
         });
-
-        static XElement RunText(string text) => new(W + "r",
-            new XElement(W + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), text));
-        static XElement Field(string instruction) =>
-            new(W + "fldSimple", new XAttribute(W + "instr", instruction), RunText("900"));
     }
+
+    public static void DocxZeroPageNumbersKeepSectionAndPhysicalPageOwners()
+    {
+        foreach (var mode in Modes)
+        foreach (bool startsInFirstSection in new[] { true, false })
+        WithMutation("two-title", (parts, xml) =>
+        {
+            var body = xml.Root!.Element(W + "body")!;
+            var paragraphs = body.Elements(W + "p").ToArray();
+            var first = paragraphs[0].Element(W + "pPr")!.Element(W + "sectPr")!;
+            var second = body.Element(W + "sectPr")!;
+            second.Element(W + "titlePg")?.Remove();
+            first.Add(new XElement(W + "pgNumType", new XAttribute(W + "start", startsInFirstSection ? 0 : 1)));
+            second.Add(new XElement(W + "pgNumType", new XAttribute(W + "start", startsInFirstSection ? 1 : 0)));
+            var settings = XDocument.Parse(Encoding.UTF8.GetString(parts["word/settings.xml"]));
+            settings.Root!.SetElementValue(W + "evenAndOddHeaders", string.Empty);
+            parts["word/settings.xml"] = Encoding.UTF8.GetBytes(settings.ToString());
+            foreach (var section in new[] { first, second })
+            {
+                section.AddFirst(new XElement(W + "headerReference", new XAttribute(W + "type", "even"),
+                    new XAttribute(R + "id", "even-owner")));
+                foreach (string type in new[] { "default", "even" })
+                    section.AddFirst(new XElement(W + "footerReference", new XAttribute(W + "type", type),
+                        new XAttribute(R + "id", "zero-folio")));
+            }
+            AddStoryPart(parts, "even-owner", "header", new XElement(W + "hdr", Paragraph("EVEN HEADER OWNER")));
+            AddStoryPart(parts, "zero-folio", "footer", new XElement(W + "ftr",
+                new XElement(W + "p", RunText("FOLIO "), Field("PAGE"), RunText(" OF "), Field("NUMPAGES"))));
+            foreach (var paragraph in paragraphs) paragraph.Add(RunText(" PAGE "), Field("PAGE"), RunText(" END"));
+            LinkToSection(paragraphs[0], paragraphs[1], "ZeroNumberPhysicalTarget");
+        }, path =>
+        {
+            PdfPage[] pages = Render(path, mode);
+            TestAssert.Equal(2, pages.Length);
+            int zeroPage = startsInFirstSection ? 0 : 1;
+            string zeroText = Text(pages[zeroPage]);
+            TestAssert.Contains("EVEN HEADER OWNER", zeroText);
+            TestAssert.Contains("PAGE 0 END", zeroText);
+            TestAssert.Contains("FOLIO 0 OF 2", zeroText);
+            string oneText = Text(pages[1 - zeroPage]);
+            TestAssert.Contains(startsInFirstSection ? "SECOND SECTION DEFAULT" : "FIRST SECTION DEFAULT", oneText);
+            TestAssert.Contains("PAGE 1 END", oneText);
+            TestAssert.Contains("FOLIO 1 OF 2", oneText);
+            TestAssert.Equal(1, pages[0].Annotations.Single().Destination?.PageIndex);
+        });
+    }
+
+    private static XElement RunText(string text) => new(W + "r",
+        new XElement(W + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), text));
+
+    private static XElement Field(string instruction) =>
+        new(W + "fldSimple", new XAttribute(W + "instr", instruction), RunText("900"));
 
     private static void LinkToSection(XElement from, XElement to, string anchor)
     {

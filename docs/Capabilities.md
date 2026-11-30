@@ -62,6 +62,8 @@ fonts and coverage matter.
 Floating charts, SmartArt, OLE, macros, external images and general Word field
 execution are unsupported. Supported counters are computed; other fields retain
 usable stored results rather than executing arbitrary instructions.
+Decimal `PAGE` fields follow section restarts, including a start at zero.
+`NUMPAGES` reports the number of physical pages.
 Computed fields preserve footnote and endnote references while replacing the
 stored text. An attached custom mark consisting of one Unicode character
 stays visible and can link to its note when the renderer identifies its

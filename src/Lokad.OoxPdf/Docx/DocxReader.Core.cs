@@ -617,7 +617,7 @@ internal sealed partial class DocxReader
             (string?)pageNumbering.Attribute(WordprocessingNamespace + "fmt") is null or "decimal" &&
             pageNumbering.Attribute(WordprocessingNamespace + "chapStyle") is null &&
             int.TryParse((string?)pageNumbering.Attribute(WordprocessingNamespace + "start"),
-                NumberStyles.Integer, CultureInfo.InvariantCulture, out int start) && start > 0 ? start : null;
+                NumberStyles.Integer, CultureInfo.InvariantCulture, out int start) && start >= 0 ? start : null;
         // Office A/B (w53 even-pages probe, Word-COM rendered): Word honors the
         // section-level flag; settings.xml stays as a fallback for packages that carry
         // it there (mirrors the titlePg section lookup above).
