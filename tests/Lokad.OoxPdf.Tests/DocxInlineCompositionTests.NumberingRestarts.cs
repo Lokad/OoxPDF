@@ -33,10 +33,13 @@ internal static partial class DocxInlineCompositionTests
             var page = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
             var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true,
                 includeTextTransforms: true, honorActualText: false);
-            var items = shows.Select(show => (Label: Regex.Match(show.Text, @"\bITEM-\d+\b"), show.X, show.Y))
-                .Where(item => item.Label.Success).ToArray();
-            TestAssert.Equal(test.Expected, string.Join(" ", items.Select(item => item.Label.Value)));
-            TestAssert.True(items.All(item => item.X >= 0d && item.X < page.Width &&
+            var lines = shows.GroupBy(show => show.Y).Select(line =>
+                (Text: string.Concat(line.OrderBy(show => show.X).Select(show => show.Text)),
+                    X: line.Min(show => show.X), Y: line.Key)).ToArray();
+            var markers = lines.SelectMany(line => Regex.Matches(line.Text, @"ITEM-\d+")
+                .Select(match => (match.Value, line.X, line.Y))).ToArray();
+            TestAssert.Equal(test.Expected, string.Join(" ", markers.Select(item => item.Value)));
+            TestAssert.True(markers.All(item => item.X >= 0d && item.X < page.Width &&
                 item.Y > 0d && item.Y < page.Height), "Every numbered body or cell item remains on the page.");
         }
     }
