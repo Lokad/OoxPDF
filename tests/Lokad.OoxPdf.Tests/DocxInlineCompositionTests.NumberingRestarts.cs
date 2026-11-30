@@ -78,13 +78,14 @@ internal static partial class DocxInlineCompositionTests
                 mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
                     OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
             var control = Render(WithLevelText("", null));
-            foreach (var (value, nullValue, inspected) in new (string? Value, string? Null, string Inspect)[]
+            foreach (var (value, nullValue, format, inspected) in new (string? Value, string? Null, string Format, string Inspect)[]
             {
-                (null, "1", string.Empty),
-                (forward, null, forward)
+                (null, "1", "decimal", string.Empty),
+                (forward, null, "decimal", forward),
+                ("%3", null, "none", "%3")
             })
             {
-                var document = WithLevelText(value, nullValue);
+                var document = WithLevelText(value, nullValue, format);
                 var markers = NumberedCounterParagraphs(document).Where(p => p.ListLabel!.Level == 2)
                     .Select(p => p.ListLabel!).ToArray();
                 TestAssert.Equal(5, markers.Length);
@@ -93,23 +94,32 @@ internal static partial class DocxInlineCompositionTests
                 TestAssert.Equal(control, Render(document));
             }
             TestAssert.Equal(Render(WithLevelText("ITEM-%3", null)), Render(WithLevelText("ITEM-%3", "true")));
+            TestAssert.Equal(Render(WithLevelText("APPENDIX", null)), Render(WithLevelText("APPENDIX", null, "none")));
+
+            var ancestor = WithLevelText("ITEM-%1/%3", null, suppressRoot: true);
+            TestAssert.Equal("ITEM-/3", NumberedCounterParagraphs(ancestor).First(p => p.ListLabel!.Level == 2).ListLabel!.Text);
+            var legal = WithLevelText("ITEM-%1/%3", null, suppressRoot: true, legal: true);
+            TestAssert.Equal("ITEM-1/3", NumberedCounterParagraphs(legal).First(p => p.ListLabel!.Level == 2).ListLabel!.Text);
 
             string Render(DocxDocument document) =>
                 renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single().Content;
 
-            DocxDocument WithLevelText(string? value, string? nullValue) =>
+            DocxDocument WithLevelText(string? value, string? nullValue, string format = "decimal",
+                bool suppressRoot = false, bool legal = false) =>
                 ReadListRestart(mode, null, null, null, false, changeLeaf: leaf =>
                 {
                     XNamespace w = leaf.Name.Namespace;
+                    leaf.Element(w + "numFmt")!.SetAttributeValue(w + "val", format);
                     var text = leaf.Element(w + "lvlText")!;
                     text.SetAttributeValue(w + "val", value);
                     text.SetAttributeValue(w + "null", nullValue);
-                });
+                    if (legal) text.AddBeforeSelf(new XElement(w + "isLgl"));
+                }, suppressRoot: suppressRoot);
         }
     }
 
     private static DocxDocument ReadListRestart(OoxPdfDocxMarkupMode mode, string? restart, string? overrideRestart,
-        int? start, bool bulletRoot, bool insertedRoot = false, Action<XElement>? changeLeaf = null)
+        int? start, bool bulletRoot, bool insertedRoot = false, Action<XElement>? changeLeaf = null, bool suppressRoot = false)
     {
         XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         XElement Value(string name, object value) => new(w + name, new XAttribute(w + "val", value));
@@ -141,7 +151,8 @@ internal static partial class DocxInlineCompositionTests
             {
                 bool bullet = bulletRoot && level == 0;
                 return new XElement(w + "lvl", new XAttribute(w + "ilvl", level),
-                    Value("start", level == 2 ? 3 : 1), Value("numFmt", bullet ? "bullet" : "decimal"),
+                    Value("start", level == 2 ? 3 : 1),
+                    Value("numFmt", bullet ? "bullet" : level == 0 && suppressRoot ? "none" : "decimal"),
                     trigger is null ? null : Value("lvlRestart", trigger), Value("suff", "space"),
                     Value("lvlText", level == 2 ? "ITEM-%3" : bullet ? "ROOT" : "UP-%" + (level + 1)),
                     new XElement(w + "pPr", new XElement(w + "ind", new XAttribute(w + "left", 600 + 480 * level),

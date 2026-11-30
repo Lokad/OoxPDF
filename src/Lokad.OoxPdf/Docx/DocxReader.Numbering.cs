@@ -240,7 +240,7 @@ internal sealed partial class DocxReader
             // Each reference owns its effective format, including concrete
             // overrides. Legal numbering overrides all referenced formats.
             string format = definition.IsLegal ? "decimal" : numbering.ResolveLevel(numId, groupId, level)?.Format ?? "decimal";
-            string value = FormatNumberingCounter(
+            string value = format == "none" ? string.Empty : FormatNumberingCounter(
                 counters.TryGetValue((groupId, level), out int counter) ? counter : 0, format);
             resolved = resolved.Replace(token, value, StringComparison.Ordinal);
         }
