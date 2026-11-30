@@ -66,23 +66,11 @@ internal static partial class DocxInlineCompositionTests
                     else if (variant == "move")
                         cell.Element(w + "p")!.ReplaceWith(new XElement(w + "moveTo",
                             new XAttribute(w + "id", "71"), new XAttribute(w + "author", "Public author"), cell.Element(w + "p")));
+                    else if (variant.StartsWith("merge-", StringComparison.Ordinal))
+                        SetVerticalMergeVariant(cell, variant);
                     else
-                    {
-                        cell.Element(w + "tcPr")!.Add(variant switch
-                        {
-                            "merge-restart" => new XElement(w + "vMerge", new XAttribute(w + "val", "restart")),
-                            "merge-continuation" or "merge-unmatched" => new XElement(w + "vMerge"),
-                            "merge-unknown" => new XElement(w + "vMerge", new XAttribute(w + "val", "unknown")),
-                            "fit" => new XElement(w + "tcFitText"),
-                            _ => new XElement(w + "textDirection", new XAttribute(w + "val", "tbRl"))
-                        });
-                        if (variant == "merge-continuation")
-                        {
-                            var owner = new XElement(cell.Element(w + "tcPr")!);
-                            owner.Element(w + "vMerge")!.SetAttributeValue(w + "val", "restart");
-                            row.AddBeforeSelf(new XElement(w + "tr", new XElement(w + "tc", owner, new XElement(w + "p"))));
-                        }
-                    }
+                        cell.Element(w + "tcPr")!.Add(variant == "fit" ? new XElement(w + "tcFitText") :
+                            new XElement(w + "textDirection", new XAttribute(w + "val", "tbRl")));
                 });
             var candidates = DocxMathParagraphPolicy.EnumeratePreparationCandidates(source, default)
                 .Where(paragraph => paragraph.Equations.Count != 0).ToArray();
@@ -103,6 +91,26 @@ internal static partial class DocxInlineCompositionTests
         var control = ReadMutation("CompositionProbes/mixed-nested-cell-after", OoxPdfDocxMarkupMode.Final, false, false);
         TestAssert.Throws<OperationCanceledException>(() =>
             DocxMathParagraphPolicy.EnumeratePreparationCandidates(control, cancelled.Token).ToArray());
+    }
+
+    private static void SetVerticalMergeVariant(XElement cell, string variant)
+    {
+        XNamespace w = cell.Name.Namespace;
+        var props = cell.Element(w + "tcPr")!;
+        var merge = new XElement(w + "vMerge");
+        merge.SetAttributeValue(w + "val", variant switch
+        {
+            "merge-restart" => "restart",
+            "merge-unknown" => "unknown",
+            _ => null
+        });
+        props.Add(merge);
+        if (variant == "merge-continuation")
+        {
+            var owner = new XElement(props);
+            owner.Element(w + "vMerge")!.SetAttributeValue(w + "val", "restart");
+            cell.Parent!.AddBeforeSelf(new XElement(w + "tr", new XElement(w + "tc", owner, new XElement(w + "p"))));
+        }
     }
 
     public static void DocxInlineCompositionNestedCellNeighborsKeepIndependentContentAndFinalVerticalPlacement()
