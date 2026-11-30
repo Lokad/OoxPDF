@@ -51,16 +51,13 @@ internal sealed partial class DocxReader
         var (numId, abstractId, level, numberingLevel) = source;
 
         DocxTextRunStyle labelStyle = ResolveListLabelStyle(numberingLevel.Style, paragraphProperties, styles, paragraphStyleId, tableCellStyle, paragraphMarkRun);
-        if (numberingLevel.Format.Equals("bullet", StringComparison.OrdinalIgnoreCase))
-        {
-            return new DocxListLabel(numberingLevel.Text, numberingLevel.Format, numberingLevel.Text, numberingLevel.Suffix, numId, level, numberingLevel.Indent, labelStyle);
-        }
-
+        bool counts = !numberingLevel.Format.Equals("bullet", StringComparison.OrdinalIgnoreCase);
         int? startOverride = numbering.StartOverrides.TryGetValue((numId, level), out int overriddenStart)
             ? overriddenStart : null;
-        var change = counters.Advance(abstractId, numId, level, numberingLevel.Start, startOverride,
+        var change = counters.Visit(abstractId, numId, level, counts, startOverride,
             numberingLevel, numbering, trackOriginal, originalIncluded, markInsertion);
-        string labelText = ResolveNumberingLevelText(numberingLevel, numId, abstractId, level, numbering, counters.Current);
+        string labelText = counts ? ResolveNumberingLevelText(numberingLevel, numId, abstractId, level, numbering, counters.Current)
+            : numberingLevel.Text;
         return new DocxListLabel(labelText, numberingLevel.Format, numberingLevel.Text, numberingLevel.Suffix, numId, level, numberingLevel.Indent, labelStyle)
         {
             NumberingChange = change
@@ -130,7 +127,7 @@ internal sealed partial class DocxReader
         private Dictionary<string, DocxRevisionInfo>? triggers;
         private HashSet<string>? unsupportedOriginalGroups;
 
-        public DocxNumberingChange? Advance(string groupId, string numId, int level, int start,
+        public DocxNumberingChange? Visit(string groupId, string numId, int level, bool counts,
             int? startOverride, DocxNumberingLevel definition, DocxNumberingSet numbering,
             bool trackOriginal, bool? originalIncluded, DocxRevisionInfo? insertion)
         {
@@ -144,10 +141,10 @@ internal sealed partial class DocxReader
                     (triggers ??= new(StringComparer.Ordinal))[groupId] = insertion;
                 }
             }
-            current.Advance(groupId, numId, level, start, startOverride);
+            current.Visit(groupId, numId, level, counts, definition.Start, startOverride, numbering);
             if (!trackOriginal || original is null) return null;
-            if (originalIncluded == true) original.Advance(groupId, numId, level, start, startOverride);
-            if (originalIncluded != true || unsupportedOriginalGroups?.Contains(groupId) == true ||
+            if (originalIncluded == true) original.Visit(groupId, numId, level, counts, definition.Start, startOverride, numbering);
+            if (!counts || originalIncluded != true || unsupportedOriginalGroups?.Contains(groupId) == true ||
                 triggers is null || !triggers.TryGetValue(groupId, out var trigger)) return null;
             string previous = ResolveNumberingLevelText(definition, numId, groupId, level, numbering, original.Values);
             string value = ResolveNumberingLevelText(definition, numId, groupId, level, numbering, current.Values);
@@ -166,17 +163,27 @@ internal sealed partial class DocxReader
                 if (source.appliedOverrides is not null) appliedOverrides = new(source.appliedOverrides);
             }
 
-            public void Advance(string groupId, string numId, int level, int start, int? startOverride)
+            public void Visit(string groupId, string numId, int level, bool counts, int start, int? startOverride,
+                DocxNumberingSet numbering)
             {
-                var key = (groupId, level);
-                int next = Values.TryGetValue(key, out int value) ? value + 1 : start;
-                if (startOverride is int explicitStart && (appliedOverrides ??= new()).Add((groupId, numId, level)))
-                    next = explicitStart;
-                Values[key] = next;
-                var children = Values.Keys.Where(k => k.GroupId == groupId && k.Level > level).ToArray();
+                if (counts)
+                {
+                    var key = (groupId, level);
+                    int next = Values.TryGetValue(key, out int value) ? value + 1 : start;
+                    if (startOverride is int explicitStart && (appliedOverrides ??= new()).Add((groupId, numId, level)))
+                        next = explicitStart;
+                    Values[key] = next;
+                }
+
+                var children = Values.Keys.Where(k => k.GroupId == groupId && Restarts(k.Level)).ToArray();
                 foreach (var child in children) Values.Remove(child);
                 if (children.Length != 0)
-                    appliedOverrides?.RemoveWhere(item => item.GroupId == groupId && item.Level > level);
+                    appliedOverrides?.RemoveWhere(item => item.GroupId == groupId && Restarts(item.Level));
+
+                // The abstract level defines a one-based trigger. Word also
+                // restarts on any higher level. Zero disables the restart.
+                bool Restarts(int childLevel) => level <
+                    (numbering.Levels.GetValueOrDefault((groupId, childLevel))?.RestartLevel ?? childLevel);
             }
         }
     }
@@ -274,7 +281,8 @@ internal sealed partial class DocxReader
                 int levelIndex = level.Attribute(WordprocessingNamespace + "ilvl") is { } ilvl
                     ? int.Parse(ilvl.Value, CultureInfo.InvariantCulture)
                     : 0;
-                levels[(abstractId, levelIndex)] = ReadNumberingLevel(level, levelIndex, fontCatalog);
+                int? restart = ReadNumberingRestart(level, levelIndex);
+                levels[(abstractId, levelIndex)] = ReadNumberingLevel(level, levelIndex, fontCatalog, restart);
             }
         }
 
@@ -318,7 +326,15 @@ internal sealed partial class DocxReader
         return new DocxNumberingSet(numToAbstract, levels, startOverrides, levelOverrides);
     }
 
-    private static DocxNumberingLevel ReadNumberingLevel(XElement level, int levelIndex, DocxFontCatalog fontCatalog)
+    // Word accepts restart values from zero through seven and ignores this
+    // property in concrete level overrides. An ineligible trigger uses the default.
+    private static int? ReadNumberingRestart(XElement level, int levelIndex) =>
+        int.TryParse((string?)level.Element(WordprocessingNamespace + "lvlRestart")?.Attribute(WordprocessingNamespace + "val"),
+            NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) &&
+        value is >= 0 and <= 7 && value <= levelIndex ? value : null;
+
+    private static DocxNumberingLevel ReadNumberingLevel(XElement level, int levelIndex, DocxFontCatalog fontCatalog,
+        int? restart = null)
     {
         int start = level.Element(WordprocessingNamespace + "start")?.Attribute(WordprocessingNamespace + "val") is { } startValue
             ? int.Parse(startValue.Value, CultureInfo.InvariantCulture)
@@ -331,7 +347,8 @@ internal sealed partial class DocxReader
         return new DocxNumberingLevel(format, ResolveNumberingSymbolText(text, style, fontCatalog), suffix, start, ReadNumberingIndent(level), style)
         {
             ParagraphStyleId = (string?)level.Element(WordprocessingNamespace + "pStyle")?.Attribute(WordprocessingNamespace + "val"),
-            IsLegal = ReadOnOff(level.Element(WordprocessingNamespace + "isLgl")) == true
+            IsLegal = ReadOnOff(level.Element(WordprocessingNamespace + "isLgl")) == true,
+            RestartLevel = restart
         };
     }
 
@@ -388,6 +405,7 @@ internal sealed partial class DocxReader
     {
         public string? ParagraphStyleId { get; init; }
         public bool IsLegal { get; init; }
+        public int? RestartLevel { get; init; }
     }
 
     private static DocxNumberingIndent ReadNumberingIndent(XElement level)

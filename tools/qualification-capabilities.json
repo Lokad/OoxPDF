@@ -11123,6 +11123,8 @@
     "PortableRenderingNumberingCounter"
   ],
   "docx-numbering-continuation": [
+    "=DocxListRestartsUseAbstractTriggersAcrossBodyAndCells",
+    "=DocxReviewListRestartKeepsOriginalAndCurrentTimelines",
     "DocxInlineCompositionListLabelStyles",
     "PortableRenderingListLabelStyles",
     "PortableRenderingStaticMissingMath",
