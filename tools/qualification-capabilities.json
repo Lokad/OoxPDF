@@ -719,6 +719,7 @@
     "=SvgLocalShapeReferencesKeepLinkArtworkAndDiagnoseTheAction",
     "=SvgInlineIdentityTransformsPreserveGeometryAndReferenceOffsets",
     "=SvgIdentityTransformsPreserveArtworkAndGradientPaint",
+    "=SvgInlineMatricesPreserveShapeGroupAndReferencePaint",
     "=SvgZeroOpacityReferencesPreserveSurroundingPaintAndDiagnostics",
     "=SvgDecreasingStopsKeepNativePaintAndOpacityInBothFormats",
     "=SvgGradientTemplatesMatchExpandedPaintInBothFormats",

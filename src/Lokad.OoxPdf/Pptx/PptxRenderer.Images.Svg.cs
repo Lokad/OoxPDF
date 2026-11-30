@@ -2063,7 +2063,7 @@ internal sealed partial class PptxRenderer
         IsNeutralSvgTextStyle("clip-path", ReadSvgPresentationAttribute(element, style, "clip-path")) &&
         IsNeutralSvgTextStyle("mask", ReadSvgPresentationAttribute(element, style, "mask")) &&
         IsNeutralSvgTextStyle("filter", ReadSvgPresentationAttribute(element, style, "filter")) &&
-        (!style.TryGetValue("transform", out string? transform) || IsSvgInlineIdentityTransform(transform));
+        (!style.TryGetValue("transform", out string? transform) || TryReadSvgInlineGeometryTransform(element, style, transform, out _));
 
     private static long? MeasureSvgReferenceSource(XElement source, CancellationToken cancellationToken)
     {
@@ -3978,15 +3978,42 @@ internal sealed partial class PptxRenderer
     private static string? ReadSvgGeometryTransform(XElement element, IReadOnlyDictionary<string, string>? style = null)
     {
         string? transform = (string?)element.Attribute("transform");
-        if (transform is null || IsSvgTransformNone(transform)) return null;
+        if (IsSvgTransformNone(transform)) transform = null;
 
         // A synthesized group carries the resolved reference transform and x/y translation.
         if (element.Parent?.Name.LocalName == "use") return transform;
 
         style ??= ReadSvgStyleDeclarations(element);
-        return style.TryGetValue("transform", out string? inline) && IsSvgInlineIdentityTransform(inline)
-            ? null
-            : transform;
+        return style.TryGetValue("transform", out string? inline) &&
+            TryReadSvgInlineGeometryTransform(element, style, inline, out string? resolved)
+            ? resolved : transform;
+    }
+
+    private static bool TryReadSvgInlineGeometryTransform(XElement element, IReadOnlyDictionary<string, string> style,
+        string value, out string? transform)
+    {
+        transform = null;
+        if (IsSvgInlineIdentityTransform(value)) return true;
+
+        if (!value.StartsWith("matrix(", StringComparison.OrdinalIgnoreCase) || value[^1] != ')' ||
+            !HasDefaultCoordinates("transform-origin") || !HasDefaultCoordinates("transform-box")) return false;
+
+        // The CSS function requires six comma-separated numbers. After checking
+        // its syntax, use the same matrix composition as the SVG attribute.
+        ReadOnlySpan<char> numbers = value.AsSpan(7, value.Length - 8);
+        Span<Range> arguments = stackalloc Range[6];
+        if (numbers.Split(arguments, ',') != arguments.Length) return false;
+        foreach (Range argument in arguments)
+        {
+            if (!double.TryParse(numbers[argument], NumberStyles.Float, CultureInfo.InvariantCulture, out double number) ||
+                !double.IsFinite(number)) return false;
+        }
+
+        transform = value.StartsWith("matrix(", StringComparison.Ordinal) ? value : "matrix" + value[6..];
+        return true;
+
+        bool HasDefaultCoordinates(string name) => ReadSvgPresentationAttribute(element, style, name) is not { } coordinate ||
+            IsSvgNonInheritedDefault(coordinate.AsSpan().Trim());
     }
 
     private static bool IsSvgInlineIdentityTransform(ReadOnlySpan<char> text) =>

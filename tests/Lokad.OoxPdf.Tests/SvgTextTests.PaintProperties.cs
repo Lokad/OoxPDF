@@ -803,6 +803,27 @@ internal static partial class SvgTextTests
         }
     }
 
+    public static void SvgInlineMatricesPreserveShapeGroupAndReferencePaint()
+    {
+        string literal = Svg("""
+            <rect width="44" height="24" fill="red" transform="matrix(1 0 0 1 24 20)"/>
+            <g transform="matrix(1 0 .25 1 88 20)"><rect width="44" height="24" fill="lime"/></g>
+            <g transform="matrix(1 0 0 1 185 32)"><rect width="44" height="24" fill="cyan"/></g>
+            <rect width="44" height="24" fill="blue" transform="translate(246 20)"/>
+            <rect width="44" height="24" fill="yellow" transform="translate(304 20)"/>
+            """);
+        string inline = Svg("""
+            <defs><rect id="chip" width="44" height="24" fill="cyan"/></defs>
+            <rect width="44" height="24" fill="red" transform="translate(800 0)" style="transform:MaTrIx(1, 0, 0, 1, 24, 20)"/>
+            <g style="transform:matrix(1, 0, .25, 1, 88, 20)"><rect width="44" height="24" fill="lime"/></g>
+            <use href="#chip" x="55" y="12" style="transform:matrix(1, 0, 0, 1, 130, 20) !important; transform:none"/>
+            <rect width="44" height="24" fill="blue" transform="translate(246 20)" style="transform:matrix(1,0,0,1,800%,0)"/>
+            <rect width="44" height="24" fill="yellow" transform="translate(304 20)"
+                style="transform:matrix(1,0,0,1,800,0);transform-origin:center"/>
+            """);
+        AssertSvgPaintInBothFormats(literal, inline, "1 0 0 rg", "0 1 0 rg", "0 1 1 rg", "0 0 1 rg", "1 1 0 rg");
+    }
+
     public static void SvgLocalShapeGroupsResolveNestedPaintServersFromTheirSource()
     {
         const string gradient = """

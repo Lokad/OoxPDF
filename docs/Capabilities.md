@@ -170,7 +170,8 @@ including artwork inside link wrappers. Placement, inherited paint and label
 typography follow each use site. Nested paint definitions retain their source colors.
 Titles, descriptions, metadata and foreign namespace elements preserve reuse
 of neighboring supported geometry.
-Inline `transform:none` overrides the geometry's presentation transform.
+Inline `transform:none` and numeric `matrix(...)` with the default coordinate
+system override the geometry's presentation transform.
 Symbol targets and external documents retain the diagnosed fallback. A nested
 reference or `foreignObject` inside a reused group is diagnosed and skipped.
 Supported neighboring shapes and labels keep their paint.
