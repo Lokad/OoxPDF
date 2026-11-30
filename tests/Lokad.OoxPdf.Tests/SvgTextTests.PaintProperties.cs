@@ -2185,7 +2185,9 @@ internal static partial class SvgTextTests
             [
                 Picture("width=\"300\" height=\"150\" style=\"width:nonsense\""),
                 Picture("width=\"600\" height=\"150\" style=\"width:300px;height:nonsense\""),
-                Picture("style=\"width:300px;height:150px;width:nonsense;height:bad !important\"")
+                Picture("style=\"width:300px;height:150px;width:nonsense;height:bad !important\""),
+                Picture("width=\"300\" height=\"150\" style=\"height:-1px\""),
+                Picture("width=\"300\" height=\"150\" style=\"width:-7% !important\"")
             ],
             pdf => TestAssert.Equal(1, LabelPaths(pdf)), "1 0 0 rg", "0 0 1 RG");
     }
@@ -2201,7 +2203,7 @@ internal static partial class SvgTextTests
             "width=\"300\" height=\"150\" style=\"width:100%\"",
             "width=\"300\" height=\"150\" style=\"height:auto\"",
             "width=\"300\" height=\"150\" style=\"width:0\"",
-            "width=\"300\" height=\"150\" style=\"height:-1px\"",
+            "width=\"300\" height=\"-1\"",
             "width=\"300\" height=\"150\" viewBox=\"invalid\""
         })
         {

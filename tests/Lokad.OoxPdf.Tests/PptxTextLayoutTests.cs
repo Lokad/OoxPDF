@@ -902,7 +902,7 @@ internal static class PptxTextLayoutTests
 
     public static void PptxRightToLeftTextColumnsKeepEachLabelVisible()
     {
-        string[] labels = ["First", "Second", "Third"];
+        string[] labels = ["Alpha", "Bravo", "Charlie"];
         var fonts = new PortableRenderingTests.PinnedResolver();
         foreach (var (direction, positions) in new (string, double[])[]
         {
@@ -913,23 +913,17 @@ internal static class PptxTextLayoutTests
         {
             string paragraphs = string.Concat(labels.Select(label =>
                 $"""<a:p><a:r><a:rPr sz="1200"><a:latin typeface="Portable"/></a:rPr><a:t>{label}</a:t></a:r></a:p>"""));
-            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
-            {
-                ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
-                ["_rels/.rels"] = PptxTests.PackageRelationship(),
-                ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
-                ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
-                ["ppt/slides/slide1.xml"] = $$"""
-                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-                      <p:cSld><p:spTree><p:sp>
-                        <p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="2895600" cy="266700"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
-                        <p:txBody><a:bodyPr {{direction}} numCol="3" spcCol="76200" lIns="0" rIns="0" tIns="0" bIns="0" vertOverflow="clip" horzOverflow="clip"><a:noAutofit/></a:bodyPr>
-                          <a:lstStyle/>{{paragraphs}}
-                        </p:txBody>
-                      </p:sp></p:spTree></p:cSld>
-                    </p:sld>
-                    """
-            });
+            string slide = $$"""
+                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <p:cSld><p:spTree><p:sp>
+                    <p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="2895600" cy="266700"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+                    <p:txBody><a:bodyPr {{direction}} numCol="3" spcCol="76200" lIns="0" rIns="0" tIns="0" bIns="0" vertOverflow="clip" horzOverflow="clip"><a:noAutofit/></a:bodyPr>
+                      <a:lstStyle/>{{paragraphs}}
+                    </p:txBody>
+                  </p:sp></p:spTree></p:cSld>
+                </p:sld>
+                """;
+            using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries(slide));
             using var package = OoxPackage.Open(input, default);
             PptxDocument document = new PptxReader().Read(package, default);
             PdfPage page = new PptxRenderer(fonts).RenderPagesAsync(document, package, null, default)
