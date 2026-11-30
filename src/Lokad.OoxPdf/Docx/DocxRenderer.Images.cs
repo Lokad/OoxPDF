@@ -127,14 +127,15 @@ internal sealed partial class DocxRenderer
                 diagnosticSink(image.RasterFallback is not null && diagnostic.Severity == OoxPdfSeverity.Error && diagnostic.Fallback == "Ignored"
                     ? diagnostic with { Severity = OoxPdfSeverity.Warning, Fallback = "RasterImage", Message = diagnostic.Message + " The authored raster preview is used." }
                     : diagnostic);
-            if (PptxRenderer.TryRenderSvgImage(graphics, x, y, width, height, bytes, svgSink, pageIndex, image.PartName, cancellationToken, svgTextFonts)) return true;
+            if (PptxRenderer.TryRenderSvgImage(graphics, x, y, width, height, bytes, svgSink, pageIndex, image.PartName,
+                cancellationToken, svgTextFonts, image.Opacity)) return true;
             if (image.RasterFallback is not { } preview) return false;
             image = preview;
         }
         PdfImageXObject? resource = CreateImage(image, imageCache, diagnosticSink, pageIndex, cancellationToken);
         if (resource is null) return false;
         string name = "Im" + imageIndex++;
-        graphics.DrawImage(name, x, y, width, height);
+        graphics.DrawImage(name, x, y, width, height, image.Opacity);
         pageImages.Add(new PdfImageResource(name, resource));
         return true;
     }

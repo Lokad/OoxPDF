@@ -41,6 +41,12 @@ internal static class OoxXml
         return null;
     }
 
+    public static double ReadDrawingPictureOpacity(XElement? blip, out string? amount)
+    {
+        amount = (string?)blip?.Element(DrawingNamespace + "alphaModFix")?.Attribute("amt");
+        return TryParsePercentage(amount, out double opacity) ? Math.Clamp(opacity, 0d, 1d) : 1d;
+    }
+
     // DrawingML accepts thousandths of a percent or a decimal percent literal.
     // Keep the existing Int32 policy for strict/try readers; color channels and
     // transforms below retain their existing Int64 fallback policy separately.

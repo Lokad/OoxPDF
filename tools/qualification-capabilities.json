@@ -2348,6 +2348,7 @@
     "DocxTableLayoutStageNaturalAutoWidthIgnoresEmptyParagraphMarks"
   ],
   "docx-picture-placement": [
+    "=DocxPictureOpacityFollowsAuthoredBlipThroughSvgAndPreview",
     "=DocxDrawingSelectsLastPlacementWithinEachDrawing",
     "=DocxComputedFieldPicturesFollowCachedRevisions",
     "=DocxStructuralMetadataWrappersObserveCancellationWithoutYieldingOwners",

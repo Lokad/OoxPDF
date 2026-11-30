@@ -69,8 +69,7 @@ internal sealed partial class PptxSceneBuilder
     {
         XElement? crop = blipFill?.Element(DrawingNamespace + "srcRect");
         XElement? fill = blipFill?.Element(DrawingNamespace + "stretch")?.Element(DrawingNamespace + "fillRect");
-        string? alphaValue = (string?)blip?.Element(DrawingNamespace + "alphaModFix")?.Attribute("amt");
-        double alpha = OoxXml.TryParsePercentage(alphaValue, out double parsed) ? Math.Clamp(parsed, 0d, 1d) : 1d;
+        double alpha = OoxXml.ReadDrawingPictureOpacity(blip, out string? alphaValue);
         return (crop is null ? default : ReadPercentageRectangle(crop),
             fill is null ? default : ReadPercentageRectangle(fill),
             alpha, alphaValue, blipFill?.Element(DrawingNamespace + "tile") is not null);

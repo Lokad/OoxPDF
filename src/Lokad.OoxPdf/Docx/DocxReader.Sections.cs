@@ -239,6 +239,7 @@ internal sealed partial class DocxReader
             return null;
         }
         XElement? previewBlip = FindDrawingOwnedBlip(drawing, cancellationToken);
+        double opacity = OoxXml.ReadDrawingPictureOpacity(previewBlip, out _);
         string? vectorId = OoxXml.ReadDrawingSvgRelationshipId(previewBlip, cancellationToken);
         string? previewId = (string?)previewBlip?.Attribute(RelationshipsNamespace + "embed") ?? vectorId;
         if (previewId is null) return null;
@@ -281,7 +282,7 @@ internal sealed partial class DocxReader
         DocxInlineImage Create(OoxPart? part) => new(width, height, part?.ContentType ?? string.Empty, part?.Bytes,
             part?.Name ?? (relationships.TryGetValue(previewId, out var relationship) ? relationship.ResolvedTarget : null))
         {
-            Revisions = RevisionList(revision), Crop = crop, ClickTarget = clickTarget,
+            Revisions = RevisionList(revision), Crop = crop, ClickTarget = clickTarget, Opacity = opacity,
             FlipHorizontal = OoxXml.ParseOptionalBool(pictureTransform, "flipH"),
             FlipVertical = OoxXml.ParseOptionalBool(pictureTransform, "flipV"),
             RotationDegrees = double.IsFinite(rotation) ? rotation % 360d : rotation,

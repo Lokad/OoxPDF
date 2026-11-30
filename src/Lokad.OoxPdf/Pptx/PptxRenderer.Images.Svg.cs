@@ -28,7 +28,7 @@ internal sealed partial class PptxRenderer
     // already resolved PDF rectangle and maps diagnostics to the document page.
     internal static bool TryRenderSvgImage(PdfGraphicsBuilder graphics, double x, double y, double width, double height,
         byte[] bytes, Action<OoxPdfDiagnostic>? diagnosticSink, int pageIndex, string? partName, CancellationToken cancellationToken,
-        IReadOnlyDictionary<FontRequest, SvgTextFont?>? textFonts = null)
+        IReadOnlyDictionary<FontRequest, SvgTextFont?>? textFonts = null, double pictureOpacity = 1d)
     {
         Action<OoxPdfDiagnostic>? pageSink = diagnosticSink is null ? null :
             diagnostic => diagnosticSink(diagnostic with { SlideIndex = null, PageIndex = pageIndex });
@@ -37,7 +37,7 @@ internal sealed partial class PptxRenderer
         {
             graphics.ClipRectangle(x, y, width, height);
             return RenderSvgPictureCore(graphics, x, y, width, height, default, bytes, default, default,
-                pageSink, 0, partName, cancellationToken, textFonts: textFonts, hasViewportClip: true);
+                pageSink, 0, partName, cancellationToken, textFonts: textFonts, pictureOpacity: pictureOpacity, hasViewportClip: true);
         }
         finally { graphics.RestoreState(); }
     }

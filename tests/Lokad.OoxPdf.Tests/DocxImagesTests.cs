@@ -209,6 +209,45 @@ internal static class DocxImagesTests
         finally { File.Delete(input); }
     }
 
+    public static void DocxPictureOpacityFollowsAuthoredBlipThroughSvgAndPreview()
+    {
+        const string vector = """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60">
+              <rect width="100" height="60" fill="red"/>
+              <rect x="30" width="90" height="60" fill="blue"/>
+            </svg>
+            """;
+        foreach (bool anchored in new[] { false, true })
+        foreach (bool preview in new[] { false, true })
+        foreach (var (amount, opacity) in new[] { ("50000", .5d), ("50%", .5d), ("0%", 0d), ("invalid", 1d) })
+        {
+            string input = WriteSvgDocxFixture(preview ? "<svg" : vector, anchored: anchored,
+                blipEffects: $"""<a:alphaModFix amt="{amount}"/>""");
+            try
+            {
+                var mode = OoxPdfDocxMarkupMode.Final;
+                var document = DocxTests.ReadDocx(input, mode);
+                var renderer = new DocxRenderer(new TestFaceFontResolver(), mode, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+                PdfPage page = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+                TestAssert.Equal(preview ? 1 : 0, page.Images.Count);
+                bool hasAlphaState = opacity < 1d && (preview || opacity > 0d);
+                TestAssert.Equal(hasAlphaState ? 1 : 0, page.ExtGStates.Count);
+                TestAssert.Equal(!preview && opacity == .5d ? 1 : 0, page.Groups.Count);
+                if (hasAlphaState)
+                {
+                    var state = page.ExtGStates.Single();
+                    TestAssert.Equal(opacity, state.FillAlpha);
+                    TestAssert.Contains("/" + state.ResourceName + " gs", page.Content);
+                }
+                string text = DocxPageFootnoteNumberingTests.DecodeText(page);
+                TestAssert.Contains("Before", text);
+                TestAssert.Contains("After", text);
+                PdfContentValidator.ValidatePage(page, 0, default);
+            }
+            finally { File.Delete(input); }
+        }
+    }
+
     public static void DocxPictureCropRetainsAuthoredViewportAndPreviewOwnership()
     {
         foreach (string left in new[] { "25000", "25%", " 25% " })
@@ -439,7 +478,9 @@ internal static class DocxImagesTests
         TestAssert.Equal(clips[0].Groups[2].Value, clips[1].Groups[2].Value);
     }
 
-    private static string WriteSvgDocxFixture(string svg, bool anchored = false, bool missingSvgRelationship = false, bool nativeOnly = false, string? crop = null, string? transformAttributes = null, string? pictureExtent = null)
+    private static string WriteSvgDocxFixture(string svg, bool anchored = false, bool missingSvgRelationship = false,
+        bool nativeOnly = false, string? crop = null, string? transformAttributes = null, string? pictureExtent = null,
+        string? blipEffects = null)
     {
         string extent = pictureExtent ?? "<a:ext cx=\"1828800\" cy=\"914400\"/>";
         string start = anchored
@@ -451,7 +492,7 @@ internal static class DocxImagesTests
             ["_rels/.rels"] = TestFixtures.Utf8("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rDoc\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>"),
             ["word/_rels/document.xml.rels"] = TestFixtures.Utf8("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rPreview\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/preview.png\"/><Relationship Id=\"rSvg\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/vector.svg\"/></Relationships>"),
             ["word/document.xml"] = TestFixtures.Utf8($$"""
-                <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main"><w:body><w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r><w:r><w:drawing>{{start}}<wp:extent cx="1828800" cy="914400"/>{{(anchored ? "<wp:wrapNone/>" : "")}}<wp:docPr id="1" name="Public vector"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="Public vector"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip{{(nativeOnly ? "" : " r:embed=\"rPreview\"")}}><a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip r:embed="{{(missingSvgRelationship ? "missing" : "rSvg")}}"/></a:ext></a:extLst></a:blip>{{crop}}<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm{{transformAttributes}}><a:off x="0" y="0"/>{{extent}}</a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>{{ending}}</w:drawing></w:r><w:r><w:t xml:space="preserve"> After</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/></w:sectPr></w:body></w:document>
+                <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main"><w:body><w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r><w:r><w:drawing>{{start}}<wp:extent cx="1828800" cy="914400"/>{{(anchored ? "<wp:wrapNone/>" : "")}}<wp:docPr id="1" name="Public vector"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="Public vector"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip{{(nativeOnly ? "" : " r:embed=\"rPreview\"")}}>{{blipEffects}}<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip r:embed="{{(missingSvgRelationship ? "missing" : "rSvg")}}"/></a:ext></a:extLst></a:blip>{{crop}}<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm{{transformAttributes}}><a:off x="0" y="0"/>{{extent}}</a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>{{ending}}</w:drawing></w:r><w:r><w:t xml:space="preserve"> After</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/></w:sectPr></w:body></w:document>
                 """),
             ["word/media/preview.png"] = TestFixtures.CreateRgbPng(2, 1, [255, 0, 255, 255, 0, 255]),
             ["word/media/vector.svg"] = TestFixtures.Utf8(svg)

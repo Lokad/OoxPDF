@@ -553,9 +553,10 @@ internal sealed class PdfGraphicsBuilder
         builder.AppendLine("ET");
     }
 
-    public void DrawImage(string imageResourceName, double x, double y, double width, double height)
+    public void DrawImage(string imageResourceName, double x, double y, double width, double height, double opacity = 1d)
     {
         builder.AppendLine("q");
+        if (opacity < 1d) SetAlpha(opacity, 1d);
         builder.Append(PdfDocumentWriter.FormatNumber(width)).Append(" 0 0 ").Append(PdfDocumentWriter.FormatNumber(height)).Append(' ').Append(PdfDocumentWriter.FormatNumber(x)).Append(' ').Append(PdfDocumentWriter.FormatNumber(y)).AppendLine(" cm");
         builder.Append('/').Append(PdfEmbeddedFont.SanitizeName(imageResourceName)).AppendLine(" Do");
         builder.AppendLine("Q");
@@ -570,10 +571,7 @@ internal sealed class PdfGraphicsBuilder
         double imageX = x - cropLeft * scaledWidth;
         double imageY = y - cropBottom * scaledHeight;
 
-        builder.AppendLine("q");
-        builder.Append(PdfDocumentWriter.FormatNumber(scaledWidth)).Append(" 0 0 ").Append(PdfDocumentWriter.FormatNumber(scaledHeight)).Append(' ').Append(PdfDocumentWriter.FormatNumber(imageX)).Append(' ').Append(PdfDocumentWriter.FormatNumber(imageY)).AppendLine(" cm");
-        builder.Append('/').Append(PdfEmbeddedFont.SanitizeName(imageResourceName)).AppendLine(" Do");
-        builder.AppendLine("Q");
+        DrawImage(imageResourceName, imageX, imageY, scaledWidth, scaledHeight);
     }
 
     // Operation/resource boundary for node-level transactional recovery (S09).
