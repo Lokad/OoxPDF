@@ -12,8 +12,12 @@ internal sealed partial class PptxSceneBuilder
         XElement? chart = chartXml?
             .Descendants(ChartNamespace + "chart")
             .FirstOrDefault();
-        var inferencePlots = ReadOptionalChartBoolean(chart, "autoTitleDeleted") == false ? plots : null;
-        return ReadChartTitleElement(chart?.Element(ChartNamespace + "title"), theme, colorMap, inferencePlots);
+        XElement? title = chart?.Element(ChartNamespace + "title");
+        // An explicit title without tx can use the sole named series. Office applies
+        // autoTitleDeleted only when the title element itself is absent.
+        bool needsTitleText = title is not null && title.Element(ChartNamespace + "tx") is null;
+        var inferencePlots = needsTitleText || ReadOptionalChartBoolean(chart, "autoTitleDeleted") == false ? plots : null;
+        return ReadChartTitleElement(title, theme, colorMap, inferencePlots);
     }
 
     private static PptxSceneChartTitle ReadChartTitleElement(XElement? title, PptxTheme theme, PptxColorMap colorMap,
