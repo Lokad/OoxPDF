@@ -72,12 +72,30 @@ internal static class PptxTitleShapeTests
         }
     }
 
-    public static void PptxManualTitleShapesKeepTheirAuthoredRectangle()
+    public static void PptxManualTitleShapesFitTheCaptionAtTheAuthoredAnchor()
     {
-        PdfPage page = Render("bar", manual: true);
-        var box = Rectangles(page, Yellow).Single();
-        TestAssert.True(Math.Abs(box.X - 144) < 0.001 && Math.Abs(box.Width - 144) < 0.001 &&
-            Math.Abs(box.Height - 43.2) < 0.001, "A manual title retains its source rectangle.");
+        const string extents = """<c:w val="0.5"/><c:h val="0.2"/>""";
+        foreach (bool outline in new[] { false, true })
+        {
+            string shape = outline ? Outline : Fill;
+            RgbColor color = outline ? Brown : Yellow;
+            PdfPage page = Render("bar", shape: shape, linked: true, manualExtents: extents);
+            var box = Rectangles(page, color, outline).Single();
+            var anchorOnly = Rectangles(Render("bar", shape: shape, linked: true, manualExtents: ""), color, outline).Single();
+            TestAssert.True(Delta(box, anchorOnly) < .001d, "Title shape geometry depends on the caption and anchor.");
+            TestAssert.True(Math.Abs(box.X - 144d) < .001d && Math.Abs(box.Y + box.Height - 360d) < .001d,
+                "The chart's quarter-width and half-height position anchors the fitted title.");
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, "Supported title", fontPrefix: "CT");
+            TestAssert.True(glyphs.All(glyph => Contains(box, glyph.Ink.X, glyph.Ink.Y) &&
+                Contains(box, glyph.Ink.X + glyph.Ink.Width, glyph.Ink.Y + glyph.Ink.Height)),
+                "The fitted rectangle surrounds the complete caption ink.");
+            var link = page.Annotations.Single();
+            TestAssert.Equal("https://example.invalid/title", link.Uri);
+            TestAssert.True(glyphs.All(glyph => glyph.Ink.X >= link.X - .002d && glyph.Ink.Y >= link.Y - .002d &&
+                glyph.Ink.X + glyph.Ink.Width <= link.X + link.Width + .002d &&
+                glyph.Ink.Y + glyph.Ink.Height <= link.Y + link.Height + .002d),
+                "The linked region follows the fitted caption ink.");
+        }
     }
 
     public static void PptxAutomaticTitlePlacementKeepsFrameAnchorAcrossKinds()
@@ -117,13 +135,17 @@ internal static class PptxTitleShapeTests
     private static string Run(string text, int size) => $"<a:r><a:rPr sz=\"{size * 100}\"/><a:t>{text}</a:t></a:r>";
 
     private static PdfPage Render(string kind, string? titleRuns = null, string shape = Fill,
-        bool inferred = false, bool linked = false, bool manual = false, bool overlay = false,
+        bool inferred = false, bool linked = false, string? manualExtents = null, bool overlay = false,
         int height = 216, bool manualPlot = false)
     {
         titleRuns ??= Run("Supported title", 18);
         if (linked) titleRuns = titleRuns.Replace("/>", "><a:hlinkClick r:id=\"titleLink\"/></a:rPr>", StringComparison.Ordinal);
         string titleText = inferred ? "" : "<c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p>" + titleRuns + "</a:p></c:rich></c:tx>";
-        string layout = manual ? "<c:layout><c:manualLayout><c:xMode val=\"factor\"/><c:yMode val=\"factor\"/><c:wMode val=\"factor\"/><c:hMode val=\"factor\"/><c:x val=\"0.25\"/><c:y val=\"0.5\"/><c:w val=\"0.5\"/><c:h val=\"0.2\"/></c:manualLayout></c:layout>" : "";
+        string layout = manualExtents is null ? "" : $$"""
+            <c:layout><c:manualLayout><c:xMode val="factor"/><c:yMode val="factor"/>
+              <c:x val="0.25"/><c:y val="0.5"/>{{manualExtents}}
+            </c:manualLayout></c:layout>
+            """;
         string values = string.Concat(Enumerable.Range(0, 6).Select(i => $"<c:pt idx=\"{i}\"><c:v>4</c:v></c:pt>"));
         string series = "<c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:v>Series</c:v></c:tx>" +
             "<c:spPr><a:solidFill><a:srgbClr val=\"0F9ED5\"/></a:solidFill></c:spPr><c:val><c:numLit><c:ptCount val=\"6\"/>" + values + "</c:numLit></c:val></c:ser>";
