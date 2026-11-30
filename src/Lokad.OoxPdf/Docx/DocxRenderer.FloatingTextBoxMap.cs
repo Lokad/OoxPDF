@@ -20,7 +20,7 @@ internal sealed partial class DocxRenderer
             // fragmented, non-body and unmeasured owners retain their fallback.
             if (drawing.Story is not null || drawing.TextBoxLayout is null || drawing.WrapExclusionTop is not null ||
                 drawing.PageStartIndex != drawing.PageEndIndex ||
-                !string.Equals(drawing.Drawing.VerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(drawing.Drawing.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase) ||
                 drawing.VerticalPlacementSource != DocxAnchorPlacementSource.Offset ||
                 drawing.AnchorTextLine is not { } line ||
                 drawing.AnchorPageIndex is not int pageIndex || drawing.VerticalReferenceTop is not double oldTop ||

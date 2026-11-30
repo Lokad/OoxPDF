@@ -38,6 +38,8 @@ internal sealed record DocxFloatingDrawing(
     string? TextBoxStrokeColorHex = null)
 {
     public (double X, double Y)? SimplePositionPoints { get; init; }
+    public string? EffectiveVerticalRelativeFromValue => SimplePositionPoints.HasValue ? "page" : VerticalRelativeFromValue;
+    public string? EffectiveVerticalAlignValue => SimplePositionPoints.HasValue ? null : VerticalAlignValue;
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
     public IReadOnlyList<DocxBodyElement> TextBoxBodyElements { get; init; } = [];
     // SourceBlockIndex identifies the authored source. Layout uses the block

@@ -653,7 +653,7 @@ internal sealed partial class DocxLayoutEngine
         DocxFloatingDrawingLayout drawing, double top, double bottom)
     {
         var placement = ResolveVerticalPlacement(new(top, bottom), drawing.ExtentHeightPoints,
-            drawing.Drawing.VerticalAlignValue, drawing.VerticalOffsetPoints);
+            drawing.Drawing.EffectiveVerticalAlignValue, drawing.VerticalOffsetPoints);
         return drawing with
         {
             AnchorBlockVerticalTop = top, AnchorBlockVerticalBottom = bottom,
@@ -800,7 +800,7 @@ internal sealed partial class DocxLayoutEngine
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
             useSimplePosition ? "page" : drawing.HorizontalRelativeFromValue, anchorPage, sourceBlock);
         DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(
-            useSimplePosition ? "page" : drawing.VerticalRelativeFromValue, anchorPage, sourceBlock);
+            drawing.EffectiveVerticalRelativeFromValue, anchorPage, sourceBlock);
         double? extentWidth = ReadEmuPoints(drawing.ExtentCxValue);
         double? extentHeight = ReadEmuPoints(drawing.ExtentCyValue);
         double? horizontalOffset = simplePosition?.X ?? ReadEmuPoints(drawing.HorizontalOffsetValue);
@@ -812,7 +812,7 @@ internal sealed partial class DocxLayoutEngine
         DocxAnchorPlacement horizontalPlacement = ResolveHorizontalPlacement(horizontalReference, extentWidth,
             useSimplePosition ? null : drawing.HorizontalAlignValue, horizontalOffset);
         DocxAnchorPlacement verticalPlacement = ResolveVerticalPlacement(verticalReference, extentHeight,
-            useSimplePosition ? null : drawing.VerticalAlignValue, verticalOffset);
+            drawing.EffectiveVerticalAlignValue, verticalOffset);
         double? placedX = horizontalPlacement.Position;
         double? placedTop = verticalPlacement.Position;
         DocxWrapExclusionFrame? wrapExclusion = CreateWrapExclusionFrame();
