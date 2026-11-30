@@ -64,6 +64,9 @@ internal static partial class DocxNumberingTests
             (Xml: "", Expected: "\u2022"),
             (Xml: "<w:lvlText/>", Expected: "\u2022"),
             (Xml: "<w:lvlText w:val=\"\"/>", Expected: ""),
+            (Xml: "<w:lvlText w:null=\"on\"/>", Expected: ""),
+            (Xml: "<w:lvlText w:null=\"false\"/>", Expected: "\u2022"),
+            (Xml: "<w:lvlText w:val=\"BULLET-%2\" w:null=\"true\"/>", Expected: "BULLET-%2"),
             (Xml: "<w:lvlText w:val=\"*\"/>", Expected: "*")
         })
         {

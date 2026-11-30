@@ -58,7 +58,8 @@ internal sealed partial class DocxReader
             numberingLevel, numbering, trackOriginal, originalIncluded, markInsertion);
         string labelText = counts ? ResolveNumberingLevelText(numberingLevel, numId, abstractId, level, numbering, counters.Current)
             : numberingLevel.Text;
-        return new DocxListLabel(labelText, numberingLevel.Format, numberingLevel.Text, numberingLevel.Suffix, numId, level, numberingLevel.Indent, labelStyle)
+        return new DocxListLabel(labelText, numberingLevel.Format, numberingLevel.IgnoredLevelText ?? numberingLevel.Text,
+            numberingLevel.Suffix, numId, level, numberingLevel.Indent, labelStyle)
         {
             NumberingChange = change
         };
@@ -232,15 +233,14 @@ internal sealed partial class DocxReader
         IReadOnlyDictionary<(string GroupId, int Level), int> counters)
     {
         string resolved = definition.Text;
-        for (int level = 0; level < 9; level++)
+        for (int level = 0; level < 9 && level <= currentLevel; level++)
         {
             string token = "%" + (level + 1).ToString(CultureInfo.InvariantCulture);
             if (!resolved.Contains(token, StringComparison.Ordinal)) continue;
             // Each reference owns its effective format, including concrete
             // overrides. Legal numbering overrides all referenced formats.
-            // A reference deeper than the current level contributes no number.
             string format = definition.IsLegal ? "decimal" : numbering.ResolveLevel(numId, groupId, level)?.Format ?? "decimal";
-            string value = level > currentLevel ? string.Empty : FormatNumberingCounter(
+            string value = FormatNumberingCounter(
                 counters.TryGetValue((groupId, level), out int counter) ? counter : 0, format);
             resolved = resolved.Replace(token, value, StringComparison.Ordinal);
         }
@@ -340,16 +340,32 @@ internal sealed partial class DocxReader
             ? int.Parse(startValue.Value, CultureInfo.InvariantCulture)
             : 1;
         string format = (string?)level.Element(WordprocessingNamespace + "numFmt")?.Attribute(WordprocessingNamespace + "val") ?? "decimal";
-        string text = (string?)level.Element(WordprocessingNamespace + "lvlText")?.Attribute(WordprocessingNamespace + "val") ??
-            (format.Equals("bullet", StringComparison.OrdinalIgnoreCase) ? "\u2022" : "%" + (levelIndex + 1) + ".");
+        bool bullet = format.Equals("bullet", StringComparison.OrdinalIgnoreCase);
+        XElement? levelText = level.Element(WordprocessingNamespace + "lvlText");
+        string? authoredText = (string?)levelText?.Attribute(WordprocessingNamespace + "val");
+        string text = authoredText ?? (OoxBoolean.IsTrue((string?)levelText?.Attribute(WordprocessingNamespace + "null"))
+            ? string.Empty : bullet ? "\u2022" : "%" + (levelIndex + 1) + ".");
         string suffix = (string?)level.Element(WordprocessingNamespace + "suff")?.Attribute(WordprocessingNamespace + "val") ?? "tab";
         DocxTextRunStyle style = ReadTextRunStyle(level.Element(WordprocessingNamespace + "rPr"));
-        return new DocxNumberingLevel(format, ResolveNumberingSymbolText(text, style, fontCatalog), suffix, start, ReadNumberingIndent(level), style)
+        // Word ignores a whole numbered marker that references a deeper level.
+        // Bullet templates are literal. Keep the ignored template for inspection.
+        bool ignore = !bullet && ReferencesDeeperNumberingLevel(text, levelIndex);
+        string mappedText = ResolveNumberingSymbolText(text, style, fontCatalog);
+        return new DocxNumberingLevel(format, ignore ? string.Empty : mappedText, suffix, start, ReadNumberingIndent(level), style)
         {
             ParagraphStyleId = (string?)level.Element(WordprocessingNamespace + "pStyle")?.Attribute(WordprocessingNamespace + "val"),
             IsLegal = ReadOnOff(level.Element(WordprocessingNamespace + "isLgl")) == true,
-            RestartLevel = restart
+            RestartLevel = restart,
+            IgnoredLevelText = ignore ? mappedText : null
         };
+    }
+
+    private static bool ReferencesDeeperNumberingLevel(string text, int level)
+    {
+        for (int i = 0; i < text.Length - 1; i++)
+            if (text[i] == '%' && text[i + 1] is >= '1' and <= '9' && text[i + 1] - '1' > level)
+                return true;
+        return false;
     }
 
     private static string ResolveNumberingSymbolText(string text, DocxTextRunStyle style, DocxFontCatalog fontCatalog)
@@ -406,6 +422,7 @@ internal sealed partial class DocxReader
         public string? ParagraphStyleId { get; init; }
         public bool IsLegal { get; init; }
         public int? RestartLevel { get; init; }
+        public string? IgnoredLevelText { get; init; }
     }
 
     private static DocxNumberingIndent ReadNumberingIndent(XElement level)

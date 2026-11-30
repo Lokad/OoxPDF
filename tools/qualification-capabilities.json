@@ -11125,6 +11125,7 @@
   "docx-numbering-continuation": [
     "=DocxListRestartsUseAbstractTriggersAcrossBodyAndCells",
     "=DocxReviewListRestartKeepsOriginalAndCurrentTimelines",
+    "=DocxListMarkerSuppressionRetainsParagraphAndCellPaint",
     "DocxInlineCompositionListLabelStyles",
     "PortableRenderingListLabelStyles",
     "PortableRenderingStaticMissingMath",

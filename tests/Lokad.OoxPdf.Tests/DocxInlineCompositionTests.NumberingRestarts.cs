@@ -69,8 +69,47 @@ internal static partial class DocxInlineCompositionTests
             .All(p => p.ListLabel!.NumberingChange is null), "A nonrestarting level keeps both timelines in sync.");
     }
 
+    public static void DocxListMarkerSuppressionRetainsParagraphAndCellPaint()
+    {
+        const string forward = "PHANTOM-%3/%4";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var control = Render(WithLevelText("", null));
+            foreach (var (value, nullValue, inspected) in new (string? Value, string? Null, string Inspect)[]
+            {
+                (null, "1", string.Empty),
+                (forward, null, forward)
+            })
+            {
+                var document = WithLevelText(value, nullValue);
+                var markers = NumberedCounterParagraphs(document).Where(p => p.ListLabel!.Level == 2)
+                    .Select(p => p.ListLabel!).ToArray();
+                TestAssert.Equal(5, markers.Length);
+                TestAssert.True(markers.All(marker => marker.Text.Length == 0 && marker.LevelTextValue == inspected),
+                    "Suppressed list paint preserves its source level and template.");
+                TestAssert.Equal(control, Render(document));
+            }
+            TestAssert.Equal(Render(WithLevelText("ITEM-%3", null)), Render(WithLevelText("ITEM-%3", "true")));
+
+            string Render(DocxDocument document) =>
+                renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single().Content;
+
+            DocxDocument WithLevelText(string? value, string? nullValue) =>
+                ReadListRestart(mode, null, null, null, false, changeLeaf: leaf =>
+                {
+                    XNamespace w = leaf.Name.Namespace;
+                    var text = leaf.Element(w + "lvlText")!;
+                    text.SetAttributeValue(w + "val", value);
+                    text.SetAttributeValue(w + "null", nullValue);
+                });
+        }
+    }
+
     private static DocxDocument ReadListRestart(OoxPdfDocxMarkupMode mode, string? restart, string? overrideRestart,
-        int? start, bool bulletRoot, bool insertedRoot = false)
+        int? start, bool bulletRoot, bool insertedRoot = false, Action<XElement>? changeLeaf = null)
     {
         XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         XElement Value(string name, object value) => new(w + name, new XAttribute(w + "val", value));
@@ -113,9 +152,11 @@ internal static partial class DocxInlineCompositionTests
                 concrete.Add(new XElement(w + "lvlOverride", new XAttribute(w + "ilvl", 2),
                     start is { } value ? Value("startOverride", value) : null,
                     overrideRestart is not null ? Level(2, overrideRestart) : null));
+            var leaf = Level(2, restart);
+            changeLeaf?.Invoke(leaf);
             var numbering = new XElement(w + "numbering",
                 new XElement(w + "abstractNum", new XAttribute(w + "abstractNumId", 0), Level(0, null),
-                    Level(1, null), Level(2, restart)), concrete);
+                    Level(1, null), leaf), concrete);
             archive.GetEntry("word/numbering.xml")!.Delete();
             using var output = archive.CreateEntry("word/numbering.xml").Open();
             numbering.Save(output);
