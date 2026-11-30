@@ -503,7 +503,7 @@ internal sealed partial class DocxReader
 
     private static bool IsSupportedHorizontalAnchorPosition(XElement? position)
     {
-        bool hasPageOwner = position?.Document?.Root?.Name.LocalName is "document" or "hdr" or "ftr";
+        bool hasPageOwner = HasDrawingPageOwner(position);
         return IsSupportedAnchorPosition(
             position,
             relativeFrom => relativeFrom is "page" or "margin" or "column" or "leftmargin" or "rightmargin" ||
@@ -514,11 +514,16 @@ internal sealed partial class DocxReader
 
     private static bool IsSupportedVerticalAnchorPosition(XElement? position)
     {
+        bool hasPageOwner = HasDrawingPageOwner(position);
         return IsSupportedAnchorPosition(
             position,
-            static relativeFrom => relativeFrom is "page" or "margin" or "paragraph" or "topmargin" or "bottommargin",
+            relativeFrom => relativeFrom is "page" or "margin" or "paragraph" or "topmargin" or "bottommargin" ||
+                hasPageOwner && relativeFrom is "insidemargin" or "outsidemargin",
             static (_, align) => align is "top" or "center" or "bottom");
     }
+
+    private static bool HasDrawingPageOwner(XElement? position) =>
+        position?.Document?.Root?.Name.LocalName is "document" or "hdr" or "ftr";
 
     private static bool IsSupportedAnchorPosition(
         XElement? position,

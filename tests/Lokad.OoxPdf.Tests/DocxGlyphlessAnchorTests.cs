@@ -99,19 +99,20 @@ internal static class DocxGlyphlessAnchorTests
         var second = new XElement(first);
         second.AddFirst(new XElement(w + "pPr", new XElement(w + "pageBreakBefore")));
         first.AddAfterSelf(second);
-        XElement[] positions = document.Descendants(wp + "positionH").ToArray();
         XElement margins = document.Descendants(w + "pgMar").Single();
         margins.SetAttributeValue(w + "left", 1680);
         margins.SetAttributeValue(w + "right", 1200);
         var resolver = new EmptyProgramResolver();
 
         foreach (var (mode, geometry) in Views())
-        foreach (var (authored, onOdd, onEven, placement) in new[]
+        foreach (var (axis, authored, onOdd, onEven, placement) in new[]
         {
-            (("insideMargin", "152400"), ("leftMargin", "152400"), ("rightMargin", "152400"), "posOffset"),
-            (("outsideMargin", "center"), ("rightMargin", "center"), ("leftMargin", "center"), "align"),
-            (("page", "inside"), ("page", "left"), ("page", "right"), "align"),
-            (("margin", "outside"), ("margin", "right"), ("margin", "left"), "align")
+            ("positionH", ("insideMargin", "152400"), ("leftMargin", "152400"), ("rightMargin", "152400"), "posOffset"),
+            ("positionH", ("outsideMargin", "center"), ("rightMargin", "center"), ("leftMargin", "center"), "align"),
+            ("positionH", ("page", "inside"), ("page", "left"), ("page", "right"), "align"),
+            ("positionH", ("margin", "outside"), ("margin", "right"), ("margin", "left"), "align"),
+            ("positionV", ("insideMargin", "50800"), ("topMargin", "50800"), ("bottomMargin", "50800"), "posOffset"),
+            ("positionV", ("outsideMargin", "center"), ("bottomMargin", "center"), ("topMargin", "center"), "align")
         })
         {
             PdfPage[] expected = RenderAt(onOdd, onEven);
@@ -126,11 +127,19 @@ internal static class DocxGlyphlessAnchorTests
 
             PdfPage[] RenderAt((string Reference, string Value) odd, (string Reference, string Value) even)
             {
+                var variant = new XDocument(document);
+                if (axis == "positionV")
+                {
+                    XElement verticalMargins = variant.Descendants(w + "pgMar").Single();
+                    verticalMargins.SetAttributeValue(w + "top", 1920);
+                    verticalMargins.SetAttributeValue(w + "bottom", 960);
+                }
+                XElement[] positions = variant.Descendants(wp + axis).ToArray();
                 positions[0].SetAttributeValue("relativeFrom", odd.Reference);
                 positions[1].SetAttributeValue("relativeFrom", even.Reference);
                 positions[0].ReplaceNodes(new XElement(wp + placement, odd.Value));
                 positions[1].ReplaceNodes(new XElement(wp + placement, even.Value));
-                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                parts["word/document.xml"] = TestFixtures.Utf8(variant.ToString(SaveOptions.DisableFormatting));
                 return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry);
             }
         }

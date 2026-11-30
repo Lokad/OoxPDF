@@ -801,7 +801,7 @@ internal sealed partial class DocxLayoutEngine
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
             horizontalRelativeFrom, anchorPage, anchorPageIndex, sourceBlock);
         DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(
-            drawing.EffectiveVerticalRelativeFromValue, anchorPage, sourceBlock);
+            drawing.EffectiveVerticalRelativeFromValue, anchorPage, anchorPageIndex, sourceBlock);
         double? extentWidth = ReadEmuPoints(drawing.ExtentCxValue);
         double? extentHeight = ReadEmuPoints(drawing.ExtentCyValue);
         double? horizontalOffset = simplePosition?.X ?? ReadEmuPoints(drawing.HorizontalOffsetValue);
@@ -987,18 +987,7 @@ internal sealed partial class DocxLayoutEngine
             return null;
         }
 
-        if (pageIndex is { } index)
-        {
-            bool oddPage = index % 2 == 0;
-            reference = reference switch
-            {
-                "insidemargin" => oddPage ? "leftmargin" : "rightmargin",
-                "outsidemargin" => oddPage ? "rightmargin" : "leftmargin",
-                _ => reference
-            };
-        }
-
-        return reference switch
+        return ResolveFacingMargin(reference, pageIndex, "leftmargin", "rightmargin") switch
         {
             "page" => new DocxAnchorReferenceFrame(0d, page.Width),
             "margin" => new DocxAnchorReferenceFrame(page.MarginLeft, page.Width - page.MarginRight),
@@ -1015,6 +1004,7 @@ internal sealed partial class DocxLayoutEngine
     private static DocxAnchorReferenceFrame? ResolveVerticalReferenceFrame(
         string? relativeFrom,
         DocxLayoutPage? page,
+        int? pageIndex,
         DocxLayoutSourceBlockBounds? sourceBlock)
     {
         if (page is null)
@@ -1022,7 +1012,7 @@ internal sealed partial class DocxLayoutEngine
             return null;
         }
 
-        return relativeFrom?.ToLowerInvariant() switch
+        return ResolveFacingMargin(relativeFrom?.ToLowerInvariant(), pageIndex, "topmargin", "bottommargin") switch
         {
             "page" => new DocxAnchorReferenceFrame(page.Height, 0d),
             "margin" => new DocxAnchorReferenceFrame(page.Height - page.MarginTop, page.MarginBottom),
@@ -1030,6 +1020,18 @@ internal sealed partial class DocxLayoutEngine
             "bottommargin" => new DocxAnchorReferenceFrame(page.MarginBottom, 0d),
             "paragraph" when sourceBlock is not null => new DocxAnchorReferenceFrame(sourceBlock.VerticalTop, sourceBlock.VerticalBottom),
             _ => null
+        };
+    }
+
+    private static string? ResolveFacingMargin(string? reference, int? pageIndex, string first, string last)
+    {
+        if (pageIndex is not int index) return reference;
+        bool oddPage = index % 2 == 0;
+        return reference switch
+        {
+            "insidemargin" => oddPage ? first : last,
+            "outsidemargin" => oddPage ? last : first,
+            _ => reference
         };
     }
 
