@@ -447,6 +447,7 @@ internal sealed partial class DocxLayoutEngine
         for (int index = 0; index < table.Rows.Count && table.Rows[index].IsHeader; index++)
         {
             token.ThrowIfCancellationRequested();
+            if (index != 0 && table.Rows[index].PageBreakBefore) break;
             // Authored cell breaks retain their existing fragmentation path.
             // Run breaks do not turn pages in that path either.
             foreach (var cell in table.Rows[index].Cells)
@@ -473,7 +474,8 @@ internal sealed partial class DocxLayoutEngine
         ref List<DocxLayoutItem> currentItems,
         ref double cursorY,
         Func<DocxTableLayoutFrame> resolveFrame,
-        Action finishPage,
+        Action<bool> advanceBoundary,
+        Func<bool> hasFrameContent,
         Func<bool> hasPageContent,
         Action markBoundaryContent,
         CancellationToken cancellationToken,
@@ -487,29 +489,41 @@ internal sealed partial class DocxLayoutEngine
             .TakeWhile(entry => entry.row.IsHeader)
             .Select(entry => (entry.row, entry.rowIndex))
             .ToArray();
+        Action advanceFrame = () => advanceBoundary(false);
         for (int rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            DocxTableLayoutFrame frame = resolveFrame();
             DocxTableRow row = table.Rows[rowIndex];
+            // Page break before at the row start is a physical page boundary,
+            // even when ordinary table overflow would move to another column.
+            bool startedPage = row.PageBreakBefore && hasPageContent();
+            if (startedPage) advanceBoundary(true);
+            DocxTableLayoutFrame frame = resolveFrame();
             IReadOnlyList<double> rowHeights = frame.RowHeights;
+            if (startedPage && !row.IsHeader)
+            {
+                AddRepeatedTableHeaderRows(table, frame.Context, rowHeights, headerRows, headerSourcePages,
+                    frame.EffectiveColumns, frame.Scale, textMeasurer, defaultTabStopPoints, getPageNumber,
+                    ref currentItems, ref cursorY, paragraphSpacingScale);
+                if (headerRows.Count != 0) markBoundaryContent();
+            }
             double rowHeight = rowHeights[rowIndex];
             bool nestedMath = HasPreparedNestedTableMath(row, frame.Context.MathEquations, cancellationToken);
             // Use the active printed frame. Advancing can change note and footer reserves.
             double remainingPageHeight = Math.Max(0d, cursorY - getFrameBottom());
-            double initialGroupHeight = rowIndex == 0 && hasPageContent()
+            double initialGroupHeight = rowIndex == 0 && hasFrameContent()
                 ? ResolveInitialTableRowGroupHeight(table, rowHeights, continuationContentHeight, cancellationToken) : rowHeight;
             // Only the additional header extent needs group admission. Ordinary
             // rows keep their admission below.
             if (initialGroupHeight > rowHeight && initialGroupHeight > remainingPageHeight)
             {
-                finishPage();
+                advanceFrame();
                 frame = resolveFrame();
                 rowHeights = frame.RowHeights;
                 rowHeight = rowHeights[0];
                 remainingPageHeight = Math.Max(0d, cursorY - getFrameBottom());
             }
-            if (rowIndex == table.Rows.Count - 1 && rowHeight > remainingPageHeight && hasPageContent() &&
+            if (rowIndex == table.Rows.Count - 1 && rowHeight > remainingPageHeight && hasFrameContent() &&
                 frame.BoundaryMinimumRowHeights.Count == table.Rows.Count &&
                 frame.BoundaryMinimumRowHeights[rowIndex] < rowHeight &&
                 frame.BoundaryMinimumRowHeights[rowIndex] <= remainingPageHeight)
@@ -524,7 +538,7 @@ internal sealed partial class DocxLayoutEngine
                 continue;
             }
 
-            bool fragmented = false, triedFreshPage = false;
+            bool fragmented = false, triedFreshPage = startedPage;
             while (rowHeight > remainingPageHeight)
             {
                 if (!row.CantSplit && !nestedMath && remainingPageHeight > 0.001d &&
@@ -534,15 +548,15 @@ internal sealed partial class DocxLayoutEngine
                 {
                     // Complete measured frames own explicit cuts; unknown geometry keeps
                     // the qualified median-pitch capacity and fragmentation fallback.
-                    AddSplitTableRowLayout(table, row, rowIndex, headerRows, headerSourcePages, textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, resolveFrame, fragmentBoundaries, finishPage, paragraphSpacingScale, splitPitch, continuationContentHeight, cellMemo, cellFragments);
+                    AddSplitTableRowLayout(table, row, rowIndex, headerRows, headerSourcePages, textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, resolveFrame, fragmentBoundaries, advanceFrame, paragraphSpacingScale, splitPitch, continuationContentHeight, cellMemo, cellFragments);
                     markBoundaryContent();
                     fragmented = true;
                     break;
                 }
-                if (triedFreshPage || !hasPageContent()) break;
+                if (triedFreshPage || !hasFrameContent()) break;
                 // A fitting first paragraph may require a fresh page before the
                 // rest of its row can flow. Reconsider the same source there.
-                finishPage();
+                advanceFrame();
                 triedFreshPage = true;
                 frame = resolveFrame();
                 rowHeights = frame.RowHeights;

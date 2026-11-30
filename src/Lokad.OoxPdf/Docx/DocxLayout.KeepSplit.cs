@@ -529,7 +529,7 @@ internal sealed partial class DocxLayoutEngine
                 continue;
             }
 
-            if (next is DocxTableElement nextTable)
+            if (next is DocxTableElement nextTable && nextTable.Table.Rows.FirstOrDefault()?.PageBreakBefore != true)
             {
                 height += paragraph.EffectiveProperties.SpacingAfterPoints * paragraphSpacingScale;
                 height += EstimateFirstTableRowHeight(nextTable.Table, availableHeight - height, pageContentHeight - height);

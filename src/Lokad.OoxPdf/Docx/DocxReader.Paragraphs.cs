@@ -440,6 +440,7 @@ internal sealed partial class DocxReader
             TabStops = resolvedParagraph.TabStops,
             SnapToGrid = resolvedParagraph.SnapToGrid,
             SnapToGridValue = resolvedParagraph.SnapToGridValue,
+            PageBreakBefore = resolvedParagraph.PageBreakBefore == true,
             WordWrap = resolvedParagraph.WordWrap,
             WordWrapValue = resolvedParagraph.WordWrapValue,
             StyleResolution = styleResolution,

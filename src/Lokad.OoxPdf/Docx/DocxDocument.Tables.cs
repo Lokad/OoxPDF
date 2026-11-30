@@ -120,6 +120,19 @@ internal sealed record DocxTableRow(
     public int GridBefore { get; init; }
     public IReadOnlyList<DocxBookmarkAnchor>? BookmarkAnchors { get; init; }
 
+    public bool PageBreakBefore
+    {
+        get
+        {
+            if (Cells.Count == 0 || Cells[0].IsVerticalMergeContinuation) return false;
+            DocxTableCell first = Cells[0];
+            DocxParagraph? paragraph = first.BodyElements.Count == 0
+                ? first.Paragraphs.FirstOrDefault()
+                : (first.BodyElements[0] as DocxParagraphElement)?.Paragraph;
+            return paragraph?.PageBreakBefore == true;
+        }
+    }
+
     public bool HasSupportedHeight => HeightRuleValue is null or "auto" or "exact" or "atLeast" &&
         (HeightPoints is { } height ? double.IsFinite(height) && height >= 0d :
             HeightValue is null && HeightRuleValue is null or "auto");

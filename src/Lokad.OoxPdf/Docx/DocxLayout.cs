@@ -1493,6 +1493,11 @@ internal sealed partial class DocxLayoutEngine
                 bool tableActiveFrameHasContent = false;
                 bool projectsReviewTableFrames = scaleBaselineOffsetTransitions && page.ColumnFrames.Count <= 1;
                 bool projectsReviewTableFragments = projectsReviewTableFrames && paragraphSpacingScale < 1d && CanUsePrintedReviewTextTableFrame(bodyTable);
+                bool tableHasInternalPageBreak = bodyTable.Rows.Skip(1).Any(row =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return row.PageBreakBefore;
+                });
                 // Row content/keep policies can change fragmentation, but cannot
                 // grant additional space beyond the containing printed body.
                 double CurrentTableFrameBottom() => CurrentParagraphFrameBottom();
@@ -1516,25 +1521,21 @@ internal sealed partial class DocxLayoutEngine
                     activeColumnHasContent = true;
                 }
 
-                Action advanceTableBoundaryCore = page.ColumnFrames.Count > 1
-                    ? () =>
-                    {
-                        AdvanceColumnOrPage();
-                        tableActiveFrameHasContent = false;
-                    }
-                    : () => FinishPage();
                 // Complete rows own the same printed frame on every page.
                 // Text-only fragment admission is a separate eligibility policy.
-                Action advanceTableBoundary = projectsReviewTableFrames && textMeasurer is not null
-                    ? () =>
+                void AdvanceTableBoundary(bool physicalPage)
+                {
+                    if (projectsReviewTableFrames && textMeasurer is { } measurer)
                     {
                         ApplyReviewTableBaselineGeometry(currentItems, itemCountBeforeTable, precedingBodyBaselineInset,
-                            textMeasurer, paragraphSpacingScale, ref cursorY, cancellationToken,
+                            measurer, paragraphSpacingScale, ref cursorY, cancellationToken,
                             allowPageBoundaryFragments: projectsReviewTableFragments);
-                        advanceTableBoundaryCore();
                         itemCountBeforeTable = 0;
                     }
-                    : advanceTableBoundaryCore;
+                    if (physicalPage) FinishPage();
+                    else AdvanceColumnOrPage();
+                    tableActiveFrameHasContent = false;
+                }
                 Func<bool> hasTableBoundaryContent = page.ColumnFrames.Count > 1
                     ? () => HasCurrentColumnContent() || tableActiveFrameHasContent
                     : HasPageContent;
@@ -1561,7 +1562,7 @@ internal sealed partial class DocxLayoutEngine
                         paragraphSpacingScale: paragraphSpacingScale,
                         commentMarkerLabels: commentMarkerLabels,
                         adjustAlignedMinimumMargins: true,
-                        alignedMinimumAvailableHeight: cursorY - CurrentTableFrameBottom(),
+                        alignedMinimumAvailableHeight: tableHasInternalPageBreak ? null : cursorY - CurrentTableFrameBottom(),
                         allowAutomaticMinimumGridPlacement: page.ColumnFrames.Count <= 1,
                         mathEquations: mathEquations,
                         headerSourcePages: headerSourcePages);
@@ -1576,7 +1577,7 @@ internal sealed partial class DocxLayoutEngine
                 }
 
                 LayoutTable(bodyTable, CurrentTableFrameBottom, continuationTableHeight, page.Height - page.MarginTop - page.MarginBottom,
-                    textMeasurer, defaultTabStopPoints, CurrentPageNumber, ref currentItems, ref cursorY, ResolveCurrentTableFrame, advanceTableBoundary, hasTableBoundaryContent, MarkTableBoundaryContent, cancellationToken, paragraphSpacingScale, headerSourcePages, new DocxTableCellTextLinesMemo(),
+                    textMeasurer, defaultTabStopPoints, CurrentPageNumber, ref currentItems, ref cursorY, ResolveCurrentTableFrame, AdvanceTableBoundary, hasTableBoundaryContent, HasPageContent, MarkTableBoundaryContent, cancellationToken, paragraphSpacingScale, headerSourcePages, new DocxTableCellTextLinesMemo(),
                     resolveNoteFragments: noteAdmission is null ? null : (row, fragments) => noteAdmission.TryPlan(row, fragments,
                         NoteFrameBottom, cursorY, page.Height - page.MarginTop, cancellationToken));
                 if (scaleBaselineOffsetTransitions &&
