@@ -102,7 +102,8 @@ internal static class PptxScatterSmoothingTests
         XElement series = plot.Descendants(c + "ser").Single();
         series.Element(c + "order")!.AddAfterSelf(new XElement(c + "tx", new XElement(c + "v", "Points")));
         series.Element(c + "xVal")!.Remove();
-        foreach (XElement axis in plot.Elements(c + "valAx"))
+        XElement[] scatterAxes = plot.Elements(c + "valAx").ToArray();
+        foreach (XElement axis in scatterAxes)
         {
             XElement position = axis.Element(c + "axPos")!;
             position.SetAttributeValue("val", (string?)position.Attribute("val") == "b" ? "t" : "r");
@@ -137,6 +138,21 @@ internal static class PptxScatterSmoothingTests
         TestAssert.Equal(3, Regex.Matches(page.Content, @"[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+) re f(?:\r?\n|$)")
             .Count(match => double.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) is > 20 and < 150 &&
                             double.Parse(match.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture) > 20));
+
+        var scatterCrossings = scatterAxes.Select(axis => axis.Element(c + "crossAx")!.Attribute("val")!)
+            .Select(attribute => (Attribute: attribute, Original: attribute.Value)).ToArray();
+        foreach (var (attribute, original) in scatterCrossings) attribute.Value = "0" + original;
+        TestAssert.Equal(page.Content, Render(chart.ToString()));
+        foreach (var (attribute, original) in scatterCrossings) attribute.Value = original;
+
+        XElement columnValueAxis = plot.Element(c + "barChart")!.Elements(c + "axId").Last();
+        columnValueAxis.SetAttributeValue("val", "2");
+        PdfPage sharedAxis = RenderPage(chart.ToString());
+        TestAssert.True(!DocxCommentsTests.ReadEmbeddedGlyphTextShows(sharedAxis, usePageCoordinates: false,
+                fontResourceFilter: name => name.StartsWith("CL", StringComparison.Ordinal)).Any(show => show.Text == "Points"),
+            "A shared axis keeps the unsupported scatter group out of the legend.");
+        columnValueAxis.SetAttributeValue("val", "02");
+        TestAssert.Equal(sharedAxis.Content, Render(chart.ToString()));
     }
 
     private static string Render(string source) => RenderPage(source).Content;

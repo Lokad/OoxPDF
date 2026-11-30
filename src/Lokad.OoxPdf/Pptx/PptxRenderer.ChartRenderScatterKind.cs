@@ -18,12 +18,15 @@ internal sealed partial class PptxRenderer
     private readonly record struct ScatterAxis(ChartAxisSource Source, ChartValueExtents Extents,
         ChartValueAxisRenderOptions Options, ChartAxisPlacement Placement);
 
-    private static bool HasIndependentTopRightAxes(PreparedScatterPlot scatter, PptxSceneChart chart) =>
-        scatter.X.Source.SceneAxis is { PositionKind: PptxSceneChartAxisPosition.Top, IsDeleted: not true, HasLogarithmicScale: false } x &&
-        scatter.Y.Source.SceneAxis is { PositionKind: PptxSceneChartAxisPosition.Right, IsDeleted: not true, HasLogarithmicScale: false } y &&
-        x.CrossAxisId == y.Id && y.CrossAxisId == x.Id &&
-        !chart.Plots.Any(plot => !ReferenceEquals(plot, scatter.Plot) &&
-            (plot.AxisIds.Contains(x.Id) || plot.AxisIds.Contains(y.Id)));
+    private static bool HasIndependentTopRightAxes(PreparedScatterPlot scatter, PptxSceneChart chart)
+    {
+        var axisIds = PptxChartAxisIdComparer.Instance;
+        return scatter.X.Source.SceneAxis is { PositionKind: PptxSceneChartAxisPosition.Top, IsDeleted: not true, HasLogarithmicScale: false } x &&
+            scatter.Y.Source.SceneAxis is { PositionKind: PptxSceneChartAxisPosition.Right, IsDeleted: not true, HasLogarithmicScale: false } y &&
+            axisIds.Equals(x.CrossAxisId, y.Id) && axisIds.Equals(y.CrossAxisId, x.Id) &&
+            !chart.Plots.Any(plot => !ReferenceEquals(plot, scatter.Plot) &&
+                (plot.AxisIds.Contains(x.Id, axisIds) || plot.AxisIds.Contains(y.Id, axisIds)));
+    }
 
     private static PreparedScatterPlot? PrepareScatterPlot(PptxTheme theme, PptxSceneChart chart, PptxSceneChartPlot plot,
         ChartFrameBox frame, ChartWorkbookData? workbook, bool plotVisibleOnly, CancellationToken cancellationToken)
