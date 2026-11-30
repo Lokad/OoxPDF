@@ -624,10 +624,64 @@ internal sealed partial class DocxRenderer
             footerDisplacementByPage[pageIndex] = page.BodyFooterDisplacement(footerTop);
         }
 
+        if (markupContext.WordCompatiblePrintScale == 1d && first.FloatingDrawings.Count != 0 &&
+            ResolveFloatingTopDisplacement(document, first, headerDisplacementByPage, footerDisplacementByPage,
+                cancellationToken, out var affectedDrawings) is { } floatingDisplacement)
+        {
+            DocxLayout displaced = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
+                headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations, floatingDisplacement);
+            // A page-anchored picture reserves its own page's opening strip.
+            // Keep the original pagination when the reservation moves its owner.
+            if (affectedDrawings.All(index => OwnsSamePageFrame(first.FloatingDrawings[index], displaced.FloatingDrawings[index])))
+                return displaced;
+        }
+
         return headerDisplacementByPage.Values.All(value => value == 0d) && footerDisplacementByPage.Values.All(value => value == 0d)
             ? first
             : engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer, headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations);
     }
+
+    private static IReadOnlyDictionary<int, double>? ResolveFloatingTopDisplacement(DocxDocument document, DocxLayout layout,
+        IReadOnlyDictionary<int, double> headerDisplacements, IReadOnlyDictionary<int, double> footerDisplacements,
+        CancellationToken cancellationToken, out List<int> affectedDrawings)
+    {
+        affectedDrawings = [];
+        Dictionary<int, double>? displacements = null;
+        var drawings = layout.FloatingDrawings;
+        foreach (int index in Enumerable.Range(0, drawings.Count)
+            .Where(i => drawings[i].Drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom)
+            .OrderByDescending(i => drawings[i].WrapExclusionTop))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var drawing = drawings[index];
+            var source = drawing.Drawing;
+            if (source.ParagraphOwner is not null ||
+                source.EffectiveVerticalRelativeFromValue?.ToLowerInvariant() is not ("page" or "margin") ||
+                (source.LayoutBlockIndex ?? source.SourceBlockIndex) is not int block ||
+                (uint)block >= (uint)document.BodyElements.Count || document.BodyElements[block] is not DocxParagraphElement ||
+                drawing.AnchorPageIndex is not int pageIndex || drawing.WrapExclusionTop is not double top ||
+                drawing.WrapExclusionHeight is not double height || height <= 0d || drawing.PlacedX is not double x ||
+                drawing.ExtentWidthPoints is not double width || width <= 0d)
+                continue;
+
+            var page = layout.Pages[pageIndex];
+            double frameTop = page.Height - page.MarginTop;
+            double currentTop = frameTop - (displacements?.TryGetValue(pageIndex, out double displacement) == true
+                ? displacement : headerDisplacements[pageIndex]);
+            double bottom = top - height;
+            if (page.ColumnFrames.Count > 1 || x >= page.Width - page.MarginRight || x + width <= page.MarginLeft ||
+                top < currentTop || bottom >= currentTop || bottom <= page.MarginBottom + footerDisplacements[pageIndex])
+                continue;
+
+            (displacements ??= [])[pageIndex] = frameTop - bottom;
+            affectedDrawings.Add(index);
+        }
+        return displacements;
+    }
+
+    private static bool OwnsSamePageFrame(DocxFloatingDrawingLayout original, DocxFloatingDrawingLayout adjusted) =>
+        original.AnchorPageIndex == adjusted.AnchorPageIndex && original.AnchorColumnIndex == adjusted.AnchorColumnIndex &&
+        original.PlacedX == adjusted.PlacedX && original.PlacedTop == adjusted.PlacedTop;
 
     private DocxMarkupContext ResolveEffectiveMarkupContext(DocxDocument document, CancellationToken cancellationToken = default)
     {

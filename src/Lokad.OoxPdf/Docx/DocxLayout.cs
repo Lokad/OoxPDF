@@ -320,12 +320,14 @@ internal sealed partial class DocxLayoutEngine
     }
 
     internal DocxLayout Create(DocxDocument document, IDocxTextMeasurer? textMeasurer, CancellationToken cancellationToken, IDocxTextMeasurer? unscaledTextMeasurer = null, IReadOnlyDictionary<int, double>? headerOverflowDisplacementByPage = null, IReadOnlyDictionary<int, double>? footerFrameBottomDisplacementByPage = null,
-        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null)
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
+        IReadOnlyDictionary<int, double>? floatingTopDisplacementByPage = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         document = DocxFinalSectionParagraph.Materialize(document, cancellationToken, paragraphSpacingScale);
         DocxLayout first = CreateLayout(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
-            headerOverflowDisplacementByPage, footerFrameBottomDisplacementByPage, mathEquations, null, out var notePageShifts);
+            headerOverflowDisplacementByPage, footerFrameBottomDisplacementByPage, mathEquations,
+            floatingTopDisplacementByPage, null, out var notePageShifts);
         if (notePageShifts is null ||
             (!first.Pages.Any(page => page.PageSettings.DecimalPageNumberStart is not null ||
                 page.SectionProperties.BreakTypeValue is "oddPage" or "evenPage") &&
@@ -337,7 +339,8 @@ internal sealed partial class DocxLayoutEngine
         // parity. Confirm the note shifts after remeasuring, since counter
         // widths or the added space can change how many pages fit.
         DocxLayout adjusted = CreateLayout(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
-            headerOverflowDisplacementByPage, footerFrameBottomDisplacementByPage, mathEquations, notePageShifts,
+            headerOverflowDisplacementByPage, footerFrameBottomDisplacementByPage, mathEquations,
+            floatingTopDisplacementByPage, notePageShifts,
             out var confirmedShifts);
         return confirmedShifts is not null && notePageShifts.AsSpan().SequenceEqual(confirmedShifts) ? adjusted : first;
 
@@ -348,7 +351,8 @@ internal sealed partial class DocxLayoutEngine
     private DocxLayout CreateLayout(DocxDocument document, IDocxTextMeasurer? textMeasurer, CancellationToken cancellationToken,
         IDocxTextMeasurer? unscaledTextMeasurer, IReadOnlyDictionary<int, double>? headerOverflowDisplacementByPage,
         IReadOnlyDictionary<int, double>? footerFrameBottomDisplacementByPage,
-        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations, int[]? projectedNotePageShifts,
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
+        IReadOnlyDictionary<int, double>? floatingTopDisplacementByPage, int[]? projectedNotePageShifts,
         out int[]? actualNotePageShifts)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -632,6 +636,9 @@ internal sealed partial class DocxLayoutEngine
             // Pages beyond a short map reuse its last entry (extra pages arise from the
             // displacement itself under a repeated header).
             double displacement = page.HasFixedTopMargin ? 0d : ResolvePagedDisplacement(headerOverflowDisplacementByPage);
+            if (page.ColumnFrames.Count <= 1 &&
+                floatingTopDisplacementByPage?.TryGetValue(ProjectCurrentPageNumber() - 1, out double pictureDisplacement) == true)
+                displacement = Math.Max(displacement, pictureDisplacement);
             return page.Height - page.MarginTop - displacement;
         }
 

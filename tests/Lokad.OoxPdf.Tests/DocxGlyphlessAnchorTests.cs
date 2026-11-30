@@ -338,6 +338,58 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxTopBottomWrappedPictureClearsItsPageOpening()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement source = document.Descendants(w + "p").Single();
+        XElement anchor = source.Descendants(wp + "anchor").Single();
+        foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
+        anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 270 * 12700), new XAttribute("cy", 56 * 12700));
+        foreach (string axis in new[] { "positionH", "positionV" })
+        {
+            XElement position = anchor.Element(wp + axis)!;
+            position.SetAttributeValue("relativeFrom", "page");
+            position.ReplaceNodes(new XElement(wp + "posOffset", 36 * 12700));
+        }
+        XElement wrap = anchor.Element(wp + "wrapSquare")!;
+        wrap.RemoveAttributes();
+        var space = new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
+            new XAttribute(w + "line", 480), new XAttribute(w + "lineRule", "exact"));
+        source.AddFirst(new XElement(w + "pPr", space));
+        source.Add(new XElement(w + "r", new XElement(w + "t", "THE COVERED LABEL")));
+        source.AddAfterSelf(new XElement(w + "p", new XElement(w + "pPr", new XElement(w + "pageBreakBefore")),
+            new XElement(w + "r", new XElement(w + "t", "FOLLOWING PAGE"))));
+        foreach (string edge in new[] { "top", "right", "bottom", "left" })
+            document.Descendants(w + "pgMar").Single().SetAttributeValue(w + edge, 720);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        string literal = Write("wrapNone", 1120);
+        string overlap = Write("wrapNone", 0);
+        string wrapped = Write("wrapTopAndBottom", 0);
+        foreach (var (mode, geometry) in Views())
+        {
+            var before = Render(overlap, resolver, mode, geometry);
+            var expected = Render(literal, resolver, mode, geometry);
+            var actual = Render(wrapped, resolver, mode, geometry);
+            TestAssert.Equal(2, actual.Length);
+            TestAssert.Equal(expected[0].Content, actual[0].Content);
+            TestAssert.True(before[0].Content != actual[0].Content, "An intentional overlay keeps its text origin.");
+            TestAssert.True(PaintedFrame(before[0]).SequenceEqual(PaintedFrame(actual[0])), "The picture retains its authored page position.");
+            TestAssert.Equal(before[1].Content, actual[1].Content);
+            TestAssert.Equal(0, actual[1].Images.Count);
+        }
+
+        string Write(string wrapMode, int before)
+        {
+            wrap.Name = wp + wrapMode;
+            space.SetAttributeValue(w + "before", before);
+            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+            return TestFixtures.WriteTempPackage(".docx", parts);
+        }
+    }
+
     public static void DocxRightBindingGutterFollowsSection()
     {
         var parts = ReadParts(CreateDocument());
