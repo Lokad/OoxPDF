@@ -128,23 +128,10 @@ internal sealed partial record DocxLayoutSnapshot(
             .Cast<DocxLayoutItem>()
             .Concat(story.InlineImages)
             .Concat(story.TableRows)
-            .OrderBy(item => GetSourceBlockIndex(item) ?? int.MaxValue)
+            .OrderBy(item => item.GetSourceBlockIndex() ?? int.MaxValue)
             .ThenByDescending(item => GetVerticalBounds(item).Y)
             .Select(item => ToSnapshot(item, []))
             .ToArray();
-    }
-
-    private static int? GetSourceBlockIndex(DocxLayoutItem item)
-    {
-        return item switch
-        {
-            DocxTextLineLayout text => text.SourceBlockIndex,
-            DocxEquationLayout equation => equation.SourceBlockIndex,
-            DocxInlineImageLayout image => image.SourceBlockIndex,
-            DocxTableRowLayout row => row.Table.SourceBlockIndex,
-            DocxInlineTextBoxLayout box => box.SourceBlockIndex,
-            _ => null
-        };
     }
 
     private static (double Y, double Height) GetVerticalBounds(DocxLayoutItem item)

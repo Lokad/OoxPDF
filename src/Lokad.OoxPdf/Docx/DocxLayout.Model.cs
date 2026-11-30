@@ -65,6 +65,16 @@ internal abstract record DocxLayoutItem
     // One shared vertical-frame owner for all items in a mapped static story.
     public bool StaticStoryUsesPhysicalY { get; init; }
     public DocxParagraphPaintFrame? ParagraphShadingFrame { get; init; }
+
+    public int? GetSourceBlockIndex() => this switch
+    {
+        DocxTextLineLayout text => text.SourceBlockIndex,
+        DocxEquationLayout equation => equation.SourceBlockIndex,
+        DocxInlineImageLayout image => image.SourceBlockIndex,
+        DocxTableRowLayout row => row.Table.SourceBlockIndex,
+        DocxInlineTextBoxLayout box => box.SourceBlockIndex,
+        _ => null
+    };
 }
 
 // Relative to the positioned item's X/baseline so ordinary translations retain

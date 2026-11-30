@@ -658,7 +658,8 @@ internal sealed partial class DocxLayoutEngine
     private static IEnumerable<int> EnumeratePageSourceBlockIndexes(DocxLayoutPage page)
     {
         return page.Items
-            .Select(GetSourceBlockIndex)
+            .Where(item => item is DocxTextLineLayout or DocxInlineImageLayout or DocxTableRowLayout)
+            .Select(item => item.GetSourceBlockIndex())
             .Where(index => index is not null)
             .OfType<int>()
             .Distinct()

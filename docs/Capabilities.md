@@ -36,7 +36,7 @@ including when Word writes the wrapper inside an equation.
 External picture clicks can use the drawing frame or the selected picture's
 nonvisual properties. Click regions follow the supported painted frame.
 Paragraph-relative drawings follow the first placed fragment across page and
-column breaks.
+column breaks. A standalone display equation can own a floating picture.
 Other combinations of supported objects can still have layout limitations.
 
 Table-wide center and right alignment use the owning container for ordinary

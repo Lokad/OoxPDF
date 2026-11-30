@@ -1059,7 +1059,8 @@ internal sealed partial class DocxLayoutEngine
             DocxLayoutPage page = pages[pageIndex];
             foreach (DocxLayoutItem item in page.Items)
             {
-                if (GetSourceBlockIndex(item) is not { } sourceBlockIndex)
+                if (item.GetSourceBlockIndex() is not { } sourceBlockIndex ||
+                    GetDrawingAnchorBounds(item) is not { } vertical)
                 {
                     continue;
                 }
@@ -1077,7 +1078,7 @@ internal sealed partial class DocxLayoutEngine
                     continue;
 
                 bounds ??= new(pageIndex, pageIndex, column, double.NegativeInfinity, double.PositiveInfinity);
-                (double y, double height) = GetVerticalBounds(item);
+                (double y, double height) = vertical;
                 index[sourceBlockIndex] = bounds with
                 {
                     FirstColumnIndex = bounds.FirstColumnIndex ?? column,
@@ -1093,16 +1094,16 @@ internal sealed partial class DocxLayoutEngine
         return index;
     }
 
-    private static int? GetSourceBlockIndex(DocxLayoutItem item)
+    private static (double Y, double Height)? GetDrawingAnchorBounds(DocxLayoutItem item) => item switch
     {
-        return item switch
-        {
-            DocxTextLineLayout text => text.SourceBlockIndex,
-            DocxInlineImageLayout image => image.SourceBlockIndex,
-            DocxTableRowLayout row => row.Table.SourceBlockIndex,
-            _ => null
-        };
-    }
+        // Standalone equations publish a paragraph frame. Inline equation
+        // fragments and inline boxes use their containing line's frame.
+        DocxEquationLayout { FrameOriginOffsetX: not null } equation =>
+            (equation.BaselineY + (equation.Math.BaselineInset - equation.Math.LineHeight) * equation.Scale,
+             equation.Math.LineHeight * equation.Scale),
+        DocxTextLineLayout or DocxInlineImageLayout or DocxTableRowLayout => GetVerticalBounds(item),
+        _ => null
+    };
 
     private static (double Y, double Height) GetVerticalBounds(DocxLayoutItem item)
     {
@@ -1128,6 +1129,7 @@ internal sealed partial class DocxLayoutEngine
         (double x, double width) = item switch
         {
             DocxTextLineLayout text => (text.X, text.Width),
+            DocxEquationLayout equation => (equation.X, equation.Math.Box.AdvanceWidth * equation.Scale),
             DocxInlineImageLayout image => (image.X, image.Width),
             DocxTableRowLayout row => (row.Table.TableX, row.Table.ResolvedTableWidth),
             _ => (0d, 0d)

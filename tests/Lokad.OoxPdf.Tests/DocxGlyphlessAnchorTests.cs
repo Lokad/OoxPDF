@@ -263,6 +263,81 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxFloatingPictureFollowsStandaloneEquationPageAndColumn()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace m = OoxNamespaces.MathNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement source = document.Descendants(w + "p").Single();
+        XElement anchor = source.Descendants(wp + "anchor").Single();
+        anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 24 * 12700), new XAttribute("cy", 16 * 12700));
+        anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapNone"));
+        source.Add(new XElement(m + "oMathPara", new XElement(m + "oMath",
+            new XElement(m + "f", FractionPart("num", "81"), FractionPart("den", "92")))));
+        foreach (string edge in new[] { "top", "right", "bottom", "left" })
+            document.Descendants(w + "pgMar").Single().SetAttributeValue(w + edge, 720);
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        var pageOffsets = new Dictionary<(OoxPdfDocxMarkupMode, OoxPdfDocxMarkupGeometryMode), double>();
+
+        foreach (bool columns in new[] { false, true })
+        foreach (bool relative in new[] { false, true })
+        {
+            var variant = new XDocument(document);
+            XElement equation = variant.Descendants(w + "p").Single();
+            var intro = new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", "OPENING OWNER")));
+            equation.AddBeforeSelf(intro);
+            if (columns)
+            {
+                intro.Add(new XElement(w + "r", new XElement(w + "br", new XAttribute(w + "type", "column"))));
+                variant.Descendants(w + "sectPr").Single().Add(new XElement(w + "cols",
+                    new XAttribute(w + "num", 2), new XAttribute(w + "space", 480)));
+            }
+            else equation.AddFirst(new XElement(w + "pPr", new XElement(w + "pageBreakBefore")));
+
+            int x = columns ? 438 : 156;
+            SetPosition(variant, "positionH", relative ? "column" : "page", relative ? 120 : x);
+            SetPosition(variant, "positionV", relative ? "paragraph" : "page", relative ? 4 : 40);
+            parts["word/document.xml"] = TestFixtures.Utf8(variant.ToString(SaveOptions.DisableFormatting));
+            string input = TestFixtures.WriteTempPackage(".docx", parts);
+            foreach (var (mode, geometry) in Views())
+            {
+                PdfPage[] pages = Render(input, resolver, mode, geometry);
+                TestAssert.Equal(columns ? 1 : 2, pages.Length);
+                var placed = pages[^1];
+                double[] frame = PaintedFrame(placed);
+                TestAssert.Equal(24d, frame[0]);
+                TestAssert.Equal(16d, frame[1]);
+                TestAssert.Equal((double)x, frame[2]);
+                if (!relative || !columns) TestAssert.Equal(placed.Height - 56d, frame[3]);
+                TestAssert.Equal(1, pages.Sum(page => page.Images.Count));
+                string text = DocxPageFootnoteNumberingTests.DecodeText(placed);
+                TestAssert.Contains("81", text);
+                TestAssert.Contains("92", text);
+                if (relative)
+                {
+                    var numerator = DocxCommentsTests.ReadEmbeddedGlyphTextShows(placed, usePageCoordinates: true)
+                        .Single(show => show.Text.StartsWith("8", StringComparison.Ordinal));
+                    double offset = frame[3] + frame[1] - numerator.Y;
+                    if (columns)
+                        TestAssert.True(Math.Abs(offset - pageOffsets[(mode, geometry)]) < .001d,
+                            "Each paragraph-relative picture retains the same offset from its equation.");
+                    else pageOffsets.Add((mode, geometry), offset);
+                }
+            }
+        }
+
+        XElement FractionPart(string part, string text) => new(m + part, new XElement(m + "r", new XElement(m + "t", text)));
+
+        void SetPosition(XDocument variant, string axis, string reference, int offset)
+        {
+            XElement position = variant.Descendants(wp + axis).Single();
+            position.SetAttributeValue("relativeFrom", reference);
+            position.ReplaceNodes(new XElement(wp + "posOffset", offset * 12700));
+        }
+    }
+
     public static void DocxRightBindingGutterFollowsSection()
     {
         var parts = ReadParts(CreateDocument());
