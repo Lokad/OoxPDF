@@ -9,10 +9,15 @@ internal static partial class DocxMathLayout
     private static DocxMathRadical? GetRadical(DocxEquation equation) => GetSupportedRadical(GetSingleSupportedChild(equation));
     private static DocxMathRadical? GetSupportedRadical(DocxMathNode? node) =>
         node is DocxMathRadical { HasUnsupportedProperties: false } radical &&
-        (radical.DegreeHidden == true ? radical.Degree.Children.Count == 0 && radical.Degree.HasSupportedProperties :
+        (radical.DegreeHidden == true ? radical.Degree.HasSupportedProperties :
             DocxMathArgumentMetrics.TryGetScriptLevel(radical.Degree, out _, startingLevel: 2)) &&
         (radical.ControlText is null ||
             DocxMathRowLayout.HasSupportedTextFormatting(radical.ControlText, allowBold: false)) ? radical : null;
+
+    // Word retains stored literal content when the degree position is hidden.
+    private static DocxMathRow RadicandForLayout(DocxMathRadical radical) =>
+        radical.DegreeHidden == true && radical.Degree.Children.Count != 0
+            ? new([radical.Degree, radical.Radicand]) : radical.Radicand;
 
     private static bool TryMeasureRadical(DocxEquation equation, DocxMathRadical radical,
         Func<DocxMathRun, PdfFontResource?> resolveFont, CancellationToken token,
@@ -30,7 +35,7 @@ internal static partial class DocxMathLayout
         double size = ResolveControlSize(radical, equation, sources);
         if (!double.IsFinite(size) || size <= 0d)
         { fallback = "MixedMathRadicalMetrics"; return false; }
-        DocxEquation radicandEquation = equation with { Content = radical.Radicand, ParentFontSize = size, Cramped = true };
+        DocxEquation radicandEquation = equation with { Content = RadicandForLayout(radical), ParentFontSize = size, Cramped = true };
         // Discovery admits existing bounded fraction/script boxes; their own
         // literal-role checks prevent arbitrary recursive radicands.
         bool measuredChild = TryMeasureBoxArgument(radicandEquation, resolveFont, font, size, token, out var child, out fallback,

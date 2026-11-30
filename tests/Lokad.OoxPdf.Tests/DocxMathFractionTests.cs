@@ -670,11 +670,37 @@ internal static partial class DocxMathFractionTests
         }
     }
 
+    public static void MathFontRadicalRendersStoredHiddenDegreeWithTheRadicand()
+    {
+        var resource = RadicalResource();
+        var equation = RadicalEquation(12d);
+        var root = (DocxMathRadical)equation.Content.Children[0];
+        var bookmark = new DocxMathBookmark("1", "StoredDegree");
+        var degree = Row("C") with { Bookmarks = [new(bookmark, 0)] };
+        var hidden = root with { Degree = degree };
+        var stored = equation with { Content = new([hidden]) };
+        var projected = equation with { Content = new([root with { Radicand = new([degree, root.Radicand]) }]) };
+        TestAssert.True(DocxMathLayout.TryGetRuns(stored, default, out var runs) && runs.Count == 2 &&
+            ReferenceEquals(runs[0].Run, degree.Children[0]) && ReferenceEquals(runs[0].ControlOwners.Single(), hidden),
+            "Font discovery retains the degree's run and the original radical owner in source order.");
+        TestAssert.True(DocxMathLayout.TryMeasure(stored, _ => resource, default, out var actual, out _) && actual is not null,
+            "A hidden radical degree with literal content can be measured.");
+        TestAssert.True(DocxMathLayout.TryMeasure(projected, _ => resource, default, out var expected, out _) && expected is not null,
+            "The explicit radicand provides a same-size control.");
+        var glyphs = actual!.Glyphs;
+        TestAssert.True(glyphs.Count == 5 && ReferenceEquals(glyphs[0].ControlOwner, hidden) &&
+            glyphs.Skip(1).SequenceEqual(expected!.Glyphs.Skip(1)) && actual.Rules.SequenceEqual(expected.Rules) &&
+            actual.BookmarkPoints.SequenceEqual(expected.BookmarkPoints) && actual.BookmarkPoints.Count == 1,
+            "The radical retains its owner, both operands and the bookmark under the same overbar.");
+    }
+
     public static void MathFontRadicalBoxesKeepDegreeAssemblyEncodingAndCancellationFallbacks()
     {
         var resource=RadicalResource();DocxEquation source=RadicalEquation(12d);
         var radical=(DocxMathRadical)source.Content.Children[0];
-        foreach(var invalid in new[]{radical with { DegreeHidden=false },radical with { Degree=Row("B") },
+        foreach(var invalid in new[]{radical with { DegreeHidden=false },
+            radical with { Degree=Row("B") with { ArgumentProperties=new(-1,false) } },
+            radical with { Degree=new([radical]) },
             radical with { HasUnsupportedProperties=true },radical with { Radicand=new([source.Content.Children[0]]) }})
             TestAssert.True(!DocxMathLayout.TryMeasure(source with { Content=new([invalid]) },_=>resource,CancellationToken.None,out var box,out _) && box is null,
                 "Unsupported degree/properties/deeper structures keep the complete radical fallback.");

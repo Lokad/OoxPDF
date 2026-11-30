@@ -56,7 +56,7 @@ internal static partial class DocxMathLayout
                     break;
                 case DocxMathRadical radical:
                     pending.Push(radical.Radicand);
-                    if (radical.DegreeHidden != true) pending.Push(radical.Degree);
+                    pending.Push(radical.Degree);
                     break;
                 case DocxMathDelimiter delimiter:
                     for (int i = delimiter.Arguments.Count - 1; i >= 0; i--) pending.Push(delimiter.Arguments[i]);

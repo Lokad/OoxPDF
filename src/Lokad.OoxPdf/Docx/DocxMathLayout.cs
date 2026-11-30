@@ -106,7 +106,10 @@ internal static partial class DocxMathLayout
         }
         else if (GetRadical(equation) is { } radical)
         {
-            if (!AddBoxArgumentRows(radical.Radicand, allowMatrix: true)) { runs = []; return false; }
+            if (radical.DegreeHidden == true && radical.Degree.Children.Count != 0 &&
+                !DocxMathRowLayout.TryGetRenderCodePoints(radical.Degree, token, out _, out _))
+            { runs = []; return false; }
+            if (!AddBoxArgumentRows(RadicandForLayout(radical), allowMatrix: true)) { runs = []; return false; }
             controlOwner = radical;
             if (radical.DegreeHidden != true)
             {
