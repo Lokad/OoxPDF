@@ -8,16 +8,12 @@ internal sealed partial class PptxSceneBuilder
 {
     private static PptxSceneEffectFamily ReadEffects(XElement? owner)
     {
-        XElement? effectList = owner?.Element(DrawingNamespace + "effectLst");
         bool hasEffectDag = owner?.Element(DrawingNamespace + "effectDag") is not null;
-        IReadOnlyList<string> unsupportedEffects = effectList is null
-            ? []
-            : effectList
-                .Elements()
-                .Where(effect => effect.Name != DrawingNamespace + "outerShdw" && effect.Name != DrawingNamespace + "glow")
-                .Select(effect => effect.Name.LocalName)
-                .ToArray();
-        return new PptxSceneEffectFamily(effectList is not null, hasEffectDag, unsupportedEffects);
+        string[] unsupportedEffects = owner?.Element(DrawingNamespace + "effectLst")?.Elements()
+            .Where(effect => effect.Name != DrawingNamespace + "outerShdw" && effect.Name != DrawingNamespace + "glow")
+            .Select(effect => effect.Name.LocalName)
+            .ToArray() ?? [];
+        return new PptxSceneEffectFamily(hasEffectDag, unsupportedEffects);
     }
 
     internal static bool TryReadGlow(XElement? shapeProperties, PptxTheme theme, PptxColorMap colorMap, out PptxSceneGlow glow)

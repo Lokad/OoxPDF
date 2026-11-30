@@ -306,7 +306,6 @@ internal readonly record struct PptxSceneOuterShadow(
     double BlurRadius);
 
 internal readonly record struct PptxSceneEffectFamily(
-    bool HasEffectList,
     bool HasEffectDag,
     IReadOnlyList<string> UnsupportedEffectNames)
 {

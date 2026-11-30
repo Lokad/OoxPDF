@@ -359,7 +359,6 @@ internal static class PptxModelTests
         TestAssert.Equal(new RgbColor(0, 0, 0), slide.SlideNodes[0].Shape?.OuterShadow.Color ?? default);
         TestAssert.Equal(0.5d, slide.SlideNodes[0].Shape?.OuterShadow.Alpha ?? 0d);
         TestAssert.Equal(7.2d, slide.SlideNodes[0].Shape?.OuterShadow.OffsetX ?? 0d);
-        TestAssert.True(slide.SlideNodes[0].Shape?.Effects.HasEffectList == true, "Expected shape effect list provenance in the scene model.");
         TestAssert.True(slide.SlideNodes[0].Shape?.Effects.HasEffectDag == true, "Expected shape effectDag provenance in the scene model.");
         TestAssert.Equal("reflection", string.Join(",", slide.SlideNodes[0].Shape?.Effects.UnsupportedEffectNames ?? []));
         TestAssert.Equal(PptxSceneNodeKind.Picture, slide.SlideNodes[1].Kind);
@@ -462,8 +461,8 @@ internal static class PptxModelTests
             "Resolved chart styles retain their role order.");
         PptxSceneChartStyleEntry majorGridlineStyle = slide.SlideNodes[4].Chart?.StylePart.Entries.FirstOrDefault(entry => entry.Role == "gridlineMajor") ?? default;
         TestAssert.Equal("gridlineMajor", majorGridlineStyle.Role ?? string.Empty);
-        TestAssert.True(majorGridlineStyle.EffectReferenceEffects.HasEffectList, "Expected chart style effect-reference theme resolution in the scene model.");
-        TestAssert.Equal("blur", majorGridlineStyle.EffectReferenceEffects.UnsupportedEffectNames[0]);
+        TestAssert.True(majorGridlineStyle.EffectReferenceEffects.UnsupportedEffectNames.SequenceEqual(["blur"]),
+            "The major gridline's effect reference resolves to the theme blur.");
         TestAssert.True(majorGridlineStyle.Line.HasLine, "Expected chart style-part line-reference ownership in the scene model.");
         TestAssert.Equal(new RgbColor(171, 193, 35), majorGridlineStyle.Line.Color);
         TestAssert.Equal(2d, majorGridlineStyle.Line.Width);
@@ -485,7 +484,7 @@ internal static class PptxModelTests
         TestAssert.Equal(0.75d, majorGridlineStyle.ShapeStyle.Fill.Alpha);
         PptxSceneChartStyleEntry minorGridlineStyle = slide.SlideNodes[4].Chart?.StylePart.Entries.FirstOrDefault(entry => entry.Role == "gridlineMinor") ?? default;
         TestAssert.True(!minorGridlineStyle.Line.HasLine &&
-            !minorGridlineStyle.EffectReferenceEffects.HasEffectList, "Invalid or zero references should leave theme paint unresolved.");
+            !minorGridlineStyle.EffectReferenceEffects.HasUnsupportedEffects, "Invalid or zero references add no theme line or effect diagnostic.");
         TestAssert.True(minorGridlineStyle.ShapeStyle.Line.HasLine, "A zero line reference must preserve the role's explicit line.");
         PptxSceneChartStyleEntry titleStyle = slide.SlideNodes[4].Chart?.StylePart.Entries.FirstOrDefault(entry => entry.Role == "title") ?? default;
         TestAssert.Equal("title", titleStyle.Role ?? string.Empty);
@@ -635,7 +634,6 @@ internal static class PptxModelTests
         TestAssert.True(slide.SlideNodes[4].Chart?.Plots[0].Series[0].Line.HasLine == true, "Expected chart series line in the scene model.");
         TestAssert.Equal(new RgbColor(0, 51, 102), slide.SlideNodes[4].Chart?.Plots[0].Series[0].Line.Color ?? default);
         TestAssert.Equal(3d, slide.SlideNodes[4].Chart?.Plots[0].Series[0].Line.Width ?? 0d);
-        TestAssert.True(slide.SlideNodes[4].Chart?.Plots[0].Series[0].Effects.HasEffectList == true, "Expected chart series effect-list provenance in the scene model.");
         TestAssert.Equal("reflection", slide.SlideNodes[4].Chart?.Plots[0].Series[0].Effects.UnsupportedEffectNames[0] ?? string.Empty);
         TestAssert.True(slide.SlideNodes[4].Chart?.Plots[0].Series[0].Marker.IsDefined == true, "Expected explicit chart marker ownership in the scene model.");
         TestAssert.Equal("diamond", slide.SlideNodes[4].Chart?.Plots[0].Series[0].Marker.Symbol ?? string.Empty);
@@ -1621,7 +1619,6 @@ internal static class PptxModelTests
             ShapeHasPattern = node.Shape?.PatternFill.HasPattern ?? false,
             ShapeHasUnsupportedPattern = node.Shape?.PatternFill.HasUnsupportedPattern ?? false,
             ShapeNoFill = node.Shape?.NoFill ?? false,
-            ShapeHasEffectList = node.Shape?.Effects.HasEffectList ?? false,
             ShapeHasEffectDag = node.Shape?.Effects.HasEffectDag ?? false,
             ShapeUnsupportedEffectCount = node.Shape?.Effects.UnsupportedEffectNames.Count ?? 0,
             ShapeUnsupportedEffectNames = node.Shape?.Effects.UnsupportedEffectNames ?? [],
@@ -1660,8 +1657,7 @@ internal static class PptxModelTests
             ChartStyleShapeFillCount = chartStyleEntries.Count(entry => entry.ShapeStyle?.Fill.HasFill == true ||
                 entry.ShapeStyle?.PatternFill.HasPattern == true ||
                 entry.ShapeStyle?.GradientFill?.HasGradient == true),
-            ChartStyleResolvedEffectReferenceCount = chartStyleEntries.Count(entry => entry.EffectReferenceEffects.HasEffectList ||
-                entry.EffectReferenceEffects.HasUnsupportedEffects),
+            ChartStyleUnsupportedEffectReferenceCount = chartStyleEntries.Count(entry => entry.EffectReferenceEffects.HasUnsupportedEffects),
             HasGroupTransform = node.Kind == PptxSceneNodeKind.Group
                 && node.Source.Element(OoxNamespaces.PresentationNamespace + "grpSpPr")
                     ?.Element(OoxNamespaces.DrawingNamespace + "xfrm") is not null
