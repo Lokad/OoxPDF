@@ -1625,7 +1625,7 @@ internal sealed partial class PptxRenderer
             return !TryReadSvgGeometryValue(element, property, value, percentageBasis: null, out _);
         }
 
-        return IsMalformedSvgHexPaintValue(property, value);
+        return IsMalformedSvgHexPaintValue(property, value) || IsInvalidSvgOpacityKeyword(property, value);
     }
 
     private static bool IsMalformedSvgHexPaintValue(string property, string value)
@@ -2406,11 +2406,40 @@ internal sealed partial class PptxRenderer
     {
         if (style.TryGetValue(name, out string? styleValue) && !string.IsNullOrWhiteSpace(styleValue))
         {
+            if (IsInvalidSvgOpacityKeyword(name, styleValue) &&
+                (string?)path.Attribute(name) is { } presentation &&
+                (ParseSvgOpacity(presentation) is not null || IsSvgExplicitInherit(presentation)))
+            {
+                return presentation;
+            }
             return styleValue;
         }
         string? value = (string?)path.Attribute(name);
         return value is not null && IsInvalidSvgVisibilityOrDisplayKeyword(name, value) ? null : value;
     }
+
+    private static bool IsInvalidSvgOpacityKeyword(string name, string value)
+    {
+        if (name != "opacity") return false;
+        ReadOnlySpan<char> token = value.AsSpan().Trim();
+        // Retain authored expressions and escapes for the existing fallback.
+        return IsPlainSvgKeyword(token) && !IsSvgGlobalKeyword(token);
+    }
+
+    private static bool IsPlainSvgKeyword(ReadOnlySpan<char> token)
+    {
+        foreach (char character in token)
+        {
+            if (!char.IsAsciiLetter(character) && character != '-') return false;
+        }
+        return !token.IsEmpty;
+    }
+
+    private static bool IsSvgGlobalKeyword(ReadOnlySpan<char> token) =>
+        IsSvgNonInheritedDefault(token) || token.Equals("inherit", StringComparison.OrdinalIgnoreCase) ||
+        token.Equals("revert", StringComparison.OrdinalIgnoreCase) ||
+        token.Equals("revert-layer", StringComparison.OrdinalIgnoreCase) ||
+        token.Equals("revert-rule", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsInvalidSvgVisibilityOrDisplayKeyword(string name, string value)
     {
@@ -2427,17 +2456,7 @@ internal sealed partial class PptxRenderer
         }
         // A plain unknown keyword does not enter the cascade. Leave compound
         // values, functions, escapes and prefixed display modes to their callers.
-        foreach (char character in token)
-        {
-            if (!char.IsAsciiLetter(character) && character != '-')
-            {
-                return false;
-            }
-        }
-        if (InheritsSvgPropertyValue(value) || IsSvgInitialValue(token) ||
-            token.Equals("revert", StringComparison.OrdinalIgnoreCase) ||
-            token.Equals("revert-layer", StringComparison.OrdinalIgnoreCase) ||
-            token.Equals("revert-rule", StringComparison.OrdinalIgnoreCase))
+        if (!IsPlainSvgKeyword(token) || IsSvgGlobalKeyword(token))
         {
             return false;
         }

@@ -674,6 +674,7 @@
     "=SvgCompetingMalformedHexPaintKeepsUsableColors",
     "=SvgMalformedVisibilityKeywordsPreserveHiddenAndVisibleArtwork",
     "=SvgMalformedDisplayKeywordsPreserveSuppressedSubtrees",
+    "=SvgCompetingInvalidOpacityPreservesHiddenShapesAndLabels",
     "=SvgTransparentFillKeepsTranslucentGradientStrokeInBothFormats",
     "=SvgUserSpaceGradientsFollowTranslatedAndUniformlyScaledGroups",
     "=SvgLinearGradientResourcesPreserveTranslatedAndUniformlyScaledPaint",

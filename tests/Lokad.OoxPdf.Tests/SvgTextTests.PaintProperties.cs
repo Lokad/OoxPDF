@@ -1157,6 +1157,39 @@ internal static partial class SvgTextTests
         }
     }
 
+    public static void SvgCompetingInvalidOpacityPreservesHiddenShapesAndLabels()
+    {
+        const string neighbors = """
+            <rect x="230" y="10" width="60" height="60" fill="blue"/>
+            <rect x="300" y="10" width="60" height="60" fill="yellow" opacity="0" style="opacity:unset"/>
+            """;
+        AssertSvgPaintInBothFormats(Svg("""
+            <g opacity="0"><rect x="10" y="10" width="60" height="60" fill="red"/></g>
+            <rect x="80" y="10" width="60" height="60" fill="lime" style="opacity:0"/>
+            <rect x="150" y="10" width="60" height="60" fill="cyan" style="opacity:0"/>
+            <text x="12" y="132" font-size="36" fill="#112233"><tspan opacity="1">AXIS LABEL</tspan></text>
+            """ + neighbors), Svg("""
+            <g opacity="0" style="opacity:bogus"><rect x="10" y="10" width="60" height="60" fill="red"/></g>
+            <rect x="80" y="10" width="60" height="60" fill="lime" style="opacity:0;OPACITY:bogus !important"/>
+            <rect x="150" y="10" width="60" height="60" fill="cyan" style="opacity:bogus !important;opacity:0"/>
+            <text x="12" y="132" font-size="36" fill="#112233"><tspan opacity="1" style="opacity:bogus">AXIS LABEL</tspan></text>
+            """ + neighbors), pdf =>
+        {
+            TestAssert.DoesNotContain("1 0 0 rg", pdf);
+            TestAssert.DoesNotContain("0 1 0 rg", pdf);
+            TestAssert.DoesNotContain("0 1 1 rg", pdf);
+            TestAssert.Equal(9, LabelPaths(pdf));
+        }, "0 0 1 rg", "1 1 0 rg");
+
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        string expression = Svg("""
+            <text x="12" y="132" font-size="36" fill="#112233"><tspan opacity="1" style="opacity:calc(0.5)">AXIS LABEL</tspan></text>
+            """);
+        TestAssert.Equal(0, LabelPaths(Paint(expression, diagnostics).ToString()));
+        TestAssert.True(diagnostics.Any(d => d.Message == "SVG picture omits 1 unsupported text element."),
+            "An opacity expression retains the existing fallback.");
+    }
+
     private static string CurveStrokeSvg(string solid, string gradient) => Svg($"""
         <defs><linearGradient id="ramp"><stop stop-color="blue"/>
           <stop offset="1" stop-color="purple"/></linearGradient></defs>
