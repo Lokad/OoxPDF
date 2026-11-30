@@ -75,6 +75,24 @@ internal static class PptxScatterSmoothingTests
             @"(?m)^[^\r\n]+ m\r?\n(?:[^\r\n]+ [lc]\r?\n){2,}S(?:\r?\n|$)").Count;
     }
 
+    public static void PptxScatterTextAndMissingXUseTheNumericYSlots()
+    {
+        XDocument chart = XDocument.Parse(Chart("lineMarker", "0"));
+        XNamespace c = chart.Root!.Name.Namespace;
+        XElement series = chart.Descendants(c + "ser").Single();
+        XElement xValues = series.Element(c + "xVal")!;
+        // Slot 1 has no Y value. The last point must keep position 3.
+        series.Element(c + "yVal")!.Descendants(c + "pt").ElementAt(1).Remove();
+        string expected = Render(chart.ToString());
+        xValues.ReplaceNodes(new XElement(c + "strRef", new XElement(c + "strCache",
+            new XElement(c + "ptCount", new XAttribute("val", 3)),
+            new[] { "2023", "2024", "2025e" }.Select((text, index) =>
+                new XElement(c + "pt", new XAttribute("idx", index), new XElement(c + "v", text))))));
+        TestAssert.Equal(expected, Render(chart.ToString()));
+        xValues.Remove();
+        TestAssert.Equal(expected, Render(chart.ToString()));
+    }
+
     private static string Render(string source)
     {
         using var stream = PptxTests.CreateSingleChartPackageStream(source);

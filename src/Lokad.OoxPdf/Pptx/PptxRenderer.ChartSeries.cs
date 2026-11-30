@@ -327,29 +327,30 @@ internal sealed partial class PptxRenderer
     private static IReadOnlyList<ChartIndexedScatterSeries> ReadSceneScatterSeriesVectors(PptxSceneChartPlot plot, bool readBubbleSize, ChartWorkbookData? workbook, bool plotVisibleOnly)
     {
         return plot.Series
-            .Select(item => new ChartIndexedScatterSeries(
-                BuildChartIndexedNumberVector(
-                    item.XValuePoints,
-                    item.XValuePointCount,
-                    item.XValueFormatCode,
-                    item.Formulas.XValues,
-                    workbook,
-                    plotVisibleOnly),
-                BuildChartIndexedNumberVector(
-                    item.YValuePoints,
-                    item.YValuePointCount,
-                    item.YValueFormatCode,
-                    item.Formulas.YValues,
-                    workbook,
-                    plotVisibleOnly),
-                BuildChartIndexedNumberVector(
-                    item.BubbleSizePoints,
-                    item.BubbleSizePointCount,
-                    item.BubbleSizeFormatCode,
-                    item.Formulas.BubbleSizes,
-                    workbook,
-                    plotVisibleOnly),
-                readBubbleSize))
+            .Select(item =>
+            {
+                var x = BuildChartIndexedNumberVector(item.XValuePoints, item.XValuePointCount, item.XValueFormatCode,
+                    item.Formulas.XValues, workbook, plotVisibleOnly);
+                var y = BuildChartIndexedNumberVector(item.YValuePoints, item.YValuePointCount, item.YValueFormatCode,
+                    item.Formulas.YValues, workbook, plotVisibleOnly);
+                if (item.UsesOrdinalXValues)
+                {
+                    // PowerPoint plots a string X cache as ordinal positions,
+                    // including strings that look numeric. Preserve gaps in Y.
+                    x.DensePointCount(); // Keep admission bounds for the authored cache.
+                    x = x with
+                    {
+                        Points = y.Points.Select(point => new ChartIndexedNumberPoint(point.Index, point.Index + 1d,
+                            (point.Index + 1L).ToString(CultureInfo.InvariantCulture), true, default)).ToArray(),
+                        PointCount = y.PointCount,
+                        FormatCode = null,
+                    };
+                }
+
+                var sizes = BuildChartIndexedNumberVector(item.BubbleSizePoints, item.BubbleSizePointCount, item.BubbleSizeFormatCode,
+                    item.Formulas.BubbleSizes, workbook, plotVisibleOnly);
+                return new ChartIndexedScatterSeries(x, y, sizes, readBubbleSize);
+            })
             .ToArray();
     }
 

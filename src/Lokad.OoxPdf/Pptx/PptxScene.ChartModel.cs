@@ -430,6 +430,7 @@ internal sealed record PptxSceneChartSeries(
 {
     public PptxSceneChartNegativeInversion NegativeInversion { get; init; }
     public IReadOnlyDictionary<int, string>? CellRangeLabels { get; init; }
+    public bool UsesOrdinalXValues { get; init; }
 }
 
 // One source-owned policy for both series defaults and point overrides.

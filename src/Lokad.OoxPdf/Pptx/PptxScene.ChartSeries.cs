@@ -29,6 +29,7 @@ internal sealed partial class PptxSceneBuilder
             (int? index, string indexValue) = ReadChartElementIntWithValue(seriesElement, "idx");
             (double? explosion, string explosionValue) = ReadChartElementDoubleWithValue(seriesElement, "explosion");
             XElement? shapeProperties = seriesElement.Element(ChartNamespace + "spPr");
+            XElement? xValues = seriesElement.Element(ChartNamespace + "xVal");
             PptxSceneChartMarker seriesMarker = ReadChartMarker(seriesElement, theme, colorMap, plotKind, seriesIndex);
             series.Add(new PptxSceneChartSeries(
                 index,
@@ -64,7 +65,10 @@ internal sealed partial class PptxSceneBuilder
                 ReadChartDataLabels(seriesElement, theme, colorMap))
             {
                 NegativeInversion = ReadChartNegativeInversion(seriesElement),
-                CellRangeLabels = ReadDataLabelsRangeCache(seriesElement)
+                CellRangeLabels = ReadDataLabelsRangeCache(seriesElement),
+                UsesOrdinalXValues = plotKind is PptxSceneChartPlotKind.Scatter or PptxSceneChartPlotKind.Bubble &&
+                    (xValues is null || xValues.Element(ChartNamespace + "strLit") is not null ||
+                     xValues.Element(ChartNamespace + "strRef")?.Element(ChartNamespace + "strCache") is not null)
             });
         }
 
