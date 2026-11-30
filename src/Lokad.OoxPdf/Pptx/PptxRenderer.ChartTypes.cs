@@ -476,6 +476,9 @@ internal sealed partial class PptxRenderer
         public PptxSceneChartDataLabelPosition PositionKind => Position ?? PptxSceneChartDataLabelPosition.Unknown;
 
         public PptxSceneChartPointTextScope TextScope { get; init; }
+        public bool? ShowCellRange { get; init; }
+        public IReadOnlyDictionary<int, string>? CellRangeLabels { get; init; }
+        public string? CellRangeText { get; init; }
 
         public bool ShowLeaderLines => LeaderLinesEnabled == true;
 
@@ -483,7 +486,7 @@ internal sealed partial class PptxRenderer
         // text for this plot kind; painting checks the actual formatted result.
         private bool HasContainerText => IsDeleted != true &&
             (ShowValue || ShowPercent || ShowCategoryName || ShowSeriesName || ShowBubbleSize ||
-             !string.IsNullOrWhiteSpace(CustomText));
+             ShowCellRange == true || !string.IsNullOrWhiteSpace(CustomText));
 
         public bool HasVisibleText => HasContainerText || Overrides.Values.Any(label => label.HasContainerText);
 
@@ -502,6 +505,8 @@ internal sealed partial class PptxRenderer
                 LeaderLines = LeaderLines.IsDefined ? LeaderLines : parent.LeaderLines,
                 CustomText = string.IsNullOrEmpty(CustomText) ? parent.CustomText : CustomText,
                 CustomTextRuns = CustomTextRuns.Count == 0 ? parent.CustomTextRuns : CustomTextRuns,
+                ShowCellRange = ShowCellRange ?? parent.ShowCellRange,
+                CellRangeLabels = CellRangeLabels ?? parent.CellRangeLabels,
                 Position = Position ?? parent.Position,
                 Separator = string.IsNullOrEmpty(Separator) ? parent.Separator : Separator,
                 NumberFormat = NumberFormat.WithFallback(parent.NumberFormat),
@@ -519,7 +524,7 @@ internal sealed partial class PptxRenderer
     }
 
     private readonly record struct ChartTextRunOverride(string Text, ChartTextStyleOverride TextStyle,
-        string? HyperlinkClickId = null, string? HyperlinkClickAction = null, int LineIndex = 0);
+        string? HyperlinkClickId = null, string? HyperlinkClickAction = null, int LineIndex = 0, bool IsCellRangeField = false);
 
     private readonly record struct ChartTextRunLink(int RunIndex, int RunCount, string? RelationshipId, string? Action);
 

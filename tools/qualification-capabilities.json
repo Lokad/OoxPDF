@@ -140,6 +140,8 @@
     "PptxDataLabelInkSurvivesFontsRichRunsAndRangeMinima",
     "PptxDataLabelInkPreservesManualTitleAndPageClips",
     "PptxRichDataLabelsKeepAuthoredLinesAndLinkedInk",
+    "=PptxCachedCellRangeLabelsUseTheirSeriesPointAndVisibility",
+    "=PptxCachedCellRangeFieldsKeepAuthoredFormattingAndLiteralText",
     "PptxSyntheticBarChartsRenderNativeCharts",
     "PptxChartTextConversionUsesCustomFontResolver",
     "PptxChartCoverageSplitsKeepMeasuredAlignmentTrackingAndStyle",

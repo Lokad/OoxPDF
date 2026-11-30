@@ -63,7 +63,8 @@ internal sealed partial class PptxSceneBuilder
                 ReadOptionalChartBoolean(seriesElement, "smooth"),
                 ReadChartDataLabels(seriesElement, theme, colorMap))
             {
-                NegativeInversion = ReadChartNegativeInversion(seriesElement)
+                NegativeInversion = ReadChartNegativeInversion(seriesElement),
+                CellRangeLabels = ReadDataLabelsRangeCache(seriesElement)
             });
         }
 
@@ -286,7 +287,9 @@ internal sealed partial class PptxSceneBuilder
         foreach (var (run, lineIndex) in EnumerateChartRichRuns(rich))
         {
             string runText = run.Element(DrawingNamespace + "t")?.Value ?? string.Empty;
-            if (runText.Length == 0)
+            bool isCellRangeField = run.Name == DrawingNamespace + "fld" &&
+                (string?)run.Attribute("type") == "CELLRANGE";
+            if (runText.Length == 0 && !isCellRangeField)
             {
                 continue;
             }
@@ -302,7 +305,7 @@ internal sealed partial class PptxSceneBuilder
                 ReadChartTextRunStyle(paragraphProperties, theme, colorMap),
                 ReadChartTextRunStyle(runProperties, theme, colorMap));
             PptxSceneHyperlinkClick hyperlink = ReadHyperlinkClick(runProperties);
-            runs.Add(new PptxSceneChartTextRun(runText, style, hyperlink.RelationshipId, hyperlink.Action, lineIndex));
+            runs.Add(new PptxSceneChartTextRun(runText, style, hyperlink.RelationshipId, hyperlink.Action, lineIndex, isCellRangeField));
         }
 
         return runs;

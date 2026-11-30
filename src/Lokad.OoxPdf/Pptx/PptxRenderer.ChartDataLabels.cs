@@ -123,31 +123,38 @@ internal sealed partial class PptxRenderer
 
     private static ChartDataLabelOptions ResolveChartDataLabelOptions(ChartDataLabelOptions options, int index)
     {
-        if (!options.Overrides.TryGetValue(index, out ChartDataLabelOptions point))
+        if (options.Overrides.TryGetValue(index, out ChartDataLabelOptions point))
         {
-            return options with { Overrides = EmptyChartDataLabelOverrides };
+            if (point.IsDeleted == true)
+                return ChartDataLabelOptions.None;
+            options = point.WithFallback(options) with { IsDeleted = false, IsDefined = options.IsDefined };
         }
 
-        if (point.IsDeleted == true)
+        options = options with { Overrides = EmptyChartDataLabelOverrides };
+        string? cell = options.CellRangeLabels?.GetValueOrDefault(index);
+        if ((cell is not null || options.ShowCellRange == false) &&
+            options.CustomTextRuns.Any(run => run.IsCellRangeField))
         {
-            return ChartDataLabelOptions.None;
+            // Keep the field's original line, hyperlink and run formatting.
+            var runs = options.CustomTextRuns
+                .Where(run => !run.IsCellRangeField || options.ShowCellRange != false)
+                .Select(run => run.IsCellRangeField ? run with { Text = cell! } : run)
+                .Where(run => run.Text.Length != 0)
+                .ToArray();
+            string text = string.Concat(runs.Select(run => run.Text));
+            return string.IsNullOrWhiteSpace(text)
+                ? ChartDataLabelOptions.None
+                : options with { CustomText = text, CustomTextRuns = runs };
         }
 
-        return point.WithFallback(options) with
-        {
-            IsDeleted = false,
-            IsDefined = options.IsDefined
-        };
+        return options.ShowCellRange == true ? options with { CellRangeText = cell } : options;
     }
 
     private static ChartDataLabelOptions ResolveChartDataLabelOptionsForSeries(ChartDataLabelOptions plotOptions, IReadOnlyList<ChartDataLabelOptions> seriesOptions, int seriesIndex)
     {
-        if (seriesIndex >= seriesOptions.Count || !seriesOptions[seriesIndex].IsDefined)
-        {
-            return plotOptions;
-        }
-
-        return seriesOptions[seriesIndex].WithFallback(plotOptions);
+        if (seriesIndex >= seriesOptions.Count) return plotOptions;
+        var series = seriesOptions[seriesIndex];
+        return series.IsDefined ? series.WithFallback(plotOptions) : plotOptions with { CellRangeLabels = series.CellRangeLabels };
     }
 
     private static bool IsChartTextBodyPropertiesEmpty(PptxSceneChartTextBodyProperties properties)
@@ -415,7 +422,7 @@ internal sealed partial class PptxRenderer
         PptxSceneChartTextStyleOverride defaults = PptxSceneBuilder.ResolveChartElementTextStyleOverride(sceneChart, default, "dataLabel");
         return plot.Series
             .Select(series => ToChartDataLabelOptions(series.DataLabels, defaults,
-                date1904: sceneChart.Options.Date1904 == true, independentPoints: true))
+                date1904: sceneChart.Options.Date1904 == true, independentPoints: true) with { CellRangeLabels = series.CellRangeLabels })
             .ToArray();
     }
 
@@ -444,26 +451,26 @@ internal sealed partial class PptxRenderer
             EmptyChartDataLabelOverrides,
             labels.IsDefined,
             Date1904: date1904,
-            IsDeleted: labels.IsDeleted);
+            IsDeleted: labels.IsDeleted) { ShowCellRange = labels.ShowCellRange };
         // A disabled Cartesian component set suppresses its point requests.
         // Deletion hides default labels while retaining defined point scope.
         // Series and sector plots also have independent point-label scope.
-        return independentPoints || options.HasLabelComponents || labels.IsDeleted == true
-            ? options with { Overrides = ToChartDataLabelOverrides(labels.Overrides, defaults, containerStyle) }
-            : options;
+        bool includeGeneralPoints = independentPoints || options.HasLabelComponents || labels.IsDeleted == true;
+        return options with { Overrides = ToChartDataLabelOverrides(labels.Overrides, defaults, containerStyle, includeGeneralPoints) };
     }
 
     private static IReadOnlyDictionary<int, ChartDataLabelOptions> ToChartDataLabelOverrides(IReadOnlyList<PptxSceneChartDataLabelOverride> overrides,
-        PptxSceneChartTextStyleOverride defaults, PptxSceneChartTextStyleOverride containerStyle)
+        PptxSceneChartTextStyleOverride defaults, PptxSceneChartTextStyleOverride containerStyle, bool includeGeneralPoints)
     {
         if (overrides.Count == 0)
         {
             return EmptyChartDataLabelOverrides;
         }
 
-        var result = new Dictionary<int, ChartDataLabelOptions>(overrides.Count);
+        Dictionary<int, ChartDataLabelOptions>? result = null;
         foreach (PptxSceneChartDataLabelOverride dataLabel in overrides)
         {
+            if (!includeGeneralPoints && dataLabel.ShowCellRange != true) continue;
             PptxSceneChartTextStyleOverride sourceDefaults = dataLabel.TextScope switch
             {
                 PptxSceneChartPointTextScope.ImplicitTextBody => new(
@@ -473,7 +480,7 @@ internal sealed partial class PptxRenderer
                 _ => containerStyle
             };
             // A defined point supplies its own component defaults.
-            result[dataLabel.Index] = new ChartDataLabelOptions(
+            (result ??= new(overrides.Count))[dataLabel.Index] = new ChartDataLabelOptions(
                 dataLabel.ShowValue ?? true,
                 dataLabel.ShowPercent ?? true,
                 dataLabel.ShowCategoryName ?? true,
@@ -495,10 +502,10 @@ internal sealed partial class PptxRenderer
                 ToChartShapeStyle(dataLabel.ShapeStyle),
                 EmptyChartDataLabelOverrides,
                 IsDefined: true,
-                IsDeleted: dataLabel.IsDeleted) { TextScope = dataLabel.TextScope };
+                IsDeleted: dataLabel.IsDeleted) { TextScope = dataLabel.TextScope, ShowCellRange = dataLabel.ShowCellRange };
         }
 
-        return result;
+        return result ?? EmptyChartDataLabelOverrides;
     }
 
     private static ChartNumberFormat ToChartNumberFormat(PptxSceneChartNumberFormat numberFormat)
@@ -520,7 +527,7 @@ internal sealed partial class PptxRenderer
         return runs.Count == 0
             ? []
             : runs.Select(run => new ChartTextRunOverride(run.Text, ToChartTextStyleOverride(run.TextStyle),
-                run.HyperlinkClickId, run.HyperlinkClickAction, run.LineIndex)).ToArray();
+                run.HyperlinkClickId, run.HyperlinkClickAction, run.LineIndex, run.IsCellRangeField)).ToArray();
     }
 
     // RV14: per-frame first-match category index built once; O(1) lookups replace
@@ -573,6 +580,7 @@ internal sealed partial class PptxRenderer
         }
 
         var parts = new List<string>(4);
+        if (!string.IsNullOrWhiteSpace(options.CellRangeText)) parts.Add(options.CellRangeText);
         string seriesName = GetActiveSeriesName(seriesNames, seriesIndex);
         if (options.ShowSeriesName && !string.IsNullOrWhiteSpace(seriesName))
         {

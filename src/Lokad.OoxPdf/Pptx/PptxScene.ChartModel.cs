@@ -244,7 +244,10 @@ internal sealed record PptxSceneChartDataLabels(
     PptxSceneChartShapeStyle ShapeStyle,
     IReadOnlyList<PptxSceneChartDataLabelOverride> Overrides,
     bool IsDefined,
-    bool? IsDeleted = null);
+    bool? IsDeleted = null)
+{
+    public bool? ShowCellRange { get; init; }
+}
 
 internal enum PptxSceneChartPointTextScope { Container, Chart, ImplicitTextBody }
 
@@ -268,7 +271,10 @@ internal sealed record PptxSceneChartDataLabelOverride(
     PptxSceneChartTextStyleOverride TextStyle,
     PptxSceneChartTextBodyProperties TextBodyProperties,
     PptxSceneChartShapeStyle ShapeStyle,
-    PptxSceneChartPointTextScope TextScope);
+    PptxSceneChartPointTextScope TextScope)
+{
+    public bool? ShowCellRange { get; init; }
+}
 
 internal readonly record struct PptxSceneChartTextBodyProperties(
     double? RotationDegrees,
@@ -292,7 +298,8 @@ internal sealed record PptxSceneChartTextRun(
     PptxSceneChartTextStyleOverride TextStyle,
     string? HyperlinkClickId = null,
     string? HyperlinkClickAction = null,
-    int LineIndex = 0);
+    int LineIndex = 0,
+    bool IsCellRangeField = false);
 
 internal enum PptxSceneChartDataLabelPosition
 {
@@ -422,6 +429,7 @@ internal sealed record PptxSceneChartSeries(
     PptxSceneChartDataLabels DataLabels)
 {
     public PptxSceneChartNegativeInversion NegativeInversion { get; init; }
+    public IReadOnlyDictionary<int, string>? CellRangeLabels { get; init; }
 }
 
 // One source-owned policy for both series defaults and point overrides.

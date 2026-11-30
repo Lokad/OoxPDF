@@ -89,7 +89,9 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   charts, including supported axes, labels, legends and explicit styles. Numeric
   chart-side caches are required. Embedded workbooks provide source provenance and
   row/column visibility; formulas are not recalculated and formula-only series
-  do not fall back to workbook values.
+  do not fall back to workbook values. Supported Value From Cells labels use
+  their chart-side string caches. A field with a missing cache keeps its saved
+  text.
 - Complete unique nonnegative series orders resolve within a plot. Missing,
   negative, duplicate or malformed orders retain XML sibling order, preserving
   series identities, explicit styles and data.

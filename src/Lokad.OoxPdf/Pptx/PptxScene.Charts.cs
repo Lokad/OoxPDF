@@ -188,7 +188,10 @@ internal sealed partial class PptxSceneBuilder
                 ReadChartShapeStyle(labels.Element(ChartNamespace + "spPr"), theme, colorMap),
                 ReadChartDataLabelOverrides(labels, theme, colorMap),
                 IsDefined: true,
-                IsDeleted: ReadOptionalChartBoolean(labels, "delete"));
+                IsDeleted: ReadOptionalChartBoolean(labels, "delete"))
+        {
+            ShowCellRange = ReadShowDataLabelsRange(labels)
+        };
     }
 
     private static PptxSceneChartLeaderLines ReadChartLeaderLines(XElement labels, PptxTheme theme, PptxColorMap colorMap)
@@ -230,10 +233,41 @@ internal sealed partial class PptxSceneBuilder
                 ReadChartTextStyleOverride(label, theme, colorMap),
                 ReadChartTextBodyProperties(label),
                 ReadChartShapeStyle(label.Element(ChartNamespace + "spPr"), theme, colorMap),
-                ReadChartPointTextScope(label)));
+                ReadChartPointTextScope(label))
+            {
+                ShowCellRange = ReadShowDataLabelsRange(label)
+            });
         }
 
         return overrides;
+    }
+
+    private static readonly XNamespace Chart2013Namespace = "http://schemas.microsoft.com/office/drawing/2012/chart";
+
+    private static XElement? ReadChartExtension(XElement owner, string uri, string elementName) =>
+        owner.Element(ChartNamespace + "extLst")?.Elements(ChartNamespace + "ext")
+            .Where(extension => string.Equals((string?)extension.Attribute("uri"), uri, StringComparison.OrdinalIgnoreCase))
+            .Elements(Chart2013Namespace + elementName).FirstOrDefault();
+
+    private static bool? ReadShowDataLabelsRange(XElement owner) =>
+        ReadChartExtension(owner, "{CE6537A1-D6FC-4F65-9D91-7224C49458BB}", "showDataLabelsRange") is { } flag
+            ? IsOoxmlBooleanElementEnabled(flag)
+            : null;
+
+    private static IReadOnlyDictionary<int, string>? ReadDataLabelsRangeCache(XElement series)
+    {
+        XElement? cache = ReadChartExtension(series, "{02D57815-91ED-43CB-92C2-25804820EDAC}", "datalabelsRange")
+            ?.Element(Chart2013Namespace + "dlblRangeCache");
+        if (cache is null) return null;
+
+        var labels = new Dictionary<int, string>();
+        foreach (XElement point in cache.Elements(ChartNamespace + "pt"))
+        {
+            var (index, _) = ReadChartPointIndexAttribute(point, requireNonNegative: true);
+            if (index is { } sourceIndex && point.Element(ChartNamespace + "v") is { } value)
+                labels.TryAdd(sourceIndex, value.Value);
+        }
+        return labels;
     }
 
     internal static PptxSceneChartNumberFormat ReadChartNumberFormat(XElement parent)

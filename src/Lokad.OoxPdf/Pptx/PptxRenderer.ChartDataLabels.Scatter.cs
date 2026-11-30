@@ -153,6 +153,7 @@ internal sealed partial class PptxRenderer
         }
 
         var parts = new List<string>(4);
+        if (!string.IsNullOrWhiteSpace(options.CellRangeText)) parts.Add(options.CellRangeText);
         string seriesName = GetActiveSeriesName(seriesNames, seriesIndex);
         if (options.ShowSeriesName && !string.IsNullOrWhiteSpace(seriesName))
         {
