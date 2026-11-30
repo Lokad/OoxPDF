@@ -1,3 +1,4 @@
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Pdf;
 using Lokad.OoxPdf.Pptx;
 
@@ -89,6 +90,28 @@ internal static class PptxChartNegativeInversionTests
         }
     }
 
+    public static void PptxNegativePercentStacksReportCompletelyClippedSegments()
+    {
+        const string diagnosticId = "PPTX_CHART_PERCENT_STACK_CLIPPED";
+        const string seriesStyle = "<c:invertIfNegative val=\"0\"/>";
+        foreach (string direction in new[] { "bar", "col" })
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            Render(Chart(seriesStyle, direction: direction, grouping: "percentStacked", labels: true), diagnostics.Add);
+            var warning = diagnostics.Single(diagnostic => diagnostic.Id == diagnosticId);
+            TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+            TestAssert.Equal("/ppt/charts/chart1.xml", warning.PartName);
+            TestAssert.Equal<int?>(1, warning.SlideIndex);
+            TestAssert.Equal("Clipped", warning.Fallback);
+
+            diagnostics.Clear();
+            Render(Chart(seriesStyle, direction: direction, grouping: "percentStacked", negative: false), diagnostics.Add);
+            Render(Chart(seriesStyle, direction: direction, grouping: "stacked"), diagnostics.Add);
+            TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != diagnosticId),
+                "Positive percent stacks and ordinary negative stacks keep their existing diagnostics.");
+        }
+    }
+
     private static (string Bar, string Swatch) CheckBarAndSwatch(PdfPage page, RgbColor expected)
     {
         var fills = ChartFills(page).ToArray();
@@ -150,10 +173,13 @@ internal static class PptxChartNegativeInversionTests
         </c:chartSpace>
         """;
 
-    private static PdfPage Render(string chart)
+    private static PdfPage Render(string chart, Action<OoxPdfDiagnostic>? diagnosticSink = null)
     {
         var (document, package) = PptxTests.BuildSingleChartPackage(chart);
-        return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
-            .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+        using (package)
+        {
+            return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, diagnosticSink, default).ToBlockingEnumerable().Single();
+        }
     }
 }

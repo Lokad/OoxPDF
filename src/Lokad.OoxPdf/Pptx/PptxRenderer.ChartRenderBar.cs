@@ -22,7 +22,7 @@ internal sealed partial class PptxRenderer
             plotBox.Height + PptxChartMetricRules.BarPlotClipPad);
     }
 
-    private static void RenderBarChart(PdfGraphicsBuilder graphics, PptxTheme theme, PptxColorMap colorMap, ChartColorPalette chartPalette, ChartLayoutBox plotAreaBox, ChartPlotBox plotBox, IReadOnlyList<ChartIndexedNumberVector> series, bool horizontalBars, ChartBarPlotOptions plotOptions, IReadOnlyList<ChartSeriesFill?> seriesFills, IReadOnlyList<IReadOnlyDictionary<int, ChartSeriesFill>> pointFills, IReadOnlyList<IReadOnlyDictionary<int, ChartSeriesStroke>> pointStrokes, ChartValueAxisRenderOptions valueAxisOptions, ChartAxesStyle axesStyle, ChartShapeStyle plotAreaStyle, ChartValueExtents valueExtents, bool valueAxisLabelsVisible, bool manualPlotLayoutApplied, int? chartStyleId, ChartAxisPlacement? categoryPlacement = null, PptxRenderContext? context = null)
+    private static bool RenderBarChart(PdfGraphicsBuilder graphics, PptxTheme theme, PptxColorMap colorMap, ChartColorPalette chartPalette, ChartLayoutBox plotAreaBox, ChartPlotBox plotBox, IReadOnlyList<ChartIndexedNumberVector> series, bool horizontalBars, ChartBarPlotOptions plotOptions, IReadOnlyList<ChartSeriesFill?> seriesFills, IReadOnlyList<IReadOnlyDictionary<int, ChartSeriesFill>> pointFills, IReadOnlyList<IReadOnlyDictionary<int, ChartSeriesStroke>> pointStrokes, ChartValueAxisRenderOptions valueAxisOptions, ChartAxesStyle axesStyle, ChartShapeStyle plotAreaStyle, ChartValueExtents valueExtents, bool valueAxisLabelsVisible, bool manualPlotLayoutApplied, int? chartStyleId, ChartAxisPlacement? categoryPlacement = null, PptxRenderContext? context = null)
     {
         double plotX = plotBox.X;
         double plotY = plotBox.Y;
@@ -138,16 +138,15 @@ internal sealed partial class PptxRenderer
 
             if (stacked)
             {
-                RenderStackedBars(graphics, plotClipBox, theme, colorMap, chartPalette, plotX, plotY, plotWidth, plotHeight,
+                return RenderStackedBars(graphics, plotClipBox, theme, colorMap, chartPalette, plotX, plotY, plotWidth, plotHeight,
                     denseSeries, categoryCount, valueExtents, valueAxisOptions.Reversed, percentStacked, horizontalBars,
                     seriesFills, pointFills, pointStrokes, plotOptions, chartStyleId);
-                return;
             }
 
             if (horizontalBars)
             {
                 RenderClusteredHorizontalBars(graphics, plotClipBox, theme, colorMap, chartPalette, plotX, plotY, plotWidth, plotHeight, denseSeries, categoryCount, valueExtents, valueAxisOptions.Reversed, horizontalOrigin, barOriginX, seriesFills, pointFills, pointStrokes, plotOptions, chartStyleId);
-                return;
+                return false;
             }
 
             double categoryWidth = plotOptions.CategoryPitch(plotWidth, categoryCount);
@@ -182,6 +181,7 @@ internal sealed partial class PptxRenderer
                 }
             }
         }
+        return false;
     }
 
     private static async ValueTask<ChartLayout> GetBarChartLayoutAsync(
@@ -1870,7 +1870,7 @@ internal sealed partial class PptxRenderer
         }
     }
 
-    private static void RenderStackedBars(
+    private static bool RenderStackedBars(
         PdfGraphicsBuilder graphics, ChartPlotBox plotBox, PptxTheme theme, PptxColorMap colorMap, ChartColorPalette chartPalette,
         double plotX, double plotY, double plotWidth, double plotHeight, IReadOnlyList<IReadOnlyList<double?>> series, int categoryCount,
         ChartValueExtents valueExtents, bool valueAxisReversed, bool percentStacked, bool horizontalBars,
@@ -1886,6 +1886,8 @@ internal sealed partial class PptxRenderer
         double[] positiveValues = new double[categoryCount];
         double[] negativeValues = new double[categoryCount];
         double[] positiveTotals = GetCategoryPositiveTotals(series, categoryCount, percentStacked);
+        bool nonnegativePercentAxis = percentStacked && valueExtents.Min >= 0d;
+        bool clippedNegativePercentSegment = false;
         var strokeSegments = new List<ChartStackedBarSegment>();
         for (int seriesIndex = 0; seriesIndex < series.Count; seriesIndex++)
         {
@@ -1907,6 +1909,7 @@ internal sealed partial class PptxRenderer
                 double end = ChartValueToPlotCoordinate(valueExtents, endValue, valueOrigin, valueLength, valueAxisReversed);
                 double segmentStart = Math.Min(start, end);
                 double segmentLength = Math.Abs(end - start);
+                clippedNegativePercentSegment |= nonnegativePercentAxis && rawValue < 0d && segmentLength == 0d;
                 ChartRectangle rectangle = horizontalBars
                     ? new ChartRectangle(segmentStart, categoryStart, segmentLength, barThickness)
                     : new ChartRectangle(categoryStart, segmentStart, barThickness, segmentLength);
@@ -1947,6 +1950,7 @@ internal sealed partial class PptxRenderer
                 rectangle.Height,
                 ResolveNegativeBarFallbackStroke(pointStrokes, segment.SeriesIndex, segment.CategoryIndex, segment.Value, barOptions.InvertsNegativePoint(segment.SeriesIndex, segment.CategoryIndex)));
         }
+        return clippedNegativePercentSegment;
     }
 
     private static void AddStackedBarFillRun(List<ChartStackedBarFillRun> fillRuns, ChartSeriesFill fill, ChartRectangle rectangle)

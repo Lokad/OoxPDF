@@ -6153,6 +6153,7 @@
   ],
   "pptx-axis-range": [
     "PptxNegativeOnlyAxesKeepOfficeRangeAndAuthoredBounds",
+    "=PptxNegativePercentStacksReportCompletelyClippedSegments",
     "PptxChartRangesKeepParsedBoundsAndMissingAxisFallback",
     "PptxChartMissingSceneAxesDoNotFallBackToMismatchedXmlAxes",
     "PptxSyntheticChartLineAxisNearMaximumKeepsOfficeHeadroom",

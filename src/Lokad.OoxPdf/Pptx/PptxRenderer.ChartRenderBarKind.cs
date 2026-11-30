@@ -212,7 +212,7 @@ internal sealed partial class PptxRenderer
                     };
                 }
                 bool valueAxisLabelsVisible = IsSceneChartAxisLabelVisible(valueSceneAxis);
-                RenderBarChart(graphics, theme, colorMap, barPalette, chartLayout.PlotAreaBox, plotBox, barSeriesVectors, horizontalBars, barOptions, seriesFills, pointFills, pointStrokes, valueAxisOptions, axesStyle, plotAreaStyle, valueExtents, valueAxisLabelsVisible, chartLayout.ManualPlotLayoutApplied, barStyleId, resolvedCategory, context: context);
+                bool clippedNegativePercentSegment = RenderBarChart(graphics, theme, colorMap, barPalette, chartLayout.PlotAreaBox, plotBox, barSeriesVectors, horizontalBars, barOptions, seriesFills, pointFills, pointStrokes, valueAxisOptions, axesStyle, plotAreaStyle, valueExtents, valueAxisLabelsVisible, chartLayout.ManualPlotLayoutApplied, barStyleId, resolvedCategory, context: context);
                 PptxSceneChartAxis? secondaryValueSceneAxis = null;
                 ChartValueExtents secondaryValueExtents = default;
                 ChartAxisUnits secondaryAxisUnits = default;
@@ -256,7 +256,7 @@ internal sealed partial class PptxRenderer
                         secondaryAxisReversed = extraValueAxisOptions.Reversed;
                     }
 
-                    RenderBarChart(
+                    clippedNegativePercentSegment |= RenderBarChart(
                         graphics,
                         theme,
                         colorMap,
@@ -299,6 +299,13 @@ internal sealed partial class PptxRenderer
                         ReadSceneCategoryLabelVector(extraBarPlot, workbook, plotVisibleOnly),
                         ReadSharedChartSeriesNames(extraBarPlot, workbook), fontResolver, fonts, context, sceneChart, linkAnnotations, reportedHyperlinkIds,
                         categoryPlacement: sharedValueAxis && extraHorizontalBars ? resolvedCategory : null).ConfigureAwait(false);
+                }
+
+                if (clippedNegativePercentSegment)
+                {
+                    EmitChartDiagnostic(context.DiagnosticSink, "PPTX_CHART_PERCENT_STACK_CLIPPED", OoxPdfSeverity.Warning,
+                        "The value axis excluded negative segments of a 100% stacked bar or column chart.",
+                        sceneChart.TargetPartName, context.SlideNumber, "Clipped");
                 }
 
                 foreach (PptxSceneChartPlot linePlot in ReadSceneChartPlots(sceneChart, PptxSceneChartPlotKind.Line))
