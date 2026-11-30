@@ -13,6 +13,7 @@ internal static class DocxCustomNoteMarkerOwners
         foreach (var run in runs)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (run.IsAutomaticNoteReferenceMarker || run.FieldKind is not null) continue;
             var key = (run.SourceRunIndex, run.SourceTextOffsetInRun);
             if (!owners.TryAdd(key, run)) owners[key] = null;
         }

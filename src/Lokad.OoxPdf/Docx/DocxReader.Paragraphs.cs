@@ -838,16 +838,14 @@ internal sealed partial class DocxReader
                     }
                     if (resultStyle.Hidden != true)
                     {
-                        // The computed counter replaces text. Ordinary note
-                        // references keep the same independent ownership as
-                        // they do inside a complex field result.
+                        // The computed counter replaces text. Note references
+                        // and their attached marks keep their own source order.
                         var positions = stored.Positions;
                         int nextDrawing = 0, childIndex = 0;
                         foreach (XElement child in resultRun.Elements())
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            if (ResolveInlineReferenceKind(child) is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote &&
-                                !OoxBoolean.IsTrue((string?)child.Attribute(WordprocessingNamespace + "customMarkFollows")))
+                            if (ResolveInlineReferenceKind(child) is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote)
                             {
                                 NoteStoredContent();
                                 RetainCachedPayloadRevision(runRevision);
@@ -858,7 +856,8 @@ internal sealed partial class DocxReader
                                     nextDrawing++;
                                 var style = ApplyMarkupRevisionStyle(resultStyle, runRevision, markupMode);
                                 AddOrderedInlineReference(child, ownerIndex, childIndex, resultTextOffset + position.Offset,
-                                    style, resultResolution, runRevision, RevisionList(runRevision), firstDrawing + nextDrawing);
+                                    style, resultResolution, runRevision, RevisionList(runRevision), firstDrawing + nextDrawing,
+                                    retainCustomMark: true);
                             }
                             childIndex++;
                         }
@@ -1345,7 +1344,8 @@ internal sealed partial class DocxReader
                 {
                     var position = (positions ??= ReadRunInlinePositions(run, cancellationToken))[child];
                     AddOrderedInlineReference(child, currentSourceRunIndex, childIndex, textOffset, resolvedRun,
-                        runStyleResolution, revision, revisions, position.Order);
+                        runStyleResolution, revision, revisions, position.Order,
+                        retainCustomMark: HasReplacingFieldResult(complexFieldStack.Count));
                 }
                 else
                 {
@@ -1668,10 +1668,10 @@ internal sealed partial class DocxReader
 
         void AddOrderedInlineReference(XElement child, int runIndex, int childIndex, int textOffset,
             DocxResolvedRunProperties style, DocxRunStyleResolution resolution, DocxRevisionInfo? revision,
-            IReadOnlyList<DocxRevisionInfo> revisions, int drawingOrder) =>
+            IReadOnlyList<DocxRevisionInfo> revisions, int drawingOrder, bool retainCustomMark) =>
             AddInlineReference(child, runIndex, childIndex, textOffset, style, resolution, emitDisplayRun: true,
                 revision, revisions, inlineReferences, commentRanges, openCommentRanges,
-                inlineReferenceCounters, documentSettings, runs, cancellationToken, drawingOrder);
+                inlineReferenceCounters, documentSettings, runs, cancellationToken, drawingOrder, retainCustomMark);
 
         static bool IsInlineReferenceElement(XElement element)
         {
@@ -1980,7 +1980,8 @@ internal sealed partial class DocxReader
         DocxDocumentSettings? documentSettings,
         List<DocxTextRun> runs,
         CancellationToken cancellationToken,
-        int sourceDrawingIndex = 0)
+        int sourceDrawingIndex = 0,
+        bool retainCustomMark = false)
     {
         if (ResolveInlineReferenceKind(child) is not { } kind)
         {
@@ -1991,6 +1992,7 @@ internal sealed partial class DocxReader
             ? (string?)child.Attribute(WordprocessingNamespace + "customMarkFollows")
             : null;
         string? displayText = ResolveInlineReferenceDisplayText(kind, customMarkFollows);
+        string? customMark = ResolveCustomMarkText();
         string? referenceId = OoxXml.NormalizeDecimalId((string?)child.Attribute(WordprocessingNamespace + "id"));
         inlineReferences.Add(new DocxInlineReference(
             kind,
@@ -2001,7 +2003,7 @@ internal sealed partial class DocxReader
             childIndex,
             textOffset)
         {
-            CustomMarkText = ResolveCustomMarkText(),
+            CustomMarkText = customMark,
             NoteNumberRestartValue = kind == DocxRelatedStoryKind.Footnote
                 ? documentSettings?.FootnoteReferenceSettings.NumberRestartValue
                 : kind == DocxRelatedStoryKind.Endnote ? documentSettings?.EndnoteReferenceSettings.NumberRestartValue : null,
@@ -2013,15 +2015,23 @@ internal sealed partial class DocxReader
             AddCommentReferenceRange(referenceId, currentSourceRunIndex, textOffset);
         }
 
-        if (emitDisplayRun && displayText is not null)
+        string? projectedMark = displayText ?? (retainCustomMark ? customMark : null);
+        if (emitDisplayRun && projectedMark is not null)
         {
             int firstRun = runs.Count;
-            AddInlineReferenceDisplayRun(displayText, currentSourceRunIndex, textOffset, resolvedRun, runStyleResolution, revision);
+            bool automatic = displayText is not null;
+            // Both marks use the authored run cascade, including explicit script size.
+            AddResolvedTextRuns(runs, DocxTextRun.ResolveDisplayText(projectedMark, resolvedRun.AllCaps == true),
+                resolvedRun, runStyleResolution, currentSourceRunIndex, textOffset, revision, automatic ? null : revisions);
             if (runs.Count == firstRun + 1)
             {
                 runs[firstRun] = runs[firstRun] with
-                { IsAutomaticNoteReferenceMarker = true, SourceDrawingIndexInRun = sourceDrawingIndex };
-                inlineReferences[^1] = inlineReferences[^1] with { DisplayRun = runs[firstRun] };
+                {
+                    IsAutomaticNoteReferenceMarker = automatic,
+                    LiteralNoteMarkerOffset = automatic ? null : textOffset,
+                    SourceDrawingIndexInRun = sourceDrawingIndex
+                };
+                if (automatic) inlineReferences[^1] = inlineReferences[^1] with { DisplayRun = runs[firstRun] };
             }
         }
 
@@ -2110,30 +2120,6 @@ internal sealed partial class DocxReader
             return null;
         }
 
-        void AddInlineReferenceDisplayRun(
-            string displayText,
-            int currentSourceRunIndex,
-            int textOffset,
-            DocxResolvedRunProperties resolvedRun,
-            DocxRunStyleResolution runStyleResolution,
-            DocxRevisionInfo? revision)
-        {
-            // RV06 footnote-align probe: Office renders the mark at baseline when no
-            // superscript is specified (style-less reference exports full-size marks
-            // on the baseline), so the display run follows the resolved cascade
-            // instead of forcing superscript. Documents whose FootnoteReference or
-            // EndnoteReference style (or direct run properties) specify superscript
-            // keep it through the cascade.
-            AddResolvedTextRuns(
-                runs,
-                DocxTextRun.ResolveDisplayText(displayText, resolvedRun.AllCaps == true),
-                resolvedRun,
-                runStyleResolution,
-                currentSourceRunIndex,
-                textOffset,
-                revision,
-                revisions: null);
-        }
     }
 
     private static void AddResolvedTextRuns(List<DocxTextRun> runs, string text, DocxResolvedRunProperties resolvedRun,

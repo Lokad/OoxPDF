@@ -570,9 +570,8 @@ internal sealed record DocxTextRun(
     public DocxRunStyleResolution StyleResolution { get; init; } = DocxRunStyleResolution.Empty;
     public int SourceRunIndex { get; init; } = -1;
     public int SourceTextOffsetInRun { get; init; } = 0;
-    // Computed fields/note references are atomic at their source boundary. The
-    // next drawing index disambiguates drawings at the same text offset.
-    public int SourceDrawingIndexInRun { get; init; }
+    // Projected fields and note marks may share a source boundary with drawings.
+    public int? SourceDrawingIndexInRun { get; init; }
     public DocxRevisionInfo? Revision { get; init; }
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
 
@@ -796,6 +795,7 @@ internal sealed record DocxTextRunStyle(
             StyleResolution = source.StyleResolution,
             SourceRunIndex = source.SourceRunIndex,
             SourceTextOffsetInRun = source.SourceTextOffsetInRun,
+            SourceDrawingIndexInRun = source.SourceDrawingIndexInRun,
             Revision = source.Revision,
             Revisions = source.Revisions
         };

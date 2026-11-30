@@ -187,7 +187,8 @@ internal static class DocxInlineContent
         foreach (DocxTextRun run in runs)
         {
             token.ThrowIfCancellationRequested();
-            if (run.IsAutomaticNoteReferenceMarker || run.FieldKind is { } kind && kind.IsDynamic())
+            if (run.SourceDrawingIndexInRun is not null || run.IsAutomaticNoteReferenceMarker ||
+                run.FieldKind is { } kind && kind.IsDynamic())
             {
                 // Generated text is not a literal source-text extent. Keep
                 // fields and note marks between their surrounding drawings,
@@ -195,7 +196,7 @@ internal static class DocxInlineContent
                 while (drawing < drawings.Length && (drawings[drawing].SourceRun < run.SourceRunIndex ||
                     drawings[drawing].SourceRun == run.SourceRunIndex &&
                     (drawings[drawing].Offset < run.SourceTextOffsetInRun ||
-                     drawings[drawing].Offset == run.SourceTextOffsetInRun && drawings[drawing].Order < run.SourceDrawingIndexInRun)))
+                     drawings[drawing].Offset == run.SourceTextOffsetInRun && drawings[drawing].Order < (run.SourceDrawingIndexInRun ?? 0))))
                 {
                     token.ThrowIfCancellationRequested();
                     items.Add(drawings[drawing++].Item);

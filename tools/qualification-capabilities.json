@@ -41,6 +41,7 @@
     "DocxComputedFieldCachesUseResultOwnershipAcrossRunBoundaries",
     "DocxComputedFieldCacheOwnersKeepStoredLocksAndNestedResults",
     "DocxComputedFieldResultsKeepAutomaticNoteOwners",
+    "DocxComputedFieldResultsKeepAttachedCustomNoteMarks",
     "DocxComputedOuterFieldsSuppressNestedCountersInTheirReplacedResult",
     "DocxFieldInstructionSplittingPreservesCompleteOpcodesAndCachedValues",
     "DocxFieldInstructionBoundariesConfirmRealCountersAndKeepFollowingNumbers",

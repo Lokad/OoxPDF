@@ -56,7 +56,7 @@ internal sealed partial class DocxRenderer
                 reference.Kind is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote &&
                 reference.Id is not null && (!string.IsNullOrEmpty(reference.DisplayText) ||
                     reference.CustomMarkText is not null && paragraph.Revisions.Count == 0 &&
-                    !DocxInlineContent.HasContentRevisionRanges(paragraph) && paragraph.FieldReferences.Count == 0 && paragraph.CommentRanges.Count == 0)).ToArray();
+                    !DocxInlineContent.HasContentRevisionRanges(paragraph) && paragraph.CommentRanges.Count == 0)).ToArray();
             if (references.Length == 0) continue;
             IReadOnlyList<DocxTextEmissionSegment> segments = CreateTextEmissionSegments(line, fontResources,
                 pageNumber, pageCount, scale, yOffset, xOffset,
@@ -84,7 +84,9 @@ internal sealed partial class DocxRenderer
                              !ReferenceEquals(reference.DisplayRun, segment.StyleRun))) continue;
                         if (segment.Text != DocxTextRun.ResolveDisplayText(automatic, segment.StyleRun.AllCaps)) continue;
                     }
-                    else if (reference.CustomMarkText is { } custom && segment.Text.StartsWith(custom, StringComparison.Ordinal) &&
+                    else if (reference.CustomMarkText is { } custom &&
+                        segment.StyleRun.LiteralNoteMarkerOffset == reference.TextOffsetInRun &&
+                        segment.Text.StartsWith(custom, StringComparison.Ordinal) &&
                         fontResources.TextMeasurer is { } measurer)
                     {
                         double markWidth = measurer.MeasureText(segment.StyleRun, custom, segment.FontSize);
