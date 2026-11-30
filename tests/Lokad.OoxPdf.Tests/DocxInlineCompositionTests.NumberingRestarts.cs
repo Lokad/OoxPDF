@@ -32,9 +32,10 @@ internal static partial class DocxInlineCompositionTests
                     OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
             var page = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
             var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true,
-                includeTextTransforms: true);
-            var items = shows.Where(show => Regex.IsMatch(show.Text.Trim(), @"^ITEM-\d+$")).ToArray();
-            TestAssert.Equal(test.Expected, string.Join(" ", items.Select(item => item.Text.Trim())));
+                includeTextTransforms: true, honorActualText: false);
+            var items = shows.Select(show => (Label: Regex.Match(show.Text, @"\bITEM-\d+\b"), show.X, show.Y))
+                .Where(item => item.Label.Success).ToArray();
+            TestAssert.Equal(test.Expected, string.Join(" ", items.Select(item => item.Label.Value)));
             TestAssert.True(items.All(item => item.X >= 0d && item.X < page.Width &&
                 item.Y > 0d && item.Y < page.Height), "Every numbered body or cell item remains on the page.");
         }
