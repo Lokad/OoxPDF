@@ -720,6 +720,7 @@
     "=SvgInlineIdentityTransformsPreserveGeometryAndReferenceOffsets",
     "=SvgIdentityTransformsPreserveArtworkAndGradientPaint",
     "=SvgInlineMatricesPreserveShapeGroupAndReferencePaint",
+    "=PptxSvgNegativeGeometryDeclarationsKeepValidDimensions",
     "=SvgZeroOpacityReferencesPreserveSurroundingPaintAndDiagnostics",
     "=SvgDecreasingStopsKeepNativePaintAndOpacityInBothFormats",
     "=SvgGradientTemplatesMatchExpandedPaintInBothFormats",

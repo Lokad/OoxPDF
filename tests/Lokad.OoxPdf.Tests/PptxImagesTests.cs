@@ -2590,6 +2590,31 @@ internal static partial class PptxImagesTests
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 50\" " + rootAttrs + "><defs><linearGradient id=\"s\" " + gradientAttrs + ">" + stops + "</linearGradient></defs>" +
         (body ?? "<path d=\"M10 5H90V45H10Z\" fill=\"none\" stroke=\"url(#s)\" stroke-width=\"4\" " + pathAttrs + "/>") + "</svg>";
 
+    public static void PptxSvgNegativeGeometryDeclarationsKeepValidDimensions()
+    {
+        const string literal = """
+            <svg viewBox="0 0 240 120">
+              <defs><circle id="badge" cx="98" cy="32" fill="blue" r="14"/></defs>
+              <rect x="12" y="20" fill="red" width="44" height="24"/>
+              <use href="#badge"/>
+              <ellipse cx="156" cy="32" fill="lime" rx="24" ry="12"/>
+              <rect x="-6" y="62" width="34" height="24" fill="cyan"/>
+              <circle cx="214" cy="32" fill="magenta" r="0"/>
+            </svg>
+            """;
+        string authored = literal.Replace("r=\"14\"", "style=\"r:-8px !important;r:14px\"", StringComparison.Ordinal)
+            .Replace("width=\"44\" height=\"24\"", "style=\"width:44px;width:-5px !important;height:24px\"", StringComparison.Ordinal)
+            .Replace("rx=\"24\" ry=\"12\"", "style=\"rx:24px;rx:-7%;ry:-5% !important;ry:12px\"", StringComparison.Ordinal)
+            .Replace("x=\"-6\"", "style=\"x:-6px\"", StringComparison.Ordinal)
+            .Replace("r=\"0\"", "style=\"r:10px;r:0px\"", StringComparison.Ordinal);
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        byte[] expected = RenderSvgOpacityTest(literal);
+        byte[] actual = RenderSvgOpacityTest(authored, diagnostics);
+        TestAssert.Equal(0, diagnostics.Count);
+        TestAssert.True(expected.AsSpan().SequenceEqual(actual),
+            "Declaration selection admits valid dimensions and preserves signed coordinates and explicit zero.");
+    }
+
     private static byte[] RenderSvgOpacityTest(string svg, List<OoxPdfDiagnostic>? diagnostics = null)
     {
         string input = WriteSvgGradientDeck(svg);

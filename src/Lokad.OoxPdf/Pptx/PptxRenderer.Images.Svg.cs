@@ -1622,7 +1622,7 @@ internal sealed partial class PptxRenderer
     {
         if (IsSvgInlineGeometryProperty(element, property))
         {
-            return !TryReadSvgGeometryValue(element, property, value, percentageBasis: null, out _);
+            return !TryReadSvgGeometryValue(element, property, value, percentageBasis: null, out _, fromDeclaration: true);
         }
 
         return (property == "transform" && HasValidSvgInlineMatrixSyntax(value) is false) ||
@@ -3538,8 +3538,7 @@ internal sealed partial class PptxRenderer
     {
         bool pairedRadius = name is "rx" or "ry";
         if (style is not null && style.TryGetValue(name, out string? declaration) &&
-            TryReadSvgGeometryValue(element, name, declaration, percentageBasis, out length) &&
-            (percentageBasis is null || name is not ("rx" or "ry" or "width" or "height" or "r") || length is null or >= 0d))
+            TryReadSvgGeometryValue(element, name, declaration, percentageBasis, out length, fromDeclaration: true))
         {
             return true;
         }
@@ -3550,15 +3549,19 @@ internal sealed partial class PptxRenderer
             TryReadSvgGeometryValue(element, name, attribute, percentageBasis, out length);
     }
 
-    private static bool TryReadSvgGeometryValue(XElement element, string name, string text, double? percentageBasis, out double? value)
+    private static bool TryReadSvgGeometryValue(XElement element, string name, string text, double? percentageBasis,
+        out double? value, bool fromDeclaration = false)
     {
         value = null;
         ReadOnlySpan<char> token = text.AsSpan().Trim();
         bool allowsAuto = name is "rx" or "ry" or "width" or "height";
         if (allowsAuto && token.Equals("auto", StringComparison.OrdinalIgnoreCase)) return true;
+        bool rejectsNegative = fromDeclaration && name is ("rx" or "ry" or "width" or "height" or "r");
         // A percentage can own the dimension without a known basis to resolve it.
-        if (percentageBasis is null && token.EndsWith('%')) return TryReadSvgPercentage(token, out _);
-        if (!TryReadSvgViewportLength(element, token, percentageBasis.GetValueOrDefault(), out double number)) return false;
+        if (percentageBasis is null && token.EndsWith('%'))
+            return TryReadSvgPercentage(token, out double percent) && (!rejectsNegative || percent >= 0d);
+        if (!TryReadSvgViewportLength(element, token, percentageBasis.GetValueOrDefault(), out double number) ||
+            rejectsNegative && number < 0d) return false;
         value = number;
         return true;
     }
