@@ -375,7 +375,10 @@ internal sealed partial class PptxRenderer
     }
 
     private static bool IsVisibleTableText(TextRun run) =>
-        (run.Alpha > 0d || run.Outline is { Alpha: > 0d }) && !string.IsNullOrWhiteSpace(run.Text);
+        IsVisibleTableText(run.Text, run.Alpha, run.Outline);
+
+    private static bool IsVisibleTableText(string text, double alpha, TextOutline? outline) =>
+        (alpha > 0d || outline is { Alpha: > 0d }) && !string.IsNullOrWhiteSpace(text);
 
     private static IReadOnlyList<XElement> FindInheritedPlaceholderShapes(XElement shape, IReadOnlyList<XDocument> placeholderSources)
     {

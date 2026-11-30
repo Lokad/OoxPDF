@@ -462,9 +462,13 @@ internal sealed partial class PptxRenderer
             }
 
             PptxTextFrameModel frame = await BuildTableCellTextFrameModelAsync(tableTextFrame, context, estimateVerticalOffset: false).ConfigureAwait(false);
+            string? authoredOverflow = (string?)tableTextFrame.TextBody
+                .Element(OoxNamespaces.DrawingNamespace + "bodyPr")?.Attribute("vertOverflow");
             if (!hasFrameSlack && (frame.BodyProperties.Orientation != PptxTextOrientation.Horizontal ||
                 frame.BodyProperties.ColumnCount != 1 ||
-                !frame.Paragraphs.Any(paragraph => paragraph.HasVisibleContent)))
+                ClipsTextVerticalOverflow(ParseTextVerticalOverflow(authoredOverflow)) ||
+                !frame.Paragraphs.Any(paragraph => paragraph.Runs.Any(run =>
+                    IsVisibleTableText(run.Text, run.Style.Alpha, run.Style.Outline)))))
             {
                 textMeasurements.Add(frame.TextBody, new TableCellTextMeasurement(frame.Paragraphs, null));
                 return 0d;
