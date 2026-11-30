@@ -49,17 +49,20 @@ internal static partial class DocxInlineCompositionTests
             var paragraphs = NumberedCounterParagraphs(document);
             var items = paragraphs.Where(p => p.ListLabel!.Level == 2).Select(p => p.ListLabel!).ToArray();
             TestAssert.Equal("ITEM-3 ITEM-4 ITEM-5 ITEM-3 ITEM-4", string.Join(" ", items.Select(p => p.Text)));
-            TestAssert.True(items.Take(3).All(item => item.NumberingChange is null));
+            TestAssert.True(items.Take(3).All(item => item.NumberingChange is null),
+                "An insertion cannot change preceding counters.");
             TestAssert.Equal("ITEM-6", items[3].NumberingChange?.PreviousText);
             TestAssert.Equal("ITEM-7", items[4].NumberingChange?.PreviousText);
             TestAssert.True(paragraphs[6].ParagraphMarkRun!.Revisions.Any(revision =>
-                ReferenceEquals(revision, items[3].NumberingChange?.SourceMark)));
-            TestAssert.True(ReferenceEquals(items[3].NumberingChange?.SourceMark, items[4].NumberingChange?.SourceMark));
+                ReferenceEquals(revision, items[3].NumberingChange?.SourceMark)),
+                "The changed counter belongs to the inserting paragraph mark.");
+            TestAssert.True(ReferenceEquals(items[3].NumberingChange?.SourceMark, items[4].NumberingChange?.SourceMark),
+                "Both successor counters use the same insertion.");
         }
 
         var never = ReadListRestart(mode, "0", null, null, bulletRoot: true, insertedRoot: true);
         TestAssert.True(NumberedCounterParagraphs(never).Where(p => p.ListLabel!.Level == 2)
-            .All(p => p.ListLabel!.NumberingChange is null));
+            .All(p => p.ListLabel!.NumberingChange is null), "A nonrestarting level keeps both timelines in sync.");
     }
 
     private static DocxDocument ReadListRestart(OoxPdfDocxMarkupMode mode, string? restart, string? overrideRestart,
