@@ -38,7 +38,7 @@ internal static partial class DocxInlineCompositionTests
     public static void DocxCustomMarkTextRetainsVisibleWhitespaceAndOwnerBoundaries()
     {
         foreach (string kind in new[] { "footnote", "endnote" })
-        foreach (string variant in new[] { "preserved-space", "tab", "break", "cr", "page-break", "reference", "unknown", "nested-empty", "surrogate", "end-of-run", "other-run", "page-hint-attribute", "page-hint-text", "page-hint-child", "hyphen-attribute", "hyphen-text", "hyphen-child" })
+        foreach (string variant in new[] { "preserved-space", "tab", "break", "cr", "page-break", "reference", "unknown", "nested-empty", "end-of-run", "other-run", "page-hint-attribute", "page-hint-text", "page-hint-child", "hyphen-attribute", "hyphen-text", "hyphen-child" })
         {
             var source = ReadCustomMarkText(kind, 1, OoxPdfDocxMarkupMode.Final, variant);
             var paragraph = source.Paragraphs.Single(p => p.Equations.Count != 0);
@@ -55,18 +55,22 @@ internal static partial class DocxInlineCompositionTests
         foreach (string kind in new[] { "footnote", "endnote" })
         foreach (int count in new[] { 1, 2 })
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (var (authored, displayed) in new[] { ("a", "A"), ("\U0001D538", "\U0001D538") })
         {
             var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode, CachedMathGeometry(mode));
-            var control = renderer.RenderPagesAsync(ReadCasedCustomMark(kind, count, mode, "A", empty: false), null, default)
+            var control = renderer.RenderPagesAsync(ReadCasedCustomMark(kind, count, mode, displayed, empty: false), null, default)
                 .ToBlockingEnumerable().ToArray();
             foreach (bool empty in new[] { false, true })
             {
-                var source = ReadCasedCustomMark(kind, count, mode, "a", empty);
+                var source = ReadCasedCustomMark(kind, count, mode, authored, empty);
                 var reference = source.Paragraphs.SelectMany(p => p.InlineReferences).Single(r => r.CustomMarkFollowsValue == "1");
-                TestAssert.Equal("A", reference.CustomMarkText!);
+                TestAssert.Equal(displayed, reference.CustomMarkText!);
                 var diagnostics = new List<OoxPdfDiagnostic>();
                 var actual = renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
                 AssertCustomMarkPaint(control, actual, count);
+                if (displayed.Length > 1)
+                    TestAssert.Equal(2, string.Concat(actual.SelectMany(CustomMarkPhysicalGlyphs).Select(glyph => glyph.Text))
+                        .Split(displayed, StringSplitOptions.None).Length - 1);
                 TestAssert.True(diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"), "Resolved casing cannot discard supported mathematics.");
             }
         }
@@ -152,7 +156,6 @@ internal static partial class DocxInlineCompositionTests
                 case "reference": mark.AddBeforeSelf(new XElement(w + kind + "Reference", new XAttribute(w + "id", "4"))); break;
                 case "unknown": mark.AddBeforeSelf(new XElement(XName.Get("future", "urn:future"))); break;
                 case "nested-empty": mark.AddBeforeSelf(new XElement(w + "t", new XElement(XName.Get("future", "urn:future")))); break;
-                case "surrogate": mark.AddBeforeSelf(new XElement(w + "t", "\ud83d\ude00")); break;
                 case "end-of-run": mark.Remove(); reference.AddAfterSelf(new XElement(w + "t")); break;
                 case "other-run":
                     mark.Remove(); reference.AddAfterSelf(new XElement(w + "t"));

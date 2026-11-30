@@ -100,7 +100,7 @@ internal static class DocxFieldInstructionTests
         foreach (var mode in Modes)
         foreach (bool simple in new[] { false, true })
         foreach (bool locked in new[] { false, true })
-        foreach (bool symbol in new[] { false, true })
+        foreach (var (symbol, expectedMark) in new[] { (false, "*"), (true, "a"), (false, "\U0001D538") })
         {
             var mark = new XElement(W + "r", new XElement(W + "footnoteReference",
                 new XAttribute(W + "id", 2), new XAttribute(W + "customMarkFollows", "1")));
@@ -112,7 +112,7 @@ internal static class DocxFieldInstructionTests
             }
             else
             {
-                mark.Add(new XElement(W + "t", "*stale"));
+                mark.Add(new XElement(W + "t", expectedMark + "stale"));
             }
             XElement[] field = simple
                 ? [new XElement(W + "fldSimple", new XAttribute(W + "instr", " PAGE "), mark)]
@@ -123,7 +123,6 @@ internal static class DocxFieldInstructionTests
             var following = new XElement(W + "r", new XElement(W + "footnoteReference", new XAttribute(W + "id", 3)));
             var paragraph = Read([.. field, following], mode).Paragraphs.Single();
             var custom = paragraph.InlineReferences[0];
-            string expectedMark = symbol ? "a" : "*";
             TestAssert.Equal(expectedMark, custom.CustomMarkText!);
             TestAssert.True(custom.DisplayRun is null, "The preserved literal mark does not acquire automatic numbering.");
             var owners = DocxCustomNoteMarkerOwners.IndexSourceRuns(paragraph.Runs, default);

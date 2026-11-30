@@ -2112,7 +2112,10 @@ internal sealed partial class DocxReader
                     following.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration))) return null;
                 string text = DocxTextRun.ResolveDisplayText(ReadRunTextChild(following), resolvedRun.AllCaps == true);
                 if (text.Length != 0)
-                    return char.IsWhiteSpace(text[0]) || char.IsSurrogate(text[0]) ? null : text[..1];
+                {
+                    int length = DocxCustomNoteMarkerOwners.GetLeadingLiteralMarkLength(text);
+                    return length == 0 ? null : text[..length];
+                }
                 if (following.HasElements || !isText && following.Name != WordprocessingNamespace + "lastRenderedPageBreak") return null;
             }
             return null;

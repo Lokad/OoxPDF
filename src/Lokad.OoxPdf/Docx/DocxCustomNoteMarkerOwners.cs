@@ -1,10 +1,16 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text;
 
 namespace Lokad.OoxPdf.Docx;
 
 // Exact body character ownership is shared by note advances and line metrics.
 internal static class DocxCustomNoteMarkerOwners
 {
+    internal static int GetLeadingLiteralMarkLength(string text) =>
+        text.Length > 0 && Rune.TryGetRuneAt(text, 0, out Rune first) && !Rune.IsWhiteSpace(first)
+            ? first.Utf16SequenceLength
+            : 0;
+
     internal static Dictionary<(int Run, int Offset), DocxTextRun?> IndexSourceRuns(
         IReadOnlyList<DocxTextRun> runs, CancellationToken cancellationToken)
     {
@@ -26,8 +32,8 @@ internal static class DocxCustomNoteMarkerOwners
     {
         run = null;
         if (reference.Kind is not (DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote) ||
-            reference.CustomMarkText is not { Length: 1 } custom || char.IsWhiteSpace(custom[0]) ||
-            char.IsSurrogate(custom[0]) || reference.Revision is not null || reference.Revisions.Count != 0 ||
+            reference.CustomMarkText is not { Length: > 0 } custom || GetLeadingLiteralMarkLength(custom) != custom.Length ||
+            reference.Revision is not null || reference.Revisions.Count != 0 ||
             reference.SourceRunIndex < 0 || reference.TextOffsetInRun < 0 ||
             !owners.TryGetValue((reference.SourceRunIndex, reference.TextOffsetInRun), out var owner) ||
             owner is null || owner.Revision is not null || owner.Revisions.Count != 0 ||
