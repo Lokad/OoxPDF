@@ -161,6 +161,9 @@ internal sealed partial class PptxRenderer
         int autoNumberValue = 1;
         var autoNumberSequences = new Dictionary<int, (string Type, int Start, int Next)>();
         bool hasPlacedParagraph = false;
+        bool useParagraphSpacing = frame.BodyProperties.UseParagraphSpacing;
+        double leadingParagraphSpacing = 0d;
+        double trailingParagraphSpacing = 0d;
         var paragraphLayouts = new List<PptxTextParagraphLayout>();
 
         foreach (PptxTextFlowParagraph flowParagraph in flowFrame.Paragraphs)
@@ -184,7 +187,9 @@ internal sealed partial class PptxRenderer
                 if (paragraph.HasLayoutContent)
                 {
                     double emptyFontSize = paragraph.EndParagraphStyle.FontSize;
-                    cursorLineTop -= (hasPlacedParagraph ? paragraph.EmptySpacingBefore : 0d) + ReadParagraphAdvance(paragraphStyle.LineSpacing, emptyFontSize) + paragraph.EmptySpacingAfter;
+                    RecordParagraphSpacing(paragraph.EmptySpacingBefore, paragraph.EmptySpacingAfter);
+                    cursorLineTop -= (hasPlacedParagraph || useParagraphSpacing ? paragraph.EmptySpacingBefore : 0d) +
+                        ReadParagraphAdvance(paragraphStyle.LineSpacing, emptyFontSize) + paragraph.EmptySpacingAfter;
                     hasPlacedParagraph = true;
                 }
 
@@ -203,9 +208,13 @@ internal sealed partial class PptxRenderer
             double effectiveTextWidth = columnWrapWidth;
             double bulletInset = PptxTextMetricRules.ClampNonNegative(paragraphStyle.Indent.MarginLeft + paragraphStyle.Indent.Hanging);
             double paragraphInset = bulletText is null ? bulletInset : PptxTextMetricRules.ClampNonNegative(paragraphStyle.Indent.MarginLeft);
-            if (hasPlacedParagraph)
+            RecordParagraphSpacing(paragraphStyle.SpacingBefore, paragraphStyle.SpacingAfter);
+            if (hasPlacedParagraph || useParagraphSpacing)
             {
                 cursorLineTop -= paragraphStyle.SpacingBefore;
+            }
+            if (hasPlacedParagraph)
+            {
                 double nextLineAdvance = ReadLineAdvance(paragraphStyle.LineSpacing, paragraphStyle.FontSize);
                 MoveColumn(nextLineAdvance, linePlaced: false);
             }
@@ -735,7 +744,14 @@ internal sealed partial class PptxRenderer
             }
         }
 
-        return new PptxTextFrameLayout(frame, paragraphLayouts, hasCulledVisibleTableText);
+        return new PptxTextFrameLayout(frame, paragraphLayouts, hasCulledVisibleTableText, leadingParagraphSpacing + trailingParagraphSpacing);
+
+        void RecordParagraphSpacing(double before, double after)
+        {
+            if (!useParagraphSpacing) return;
+            if (!hasPlacedParagraph) leadingParagraphSpacing = before;
+            trailingParagraphSpacing = after;
+        }
 
         (double X, double Width) ReadColumnClip() => clipsColumnsIndividually
             ? (columnStartX, columnWidth)

@@ -105,6 +105,71 @@ internal static class PptxTextSpacingTests
         }
     }
 
+    public static void PptxAuthoredOuterParagraphSpacingMatchesLiteralInsets()
+    {
+        const string label = "EDGE LABEL";
+        const string uri = "https://example.invalid/edge-spacing";
+        foreach (var (anchor, y) in new[] { ("t", -20), ("ctr", 104), ("b", 235) })
+        {
+            PdfPage authored = Render(anchor, y, "1", 0, 0);
+            PdfPage literal = Render(anchor, y, null, 24, 12);
+            var actual = PortableRenderingTests.ReadPaintedSourceLabel(authored, label);
+            var expected = PortableRenderingTests.ReadPaintedSourceLabel(literal, label);
+            TestAssert.True(expected.SequenceEqual(actual), $"Outer spacing uses the literal inset's ink placement for anchor {anchor}.");
+            if (anchor == "ctr")
+            {
+                TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(literal, "INNER").SequenceEqual(
+                    PortableRenderingTests.ReadPaintedSourceLabel(authored, "INNER")), "Spacing between paragraphs stays in the centered block.");
+            }
+            PdfLinkAnnotation link = authored.Annotations.Single();
+            PdfLinkAnnotation expectedLink = literal.Annotations.Single();
+            TestAssert.Equal(uri, link.Uri);
+            TestAssert.True(Math.Abs(link.X - expectedLink.X) < .002d && Math.Abs(link.Y - expectedLink.Y) < .002d &&
+                Math.Abs(link.Width - expectedLink.Width) < .002d && Math.Abs(link.Height - expectedLink.Height) < .002d,
+                $"The link follows the spaced label for anchor {anchor}.");
+        }
+
+        PdfPage defaultTop = Render("t", -20, null, 0, 0);
+        PdfPage disabledTop = Render("t", -20, "0", 0, 0);
+        TestAssert.Equal(defaultTop.Content, disabledTop.Content);
+        TestAssert.Equal(0, disabledTop.Annotations.Count);
+
+        static PdfPage Render(string anchor, int y, string? flag, int top, int bottom)
+        {
+            string setting = flag is null ? "" : $"spcFirstLastPara=\"{flag}\"";
+            string secondParagraph = anchor != "ctr" ? "" : """
+                <a:p><a:pPr><a:spcBef><a:spcPts val="400"/></a:spcBef><a:spcAft><a:spcPts val="1200"/></a:spcAft></a:pPr>
+                  <a:r><a:rPr sz="1200"><a:latin typeface="DejaVu Sans"/></a:rPr><a:t>INNER</a:t></a:r>
+                </a:p>
+                """;
+            var entries = PptxTests.BasicSlidePackageEntries($$"""
+                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <p:cSld><p:spTree><p:sp>
+                    <p:spPr><a:xfrm><a:off x="914400" y="{{y * 12700}}"/><a:ext cx="2286000" cy="1320800"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+                    <p:txBody>
+                      <a:bodyPr anchor="{{anchor}}" lIns="0" rIns="0" tIns="{{top * 12700}}" bIns="{{bottom * 12700}}" {{setting}} wrap="none" vertOverflow="clip"><a:noAutofit/></a:bodyPr><a:lstStyle/>
+                      <a:p><a:pPr><a:spcBef><a:spcPts val="2400"/></a:spcBef><a:spcAft><a:spcPts val="1200"/></a:spcAft></a:pPr>
+                        <a:r><a:rPr sz="1200"><a:latin typeface="DejaVu Sans"/><a:hlinkClick r:id="edge"/></a:rPr><a:t>{{label}}</a:t></a:r>
+                      </a:p>{{secondParagraph}}
+                    </p:txBody>
+                  </p:sp></p:spTree></p:cSld>
+                </p:sld>
+                """);
+            entries["ppt/slides/_rels/slide1.xml.rels"] = $$"""
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="edge" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{{uri}}" TargetMode="External"/>
+                </Relationships>
+                """;
+            using var input = TestFixtures.CreateZipPackage(entries);
+            using var package = OoxPackage.Open(input, default);
+            var document = new PptxReader().Read(package, default);
+            return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+        }
+    }
+
     public static void PptxSyntheticTextBoxIgnoresStandaloneTabElements() => AssertStandaloneTabPaint("");
 
     public static void PptxSyntheticTextBoxIgnoresStandaloneExplicitTabStops() => AssertStandaloneTabPaint(ExplicitTabStop);

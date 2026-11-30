@@ -44,7 +44,8 @@ internal sealed partial class PptxRenderer
     private sealed record PptxTextFrameLayout(
         PptxTextFrameModel Model,
         IReadOnlyList<PptxTextParagraphLayout> Paragraphs,
-        bool HasCulledVisibleTableText);
+        bool HasCulledVisibleTableText,
+        double OuterParagraphSpacing);
 
     private sealed record PptxTextParagraphLayout(
         PptxTextParagraphModel Model,

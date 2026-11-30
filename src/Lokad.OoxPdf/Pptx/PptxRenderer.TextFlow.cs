@@ -325,7 +325,7 @@ internal sealed partial class PptxRenderer
 
         double top = lines.Max(line => line.Box.TopY);
         double bottom = lines.Min(line => line.Box.TopY - line.Box.Advance);
-        double occupiedHeight = Math.Max(0d, top - bottom);
+        double occupiedHeight = Math.Max(0d, top - bottom) + layout.OuterParagraphSpacing;
         double anchorBoxHeight = verticalAnchorPath
             ? OoxUnits.EmuToPoints(frame.Bounds.Width) - frame.Insets.Left - frame.Insets.Right
             : frame.TextHeight;

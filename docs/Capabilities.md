@@ -84,6 +84,8 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
 - DrawingML text uses authored and inherited default tab spacing, explicit left
   stops and right-aligned fields that fit on one line. Center and decimal stops
   and right-aligned fields that need to wrap use approximate placement.
+- Shape text honors explicitly enabled spacing before the first paragraph and
+  after the last paragraph when aligning the text box.
 - Horizontal table cells can grow their rows to fit text. Following rows
   keep their declared heights in tightly framed tables. Authored clipping
   remains supported, and `PPTX_TABLE_CELL_TEXT_CLIPPED` reports completely

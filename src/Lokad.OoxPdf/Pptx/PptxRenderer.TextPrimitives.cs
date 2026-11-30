@@ -525,36 +525,31 @@ internal sealed partial class PptxRenderer
         double pendingSpacingAfter = 0d;
         foreach (PptxTextParagraphModel paragraph in paragraphs)
         {
+            if (!paragraph.HasVisibleContent && !paragraph.HasLayoutContent) continue;
+
             ResolvedParagraphTextStyle paragraphStyle = paragraph.Style;
             LineSpacing lineSpacing = paragraphStyle.LineSpacing;
+            double spacingBefore = paragraph.HasVisibleContent ? paragraphStyle.SpacingBefore : paragraph.EmptySpacingBefore;
+            if (hasEstimatedParagraph || bodyProperties.UseParagraphSpacing)
+            {
+                height += pendingSpacingAfter + spacingBefore;
+            }
+            pendingSpacingAfter = paragraph.HasVisibleContent ? paragraphStyle.SpacingAfter : paragraph.EmptySpacingAfter;
+            hasEstimatedParagraph = true;
+
             if (!paragraph.HasVisibleContent)
             {
-                if (paragraph.HasLayoutContent)
-                {
-                    double emptyFontSize = paragraph.EndParagraphProperties is null
-                        ? paragraphStyle.FontSize
-                        : paragraph.EndParagraphStyle.FontSize;
-                    if (hasEstimatedParagraph)
-                    {
-                        height += pendingSpacingAfter + paragraph.EmptySpacingBefore;
-                    }
-
-                    string? emptyTypeface = paragraph.EndParagraphStyle.Typeface;
-                    bool emptyBold = paragraph.EndParagraphStyle.Bold;
-                    bool emptyItalic = paragraph.EndParagraphStyle.Italic;
-                    height += ReadEstimatedAnchorEmptyLineAdvance(lineSpacing, emptyFontSize, emptyTypeface, emptyBold, emptyItalic, useWindowsFontBoxForDefaultLineSpacing, advanceEstimator);
-                    pendingSpacingAfter = paragraph.EmptySpacingAfter;
-                    hasEstimatedParagraph = true;
-                }
-
+                double emptyFontSize = paragraph.EndParagraphProperties is null
+                    ? paragraphStyle.FontSize
+                    : paragraph.EndParagraphStyle.FontSize;
+                string? emptyTypeface = paragraph.EndParagraphStyle.Typeface;
+                bool emptyBold = paragraph.EndParagraphStyle.Bold;
+                bool emptyItalic = paragraph.EndParagraphStyle.Italic;
+                height += ReadEstimatedAnchorEmptyLineAdvance(lineSpacing, emptyFontSize, emptyTypeface, emptyBold, emptyItalic, useWindowsFontBoxForDefaultLineSpacing, advanceEstimator);
                 continue;
             }
 
             double paragraphFontSize = paragraphStyle.FontSize;
-            if (hasEstimatedParagraph)
-            {
-                height += pendingSpacingAfter + paragraphStyle.SpacingBefore;
-            }
 
             PptxTextFlowParagraph flowParagraph = BuildTextFlowParagraph(paragraph, attachSpacesToFollowingWord, advanceEstimator);
             double maxFontSize = 0d;
@@ -627,12 +622,9 @@ internal sealed partial class PptxRenderer
             {
                 height += ReadEstimatedAnchorLineAdvance(lineSpacing, ResolveLineFontSize(maxFontSize, paragraphFontSize), lineTypeface, lineBold, lineItalic, bodyProperties, advanceEstimator);
             }
-
-            pendingSpacingAfter = paragraphStyle.SpacingAfter;
-            hasEstimatedParagraph = true;
         }
 
-        return height;
+        return height + (bodyProperties.UseParagraphSpacing ? pendingSpacingAfter : 0d);
     }
 
     private static bool IsTableCellVerticalAnchorSource(PptxTextBodyPropertySource source)
