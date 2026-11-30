@@ -597,7 +597,7 @@ internal sealed partial class DocxLayoutEngine
                     double align = ResolveOrderedInlineAlignment(line, paragraph.Alignment, available);
                     var placed = PlaceOrderedInlineLine(paragraph, line, cellX + paddingLeft + inset + align, cellX + paddingLeft,
                         cursorY + cellFirstBaselineInset, fontSize, context.ParagraphSpacingScale, pageIndex,
-                        null, paragraphIndex, index, DocxStoryId.TableCell());
+                        null, paragraphIndex, index, DocxStoryId.TableCell(), context.CancellationToken);
                     lines.Add(placed.Line with { SingleLineHeight = lineHeightProfile.SingleLineHeight,
                         ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, HasFollowingParagraphShading(bodyElements, elementIndex), cellX + paddingLeft, textWidth, placed.Line.X,
                             line.BaselineInset, line.OccupiedHeight, context.ParagraphSpacingScale,
@@ -682,6 +682,9 @@ internal sealed partial class DocxLayoutEngine
                     // above cancel out of it), so it joins the hhea-ascender opt-in while the
                     // midline image-attach offset below keeps legacy (unprobed for images).
                     double lineBaselineTransition = (baselineOffset - cellFirstBaselineInset) * context.ParagraphSpacingScale;
+                    var drawingPositions = ProjectDrawingTextPositions(paragraph, textSpans, context.ParagraphSpacingScale,
+                        context.CancellationToken);
+                    int nextDrawingPosition = 0;
                     for (int lineIndex = 0; lineIndex < wrappedLines.Length; lineIndex++)
                     {
                         DocxWrappedTextLine line = wrappedLines[lineIndex];
@@ -805,6 +808,10 @@ internal sealed partial class DocxLayoutEngine
                             ContextualSpacingSuppressed: firstLine ? spacingProfile.ContextualSpacingSuppressed : null,
                             SourceParagraph: paragraph, EmitsTerminalParagraphMark: false)
                         { FrameOriginOffsetX = cellX + paddingLeft - lineShape.X,
+                            DrawingTextPositions = PlaceDrawingTextPositions(drawingPositions, ref nextDrawingPosition,
+                                lineIndex + 1 < wrappedLines.Length ? wrappedLines[lineIndex + 1].SourceTextStart : int.MaxValue,
+                                lineShape.X, lineShape.Width, cellFirstBaselineInset + lineBaselineTransition,
+                                emissionSegments, context.CancellationToken),
                             ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, HasFollowingParagraphShading(bodyElements, elementIndex), cellX + paddingLeft, textWidth, lineShape.X,
                                 cellFirstBaselineInset * context.ParagraphSpacingScale + lineBaselineTransition + extraAbove,
                                 lineHeight + extraAbove + extraBelow, context.ParagraphSpacingScale,

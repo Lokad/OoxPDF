@@ -50,6 +50,7 @@ internal sealed record DocxFloatingDrawing(
     public int? LayoutBlockIndex { get; init; }
     public DocxParagraphDrawingOwner? ParagraphOwner { get; init; }
     public DocxDrawingTextSource? TextSource { get; init; }
+    public string? SourcePartName { get; init; }
     public bool NeedsSourcePosition => SimplePositionPoints is null &&
         (string.Equals(HorizontalRelativeFromValue, "character", StringComparison.OrdinalIgnoreCase) ||
          string.Equals(VerticalRelativeFromValue, "line", StringComparison.OrdinalIgnoreCase));

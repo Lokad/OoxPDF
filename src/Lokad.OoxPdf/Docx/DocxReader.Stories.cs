@@ -133,7 +133,7 @@ internal sealed partial class DocxReader
                     parsed.BodyElements = ReadRelatedStoryBodyElements(parsed.Xml.Root?.Elements() ?? [], styles, numbering,
                         new DocxNumberingCounters(), package, partRelationships, storyCache.DocumentSettings, markupMode, cancellationToken);
                     parsed.Drawings = ReadFloatingDrawings(parsed.Xml, package, partRelationships, styles, numbering,
-                        storyCache.DocumentSettings, markupMode, cancellationToken);
+                        storyCache.DocumentSettings, markupMode, cancellationToken, sourcePartName: part.Name);
                 }
                 finally
                 {

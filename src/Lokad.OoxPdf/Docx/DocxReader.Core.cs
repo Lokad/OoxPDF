@@ -317,12 +317,13 @@ internal sealed partial class DocxReader
         DocxDocumentSettings? documentSettings,
         OoxPdfDocxMarkupMode markupMode,
         CancellationToken cancellationToken,
-        IReadOnlyDictionary<XElement, int>? floatingBlocks = null) =>
+        IReadOnlyDictionary<XElement, int>? floatingBlocks = null, string? sourcePartName = null) =>
         ReadFloatingDrawings(document, document.Root?
             .Element(WordprocessingNamespace + "body")?
             .Elements()
             .Where(static block => IsBodyBlockElement(block) || DocxSourceXml.IsRevisionContainer(block)) ?? [],
-            package, relationships, styles, numbering, documentSettings, markupMode, cancellationToken, floatingBlocks);
+            package, relationships, styles, numbering, documentSettings, markupMode, cancellationToken, floatingBlocks,
+            sourcePartName);
 
     private static IReadOnlyList<DocxFloatingDrawing> ReadFloatingDrawings(
         XContainer source,
@@ -334,7 +335,7 @@ internal sealed partial class DocxReader
         DocxDocumentSettings? documentSettings,
         OoxPdfDocxMarkupMode markupMode,
         CancellationToken cancellationToken,
-        IReadOnlyDictionary<XElement, int>? floatingBlocks)
+        IReadOnlyDictionary<XElement, int>? floatingBlocks, string? sourcePartName = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Dictionary<XElement, int>? paragraphIndexes = null;
@@ -364,7 +365,7 @@ internal sealed partial class DocxReader
                 floatingBlocks?.TryGetValue(anchor, out int blockIndex) == true ? blockIndex : null,
                 FindInheritedRevision(anchor, markupMode),
                 markupMode,
-                cancellationToken));
+                cancellationToken, sourcePartName));
         }
 
         return drawings;
@@ -442,7 +443,7 @@ internal sealed partial class DocxReader
         int? layoutBlockIndex,
         DocxRevisionInfo? revision,
         OoxPdfDocxMarkupMode markupMode,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? sourcePartName)
     {
         XElement? extent = anchor.Element(WordprocessingDrawingNamespace + "extent");
         XElement? positionH = anchor.Element(WordprocessingDrawingNamespace + "positionH");
@@ -519,6 +520,7 @@ internal sealed partial class DocxReader
             LayoutBlockIndex = layoutBlockIndex,
             ParagraphOwner = anchor.Annotation<DocxParagraphDrawingOwner>(),
             TextSource = anchor.Annotation<DocxDrawingTextSource>(),
+            SourcePartName = sourcePartName,
             Revisions = RevisionList(revision),
             TextBoxBodyElements = textBoxBodyElements
         };

@@ -344,7 +344,7 @@ internal sealed partial class DocxLayoutEngine
                     Math.Max(1d, width - firstInset - rightInset), Math.Max(1d, width - nextInset - rightInset),
                     sourceInset * paragraphSpacingScale, sourceHeight * factor * paragraphSpacingScale,
                     paragraphSpacingScale, cancellationToken, out var measured, defaultTabStopPoints: defaultTabStopPoints,
-                    pageNumber: pageNumber, pageCount: pageCount, allowStaticFallback: true))
+                    pageNumber: pageNumber, pageCount: pageCount, allowStaticFallback: true, bindDrawingPositions: true))
                 {
                     for (int index = 0; index < measured.Count; index++)
                     {
@@ -355,7 +355,7 @@ internal sealed partial class DocxLayoutEngine
                         double align = ResolveOrderedInlineAlignment(line, paragraph.Alignment, available);
                         var placed = PlaceOrderedInlineLine(paragraph, line, x + inset + align, x, cursorY,
                             size, paragraphSpacingScale, pageNumber.Physical, null, paragraphIndex, index,
-                            DocxStoryId.HeaderOrFooter(isHeader, story.VariantType));
+                            DocxStoryId.HeaderOrFooter(isHeader, story.VariantType), cancellationToken);
                         lines.Add(placed.Line with { SingleLineHeight = sourceHeight,
                             ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, HasFollowingParagraphShading(story.BodyElements, elementIndex), x, width, placed.Line.X,
                                 line.BaselineInset, line.OccupiedHeight, paragraphSpacingScale,
@@ -390,12 +390,24 @@ internal sealed partial class DocxLayoutEngine
                 // RV05: ordered inline atoms (static header/footer path). Affined images in
                 // text-mixed paragraphs attach to wrapped lines at run position.
                 DocxMidLinePlan? staticMidLinePlan = CreateStaticMidLinePlan(paragraph, spans, staticLines, width, isHeader, staticMetrics, unscaledLineMetrics, paragraphSpacingScale, cancellationToken);
+                var drawingPositions = ProjectDrawingTextPositions(paragraph, spans, paragraphSpacingScale, cancellationToken);
+                int nextDrawingPosition = 0;
                 for (int staticLineIndex = 0; staticLineIndex < staticLines.Length; staticLineIndex++)
                 {
                     DocxWrappedTextLine line = staticLines[staticLineIndex];
                     cancellationToken.ThrowIfCancellationRequested();
+                    int nextLineStart = staticLineIndex + 1 < staticLines.Length
+                        ? staticLines[staticLineIndex + 1].SourceTextStart : int.MaxValue;
                     if (line.Spans.Count == 0)
                     {
+                        // The legacy static path has no placed frame for an
+                        // empty line, so its anchors cannot attach to later ink.
+                        while (nextDrawingPosition < drawingPositions.Count &&
+                            drawingPositions[nextDrawingPosition].Offset < nextLineStart)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            nextDrawingPosition++;
+                        }
                         continue;
                     }
 
@@ -524,6 +536,9 @@ internal sealed partial class DocxLayoutEngine
                         Story: DocxStoryId.HeaderOrFooter(isHeader, story.VariantType),
                         LineHeightSource: staticLineHeightSource, SourceBlockIndex: null, EndsWithIntraTokenBreak: line.EndsWithIntraTokenBreak, SingleLineHeight: staticSingleLineHeight, ListLabelSingleLineHeight: null, BodyWindowsLineHeight: null, ListLabelWindowsLineHeight: null, EffectiveLineSpacingFactor: null, LineSpacingFactorFloorApplied: null, EmitsTerminalParagraphMark: false)
                     { OccupiedLineBox = staticOccupiedLineBox,
+                        DrawingTextPositions = PlaceDrawingTextPositions(drawingPositions, ref nextDrawingPosition,
+                            nextLineStart, lineX, lineWidth, isHeader || unscaledLineMetrics is not null
+                                ? cursorY - staticBaselineY : ascender, emissionSegments, cancellationToken),
                         ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, HasFollowingParagraphShading(story.BodyElements, elementIndex), x, width, lineX,
                             cursorY - staticBaselineY + extraAbove, staticLineHeight + extraAbove,
                             paragraphSpacingScale, staticLineIndex == staticLines.Length - 1 ? spacingProfile.ParagraphAfterSpacing : 0d,

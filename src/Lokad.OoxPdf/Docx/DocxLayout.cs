@@ -1803,9 +1803,7 @@ internal sealed partial class DocxLayoutEngine
                     firstBodyLineBaselineOffset ??= baseInset;
                     firstDocumentBodyBaselineOffset ??= baseInset;
                     var sourceCursor = new DocxInlineSourceCursor();
-                    var orderedDrawingPositions = paragraphSpacingScale == 1d && paragraph.InlineContent is not null &&
-                        paragraph.DrawingTextPositions.Count != 0
-                        ? MeasureDrawingTextPositions(paragraph.DrawingTextPositions, atoms.Fragments, cancellationToken) : [];
+                    var orderedDrawingPositions = MeasureDrawingTextPositions(atoms, cancellationToken);
                     int nextDrawingPosition = 0;
                     var bound = atoms;
                     var boundPage = CurrentPageNumber();
@@ -1920,10 +1918,11 @@ internal sealed partial class DocxLayoutEngine
                         double inset = index == 0 ? firstInset : nextInset;
                         double available = Math.Max(1d, width - inset - rightInset);
                         double align = ResolveOrderedInlineAlignment(line, effective.Alignment, available);
+                        line = BindOrderedDrawingPositions(line, orderedDrawingPositions, ref nextDrawingPosition,
+                            cancellationToken);
                         var placed = PlaceOrderedInlineLine(paragraph, line, x + inset + align, x, cursorY - anchorInset,
-                            bodyLine.FontSize, paragraphSpacingScale, pages.Count + 1, elementIndex, 0, index, DocxStoryId.Body(),
-                            TakeOrderedDrawingPositions(orderedDrawingPositions, line.EndCursor,
-                                ref nextDrawingPosition, cancellationToken), cancellationToken);
+                            bodyLine.FontSize, paragraphSpacingScale, pages.Count + 1, elementIndex, 0, index,
+                            DocxStoryId.Body(), cancellationToken);
                         currentItems.Add(placed.Line with
                         {
                             // Text-bearing rows retain their typographic origin.
@@ -1980,8 +1979,7 @@ internal sealed partial class DocxLayoutEngine
                         paragraphFontSize, textMeasurer, paragraphSpacingScale, defaultTabStopPoints, CurrentPageNumber(), cancellationToken)
                     : null;
                 bool canResumeText = paragraph.Equations.Count == 0 && paragraph.Images.Count == 0 && paragraph.InlineTextBoxes.Count == 0;
-                var drawingPositions = canResumeText && paragraphSpacingScale == 1d
-                    ? ProjectDrawingTextPositions(paragraph.DrawingTextPositions, textSpans, cancellationToken) : [];
+                var drawingPositions = ProjectDrawingTextPositions(paragraph, textSpans, paragraphSpacingScale, cancellationToken);
                 int nextDrawingPosition = 0;
                 bool HasMovedPageCounter(int index) => index == 0 && wrappedPage != CurrentPageNumber() &&
                     paragraph.Runs.Any(run => run.FieldKind == DocxFieldKind.Page);
@@ -1997,7 +1995,7 @@ internal sealed partial class DocxLayoutEngine
                         wrappedPage = CurrentPageNumber();
                         textSpans = CreateTextSpans(paragraph.Runs, wrappedPage, null);
                         if (drawingPositions.Count != 0)
-                            drawingPositions = ProjectDrawingTextPositions(paragraph.DrawingTextPositions, textSpans, cancellationToken);
+                            drawingPositions = ProjectDrawingTextPositions(paragraph, textSpans, paragraphSpacingScale, cancellationToken);
                         sourceStart = 0;
                     }
                     double firstWidth = Math.Max(1d, width - (index == 0 ? textStartOffset : continuationTextStartOffset) - rightInset);

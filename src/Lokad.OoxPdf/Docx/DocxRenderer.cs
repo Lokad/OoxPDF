@@ -1028,14 +1028,15 @@ internal sealed partial class DocxRenderer
         ReportEquationDiagnostics(document, EnumeratePaintedEquations(layout, cancellationToken), diagnosticSink, cancellationToken, layout);
         if (diagnosticSink is not null && !document.ReportedUnsupportedFloatingDrawing)
         {
-            foreach (var drawing in layout.FloatingDrawings)
+            foreach (var drawing in layout.FloatingDrawings.Concat(layout.StaticFloatingDrawings))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!drawing.Drawing.NeedsSourcePosition || drawing.PlacedX is not null && drawing.PlacedTop is not null)
                     continue;
                 diagnosticSink(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_FLOATING_DRAWING", OoxPdfSeverity.Warning,
                     "Unsupported DOCX feature 'floating drawing' was detected and ignored or approximated.",
-                    document.MainPartName, SlideIndex: null, PageIndex: null, Feature: "floating drawing", Fallback: "Ignored"));
+                    drawing.Drawing.SourcePartName ?? document.MainPartName, SlideIndex: null, PageIndex: null,
+                    Feature: "floating drawing", Fallback: "Ignored"));
                 break;
             }
         }

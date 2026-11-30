@@ -26,6 +26,7 @@ internal sealed record DocxMeasuredInlineLine(IReadOnlyList<DocxMeasuredInlineFr
     public double LeadingTabAdvance { get; init; }
     public DocxInlineSourceCursor EndCursor { get; init; }
     public IReadOnlyList<DocxTextSegmentLayout> ListLabelSegments { get; init; } = [];
+    public ReadOnlyMemory<DocxMeasuredDrawingTextPosition> DrawingTextPositions { get; init; }
 }
 // A cursor commits consumed source only after its container admits the line.
 // A split counter retains the value bound when its first digits were placed.
@@ -167,7 +168,7 @@ internal sealed partial class DocxLayoutEngine
             physicalTextBaselineInset: physicalBaseline,
             leadingDecimalTab: context.TextMeasurer is not null &&
                 ResolveImplicitCellDecimalStop(cell, paragraph, scale, context.CancellationToken) is { } stop
-                ? (stop, firstFrameWidth) : null);
+                ? (stop, firstFrameWidth) : null, bindDrawingPositions: true);
 
         bool HasMediaFrame(DocxMeasuredInlineFragment fragment)
         {
@@ -181,7 +182,7 @@ internal sealed partial class DocxLayoutEngine
         DocxParagraph paragraph, DocxMeasuredInlineLine measured,
         double x, double frameOriginX, double top, double fontSize, double scale, int pageIndex,
         int? sourceBlock, int? sourceParagraph, int sourceLine, DocxStoryId story,
-        ReadOnlySpan<DocxMeasuredDrawingTextPosition> drawingPositions = default, CancellationToken token = default)
+        CancellationToken token = default)
     {
         var segments = new List<DocxTextSegmentLayout>();
         segments.AddRange(measured.ListLabelSegments.Select(segment => segment with { X = frameOriginX + segment.X }));
@@ -189,6 +190,7 @@ internal sealed partial class DocxLayoutEngine
         var boxes = new List<DocxInlineTextBoxLayout>();
         var equations = new List<DocxInlineMathPlacement>();
         List<DocxInlineSourceExtent>? sourceExtents = DocxInlineContent.RequiresMeasuredSourceRanges(paragraph) ? new() : null;
+        var drawingPositions = measured.DrawingTextPositions.Span;
         List<DocxPlacedDrawingTextPosition>? placedDrawingPositions = drawingPositions.IsEmpty ? null : [];
         int nextDrawingPosition = 0;
         var text = new System.Text.StringBuilder();
@@ -260,17 +262,20 @@ internal sealed partial class DocxLayoutEngine
 
     // Measure a boundary without adding an atom. The same source cursor that
     // admits the line determines when that boundary becomes placed.
-    private static DocxMeasuredDrawingTextPosition[] MeasureDrawingTextPositions(
-        IReadOnlyList<DocxDrawingTextPosition> sources, IReadOnlyList<DocxMeasuredInlineFragment> atoms,
+    private static DocxMeasuredDrawingTextPosition[] MeasureDrawingTextPositions(DocxMeasuredInlineAtoms atoms,
         CancellationToken token)
     {
+        var paragraph = atoms.Paragraph;
+        var sources = paragraph.DrawingTextPositions;
+        if (atoms.Scale != 1d || paragraph.InlineContent is null || sources.Count == 0) return [];
+        var fragments = atoms.Fragments;
         var result = new List<DocxMeasuredDrawingTextPosition>(sources.Count);
         int nextAtom = 0;
         foreach (var source in sources)
         {
             token.ThrowIfCancellationRequested();
             if (source.InlineItemIndex is not int itemIndex) continue;
-            while (nextAtom < atoms.Count && atoms[nextAtom].SourceItemIndex < itemIndex)
+            while (nextAtom < fragments.Count && fragments[nextAtom].SourceItemIndex < itemIndex)
             {
                 token.ThrowIfCancellationRequested();
                 nextAtom++;
@@ -280,18 +285,19 @@ internal sealed partial class DocxLayoutEngine
         return result.ToArray();
     }
 
-    private static ReadOnlySpan<DocxMeasuredDrawingTextPosition> TakeOrderedDrawingPositions(
-        ReadOnlySpan<DocxMeasuredDrawingTextPosition> positions, DocxInlineSourceCursor end, ref int next,
+    private static DocxMeasuredInlineLine BindOrderedDrawingPositions(DocxMeasuredInlineLine line,
+        DocxMeasuredDrawingTextPosition[] positions, ref int next,
         CancellationToken token)
     {
         int first = next;
+        var end = line.EndCursor;
         int exclusiveAtom = end.AtomIndex + (end.TextOffset > 0 ? 1 : 0);
         while (next < positions.Length && positions[next].NextAtomIndex < exclusiveAtom)
         {
             token.ThrowIfCancellationRequested();
             next++;
         }
-        return positions[first..next];
+        return next == first ? line : line with { DrawingTextPositions = positions.AsMemory(first, next - first) };
     }
 
     // Wrapping splits a source run into word atoms. Painting retains one glyph
@@ -342,14 +348,16 @@ internal sealed partial class DocxLayoutEngine
         [NotNullWhen(true)] out IReadOnlyList<DocxMeasuredInlineLine>? lines,
         double? physicalTextBaselineInset = null, double defaultTabStopPoints = WordDefaultTabStopPoints,
         DocxPageNumber? pageNumber = null, int? pageCount = null, bool allowStaticFallback = false,
-        bool includeInlineTextBoxes = true, (double Position, double FrameWidth)? leadingDecimalTab = null)
+        bool includeInlineTextBoxes = true, (double Position, double FrameWidth)? leadingDecimalTab = null,
+        bool bindDrawingPositions = false)
     {
         lines = null;
         return double.IsFinite(firstWidth) && double.IsFinite(nextWidth) && firstWidth > 0d && nextWidth > 0d &&
             TryMeasureOrderedInlineAtoms(paragraph, equations, measurer, fontSize, baselineInset, lineHeight, scale,
                 token, out var atoms, defaultTabStopPoints, pageNumber, pageCount, allowStaticFallback, physicalTextBaselineInset,
                 includeInlineTextBoxes) &&
-            TryWrapOrderedInlineAtoms(atoms, firstWidth, nextWidth, token, out lines, physicalTextBaselineInset, leadingDecimalTab);
+            TryWrapOrderedInlineAtoms(atoms, firstWidth, nextWidth, token, out lines, physicalTextBaselineInset,
+                leadingDecimalTab, bindDrawingPositions);
     }
 
     internal static bool TryMeasureOrderedInlineAtoms(DocxParagraph paragraph,
@@ -726,9 +734,25 @@ internal sealed partial class DocxLayoutEngine
 
     internal static bool TryWrapOrderedInlineAtoms(DocxMeasuredInlineAtoms atoms, double firstWidth, double nextWidth,
         CancellationToken token, [NotNullWhen(true)] out IReadOnlyList<DocxMeasuredInlineLine>? lines,
-        double? physicalTextBaselineInset = null, (double Position, double FrameWidth)? leadingDecimalTab = null)
-        => TryWrapOrderedInlineAtomsCore(atoms, firstWidth, nextWidth, token, out lines, physicalTextBaselineInset,
-            default, stopAfterFirstLine: false, leadingDecimalTab);
+        double? physicalTextBaselineInset = null, (double Position, double FrameWidth)? leadingDecimalTab = null,
+        bool bindDrawingPositions = false)
+    {
+        if (!TryWrapOrderedInlineAtomsCore(atoms, firstWidth, nextWidth, token, out lines, physicalTextBaselineInset,
+            default, stopAfterFirstLine: false, leadingDecimalTab)) return false;
+        if (!bindDrawingPositions) return true;
+        var positions = MeasureDrawingTextPositions(atoms, token);
+        if (positions.Length == 0) return true;
+
+        var placedLines = lines.ToArray();
+        int next = 0;
+        for (int index = 0; index < placedLines.Length && next < positions.Length; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            placedLines[index] = BindOrderedDrawingPositions(placedLines[index], positions, ref next, token);
+        }
+        lines = placedLines;
+        return true;
+    }
 
     internal static bool TryGetNextOrderedInlineLine(DocxMeasuredInlineAtoms atoms, DocxInlineSourceCursor cursor,
         double firstWidth, double nextWidth, CancellationToken token,

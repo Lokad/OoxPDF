@@ -164,7 +164,7 @@ internal sealed partial class DocxReader
             cancellationToken.ThrowIfCancellationRequested();
             if (EnumerateFloatingAnchors(probeDocument, cancellationToken)
                 .Any(anchor => IsUnsupportedFloatingDrawingAnchor(anchor, probeRelationships,
-                    ReferenceEquals(probeDocument, document), cancellationToken)))
+                    HasDrawingPageOwner(anchor), cancellationToken)))
             {
                 Emit("DOCX_UNSUPPORTED_FLOATING_DRAWING", "floating drawing", probePartName, "Ignored");
             }
@@ -370,7 +370,7 @@ internal sealed partial class DocxReader
     }
 
     private static bool IsUnsupportedFloatingDrawingAnchor(XElement anchor, IReadOnlyDictionary<string, OoxRelationship> relationships,
-        bool bodyDocument, CancellationToken token)
+        bool hasPageOwner, CancellationToken token)
     {
         XElement? extent = anchor.Element(WordprocessingDrawingNamespace + "extent");
         if (!HasPositiveEmuAttribute(extent, "cx") || !HasPositiveEmuAttribute(extent, "cy"))
@@ -384,9 +384,9 @@ internal sealed partial class DocxReader
             return true;
         }
 
-        // The body renderer checks whether this syntax obtained its placed
+        // The renderer checks whether this syntax obtained its placed
         // source frame. Other positioning and payload diagnostics stay here.
-        bool allowSourcePosition = bodyDocument && anchor.Element(WordprocessingDrawingNamespace + "wrapNone") is not null;
+        bool allowSourcePosition = hasPageOwner && anchor.Element(WordprocessingDrawingNamespace + "wrapNone") is not null;
         XElement? horizontal = anchor.Element(WordprocessingDrawingNamespace + "positionH");
         XElement? vertical = anchor.Element(WordprocessingDrawingNamespace + "positionV");
         return !IsSupportedFloatingWrap(anchor) || ReadSimpleAnchorPosition(anchor) is null &&

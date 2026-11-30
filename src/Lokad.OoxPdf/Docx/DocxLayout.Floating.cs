@@ -548,29 +548,34 @@ internal sealed partial class DocxLayoutEngine
         {
             token.ThrowIfCancellationRequested();
             var page = pages[pageIndex];
-            foreach (var item in page.Items)
-            {
-                token.ThrowIfCancellationRequested();
-                if (item is not DocxTextLineLayout { LineHeight: { } height } line ||
-                    line.DrawingTextPositions.Count == 0) continue;
-                int? column = ResolveItemColumnIndex(page, line);
-                foreach (var position in line.DrawingTextPositions)
-                {
-                    token.ThrowIfCancellationRequested();
-                    double top = line.BaselineY + position.BaselineInset;
-                    frames.TryAdd(position.Source, new(pageIndex, column, line.X + position.OffsetX, top, top - height));
-                }
-            }
+            foreach (var (line, _) in DocxTableCellClipGeometry.EnumerateBodyLines(page, token))
+                AddDrawingTextFrames(frames, page, pageIndex, line, token);
         }
         return frames;
+    }
+
+    private static void AddDrawingTextFrames(Dictionary<DocxDrawingTextSource, DocxDrawingTextFrame> frames,
+        DocxLayoutPage page, int pageIndex, DocxTextLineLayout line, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (line.LineHeight is not { } height || line.DrawingTextPositions.Count == 0) return;
+        int? column = ResolveItemColumnIndex(page, line);
+        foreach (var position in line.DrawingTextPositions)
+        {
+            token.ThrowIfCancellationRequested();
+            double top = line.BaselineY + position.BaselineInset;
+            frames.TryAdd(position.Source, new(pageIndex, column, line.X + position.OffsetX, top, top - height));
+        }
     }
 
     // Text wrapping uses offsets in its concatenated, visible spans. Project
     // the authored positions monotonically without adding a wrapping token.
     private static IReadOnlyList<(DocxDrawingTextPosition Source, int Offset)> ProjectDrawingTextPositions(
-        IReadOnlyList<DocxDrawingTextPosition> positions, IReadOnlyList<DocxTextSpan> spans, CancellationToken token)
+        DocxParagraph paragraph, IReadOnlyList<DocxTextSpan> spans, double scale, CancellationToken token)
     {
-        if (positions.Count == 0) return [];
+        var positions = paragraph.DrawingTextPositions;
+        if (positions.Count == 0 || scale != 1d || paragraph.Images.Count != 0 ||
+            paragraph.Equations.Count != 0 || paragraph.InlineTextBoxes.Count != 0) return [];
         var result = new (DocxDrawingTextPosition Source, int Offset)[positions.Count];
         int spanIndex = 0, prefix = 0;
         for (int index = 0; index < positions.Count; index++)
@@ -675,6 +680,7 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations)
     {
         Dictionary<DocxParagraphDrawingOwner, (DocxPlacedDrawingAnchor Anchor, DocxStaticAnchorY Frame, PdfRectangle Clip)>? cellAnchors = null;
+        Dictionary<DocxDrawingTextSource, DocxDrawingTextFrame>? textFrames = null;
         foreach (DocxFloatingDrawing drawing in selectedDrawings.Drawings)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -707,6 +713,21 @@ internal sealed partial class DocxLayoutEngine
                     }
                 }
             }
+            DocxDrawingTextFrame? textFrame = null;
+            if (placedStory is not null && paragraphSpacingScale == 1d && drawing.NeedsSourcePosition &&
+                drawing.WrapKind == DocxFloatingWrapKind.None && drawing.TextSource is { } source)
+            {
+                if (textFrames is null)
+                {
+                    textFrames = new();
+                    foreach (var line in placedStory.TextLines)
+                        AddDrawingTextFrames(textFrames, page, pageIndex, line, cancellationToken);
+                    foreach (var row in placedStory.TableRows)
+                    foreach (var (line, _) in DocxTableCellClipGeometry.EnumerateCellLines(row, null, cancellationToken))
+                        AddDrawingTextFrames(textFrames, page, pageIndex, line, cancellationToken);
+                }
+                if (textFrames.TryGetValue(source, out var frame)) textFrame = frame;
+            }
             yield return CreateFloatingDrawingLayout(
                 drawing,
                 page,
@@ -722,7 +743,8 @@ internal sealed partial class DocxLayoutEngine
                 paragraphSpacingScale: paragraphSpacingScale,
                 cancellationToken: cancellationToken,
                 unscaledTextMeasurer: unscaledTextMeasurer,
-                mathEquations: mathEquations) with { StaticAnchorY = anchorY, StaticCellClip = cellClip };
+                mathEquations: mathEquations,
+                textFrame: textFrame) with { StaticAnchorY = anchorY, StaticCellClip = cellClip };
         }
     }
 
