@@ -815,8 +815,11 @@ internal static partial class SvgTextTests
             """);
         string inline = Svg("""
             <defs><rect id="chip" width="44" height="24" fill="cyan"/></defs>
-            <rect width="44" height="24" fill="red" transform="translate(800 0)" style="transform:MaTrIx(1, 0, 0, 1, 24, 20)"/>
-            <g style="transform:matrix(1, 0, .25, 1, 88, 20)"><rect width="44" height="24" fill="lime"/></g>
+            <rect width="44" height="24" fill="red" transform="translate(800 0)"
+                style="transform:MaTrIx(1, 0, 0, 1, 24, 20); transform:matrix(1,0,0,1,800%,0) !important"/>
+            <g transform="translate(800 0)" style="transform:matrix(1,0,0,1,800px,0) !important; transform:matrix(1, 0, .25, 1, 88, 20)">
+                <rect width="44" height="24" fill="lime"/>
+            </g>
             <use href="#chip" x="55" y="12" style="transform:matrix(1, 0, 0, 1, 130, 20) !important; transform:none"/>
             <rect width="44" height="24" fill="blue" transform="translate(246 20)" style="transform:matrix(1,0,0,1,800%,0)"/>
             <rect width="44" height="24" fill="yellow" transform="translate(304 20)"

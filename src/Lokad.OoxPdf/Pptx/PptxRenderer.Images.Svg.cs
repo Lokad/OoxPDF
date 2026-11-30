@@ -1625,7 +1625,8 @@ internal sealed partial class PptxRenderer
             return !TryReadSvgGeometryValue(element, property, value, percentageBasis: null, out _);
         }
 
-        return IsMalformedSvgPaintValue(property, value);
+        return (property == "transform" && HasValidSvgInlineMatrixSyntax(value) is false) ||
+            IsMalformedSvgPaintValue(property, value);
     }
 
     private static bool IsMalformedSvgPaintValue(string property, string value) =>
@@ -3995,24 +3996,34 @@ internal sealed partial class PptxRenderer
         transform = null;
         if (IsSvgInlineIdentityTransform(value)) return true;
 
-        if (!value.StartsWith("matrix(", StringComparison.OrdinalIgnoreCase) || value[^1] != ')' ||
+        if (HasValidSvgInlineMatrixSyntax(value) is not true ||
             ReadSvgPresentationAttribute(element, style, "transform-origin") is not null ||
             ReadSvgPresentationAttribute(element, style, "transform-box") is { } box &&
                 !IsSvgNonInheritedDefault(box.AsSpan().Trim())) return false;
 
-        // The CSS function requires six comma-separated numbers. After checking
-        // its syntax, use the same matrix composition as the SVG attribute.
-        ReadOnlySpan<char> numbers = value.AsSpan(7, value.Length - 8);
-        Span<Range> arguments = stackalloc Range[6];
-        if (numbers.Split(arguments, ',') != arguments.Length) return false;
-        foreach (Range argument in arguments)
-        {
-            if (!double.TryParse(numbers[argument], NumberStyles.Float, CultureInfo.InvariantCulture, out double number) ||
-                !double.IsFinite(number)) return false;
-        }
-
         transform = value.StartsWith("matrix(", StringComparison.Ordinal) ? value : "matrix" + value[6..];
         return true;
+    }
+
+    private static bool? HasValidSvgInlineMatrixSyntax(string value)
+    {
+        if (!value.StartsWith("matrix(", StringComparison.OrdinalIgnoreCase) || value[^1] != ')') return null;
+
+        ReadOnlySpan<char> numbers = value.AsSpan(7, value.Length - 8);
+        // Leave expressions, escaped tokens and transform lists to the ordinary fallback.
+        if (numbers.ContainsAny('(', ')', '\\')) return null;
+
+        Span<Range> arguments = stackalloc Range[6];
+        if (numbers.Split(arguments, ',') != arguments.Length) return false;
+        bool? valid = true;
+        foreach (Range argument in arguments)
+        {
+            if (!double.TryParse(numbers[argument], NumberStyles.Float, CultureInfo.InvariantCulture, out double number))
+                return false;
+            if (!double.IsFinite(number)) valid = null;
+        }
+
+        return valid;
     }
 
     private static bool IsSvgInlineIdentityTransform(ReadOnlySpan<char> text) =>
