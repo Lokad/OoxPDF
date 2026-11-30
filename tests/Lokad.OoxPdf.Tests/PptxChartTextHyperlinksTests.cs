@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Fonts;
@@ -402,6 +403,51 @@ internal static partial class PptxChartTextHyperlinksTests
 
         PdfPage Render(string boundary) =>
             RenderChartTitlePage("", AxisTitleRelationships, AxisTitleChart("l", north + boundary + sales, layout), resolver).Pages.Single();
+    }
+
+    public static void PptxManualChartTitlesReportVerticallyClippedGlyphs()
+    {
+        const string id = "PPTX_CHART_TITLE_TEXT_CLIPPED";
+        const string caption = "Manual caption";
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (bool axis in new[] { false, true })
+        foreach (var (height, alpha, expected) in new[]
+        {
+            ("0.2", "100000", true), ("0.52", "100000", false), ("0.2", "0", false)
+        })
+        {
+            string layout = $$"""
+                <c:layout><c:manualLayout><c:x val="0.15"/><c:y val="0.18"/>
+                  <c:wMode val="factor"/><c:hMode val="factor"/><c:w val="0.7"/><c:h val="{{height}}"/>
+                </c:manualLayout></c:layout>
+                """;
+            string run = $$"""
+                <a:r><a:rPr sz="1400" b="0"><a:solidFill><a:srgbClr val="000000"><a:alpha val="{{alpha}}"/></a:srgbClr></a:solidFill></a:rPr>
+                  <a:t>{{caption}}</a:t></a:r>
+                """;
+            var chart = XElement.Parse(AxisTitleChart("l", run, layout));
+            if (!axis)
+            {
+                XElement title = chart.Descendants(c + "title").Single();
+                title.Remove();
+                chart.Element(c + "chart")!.AddFirst(title);
+            }
+
+            var (pages, diagnostics) = RenderChartTitlePage("", null, chart.ToString(), resolver);
+            var warnings = diagnostics.Where(item => item.Id == id).ToArray();
+            TestAssert.Equal(expected ? 1 : 0, warnings.Length);
+            if (expected)
+            {
+                var warning = warnings.Single();
+                TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+                TestAssert.Equal("/ppt/charts/chart1.xml", warning.PartName);
+                TestAssert.Equal(1, warning.SlideIndex);
+                TestAssert.Equal(axis ? "axis title" : "chart title", warning.Feature);
+            }
+            if (alpha != "0")
+                PortableRenderingTests.ReadPaintedSourceLabel(pages.Single(), caption, fontPrefix: axis ? "CAT" : "CT");
+        }
     }
 
     private const string AxisTitleRelationships = """

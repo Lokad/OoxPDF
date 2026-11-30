@@ -7242,6 +7242,7 @@
       "=PptxDefaultAxisTitlesKeepAuthoredLinesInTheirBands",
       "=PptxDefaultBarTopAxisTitleUsesMeasuredInkBand",
       "=PptxManualAxisTitleKeepsAuthoredLinesAndLinkedInk",
+      "=PptxManualChartTitlesReportVerticallyClippedGlyphs",
       "=PptxRotatedAxisTitleRunsSharePaintAndNavigationFrame",
       "=PptxChartTitleLinksCoverVisibleFallbackGlyphInk",
       "=PortableRenderingRichChartTitleKeepsAuthoredLinesAndTheirLinks",

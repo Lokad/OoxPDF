@@ -47,7 +47,9 @@ internal sealed partial class PptxRenderer
                 : await MeasureChartTitlePaintBoxAsync(runs, style, fontResolver).ConfigureAwait(false);
             RenderChartShapeStyle(graphics, paintBox.X, paintBox.Y, paintBox.Width, paintBox.Height, titleShape);
         }
-        var titlePaint = await RenderChartTextRunsAsync(runs, graphics, chartFonts, "CT", fontResolver, diagnosticSink, titleLinks).ConfigureAwait(false);
+        var titlePaint = await RenderChartTextRunsAsync(runs, graphics, chartFonts, "CT", fontResolver, diagnosticSink,
+            titleLinks, titleManualLayoutApplied && diagnosticSink is not null
+                ? ManualTitleClipWarning(sceneChart, context.SlideNumber, "chart title") : null).ConfigureAwait(false);
         AddChartTextRunHyperlinkAnnotations(titleLinks, sceneChart, context, titlePaint, linkAnnotations, reportedHyperlinkIds);
     }
 
@@ -163,10 +165,16 @@ internal sealed partial class PptxRenderer
             await AddMeasuredChartTitleRunsAsync(runs, text, titleLines, measuredHeight, titleBox,
                 manualLayout: true, style, fontResolver, axisLinks).ConfigureAwait(false);
             var axisPaint = await RenderChartTextRunsAsync(runs, graphics, chartFonts, "CAT", fontResolver, diagnosticSink,
-                axisLinks).ConfigureAwait(false);
+                axisLinks, diagnosticSink is not null ? ManualTitleClipWarning(sceneChart, context.SlideNumber, "axis title") : null)
+                .ConfigureAwait(false);
             AddChartTextRunHyperlinkAnnotations(axisLinks, sceneChart, context, axisPaint, linkAnnotations, reportedHyperlinkIds);
         }
     }
+
+    private static OoxPdfDiagnostic ManualTitleClipWarning(PptxSceneChart chart, int slideNumber, string title) =>
+        new("PPTX_CHART_TITLE_TEXT_CLIPPED", OoxPdfSeverity.Warning,
+            $"Text in the manually placed {title} extends beyond its vertical clip.",
+            chart.TargetPartName, SlideIndex: slideNumber, PageIndex: null, Feature: title, Fallback: "Clipped");
 
     private static async ValueTask RenderDefaultChartAxisTitlesAsync(
         PptxTheme theme,

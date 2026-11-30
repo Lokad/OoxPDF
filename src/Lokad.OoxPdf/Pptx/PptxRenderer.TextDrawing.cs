@@ -20,7 +20,8 @@ internal sealed partial class PptxRenderer
         string resourcePrefix,
         PresentationFontResolver? fontResolver,
         Action<OoxPdfDiagnostic>? diagnosticSink,
-        List<ChartTextRunLink>? links = null)
+        List<ChartTextRunLink>? links = null,
+        OoxPdfDiagnostic? verticalClipWarning = null)
     {
         if (runs.Count == 0)
         {
@@ -34,7 +35,9 @@ internal sealed partial class PptxRenderer
         runs = await SplitRunsByResolvedTypefaceAsync(runs, fontResolver, diagnosticSink, cancellationToken, links).ConfigureAwait(false);
 
         RenderedFonts renderedFonts = await CreateRenderedFontsAsync(runs, fontResolver, resourcePrefix, cancellationToken, diagnosticSink, chartFonts).ConfigureAwait(false);
-        DrawTextRunsWithFonts(runs, graphics, renderedFonts.Fonts, cancellationToken);
+        bool clipped = DrawTextRunsWithFonts(runs, graphics, renderedFonts.Fonts, cancellationToken,
+            verticalClipWarning is not null && diagnosticSink is not null);
+        if (clipped) diagnosticSink?.Invoke(verticalClipWarning!);
         chartFonts.AddRange(renderedFonts.Resources);
         return (runs, renderedFonts.Fonts);
     }
@@ -572,11 +575,13 @@ internal sealed partial class PptxRenderer
         return substituted;
     }
 
-    private static void DrawTextRunsWithFonts(IReadOnlyList<TextRun> textRuns, PdfGraphicsBuilder graphics, IReadOnlyDictionary<FontRequest, RenderedFont> fonts, CancellationToken cancellationToken)
+    private static bool DrawTextRunsWithFonts(IReadOnlyList<TextRun> textRuns, PdfGraphicsBuilder graphics,
+        IReadOnlyDictionary<FontRequest, RenderedFont> fonts, CancellationToken cancellationToken, bool checkVerticalClip)
     {
         DrawHighlightRunsWithFonts();
         textRuns = CoalesceAdjacentTextRuns(textRuns, highlightsOnly: false);
         textRuns = CoalesceUnderlineRuns(textRuns);
+        bool clipped = false;
         foreach (TextRun run in textRuns)
         {
             if (fonts.TryGetValue(FontRequestForRun(run), out RenderedFont rendered))
@@ -589,12 +594,16 @@ internal sealed partial class PptxRenderer
                 {
                     graphics.SaveState();
                     PrepareTextPaint(graphics, run);
-                    DrawEmbeddedGlyphs(graphics, BuildTextGlyphRun(rendered.ResourceName, embedded, run,
-                        rendered.SyntheticBold, rendered.SyntheticItalic));
+                    var glyphRun = BuildTextGlyphRun(rendered.ResourceName, embedded, run,
+                        rendered.SyntheticBold, rendered.SyntheticItalic);
+                    DrawEmbeddedGlyphs(graphics, glyphRun);
                     graphics.RestoreState();
+                    if (checkVerticalClip && !clipped && glyphRun is not null)
+                        clipped = HasVerticallyClippedGlyphs(glyphRun, cancellationToken);
                 }
             }
         }
+        return clipped;
 
         void DrawHighlightRunsWithFonts()
         {
@@ -619,6 +628,25 @@ internal sealed partial class PptxRenderer
                 }
             }
         }
+    }
+
+    private static bool HasVerticallyClippedGlyphs(TextGlyphRun glyphRun, CancellationToken cancellationToken)
+    {
+        TextRun run = glyphRun.Source;
+        if (run.Alpha <= 0d || HasTextTransform(run) || run.GlyphRotationQuarterTurns != 0) return false;
+
+        var font = glyphRun.Font.Font;
+        double scale = glyphRun.PdfFontSize / font.UnitsPerEm;
+        double bottom = run.ClipY - PptxTextMetricRules.CoordinateTolerance;
+        double top = run.ClipY + run.ClipHeight + PptxTextMetricRules.CoordinateTolerance;
+        foreach (TextGlyphAtom glyph in glyphRun.Glyphs)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (font.TryGetGlyphBounds(glyph.GlyphId, out var bounds) && bounds.YMin < bounds.YMax &&
+                (glyphRun.BaselineY + bounds.YMin * scale < bottom || glyphRun.BaselineY + bounds.YMax * scale > top))
+                return true;
+        }
+        return false;
     }
 
     private static void DrawTextSpansWithFonts(IReadOnlyList<PptxPositionedTextSpan> textSpans, PdfGraphicsBuilder graphics, IReadOnlyDictionary<FontRequest, RenderedFont> fonts, PptxTextHyperlinkScope? hyperlinkScope, CancellationToken cancellationToken)
