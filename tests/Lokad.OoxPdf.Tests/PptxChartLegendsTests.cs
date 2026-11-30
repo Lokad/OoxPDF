@@ -244,27 +244,25 @@ internal static partial class PptxChartLegendsTests
     {
         const string title = "Manual Value Axis";
         const string layout = """
-            <c:layout><c:manualLayout><c:x val="0.125"/><c:y val="0.125"/>
-              <c:wMode val="factor"/><c:hMode val="factor"/><c:w val="0.625"/><c:h val="0.5"/>
+            <c:layout><c:manualLayout><c:wMode val="factor"/><c:hMode val="factor"/>
+              <c:x val="0.125"/><c:y val="0.125"/><c:w val="0.625"/><c:h val="0.5"/>
             </c:manualLayout></c:layout>
             """;
         PdfPage page = RenderStyledAxes("", StyledAxisTitle(title, layout), new PortableRenderingTests.PinnedResolver());
-        // The authored title uses fractions of a 288 × 216 pt chart at x=72, top=468.
-        var frame = new PdfRectangle(108, 333, 180, 108);
+        // An intrinsically sized title uses the enclosing chart's physical clip.
+        var frame = new PdfRectangle(72, 252, 288, 216);
         var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, title, fontPrefix: "CAT", requiredClip: frame);
         TestAssert.True(glyphs.All(glyph => Math.Abs(glyph.Origin.Y - glyphs[0].Origin.Y) < .01d) &&
             glyphs[^1].Origin.X > glyphs[0].Origin.X, "The manual title paints on one horizontal baseline.");
         TestAssert.True(glyphs.All(glyph => Math.Abs(glyph.Size - 14.04d) < .001d),
             "The value axis role supplies the font size of every title glyph.");
 
-        const string clip = "108 333 180 108 re W* n";
-        int start = page.Content.IndexOf(clip, StringComparison.Ordinal);
-        TestAssert.True(start >= 0, "The manual title has its authored clip.");
-        int end = page.Content.IndexOf("\nQ", start, StringComparison.Ordinal);
-        TestAssert.True(end > start, "The manual title restores the graphics state.");
-        string titlePaint = page.Content[start..end];
-        TestAssert.True(Regex.IsMatch(titlePaint, @"BT\s+0 0\.333 0\.667 rg\s+/CAT[0-9]+ 14\.04 Tf"),
+        Match textPaint = Regex.Match(page.Content, @"BT\s+0 0\.333 0\.667 rg\s+/CAT[0-9]+ 14\.04 Tf");
+        TestAssert.True(textPaint.Success,
             "The value axis role supplies the title text color.");
+        int end = page.Content.IndexOf("\nQ", textPaint.Index, StringComparison.Ordinal);
+        TestAssert.True(end > textPaint.Index, "The manual title restores the graphics state.");
+        string titlePaint = page.Content[textPaint.Index..end];
         TestAssert.Equal(2, PptxTests.CountFilledDecorationPaths(titlePaint, @"0 0\.333 0\.667"));
     }
 
