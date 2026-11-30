@@ -972,6 +972,9 @@ internal sealed partial class DocxLayoutEngine
         {
             "page" => new DocxAnchorReferenceFrame(0d, page.Width),
             "margin" => new DocxAnchorReferenceFrame(page.MarginLeft, page.Width - page.MarginRight),
+            "leftmargin" => new DocxAnchorReferenceFrame(0d, page.MarginLeft),
+            // The review lane reserves body width without moving the physical margin band.
+            "rightmargin" => new DocxAnchorReferenceFrame(page.Width - page.MarginRight + page.MarkupMarginReservePoints, page.Width),
             "column" when page.ColumnFrames.Count == 1 => new DocxAnchorReferenceFrame(page.ColumnFrames[0].X, page.ColumnFrames[0].X + page.ColumnFrames[0].Width),
             "column" when sourceBlock?.FirstColumnIndex is { } columnIndex && columnIndex >= 0 && columnIndex < page.ColumnFrames.Count =>
                 new DocxAnchorReferenceFrame(page.ColumnFrames[columnIndex].X, page.ColumnFrames[columnIndex].X + page.ColumnFrames[columnIndex].Width),
@@ -993,6 +996,8 @@ internal sealed partial class DocxLayoutEngine
         {
             "page" => new DocxAnchorReferenceFrame(page.Height, 0d),
             "margin" => new DocxAnchorReferenceFrame(page.Height - page.MarginTop, page.MarginBottom),
+            "topmargin" => new DocxAnchorReferenceFrame(page.Height, page.Height - page.MarginTop),
+            "bottommargin" => new DocxAnchorReferenceFrame(page.MarginBottom, 0d),
             "paragraph" when sourceBlock is not null => new DocxAnchorReferenceFrame(sourceBlock.VerticalTop, sourceBlock.VerticalBottom),
             _ => null
         };

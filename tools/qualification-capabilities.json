@@ -19381,6 +19381,7 @@
     "=DocxGlyphlessInlinePicturesAndBoxesFollowSourceOrder",
     "DocxGlyphlessFloatingImagePaintsWithoutFontPrograms",
     "DocxGlyphlessFloatingFramesMatchAnExplicitFontControl",
+    "=DocxFloatingPicturesUseFixedPageMarginFrames",
     "DocxGlyphlessAnchorsFollowBlankSlotsAndPageBreaks",
     "=DocxFloatingImagesFollowTheirEmittedFlowBlocks",
     "=DocxFloatingPictureLinksFollowPaintedViewports",

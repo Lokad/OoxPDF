@@ -35,6 +35,55 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxFloatingPicturesUseFixedPageMarginFrames()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XDocument document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement anchor = document.Descendants(wp + "anchor").Single();
+        anchor.Element(wp + "extent")!.SetAttributeValue("cx", 24 * 12700);
+        anchor.Element(wp + "extent")!.SetAttributeValue("cy", 16 * 12700);
+        anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapNone"));
+        XElement margins = document.Descendants(w + "pgMar").Single();
+        margins.SetAttributeValue(w + "left", 1680);
+        margins.SetAttributeValue(w + "right", 1200);
+        margins.SetAttributeValue(w + "top", 960);
+        margins.SetAttributeValue(w + "bottom", 1920);
+        var resolver = new EmptyProgramResolver();
+
+        foreach (var (mode, geometry) in Views().Append((OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.ReserveMarkupMargin)))
+        foreach (var (horizontal, vertical, placement, x, y) in new[]
+        {
+            ("leftMargin", "topMargin", "align", 30, 16),
+            ("rightMargin", "bottomMargin", "align", 570, 736),
+            ("rightMargin", "bottomMargin", "posOffset", 564, 703)
+        })
+        {
+            string control = WritePosition("page", "page", "posOffset", x * 12700, y * 12700);
+            string relative = placement == "align"
+                ? WritePosition(horizontal, vertical, placement, "center", "center")
+                : WritePosition(horizontal, vertical, placement, 12 * 12700, 7 * 12700);
+            PdfPage expected = Render(control, resolver, mode, geometry).Single();
+            PdfPage actual = Render(relative, resolver, mode, geometry).Single();
+            double[] frame = PaintedFrame(actual);
+            TestAssert.True(frame.SequenceEqual(PaintedFrame(expected)), "The margin band and page coordinate describe the same painted frame.");
+            TestAssert.Equal(expected.Content, actual.Content);
+        }
+
+        string WritePosition(string horizontal, string vertical, string placement, object x, object y)
+        {
+            XElement h = anchor.Element(wp + "positionH")!;
+            XElement v = anchor.Element(wp + "positionV")!;
+            h.SetAttributeValue("relativeFrom", horizontal);
+            v.SetAttributeValue("relativeFrom", vertical);
+            h.ReplaceNodes(new XElement(wp + placement, x));
+            v.ReplaceNodes(new XElement(wp + placement, y));
+            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+            return TestFixtures.WriteTempPackage(".docx", parts);
+        }
+    }
+
     public static void DocxGlyphlessTablePicturesSurviveNestedCellsAndHeaders()
     {
         byte[] png = TestFixtures.CreateRgbPng(1, 1, [0, 255, 0]);

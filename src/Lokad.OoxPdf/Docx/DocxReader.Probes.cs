@@ -504,7 +504,7 @@ internal sealed partial class DocxReader
     {
         return IsSupportedAnchorPosition(
             position,
-            static relativeFrom => relativeFrom is "page" or "margin" or "column",
+            static relativeFrom => relativeFrom is "page" or "margin" or "column" or "leftmargin" or "rightmargin",
             static align => align is "left" or "center" or "right");
     }
 
@@ -512,7 +512,7 @@ internal sealed partial class DocxReader
     {
         return IsSupportedAnchorPosition(
             position,
-            static relativeFrom => relativeFrom is "page" or "margin" or "paragraph",
+            static relativeFrom => relativeFrom is "page" or "margin" or "paragraph" or "topmargin" or "bottommargin",
             static align => align is "top" or "center" or "bottom");
     }
 
