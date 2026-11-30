@@ -27,25 +27,27 @@ internal static partial class PptxLegendRowsTests
             // legend slot while preserving both its source index and order.
             string first = combo ? "Series 2" : "Series 1";
             string second = combo ? "Series 1" : "Series 2";
-            PdfPage baseline = Render(combo);
+            PdfPage baseline = Render(combo, []);
             Check(baseline, [first, second], combo);
-            TestAssert.Equal(baseline.Content, Render(combo, Entry(1, "0"), Entry(8, "1")).Content);
+            TestAssert.Equal(baseline.Content, Render(combo, [Entry(1, "0"), Entry(8, "1")]).Content);
 
-            Check(Render(combo, Entry(1, "1")), [first], combo);
-            Check(Render(combo, Entry(0, null)), [second], combo);
-            Check(Render(combo, Entry(0, "true"), Entry(1, "1")), [], combo);
+            Check(Render(combo, [Entry(1, "1")]), [first], combo);
+            Check(Render(combo, [Entry(0, null)]), [second], combo);
+            Check(Render(combo, [Entry(0, "true"), Entry(1, "1")]), [], combo);
         }
+        TestAssert.Equal(Render(false, [], reverseSource: true).Content,
+            Render(false, [Entry(0, "1")], reverseSource: true).Content);
 
         XElement Entry(int index, string? value) => new(c + "legendEntry",
             new XElement(c + "idx", new XAttribute("val", index)),
             new XElement(c + "delete", value is null ? null : new XAttribute("val", value)));
 
-        PdfPage Render(bool combo, params XElement[] entries)
+        PdfPage Render(bool combo, XElement[] entries, bool reverseSource = false)
         {
             using var stream = new MemoryStream();
             stream.Write(source);
             stream.Position = 0;
-            if (combo || entries.Length > 0)
+            if (combo || reverseSource || entries.Length > 0)
             {
                 using var archive = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true);
                 const string part = "ppt/charts/chart1.xml";
@@ -54,14 +56,17 @@ internal static partial class PptxLegendRowsTests
                 using (Stream input = chartEntry.Open()) chart = XDocument.Load(input);
                 XElement chartBody = chart.Root!.Element(c + "chart")!;
                 chartBody.Element(c + "legend")!.Element(c + "legendPos")!.AddAfterSelf(entries);
-                if (combo)
+                if (combo || reverseSource)
                 {
                     XElement bars = chartBody.Element(c + "plotArea")!.Element(c + "barChart")!;
                     XElement first = bars.Elements(c + "ser").First();
                     first.Remove();
-                    bars.AddAfterSelf(new XElement(c + "lineChart",
-                        new XElement(c + "grouping", new XAttribute("val", "standard")), first,
-                        bars.Elements(c + "axId")));
+                    if (combo)
+                        bars.AddAfterSelf(new XElement(c + "lineChart",
+                            new XElement(c + "grouping", new XAttribute("val", "standard")), first,
+                            bars.Elements(c + "axId")));
+                    else
+                        bars.Elements(c + "ser").Last().AddAfterSelf(first);
                 }
                 chartEntry.Delete();
                 using Stream output = archive.CreateEntry(part).Open();

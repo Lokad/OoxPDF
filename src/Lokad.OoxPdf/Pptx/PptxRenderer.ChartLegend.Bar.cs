@@ -51,17 +51,18 @@ internal sealed partial class PptxRenderer
             else if (plot.PlotKind != PptxSceneChartPlotKind.Bar || seenLine)
                 return false;
 
-            if (plot.Source.Elements(ChartNamespace + "ser").Any(series => series.Element(ChartNamespace + "trendline") is not null))
-                return false;
-
             int previousOrder = -1;
-            foreach (var series in plot.Series)
+            // The scene already sorts each group. Compare the source order
+            // before that normalization so reordered legacy cases keep their fallback.
+            foreach (var series in plot.Source.Elements(ChartNamespace + "ser"))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (series.Order is not int order || order <= previousOrder) return false;
+                if (series.Element(ChartNamespace + "trendline") is not null ||
+                    PptxSceneBuilder.ReadChartElementIntWithValue(series, "order").Value is not int order || order <= previousOrder)
+                    return false;
                 previousOrder = order;
+                sourceCount++;
             }
-            sourceCount += plot.Series.Count;
         }
 
         if (sourceCount != entries.Count) return false;
