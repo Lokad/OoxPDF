@@ -33,34 +33,17 @@ internal sealed partial class PptxRenderer
         return (minValue, maxValue);
     }
 
-    private static (double Min, double Max) GetStackedPointValueExtents(IReadOnlyList<IReadOnlyList<double?>> series)
+    private static (double Min, double Max) GetStackedPointValueExtents(
+        IReadOnlyList<IReadOnlyList<double?>> series, bool percentStacked = false)
     {
         int categoryCount = Math.Max(1, series.Max(values => values.Count));
         double minValue = 0d;
         double maxValue = 0d;
         for (int category = 0; category < categoryCount; category++)
         {
-            double positive = 0d;
-            double negative = 0d;
-            foreach (IReadOnlyList<double?> values in series)
-            {
-                if (category >= values.Count || values[category] is not { } value)
-                {
-                    continue;
-                }
-
-                if (value >= 0d)
-                {
-                    positive += value;
-                }
-                else
-                {
-                    negative += value;
-                }
-            }
-
-            maxValue = Math.Max(maxValue, positive);
-            minValue = Math.Min(minValue, negative);
+            var totals = ReadBarCategoryTotals(series, category, percentStacked);
+            maxValue = Math.Max(maxValue, percentStacked ? totals.ScaleTotal(totals.Positive) : totals.Positive);
+            minValue = Math.Min(minValue, percentStacked ? totals.ScaleTotal(totals.Negative) : totals.Negative);
         }
 
         return (minValue, maxValue);
@@ -103,20 +86,48 @@ internal sealed partial class PptxRenderer
         return total == 0d ? 1d : total;
     }
 
-    private static double[] GetCategoryPositiveTotals(IReadOnlyList<IReadOnlyList<double?>> series, int categoryCount, bool percentStacked)
+    // A percent bar/column's signed segments share the sum of absolute values.
+    // Line and area stacking use their own existing normalization rules.
+    private readonly record struct BarCategoryTotals(double Positive, double Negative, double ValueScale)
     {
-        var totals = new double[categoryCount];
-        if (!percentStacked)
-        {
-            Array.Fill(totals, 1d);
-            return totals;
-        }
+        public double ScaleTotal(double value) => Positive == 0d && Negative == 0d ? 0d : value / (Positive - Negative);
+        public double ScaleValue(double value) => ScaleTotal(value / ValueScale);
+    }
 
-        for (int category = 0; category < categoryCount; category++)
-        {
-            totals[category] = GetCategoryPositiveTotal(series, category, percentStacked);
-        }
+    private static BarCategoryTotals ReadBarCategoryTotals(
+        IReadOnlyList<IReadOnlyList<double?>> series, int category, bool percentStacked)
+    {
+        var totals = Sum(1d);
+        if (!percentStacked || double.IsFinite(totals.Positive - totals.Negative)) return totals;
 
+        // Rescale only when a sum of finite values overflows. All three
+        // consumers continue to use the same denominator and proportions.
+        double scale = 0d;
+        foreach (var values in series)
+        {
+            if (category < values.Count && values[category] is { } value)
+                scale = Math.Max(scale, Math.Abs(value));
+        }
+        return Sum(scale);
+
+        BarCategoryTotals Sum(double valueScale)
+        {
+            double positive = 0d, negative = 0d;
+            foreach (var values in series)
+            {
+                if (category >= values.Count || values[category] is not { } value) continue;
+                if (value >= 0d) positive += value / valueScale;
+                else negative += value / valueScale;
+            }
+            return new(positive, negative, valueScale);
+        }
+    }
+
+    private static BarCategoryTotals[] ReadPercentBarCategoryTotals(IReadOnlyList<IReadOnlyList<double?>> series, int categoryCount)
+    {
+        var totals = new BarCategoryTotals[categoryCount];
+        for (int category = 0; category < totals.Length; category++)
+            totals[category] = ReadBarCategoryTotals(series, category, percentStacked: true);
         return totals;
     }
 

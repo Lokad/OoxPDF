@@ -586,7 +586,7 @@ internal sealed partial class PptxRenderer
                 // Hidden labels still supply scale/crossing data, without
                 // requesting their font or constructing a label measurement.
                 if (!IsSceneChartAxisLabelVisible(valueAxis.SceneAxis)) return (0d, tickStyle);
-                ChartAxisUnits axisUnits = ResolvePercentStackedAxisUnits(ReadSceneChartValueAxisUnits(valueAxis.SceneAxis), percentStacked);
+                ChartAxisUnits axisUnits = ReadPercentStackedAxisUnits(valueAxis.SceneAxis, percentStacked);
                 IReadOnlyList<double> tickValues = GetChartAxisTickValuesCore(valueExtents, axisUnits.MajorUnit, includeEndpoints: true, PptxChartMetricRules.AxisNiceVerticalValueTickTargetCount, ReadCartesianChartAxisTickPolicy(sceneChart, valueAxis.SceneAxis, valueExtents, percentStacked), context: context);
                 string[] tickLabels = tickValues
                     .Select(value => FormatSceneChartAxisLabel(value, valueAxis.SceneAxis, sceneChart.Options.Date1904 == true, percentStacked ? "0%" : null))
@@ -683,7 +683,7 @@ internal sealed partial class PptxRenderer
                 ChartValueExtents valueExtents = ReadPercentStackedAwareValueAxisExtents(valueAxis.SceneAxis, dataExtents,
                     percentStacked, useNearMaximumHeadroom: !percentStacked,
                     nearMaximumHeadroomRatio: PptxChartMetricRules.AxisNiceNearMaximumHeadroomRatio);
-                ChartAxisUnits axisUnits = ResolvePercentStackedAxisUnits(ReadSceneChartValueAxisUnits(valueAxis.SceneAxis), percentStacked);
+                ChartAxisUnits axisUnits = ReadPercentStackedAxisUnits(valueAxis.SceneAxis, percentStacked);
                 IReadOnlyList<double> tickValues = GetChartAxisTickValues(valueExtents, axisUnits.MajorUnit, includeEndpoints: true, PptxChartMetricRules.AxisNiceVerticalValueTickTargetCount, context: context);
                 ChartTextStyle valueAxisTextStyle = ReadSceneChartTextStyle(theme, sceneChart, valueAxis.SceneAxis, fallbackFontSize: PptxChartMetricRules.ValueAxisFallbackFontSize, chartStyleRole: "valueAxis");
                 string[] tickLabels = tickValues

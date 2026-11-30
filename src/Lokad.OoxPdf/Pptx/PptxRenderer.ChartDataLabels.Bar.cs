@@ -121,7 +121,7 @@ internal sealed partial class PptxRenderer
         bool percentStacked = IsPercentStackedChartGrouping(grouping);
         double[] positiveValues = stacked ? new double[categoryCount] : [];
         double[] negativeValues = stacked ? new double[categoryCount] : [];
-        double[] positiveTotals = stacked ? GetCategoryPositiveTotals(denseValueSeries, categoryCount, percentStacked) : [];
+        BarCategoryTotals[] percentTotals = percentStacked ? ReadPercentBarCategoryTotals(denseValueSeries, categoryCount) : [];
         if (horizontalBars)
         {
             double categoryHeight = plotBox.Height / categoryCount;
@@ -146,7 +146,7 @@ internal sealed partial class PptxRenderer
                         continue;
                     }
 
-                    double normalizedValue = stacked ? NormalizeStackedValue(value, positiveTotals[category], percentStacked) : value;
+                    double normalizedValue = percentStacked ? percentTotals[category].ScaleValue(value) : value;
                     (double barBase, double barEnd) = stacked
                         ? ResolveStackedBarSegmentValues(positiveValues, negativeValues, category, normalizedValue)
                         : (0d, value);
@@ -255,7 +255,7 @@ internal sealed partial class PptxRenderer
                         continue;
                     }
 
-                    double normalizedValue = stacked ? NormalizeStackedValue(value, positiveTotals[category], percentStacked) : value;
+                    double normalizedValue = percentStacked ? percentTotals[category].ScaleValue(value) : value;
                     (double barBase, double barEnd) = stacked
                         ? ResolveStackedBarSegmentValues(positiveValues, negativeValues, category, normalizedValue)
                         : (0d, value);

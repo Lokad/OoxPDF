@@ -463,10 +463,15 @@ internal sealed partial class PptxRenderer
         bool plotVisibleOnly, CancellationToken cancellationToken)
     {
         double minimum = primaryData.Min, maximum = primaryData.Max;
+        bool percentStacked = IsPercentStackedChartGrouping(primaryPlot.GroupingKind);
         foreach (var plot in chart.Plots)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (ReferenceEquals(plot, primaryPlot)) continue;
+            // Percent bars share a normalized scale with other percent bars.
+            // Raw scalar plots do not supply bounds for that percentage axis.
+            if (percentStacked && (plot.PlotKind != PptxSceneChartPlotKind.Bar ||
+                !IsPercentStackedChartGrouping(plot.GroupingKind))) continue;
             var vectors = ReadSharedChartSeriesVectors(plot, workbook, plotVisibleOnly);
             if (CountRenderableSeries(vectors) == 0) continue;
             var data = plot.PlotKind == PptxSceneChartPlotKind.Bar

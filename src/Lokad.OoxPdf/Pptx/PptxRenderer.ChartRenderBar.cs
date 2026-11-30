@@ -767,7 +767,7 @@ internal sealed partial class PptxRenderer
             }
 
             ChartValueExtents valueExtents = resolvedValueScale?.Extents ?? ReadCartesianChartValueAxisExtents(sceneChart, valueAxis.SceneAxis, GetSharedBarChartValueExtents(barPlot, barOptions.Grouping, workbook, plotVisibleOnly), false, ResolveBarValueAxisHeadroom(horizontalBars, IsPercentStackedChartGrouping(barOptions.Grouping)), PptxChartMetricRules.AxisNiceNearMaximumHeadroomRatio);
-            ChartAxisUnits axisUnits = resolvedValueScale?.Units ?? ResolvePercentStackedAxisUnits(ReadSceneChartValueAxisUnits(valueAxis.SceneAxis), false);
+            ChartAxisUnits axisUnits = resolvedValueScale?.Units ?? ReadSceneChartValueAxisUnits(valueAxis.SceneAxis);
             ChartTextStyle tickStyle = ReadSceneChartTextStyle(theme, sceneChart, valueAxis.SceneAxis, fallbackFontSize: PptxChartMetricRules.ValueAxisFallbackFontSize, chartStyleRole: "valueAxis");
             var textMeasurer = new ChartTextMeasurer(fontResolver, kerningEnabled: false);
             double maxLabelWidth = 0d;
@@ -925,7 +925,7 @@ internal sealed partial class PptxRenderer
                 valueAxis.SceneAxis,
                 GetSharedBarChartValueExtents(barPlot, grouping, workbook, plotVisibleOnly),
                 percentStacked, ResolveBarValueAxisHeadroom(barOptions.BarDirection == PptxSceneChartBarDirection.Bar, percentStacked), PptxChartMetricRules.AxisNiceNearMaximumHeadroomRatio);
-            ChartAxisUnits axisUnits = resolvedValueScale?.Units ?? ResolvePercentStackedAxisUnits(ReadSceneChartValueAxisUnits(valueAxis.SceneAxis), percentStacked);
+            ChartAxisUnits axisUnits = resolvedValueScale?.Units ?? ReadPercentStackedAxisUnits(valueAxis.SceneAxis, percentStacked, valueExtents);
             string? defaultNumberFormat = percentStacked ? "0%" : null;
             // Office single-value-axis origins decompose to frame + 6.5pt indent + tick width
             // + 0.92 * tick font size (column-stacked/clustered, dashboard, composite ports),
@@ -1011,8 +1011,7 @@ internal sealed partial class PptxRenderer
                 }
                 ChartValueExtents extents = ReadPercentStackedAwareValueAxisExtents(valueAxis.SceneAxis, data, percentStacked, useNearMaximumHeadroom: !percentStacked,
                     nearMaximumHeadroomRatio: PptxChartMetricRules.AxisNiceNearMaximumHeadroomRatio);
-                ChartAxisUnits units = ResolvePercentStackedAxisUnits(
-                    ReadSceneChartValueAxisUnits(valueAxis.SceneAxis), percentStacked);
+                ChartAxisUnits units = ReadPercentStackedAxisUnits(valueAxis.SceneAxis, percentStacked, extents);
                 ChartValueAxisStripMeasure strip = (await MeasureVerticalValueAxisLabelStripAsync(
                     theme,
                     sceneChart,
@@ -1392,7 +1391,11 @@ internal sealed partial class PptxRenderer
 
     private static ChartValueExtents GetBarChartValueExtents(IReadOnlyList<ChartIndexedNumberVector> series, PptxSceneChartGrouping grouping)
     {
-        return GetCartesianChartDataExtents(series, IsStackedChartGrouping(grouping), IsPercentStackedChartGrouping(grouping));
+        if (!IsPercentStackedChartGrouping(grouping))
+            return GetCartesianChartDataExtents(series, IsStackedChartGrouping(grouping), percentStacked: false);
+
+        var (min, max) = GetStackedPointValueExtents(DensifyChartValueSeries(series), percentStacked: true);
+        return min < 0d ? new(min, max) : new(0d, 1d);
     }
 
     private static bool IsStackedChartGrouping(PptxSceneChartGrouping grouping)
@@ -1885,7 +1888,7 @@ internal sealed partial class PptxRenderer
         double valueLength = horizontalBars ? plotWidth : plotHeight;
         double[] positiveValues = new double[categoryCount];
         double[] negativeValues = new double[categoryCount];
-        double[] positiveTotals = GetCategoryPositiveTotals(series, categoryCount, percentStacked);
+        BarCategoryTotals[] percentTotals = percentStacked ? ReadPercentBarCategoryTotals(series, categoryCount) : [];
         bool nonnegativePercentAxis = percentStacked && valueExtents.Min >= 0d;
         bool clippedNegativePercentSegment = false;
         var strokeSegments = new List<ChartStackedBarSegment>();
@@ -1901,7 +1904,7 @@ internal sealed partial class PptxRenderer
                 }
 
                 double categoryStart = categoryOrigin + category * categoryPitch + (categoryPitch - barThickness) / 2d;
-                double value = NormalizeStackedValue(rawValue, positiveTotals[category], percentStacked);
+                double value = percentStacked ? percentTotals[category].ScaleValue(rawValue) : rawValue;
                 ChartSeriesFill fill = ResolveBarPointFill(theme, colorMap, chartPalette, seriesIndex, category, series.Count, varyColors, seriesFills, pointFills, values.Count, value, barOptions.InvertsNegativePoint(seriesIndex, category));
                 (double startValue, double endValue) = ResolveStackedBarSegmentValues(positiveValues, negativeValues, category, value);
 

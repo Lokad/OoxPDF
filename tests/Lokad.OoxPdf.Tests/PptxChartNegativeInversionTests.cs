@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Pdf;
 using Lokad.OoxPdf.Pptx;
@@ -97,7 +100,8 @@ internal static class PptxChartNegativeInversionTests
         foreach (string direction in new[] { "bar", "col" })
         {
             var diagnostics = new List<OoxPdfDiagnostic>();
-            Render(Chart(seriesStyle, direction: direction, grouping: "percentStacked", labels: true), diagnostics.Add);
+            Render(Chart(seriesStyle, direction: direction, grouping: "percentStacked", labels: true,
+                valueBounds: """<c:min val="0"/><c:max val="1"/>"""), diagnostics.Add);
             var warning = diagnostics.Single(diagnostic => diagnostic.Id == diagnosticId);
             TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
             TestAssert.Equal("/ppt/charts/chart1.xml", warning.PartName);
@@ -109,6 +113,54 @@ internal static class PptxChartNegativeInversionTests
             Render(Chart(seriesStyle, direction: direction, grouping: "stacked"), diagnostics.Add);
             TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != diagnosticId),
                 "Positive percent stacks and ordinary negative stacks keep their existing diagnostics.");
+        }
+    }
+
+    public static void PptxPercentBarsScaleBothSignsByTheSameCategoryTotal()
+    {
+        const string seriesStyle = """<c:invertIfNegative val="0"/>""";
+        XNamespace c = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        foreach (string direction in new[] { "bar", "col" })
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var source = XDocument.Parse(Chart(seriesStyle, direction: direction, grouping: "percentStacked"));
+            var plot = source.Descendants(c + "barChart").Single();
+            var negative = plot.Element(c + "ser")!;
+            var positive = new XElement(negative);
+            positive.Element(c + "idx")!.SetAttributeValue("val", 1);
+            positive.Element(c + "order")!.SetAttributeValue("val", 1);
+            positive.Descendants(a + "srgbClr").Single().SetAttributeValue("val", "AA7733");
+            positive.Element(c + "val")!.Descendants(c + "v").Single().Value = "6";
+            var negativeOnly = Render(source.ToString(), diagnostics.Add);
+            bool horizontal = direction == "bar";
+            TestAssert.True(ReadSegments(negativeOnly, horizontal).Single().Length > 50d,
+                "An entirely negative category still needs a visible stack.");
+            negative.AddAfterSelf(positive);
+            var page = Render(source.ToString(), diagnostics.Add);
+            var segments = ReadSegments(page, horizontal);
+            TestAssert.Equal(2, segments.Length);
+            var left = segments[0];
+            var right = segments[1];
+            // PDF positions are rounded to a thousandth of a point.
+            TestAssert.True(Math.Abs(3d * left.Length - right.Length) < 0.005d,
+                "The negative and positive paints must be one quarter and three quarters of the category magnitude.");
+            TestAssert.True(Math.Abs(left.Start + left.Length - right.Start) < 0.002d,
+                "The two signs of the stack must meet at zero.");
+            TestAssert.True(diagnostics.All(item => item.Id != "PPTX_CHART_PERCENT_STACK_CLIPPED"),
+                "Automatic percentage bounds admit both signs.");
+        }
+
+        static (double Start, double Length)[] ReadSegments(PdfPage page, bool horizontal)
+        {
+            const string rectangle = @"(?m)^([-\d.]+) ([-\d.]+) m\s+[-\d.]+ [-\d.]+ l\s+([-\d.]+) ([-\d.]+) l\s+[-\d.]+ [-\d.]+ l\s+h\s+f$";
+            return Regex.Matches(page.Content, rectangle).Select(match =>
+            {
+                int index = horizontal ? 1 : 2;
+                double start = double.Parse(match.Groups[index].Value, CultureInfo.InvariantCulture);
+                double end = double.Parse(match.Groups[index + 2].Value, CultureInfo.InvariantCulture);
+                return (Start: start, Length: end - start);
+            }).OrderBy(interval => interval.Start).ToArray();
         }
     }
 
@@ -157,7 +209,7 @@ internal static class PptxChartNegativeInversionTests
         }
     }
 
-    private static string Chart(string inversion, string points = "", string direction = "col", string grouping = "clustered", bool labels = false, bool negative = true) => $$"""
+    private static string Chart(string inversion, string points = "", string direction = "col", string grouping = "clustered", bool labels = false, bool negative = true, string valueBounds = "") => $$"""
         <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
                       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
           <c:chart><c:plotArea><c:barChart>
@@ -169,7 +221,15 @@ internal static class PptxChartNegativeInversionTests
               <c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>{{(negative ? "-2" : "2")}}</c:v></c:pt></c:numLit></c:val>
               {{(labels ? "<c:dLbls><c:dLblPos val=\"outEnd\"/><c:showLegendKey val=\"1\"/><c:showVal val=\"1\"/></c:dLbls>" : "")}}
             </c:ser>
-          </c:barChart></c:plotArea><c:legend><c:delete val="1"/></c:legend></c:chart>
+            {{(valueBounds.Length != 0 ? "<c:axId val=\"1\"/><c:axId val=\"2\"/>" : "")}}
+          </c:barChart>
+          {{(valueBounds.Length != 0 ? """
+            <c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:crossAx val="2"/></c:catAx>
+            <c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/>
+            """ + valueBounds + """
+            </c:scaling><c:axPos val="b"/><c:crossAx val="1"/></c:valAx>
+            """ : "")}}
+          </c:plotArea><c:legend><c:delete val="1"/></c:legend></c:chart>
         </c:chartSpace>
         """;
 

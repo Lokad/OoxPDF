@@ -139,6 +139,8 @@ internal sealed partial class PptxRenderer
         return fallback;
     }
 
+    private const double SignedPercentBarMajorUnit = 0.2d;
+
     private static ChartValueExtents ReadPercentStackedAwareValueAxisExtents(PptxSceneChartAxis? axis, ChartValueExtents fallback, bool percentStacked, bool useNearMaximumHeadroom, double nearMaximumHeadroomRatio)
     {
         ChartValueExtents extents = ReadSceneChartValueAxisExtents(axis, fallback, useNearMaximumHeadroom, nearMaximumHeadroomRatio);
@@ -147,8 +149,20 @@ internal sealed partial class PptxRenderer
             return extents;
         }
 
-        double min = axis?.Minimum is not null ? extents.Min : 0d;
-        double max = axis?.Maximum is not null ? extents.Max : 1d;
+        // Only percent bars supply a signed normalized data range. Extend the
+        // automatic axis to whole percentage intervals, preserving set bounds.
+        bool signed = fallback.Min < 0d;
+        double min = axis?.Minimum ??
+            (signed ? Math.Floor(fallback.Min / SignedPercentBarMajorUnit) * SignedPercentBarMajorUnit : 0d);
+        double max = axis?.Maximum ??
+            (signed ? Math.Ceiling(fallback.Max / SignedPercentBarMajorUnit) * SignedPercentBarMajorUnit : 1d);
+        if (signed && max <= min)
+        {
+            // An authored bound can exclude the entire signed data range.
+            // Keep that bound and use the ordinary percent limit opposite it.
+            min = axis?.Minimum ?? 0d;
+            max = axis?.Maximum ?? 1d;
+        }
         return max > min
             ? new ChartValueExtents(min, max)
             : extents;
@@ -161,10 +175,13 @@ internal sealed partial class PptxRenderer
             : new ChartAxisUnits(axis.MajorUnit, axis.MinorUnit);
     }
 
-    private static ChartAxisUnits ResolvePercentStackedAxisUnits(ChartAxisUnits axisUnits, bool percentStacked)
+    private static ChartAxisUnits ReadPercentStackedAxisUnits(PptxSceneChartAxis? axis, bool percentStacked,
+        ChartValueExtents extents = default)
     {
+        ChartAxisUnits axisUnits = ReadSceneChartValueAxisUnits(axis);
+        double majorUnit = axis?.Minimum is null && extents.Min < 0d ? SignedPercentBarMajorUnit : 0.1d;
         return percentStacked && axisUnits.MajorUnit is null
-            ? axisUnits with { MajorUnit = 0.1d }
+            ? axisUnits with { MajorUnit = majorUnit }
             : axisUnits;
     }
 
@@ -525,7 +542,7 @@ internal sealed partial class PptxRenderer
         bool percentStacked)
     {
         return new ChartValueAxisRenderOptions(
-            ResolvePercentStackedAxisUnits(ReadSceneChartValueAxisUnits(sceneAxis), percentStacked),
+            ReadPercentStackedAxisUnits(sceneAxis, percentStacked, extents),
             ReadSceneValueAxisReversed(sceneAxis),
             ReadSceneValueAxisCrossingValue(sceneAxis, extents),
             sceneAxis?.HasMajorGridlines ?? false,

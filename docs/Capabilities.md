@@ -105,9 +105,10 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   placement retain their constraints and clipping.
 - Font metrics, text overflow, automatic chart scales, point colors, dense/manual
   charts, rich label wrapping and exact Office geometry remain approximate.
-  A nonnegative value axis can omit negative segments in 100% stacked bar and
-  column charts while retaining their data labels. The converter reports
-  `PPTX_CHART_PERCENT_STACK_CLIPPED` for these omissions. Manually placed
+  Automatic 100% bar and column stacks preserve both signs and scale each
+  category by its total magnitude. Authored nonnegative value bounds can
+  clip negative segments while retaining their data labels. The converter
+  reports `PPTX_CHART_PERCENT_STACK_CLIPPED` for these omissions. Manually placed
   chart and axis titles report `PPTX_CHART_TITLE_TEXT_CLIPPED` when visible
   embedded glyphs extend beyond their vertical clip.
 - Source text clips follow shape placement when the transformed frame remains an
