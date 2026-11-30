@@ -205,6 +205,64 @@ internal static class DocxGlyphlessAnchorTests
             new XElement(mc + "Fallback", Absolute(fallback)));
     }
 
+    public static void DocxFloatingPictureKeepsFirstFragmentFrameAcrossPagesAndColumns()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement source = document.Descendants(w + "p").Single();
+        XElement anchor = source.Descendants(wp + "anchor").Single();
+        anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 24 * 12700), new XAttribute("cy", 16 * 12700));
+        anchor.Element(wp + "positionH")!.ReplaceNodes(new XElement(wp + "posOffset", 180 * 12700));
+        anchor.Element(wp + "positionV")!.ReplaceNodes(new XElement(wp + "posOffset", -12 * 12700));
+        anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapNone"));
+        source.AddFirst(ParagraphProperties());
+        source.AddBeforeSelf(new XElement(w + "p", ParagraphProperties(),
+            Enumerable.Range(1, 8).Select(i => TextLine($"PRELUDE {i}", i > 1))));
+        source.Add(TextLine("ANCHORED FIRST", false), TextLine("ANCHORED SECOND", true));
+        XElement section = document.Descendants(w + "sectPr").Single();
+        section.Element(w + "pgSz")!.SetAttributeValue(w + "h", 6240);
+        foreach (string edge in new[] { "top", "right", "bottom", "left" })
+            section.Element(w + "pgMar")!.SetAttributeValue(w + edge, 720);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+
+        foreach (bool columns in new[] { false, true })
+        {
+            var fit = new XDocument(document);
+            if (columns)
+                fit.Descendants(w + "sectPr").Single().Add(new XElement(w + "cols", new XAttribute(w + "num", 2)));
+            var split = new XDocument(fit);
+            split.Descendants(w + "p").Last().Add(Enumerable.Range(1, 5).Select(i => TextLine($"CONTINUATION {i}", true)));
+            string control = Write(fit);
+            string candidate = Write(split);
+            foreach (var (mode, geometry) in Views())
+            {
+                PdfPage first = Render(control, resolver, mode, geometry).Single();
+                PdfPage[] pages = Render(candidate, resolver, mode, geometry);
+                TestAssert.Equal(columns ? 1 : 2, pages.Length);
+                TestAssert.True(PaintedFrame(first).SequenceEqual(PaintedFrame(pages[0])),
+                    "Following fragments preserve the picture frame of the anchored first fragment.");
+                TestAssert.Equal(1, pages.Sum(page => page.Images.Count));
+                TestAssert.Contains("CONTINUATION 5", DocxPageFootnoteNumberingTests.DecodeText(pages[^1]));
+            }
+        }
+
+        XElement ParagraphProperties() => new(w + "pPr",
+            new XElement(w + "spacing", new XAttribute(w + "after", 0), new XAttribute(w + "before", 0),
+                new XAttribute(w + "line", 480), new XAttribute(w + "lineRule", "exact")),
+            new XElement(w + "widowControl", new XAttribute(w + "val", 0)));
+
+        XElement TextLine(string text, bool breakBefore) => new(w + "r",
+            breakBefore ? new XElement(w + "br") : null, new XElement(w + "t", text));
+
+        string Write(XDocument variant)
+        {
+            parts["word/document.xml"] = TestFixtures.Utf8(variant.ToString(SaveOptions.DisableFormatting));
+            return TestFixtures.WriteTempPackage(".docx", parts);
+        }
+    }
+
     public static void DocxRightBindingGutterFollowsSection()
     {
         var parts = ReadParts(CreateDocument());

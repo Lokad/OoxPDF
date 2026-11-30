@@ -541,7 +541,7 @@ internal sealed partial class DocxLayoutEngine
                 int? column = ResolveItemColumnIndex(page, row);
                 bool admitted = false;
                 foreach (var (anchor, _, _) in EnumerateCellDrawingAnchors(row, null, cancellationToken))
-                    admitted |= anchors.TryAdd(anchor.Owner, new(pageIndex, pageIndex, column, column, anchor.Top, anchor.Bottom));
+                    admitted |= anchors.TryAdd(anchor.Owner, new(pageIndex, pageIndex, column, anchor.Top, anchor.Bottom));
                 if (!usePrintedLines || !admitted) continue;
 
                 // The row's finalized lines include its Review projection and
@@ -585,7 +585,7 @@ internal sealed partial class DocxLayoutEngine
             {
                 if (placedStory.DrawingAnchors is { } anchors && anchors.TryGetValue(owner, out var anchor))
                 {
-                    sourceBlock = new(pageIndex, pageIndex, null, null, anchor.Top, anchor.Bottom);
+                    sourceBlock = new(pageIndex, pageIndex, null, anchor.Top, anchor.Bottom);
                     anchorY = placedStory.DrawingAnchorsUseDesignY ? DocxStaticAnchorY.Design : DocxStaticAnchorY.Text;
                 }
                 else if (placedStory.TableRows.Count > 0)
@@ -601,7 +601,7 @@ internal sealed partial class DocxLayoutEngine
                     }
                     if (cellAnchors.TryGetValue(owner, out var cell))
                     {
-                        sourceBlock = new(pageIndex, pageIndex, null, null, cell.Anchor.Top, cell.Anchor.Bottom);
+                        sourceBlock = new(pageIndex, pageIndex, null, cell.Anchor.Top, cell.Anchor.Bottom);
                         anchorY = cell.Frame;
                         cellClip = cell.Clip;
                     }
@@ -1045,9 +1045,9 @@ internal sealed partial class DocxLayoutEngine
     private static double? ResolveAnchorOffset(DocxAnchorReferenceFrame? reference, string? emus, double? fraction) =>
         ReadEmuPoints(emus) ?? reference?.Size * fraction;
 
-    // Index source-block geometry once per stable page list: first/last page,
-    // min/max column and full vertical extent. Rebuild after placement changes
-    // so pagination/displacement cannot reuse page-sensitive geometry.
+    // The drawing follows the first placed fragment. Its frame uses the
+    // coordinates of that fragment's page and column. Track later pages for
+    // the block's span independently of the placement frame.
     private static IReadOnlyDictionary<int, DocxLayoutSourceBlockBounds> BuildSourceBlockIndex(
         IReadOnlyList<DocxLayoutPage> pages,
         CancellationToken cancellationToken)
@@ -1064,34 +1064,29 @@ internal sealed partial class DocxLayoutEngine
                     continue;
                 }
 
-                if (!index.TryGetValue(sourceBlockIndex, out DocxLayoutSourceBlockBounds? bounds))
+                index.TryGetValue(sourceBlockIndex, out DocxLayoutSourceBlockBounds? bounds);
+                if (bounds is not null && bounds.FirstPageIndex != pageIndex)
                 {
-                    bounds = new DocxLayoutSourceBlockBounds(pageIndex, pageIndex, null, null, double.NegativeInfinity, double.PositiveInfinity);
-                }
-                else
-                {
-                    bounds = bounds with { LastPageIndex = pageIndex };
-                }
-
-                if (ResolveItemColumnIndex(page, item) is { } columnIndex)
-                {
-                    bounds = bounds with
-                    {
-                        FirstColumnIndex = bounds.FirstColumnIndex is null ? columnIndex : Math.Min(bounds.FirstColumnIndex.Value, columnIndex),
-                        LastColumnIndex = bounds.LastColumnIndex is null ? columnIndex : Math.Max(bounds.LastColumnIndex.Value, columnIndex)
-                    };
+                    if (bounds.LastPageIndex != pageIndex)
+                        index[sourceBlockIndex] = bounds with { LastPageIndex = pageIndex };
+                    continue;
                 }
 
+                int? column = ResolveItemColumnIndex(page, item);
+                if (bounds?.FirstColumnIndex is { } owner && column is { } candidate && owner != candidate)
+                    continue;
+
+                bounds ??= new(pageIndex, pageIndex, column, double.NegativeInfinity, double.PositiveInfinity);
                 (double y, double height) = GetVerticalBounds(item);
-                bounds = bounds with
+                index[sourceBlockIndex] = bounds with
                 {
+                    FirstColumnIndex = bounds.FirstColumnIndex ?? column,
                     VerticalTop = Math.Max(bounds.VerticalTop, y + height),
                     VerticalBottom = Math.Min(bounds.VerticalBottom, y),
                     AnchorTextLine = y + height > bounds.VerticalTop
                         ? item is DocxTextLineLayout { IsFirstParagraphLine: true } firstLine ? firstLine : null
                         : bounds.AnchorTextLine
                 };
-                index[sourceBlockIndex] = bounds;
             }
         }
 
@@ -1144,7 +1139,6 @@ internal sealed partial class DocxLayoutEngine
         int FirstPageIndex,
         int LastPageIndex,
         int? FirstColumnIndex,
-        int? LastColumnIndex,
         double VerticalTop,
         double VerticalBottom)
     {
