@@ -436,6 +436,7 @@ internal static partial class PptxChartTextHyperlinksTests
 
             var (pages, diagnostics) = RenderChartTitlePage("", null, chart.ToString(), resolver);
             var warnings = diagnostics.Where(item => item.Id == id).ToArray();
+            string fontPrefix = axis ? "CAT" : "CT";
             TestAssert.Equal(expected ? 1 : 0, warnings.Length);
             if (expected)
             {
@@ -444,9 +445,12 @@ internal static partial class PptxChartTextHyperlinksTests
                 TestAssert.Equal("/ppt/charts/chart1.xml", warning.PartName);
                 TestAssert.Equal(1, warning.SlideIndex);
                 TestAssert.Equal(axis ? "axis title" : "chart title", warning.Feature);
+                var clipping = TestAssert.Throws<InvalidOperationException>(() =>
+                    PortableRenderingTests.ReadPaintedSourceLabel(pages.Single(), caption, fontPrefix: fontPrefix));
+                TestAssert.Contains("Every source glyph must remain inside the paper and effective clips", clipping.Message);
             }
-            if (alpha != "0")
-                PortableRenderingTests.ReadPaintedSourceLabel(pages.Single(), caption, fontPrefix: axis ? "CAT" : "CT");
+            else if (alpha != "0")
+                PortableRenderingTests.ReadPaintedSourceLabel(pages.Single(), caption, fontPrefix: fontPrefix);
         }
     }
 
