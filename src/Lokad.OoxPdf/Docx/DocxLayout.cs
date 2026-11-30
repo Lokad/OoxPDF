@@ -270,6 +270,8 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<DocxLayoutColumnFrame> ColumnFrames)
     {
         public double BodyWidth => Math.Max(1d, Width - MarginLeft - MarginRight);
+        public bool HasFixedTopMargin { get; init; }
+        public bool HasFixedBottomMargin { get; init; }
         public double? MarkupLaneDesignBodyEnd { get; init; }
     }
 
@@ -522,6 +524,8 @@ internal sealed partial class DocxLayoutEngine
                 [],
                 currentItems.ToArray())
             {
+                HasFixedTopMargin = page.HasFixedTopMargin,
+                HasFixedBottomMargin = page.HasFixedBottomMargin,
                 MarkupLaneDesignBodyEnd = page.MarkupLaneDesignBodyEnd,
                 SectionFirstPageNumber = pageSectionFirstPageNumber,
                 BodyFlowPageNumber = isSectionParityFiller ? 0 : ++bodyFlowPageCount,
@@ -553,7 +557,7 @@ internal sealed partial class DocxLayoutEngine
 
         double FrameBottom(double noteReserve)
         {
-            if (GetCurrentPlainFootnoteFooterFrame() is { } footerFrame)
+            if ((!page.HasFixedBottomMargin || noteReserve > 0d) && GetCurrentPlainFootnoteFooterFrame() is { } footerFrame)
             {
                 // Footnote content is seated above this selected footer edge;
                 // its body reserve occupies the same frame, rather than overlapping it.
@@ -564,8 +568,11 @@ internal sealed partial class DocxLayoutEngine
             // breaks before footer content instead of overlapping it, so an overflowing
             // footer top raises the body frame just like a footnote reserve does; the
             // higher of the two keep-out zones binds.
-            return page.MarginBottom + Math.Max(noteReserve, ResolvePagedDisplacement(footerFrameBottomDisplacementByPage));
+            return page.MarginBottom + Math.Max(noteReserve, ResolveBodyFooterDisplacement());
         }
+
+        double ResolveBodyFooterDisplacement() => page.HasFixedBottomMargin
+            ? 0d : ResolvePagedDisplacement(footerFrameBottomDisplacementByPage);
 
         double CurrentParagraphFrameBottom(double finalAfterSpacing = 0d) =>
             ParagraphFrameBottom(currentPageFootnoteReserveHeight, finalAfterSpacing);
@@ -590,7 +597,7 @@ internal sealed partial class DocxLayoutEngine
             // remains a lower bound instead of being scaled a second time.
             double occupiedReserve = Math.Max(0d, bottom - page.MarginBottom);
             double printedReserve = Math.Max(occupiedReserve * paragraphSpacingScale,
-                ResolvePagedDisplacement(footerFrameBottomDisplacementByPage));
+                ResolveBodyFooterDisplacement());
             return Math.Max(bottom, printedBottom + printedReserve) + requiredAfter;
         }
 
@@ -603,7 +610,12 @@ internal sealed partial class DocxLayoutEngine
                 var candidate = new DocxLayoutPage(page.Width, page.Height, page.MarginLeft, page.MarginRight,
                     page.MarkupMarginReservePoints, page.MarginTop, page.MarginBottom, page.PageSettings,
                     page.SectionProperties, page.ColumnFrames, [], [], [], [], [])
-                { SectionFirstPageNumber = pageSectionFirstPageNumber, PageNumberOffset = pageNumberOffset };
+                {
+                    HasFixedTopMargin = page.HasFixedTopMargin,
+                    HasFixedBottomMargin = page.HasFixedBottomMargin,
+                    SectionFirstPageNumber = pageSectionFirstPageNumber,
+                    PageNumberOffset = pageNumberOffset
+                };
                 frame = CanUsePlainFootnoteStaticFrame(document, candidate, unscaledTextMeasurer ?? textMeasurer,
                     paragraphSpacingScale, cancellationToken) ? candidate : null;
                 plainFootnoteFooterFrames[key] = frame;
@@ -619,7 +631,8 @@ internal sealed partial class DocxLayoutEngine
             // without a map (or on fitting pages) this is exactly the legacy page top.
             // Pages beyond a short map reuse its last entry (extra pages arise from the
             // displacement itself under a repeated header).
-            return page.Height - page.MarginTop - ResolvePagedDisplacement(headerOverflowDisplacementByPage);
+            double displacement = page.HasFixedTopMargin ? 0d : ResolvePagedDisplacement(headerOverflowDisplacementByPage);
+            return page.Height - page.MarginTop - displacement;
         }
 
         double ResolvePagedDisplacement(IReadOnlyDictionary<int, double>? displacementByPage, int? pageIndex = null)
@@ -2592,7 +2605,8 @@ internal sealed partial class DocxLayoutEngine
             if (bodyBaseline is not { } baseline) return null;
             // Body paint and following note boxes share this page's source
             // origin. A heading on another page cannot translate this boundary.
-            double displacement = Math.Max(0d, ResolvePagedDisplacement(headerOverflowDisplacementByPage, pageIndex));
+            double displacement = targetPage.HasFixedTopMargin ? 0d :
+                Math.Max(0d, ResolvePagedDisplacement(headerOverflowDisplacementByPage, pageIndex));
             double offset = new DocxPrintedPageFrame(targetPage.Height, paragraphSpacingScale)
                 .BodyYOffset(baseline + displacement, sourceOffset);
             double result = new DocxPrintedPageFrame(targetPage.Height, paragraphSpacingScale).UnmapY(bodyY - offset);

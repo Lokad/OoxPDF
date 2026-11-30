@@ -829,6 +829,22 @@ internal static partial class DocxHeaderFooterTests
             "The footer baseline should include the trailing line remainder and paragraph spacing.");
     }
 
+    public static void DocxSignedTopMarginKeepsTheAuthoredBodyInset()
+    {
+        var displaced = ReadStaticStoryLines("margin",
+            """<w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="1440" w:footer="360"/>""");
+        var fixedTop = ReadStaticStoryLines("margin",
+            """<w:pgMar w:top="-720" w:right="720" w:bottom="720" w:left="720" w:header="1440" w:footer="360"/>""");
+        var fitting = ReadStaticStoryLines("margin",
+            """<w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="180" w:footer="360"/>""");
+        var actualBody = fixedTop.Single(line => line.Text == "Body text");
+        TestAssert.Equal(fitting.Single(line => line.Text == "Body text"), actualBody);
+        TestAssert.True(actualBody.Y > displaced.Single(line => line.Text == "Body text").Y,
+            "An authored fixed inset leaves the body at the paper-relative margin.");
+        TestAssert.True(fixedTop.Where(line => line.Text != "Body text").SequenceEqual(
+            displaced.Where(line => line.Text != "Body text")), "Both static stories keep their own origins.");
+    }
+
     private static (string Text, double X, double Y)[] ReadStaticStoryLines(string suffix, string pageMargins = "")
     {
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
@@ -1079,6 +1095,12 @@ internal static partial class DocxHeaderFooterTests
         TestAssert.Equal(2, layout.Pages.Count);
         DocxTextLineLayout secondPageFirstLine = layout.Pages[1].Items.OfType<DocxTextLineLayout>().First();
         TestAssert.Equal(80.6, Math.Round(secondPageFirstLine.BaselineY, 4));
+
+        DocxDocument fixedBottom = document with { PageSettings = settings with { MarginBottomValue = "-200" } };
+        DocxLayout fixedLayout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(fixedBottom, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None, null, null, footerMap);
+        TestAssert.Equal(10d, fixedLayout.Pages.Single().MarginBottom);
+        TestAssert.Equal(2, fixedLayout.Pages.Single().Items.OfType<DocxTextLineLayout>().Count());
     }
 
     public static void DocxBodyTrailingAfterDoesNotMoveFooter()

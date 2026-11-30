@@ -238,7 +238,8 @@ internal sealed partial class DocxLayoutEngine
         (width, height) = DocxPageSettings.NormalizeDimensions(width, height, effectiveSettings.OrientationValue);
 
         var (marginLeft, marginRight, gutter) = ResolveAuthoredHorizontalMargins(document, effectiveSettings);
-        double marginTop = ReadOptionalTwipsValue(effectiveSettings.MarginTopValue) ?? document.MarginTopPoints;
+        double signedTop = ReadOptionalTwipsValue(effectiveSettings.MarginTopValue) ?? document.MarginTopPoints;
+        double marginTop = Math.Abs(signedTop);
         // Keep the authored right edge for the fixed review lane. Word mirrors
         // the body and inside gutter, while balloons remain at this odd-page edge.
         double oddAuthoredMarginRight = marginRight;
@@ -282,7 +283,7 @@ internal sealed partial class DocxLayoutEngine
             // the opposite body edge.
             marginLeft = oddAuthoredMarginRight;
         }
-        double marginBottom = ReadOptionalTwipsValue(effectiveSettings.MarginBottomValue) ?? document.MarginBottomPoints;
+        double signedBottom = ReadOptionalTwipsValue(effectiveSettings.MarginBottomValue) ?? document.MarginBottomPoints;
 
         return new DocxPageGeometry(
             width,
@@ -291,13 +292,16 @@ internal sealed partial class DocxLayoutEngine
             marginRight,
             markupMarginReservePoints,
             marginTop,
-            marginBottom,
+            Math.Abs(signedBottom),
             effectiveSettings,
             section.SectionProperties,
             CreateColumnFrames(
                 width,
                 section.SectionProperties))
         {
+            // Negative OOXML values are fixed insets from the paper edge.
+            HasFixedTopMargin = signedTop < 0d,
+            HasFixedBottomMargin = signedBottom < 0d,
             MarkupLaneDesignBodyEnd = scaledMarkupReserve ? width - oddAuthoredMarginRight : null
         };
 

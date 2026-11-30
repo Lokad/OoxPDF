@@ -616,12 +616,12 @@ internal sealed partial class DocxRenderer
             double headerBottom = first.HeaderContentBottomByPage.TryGetValue(pageIndex, out double bottom)
                 ? bottom
                 : bodyTop;
-            headerDisplacementByPage[pageIndex] = headerBottom < bodyTop ? bodyTop - headerBottom : 0d;
+            headerDisplacementByPage[pageIndex] = page.BodyHeaderDisplacement(headerBottom);
 
             double footerTop = first.FooterContentTopByPage.TryGetValue(pageIndex, out double top)
                 ? top
                 : double.NegativeInfinity;
-            footerDisplacementByPage[pageIndex] = footerTop > page.MarginBottom ? footerTop - page.MarginBottom : 0d;
+            footerDisplacementByPage[pageIndex] = page.BodyFooterDisplacement(footerTop);
         }
 
         return headerDisplacementByPage.Values.All(value => value == 0d) && footerDisplacementByPage.Values.All(value => value == 0d)
@@ -866,7 +866,7 @@ internal sealed partial class DocxRenderer
             page.StaticInlineTextBoxes.Any(box => box.StaticStoryUsesPhysicalY)) && firstBodyBaselineY is { } bodyBaseline)
         {
             double headerDisplacement = layout.HeaderContentBottomByPage.TryGetValue(pageIndex, out double headerBottom)
-                ? Math.Max(0d, page.Height - page.MarginTop - headerBottom) : 0d;
+                ? page.BodyHeaderDisplacement(headerBottom) : 0d;
             return markupContext with
             {
                 WordCompatibleTextYOffset = ResolveWordCompatibleTextYOffset(markupContext,

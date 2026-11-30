@@ -25,6 +25,18 @@ internal sealed record DocxLayoutPage(
     IReadOnlyList<DocxPlacedRelatedStoryLayout> PlacedRelatedStories,
     IReadOnlyList<DocxLayoutItem> Items)
 {
+    public bool HasFixedTopMargin { get; init; }
+    public bool HasFixedBottomMargin { get; init; }
+
+    public double BodyHeaderDisplacement(double headerBottom)
+    {
+        double bodyTop = Height - MarginTop;
+        return !HasFixedTopMargin && headerBottom < bodyTop ? bodyTop - headerBottom : 0d;
+    }
+
+    public double BodyFooterDisplacement(double footerTop) =>
+        !HasFixedBottomMargin && footerTop > MarginBottom ? footerTop - MarginBottom : 0d;
+
     // Physical page on which this section begins; continuation templates retain it.
     public int SectionFirstPageNumber { get; init; } = 1;
     // Ordinal among body pages, before late notes and excluding parity fillers.

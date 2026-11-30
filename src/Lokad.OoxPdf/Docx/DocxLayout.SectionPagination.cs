@@ -62,6 +62,7 @@ internal sealed partial class DocxLayoutEngine
 
     private static bool HasMatchingSectionPageBox(DocxPageGeometry current, DocxPageGeometry next) =>
         HasMatchingSectionPaperSize(current, next) &&
+        current.HasFixedTopMargin == next.HasFixedTopMargin && current.HasFixedBottomMargin == next.HasFixedBottomMargin &&
         Math.Abs(next.MarginLeft - current.MarginLeft) < 0.001d && Math.Abs(next.MarginRight - current.MarginRight) < 0.001d &&
         Math.Abs(next.MarginTop - current.MarginTop) < 0.001d && Math.Abs(next.MarginBottom - current.MarginBottom) < 0.001d;
 

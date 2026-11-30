@@ -40,7 +40,7 @@ internal static class DocxPlainBodyFrame
                 !layout.HeaderContentBottomByPage.TryGetValue(index, out double headerBottom) ||
                 !layout.FooterContentTopByPage.TryGetValue(index, out double footerTop) ||
                 double.IsNaN(headerBottom) || double.IsNaN(footerTop) ||
-                headerBottom < page.Height - page.MarginTop || footerTop > page.MarginBottom ||
+                page.BodyHeaderDisplacement(headerBottom) > 0d || page.BodyFooterDisplacement(footerTop) > 0d ||
                 page.StaticTextLines.Any(line => line.Story?.Kind is not (DocxStoryKind.Header or DocxStoryKind.Footer) ||
                     line.SourceParagraph is not { } paragraph || !IsPlainStaticContent(paragraph)) ||
                 page.StaticInlineImages.Any(image => !IsIndependentMarginImage(image, page))) return false;
