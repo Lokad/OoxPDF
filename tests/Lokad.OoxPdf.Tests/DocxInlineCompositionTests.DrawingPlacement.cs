@@ -7,6 +7,50 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
+    public static void DocxSimpleTextBoxKeepsPageOriginInScaledReview()
+    {
+        XNamespace wp = WordprocessingDrawingNamespace;
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.AllMarkup;
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+            OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+        PdfPage expected = Render(simple: false);
+        PdfPage actual = Render(simple: true);
+        TestAssert.Contains("Text box before", DocxPageFootnoteNumberingTests.DecodeText(actual));
+        TestAssert.Equal(expected.Content, actual.Content);
+
+        PdfPage Render(bool simple)
+        {
+            DocxDocument document = ReadMutation("docx-markup-comment-text-box", mode, bookmark: false, split: false,
+                change: (source, w, _) =>
+                {
+                    XElement body = source.Root!.Element(w + "body")!;
+                    XElement first = body.Elements(w + "p").First();
+                    XElement anchor = body.Descendants(wp + "anchor").Single();
+                    XElement owner = anchor.Ancestors(w + "p").First();
+                    source.Descendants().Where(e => e.Name == w + "commentRangeStart" ||
+                        e.Name == w + "commentRangeEnd" || e.Name == w + "commentReference").Remove();
+                    first.AddFirst(new XElement(w + "commentRangeStart", new XAttribute(w + "id", 1)));
+                    first.Add(new XElement(w + "commentRangeEnd", new XAttribute(w + "id", 1)),
+                        new XElement(w + "r", new XElement(w + "commentReference", new XAttribute(w + "id", 1))));
+                    owner.AddFirst(new XElement(w + "r", new XElement(w + "t", "Review anchor.")));
+                    anchor.SetAttributeValue("simplePos", simple ? "1" : "0");
+                    XElement point = anchor.Element(wp + "simplePos")!;
+                    point.SetAttributeValue("x", 140 * 12700);
+                    point.SetAttributeValue("y", 110 * 12700);
+                    SetOffset("positionH", "page", 140);
+                    SetOffset("positionV", simple ? "paragraph" : "page", simple ? 700 : 110);
+
+                    void SetOffset(string name, string relativeFrom, int points)
+                    {
+                        XElement position = anchor.Element(wp + name)!;
+                        position.SetAttributeValue("relativeFrom", relativeFrom);
+                        position.ReplaceNodes(new XElement(wp + "posOffset", points * 12700));
+                    }
+                });
+            return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+        }
+    }
+
     public static void DocxDrawingSelectsLastPlacementWithinEachDrawing()
     {
         XNamespace wp = WordprocessingDrawingNamespace;
