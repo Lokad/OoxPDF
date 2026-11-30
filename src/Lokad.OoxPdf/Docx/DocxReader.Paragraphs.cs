@@ -1358,19 +1358,10 @@ internal sealed partial class DocxReader
                             drawingTextOffsets ??= new int[drawingPositions.Count];
                             drawingTextOffsets[drawingPositions[child].Order] += childText.Length;
                         }
-                        var childProperties = resolvedRun;
-                        if (child.Name == WordprocessingNamespace + "sym" && TryReadSymbol(child, out string? font, out _))
-                        {
-                            // A symbol selects a font-relative character, not a
-                            // cased text spelling or an inherited font slot.
-                            childProperties = resolvedRun with
-                            {
-                                FontFamily = font,
-                                Fonts = new(font, font, font, font, null, null, null, null),
-                                AllCaps = false,
-                                SmallCaps = false
-                            };
-                        }
+                        var childProperties = child.Name == WordprocessingNamespace + "sym" &&
+                            TryReadSymbol(child, out string? font, out _)
+                            ? ApplySymbolFont(resolvedRun, font)
+                            : resolvedRun;
                         int markerRunsBefore = runs.Count;
                         AddParagraphDisplayText(
                             childText,
@@ -1992,7 +1983,7 @@ internal sealed partial class DocxReader
             ? (string?)child.Attribute(WordprocessingNamespace + "customMarkFollows")
             : null;
         string? displayText = ResolveInlineReferenceDisplayText(kind, customMarkFollows);
-        string? customMark = ResolveCustomMarkText();
+        string? customMark = ResolveCustomMarkText(out string? symbolFont);
         string? referenceId = OoxXml.NormalizeDecimalId((string?)child.Attribute(WordprocessingNamespace + "id"));
         inlineReferences.Add(new DocxInlineReference(
             kind,
@@ -2020,9 +2011,9 @@ internal sealed partial class DocxReader
         {
             int firstRun = runs.Count;
             bool automatic = displayText is not null;
-            // Both marks use the authored run cascade, including explicit script size.
-            AddResolvedTextRuns(runs, DocxTextRun.ResolveDisplayText(projectedMark, resolvedRun.AllCaps == true),
-                resolvedRun, runStyleResolution, currentSourceRunIndex, textOffset, revision, automatic ? null : revisions);
+            var markStyle = symbolFont is null ? resolvedRun : ApplySymbolFont(resolvedRun, symbolFont);
+            AddResolvedTextRuns(runs, DocxTextRun.ResolveDisplayText(projectedMark, markStyle.AllCaps == true),
+                markStyle, runStyleResolution, currentSourceRunIndex, textOffset, revision, automatic ? null : revisions);
             if (runs.Count == firstRun + 1)
             {
                 runs[firstRun] = runs[firstRun] with
@@ -2100,15 +2091,22 @@ internal sealed partial class DocxReader
             return FormatNumberingCounter(next, numberFormat);
         }
 
-        string? ResolveCustomMarkText()
+        string? ResolveCustomMarkText(out string? font)
         {
             // The mark owns the first resolved character in this source run.
             // Empty text and saved pagination hints contribute no character;
             // controls and other owners stop the lookup. Use emitted XML-space rules.
+            font = null;
             if (!OoxBoolean.IsTrue(customMarkFollows)) return null;
             foreach (var following in child.ElementsAfterSelf())
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (following.Name == WordprocessingNamespace + "sym")
+                {
+                    if (!TryReadSymbol(following, out string? symbolFont, out char symbol) || char.IsWhiteSpace(symbol)) return null;
+                    font = symbolFont;
+                    return symbol.ToString();
+                }
                 bool isText = following.Name == WordprocessingNamespace + "t";
                 if (!isText && (following.HasElements || following.Value.Length != 0 ||
                     following.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration))) return null;
@@ -2231,6 +2229,14 @@ internal sealed partial class DocxReader
 
         return text.ToString();
     }
+
+    private static DocxResolvedRunProperties ApplySymbolFont(DocxResolvedRunProperties style, string font) => style with
+    {
+        FontFamily = font,
+        Fonts = new(font, font, font, font, null, null, null, null),
+        AllCaps = false,
+        SmallCaps = false
+    };
 
     internal static bool TryReadSymbol(XElement symbol, [NotNullWhen(true)] out string? font, out char character)
     {

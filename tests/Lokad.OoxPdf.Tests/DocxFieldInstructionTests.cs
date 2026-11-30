@@ -100,10 +100,20 @@ internal static class DocxFieldInstructionTests
         foreach (var mode in Modes)
         foreach (bool simple in new[] { false, true })
         foreach (bool locked in new[] { false, true })
+        foreach (bool symbol in new[] { false, true })
         {
             var mark = new XElement(W + "r", new XElement(W + "footnoteReference",
-                new XAttribute(W + "id", 2), new XAttribute(W + "customMarkFollows", "1")),
-                new XElement(W + "t", "*stale"));
+                new XAttribute(W + "id", 2), new XAttribute(W + "customMarkFollows", "1")));
+            if (symbol)
+            {
+                mark.AddFirst(new XElement(W + "rPr", new XElement(W + "caps")));
+                mark.Add(new XElement(W + "sym", new XAttribute(W + "font", "DejaVu Sans"),
+                    new XAttribute(W + "char", "0061")), new XElement(W + "t", "stale"));
+            }
+            else
+            {
+                mark.Add(new XElement(W + "t", "*stale"));
+            }
             XElement[] field = simple
                 ? [new XElement(W + "fldSimple", new XAttribute(W + "instr", " PAGE "), mark)]
                 : [.. Field([" PAGE "], null, end: false), mark,
@@ -113,14 +123,18 @@ internal static class DocxFieldInstructionTests
             var following = new XElement(W + "r", new XElement(W + "footnoteReference", new XAttribute(W + "id", 3)));
             var paragraph = Read([.. field, following], mode).Paragraphs.Single();
             var custom = paragraph.InlineReferences[0];
-            TestAssert.Equal("*", custom.CustomMarkText!);
+            string expectedMark = symbol ? "a" : "*";
+            TestAssert.Equal(expectedMark, custom.CustomMarkText!);
             TestAssert.True(custom.DisplayRun is null, "The preserved literal mark does not acquire automatic numbering.");
             var owners = DocxCustomNoteMarkerOwners.IndexSourceRuns(paragraph.Runs, default);
             TestAssert.True(DocxCustomNoteMarkerOwners.TryGetSourceRun(custom, owners, out var literal) &&
                 literal.LiteralNoteMarkerOffset == custom.TextOffsetInRun,
                 "The mark has an exact source owner even when the computed counter shares its boundary.");
+            if (symbol) TestAssert.Equal("DejaVu Sans", literal!.FontFamily!);
             TestAssert.Equal("1", paragraph.InlineReferences[1].DisplayText!);
-            TestAssert.Equal(locked ? "*stale1" : "{PAGE}*1", string.Concat(paragraph.Runs.Select(run => run.Text)));
+            string cachedSuffix = symbol ? "STALE" : "stale";
+            string expected = locked ? $"{expectedMark}{cachedSuffix}1" : $"{{PAGE}}{expectedMark}1";
+            TestAssert.Equal(expected, string.Concat(paragraph.Runs.Select(run => run.Text)));
         }
     }
 
