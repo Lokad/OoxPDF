@@ -22,7 +22,9 @@ internal static partial class DocxInlineCompositionTests
             TestAssert.Equal(expected.Content, actual.Content);
             TestAssert.Contains("Owner Page Record", DocxPageFootnoteNumberingTests.DecodeText(actual));
             TestAssert.Equal(1, actual.Images.Count);
-            TestAssert.Equal("a+b=c", ReadEquationText([actual]));
+            string equationText = ReadEquationText([actual]);
+            TestAssert.Contains("a+b=c", equationText);
+            TestAssert.Equal(ReadEquationText([expected]), equationText);
             var warning = warnings.Single(item => item.Id == approximation);
             TestAssert.Equal("/" + part, warning.PartName);
             TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
