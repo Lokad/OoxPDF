@@ -205,22 +205,21 @@ internal sealed partial class PptxRenderer
                 : 0d;
     }
 
-    private static IReadOnlyList<double> ReadTabStops(XElement? paragraphProperties, XElement? defaultParagraphProperties)
+    private static IReadOnlyList<PptxTabStop> ReadTabStops(XElement? paragraphProperties, XElement? defaultParagraphProperties)
     {
         XElement? tabList = paragraphProperties?.Element(DrawingNamespace + "tabLst") ??
             defaultParagraphProperties?.Element(DrawingNamespace + "tabLst");
         if (tabList is null)
         {
-            return Array.Empty<double>();
+            return [];
         }
 
         return tabList
             .Elements(DrawingNamespace + "tab")
-            .Select(tab => tab.Attribute("pos") is { } position
-                ? OoxUnits.EmuToPoints(long.Parse(position.Value, CultureInfo.InvariantCulture))
-                : double.NaN)
-            .Where(position => !double.IsNaN(position))
-            .Order()
+            .Where(tab => tab.Attribute("pos") is not null)
+            .Select(tab => new PptxTabStop(OoxUnits.EmuToPoints(long.Parse(tab.Attribute("pos")!.Value, CultureInfo.InvariantCulture)),
+                (string?)tab.Attribute("algn") == "r"))
+            .OrderBy(tab => tab.Position)
             .ToArray();
     }
 
@@ -233,18 +232,19 @@ internal sealed partial class PptxRenderer
         return OoxUnits.EmuToPoints(size);
     }
 
-    private static double ResolveNextTabX(double cursorX, double paragraphTextX, IReadOnlyList<double> tabStops, double defaultTabSize)
+    private static PptxTabStop ResolveNextTab(double cursorX, double paragraphTextX, ResolvedParagraphTextStyle style)
     {
         double current = cursorX - paragraphTextX;
-        foreach (double tabStop in tabStops)
+        foreach (PptxTabStop stop in style.TabStops)
         {
-            if (tabStop > current + PptxTextMetricRules.CoordinateTolerance)
+            if (stop.Position > current + PptxTextMetricRules.CoordinateTolerance)
             {
-                return paragraphTextX + tabStop;
+                return stop with { Position = paragraphTextX + stop.Position };
             }
         }
 
-        return paragraphTextX + Math.Ceiling((current + PptxTextMetricRules.CoordinateTolerance) / defaultTabSize) * defaultTabSize;
+        double steps = Math.Ceiling((current + PptxTextMetricRules.CoordinateTolerance) / style.DefaultTabSize);
+        return new PptxTabStop(paragraphTextX + steps * style.DefaultTabSize, AlignRight: false);
     }
 
     private static LineSpacing ReadLineSpacing(XElement? paragraphProperties, XElement? defaultParagraphProperties)

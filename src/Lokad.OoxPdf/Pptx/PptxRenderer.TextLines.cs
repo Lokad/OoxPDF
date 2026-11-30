@@ -11,6 +11,41 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
+    private static double MeasureTabFieldAdvance(IReadOnlyList<PptxTextFlowRun> runs, int runIndex, int segmentIndex, TextAdvanceEstimator advanceEstimator)
+    {
+        double advance = 0d;
+        int? previousCodePoint = null;
+        for (; runIndex < runs.Count; runIndex++, segmentIndex = 0)
+        {
+            PptxTextFlowRun run = runs[runIndex];
+            for (; segmentIndex < run.Segments.Count; segmentIndex++)
+            {
+                PptxTextFlowSegment segment = run.Segments[segmentIndex];
+                if (segment.Kind is PptxTextFlowSegmentKind.Tab or PptxTextFlowSegmentKind.Break)
+                    return advance;
+
+                string text = segment.AdvanceText;
+                if (text.Length == 0)
+                    continue;
+
+                var (width, adjustment) = MeasureFlowText(advanceEstimator, text, previousCodePoint, run.Style.FontSize * segment.FontScale, run.Style);
+                advance += Math.Max(0d, width + adjustment);
+                previousCodePoint = LastCodePoint(text);
+            }
+        }
+
+        return advance;
+    }
+
+    private static (double IntrinsicWidth, double BoundaryAdjustment) MeasureFlowText(TextAdvanceEstimator advanceEstimator,
+        string text, int? previousCodePoint, double fontSize, ResolvedRunTextStyle style)
+    {
+        double width = advanceEstimator.Measure(text, fontSize, style.Typeface, style.Bold, style.Italic, style.CharacterSpacing, style.KerningEnabled);
+        double adjustment = MeasureFlowSegmentBoundaryAdjustment(advanceEstimator, text, previousCodePoint, fontSize,
+            new TextAdvanceOptions(style.Typeface, style.Bold, style.Italic, style.CharacterSpacing, style.KerningEnabled));
+        return (width, adjustment);
+    }
+
     private static double MeasureFlowSegmentBoundaryAdjustment(TextAdvanceEstimator advanceEstimator, string advanceText, int? previousCodePoint, double fontSize, TextAdvanceOptions options)
     {
         if (previousCodePoint is int previous && FirstCodePoint() is int first)

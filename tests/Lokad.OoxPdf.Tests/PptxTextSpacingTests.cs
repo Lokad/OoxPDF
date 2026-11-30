@@ -54,6 +54,57 @@ internal static class PptxTextSpacingTests
             "The explicit first stop takes precedence and subsequent tabs use the authored grid.");
     }
 
+    public static void PptxRightTabFitsSplitFieldAndLinkAtTheFrameEdge()
+    {
+        const string stops = """<a:tabLst><a:tab pos="812800" algn="r"/></a:tabLst>""";
+        const string uri = "https://example.invalid/tab-field";
+        foreach (bool inherited in new[] { false, true })
+        {
+            string paragraphProperties = inherited ? "<a:pPr/>" : $"<a:pPr>{stops}</a:pPr>";
+            string style = inherited ? $"<a:lstStyle><a:lvl1pPr>{stops}</a:lvl1pPr></a:lstStyle>" : "<a:lstStyle/>";
+            string slide = $$"""
+                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <p:cSld><p:spTree><p:sp>
+                    <p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="812800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+                    <p:txBody>
+                      <a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0" horzOverflow="clip"><a:noAutofit/></a:bodyPr>
+                      {{style}}
+                      <a:p>{{paragraphProperties}}{{TabProbeRun("A\t")}}{{TabProbeRun("B")}}
+                        <a:r><a:rPr sz="1400"><a:latin typeface="DejaVu Sans"/><a:hlinkClick r:id="tabLink"/></a:rPr><a:t>C</a:t></a:r>
+                        <a:br/>{{TabProbeRun("D")}}
+                      </a:p>
+                    </p:txBody>
+                  </p:sp></p:spTree></p:cSld>
+                </p:sld>
+                """;
+            var entries = PptxTests.BasicSlidePackageEntries(slide);
+            entries["ppt/slides/_rels/slide1.xml.rels"] = $$"""
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="tabLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{{uri}}" TargetMode="External"/>
+                </Relationships>
+                """;
+            using var input = TestFixtures.CreateZipPackage(entries);
+            using var package = OoxPackage.Open(input, default);
+            var document = new PptxReader().Read(package, default);
+            var page = new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, "ABCD");
+            var link = page.Annotations.Single();
+
+            TestAssert.Equal(uri, link.Uri);
+            TestAssert.True(glyphs[1].Origin.X > glyphs[0].Origin.X && glyphs[2].Origin.X > glyphs[1].Origin.X &&
+                Math.Abs(glyphs[2].Origin.Y - glyphs[0].Origin.Y) < .002d,
+                "The entire split field fits on the first baseline.");
+            TestAssert.True(Math.Abs(link.X + link.Width - 136d) < .002d &&
+                glyphs[2].Ink.X >= link.X - .002d && glyphs[2].Ink.X + glyphs[2].Ink.Width <= 136d,
+                "The linked run and its ink fit against the authored right tab.");
+            TestAssert.True(Math.Abs(glyphs[3].Origin.X - glyphs[0].Origin.X) < .002d && glyphs[3].Origin.Y < glyphs[0].Origin.Y,
+                "The manual break ends the tab field and resets the line origin.");
+        }
+    }
+
     public static void PptxSyntheticTextBoxIgnoresStandaloneTabElements() => AssertStandaloneTabPaint("");
 
     public static void PptxSyntheticTextBoxIgnoresStandaloneExplicitTabStops() => AssertStandaloneTabPaint(ExplicitTabStop);

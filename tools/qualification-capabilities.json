@@ -19173,6 +19173,7 @@
   ],
   "pptx-text-oracle-portability": [
     "=PptxAuthoredDefaultTabSizeResolvesAcrossTheParagraphCascade",
+    "=PptxRightTabFitsSplitFieldAndLinkAtTheFrameEdge",
     "=PptxRightToLeftTextColumnsKeepEachLabelVisible",
     "PptxWrappedNoBreakClusterKeepsInkAndLinkInNextColumn",
     "PptxWrappedNoBreakPhrasePreservesMeasuredAdvances",

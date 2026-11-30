@@ -138,6 +138,8 @@ internal sealed partial class PptxRenderer
         bool PreventCoalesce,
         double FontScale);
 
+    private readonly record struct PptxTabStop(double Position, bool AlignRight);
+
     private readonly record struct ResolvedParagraphTextStyle(
         TextAlignment Alignment,
         string? AlignmentValue,
@@ -148,7 +150,7 @@ internal sealed partial class PptxRenderer
         double SpacingAfter,
         LineSpacing LineSpacing,
         ParagraphIndent Indent,
-        IReadOnlyList<double> TabStops,
+        IReadOnlyList<PptxTabStop> TabStops,
         double DefaultTabSize);
 
     private readonly record struct ResolvedEndParagraphTextStyle(

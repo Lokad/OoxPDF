@@ -227,8 +227,9 @@ internal sealed partial class PptxRenderer
             bool trailingHasNoBreakSpace = false;
             int remainingDrawableSegments = CountDrawableTextSegments(flowParagraph);
             bool useNumberingWordWrap = false;
-            foreach (PptxTextFlowRun flowRun in flowParagraph.Runs)
+            for (int runIndex = 0; runIndex < flowParagraph.Runs.Count; runIndex++)
             {
+                PptxTextFlowRun flowRun = flowParagraph.Runs[runIndex];
                 PptxTextRunModel modelRun = flowRun.Source;
                 if (modelRun.Kind == PptxTextRunKind.Break)
                 {
@@ -309,8 +310,9 @@ internal sealed partial class PptxRenderer
                     EndWrapTail();
                 }
 
-                foreach (PptxTextFlowSegment flowSegment in flowRun.Segments)
+                for (int segmentIndex = 0; segmentIndex < flowRun.Segments.Count; segmentIndex++)
                 {
+                    PptxTextFlowSegment flowSegment = flowRun.Segments[segmentIndex];
                     if (flowSegment.Kind == PptxTextFlowSegmentKind.Break)
                     {
                         CommitManualBreak(runStyle.FontSize);
@@ -324,7 +326,15 @@ internal sealed partial class PptxRenderer
                         double tabSpaceWidth = advanceEstimator.Measure(" ", runStyle.FontSize, runStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, runStyle.KerningEnabled);
                         TextRun tabRun = new(" ", cursorX, cursorY, PptxTextMetricRules.MinimumWidth(tabSpaceWidth), frame.TextHeight, columnClipX, frame.TextClipY, columnClipWidth, frame.TextClipHeight, runStyle.FontSize, runStyle.CharacterSpacing, runStyle.BaselineOffset, runStyle.Color, runStyle.Alpha, runStyle.Highlight, runStyle.Bold, runStyle.Italic, runStyle.Underline, runStyle.Strike, runStyle.KerningEnabled, paragraphStyle.Alignment, runStyle.Typeface, frame.TextRotationDegrees, frame.RotationCenterX, frame.RotationCenterY, FlipHorizontal: false, FlipVertical: false, PreventCoalesce: true, Outline: runStyle.Outline, StrictClip: strictClip);
                         line.Add(modelRun, tabRun, cursorX + tabSpaceWidth, BuildTextAtoms(tabRun, advanceEstimator, PptxTextAtomKind.Tab), BuildGlyphSpan(tabRun, advanceEstimator, 0d));
-                        cursorX = ResolveNextTabX(cursorX, paragraphTextX, paragraphStyle.TabStops, paragraphStyle.DefaultTabSize);
+                        PptxTabStop stop = ResolveNextTab(cursorX, paragraphTextX, paragraphStyle);
+                        double fieldX = stop.Position;
+                        if (stop.AlignRight && (!allowWrapping || fieldX <= columnStartX + effectiveTextWidth + PptxTextMetricRules.CoordinateTolerance))
+                        {
+                            double fieldAdvance = MeasureTabFieldAdvance(flowParagraph.Runs, runIndex, segmentIndex + 1, advanceEstimator);
+                            if (fieldX - fieldAdvance >= cursorX - PptxTextMetricRules.CoordinateTolerance)
+                                fieldX = Math.Max(cursorX, fieldX - fieldAdvance);
+                        }
+                        cursorX = fieldX;
                         line.AdvanceTo(cursorX);
                         previousAdvanceCodePoint = null;
                         pendingVisibleLeadingAdjustment = 0d;
@@ -345,8 +355,7 @@ internal sealed partial class PptxRenderer
                         remainingDrawableSegments == 1 &&
                         lineLayouts.Count == 0 &&
                         IsShortWordSegment(currentAdvanceText);
-                    double segmentIntrinsicWidth = advanceEstimator.Measure(currentAdvanceText, fragmentFontSize, runStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, runStyle.KerningEnabled);
-                    double segmentBoundaryAdjustment = MeasureFlowSegmentBoundaryAdjustment(advanceEstimator, currentAdvanceText, previousAdvanceCodePoint, fragmentFontSize, new TextAdvanceOptions(runStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, runStyle.KerningEnabled));
+                    var (segmentIntrinsicWidth, segmentBoundaryAdjustment) = MeasureFlowText(advanceEstimator, currentAdvanceText, previousAdvanceCodePoint, fragmentFontSize, runStyle);
                     double segmentWidth = Math.Max(0d, segmentIntrinsicWidth + segmentBoundaryAdjustment);
                     bool splitOverwideFirstSegment = allowWrapping &&
                         flowSegment.Kind == PptxTextFlowSegmentKind.Text &&
@@ -596,8 +605,7 @@ internal sealed partial class PptxRenderer
 
                         currentSegment = currentSegment.TrimStart();
                         currentAdvanceText = currentAdvanceText.TrimStart();
-                        segmentIntrinsicWidth = advanceEstimator.Measure(currentAdvanceText, fragmentFontSize, runStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, runStyle.KerningEnabled);
-                        segmentBoundaryAdjustment = MeasureFlowSegmentBoundaryAdjustment(advanceEstimator, currentAdvanceText, previousAdvanceCodePoint, fragmentFontSize, new TextAdvanceOptions(runStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, runStyle.KerningEnabled));
+                        (segmentIntrinsicWidth, segmentBoundaryAdjustment) = MeasureFlowText(advanceEstimator, currentAdvanceText, previousAdvanceCodePoint, fragmentFontSize, runStyle);
                         segmentWidth = Math.Max(0d, segmentIntrinsicWidth + segmentBoundaryAdjustment);
                     }
 
