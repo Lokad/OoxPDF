@@ -126,6 +126,39 @@ internal static partial class DocxFootnotesTests
         XElement Field(string instruction) => new(w + "fldSimple", new XAttribute(w + "instr", instruction), Run("900"));
     }
 
+    public static void DocxNextColumnSharesOnlyCompatibleStaticFrames()
+    {
+        XNamespace w = NoteWord;
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (string change in new[] { "inherit", "distance", "title" })
+        {
+            var source = ReadComposedSections("nextPage", "nextColumn", "picture", mode, fallback: "header", editBody: body =>
+            {
+                body.Descendants(w + "sectPr").First().Add(SectionColumns(2));
+                var incoming = body.Element(w + "sectPr")!;
+                incoming.Add(SectionColumns(2));
+                if (change == "distance")
+                    incoming.Element(w + "pgMar")!.SetAttributeValue(w + "header", "1080");
+                if (change == "title")
+                    incoming.Add(new XElement(w + "titlePg"));
+            });
+            var pages = SectionCompositionRenderer(mode).RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+            bool sharesPage = change == "inherit";
+            TestAssert.Equal(sharesPage ? 1 : 2, pages.Length);
+            var first = PhysicalSectionGlyphs(pages[0]).Single(glyphs => glyphs.Text == "FIRST SECTION WORDS");
+            var second = PhysicalSectionGlyphs(pages[^1]).Single(glyphs => glyphs.Text == "SECOND SECTION WORDS");
+            TestAssert.True(sharesPage ? second.X > first.X + 150d : Math.Abs(second.X - first.X) < .01d,
+                "A compatible frame shares the page and an incompatible frame starts a new page.");
+            TestAssert.Equal(1, pages[0].Images.Count);
+            string header = "PUBLIC HEADER";
+            TestAssert.Contains(header, DocxPageFootnoteNumberingTests.DecodeText(pages[0]));
+            string lastPage = DocxPageFootnoteNumberingTests.DecodeText(pages[^1]);
+            TestAssert.Equal(change == "title" ? 0 : 1, lastPage.Split(header, StringSplitOptions.None).Length - 1);
+            if (sharesPage)
+                TestAssert.True(Math.Abs(second.Y - first.Y) < .01d, "Both columns start at the shared top.");
+        }
+    }
+
     public static void DocxSharedSectionPagesAdoptIncomingGridAndDefaultStories()
     {
         XNamespace w = NoteWord;

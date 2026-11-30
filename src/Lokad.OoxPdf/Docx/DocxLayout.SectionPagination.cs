@@ -25,12 +25,40 @@ internal sealed partial class DocxLayoutEngine
         paragraph.Revisions.Count == 0 && !DocxInlineContent.HasContentRevisionRanges(paragraph) &&
         !paragraph.HasDeletedParagraphMark && paragraph.DeletedText.Length == 0 && paragraph.ListLabel is null;
 
-    private static bool CanShareSectionColumn(DocxPageGeometry current, DocxPageGeometry next) =>
+    private static bool CanShareSectionColumn(DocxPageGeometry current, DocxPageGeometry next,
+        DocxPageNumber pageNumber, int currentSectionFirstPage) =>
         HasMatchingSectionPageBox(current, next) &&
         current.ColumnFrames.SequenceEqual(next.ColumnFrames) &&
-        !HasStaticSectionContent(current.PageSettings) && !HasStaticSectionContent(next.PageSettings) &&
         current.PageSettings.FootnoteReferenceSettings == next.PageSettings.FootnoteReferenceSettings &&
-        current.PageSettings.EndnoteReferenceSettings == next.PageSettings.EndnoteReferenceSettings;
+        current.PageSettings.EndnoteReferenceSettings == next.PageSettings.EndnoteReferenceSettings &&
+        HasMatchingStaticFrames(current.PageSettings, next.PageSettings, pageNumber, currentSectionFirstPage);
+
+    private static bool HasMatchingStaticFrames(DocxPageSettings current, DocxPageSettings next,
+        DocxPageNumber pageNumber, int currentSectionFirstPage)
+    {
+        if (!HasStaticSectionContent(current) && !HasStaticSectionContent(next)) return true;
+        // A restart can change both a static PAGE field and the selected even story.
+        if (next.DecimalPageNumberStart is not null) return false;
+
+        var existing = GetStaticFrameSources(current, GetStaticStoryVariant(current, pageNumber, currentSectionFirstPage));
+        var incoming = GetStaticFrameSources(next, GetStaticStoryVariant(next, pageNumber, pageNumber.Physical));
+        return SameSide(existing.Header, incoming.Header, existing.HeaderDrawings, incoming.HeaderDrawings,
+                current.HeaderDistancePoints, next.HeaderDistancePoints) &&
+            SameSide(existing.Footer, incoming.Footer, existing.FooterDrawings, incoming.FooterDrawings,
+                current.FooterDistancePoints, next.FooterDistancePoints);
+
+        // Inherited parts retain their source lists. An empty side needs no frame.
+        static bool SameSide(IReadOnlyList<DocxBodyElement> currentBody, IReadOnlyList<DocxBodyElement> nextBody,
+            IReadOnlyList<DocxFloatingDrawing> currentDrawings, IReadOnlyList<DocxFloatingDrawing> nextDrawings,
+            double? currentDistance, double? nextDistance) =>
+            SameSource(currentBody, nextBody) && SameSource(currentDrawings, nextDrawings) &&
+            (currentBody.Count == 0 && currentDrawings.Count == 0 ||
+                (currentDistance ?? DocxDefaults.HeaderFooterDistancePoints) ==
+                (nextDistance ?? DocxDefaults.HeaderFooterDistancePoints));
+
+        static bool SameSource<T>(IReadOnlyList<T> current, IReadOnlyList<T> incoming) =>
+            ReferenceEquals(current, incoming) || current.Count == 0 && incoming.Count == 0;
+    }
 
     private static bool HasMatchingSectionPageBox(DocxPageGeometry current, DocxPageGeometry next) =>
         HasMatchingSectionPaperSize(current, next) &&
