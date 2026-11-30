@@ -18435,7 +18435,7 @@
     "PptxSyntheticTableKeepsDeclaredRowsForModerateSlack",
     "PptxSyntheticTableKeepsDeclaredRowsForSmallPositiveUniqueSlack",
     "PptxSyntheticTableKeepsDeclaredRowsUnderLargeFrameSlack",
-    "PptxSyntheticTableKeepsDeclaredRowsWithoutMaterialSlack",
+    "PptxSyntheticTableFitsWrappedRowsWithoutFrameSlack",
     "PptxSyntheticTableKeepsOverflowingContentMinimumRowsUnscaled",
     "PptxSyntheticTableKeepsSlide6HeaderOnOneLine",
     "PptxSyntheticTableMergedCellsSuppressInteriorGrid",

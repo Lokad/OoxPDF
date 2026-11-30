@@ -189,23 +189,24 @@ internal static class PptxTablesTests
         TestAssert.True(declaredFill.Success, "Expected a cell fill rect at declared 72pt row height under 2x frame slack.");
     }
 
-    public static void PptxSyntheticTableKeepsDeclaredRowsWithoutMaterialSlack()
+    public static void PptxSyntheticTableFitsWrappedRowsWithoutFrameSlack()
     {
         var diagnostics = new List<OoxPdfDiagnostic>();
         PdfPage page = RenderWrappedHeaderTable(2095500, diagnostics.Add);
         var (headerY, headerHeight) = ReadRowSlackHeaderFill(page);
-        TestAssert.True(headerY > 455d, $"Expected the low-slack first-row lower edge above 455pt, got {headerY}pt.");
-        TestAssert.True(headerHeight < 20d, $"Expected the low-slack first row to remain under 20pt, got {headerHeight}pt.");
-        TestAssert.DoesNotContain("72 420", page.Content);
+        TestAssert.True(headerHeight > 45d, $"The wrapped first row must grow, got {headerHeight}pt.");
+        AssertRowSlackText(page, WrappedHeaderText, headerY, 468d);
+        AssertRowSlackText(page, "Second", headerY - 80d, headerY);
+        AssertRowSlackText(page, "Third", headerY - 160d, headerY - 80d);
+        TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != "PPTX_TABLE_CELL_TEXT_CLIPPED"),
+            "Complete cell text must not report clipping.");
 
-        // The short first row's expected ink needs a PowerPoint comparison.
-        AssertRowSlackText(page, "Second", 378d, 458d);
-        AssertRowSlackText(page, "Third", 298d, 378d);
-        OoxPdfDiagnostic warning = diagnostics.Single(diagnostic => diagnostic.Id == "PPTX_TABLE_CELL_TEXT_CLIPPED");
+        diagnostics.Clear();
+        _ = RenderRowSlackTable(127000, [(127000, "Outside", 1800)], diagnostics.Add, tableTop: 6858000);
+        var warning = diagnostics.Single(diagnostic => diagnostic.Id == "PPTX_TABLE_CELL_TEXT_CLIPPED");
         TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
         TestAssert.Equal(1, warning.SlideIndex);
         TestAssert.Contains("slide1.xml", warning.PartName ?? string.Empty);
-        TestAssert.Contains("1 cell(s)", warning.Message);
     }
 
     public static void PptxSyntheticTableKeepsDeclaredRowsForSmallPositiveUniqueSlack()
@@ -244,7 +245,7 @@ internal static class PptxTablesTests
         RenderRowSlackTable(frameHeight, [(127000, WrappedHeaderText, 1800), (1016000, "Second", null), (1016000, "Third", null)], diagnosticSink);
 
     private static PdfPage RenderRowSlackTable(int frameHeight, (int Height, string Text, int? Size)[] rows,
-        Action<OoxPdfDiagnostic>? diagnosticSink = null)
+        Action<OoxPdfDiagnostic>? diagnosticSink = null, int tableTop = 914400)
     {
         var tableRows = new StringBuilder();
         for (int index = 0; index < rows.Length; index++)
@@ -270,7 +271,7 @@ internal static class PptxTablesTests
             ["ppt/slides/slide1.xml"] = FormattableString.Invariant($$"""
                 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
                   <p:cSld><p:spTree><p:graphicFrame>
-                    <p:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="{{frameHeight}}"/></p:xfrm>
+                    <p:xfrm><a:off x="914400" y="{{tableTop}}"/><a:ext cx="1828800" cy="{{frameHeight}}"/></p:xfrm>
                     <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>
                       <a:tblGrid><a:gridCol w="1828800"/></a:tblGrid>
                       {{tableRows}}

@@ -30,7 +30,6 @@ internal sealed class PptxTableFrameMemoKeyComparer : IEqualityComparer<PptxTabl
 
 internal sealed partial class PptxRenderer
 {
-    private const double OfficeTableRowContentExpansionSlackFactor = 1.05d;
     private const double OfficeTableRowSmallPositiveSlackFactor = 1.05d;
     private const double OfficeMiddleAnchoredTableCellDefaultTopInsetAdjustment = 0.54d;
     private const double OfficeBottomAnchoredTableCellDefaultBottomInsetAdjustment = 0.6d;
@@ -49,7 +48,7 @@ internal sealed partial class PptxRenderer
 
     internal readonly record struct TableCellFill(double X, double Y, double Width, double Height, RgbColor Color, double Alpha);
 
-    private readonly record struct TableCellTextMeasurement(IReadOnlyList<PptxTextParagraphModel> Paragraphs, double Height);
+    private readonly record struct TableCellTextMeasurement(IReadOnlyList<PptxTextParagraphModel> Paragraphs, double? Height);
 
     internal sealed record TableDefaultGrid(
         double X,
@@ -230,7 +229,7 @@ internal sealed partial class PptxRenderer
                 "PPTX table grid exceeds the maximum supported cell count of " + MaxTableGridSegments + ".");
         }
 
-        var (rowHeights, textMeasurements) = await ResolveTableRowHeightsAsync(context, table, rawColumnWidths, rawRowHeights,
+        var (rowHeights, textMeasurements, grewToFitText) = await ResolveTableRowHeightsAsync(context, table, rawColumnWidths, rawRowHeights,
             columnScale, frameHeight, tableHeightSlackFactor, colorMap).ConfigureAwait(false);
         double yTop = frameTop;
         var rowTops = new double[rows.Count + 1];
@@ -309,8 +308,9 @@ internal sealed partial class PptxRenderer
                 if (BuildTableCellTextFrame(sceneCell, rowIndex, columnIndex, rowSpan, columnSpan, declaredRowHeight, declaredRowSpanHeight,
                     declaredTableHeight, tableHeightSlackFactor, cellX, cellBottom, columnWidth, cellHeight, colorMap, sceneCell.StyleText) is { } tableTextFrame)
                 {
-                    TableCellTextMeasurement? measured = textMeasurements is not null &&
-                        textMeasurements.Remove(tableTextFrame.TextBody, out TableCellTextMeasurement cellMeasurement) ? cellMeasurement : null;
+                    TableCellTextMeasurement? measured =
+                        textMeasurements.Remove(tableTextFrame.TextBody, out TableCellTextMeasurement cellMeasurement)
+                            ? cellMeasurement : null;
                     PptxTextFrameModel model = await BuildTableCellTextFrameModelAsync(tableTextFrame, context, measurement: measured).ConfigureAwait(false);
                     textFrames?.Add(ToSnapshot(model));
                     var (spans, allVisibleTextClipped) = await BuildTableCellTextSpansAsync(model, context).ConfigureAwait(false);
@@ -328,23 +328,24 @@ internal sealed partial class PptxRenderer
             rowTops[rowIndex + 1] = yTop;
         }
 
+        double paintedTableHeight = grewToFitText ? Math.Max(frameHeight, frameTop - yTop) : frameHeight;
         if (!TableHasExplicitBorders(table))
         {
             var defaultGrid = new TableDefaultGrid(
                 frameX,
                 frameTop,
                 frameWidth,
-                frameHeight,
+                paintedTableHeight,
                 rawColumnWidths.Select(width => width * columnScale).ToArray(),
                 rowTops,
                 tableStyle,
                 rows.Count,
                 skippedVerticalGridSegments,
                 skippedHorizontalGridSegments);
-            return new TableFrameLayout(textSpans, textFrames ?? [], cellFills, frameX, frameTop, frameWidth, frameHeight, defaultGrid, [], textClippedCellCount);
+            return new TableFrameLayout(textSpans, textFrames ?? [], cellFills, frameX, frameTop, frameWidth, paintedTableHeight, defaultGrid, [], textClippedCellCount);
         }
 
-        return new TableFrameLayout(textSpans, textFrames ?? [], cellFills, frameX, frameTop, frameWidth, frameHeight, DefaultGrid: null, explicitBorders, textClippedCellCount);
+        return new TableFrameLayout(textSpans, textFrames ?? [], cellFills, frameX, frameTop, frameWidth, paintedTableHeight, DefaultGrid: null, explicitBorders, textClippedCellCount);
 
         void AddTableCellBorders(PptxSceneTableCellBorders cellBorders, double x, double y, double width, double height)
         {
@@ -355,7 +356,7 @@ internal sealed partial class PptxRenderer
         }
     }
 
-    private static async ValueTask<(double[] Heights, Dictionary<XElement, TableCellTextMeasurement>? TextMeasurements)> ResolveTableRowHeightsAsync(
+    private static async ValueTask<(double[] Heights, Dictionary<XElement, TableCellTextMeasurement> TextMeasurements, bool GrewToFitText)> ResolveTableRowHeightsAsync(
         PptxRenderContext context,
         PptxSceneTable sceneTable,
         IReadOnlyList<double> rawColumnWidths,
@@ -365,15 +366,9 @@ internal sealed partial class PptxRenderer
         double rowHeightSlackFactor,
         PptxColorMap colorMap)
     {
-        // Large frame slack keeps declared heights (Office keeps declared rows at
-        // 1.2x-3x frame slack); content minimums below can still expand rows, and
-        // overflow shrinking is unchanged.
         double[] rowHeights = rawRowHeights.Select(height => height * OoxUnits.PointsPerInch / OoxUnits.EmusPerInch).ToArray();
-        if (rowHeightSlackFactor <= OfficeTableRowContentExpansionSlackFactor)
-        {
-            DistributeSmallPositiveTableRowSlack(rowHeights, frameHeight, rowHeightSlackFactor);
-            return (rowHeights, null);
-        }
+        bool hasFrameSlack = rowHeightSlackFactor > OfficeTableRowSmallPositiveSlackFactor;
+        if (!hasFrameSlack) DistributeSmallPositiveTableRowSlack(rowHeights, frameHeight, rowHeightSlackFactor);
 
         // Row sizing and placement use the same text source, style and wrap width.
         var textMeasurements = new Dictionary<XElement, TableCellTextMeasurement>();
@@ -383,6 +378,7 @@ internal sealed partial class PptxRenderer
             IReadOnlyList<PptxSceneTableCell> cells = sceneTable.Rows[rowIndex].Cells;
             foreach (PptxSceneTableCell sceneCell in cells)
             {
+                context.CancellationToken.ThrowIfCancellationRequested();
                 if (sceneCell.IsMergedContinuation) { continue; }
                 int columnIndex = sceneCell.ColumnIndex;
                 if (columnIndex >= rawColumnWidths.Count) { break; }
@@ -415,15 +411,27 @@ internal sealed partial class PptxRenderer
             }
         }
 
+        bool grewToFitText = false;
         for (int i = 0; i < rowHeights.Length; i++)
         {
-            rowHeights[i] = Math.Max(rowHeights[i], minimumHeights[i]);
+            if (minimumHeights[i] > rowHeights[i] &&
+                (hasFrameSlack || minimumHeights[i] - rowHeights[i] > PptxTextMetricRules.TextStateTolerance))
+            {
+                rowHeights[i] = minimumHeights[i];
+                grewToFitText = true;
+            }
         }
 
+        // A source table with little or no space beyond its rows can grow
+        // downwards. Its following rows keep their declared heights.
+        if (!hasFrameSlack) return (rowHeights, textMeasurements, grewToFitText);
+
+        // A frame with a separate height budget retains its qualified sizing
+        // policy, including shrinking only the space above content minimums.
         double minimumTotal = minimumHeights.Sum();
         if (minimumTotal > frameHeight + PptxTextMetricRules.TextStateTolerance)
         {
-            return (minimumHeights, textMeasurements);
+            return (minimumHeights, textMeasurements, false);
         }
 
         double overflow = rowHeights.Sum() - frameHeight;
@@ -443,7 +451,7 @@ internal sealed partial class PptxRenderer
             }
         }
 
-        return (rowHeights, textMeasurements);
+        return (rowHeights, textMeasurements, false);
 
         async ValueTask<double> EstimateTableCellMinimumHeightAsync(PptxSceneTableCell sceneCell, double width, PptxSceneTableCellTextStyle tableStyleTextStyle)
         {
@@ -454,6 +462,13 @@ internal sealed partial class PptxRenderer
             }
 
             PptxTextFrameModel frame = await BuildTableCellTextFrameModelAsync(tableTextFrame, context, estimateVerticalOffset: false).ConfigureAwait(false);
+            if (!hasFrameSlack && (frame.BodyProperties.Orientation != PptxTextOrientation.Horizontal ||
+                frame.BodyProperties.ColumnCount != 1 ||
+                !frame.Paragraphs.Any(paragraph => paragraph.HasVisibleContent)))
+            {
+                textMeasurements.Add(frame.TextBody, new TableCellTextMeasurement(frame.Paragraphs, null));
+                return 0d;
+            }
             double textHeight = await EstimateTextHeightAsync(frame.Paragraphs, frame.TextWrapWidth, frame.BodyProperties, context.FontResolver, context.CancellationToken).ConfigureAwait(false);
             textMeasurements.Add(frame.TextBody, new TableCellTextMeasurement(frame.Paragraphs, textHeight));
             if (textHeight <= PptxTextMetricRules.TextStateTolerance)
