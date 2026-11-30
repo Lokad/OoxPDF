@@ -920,10 +920,11 @@ internal sealed partial class DocxLayoutEngine
                 return null;
             }
 
-            double leftDistance = distanceLeft ?? 0d;
-            double rightDistance = distanceRight ?? 0d;
-            double topDistance = distanceTop ?? 0d;
-            double bottomDistance = distanceBottom ?? 0d;
+            var (effectLeft, effectTop, effectRight, effectBottom) = drawing.WrapEffectExtentPoints;
+            double leftDistance = (distanceLeft ?? 0d) + effectLeft;
+            double rightDistance = (distanceRight ?? 0d) + effectRight;
+            double topDistance = (distanceTop ?? 0d) + effectTop;
+            double bottomDistance = (distanceBottom ?? 0d) + effectBottom;
             return new DocxWrapExclusionFrame(
                 x - leftDistance,
                 top + topDistance,

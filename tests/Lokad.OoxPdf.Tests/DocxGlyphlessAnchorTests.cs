@@ -401,6 +401,43 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxFloatingDrawingDistancesFollowTheirWrapOwner()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement wrap = document.Descendants(wp + "wrapSquare").Single();
+        wrap.SetAttributeValue("distT", "-1");
+        wrap.SetAttributeValue("distB", "0");
+        wrap.SetAttributeValue("distL", "152400");
+        wrap.SetAttributeValue("distR", "4294967296");
+        wrap.AddBeforeSelf(Effects(1, 2, 3, 4));
+        foreach (var (name, bottom, left, effects) in new[]
+        {
+            ("wrapTopAndBottom", "0", "342900", (0d, 0d, 0d, 0d)),
+            ("wrapSquare", "0", "152400", (1d, 2d, 3d, 4d)),
+            ("wrapTight", "228600", "152400", (0d, 0d, 0d, 0d)),
+            ("wrapThrough", "228600", "152400", (0d, 0d, 0d, 0d)),
+            ("wrapNone", "228600", "342900", (0d, 0d, 0d, 0d))
+        })
+        {
+            wrap.Name = wp + name;
+            wrap.ReplaceNodes(Effects(0, 0, 0, name == "wrapSquare" ? null : 0));
+            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+            var drawing = DocxTests.ReadDocx(TestFixtures.WriteTempPackage(".docx", parts),
+                OoxPdfDocxMarkupMode.Final).FloatingDrawings.Single();
+            TestAssert.Equal("114300", drawing.DistanceTopValue);
+            TestAssert.Equal(bottom, drawing.DistanceBottomValue);
+            TestAssert.Equal(left, drawing.DistanceLeftValue);
+            TestAssert.Equal("457200", drawing.DistanceRightValue);
+            TestAssert.Equal(effects, drawing.WrapEffectExtentPoints);
+        }
+
+        XElement Effects(int left, int top, int right, int? bottom) => new(wp + "effectExtent",
+            new XAttribute("l", left * 12700), new XAttribute("t", top * 12700), new XAttribute("r", right * 12700),
+            bottom is { } value ? new XAttribute("b", value * 12700) : null);
+    }
+
     public static void DocxRightBindingGutterFollowsSection()
     {
         var parts = ReadParts(CreateDocument());

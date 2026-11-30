@@ -662,8 +662,8 @@ internal sealed partial class DocxRenderer
                 (source.LayoutBlockIndex ?? source.SourceBlockIndex) is not int block ||
                 (uint)block >= (uint)document.BodyElements.Count || document.BodyElements[block] is not DocxParagraphElement ||
                 drawing.AnchorPageIndex is not int pageIndex || drawing.WrapExclusionTop is not double top ||
-                drawing.WrapExclusionHeight is not double height || height <= 0d || drawing.PlacedX is not double x ||
-                drawing.ExtentWidthPoints is not double width || width <= 0d)
+                drawing.WrapExclusionHeight is not double height || height <= 0d || drawing.WrapExclusionX is not double x ||
+                drawing.WrapExclusionWidth is not double width || width <= 0d)
                 continue;
 
             var page = layout.Pages[pageIndex];

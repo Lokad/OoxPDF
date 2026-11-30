@@ -440,6 +440,13 @@ internal sealed partial class DocxReader
             .FirstOrDefault(element =>
             element.Name.Namespace == WordprocessingDrawingNamespace &&
             element.Name.LocalName.StartsWith("wrap", StringComparison.Ordinal));
+        var wrapKind = DocxFloatingWrapKindExtensions.FromLocalName(wrap?.Name.LocalName);
+        bool overridesVerticalDistance = wrapKind is DocxFloatingWrapKind.Square or DocxFloatingWrapKind.TopAndBottom;
+        bool overridesHorizontalDistance = wrapKind is DocxFloatingWrapKind.Square or DocxFloatingWrapKind.Tight or DocxFloatingWrapKind.Through;
+        var effectExtent = overridesVerticalDistance
+            ? ReadEffectExtent(wrap?.Element(WordprocessingDrawingNamespace + "effectExtent")) ??
+                ReadEffectExtent(anchor.Element(WordprocessingDrawingNamespace + "effectExtent"))
+            : null;
         string? relationshipId = ReadDrawingImageRelationshipId(anchor, cancellationToken);
         DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, revision, cancellationToken);
         XElement? textBoxBodyProperties = EnumerateDrawingOwnedElements(anchor, WordprocessingShapeNamespace + "bodyPr", cancellationToken)
@@ -462,10 +469,10 @@ internal sealed partial class DocxReader
             cancellationToken);
 
         return new DocxFloatingDrawing(
-            (string?)anchor.Attribute("distT"),
-            (string?)anchor.Attribute("distB"),
-            (string?)anchor.Attribute("distL"),
-            (string?)anchor.Attribute("distR"),
+            ReadWrapDistance("distT", overridesVerticalDistance),
+            ReadWrapDistance("distB", overridesVerticalDistance),
+            ReadWrapDistance("distL", overridesHorizontalDistance),
+            ReadWrapDistance("distR", overridesHorizontalDistance),
             (string?)anchor.Attribute("simplePos"),
             (string?)anchor.Attribute("relativeHeight"),
             (string?)anchor.Attribute("behindDoc"),
@@ -480,7 +487,7 @@ internal sealed partial class DocxReader
             (string?)positionV?.Attribute("relativeFrom"),
             (string?)positionV?.Element(WordprocessingDrawingNamespace + "align"),
             (string?)positionV?.Element(WordprocessingDrawingNamespace + "posOffset"),
-            DocxFloatingWrapKindExtensions.FromLocalName(wrap?.Name.LocalName),
+            wrapKind,
             (string?)wrap?.Attribute("wrapText"),
             relationshipId,
             image,
@@ -496,11 +503,29 @@ internal sealed partial class DocxReader
             SimplePositionPoints = ReadSimpleAnchorPosition(anchor),
             HorizontalOffsetFraction = ReadPercentageOffset(positionH),
             VerticalOffsetFraction = ReadPercentageOffset(positionV),
+            WrapEffectExtentPoints = effectExtent.GetValueOrDefault(),
             LayoutBlockIndex = layoutBlockIndex,
             ParagraphOwner = anchor.Annotation<DocxParagraphDrawingOwner>(),
             Revisions = RevisionList(revision),
             TextBoxBodyElements = textBoxBodyElements
         };
+
+        // ECMA-376 Part 1 §20.4.2.3 gives the wrapping element precedence
+        // for its own distances. Zero explicitly clears the anchor's distance.
+        string? ReadWrapDistance(string name, bool canOverride) =>
+            canOverride && (string?)wrap?.Attribute(name) is { } child &&
+            uint.TryParse(child, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
+                ? child : (string?)anchor.Attribute(name);
+
+        static (double Left, double Top, double Right, double Bottom)? ReadEffectExtent(XElement? element)
+        {
+            if (element is null || !TryReadEdge("l", out long left) || !TryReadEdge("t", out long top) ||
+                !TryReadEdge("r", out long right) || !TryReadEdge("b", out long bottom)) return null;
+            return (OoxUnits.EmuToPoints(left), OoxUnits.EmuToPoints(top), OoxUnits.EmuToPoints(right), OoxUnits.EmuToPoints(bottom));
+
+            bool TryReadEdge(string name, out long emu) =>
+                long.TryParse((string?)element?.Attribute(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out emu);
+        }
     }
 
     private static double? ReadPercentageOffset(XElement? position)
