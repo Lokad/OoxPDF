@@ -434,6 +434,53 @@ internal static class DocxGlyphlessAnchorTests
             }
         }
 
+        // A body comment reserves a balloon lane and changes the print scale.
+        // The last iteration left the anchor after both inline pictures.
+        XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        const string uri = "https://example.invalid/scaled-picture";
+        anchor.Element(wp + "wrapNone")!.AddAfterSelf(new XElement(wp + "docPr",
+            new XAttribute("id", "3"), new XAttribute("name", "Anchored picture"),
+            new XElement(a + "hlinkClick", new XAttribute(r + "id", "rIdLink"))));
+        paragraph.AddAfterSelf(new XElement(w + "p",
+            new XElement(w + "commentRangeStart", new XAttribute(w + "id", "0")),
+            new XElement(w + "r", new XElement(w + "t", "Commented label")),
+            new XElement(w + "commentRangeEnd", new XAttribute(w + "id", "0")),
+            new XElement(w + "r", new XElement(w + "commentReference", new XAttribute(w + "id", "0")))));
+        var comments = new XElement(w + "comments", new XElement(w + "comment",
+            new XAttribute(w + "id", "0"), new XAttribute(w + "author", "Reviewer"),
+            new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", "Review this label")))));
+        parts["word/comments.xml"] = TestFixtures.Utf8(comments.ToString(SaveOptions.DisableFormatting));
+        var relations = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["word/_rels/document.xml.rels"]));
+        var relationship = relations.Name.Namespace + "Relationship";
+        relations.Add(new XElement(relationship, new XAttribute("Id", "rIdComments"),
+            new XAttribute("Type", r.NamespaceName + "/comments"), new XAttribute("Target", "comments.xml")),
+            new XElement(relationship, new XAttribute("Id", "rIdLink"), new XAttribute("Type", r.NamespaceName + "/hyperlink"),
+                new XAttribute("Target", uri), new XAttribute("TargetMode", "External")));
+        parts["word/_rels/document.xml.rels"] = TestFixtures.Utf8(relations.ToString(SaveOptions.DisableFormatting));
+        var types = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["[Content_Types].xml"]));
+        types.Add(new XElement(types.Name.Namespace + "Override", new XAttribute("PartName", "/word/comments.xml"),
+            new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml")));
+        parts["[Content_Types].xml"] = TestFixtures.Utf8(types.ToString(SaveOptions.DisableFormatting));
+        parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        var scaled = Render(TestFixtures.WriteTempPackage(".docx", parts), new PortableRenderingTests.PinnedResolver(),
+            OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup, diagnostics.Add).Single();
+        TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_COMMENTS") &&
+            diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_FLOATING_DRAWING"), "The Review lane retains the source drawing.");
+        var pictures = scaled.Images.Select(image => PaintedFrame(scaled, image)).OrderBy(frame => frame[0]).ToArray();
+        TestAssert.Equal(3, pictures.Length);
+        double scale = pictures[0][0] / 20d;
+        TestAssert.True(scale is > 0d and < 1d, "The balloon lane scales the pictures.");
+        double caret = pictures[1][2] + pictures[1][0];
+        double baseline = pictures[1][3];
+        double[] expected = [144d * scale, 72d * scale, caret + 18d * scale, baseline - (120d + 72d - 19.2d) * scale];
+        var frame = pictures[2];
+        TestAssert.True(expected.Zip(frame, (a, b) => Math.Abs(a - b) < .003).All(near => near),
+            $"The scaled anchor follows the inline caret and fixed line. Found {string.Join(", ", frame)}.");
+        var link = scaled.Annotations.Single(annotation => annotation.Uri == uri);
+        TestAssert.True(new[] { link.Width, link.Height, link.X, link.Y }
+            .Zip(frame, (a, b) => Math.Abs(a - b) < .001).All(near => near), "The painted frame owns the picture link.");
+
         void Position(string axis, string frame, int points)
         {
             XElement position = anchor.Element(wp + axis)!;
