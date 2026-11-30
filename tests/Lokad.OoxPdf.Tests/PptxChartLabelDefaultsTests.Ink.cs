@@ -141,7 +141,7 @@ internal static partial class PptxChartLabelDefaultsTests
             plot.Parent.Parent!.AddFirst(XElement.Parse($$"""
                 <c:title xmlns:c="{{C}}" xmlns:a="{{a}}"><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="1600"/><a:t>Croppedgjpq</a:t></a:r></a:p></c:rich></c:tx>
                   <c:layout><c:manualLayout><c:xMode val="factor"/><c:yMode val="factor"/><c:wMode val="factor"/><c:hMode val="factor"/>
-                    <c:x val="0.2"/><c:y val="0.1"/><c:w val="0.4"/><c:h val="0.001"/></c:manualLayout></c:layout></c:title>
+                    <c:x val="0.2"/><c:y val="0.98"/><c:w val="0.4"/><c:h val="0.001"/></c:manualLayout></c:layout></c:title>
                 """));
         var parts = new Dictionary<string, byte[]>
         {

@@ -3009,8 +3009,13 @@ internal static partial class PptxChartsTests
         TestAssert.Contains("0.729 0.855 0.333 rg", pdf);
         TestAssert.Contains("0.333 0.2 0.667 RG", pdf);
         TestAssert.True(Regex.IsMatch(pdf, @"/CAT[0-9]+ 9 Tf"), "Expected explicit manual-layout axis title txPr to drive axis-title rendering.");
-        TestAssert.True(Regex.IsMatch(pdf, @"1 0 0 1 [0-9.]+ 354\.816 Tm"), "Expected explicit chart title manualLayout to drive the title text baseline.");
-        TestAssert.True(!Regex.IsMatch(pdf, @"1 0 0 1 [0-9.]+ 442\.[0-9]+ Tm"), "Expected chart title rendering not to fall back to the full-frame title box.");
+        Match titlePosition = Regex.Match(pdf, @"/CT[0-9]+ 11(?:\.[0-9]+)? Tf\s+(?:[-0-9.]+ Tc\s+)?1 0 0 1 ([0-9.]+) ([0-9.]+) Tm");
+        TestAssert.True(titlePosition.Success, "Expected positioned main-title text.");
+        double titleX = double.Parse(titlePosition.Groups[1].Value, CultureInfo.InvariantCulture);
+        double titleY = double.Parse(titlePosition.Groups[2].Value, CultureInfo.InvariantCulture);
+        // The chart begins at (72, 468) in PDF coordinates and spans 288 by 216pt.
+        TestAssert.True(titleX >= 144d && titleX < 150d && titleY > 342d && titleY < 360d,
+            "The fitted title stays at the authored quarter-width and half-height anchor.");
     }
 
     public static void PptxSyntheticChartDefaultAxisTitlePaintsAuthoredCaption()

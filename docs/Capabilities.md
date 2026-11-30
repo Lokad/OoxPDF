@@ -110,9 +110,10 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   Automatic 100% bar and column stacks preserve both signs and scale each
   category by its total magnitude. Authored nonnegative value bounds can
   clip negative segments while retaining their data labels. The converter
-  reports `PPTX_CHART_PERCENT_STACK_CLIPPED` for these omissions. Manually placed
-  chart and axis titles report `PPTX_CHART_TITLE_TEXT_CLIPPED` when visible
-  embedded glyphs extend beyond their vertical clip.
+  reports `PPTX_CHART_PERCENT_STACK_CLIPPED` for these omissions. Chart and
+  axis titles with valid paired manual coordinates size to their text. They
+  report `PPTX_CHART_TITLE_TEXT_CLIPPED` when visible embedded glyphs extend
+  beyond their vertical clip.
 - Source text clips follow shape placement when the transformed frame remains an
   exact rectangle. General oblique text crops retain approximate placement.
 - Stock/surface/3D charts, SmartArt, OLE, audio/video, animation and transitions

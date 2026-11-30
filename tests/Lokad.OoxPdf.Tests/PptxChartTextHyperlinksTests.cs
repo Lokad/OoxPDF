@@ -405,21 +405,44 @@ internal static partial class PptxChartTextHyperlinksTests
             RenderChartTitlePage("", AxisTitleRelationships, AxisTitleChart("l", north + boundary + sales, layout), resolver).Pages.Single();
     }
 
-    public static void PptxManualChartTitlesReportVerticallyClippedGlyphs()
+    public static void PptxManualChartTitlesFitTheirTextInsideTheChart()
     {
         const string id = "PPTX_CHART_TITLE_TEXT_CLIPPED";
         const string caption = "Manual caption";
         XNamespace c = OoxNamespaces.ChartNamespace;
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (bool axis in new[] { false, true })
-        foreach (var (height, alpha, expected) in new[]
         {
-            ("0.2", "100000", true), ("0.52", "100000", false), ("0.2", "0", false)
-        })
+            string fontPrefix = axis ? "CAT" : "CT";
+            var anchor = Render(axis, "", "0.18", "100000");
+            var shortBox = Render(axis, """<c:w val="0.015"/><c:h val="0.02"/>""", "0.18", "100000");
+            var tallBox = Render(axis, """<c:w val="0.7"/><c:h val="0.52"/>""", "0.18", "100000");
+            PortableRenderingTests.ReadPaintedSourceLabel(anchor.Pages.Single(), caption, fontPrefix: fontPrefix);
+            TestAssert.Equal(anchor.Pages.Single().Content, shortBox.Pages.Single().Content);
+            TestAssert.Equal(anchor.Pages.Single().Content, tallBox.Pages.Single().Content);
+            TestAssert.True(anchor.Diagnostics.Concat(shortBox.Diagnostics).Concat(tallBox.Diagnostics).All(item => item.Id != id),
+                "The declared extents do not clip title ink.");
+
+            var clipped = Render(axis, "", "0.965", "100000");
+            var warning = clipped.Diagnostics.Single(item => item.Id == id);
+            TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+            TestAssert.Equal("/ppt/charts/chart1.xml", warning.PartName);
+            TestAssert.Equal(1, warning.SlideIndex);
+            TestAssert.Equal(axis ? "axis title" : "chart title", warning.Feature);
+            var clipping = TestAssert.Throws<InvalidOperationException>(() =>
+                PortableRenderingTests.ReadPaintedSourceLabel(clipped.Pages.Single(), caption, fontPrefix: fontPrefix));
+            TestAssert.Contains("Every source glyph must remain inside the paper and effective clips", clipping.Message);
+
+            var transparent = Render(axis, "", "0.965", "0");
+            TestAssert.True(transparent.Diagnostics.All(item => item.Id != id),
+                "An intentionally transparent title has no visible ink to clip.");
+        }
+
+        (IReadOnlyList<PdfPage> Pages, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(
+            bool axis, string extents, string y, string alpha)
         {
             string layout = $$"""
-                <c:layout><c:manualLayout><c:x val="0.15"/><c:y val="0.18"/>
-                  <c:wMode val="factor"/><c:hMode val="factor"/><c:w val="0.7"/><c:h val="{{height}}"/>
+                <c:layout><c:manualLayout><c:x val="0.15"/><c:y val="{{y}}"/>{{extents}}
                 </c:manualLayout></c:layout>
                 """;
             string run = $$"""
@@ -434,23 +457,7 @@ internal static partial class PptxChartTextHyperlinksTests
                 chart.Element(c + "chart")!.AddFirst(title);
             }
 
-            var (pages, diagnostics) = RenderChartTitlePage("", null, chart.ToString(), resolver);
-            var warnings = diagnostics.Where(item => item.Id == id).ToArray();
-            string fontPrefix = axis ? "CAT" : "CT";
-            TestAssert.Equal(expected ? 1 : 0, warnings.Length);
-            if (expected)
-            {
-                var warning = warnings.Single();
-                TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
-                TestAssert.Equal("/ppt/charts/chart1.xml", warning.PartName);
-                TestAssert.Equal(1, warning.SlideIndex);
-                TestAssert.Equal(axis ? "axis title" : "chart title", warning.Feature);
-                var clipping = TestAssert.Throws<InvalidOperationException>(() =>
-                    PortableRenderingTests.ReadPaintedSourceLabel(pages.Single(), caption, fontPrefix: fontPrefix));
-                TestAssert.Contains("Every source glyph must remain inside the paper and effective clips", clipping.Message);
-            }
-            else if (alpha != "0")
-                PortableRenderingTests.ReadPaintedSourceLabel(pages.Single(), caption, fontPrefix: fontPrefix);
+            return RenderChartTitlePage("", null, chart.ToString(), resolver);
         }
     }
 

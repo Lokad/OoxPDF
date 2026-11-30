@@ -19,33 +19,26 @@ internal sealed partial class PptxRenderer
         }
 
         ChartFrameBox frame = GetChartFrameBox(document, bounds);
-        double x = frame.X;
-        double y = frame.Y;
-        double width = frame.Width;
-        double height = frame.Height;
-        bool titleManualLayoutApplied = false;
-        if (sceneChart.Title.Layout.HasLayout &&
-            TryBuildManualLayoutBox(sceneChart.Title.Layout, frame, new ChartLayoutBox(frame.X, frame.Y, frame.Width, frame.Height), out ChartLayoutBox titleBox, true, false))
+        bool titleManualLayoutApplied = TryBuildManualChartTitleBox(sceneChart.Title.Layout, frame,
+            out ChartLayoutBox titleBox, out bool fitToText);
+        if (!titleManualLayoutApplied)
         {
-            x = titleBox.X;
-            y = titleBox.Y;
-            width = titleBox.Width;
-            height = titleBox.Height;
-            titleManualLayoutApplied = true;
+            titleBox = new ChartLayoutBox(frame.X, frame.Y, frame.Width, frame.Height);
+            fitToText = false;
         }
 
         var (style, titleLines, measuredHeight) = await MeasureChartTitleAsync(theme, sceneChart, fontResolver).ConfigureAwait(false);
         var runs = new List<TextRun>();
         List<ChartTextRunLink>? titleLinks = sceneChart.Relationships is null ? null : new List<ChartTextRunLink>();
-        await AddMeasuredChartTitleRunsAsync(runs, title, titleLines, measuredHeight,
-            new ChartLayoutBox(x, y, width, height), titleManualLayoutApplied, style, fontResolver, titleLinks).ConfigureAwait(false);
+        ChartLayoutBox placedBox = await AddMeasuredChartTitleRunsAsync(runs, title, titleLines, measuredHeight,
+            titleBox, titleManualLayoutApplied, fitToText ? frame : null, style, fontResolver, titleLinks).ConfigureAwait(false);
         ChartShapeStyle titleShape = ToChartShapeStyle(sceneChart.Title.ShapeStyle);
         if (!titleShape.IsEmpty)
         {
             ChartLayoutBox paintBox = titleManualLayoutApplied
-                ? new ChartLayoutBox(x, y, width, height)
+                ? placedBox
                 : await MeasureChartTitlePaintBoxAsync(runs, style, fontResolver).ConfigureAwait(false);
-            RenderChartShapeStyle(graphics, paintBox.X, paintBox.Y, paintBox.Width, paintBox.Height, titleShape);
+            PaintChartTitleShape(graphics, paintBox, titleShape, fitToText ? frame : null);
         }
         var titlePaint = await RenderChartTextRunsAsync(runs, graphics, chartFonts, "CT", fontResolver, diagnosticSink,
             titleLinks, titleManualLayoutApplied && diagnosticSink is not null
@@ -53,10 +46,30 @@ internal sealed partial class PptxRenderer
         AddChartTextRunHyperlinkAnnotations(titleLinks, sceneChart, context, titlePaint, linkAnnotations, reportedHyperlinkIds);
     }
 
-    private static async ValueTask AddMeasuredChartTitleRunsAsync(List<TextRun> runs, string title,
-        IReadOnlyList<MeasuredChartTextLine> titleLines, double measuredHeight, ChartLayoutBox box,
-        bool manualLayout, ChartTextStyle style, PresentationFontResolver? fontResolver, List<ChartTextRunLink>? titleLinks)
+    private static bool TryBuildManualChartTitleBox(PptxSceneChartManualLayout layout, ChartFrameBox frame,
+        out ChartLayoutBox box, out bool fitToText)
     {
+        // MS-OI29500 requires paired title positions and sizes the title to its text.
+        // Keep the existing placement for incomplete or malformed geometry.
+        fitToText = layout.X is >= 0d and <= 1d && layout.Y is >= 0d and <= 1d &&
+            (layout.Width is >= 0d and <= 1d || string.IsNullOrEmpty(layout.WidthValue)) &&
+            (layout.Height is >= 0d and <= 1d || string.IsNullOrEmpty(layout.HeightValue));
+        if (fitToText)
+            layout = layout with { Width = null, Height = null, WidthModeKind = PptxSceneChartManualLayoutMode.Unknown,
+                HeightModeKind = PptxSceneChartManualLayoutMode.Unknown };
+        var frameBox = new ChartLayoutBox(frame.X, frame.Y, frame.Width, frame.Height);
+        return TryBuildManualLayoutBox(layout, frame, frameBox, out box, true, false);
+    }
+
+    private static async ValueTask<ChartLayoutBox> AddMeasuredChartTitleRunsAsync(List<TextRun> runs, string title,
+        IReadOnlyList<MeasuredChartTextLine> titleLines, double measuredHeight, ChartLayoutBox box,
+        bool manualLayout, ChartFrameBox? fitFrame, ChartTextStyle style, PresentationFontResolver? fontResolver,
+        List<ChartTextRunLink>? titleLinks)
+    {
+        if (fitFrame is { } frame)
+            return await AddFittedChartTitleRunsAsync(runs, title, titleLines, measuredHeight, box, frame,
+                style, fontResolver, titleLinks).ConfigureAwait(false);
+
         // A manual title keeps its first-line anchor if the line block fits.
         // An automatic chart title starts at the chart header.
         double top = box.Y + box.Height - PptxChartMetricRules.ChartContentFrameInset -
@@ -75,6 +88,57 @@ internal sealed partial class PptxRenderer
         double titleWidth = box.Width * PptxChartMetricRules.TitleWidthRatio;
         await AddChartTitleLinesAsync(runs, title, titleLines, style, titleX, titleWidth, top,
             singleLineBaseline, box, fontResolver, titleLinks).ConfigureAwait(false);
+        return box;
+    }
+
+    private static async ValueTask<ChartLayoutBox> AddFittedChartTitleRunsAsync(List<TextRun> runs, string title,
+        IReadOnlyList<MeasuredChartTextLine> lines, double height, ChartLayoutBox anchor, ChartFrameBox frame,
+        ChartTextStyle style, PresentationFontResolver? fontResolver, List<ChartTextRunLink>? links)
+    {
+        const double horizontalPadding = PptxChartMetricRules.ChartTitleHorizontalPadding;
+        const double verticalPadding = PptxChartMetricRules.ChartTitleLinePadding;
+        var measure = new ChartTextMeasurer(fontResolver);
+        var measuredLines = new List<(IReadOnlyList<ChartTextRunLayout> Runs, string Text, double Width, double Baseline)>(lines.Count);
+        double contentTop = anchor.Y + anchor.Height - verticalPadding;
+        double contentWidth = 1d;
+        foreach (MeasuredChartTextLine line in lines)
+        {
+            fontResolver?.CancellationToken.ThrowIfCancellationRequested();
+            var measuredRuns = await MeasureChartRichTextRunsAsync(line.Runs, style, measure).ConfigureAwait(false);
+            string text = lines.Count == 1 ? title.Trim() : string.Empty;
+            double width = measuredRuns.Count == 0
+                ? await measure.MeasureAsync(text, style).ConfigureAwait(false)
+                : measuredRuns.Sum(run => Math.Max(0.1d, run.Width));
+            measuredLines.Add((measuredRuns, text, width, contentTop - line.BaselineFromTop));
+            contentWidth = Math.Max(contentWidth, width);
+        }
+
+        var clip = new ChartLayoutBox(frame.X, frame.Y, frame.Width, frame.Height);
+        foreach (var line in measuredLines)
+            AddMeasuredChartTextRuns(runs, line.Runs, line.Width, line.Text, anchor.X + horizontalPadding,
+                line.Baseline, contentWidth, style.FontSize * PptxChartMetricRules.TitleHeightFactor,
+                clip, style, TextAlignment.Center, links);
+
+        return new ChartLayoutBox(anchor.X, contentTop - height - verticalPadding,
+            contentWidth + 2d * horizontalPadding, height + 2d * verticalPadding);
+    }
+
+    private static void PaintChartTitleShape(PdfGraphicsBuilder graphics, ChartLayoutBox box, ChartShapeStyle style, ChartFrameBox? fitFrame)
+    {
+        if (style.IsEmpty) return;
+        if (fitFrame is not { } frame)
+        {
+            RenderChartShapeStyle(graphics, box.X, box.Y, box.Width, box.Height, style);
+            return;
+        }
+
+        graphics.SaveState();
+        try
+        {
+            graphics.ClipRectangle(frame.X, frame.Y, frame.Width, frame.Height);
+            RenderChartShapeStyle(graphics, box.X, box.Y, box.Width, box.Height, style);
+        }
+        finally { graphics.RestoreState(); }
     }
 
     private static async ValueTask AddChartTitleLinesAsync(List<TextRun> runs, string title,
@@ -142,12 +206,11 @@ internal sealed partial class PptxRenderer
         HashSet<string> reportedHyperlinkIds)
     {
         ChartFrameBox frame = GetChartFrameBox(document, bounds);
-        var defaultBox = new ChartLayoutBox(frame.X, frame.Y, frame.Width, frame.Height);
         foreach (PptxSceneChartAxis axis in sceneChart.Axes)
         {
             string? text = axis.Title.Text;
             if (string.IsNullOrWhiteSpace(text) ||
-                !TryBuildManualLayoutBox(axis.Title.Layout, frame, defaultBox, out ChartLayoutBox titleBox, true, false))
+                !TryBuildManualChartTitleBox(axis.Title.Layout, frame, out ChartLayoutBox titleBox, out bool fitToText))
             {
                 continue;
             }
@@ -156,14 +219,13 @@ internal sealed partial class PptxRenderer
                 sceneChart, axis.Title.TextStyle, GetChartAxisStyleRole(axis.AxisKind));
             ChartTextStyle style = CreateDefaultChartTextStyle(theme, fallbackFontSize: PptxChartMetricRules.TitleFallbackFontSize)
                 .Merge(ToChartTextStyleOverride(resolvedStyle));
-            RenderChartShapeStyle(graphics, titleBox.X, titleBox.Y, titleBox.Width, titleBox.Height,
-                ToChartShapeStyle(axis.Title.ShapeStyle));
             var runs = new List<TextRun>();
             List<ChartTextRunLink>? axisLinks = sceneChart.Relationships is null ? null : new List<ChartTextRunLink>();
             var (titleLines, measuredHeight) = await MeasureChartRichTextLinesAsync(text, ToChartTextRuns(axis.Title.TextRuns),
                 style, fontResolver).ConfigureAwait(false);
-            await AddMeasuredChartTitleRunsAsync(runs, text, titleLines, measuredHeight, titleBox,
-                manualLayout: true, style, fontResolver, axisLinks).ConfigureAwait(false);
+            ChartLayoutBox placedBox = await AddMeasuredChartTitleRunsAsync(runs, text, titleLines, measuredHeight, titleBox,
+                manualLayout: true, fitToText ? frame : null, style, fontResolver, axisLinks).ConfigureAwait(false);
+            PaintChartTitleShape(graphics, placedBox, ToChartShapeStyle(axis.Title.ShapeStyle), fitToText ? frame : null);
             var axisPaint = await RenderChartTextRunsAsync(runs, graphics, chartFonts, "CAT", fontResolver, diagnosticSink,
                 axisLinks, diagnosticSink is not null ? ManualTitleClipWarning(sceneChart, context.SlideNumber, "axis title") : null)
                 .ConfigureAwait(false);
