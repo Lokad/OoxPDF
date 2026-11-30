@@ -78,10 +78,20 @@ internal sealed partial class DocxLayoutEngine
         return count;
     }
 
+    private static bool HasKnownEndnoteBodyFrame(DocxDocument document, DocxLayoutPage page)
+    {
+        if (document.Settings.MirrorMargins != true) return DocxPlainBodyFrame.HasKnownBodyFrame(document);
+
+        // The note frame uses the effective section. Swapping equal margins
+        // with no gutter leaves its body edge and available width unchanged.
+        var (left, right, gutter) = ResolveAuthoredHorizontalMargins(document, page.PageSettings);
+        return DocxPlainBodyFrame.HasKnownBodyFrame(document, stableHorizontalMargins: left == right && gutter == 0d);
+    }
+
     private static bool CanUseUnscaledEndnoteParagraphBoundaries(DocxDocument document,
         DocxLayoutPage page, DocxRelatedStoryLayout? separator, double printScale, bool hasCompleteStaticFrame) =>
         printScale == 1d && page.ColumnFrames.Count <= 1 &&
-        DocxPlainBodyFrame.HasKnownBodyFrame(document) && hasCompleteStaticFrame &&
+        HasKnownEndnoteBodyFrame(document, page) && hasCompleteStaticFrame &&
         HasEmptyNoteSeparator(separator);
 
     // The first complete source block owns the note-group start boundary.

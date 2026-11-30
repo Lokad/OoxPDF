@@ -77,6 +77,36 @@ internal static partial class DocxEndnoteCounterPrefixTests
         }
     }
 
+    public static void DocxEndnoteCounterPrefixUsesSameFrameForSymmetricMirroring()
+    {
+        foreach (string position in new[] { "docEnd", "sectEnd" })
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var source = Read(mode, position, 2, "PAGE", "99", laterWords: 0);
+            var mirrored = source with { Settings = source.Settings with { MirrorMargins = true } };
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                    : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var plainPages = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+            var mirroredPages = renderer.RenderPagesAsync(mirrored, null, default).ToBlockingEnumerable().ToArray();
+            string context = $"{position}/{mode}";
+            TestAssert.Equal(plainPages.Length, mirroredPages.Length);
+            string content = string.Concat(mirroredPages.Select(DocxPageFootnoteNumberingTests.DecodeText));
+            TestAssert.Contains("Counter 2", content);
+            TestAssert.True(!content.Contains("Counter 99", StringComparison.Ordinal), context);
+            for (int page = 0; page < plainPages.Length; page++)
+            {
+                var expected = DocxCommentsTests.ReadEmbeddedGlyphTextShows(plainPages[page], true);
+                var actual = DocxCommentsTests.ReadEmbeddedGlyphTextShows(mirroredPages[page], true);
+                TestAssert.True(expected.Select(show => (show.Text, show.X, show.Y, show.Size)).SequenceEqual(
+                    actual.Select(show => (show.Text, show.X, show.Y, show.Size))),
+                    "Equivalent mirrored frames preserve per-page text and glyph origins: " + context);
+                TestAssert.True(plainPages[page].Annotations.SequenceEqual(mirroredPages[page].Annotations),
+                    "Endnote navigation follows the same placed boundary: " + context);
+            }
+        }
+    }
+
     private static DocxDocument Read(OoxPdfDocxMarkupMode mode, string position, int reference, string? instruction, string value,
         int laterWords = 400, Action<XDocument, XNamespace>? change = null)
     {

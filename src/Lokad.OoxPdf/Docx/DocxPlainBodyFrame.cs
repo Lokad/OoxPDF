@@ -161,8 +161,11 @@ internal static class DocxPlainBodyFrame
         document.HeaderFloatingDrawingsByType.Count == 0 && document.FooterFloatingDrawingsByType.Count == 0;
 
     internal static bool HasKnownBodyFrame(DocxDocument document) =>
+        HasKnownBodyFrame(document, stableHorizontalMargins: document.Settings.MirrorMargins != true);
+
+    internal static bool HasKnownBodyFrame(DocxDocument document, bool stableHorizontalMargins) =>
         document.FinalSectionBreak is { Revisions.Count: 0 } &&
-        document.Settings.MirrorMargins != true && document.FloatingDrawings.Count == 0;
+        stableHorizontalMargins && document.FloatingDrawings.Count == 0;
 
     internal static bool HasPlainBody(DocxDocument document) =>
         HasKnownBodyFrame(document) && document.BodyElements.Count != 0 && document.BodyElements.All(e =>

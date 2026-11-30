@@ -200,14 +200,13 @@ internal sealed partial class DocxLayoutEngine
 
                 if (sectionEndStories.Count > 0)
                 {
-                    bool completeStaticFrame = hasCompleteEndnoteFrame(outputPages[sectionEndPageIndex],
+                    DocxLayoutPage sectionPage = outputPages[sectionEndPageIndex];
+                    bool completeStaticFrame = hasCompleteEndnoteFrame(sectionPage,
                         sectionEndPageIndex + 1, outputPages.Count);
-                    if (DocxPlainBodyFrame.HasKnownBodyFrame(document) &&
+                    if (HasKnownEndnoteBodyFrame(document, sectionPage) &&
                         sectionEndStories.Any(story => !story.StoryLayout.HasResolvedCounterInputs))
                     {
-                        List<DocxRelatedStoryLayout> boundStories = BindReferencedEndnoteCounters(
-                            sectionEndStories, outputPages[sectionEndPageIndex]);
-                        DocxLayoutPage sectionPage = outputPages[sectionEndPageIndex];
+                        List<DocxRelatedStoryLayout> boundStories = BindReferencedEndnoteCounters(sectionEndStories, sectionPage);
                         double bottom = footerKeepOut?.Invoke(sectionPage, sectionEndPageIndex + 1, outputPages.Count) ?? sectionPage.MarginBottom;
                         int boundCount = CountReferenceBoundEndnotes(sectionPage, sectionPage.PlacedRelatedStories,
                             endnoteSeparatorLayout, printScale, boundStories, cancellationToken, bottom);
@@ -286,7 +285,7 @@ internal sealed partial class DocxLayoutEngine
                 DocxRelatedStoryLayout? documentEndSeparatorLayout = FindSpecialRelatedStoryLayout(resolveRelatedStoryLayouts(ResolvePageNoteTextWidth(activePage)), DocxRelatedStoryKind.Endnote, DocxRelatedStoryType.Separator);
                 DocxRelatedStoryLayout? documentEndContinuationLayout = FindSpecialRelatedStoryLayout(resolveRelatedStoryLayouts(ResolvePageNoteTextWidth(activePage)), DocxRelatedStoryKind.Endnote, DocxRelatedStoryType.ContinuationSeparator) ?? documentEndSeparatorLayout;
                 bool completeStaticFrame = hasCompleteEndnoteFrame(activePage, activePageIndex + 1, outputPages.Count);
-                if (DocxPlainBodyFrame.HasKnownBodyFrame(document) &&
+                if (HasKnownEndnoteBodyFrame(document, activePage) &&
                     documentEndStories.Any(story => !story.HasResolvedCounterInputs))
                 {
                     List<DocxRelatedStoryLayout> boundStories = BindReferencedEndnoteCounters(documentEndReferences, activePage);
