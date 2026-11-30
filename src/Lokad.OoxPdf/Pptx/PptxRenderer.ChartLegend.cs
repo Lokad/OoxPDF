@@ -9,6 +9,48 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
+    private static bool RemoveDeletedSeriesLegendEntries(PptxSceneChart chart, List<ChartLegendEntry> entries,
+        PptxSceneChartPlot? scatterPlot, CancellationToken cancellationToken)
+    {
+        if (chart.Legend.DeletedEntryIndices is not { } deletions) return false;
+
+        // PowerPoint writes the completed legend's display slot. Mixed plots
+        // assemble bar, line and independently placed scatter groups in that order.
+        // Apply deletions only when authored and assembled order agree.
+        var ns = OoxNamespaces.ChartNamespace;
+        int sourceCount = 0;
+        int previousGroup = -1;
+        foreach (var plot in chart.Plots)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int group = plot.PlotKind switch
+            {
+                PptxSceneChartPlotKind.Bar => 0,
+                PptxSceneChartPlotKind.Line when ReadSceneChartGrouping(plot, PptxSceneChartGrouping.Standard) == PptxSceneChartGrouping.Standard => 1,
+                PptxSceneChartPlotKind.Scatter when ReferenceEquals(plot, scatterPlot) => 2,
+                _ => -1,
+            };
+            if (group < 0 || group < previousGroup) return false;
+            previousGroup = group;
+
+            int previousOrder = -1;
+            // Check XML order before scene-level sorting can change it.
+            foreach (var series in plot.Source.Elements(ns + "ser"))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (series.Element(ns + "trendline") is not null ||
+                    PptxSceneBuilder.ReadChartElementIntWithValue(series, "order").Value is not int order || order <= previousOrder)
+                    return false;
+                previousOrder = order;
+                sourceCount++;
+            }
+        }
+
+        if (sourceCount != entries.Count) return false;
+        int slot = 0;
+        return entries.RemoveAll(_ => deletions.Contains(slot++)) != 0;
+    }
+
     private static IReadOnlyList<ChartLegendEntry> BuildFillLegendEntries(PptxTheme theme, PptxColorMap colorMap, ChartColorPalette chartPalette, PptxSceneChartPlot plot, IReadOnlyList<ChartSeriesFill?> seriesFills, IReadOnlyList<ChartSeriesStroke?>? seriesStrokes, int paletteOffset, ChartWorkbookData? workbook, bool reverseOrder = false)
     {
         IReadOnlyList<string> names = ReadSharedChartSeriesNames(plot, workbook);

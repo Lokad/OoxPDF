@@ -353,11 +353,11 @@ internal sealed partial class PptxRenderer
         return Math.Min(presetRight, frameRight - reserveWidth);
     }
 
-    private static async ValueTask<ChartLayout> GetCartesianChartLayoutAsync(PptxDocument document, PptxTheme theme, ShapeBounds bounds, PptxSceneChart sceneChart, ChartWorkbookData? workbook, bool plotVisibleOnly, PresentationFontResolver? fontResolver, ChartValueExtents? resolvedValueExtents, double? scatterXTickTargetCount = null, PptxRenderContext? context = null)
+    private static async ValueTask<ChartLayout> GetCartesianChartLayoutAsync(PptxDocument document, PptxTheme theme, ShapeBounds bounds, PptxSceneChart sceneChart, ChartWorkbookData? workbook, bool plotVisibleOnly, PresentationFontResolver? fontResolver, ChartValueExtents? resolvedValueExtents, double? scatterXTickTargetCount = null, PptxRenderContext? context = null, ChartLegendLayout? legendOverride = null)
     {
         ChartFrameBox frame = GetChartFrameBox(document, bounds);
         string? title = sceneChart.Title.Text;
-        ChartLegendLayout legend = ReadSceneChartLegendLayout(sceneChart);
+        ChartLegendLayout legend = legendOverride ?? ReadSceneChartLegendLayout(sceneChart);
         ChartTextStyle legendTextStyle = ReadSceneChartLegendTextStyle(theme, sceneChart);
         // Line and area callers supply their already resolved source scale.
         // Scatter and composed/unsupported layouts keep the existing fallback.

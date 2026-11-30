@@ -106,9 +106,10 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
 - Measured automatic legend/label placement preserves supported names and keys.
   Left and right radar legends render when their entries fit inside the chart frame.
   Non-overlay legends need a separate band, and an authored plot stays in place.
-  Per-entry deletions use legend display order for bar and column series,
-  including combinations with ordinary line plots and a scatter plot with its own
-  top and right numeric axes when the source order agrees.
+  Per-entry deletions use legend display order for ordinary line, bar and
+  column series when the source order agrees. This includes bar and column
+  combinations with ordinary line plots and a scatter plot with its own top
+  and right numeric axes.
   Automatic right bar legends reserve plot space when their names would cross the
   physical page and the chart itself fits. Authored manual, overlay and off-page
   placement retain their constraints and clipping.

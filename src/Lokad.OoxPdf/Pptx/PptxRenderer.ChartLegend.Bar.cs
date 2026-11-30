@@ -1,6 +1,5 @@
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Fonts;
-using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
 namespace Lokad.OoxPdf.Pptx;
 
@@ -31,48 +30,6 @@ internal sealed partial class PptxRenderer
 
     private static bool UsesMeasuredBarLegend(ChartBarPlotOptions options, PptxSceneChart chart, ChartLegendLayout legend) =>
         UsesAutomaticBarFrame(options, chart, legend) && legend.Visible;
-
-    private static bool RemoveDeletedBarLegendEntries(PptxSceneChart chart, List<ChartLegendEntry> entries,
-        PptxSceneChartPlot? scatterPlot, CancellationToken cancellationToken)
-    {
-        if (chart.Legend.DeletedEntryIndices is not { } deletions) return false;
-
-        // PowerPoint writes the completed legend's display slot. The renderer
-        // assembles bars, lines and an independently placed scatter group in that order.
-        // Keep deletions inactive if the authored and assembled orders disagree.
-        int sourceCount = 0;
-        int previousGroup = -1;
-        foreach (var plot in chart.Plots)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            int group = plot.PlotKind switch
-            {
-                PptxSceneChartPlotKind.Bar => 0,
-                PptxSceneChartPlotKind.Line when ReadSceneChartGrouping(plot, PptxSceneChartGrouping.Standard) == PptxSceneChartGrouping.Standard => 1,
-                PptxSceneChartPlotKind.Scatter when ReferenceEquals(plot, scatterPlot) => 2,
-                _ => -1,
-            };
-            if (group < 0 || group < previousGroup) return false;
-            previousGroup = group;
-
-            int previousOrder = -1;
-            // The scene already sorts each group. Compare the source order
-            // before that normalization so reordered legacy cases keep their fallback.
-            foreach (var series in plot.Source.Elements(ChartNamespace + "ser"))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (series.Element(ChartNamespace + "trendline") is not null ||
-                    PptxSceneBuilder.ReadChartElementIntWithValue(series, "order").Value is not int order || order <= previousOrder)
-                    return false;
-                previousOrder = order;
-                sourceCount++;
-            }
-        }
-
-        if (sourceCount != entries.Count) return false;
-        int slot = 0;
-        return entries.RemoveAll(_ => deletions.Contains(slot++)) != 0;
-    }
 
     private static bool IsLegendBaselineClipped(ChartLegendBox box, double baseline) =>
         baseline - box.ContentDescent < box.ClipY - 0.001d ||

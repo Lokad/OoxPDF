@@ -6422,6 +6422,7 @@
     "=PptxChartHorizontalLegendEntryWidthIncludesOfficePadding",
     "=PptxScatterStrokeLegendEntriesHideSuppressedLinesButKeepMarkers",
     "=PptxExplicitSeriesLegendDeletionKeepsThePlottedSeries",
+    "=PptxLineSeriesLegendDeletionUsesDisplaySlots",
     "PptxAuthoredPolarLegendKeepsEveryCompleteNameInsideItsClip",
     "PptxPolarHorizontalRowsKeepEveryNameInsideTheirClip",
     "PptxPolarLegendRowsStayAttachedWhilePieSpaceIsReserved",

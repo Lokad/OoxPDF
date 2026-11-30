@@ -70,7 +70,7 @@ internal sealed partial class PptxRenderer
         return result;
     }
 
-    private static IReadOnlyList<ChartLegendEntry> BuildLineSeriesLegendEntries(
+    private static List<ChartLegendEntry> BuildLineSeriesLegendEntries(
         PptxSceneChartPlot plot, ChartWorkbookData? workbook,
         IReadOnlyList<ChartLineAppearance> appearance, IReadOnlyList<PptxSceneChartSeries> sources, double? themeWidth, bool reverseOrder, int? styleId)
     {

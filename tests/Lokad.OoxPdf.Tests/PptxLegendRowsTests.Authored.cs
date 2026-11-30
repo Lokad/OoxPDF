@@ -12,6 +12,26 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PptxLegendRowsTests
 {
+    public static void PptxLineSeriesLegendDeletionUsesDisplaySlots()
+    {
+        foreach (var (deleted, surviving) in new (int[], int[])[]
+        {
+            ([0], [2, 3]),
+            ([2], [1, 2]),
+            ([0, 1, 2], []),
+            ([8], [1, 2, 3]),
+        })
+        {
+            string deletions = string.Concat(deleted.Select(index =>
+                $"<c:legendEntry><c:idx val=\"{index}\"/><c:delete val=\"1\"/></c:legendEntry>"));
+            PdfPage page = Render(840, 12, 3, overlay: false, legendMetadata: deletions).Page;
+            var names = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false,
+                fontResourceFilter: name => name.StartsWith("CL", StringComparison.Ordinal));
+            TestAssert.True(names.Select(show => show.Text).SequenceEqual(surviving.Select(slot => $"North West Region {slot}")),
+                "A line chart paints only the surviving legend entries in display order.");
+        }
+    }
+
     public static void PptxExplicitSeriesLegendDeletionKeepsThePlottedSeries()
     {
         const string fixture = "PointLegends/multiple-series.pptx";

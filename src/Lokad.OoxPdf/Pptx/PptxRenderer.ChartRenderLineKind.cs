@@ -54,12 +54,18 @@ internal sealed partial class PptxRenderer
                     nearMaximumHeadroomRatio: PptxChartMetricRules.AxisNiceNearMaximumHeadroomRatio);
                 ChartValueAxisRenderOptions valueAxisOptions = ReadSceneChartValueAxisRenderOptions(valueAxis.SceneAxis, valueExtents, lineOptions.PercentStacked) with
                 { TickPolicy = ReadCartesianChartAxisTickPolicy(sceneChart, valueAxis.SceneAxis, valueExtents, lineOptions.PercentStacked) };
-                ChartLayout chartLayout = (await GetCartesianChartLayoutAsync(document, theme, bounds, sceneChart, workbook, plotVisibleOnly, fontResolver, resolvedValueExtents: valueExtents, context: context).ConfigureAwait(false));
-                chartLayout = await PrepareDefaultAxisTitleBandsAsync(chartLayout, theme, sceneChart, fontResolver).ConfigureAwait(false);
                 bool pointLegend = sceneChart.Plots.Count == 1 && sourceSeries.Count == 1 && pointAppearance is not null;
-                IReadOnlyList<ChartLegendEntry> legendEntries = pointLegend && pointAppearance is not null
+                List<ChartLegendEntry> legendEntries = pointLegend && pointAppearance is not null
                     ? BuildLinePointLegendEntries(linePlot, workbook, plotVisibleOnly, lineSeriesVectors[0].DensePointCount(), lineStyleId, pointAppearance)
                     : BuildLineSeriesLegendEntries(linePlot, workbook, seriesAppearance, sourceSeries, themeLineWidth, lineOptions.Stacked, lineStyleId);
+                ChartLegendLayout? legendOverride = !pointLegend && sceneChart.Plots.Count == 1 &&
+                    RemoveDeletedSeriesLegendEntries(sceneChart, legendEntries, scatterPlot: null, context.CancellationToken) && legendEntries.Count == 0
+                    ? ChartLegendLayout.Hidden
+                    : null;
+                ChartLayout chartLayout = await GetCartesianChartLayoutAsync(document, theme, bounds, sceneChart, workbook,
+                    plotVisibleOnly, fontResolver, resolvedValueExtents: valueExtents, context: context,
+                    legendOverride: legendOverride).ConfigureAwait(false);
+                chartLayout = await PrepareDefaultAxisTitleBandsAsync(chartLayout, theme, sceneChart, fontResolver).ConfigureAwait(false);
                 ChartTextStyle legendTextStyle = ReadSceneChartLegendTextStyle(theme, sceneChart);
                 ChartLegendBox? preparedLegendBox;
                 (chartLayout, preparedLegendBox) = await PrepareCartesianHorizontalLegendAsync(chartLayout,

@@ -68,7 +68,7 @@ internal sealed partial class PptxRenderer
         };
     }
 
-    private static IReadOnlyList<ChartLegendEntry> BuildLinePointLegendEntries(
+    private static List<ChartLegendEntry> BuildLinePointLegendEntries(
         PptxSceneChartPlot plot, ChartWorkbookData? workbook, bool plotVisibleOnly,
         int count, int? styleId, Func<int, int, ChartLineAppearance> appearance)
     {

@@ -125,7 +125,7 @@ internal sealed partial class PptxRenderer
                         sceneChart.TargetPartName, context.SlideNumber, "Omitted");
                 }
                 ChartLegendLayout sourceLegend = !categoryLegend &&
-                    RemoveDeletedBarLegendEntries(sceneChart, legendEntries, scatter?.Plot, context.CancellationToken) && legendEntries.Count == 0
+                    RemoveDeletedSeriesLegendEntries(sceneChart, legendEntries, scatter?.Plot, context.CancellationToken) && legendEntries.Count == 0
                     ? ChartLegendLayout.Hidden
                     : ReadSceneChartLegendLayout(sceneChart);
                 ChartAxisTitleReserveSides axisTitles = ReadDefaultAxisTitleReserveSides(sceneChart);
