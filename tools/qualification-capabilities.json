@@ -16289,6 +16289,7 @@
     "PortableRenderingLinkedMixedNoteFramesRetainSourceAndInk"
   ],
   "docx-merged-source-consumption": [
+    "=DocxUnmatchedVerticalMergeKeepsOwnCellPaint",
     "=DocxGlyphlessMergedPictureAppearsOnceAcrossPages",
     "=DocxMergedCellOnOnePagePaintsItsSourceAndShadingOnce",
     "=DocxMergedSharedBordersRetainEachNeighborRow",

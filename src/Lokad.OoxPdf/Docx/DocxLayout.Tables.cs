@@ -275,7 +275,7 @@ internal sealed partial class DocxLayoutEngine
             cell.VisualCell.VerticalAlignment is DocxTableCellVerticalAlignment.Center or DocxTableCellVerticalAlignment.Bottom &&
             cell.TextLines.Any(line => line.InlineFrame is not null);
         if (cell.TextLines.Count == 0 && cell.NestedRows.Count == 0 ||
-            !HasOrderedInlineObjectOwners(cell, token) || cell.Cell.HasVerticalMerge ||
+            !HasOrderedInlineObjectOwners(cell, token) || cell.Cell.ParticipatesInVerticalMerge ||
             hasNestedRows && !DocxMathParagraphPolicy.IsSupportedCellProperties(cell.VisualCell) ||
             paragraphs.Any(paragraph => paragraph.EffectiveProperties.LineSpacingPoints is not null) ||
             !string.IsNullOrEmpty(cell.VisualCell.VerticalAlignmentValue) &&
@@ -614,7 +614,7 @@ internal sealed partial class DocxLayoutEngine
             for (int cellIndex = 0; cellIndex < row.Cells.Count; cellIndex++)
             {
                 DocxTableCell cell = row.Cells[cellIndex];
-                if (IsVerticalMergeContinuation(cell))
+                if (cell.IsVerticalMergeContinuation)
                 {
                     continue;
                 }
@@ -2077,7 +2077,7 @@ internal sealed partial class DocxLayoutEngine
             return false;
         foreach (var cell in row.Cells)
         {
-            if (cell.HasVerticalMerge || cell.FitText || cell.GridSpan > 1 ||
+            if (cell.ParticipatesInVerticalMerge || cell.FitText || cell.GridSpan > 1 ||
                 !cell.HasHorizontalTextDirection ||
                 cell.VerticalAlignmentValue is not (null or "top")) return false;
             var elements = DocxTableCellContent.GetBodyElements(cell);
@@ -2399,7 +2399,7 @@ internal sealed partial class DocxLayoutEngine
             DocxTableCell cell = row.Cells[columnIndex];
             DocxCellSourceWindow? sourceWindow = cellSources?[columnIndex];
             double fullCellY = (sourceWindow is { } source ? cursorY + source.Offset : logicalRowTopY) - fullRowHeight;
-            bool isVerticalMergeContinuation = IsVerticalMergeContinuation(cell);
+            bool isVerticalMergeContinuation = cell.IsVerticalMergeContinuation;
             DocxVerticalMergeOwner? verticalMergeOwner = isVerticalMergeContinuation
                 ? FindVerticalMergeRestartOwner(table, rowIndex, gridColumnIndex)
                 : null;

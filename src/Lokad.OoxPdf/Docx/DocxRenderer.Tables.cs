@@ -139,7 +139,7 @@ internal sealed partial class DocxRenderer
                 geometryRow ??= ResolveTablePaintGeometry(row, xOffset, yOffset);
                 var geometryCell = geometryRow.Cells[i];
                 var viewport = parentClip ?? pageClip;
-                if (cell.Cell.HasVerticalMerge)
+                if (cell.Cell.ParticipatesInVerticalMerge)
                 {
                     // Borrowed rows never own a destination. For a restart,
                     // descend only when its full painted frame fits the viewport.

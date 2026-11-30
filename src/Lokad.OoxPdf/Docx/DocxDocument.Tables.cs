@@ -174,8 +174,11 @@ internal sealed record DocxTableCell(
     public double? NoWrapWidthFloorPoints => NoWrapAffectsLayout &&
         PreferredWidthPoints is > 0d && PreferredWidthKind == DocxTableWidthKind.Dxa ? PreferredWidthPoints : null;
     public bool NoWrapSuppressesTextWrapping => NoWrapAffectsLayout && NoWrapWidthFloorPoints is null;
-    public bool IsVerticalMergeRestart => HasVerticalMerge &&
+    public bool HasUnmatchedVerticalMerge { get; init; }
+    public bool ParticipatesInVerticalMerge => HasVerticalMerge && !HasUnmatchedVerticalMerge;
+    public bool IsVerticalMergeRestart => ParticipatesInVerticalMerge &&
         string.Equals(VerticalMergeValue, "restart", StringComparison.OrdinalIgnoreCase);
+    public bool IsVerticalMergeContinuation => ParticipatesInVerticalMerge && !IsVerticalMergeRestart;
 
     public DocxTableCellVerticalAlignment VerticalAlignment => ParseVerticalAlignment(VerticalAlignmentValue);
 

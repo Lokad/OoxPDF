@@ -41,7 +41,7 @@ internal static class DocxMathParagraphPolicy
                 // A restart cell owns visible content across its merge span.
                 // Preparation preserves that source; placement still applies
                 // the existing merge geometry and continuation ownership.
-                if (!HasSupportedCellContentProperties(cell) || cell.HasVerticalMerge && !cell.IsVerticalMergeRestart ||
+                if (!HasSupportedCellContentProperties(cell) || cell.IsVerticalMergeContinuation ||
                     !children.All(child => child is DocxParagraphElement or DocxTableElement or DocxPageBreakElement)) { continue; }
                 foreach (var child in children)
                 {
@@ -128,7 +128,7 @@ internal static class DocxMathParagraphPolicy
     }
 
     public static bool IsSupportedCellProperties(DocxTableCell cell) =>
-        !cell.HasVerticalMerge && HasSupportedCellContentProperties(cell);
+        !cell.ParticipatesInVerticalMerge && HasSupportedCellContentProperties(cell);
 
     internal static bool HasSupportedCellContentProperties(DocxTableCell cell) =>
         !cell.FitText &&

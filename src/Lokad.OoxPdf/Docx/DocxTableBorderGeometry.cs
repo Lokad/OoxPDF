@@ -122,7 +122,7 @@ internal static class DocxTableBorderGeometry
         if (scale != 1d || table.UseLegacyTableGrid || table.CellSpacingPoints is > 0d ||
             table.Revisions.Count != 0 || table.ColumnWidthsPoints.Sum() > availableWidth ||
             table.Rows.Any(row => row.Revisions.Count != 0 || row.Cells.Any(cell =>
-                cell.Revisions.Count != 0 || cell.GridSpan != 1 || cell.HasVerticalMerge ||
+                cell.Revisions.Count != 0 || cell.GridSpan != 1 || cell.ParticipatesInVerticalMerge ||
                 cell.BodyElements.Any(element => element is DocxTableElement)))) return table;
         var borders = table.Rows.SelectMany(row => row.Cells).SelectMany(cell => cell.Borders)
             .Where(border => ResolveVisibleWidth(border) > 0d).ToArray();

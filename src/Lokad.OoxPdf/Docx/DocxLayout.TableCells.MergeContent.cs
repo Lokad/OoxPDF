@@ -77,7 +77,7 @@ internal sealed partial class DocxLayoutEngine
                     {
                         token.ThrowIfCancellationRequested();
                         if (!TryGetCellAtGridColumn(table.Rows[next], gridColumn, out var continuation) ||
-                            continuation is null || !IsVerticalMergeContinuation(continuation) ||
+                            continuation is null || !continuation.IsVerticalMergeContinuation ||
                             continuation.GridSpan != cell.GridSpan) break;
                         if (continuation.Paragraphs.Any(p => p.Runs.Any(r => r.Text.Length != 0) ||
                             p.Equations.Count != 0 || p.Images.Count != 0 || p.InlineTextBoxes.Count != 0))

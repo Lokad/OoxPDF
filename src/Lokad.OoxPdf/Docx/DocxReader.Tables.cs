@@ -98,6 +98,8 @@ internal sealed partial class DocxReader
             break;
         }
         var rows = new List<DocxTableRow>();
+        HashSet<(long Column, int Span)>? previousMerges = null;
+        HashSet<(long Column, int Span)>? currentMerges = null;
         bool inHeaderGroup = true;
         int rowIndex = 0;
         for (int sourceIndex = 0; sourceIndex < parts.Length; sourceIndex++)
@@ -137,6 +139,7 @@ internal sealed partial class DocxReader
                     : joinedRows[sourceIndex][partRowIndex];
                 int sourceColumn = sourceRow.FirstColumn;
                 int gridBefore = gridMappings is null ? sourceColumn : gridMappings[sourceIndex][sourceColumn];
+                long gridColumn = gridBefore;
                 var cellElements = sourceRow.Cells;
                 ReadOnlyMemory<DocxTableColumnBookmark> columnBookmarks = carriedBookmarks;
                 List<DocxTableColumnBookmark>? nextRowBookmarks = null;
@@ -249,6 +252,16 @@ internal sealed partial class DocxReader
                         : pinTextToMargin ? margins : null;
                     int gridSpan = gridMappings is null ? sourceSpan : Math.Max(1,
                         gridMappings[sourceIndex][nextSourceColumn] - gridMappings[sourceIndex][sourceColumn]);
+                    string? mergeValue = (string?)verticalMerge?.Attribute(WordprocessingNamespace + "val");
+                    // A continuation owns exactly the same grid interval as its
+                    // predecessor. An unmatched cell retains its own content.
+                    var mergeInterval = (gridColumn, gridSpan);
+                    bool unmatchedMerge = verticalMerge is not null &&
+                        !string.Equals(mergeValue, "restart", StringComparison.OrdinalIgnoreCase) &&
+                        previousMerges?.Contains(mergeInterval) != true;
+                    if (verticalMerge is not null && !unmatchedMerge)
+                        (currentMerges ??= []).Add(mergeInterval);
+                    gridColumn += gridSpan;
                     sourceColumn = nextSourceColumn;
                     cells.Add(new DocxTableCell(
                         paragraphs,
@@ -267,7 +280,7 @@ internal sealed partial class DocxReader
                             ?.Attribute(WordprocessingNamespace + "val"),
                         conditionalFormat,
                         verticalMerge is not null,
-                        (string?)verticalMerge?.Attribute(WordprocessingNamespace + "val"),
+                        mergeValue,
                         resolvedNoWrap,
                         resolvedNoWrapValue,
                         resolvedFitText,
@@ -278,7 +291,8 @@ internal sealed partial class DocxReader
                     {
                         BodyElements = cellBodyElements,
                         Revisions = cellRevisions,
-                        UsesFixedRowLayout = usesFixedRowLayout
+                        UsesFixedRowLayout = usesFixedRowLayout,
+                        HasUnmatchedVerticalMerge = unmatchedMerge
                     });
                 }
 
@@ -308,6 +322,8 @@ internal sealed partial class DocxReader
 
                 if (cells.Count > 0)
                 {
+                    (previousMerges, currentMerges) = (currentMerges, previousMerges);
+                    currentMerges?.Clear();
                     DocxTableRowStyle rowStyle = ResolveTableRowStyle(tableStyle, rowLook, rowProperties, rowIndex, rowCount, leadingRowEmphasis);
                     // Only the contiguous leading group participates in header layout.
                     inHeaderGroup &= rowStyle.RepeatHeader?.Enabled == true;

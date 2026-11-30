@@ -274,7 +274,7 @@ internal sealed partial record DocxLayoutSnapshot(
                     authoredCells.Any(cell => cell.HasVerticalMerge),
                     authoredCells.Count(cell => cell.HasVerticalMerge),
                     authoredCells.Count(cell => string.Equals(cell.VerticalMergeValue, "restart", StringComparison.OrdinalIgnoreCase)),
-                    authoredCells.Count(cell => cell.IsVerticalMergeContinuation),
+                    authoredCells.Count(cell => cell.HasVerticalMerge && !string.Equals(cell.VerticalMergeValue, "restart", StringComparison.OrdinalIgnoreCase)),
                     laidOutCells.Count(cell => cell.IsVerticalMergeContinuation),
                     laidOutCells.Count(cell => string.Equals(cell.VisualOwnership, DocxTableCellVisualOwnership.MissingVerticalMergeOwner.ToString(), StringComparison.Ordinal)),
                     first.StoryKind,

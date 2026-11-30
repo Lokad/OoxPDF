@@ -945,7 +945,7 @@ internal sealed partial class DocxRenderer
                         DocxTextLineLayout? structuralAnchor = cellStructureOnly && UsesWordCompatibleAllMarkupTextProfile(markupContext)
                             ? cell.TextLines.FirstOrDefault() : null;
                         DocxCellRevisionBalloonSource? cellSource = structuralAnchor is not null && completeGrid &&
-                            !cell.Cell.HasVerticalMerge && cell.NestedRows.Count == 0 && cellRevisions.Count == 1 &&
+                            !cell.Cell.ParticipatesInVerticalMerge && cell.NestedRows.Count == 0 && cellRevisions.Count == 1 &&
                             !string.IsNullOrEmpty(cellRevisions[0].Author)
                                 ? new(tableKey, row.RowIndex, gridStart, cell.Cell.GridSpan, cellRevisions[0]) : null;
                         balloonCandidates.Add(new DocxMarkupBalloonCandidate(

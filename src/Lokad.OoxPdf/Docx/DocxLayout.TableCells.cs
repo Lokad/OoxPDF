@@ -23,7 +23,7 @@ internal sealed partial class DocxLayoutEngine
     {
         IReadOnlyList<DocxBodyElement> elements = DocxTableCellContent.GetBodyElements(cell);
         return elements.Count == 1 && elements[0] is DocxParagraphElement { Paragraph: var paragraph } &&
-            !cell.HasVerticalMerge && paragraph.Images.Count == 0 && paragraph.InlineTextBoxes.Count == 0 &&
+            !cell.ParticipatesInVerticalMerge && paragraph.Images.Count == 0 && paragraph.InlineTextBoxes.Count == 0 &&
             paragraph.InlineReferences.Count == 0 && paragraph.EffectiveProperties.LineSpacingPoints is null &&
             (string.IsNullOrEmpty(cell.VerticalAlignmentValue) ||
                 string.Equals(cell.VerticalAlignmentValue, "top", StringComparison.OrdinalIgnoreCase));
@@ -73,11 +73,6 @@ internal sealed partial class DocxLayoutEngine
         return Math.Min(firstY + firstHeight, secondY + secondHeight) - Math.Max(firstY, secondY);
     }
 
-    private static bool IsVerticalMergeContinuation(DocxTableCell cell)
-    {
-        return cell.HasVerticalMerge && !cell.IsVerticalMergeRestart;
-    }
-
     private static DocxVerticalMergeOwner? FindVerticalMergeRestartOwner(
         DocxTable table,
         int rowIndex,
@@ -96,7 +91,7 @@ internal sealed partial class DocxLayoutEngine
                 return new DocxVerticalMergeOwner(previousCell, previousRowIndex, gridColumnIndex);
             }
 
-            if (!IsVerticalMergeContinuation(previousCell))
+            if (!previousCell.IsVerticalMergeContinuation)
             {
                 return null;
             }
@@ -116,7 +111,7 @@ internal sealed partial class DocxLayoutEngine
         {
             if (!TryGetCellAtGridColumn(table.Rows[nextRowIndex], gridColumnIndex, out DocxTableCell? nextCell) ||
                 nextCell is null ||
-                !IsVerticalMergeContinuation(nextCell))
+                !nextCell.IsVerticalMergeContinuation)
             {
                 break;
             }

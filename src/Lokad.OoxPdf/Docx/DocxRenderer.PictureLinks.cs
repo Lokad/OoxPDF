@@ -37,7 +37,7 @@ internal sealed partial class DocxRenderer
     }
 
     private static bool OwnsUnmergedPictureCell(DocxTableCellLayout cell) =>
-        cell.VisualOwnership == DocxTableCellVisualOwnership.OwnCell && !cell.Cell.HasVerticalMerge;
+        cell.VisualOwnership == DocxTableCellVisualOwnership.OwnCell && !cell.Cell.ParticipatesInVerticalMerge;
 
     private static IEnumerable<PdfLinkAnnotation> CreateInlinePictureAnnotations(DocxLayoutPage page, int pageNumber, IReadOnlyList<DocxLayoutItem> staticItems,
         IReadOnlySet<DocxInlineImage> paintedPictures,

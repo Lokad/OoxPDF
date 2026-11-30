@@ -2473,6 +2473,56 @@ internal static class DocxTableCellsTests
         TestAssert.Equal("restart", restart.VerticalMergeValue ?? string.Empty);
         TestAssert.True(continuation.HasVerticalMerge, "Reader should preserve val-less vMerge continuation presence.");
         TestAssert.True(continuation.VerticalMergeValue is null, "Val-less vMerge continuation should keep its missing value distinct from restart.");
+        TestAssert.True(continuation.IsVerticalMergeContinuation, "Matching grid intervals keep continuation ownership.");
+    }
+
+    public static void DocxUnmatchedVerticalMergeKeepsOwnCellPaint()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (var (startSpan, nextColumn, nextSpan) in new[] { (2, 1, 2), (2, 0, 1), (1, 0, 2), (1, 1, 1) })
+        {
+            var document = Read(true);
+            var continuation = document.Tables.Single().Rows[1].Cells[nextColumn];
+            TestAssert.True(continuation.HasVerticalMerge && !continuation.ParticipatesInVerticalMerge,
+                "The authored declaration remains inspectable, with ordinary cell ownership for paint.");
+            TestAssert.Equal(Render(Read(false)), Render(document));
+
+            DocxDocument Read(bool merge)
+            {
+                string top = Cell("Owner", startSpan, "restart", "44AAFF") +
+                    string.Concat(Enumerable.Repeat(Cell("Top"), 3 - startSpan));
+                string bottom = string.Concat(Enumerable.Repeat(Cell("Left"), nextColumn)) +
+                    Cell("Stored", nextSpan, merge ? "continue" : null, "FFDD66") +
+                    string.Concat(Enumerable.Repeat(Cell("Right"), 3 - nextColumn - nextSpan));
+                var entries = JpegPassthroughTests.DocxEntries();
+                entries["word/document.xml"] = TestFixtures.Utf8($"""
+                    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+                      <w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr>
+                        <w:tblGrid><w:gridCol w:w="1440"/><w:gridCol w:w="1440"/><w:gridCol w:w="1440"/></w:tblGrid>
+                        <w:tr>{top}</w:tr><w:tr>{bottom}</w:tr>
+                      </w:tbl>
+                      <w:p><w:r><w:t>After</w:t></w:r></w:p>
+                      <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>
+                    </w:body></w:document>
+                    """);
+                using var input = TestFixtures.CreateZipPackage(entries);
+                using var package = OoxPackage.Open(input, default);
+                return new DocxReader().Read(package, null, default, mode);
+            }
+
+            string Render(DocxDocument document) => new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
+                .RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single().Content;
+        }
+
+        static string Cell(string text, int span = 1, string? merge = null, string? fill = null)
+        {
+            string properties = $"<w:gridSpan w:val=\"{span}\"/>";
+            if (merge is not null) properties += $"<w:vMerge w:val=\"{merge}\"/>";
+            if (fill is not null) properties += $"<w:shd w:val=\"clear\" w:fill=\"{fill}\"/>";
+            return $"<w:tc><w:tcPr>{properties}<w:vAlign w:val=\"center\"/></w:tcPr><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>";
+        }
     }
 
     public static void DocxReaderTableCellPreservesBorderTokens()
