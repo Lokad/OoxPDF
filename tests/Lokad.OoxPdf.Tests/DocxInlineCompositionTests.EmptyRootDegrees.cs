@@ -13,7 +13,7 @@ internal static partial class DocxInlineCompositionTests
         CheckEquationRevisions(null, false, "math-degree-office.json", splitMathRuns: true);
     }
 
-    public static void DocxInlineCompositionEmptyRootDegreesKeepKnownRolesAndHiddenFallback()
+    public static void DocxInlineCompositionEmptyRootDegreesKeepKnownRolesAndStoredHiddenText()
     {
         var document = ReadMutation("CompositionProbes/math-degree-display-cube-empty", OoxPdfDocxMarkupMode.Final, false, false);
         var equation = document.Paragraphs.Single(p => p.Equations.Count != 0).Equations.Single();
@@ -26,7 +26,10 @@ internal static partial class DocxInlineCompositionTests
         var storedHidden = ReadMutation("docx-omml-root-degree-display-cube", OoxPdfDocxMarkupMode.Final, false, false,
             (xml, w, m) => xml.Descendants(m + "degHide").Single().SetAttributeValue(m + "val", "1"))
             .Paragraphs.Single(p => p.Equations.Count != 0).Equations.Single();
-        TestAssert.True(!DocxMathLayout.TryGetRuns(storedHidden, default, out _), "Stored hidden degrees retain the independently qualified fallback.");
+        TestAssert.True(DocxMathLayout.TryGetRuns(storedHidden, default, out var retained) &&
+            string.Concat(retained.Select(source => source.Run.Text.Text)) == "3n+1" &&
+            retained.All(source => source.ScriptLevel == 0),
+            "The stored degree and radicand both contribute literal text at the radicand's script level.");
         using var canceled = new CancellationTokenSource(); canceled.Cancel();
         TestAssert.Throws<OperationCanceledException>(() => DocxMathLayout.TryGetRuns(equation, canceled.Token, out _));
     }

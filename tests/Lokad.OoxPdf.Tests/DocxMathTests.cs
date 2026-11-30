@@ -535,7 +535,12 @@ internal static partial class DocxMathTests
             TestAssert.Equal("3",((DocxMathRun)radical.Degree.Children[0]).Text.Text);
             TestAssert.Equal("x+1",((DocxMathRun)radical.Radicand.Children[0]).Text.Text);
             var equation=new DocxEquation(row,0,0,true,null,null);
-            TestAssert.Equal(!unsupported && hidden!=true,DocxMathLayout.TryGetRuns(equation,CancellationToken.None,out _));
+            TestAssert.Equal(!unsupported, DocxMathLayout.TryGetRuns(equation, CancellationToken.None, out var sources));
+            if (!unsupported)
+            {
+                var degree = sources.Single(source => ReferenceEquals(source.Run, radical.Degree.Children[0]));
+                TestAssert.Equal(hidden == true ? 0 : 2, degree.ScriptLevel);
+            }
         }
     }
 
