@@ -257,6 +257,9 @@ internal static class OoxMarkupCompatibility
         if (name == OoxNamespaces.Office2010WordNamespace + "paraId" ||
             xmlNamespace == OoxNamespaces.Office2012WordNamespace && name.LocalName is "paraId" or "paraIdParent" or "done")
             return false;
+        if (name == OoxNamespaces.Office2012WordNamespace + "restartNumberingAfterBreak" &&
+            element.Name == OoxNamespaces.WordprocessingNamespace + "abstractNum")
+            return false;
 
         foreach (XElement scope in element.AncestorsAndSelf())
         {

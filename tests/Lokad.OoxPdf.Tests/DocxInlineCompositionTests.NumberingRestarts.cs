@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Ooxml;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -69,6 +70,39 @@ internal static partial class DocxInlineCompositionTests
             .All(p => p.ListLabel!.NumberingChange is null), "A nonrestarting level keeps both timelines in sync.");
     }
 
+    public static void DocxListSectionRestartUsesSourceBoundariesAndResetsBothTimelines()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (var (flag, expected) in new[]
+        {
+            ("1", "ITEM-7 ITEM-8 ITEM-9 ITEM-10 ITEM-7"),
+            ("0", "ITEM-7 ITEM-8 ITEM-9 ITEM-10 ITEM-11")
+        })
+        {
+            var document = ReadListRestart(mode, "0", null, 7, bulletRoot: false, restartAtSection: flag);
+            var labels = NumberedCounterParagraphs(document).Where(p => p.ListLabel!.Level == 2).Select(p => p.ListLabel!.Text);
+            TestAssert.Equal(expected, string.Join(" ", labels));
+
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var pages = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+            TestAssert.Equal(3, pages.Length);
+            var painted = pages.SelectMany(page => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true,
+                    includeTextTransforms: true, honorActualText: false).GroupBy(show => show.Y)
+                .SelectMany(line => Regex.Matches(string.Concat(line.OrderBy(show => show.X).Select(show => show.Text)), @"ITEM-\d+")
+                    .Select(match => match.Value)));
+            TestAssert.Equal(expected, string.Join(" ", painted));
+        }
+
+        var review = ReadListRestart(OoxPdfDocxMarkupMode.AllMarkup, "1", null, null, bulletRoot: false,
+            insertedRoot: true, restartAtSection: "true");
+        var markers = NumberedCounterParagraphs(review).Where(p => p.ListLabel!.Level == 2).Select(p => p.ListLabel!).ToArray();
+        TestAssert.Equal("ITEM-6", markers[3].NumberingChange?.PreviousText);
+        TestAssert.Equal("ITEM-3", markers[4].Text);
+        TestAssert.True(markers[4].NumberingChange is null, "The shared section restart reunites the original and current counters.");
+    }
+
     public static void DocxListMarkerSuppressionRetainsParagraphAndCellPaint()
     {
         const string forward = "PHANTOM-%3/%4";
@@ -119,7 +153,8 @@ internal static partial class DocxInlineCompositionTests
     }
 
     private static DocxDocument ReadListRestart(OoxPdfDocxMarkupMode mode, string? restart, string? overrideRestart,
-        int? start, bool bulletRoot, bool insertedRoot = false, Action<XElement>? changeLeaf = null, bool suppressRoot = false)
+        int? start, bool bulletRoot, bool insertedRoot = false, Action<XElement>? changeLeaf = null, bool suppressRoot = false,
+        string? restartAtSection = null)
     {
         XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         XElement Value(string name, object value) => new(w + name, new XAttribute(w + "val", value));
@@ -136,6 +171,8 @@ internal static partial class DocxInlineCompositionTests
                 if (i == 6 && insertedRoot)
                     properties.Add(new XElement(w + "rPr", new XElement(w + "ins", new XAttribute(w + "id", 1),
                         new XAttribute(w + "author", "Public reviewer"), new XAttribute(w + "date", "2026-10-17T00:00:00Z"))));
+                if (restartAtSection is not null && i == 3) properties.AddFirst(new XElement(w + "pageBreakBefore"));
+                if (restartAtSection is not null && i == 7) properties.Add(new XElement(section));
                 var paragraph = new XElement(w + "p", properties,
                     new XElement(w + "r", new XElement(w + "t", $"Source {i + 1:00} visible item")));
                 body.Add(i == 5 ? new XElement(w + "tbl",
@@ -168,6 +205,13 @@ internal static partial class DocxInlineCompositionTests
             var numbering = new XElement(w + "numbering",
                 new XElement(w + "abstractNum", new XAttribute(w + "abstractNumId", 0), Level(0, null),
                     Level(1, null), leaf), concrete);
+            if (restartAtSection is not null)
+            {
+                XNamespace w15 = OoxNamespaces.Office2012WordNamespace;
+                numbering.SetAttributeValue(XNamespace.Xmlns + "w15", w15.NamespaceName);
+                numbering.SetAttributeValue(OoxNamespaces.MarkupCompatibilityNamespace + "Ignorable", "w15");
+                numbering.Element(w + "abstractNum")!.SetAttributeValue(w15 + "restartNumberingAfterBreak", restartAtSection);
+            }
             archive.GetEntry("word/numbering.xml")!.Delete();
             using var output = archive.CreateEntry("word/numbering.xml").Open();
             numbering.Save(output);

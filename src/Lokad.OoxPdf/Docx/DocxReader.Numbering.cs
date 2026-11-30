@@ -128,6 +128,19 @@ internal sealed partial class DocxReader
         private Dictionary<string, DocxRevisionInfo>? triggers;
         private HashSet<string>? unsupportedOriginalGroups;
 
+        public void RestartSection(IReadOnlySet<string>? groups, CancellationToken token)
+        {
+            if (groups is null) return;
+            current.RestartSection(groups, token);
+            original?.RestartSection(groups, token);
+            foreach (string group in groups)
+            {
+                token.ThrowIfCancellationRequested();
+                triggers?.Remove(group);
+                unsupportedOriginalGroups?.Remove(group);
+            }
+        }
+
         public DocxNumberingChange? Visit(string groupId, string numId, int level, bool counts,
             int? startOverride, DocxNumberingLevel definition, DocxNumberingSet numbering,
             bool trackOriginal, bool? originalIncluded, DocxRevisionInfo? insertion)
@@ -162,6 +175,21 @@ internal sealed partial class DocxReader
             {
                 Values = new(source.Values);
                 if (source.appliedOverrides is not null) appliedOverrides = new(source.appliedOverrides);
+            }
+
+            public void RestartSection(IReadOnlySet<string> groups, CancellationToken token)
+            {
+                // Dictionary removal preserves its enumerator on the supported runtimes.
+                foreach (var key in Values.Keys)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (groups.Contains(key.GroupId)) Values.Remove(key);
+                }
+                appliedOverrides?.RemoveWhere(item =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    return groups.Contains(item.GroupId);
+                });
             }
 
             public void Visit(string groupId, string numId, int level, bool counts, int start, int? startOverride,
@@ -255,6 +283,7 @@ internal sealed partial class DocxReader
         var levels = new Dictionary<(string AbstractId, int Level), DocxNumberingLevel>();
         var canonicalAbstractIds = new Dictionary<string, string>(StringComparer.Ordinal);
         var firstDefinitionByNsid = new Dictionary<uint, string>();
+        HashSet<string>? sectionRestartGroups = null;
         foreach (XElement abstractNum in numberingXml.Root?.Elements(WordprocessingNamespace + "abstractNum") ?? [])
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -274,6 +303,8 @@ internal sealed partial class DocxReader
                 if (!firstDefinitionByNsid.TryAdd(identity, abstractId)) canonicalId = firstDefinitionByNsid[identity];
             }
             canonicalAbstractIds[abstractId] = canonicalId;
+            if (canonicalId == abstractId && OoxBoolean.IsTrue((string?)abstractNum.Attribute(Office2012WordNamespace + "restartNumberingAfterBreak")))
+                (sectionRestartGroups ??= new(StringComparer.Ordinal)).Add(abstractId);
 
             foreach (XElement level in abstractNum.Elements(WordprocessingNamespace + "lvl"))
             {
@@ -323,7 +354,7 @@ internal sealed partial class DocxReader
             }
         }
 
-        return new DocxNumberingSet(numToAbstract, levels, startOverrides, levelOverrides);
+        return new DocxNumberingSet(numToAbstract, levels, startOverrides, levelOverrides, sectionRestartGroups);
     }
 
     // Word accepts restart values from zero through seven and ignores this
@@ -405,7 +436,8 @@ internal sealed partial class DocxReader
         IReadOnlyDictionary<string, string> NumToAbstract,
         IReadOnlyDictionary<(string AbstractId, int Level), DocxNumberingLevel> Levels,
         IReadOnlyDictionary<(string NumId, int Level), int> StartOverrides,
-        IReadOnlyDictionary<(string NumId, int Level), DocxNumberingLevel> LevelOverrides)
+        IReadOnlyDictionary<(string NumId, int Level), DocxNumberingLevel> LevelOverrides,
+        IReadOnlySet<string>? SectionRestartGroups)
     {
         public DocxNumberingLevel? ResolveLevel(string numId, string abstractId, int level) =>
             LevelOverrides.TryGetValue((numId, level), out var concrete) ? concrete : Levels.GetValueOrDefault((abstractId, level));
@@ -414,7 +446,8 @@ internal sealed partial class DocxReader
             new Dictionary<string, string>(),
             new Dictionary<(string AbstractId, int Level), DocxNumberingLevel>(),
             new Dictionary<(string NumId, int Level), int>(),
-            new Dictionary<(string NumId, int Level), DocxNumberingLevel>());
+            new Dictionary<(string NumId, int Level), DocxNumberingLevel>(),
+            SectionRestartGroups: null);
     }
 
     private sealed record DocxNumberingLevel(string Format, string Text, string Suffix, int Start, DocxNumberingIndent Indent, DocxTextRunStyle Style)

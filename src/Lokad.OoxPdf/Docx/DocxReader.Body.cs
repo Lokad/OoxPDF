@@ -121,11 +121,7 @@ internal sealed partial class DocxReader
                         ? DocxBodyElementFactory.CreatePageBreak(DocxBreakSourceKind.RunBreak, "page", breakParagraph, null, breakCount)
                         : DocxBodyElementFactory.CreateManualBreak(DocxBreakSourceKind.RunBreak, "column", breakParagraph, breakCount));
                     comments?.TrackParagraph(breakParagraph, cancellationToken);
-                    XElement? breakParagraphSectionProperties = paragraphProperties?.Element(WordprocessingNamespace + "sectPr");
-                    if (breakParagraphSectionProperties is not null)
-                    {
-                        elements.Add(ReadSectionBreak(breakParagraphSectionProperties, package, relationships, styles, numbering, settings, markupMode, cancellationToken, storyCache, inheritedRevision));
-                    }
+                    AppendSectionBreak(paragraphProperties, inheritedRevision);
 
                     continue;
                 }
@@ -204,11 +200,7 @@ internal sealed partial class DocxReader
                         }
                     }
 
-                    XElement? splitSectionProperties = paragraphProperties?.Element(WordprocessingNamespace + "sectPr");
-                    if (splitSectionProperties is not null)
-                    {
-                        elements.Add(ReadSectionBreak(splitSectionProperties, package, relationships, styles, numbering, settings, markupMode, cancellationToken, storyCache, inheritedRevision));
-                    }
+                    AppendSectionBreak(paragraphProperties, inheritedRevision);
 
                     continue;
                 }
@@ -222,11 +214,7 @@ internal sealed partial class DocxReader
                     BindFloatingDrawingBlocks(element, null, floatingBlocks, blockIndex, cancellationToken);
                 }
 
-                XElement? sectionProperties = paragraphProperties?.Element(WordprocessingNamespace + "sectPr");
-                if (sectionProperties is not null)
-                {
-                    elements.Add(ReadSectionBreak(sectionProperties, package, relationships, styles, numbering, settings, markupMode, cancellationToken, storyCache, inheritedRevision));
-                }
+                AppendSectionBreak(paragraphProperties, inheritedRevision);
             }
             else
             {
@@ -250,6 +238,13 @@ internal sealed partial class DocxReader
         comments?.FinishGroup(cancellationToken);
         AddImplicitTerminalTableParagraph(elements);
         return elements;
+
+        void AppendSectionBreak(XElement? paragraphProperties, DocxRevisionInfo? revision)
+        {
+            if (paragraphProperties?.Element(WordprocessingNamespace + "sectPr") is not { } sectionProperties) return;
+            elements.Add(ReadSectionBreak(sectionProperties, package, relationships, styles, numbering, settings, markupMode, cancellationToken, storyCache, revision));
+            numberingCounters.RestartSection(numbering.SectionRestartGroups, cancellationToken);
+        }
 
         IEnumerable<XElement> EnumerateSplitFloatingAnchors(XElement paragraph)
         {
