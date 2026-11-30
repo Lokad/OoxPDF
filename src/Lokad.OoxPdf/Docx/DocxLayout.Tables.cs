@@ -541,7 +541,12 @@ internal sealed partial class DocxLayoutEngine
             bool fragmented = false, triedFreshPage = startedPage;
             while (rowHeight > remainingPageHeight)
             {
-                if (!row.CantSplit && !nestedMath && remainingPageHeight > 0.001d &&
+                // A kept row first tries an empty frame. If its automatic content
+                // exceeds even that capacity, the normal fragment planner owns it.
+                bool canSplit = !row.CantSplit || (triedFreshPage || !hasFrameContent()) && !row.IsHeader &&
+                    HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) &&
+                    rowHeight > ResolveTableRowContinuationCapacity(row, frame, headerRows, continuationContentHeight) + .001d;
+                if (canSplit && !nestedMath && remainingPageHeight > 0.001d &&
                     CanSplitTableRowAtPageBoundary(row, frame, rowHeight, remainingPageHeight,
                         isTerminalSourceRow: rowIndex == table.Rows.Count - 1, out double splitPitch,
                         out IReadOnlyList<double> fragmentBoundaries, out var cellFragments))
@@ -714,9 +719,7 @@ internal sealed partial class DocxLayoutEngine
                 selectedBoundaries = [flooredFirstFragmentHeight];
                 if (hasContentOnBothSides)
                 {
-                    double pageCapacity = Math.Min(frame.PageContentHeight, continuationContentHeight);
-                    double continuationHeight = row.IsHeader ? pageCapacity :
-                        Math.Max(1d, pageCapacity - headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]));
+                    double continuationHeight = ResolveTableRowContinuationCapacity(row, frame, headerRows, continuationContentHeight);
                     double firstCapacity = flooredFirstFragmentHeight + firstFragmentHeight -
                         FloorTableRowFragmentHeightToPitch(firstFragmentHeight, splitPitch);
                     if (TryResolveOwnedRowFragments(firstCapacity, out cellFragments))
@@ -1031,11 +1034,11 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static bool CanUsePrintedReviewTextTableFrame(DocxTable table) =>
-        table.Rows.All(CanUseNaturalTextRowFragments);
+        table.Rows.All(row => !row.CantSplit && CanUseNaturalTextRowFragments(row));
 
     private static bool CanUseNaturalTextRowFragments(DocxTableRow row)
     {
-        if (row.IsHeader || row.CantSplit || !HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue))
+        if (row.IsHeader || !HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue))
             return false;
         foreach (DocxTableCell cell in row.Cells)
         {
@@ -2152,6 +2155,14 @@ internal sealed partial class DocxLayoutEngine
         cursorY -= rowHeight;
     }
 
+    private static double ResolveTableRowContinuationCapacity(DocxTableRow row, DocxTableLayoutFrame frame,
+        IReadOnlyList<(DocxTableRow Row, int RowIndex)> headerRows, double continuationPageHeight)
+    {
+        double pageCapacity = Math.Min(frame.PageContentHeight, continuationPageHeight);
+        return row.IsHeader ? pageCapacity : Math.Max(1d, pageCapacity -
+            headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]));
+    }
+
     private static void AddSplitTableRowLayout(
         DocxTable table,
         DocxTableRow row,
@@ -2173,17 +2184,8 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<DocxCellOwnedRowFragment>? cellFragments = null)
     {
         DocxTableLayoutFrame initialFrame = resolveFrame();
-        IReadOnlyList<double> initialRowHeights = initialFrame.RowHeights;
-        double rowHeight = initialRowHeights[rowIndex];
-        double SumRepeatedTableHeaderRowsHeight()
-        {
-            return headerRows.Sum(entry => entry.RowIndex >= 0 && entry.RowIndex < initialRowHeights.Count ? initialRowHeights[entry.RowIndex] : 0d);
-        }
-
-        double pageCapacity = Math.Min(initialFrame.PageContentHeight, continuationPageHeight);
-        double continuationContentHeight = row.IsHeader
-            ? pageCapacity
-            : Math.Max(1d, pageCapacity - SumRepeatedTableHeaderRowsHeight());
+        double rowHeight = initialFrame.RowHeights[rowIndex];
+        double continuationContentHeight = ResolveTableRowContinuationCapacity(row, initialFrame, headerRows, continuationPageHeight);
         IReadOnlyList<double> fragmentHeights = cellFragments is null
             ? ComputeTableRowFragmentHeights(rowHeight, fragmentBoundariesFromRowTop, continuationContentHeight, splitPitch)
             : cellFragments.Select(fragment => fragment.Height).ToArray();

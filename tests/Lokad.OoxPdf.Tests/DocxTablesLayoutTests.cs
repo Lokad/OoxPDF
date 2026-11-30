@@ -1485,6 +1485,26 @@ internal static class DocxTablesLayoutTests
         TestAssert.Equal(10, firstPageRows[2].Cells[0].TextLines.Count + secondPageRows[0].Cells[0].TextLines.Count);
     }
 
+    public static void DocxOversizedCantSplitRowUsesFreshFrameAndKeepsContents()
+    {
+        string[] labels = Enumerable.Range(1, 24)
+            .Select(index => "Tall line " + index.ToString(CultureInfo.InvariantCulture)).ToArray();
+        DocxParagraph[] paragraphs = labels.Select(label => DocxTests.CreateDocxLayoutParagraph(label, 10d, 10d)).ToArray();
+        var cell = new DocxTableCell(paragraphs, null, null, null, null, [], DocxTableCellMargins.Empty);
+        var row = new DocxTableRow([cell], null) { CantSplit = true, CantSplitValue = "1" };
+        var table = new DocxTable(null, [90d], [row]);
+        var prefix = new DocxParagraphElement(DocxTests.CreateDocxLayoutParagraph("Opening prose", 10d, 50d));
+        DocxDocument document = DocxTests.CreateLayoutTestDocument([prefix, new DocxTableElement(table)]);
+
+        DocxLayout layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None);
+        TestAssert.True(!layout.Pages[0].Items.OfType<DocxTableRowLayout>().Any(), "A kept row starts on the fresh frame.");
+        var fragments = layout.Pages.Skip(1).SelectMany(page => page.Items.OfType<DocxTableRowLayout>()).ToArray();
+        TestAssert.Equal(2, fragments.Length);
+        TestAssert.True(fragments.SelectMany(fragment => fragment.Cells.Single().TextLines.Select(line => line.Text))
+            .SequenceEqual(labels), "All source lines survive an impossible row keep in order.");
+    }
+
     public static void DocxTableCellExactFirstBaselineFollowsOfficeRatio()
     {
         // RV06 pagination probe (edge-page-ex36/ex48, Word 16.0): Office drops the

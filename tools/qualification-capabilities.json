@@ -8794,6 +8794,7 @@
     "DocxTableLayoutStageKeepsInlineImagesInSplitRowFragments",
     "DocxTableLayoutStageClipsVerticalMergeRestartToSplitRowFragments",
     "DocxTableLayoutStageHonorsCantSplitRowsAtPageBoundary",
+    "DocxOversizedCantSplitRowUsesFreshFrameAndKeepsContents",
     "DocxTableCellPageBreakBeforeKeepsContentOnSamePage",
     "DocxTableLayoutStageMovesCellPageBreakSplitToNextPageWhenFirstFragmentDoesNotFit",
     "DocxTableLayoutStageSplitsOversizedCellPageBreakFragmentAcrossFreshPages",
