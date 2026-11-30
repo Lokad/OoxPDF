@@ -9,10 +9,16 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
-    public static void DocxMergedCellOnOnePagePaintsItsSourceAndShadingOnce()
+    public static void DocxMergedCellOnOnePagePaintsItsSourceAndShadingOnce() =>
+        CheckAlignedMergedSourcePaint(spansPages: false);
+
+    public static void DocxAlignedMergedSourcePaintsOnceAcrossPages() =>
+        CheckAlignedMergedSourcePaint(spansPages: true);
+
+    private static void CheckAlignedMergedSourcePaint(bool spansPages)
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
-        foreach (string alignment in new[] { "top", "center", "bottom" })
+        foreach (string alignment in spansPages ? new[] { "center", "bottom" } : new[] { "top", "center", "bottom" })
         {
             const string label = "MERGED OWNER";
             string rows = string.Concat(Enumerable.Range(1, 3).Select(index => $$"""
@@ -32,7 +38,7 @@ internal static partial class DocxInlineCompositionTests
                     <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
                       <w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
                         <w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>{{rows}}</w:tbl>
-                      <w:sectPr><w:pgSz w:w="8640" w:h="6000"/>
+                      <w:sectPr><w:pgSz w:w="8640" w:h="{{(spansPages ? 2300 : 6000)}}"/>
                         <w:pgMar w:top="480" w:bottom="480" w:left="720" w:right="720" w:header="240" w:footer="240" w:gutter="0"/>
                       </w:sectPr>
                     </w:body></w:document>
@@ -42,12 +48,22 @@ internal static partial class DocxInlineCompositionTests
             var source = new DocxReader().Read(package, null, default, markupMode: mode);
             var geometry = mode == OoxPdfDocxMarkupMode.Final
                 ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
-            var page = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry)
-                .RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
-            string text = DocxPageFootnoteNumberingTests.DecodeText(page);
+            var pages = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry)
+                .RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+            TestAssert.Equal(spansPages ? 3 : 1, pages.Length);
+            var pageTexts = pages.Select(DocxPageFootnoteNumberingTests.DecodeText).ToArray();
+            string text = string.Concat(pageTexts);
             foreach (string value in new[] { label, "ROW 1", "ROW 2", "ROW 3" })
                 TestAssert.Equal(1, text.Split(value, StringSplitOptions.None).Length - 1);
-            TestAssert.Equal(1, page.Content.Split("0.125 0.251 0.376 rg", StringSplitOptions.None).Length - 1);
+            foreach (var page in pages)
+                TestAssert.Equal(1, page.Content.Split("0.125 0.251 0.376 rg", StringSplitOptions.None).Length - 1);
+            if (spansPages)
+            {
+                for (int i = 0; i < pages.Length; i++)
+                    TestAssert.Contains($"ROW {i + 1}", pageTexts[i]);
+                int owner = alignment == "center" ? 1 : 2;
+                PortableRenderingTests.ReadPaintedSourceLabel(pages[owner], label);
+            }
         }
 
         static string Text(string value) => $"""

@@ -25,6 +25,136 @@ internal sealed partial class DocxLayoutEngine
         (string.IsNullOrEmpty(cell.VerticalAlignmentValue) ||
             string.Equals(cell.VerticalAlignmentValue, "top", StringComparison.OrdinalIgnoreCase));
 
+    private readonly record struct PlacedMergeRow(IList<DocxLayoutItem> Items, int Index, int Page)
+    {
+        public DocxTableRowLayout Row => (DocxTableRowLayout)Items[Index];
+    }
+
+    private static void ProjectCrossPageAlignedMergeText(DocxTable table, int tableIndex, int sourceBlockIndex,
+        List<DocxLayoutPage> pages, int firstPage, List<DocxLayoutItem> currentItems, CancellationToken token)
+    {
+        var sources = new List<(int Row, int Cell)>();
+        for (int i = 0; i < table.Rows.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (table.Rows[i].IsHeader) continue;
+            for (int j = 0; j < table.Rows[i].Cells.Count; j++)
+            {
+                var cell = table.Rows[i].Cells[j];
+                if (cell.IsVerticalMergeRestart && cell.VerticalAlignmentValue is "center" or "bottom")
+                    sources.Add((i, j));
+            }
+        }
+        if (sources.Count == 0) return;
+
+        var rows = new PlacedMergeRow?[table.Rows.Count];
+        for (int page = firstPage; page < pages.Count; page++)
+        {
+            // Body pagination publishes these arrays before placing the rest of the table.
+            if (pages[page].Items is not DocxLayoutItem[] items || !RecordRows(items, page)) return;
+        }
+        if (!RecordRows(currentItems, pages.Count)) return;
+
+        foreach (var (sourceRow, sourceCell) in sources)
+        {
+            token.ThrowIfCancellationRequested();
+            if (rows[sourceRow] is { } first)
+                ProjectAlignedMergeText(rows, first, sourceCell, token);
+        }
+
+        bool RecordRows(IList<DocxLayoutItem> items, int page)
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (items[i] is not DocxTableRowLayout row || row.Table.TableIndex != tableIndex ||
+                    row.Table.SourceBlockIndex != sourceBlockIndex || row.IsHeader) continue;
+                if (row.FragmentCount != 1 || rows[row.RowIndex] is not null) return false;
+                rows[row.RowIndex] = new(items, i, page);
+            }
+            return true;
+        }
+    }
+
+    private static void ProjectAlignedMergeText(PlacedMergeRow?[] rows, PlacedMergeRow first,
+        int cellIndex, CancellationToken token)
+    {
+        const double tolerance = .001d;
+        var source = first.Row.Cells[cellIndex];
+        if (source.TextLines.Count == 0 || !HasOnlyText(source) ||
+            DocxFieldText.GetDependencies(DocxTableCellContent.GetBodyElements(source.Cell)) != DocxCounterDependencies.None ||
+            source.Cell.Paragraphs.Any(p => p.InlineReferences.Count != 0)) return;
+
+        var fragments = new List<(PlacedMergeRow Place, int CellIndex, double Offset, double Height)>
+            { (first, cellIndex, 0d, first.Row.Height) };
+        double offset = first.Row.Height;
+        for (int i = first.Row.RowIndex + 1; i < rows.Length && rows[i] is { } next; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            int index = 0;
+            while (index < next.Row.Cells.Count && !ReferenceEquals(next.Row.Cells[index].VerticalMergeOwner?.Cell, source.Cell))
+                index++;
+            if (index == next.Row.Cells.Count) break;
+            var cell = next.Row.Cells[index];
+            if (!HasOnlyText(cell) || Math.Abs(cell.Width - source.Width) > tolerance) return;
+            fragments.Add((next, index, offset, next.Row.Height));
+            offset += next.Row.Height;
+        }
+
+        if (fragments[^1].Place.Page == first.Page || Math.Abs(offset - source.Height) > tolerance) return;
+        var placements = new List<DocxTextLineLayout>?[fragments.Count];
+        double sourceTop = source.Y + source.Height;
+        // The restart covers adjoining rows on its own page. Later rows own
+        // disjoint physical slices of the same aligned source.
+        int firstPageEnd = 1;
+        while (firstPageEnd < fragments.Count && fragments[firstPageEnd].Place.Page == first.Page)
+        {
+            var slice = fragments[firstPageEnd];
+            var cell = slice.Place.Row.Cells[slice.CellIndex];
+            if (cell.VerticalMergeOwner?.CoveredBottom is null ||
+                Math.Abs(sourceTop - slice.Offset - (cell.Y + cell.Height)) > tolerance) return;
+            firstPageEnd++;
+        }
+        int owner = firstPageEnd;
+        foreach (var line in source.TextLines)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double bottom, out double top)) return;
+            double start = sourceTop - top, end = sourceTop - bottom;
+            if (start < -tolerance) return;
+            if (end > fragments[firstPageEnd].Offset + tolerance)
+            {
+                while (owner < fragments.Count && start >= fragments[owner].Offset + fragments[owner].Height)
+                    owner++;
+                if (owner == fragments.Count) return;
+                var slice = fragments[owner];
+                var cell = slice.Place.Row.Cells[slice.CellIndex];
+                if (cell.VerticalMergeOwner?.CoveredBottom is not null || start < slice.Offset - tolerance ||
+                    end > slice.Offset + slice.Height + tolerance) return;
+                var placed = line.Translate(cell.X - source.X, cell.Y + cell.Height + slice.Offset - sourceTop);
+                var clip = DocxTableCellClipGeometry.Resolve(slice.Place.Row, cell);
+                if (!DocxInlineLineGeometry.TryGetOccupiedBounds(placed, out bottom, out top) ||
+                    !DocxTableCellClipGeometry.ContainsVerticalRange(clip, bottom, top)) return;
+                (placements[owner] ??= []).Add(placed);
+                continue;
+            }
+            (placements[0] ??= []).Add(line);
+        }
+
+        for (int i = 0; i < fragments.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var (place, index, _, _) = fragments[i];
+            var cells = place.Row.Cells.ToArray();
+            cells[index] = cells[index] with { TextLines = placements[i] ?? (IReadOnlyList<DocxTextLineLayout>)[] };
+            place.Items[place.Index] = place.Row with { Cells = cells };
+        }
+
+        static bool HasOnlyText(DocxTableCellLayout cell) =>
+            cell.InlineImages.Count == 0 && cell.InlineTextBoxes.Count == 0 && cell.NestedRows.Count == 0 &&
+            cell.DrawingAnchors.Count == 0;
+    }
+
     private static double? MeasureMergeCellMarkHeight(DocxTableCell cell, double topPadding,
         double scale, IDocxTextMeasurer measurer)
     {

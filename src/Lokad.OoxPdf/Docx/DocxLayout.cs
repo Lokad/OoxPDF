@@ -1593,6 +1593,9 @@ internal sealed partial class DocxLayoutEngine
                     if (completedPagesBeforeTable == pages.Count && columnBeforeTable == activeColumnIndex)
                         firstBodyLineBaselineOffset = tableBodyAnchor;
                 }
+                if (completedPagesBeforeTable < pages.Count)
+                    ProjectCrossPageAlignedMergeText(bodyTable, currentTableIndex, elementIndex,
+                        pages, completedPagesBeforeTable, currentItems, cancellationToken);
                 continue;
             }
 
