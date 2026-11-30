@@ -263,6 +263,74 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxLeadingFloatingPictureUsesPlacedLineAndCharacter()
+    {
+        const string uri = "https://example.invalid/leading-picture";
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        XDocument relationships = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/_rels/document.xml.rels"]));
+        relationships.Root!.Add(new XElement(relationships.Root.Name.Namespace + "Relationship",
+            new XAttribute("Id", "rIdLink"), new XAttribute("Type", r.NamespaceName + "/hyperlink"),
+            new XAttribute("Target", uri), new XAttribute("TargetMode", "External")));
+        parts["word/_rels/document.xml.rels"] = TestFixtures.Utf8(relationships.ToString(SaveOptions.DisableFormatting));
+        XDocument document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement paragraph = document.Descendants(w + "p").Single();
+        XElement anchor = paragraph.Descendants(wp + "anchor").Single();
+        anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapNone"));
+        anchor.Element(wp + "wrapNone")!.AddAfterSelf(new XElement(wp + "docPr", new XAttribute("id", "1"),
+            new XAttribute("name", "Leading picture"), new XElement(a + "hlinkClick", new XAttribute(r + "id", "rIdLink"))));
+        paragraph.AddFirst(new XElement(w + "pPr",
+            new XElement(w + "ind", new XAttribute(w + "left", "1200"), new XAttribute(w + "firstLine", "240")),
+            new XElement(w + "spacing", new XAttribute(w + "line", "480"), new XAttribute(w + "lineRule", "exact"))));
+        paragraph.Add(new XElement(w + "r", new XElement(w + "t", "The owning text line")));
+        paragraph.AddBeforeSelf(new XElement(w + "p", new XElement(w + "pPr",
+            new XElement(w + "spacing", new XAttribute(w + "line", "480"), new XAttribute(w + "lineRule", "exact"))),
+            new XElement(w + "r", new XElement(w + "t", "One fixed-height preceding line"))));
+
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage literal = RenderAt("page", 162, "page", 216);
+            foreach (var (horizontal, x, vertical, y) in new[]
+            {
+                ("character", 18, "page", 216),
+                ("page", 162, "line", 120),
+                ("character", 18, "line", 120)
+            })
+            {
+                PdfPage page = RenderAt(horizontal, x, vertical, y);
+                TestAssert.Equal(literal.Content, page.Content);
+                double[] frame = PaintedFrame(page);
+                TestAssert.True(frame.SequenceEqual(new double[] { 144d, 72d, 162d, 504d }),
+                    $"The first line owns the expected picture rectangle. Found {string.Join(", ", frame)}.");
+                var link = page.Annotations.Single();
+                TestAssert.Equal(uri, link.Uri);
+                TestAssert.Equal((162d, 504d, 144d, 72d), (link.X, link.Y, link.Width, link.Height));
+            }
+
+            PdfPage RenderAt(string horizontal, int x, string vertical, int y)
+            {
+                Position("positionH", horizontal, x);
+                Position("positionV", vertical, y);
+                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                bool unsupported = false;
+                var page = Render(TestFixtures.WriteTempPackage(".docx", parts), new PortableRenderingTests.PinnedResolver(),
+                    mode, geometry, d => unsupported |= d.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING").Single();
+                TestAssert.True(!unsupported, "The anchored picture has a placed source line.");
+                return page;
+            }
+        }
+
+        void Position(string axis, string frame, int points)
+        {
+            XElement position = anchor.Element(wp + axis)!;
+            position.SetAttributeValue("relativeFrom", frame);
+            position.ReplaceNodes(new XElement(wp + "posOffset", points * 12700));
+        }
+    }
+
     public static void DocxFloatingPictureFollowsStandaloneEquationPageAndColumn()
     {
         var parts = ReadParts(CreateDocument());

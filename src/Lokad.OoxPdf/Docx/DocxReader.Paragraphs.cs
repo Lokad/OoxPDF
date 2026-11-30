@@ -56,6 +56,7 @@ internal sealed partial class DocxReader
         var equations = new List<DocxEquation>();
         List<DocxInlineItem>? inlineItems = leadingBookmarks is null ? null : [];
         var inlineTextBoxes = new List<DocxInlineTextBox>();
+        DocxLeadingDrawingSource? leadingDrawingSource = null;
         int hiddenDrawingEquationSourceCount = 0;
         var inlineReferences = new List<DocxInlineReference>();
         var commentRanges = new List<DocxCommentRange>();
@@ -101,6 +102,7 @@ internal sealed partial class DocxReader
         }
         foreach (XElement child in paragraph.Elements())
         {
+            if (ReferenceEquals(child, paragraphProperties)) continue;
             AddInlineContainerChild(child, inheritedRevision);
         }
         // Normalize only after traversal: an endpoint can close a range outside
@@ -448,6 +450,7 @@ internal sealed partial class DocxReader
                 ? styles.ContextualSpacingDefaultStyleId : null,
             InlineTextBoxes = inlineTextBoxes,
             DrawingOwners = paragraph.Annotation<DocxParagraphDrawingOwner>() is { } drawingOwner ? [drawingOwner] : [],
+            LeadingDrawingSource = leadingDrawingSource,
             HiddenDrawingEquationSourceCount = hiddenDrawingEquationSourceCount,
             Equations = equations,
             // Page fields retain their canonical source placeholders. Layout
@@ -1315,11 +1318,25 @@ internal sealed partial class DocxReader
             int[]? drawingTextOffsets = null;
             int childIndex = 0;
             int textOffset = 0;
+            bool atLeadingSource = contentSourcePosition == 0;
             foreach (XElement child in run.Elements())
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (fieldPictureChildren?.Contains(child) == true) RecordComplexFieldResult();
                 DocxComplexFieldState? field = CurrentComplexField();
+                if (atLeadingSource && field is null && resolvedRun.Hidden != true &&
+                    child.Name == WordprocessingNamespace + "drawing" &&
+                    child.Element(WordprocessingDrawingNamespace + "anchor") is { } anchor &&
+                    ReferencesDrawingSourcePosition(anchor))
+                {
+                    if (anchor.Annotation<DocxLeadingDrawingSource>() is not { } source)
+                    {
+                        source = new DocxLeadingDrawingSource();
+                        anchor.AddAnnotation(source);
+                    }
+                    leadingDrawingSource = source;
+                }
+                atLeadingSource &= child.Name == WordprocessingNamespace + "rPr";
                 bool isInstructionText = IsFieldInstructionText(child);
                 // Outside a complex field's code region, instruction text follows the ordinary text rules.
                 string childText = ReadRunTextChild(child, includeInstructionText: field is not { InResult: false });

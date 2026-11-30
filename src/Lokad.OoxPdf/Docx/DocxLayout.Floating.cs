@@ -797,11 +797,20 @@ internal sealed partial class DocxLayoutEngine
     {
         var simplePosition = drawing.SimplePositionPoints;
         bool useSimplePosition = simplePosition.HasValue;
+        // A leading anchor can use the first placed text line, including after
+        // a page or column break. Scope this frame to unscaled body flow until
+        // the static-story and Review projections supply comparable geometry.
+        var leadingLine = story is null && paragraphSpacingScale == 1d && drawing.WrapKind == DocxFloatingWrapKind.None &&
+            drawing.LeadingSource is { } source &&
+            sourceBlock?.AnchorTextLine is { SourceParagraph: { } paragraph } line &&
+            ReferenceEquals(paragraph.LeadingDrawingSource, source) ? line : null;
         string? horizontalRelativeFrom = useSimplePosition ? "page" : drawing.HorizontalRelativeFromValue?.ToLowerInvariant();
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
-            horizontalRelativeFrom, anchorPage, anchorPageIndex, sourceBlock);
+            horizontalRelativeFrom, anchorPage, anchorPageIndex, sourceBlock,
+            string.IsNullOrEmpty(drawing.HorizontalAlignValue) && drawing.HorizontalOffsetValue is not null ? leadingLine : null);
         DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(
-            drawing.EffectiveVerticalRelativeFromValue, anchorPage, anchorPageIndex, sourceBlock);
+            drawing.EffectiveVerticalRelativeFromValue, anchorPage, anchorPageIndex, sourceBlock,
+            string.IsNullOrEmpty(drawing.EffectiveVerticalAlignValue) && drawing.VerticalOffsetValue is not null ? leadingLine : null);
         double? extentWidth = ReadEmuPoints(drawing.ExtentCxValue);
         double? extentHeight = ReadEmuPoints(drawing.ExtentCyValue);
         double? horizontalOffset = simplePosition?.X ?? ResolveAnchorOffset(horizontalReference, drawing.HorizontalOffsetValue, drawing.HorizontalOffsetFraction);
@@ -981,7 +990,8 @@ internal sealed partial class DocxLayoutEngine
         string? reference,
         DocxLayoutPage? page,
         int? pageIndex,
-        DocxLayoutSourceBlockBounds? sourceBlock)
+        DocxLayoutSourceBlockBounds? sourceBlock,
+        DocxTextLineLayout? leadingLine)
     {
         if (page is null)
         {
@@ -998,6 +1008,7 @@ internal sealed partial class DocxLayoutEngine
             "column" when page.ColumnFrames.Count == 1 => new DocxAnchorReferenceFrame(page.ColumnFrames[0].X, page.ColumnFrames[0].X + page.ColumnFrames[0].Width),
             "column" when sourceBlock?.FirstColumnIndex is { } columnIndex && columnIndex >= 0 && columnIndex < page.ColumnFrames.Count =>
                 new DocxAnchorReferenceFrame(page.ColumnFrames[columnIndex].X, page.ColumnFrames[columnIndex].X + page.ColumnFrames[columnIndex].Width),
+            "character" when leadingLine is not null => new(leadingLine.X, leadingLine.X),
             _ => null
         };
     }
@@ -1006,7 +1017,8 @@ internal sealed partial class DocxLayoutEngine
         string? relativeFrom,
         DocxLayoutPage? page,
         int? pageIndex,
-        DocxLayoutSourceBlockBounds? sourceBlock)
+        DocxLayoutSourceBlockBounds? sourceBlock,
+        DocxTextLineLayout? leadingLine)
     {
         if (page is null)
         {
@@ -1020,6 +1032,8 @@ internal sealed partial class DocxLayoutEngine
             "topmargin" => new DocxAnchorReferenceFrame(page.Height, page.Height - page.MarginTop),
             "bottommargin" => new DocxAnchorReferenceFrame(page.MarginBottom, 0d),
             "paragraph" when sourceBlock is not null => new DocxAnchorReferenceFrame(sourceBlock.VerticalTop, sourceBlock.VerticalBottom),
+            "line" when leadingLine is { FirstLineInsetPoints: { } inset, LineHeight: { } height } =>
+                new(leadingLine.BaselineY + inset, leadingLine.BaselineY + inset - height),
             _ => null
         };
     }

@@ -1026,6 +1026,19 @@ internal sealed partial class DocxRenderer
         DocxFontResources fontResources = prepared.FontResources;
         DocxLayout layout = prepared.Layout;
         ReportEquationDiagnostics(document, EnumeratePaintedEquations(layout, cancellationToken), diagnosticSink, cancellationToken, layout);
+        if (diagnosticSink is not null && !document.ReportedUnsupportedFloatingDrawing)
+        {
+            foreach (var drawing in layout.FloatingDrawings)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!drawing.Drawing.NeedsSourcePosition || drawing.PlacedX is not null && drawing.PlacedTop is not null)
+                    continue;
+                diagnosticSink(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_FLOATING_DRAWING", OoxPdfSeverity.Warning,
+                    "Unsupported DOCX feature 'floating drawing' was detected and ignored or approximated.",
+                    document.MainPartName, SlideIndex: null, PageIndex: null, Feature: "floating drawing", Fallback: "Ignored"));
+                break;
+            }
+        }
         // RV06: comment balloons and range washes wear first-seen author colors;
         // the slots ride the markup context so static emission helpers can resolve
         // them per comment reference without signature changes.

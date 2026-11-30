@@ -37,6 +37,7 @@ internal sealed partial class DocxReader
             DocxMarkupContext markupContext = DocxMarkupContext.FromMode(markupMode).ApplyDocumentSettings(documentSettings);
             DocxCommentAnchorInventory commentAnchorInventory = ReadCommentAnchorInventory(document, revisionFilteringMarkupMode);
             var equationDiagnostics = new List<OoxPdfDiagnostic>();
+            bool reportedUnsupportedFloatingDrawing = false;
             var (equationSourceCount, _, hasDisplaySource) = InspectEquationSources(document, revisionFilteringMarkupMode, cancellationToken);
             Action<OoxPdfDiagnostic>? featureSink = diagnosticSink;
             if (diagnosticSink is not null || equationSourceCount != 0 || hasDisplaySource)
@@ -46,7 +47,11 @@ internal sealed partial class DocxReader
                     // Font availability and frame admission belong to rendering. Preserve
                     // probes until that stage can distinguish painted and ignored math.
                     if (diagnostic.Id == "DOCX_UNSUPPORTED_EQUATION") { equationDiagnostics.Add(diagnostic); }
-                    else { diagnosticSink?.Invoke(diagnostic); }
+                    else
+                    {
+                        reportedUnsupportedFloatingDrawing |= diagnostic.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING";
+                        diagnosticSink?.Invoke(diagnostic);
+                    }
                 };
             }
             DocxStyleSet styles = LoadStyles(package, documentPart.Name, cancellationToken, modelStorage);
@@ -170,6 +175,7 @@ internal sealed partial class DocxReader
             {
                 FontCatalog = fontCatalog,
                 MainPartName = documentPart.Name,
+                ReportedUnsupportedFloatingDrawing = reportedUnsupportedFloatingDrawing,
                 EquationParts = ReadEquationParts(),
                 EquationDiagnostics = equationDiagnostics,
                 StyleCatalog = includeStyleCatalog ? ToStyleCatalog(styles) : DocxStyleCatalog.Empty,
@@ -418,6 +424,12 @@ internal sealed partial class DocxReader
                 element.RemoveAnnotations<DocxParagraphDrawingOwner>();
     }
 
+    private static bool ReferencesDrawingSourcePosition(XElement anchor) =>
+        string.Equals((string?)anchor.Element(WordprocessingDrawingNamespace + "positionH")?.Attribute("relativeFrom"),
+            "character", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals((string?)anchor.Element(WordprocessingDrawingNamespace + "positionV")?.Attribute("relativeFrom"),
+            "line", StringComparison.OrdinalIgnoreCase);
+
     private static DocxFloatingDrawing ReadFloatingDrawing(
         XElement anchor,
         OoxPackage package,
@@ -506,6 +518,7 @@ internal sealed partial class DocxReader
             WrapEffectExtentPoints = effectExtent.GetValueOrDefault(),
             LayoutBlockIndex = layoutBlockIndex,
             ParagraphOwner = anchor.Annotation<DocxParagraphDrawingOwner>(),
+            LeadingSource = anchor.Annotation<DocxLeadingDrawingSource>(),
             Revisions = RevisionList(revision),
             TextBoxBodyElements = textBoxBodyElements
         };

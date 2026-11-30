@@ -163,7 +163,8 @@ internal sealed partial class DocxReader
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (EnumerateFloatingAnchors(probeDocument, cancellationToken)
-                .Any(anchor => IsUnsupportedFloatingDrawingAnchor(anchor, probeRelationships, cancellationToken)))
+                .Any(anchor => IsUnsupportedFloatingDrawingAnchor(anchor, probeRelationships,
+                    ReferenceEquals(probeDocument, document), cancellationToken)))
             {
                 Emit("DOCX_UNSUPPORTED_FLOATING_DRAWING", "floating drawing", probePartName, "Ignored");
             }
@@ -369,7 +370,7 @@ internal sealed partial class DocxReader
     }
 
     private static bool IsUnsupportedFloatingDrawingAnchor(XElement anchor, IReadOnlyDictionary<string, OoxRelationship> relationships,
-        CancellationToken token)
+        bool bodyDocument, CancellationToken token)
     {
         XElement? extent = anchor.Element(WordprocessingDrawingNamespace + "extent");
         if (!HasPositiveEmuAttribute(extent, "cx") || !HasPositiveEmuAttribute(extent, "cy"))
@@ -383,9 +384,22 @@ internal sealed partial class DocxReader
             return true;
         }
 
+        // The body renderer checks whether this syntax obtained its placed
+        // source frame. Other positioning and payload diagnostics stay here.
+        bool allowSourcePosition = bodyDocument && anchor.Element(WordprocessingDrawingNamespace + "wrapNone") is not null;
+        XElement? horizontal = anchor.Element(WordprocessingDrawingNamespace + "positionH");
+        XElement? vertical = anchor.Element(WordprocessingDrawingNamespace + "positionV");
         return !IsSupportedFloatingWrap(anchor) || ReadSimpleAnchorPosition(anchor) is null &&
-            (!IsSupportedHorizontalAnchorPosition(anchor.Element(WordprocessingDrawingNamespace + "positionH")) ||
-             !IsSupportedVerticalAnchorPosition(anchor.Element(WordprocessingDrawingNamespace + "positionV")));
+            (!(IsSupportedHorizontalAnchorPosition(horizontal) ||
+                allowSourcePosition && IsSourcePositionPointOffset(horizontal, "character")) ||
+             !(IsSupportedVerticalAnchorPosition(vertical) ||
+                allowSourcePosition && IsSourcePositionPointOffset(vertical, "line")));
+
+        static bool IsSourcePositionPointOffset(XElement? position, string reference) =>
+            string.Equals((string?)position?.Attribute("relativeFrom"), reference, StringComparison.OrdinalIgnoreCase) &&
+            position?.Element(WordprocessingDrawingNamespace + "align") is null &&
+            long.TryParse((string?)position?.Element(WordprocessingDrawingNamespace + "posOffset"),
+                NumberStyles.Integer, CultureInfo.InvariantCulture, out _);
     }
 
     private static bool HasSupportedFloatingDrawingImage(XElement anchor, IReadOnlyDictionary<string, OoxRelationship> relationships,

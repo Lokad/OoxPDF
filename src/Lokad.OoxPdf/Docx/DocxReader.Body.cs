@@ -195,6 +195,8 @@ internal sealed partial class DocxReader
                                 if (blockIndex is { } index)
                                 {
                                     floatingBlocks![sourceAnchors.Current] = index;
+                                    if (clone.Annotation<DocxLeadingDrawingSource>() is { } leadingSource)
+                                        sourceAnchors.Current.AddAnnotation(leadingSource);
                                 }
                             }
                         }
