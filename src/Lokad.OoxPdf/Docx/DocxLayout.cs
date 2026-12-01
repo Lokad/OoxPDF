@@ -1569,8 +1569,13 @@ internal sealed partial class DocxLayoutEngine
                     double breakFontSize = GetParagraphFontSize(breakParagraph);
                     double breakLineHeight = ResolveLineHeight(breakParagraph, breakFontSize, textMeasurer);
                     double paragraphAdvance = breakSpacingProfile.AppliedBeforeSpacing + breakLineHeight;
-                    cursorY = ResolveBodyWrapCursor(cursorY, paragraphAdvance);
-                    if (cursorY - paragraphAdvance < CurrentFrameBottom() && (HasCurrentColumnContent() || CanDrainFootnoteReserve()))
+                    double frameBottom = CurrentFrameBottom();
+                    double wrappedTop = ResolveBodyWrapCursor(cursorY, paragraphAdvance);
+                    // A break-only paragraph can keep its explicit boundary
+                    // here when only its wrap displacement would make it overflow.
+                    if (wrappedTop - paragraphAdvance >= frameBottom || cursorY - paragraphAdvance < frameBottom)
+                        cursorY = wrappedTop;
+                    if (cursorY - paragraphAdvance < frameBottom && (HasCurrentColumnContent() || CanDrainFootnoteReserve()))
                     {
                         AdvanceForOverflowingItem(paragraphAdvance, elementIndex);
                     }
