@@ -81,6 +81,64 @@ internal static class DocxRepeatedTableHeaderTests
         return DocxTests.CreateLayoutTestDocument(blocks);
     }
 
+    public static void DocxRepeatedTableHeadersAndContinuationPiecesClearWrapTogether()
+    {
+        DocxTable complete = Table(2);
+        var paragraph = DocxTests.CreateDocxLayoutParagraph(
+            string.Join(" ", Enumerable.Range(1, 120).Select(index => "W" + index)), 10d, 10d);
+        var split = complete with { Rows = [.. complete.Rows.Take(2), new DocxTableRow([Cell(paragraph)], null)] };
+        foreach (var mode in Modes)
+        foreach (var table in new[] { complete, split })
+        {
+            var source = Document(table, 0);
+            var baseline = Layout(source, mode);
+            var page = baseline.Pages[1];
+            var nextRows = Rows(page);
+            TestAssert.True(nextRows.Length >= 3 && nextRows[0].IsHeader && nextRows[1].IsHeader &&
+                !nextRows[2].IsHeader);
+            double groupHeight = nextRows.Take(3).Sum(row => row.Height);
+            double pageTop = page.Height - page.MarginTop;
+            bool isSplit = ReferenceEquals(table, split);
+
+            foreach (bool vertical in new[] { false, true })
+            foreach (bool groupFits in new[] { false, true })
+            {
+                if (groupFits && isSplit && pageTop - groupHeight - page.MarginBottom < 2d) continue;
+                double lowerEdge = groupFits ? pageTop - 1d : page.MarginBottom + groupHeight - 1d;
+                var column = new DocxColumnWrapBands();
+                if (vertical) column.Vertical = [new(pageTop, lowerEdge)];
+                else column.Side = [new(pageTop, lowerEdge, page.MarginLeft,
+                    page.Width - page.MarginRight, DocxSideWrapSide.Both)];
+                var bands = new Dictionary<int, DocxPageWrapBands>
+                {
+                    [1] = new(page.ColumnFrames, [column], null, null)
+                };
+                var placed = new DocxLayoutEngine(mode, wordCompatiblePrintScale: 1d, knownPageCount: 20)
+                    .Create(source, new Measurer(), default, floatingWrapBandsByPage: bands);
+                var group = Rows(placed.Pages[groupFits ? 1 : 2]);
+                if (!groupFits) TestAssert.True(Rows(placed.Pages[1]).Length == 0,
+                    "A blocked column or page must not paint an orphaned repeat.");
+                TestAssert.Equal(nextRows[2].FragmentIndex, group[2].FragmentIndex);
+                TestAssert.Equal(nextRows[2].RowIndex, group[2].RowIndex);
+                TestAssert.Equal("H0=1", Text(group[0]));
+                TestAssert.Equal("H1=1", Text(group[1]));
+                TestAssert.Equal(groupFits ? lowerEdge : pageTop, group[0].Y + group[0].Height);
+                TestAssert.Equal(group[0].Y, group[1].Y + group[1].Height);
+                TestAssert.Equal(group[1].Y, group[2].Y + group[2].Height);
+                if (isSplit)
+                {
+                    var fragments = placed.Pages.SelectMany(Rows).Where(row => !row.IsHeader).ToArray();
+                    var original = baseline.Pages.SelectMany(Rows).Where(row => !row.IsHeader).ToArray();
+                    TestAssert.True(original.Select(Text).SequenceEqual(fragments.Select(Text)),
+                        "A deferred fragment must keep its source text and order.");
+                }
+                else TestAssert.Equal(groupFits ? "B=2" : "B=3", Text(group[2]));
+            }
+        }
+
+        static DocxTableRowLayout[] Rows(DocxLayoutPage page) => page.Items.OfType<DocxTableRowLayout>().ToArray();
+    }
+
     public static void DocxRepeatedTableHeaderFieldsRetainSourcePagesAndBodyPlacement()
     {
         foreach (var mode in Modes)
