@@ -83,6 +83,13 @@ same bytes and publishes its summaries in `package-smoke-ubuntu-latest`.
 The console-test artifacts carry the hosted rendering reports. Use a local frozen
 build for the test runner and inspectors.
 
+Run exact conversion controls with `python -B tools/ReplayQualificationCases.py
+<frozen-artifact> <cases.json> <fresh-output>`. The JSON array supplies `Id`,
+`Input`, `InputSha256` and optional CLI `Arguments`. Reuse a previous platform
+binding with `--portable-environment` to select the same fonts on Ubuntu.
+The command verifies the CLI and input identities and records PDF hashes,
+diagnostic hashes and strict exit codes for the package preflight.
+
 Use `python -B tools/PrepareHostedPackage.py <stage> --check-local` to verify a
 `transfer-inputs.json` manifest with pinned qualification, platform reports and
 exact control arguments. After staging the predecessor, omit `--check-local`
