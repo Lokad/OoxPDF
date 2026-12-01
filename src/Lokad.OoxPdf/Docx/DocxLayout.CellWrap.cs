@@ -29,18 +29,25 @@ internal sealed partial class DocxLayoutEngine
     private static DocxCellWrapClearance? MeasureCellWrapClearance(DocxTableCellLayout cell,
         IReadOnlyList<CellWrapCandidate> candidates, CancellationToken token)
     {
-        var slots = new Dictionary<DocxTextLineLayout, int>(ReferenceEqualityComparer.Instance);
+        var slots = new Dictionary<DocxTextLineLayout, (int Index, DocxVerticalWrapBand Earlier)>(ReferenceEqualityComparer.Instance);
+        foreach (var candidate in candidates)
+        {
+            token.ThrowIfCancellationRequested();
+            slots.TryAdd(candidate.SourceLine, (-1, default));
+        }
         var lineBands = new DocxVerticalWrapBand?[cell.TextLines.Count];
-        var earlierBounds = new DocxVerticalWrapBand[cell.TextLines.Count];
         double highest = double.NegativeInfinity, lowest = double.PositiveInfinity;
         for (int index = 0; index < cell.TextLines.Count; index++)
         {
             token.ThrowIfCancellationRequested();
             var line = cell.TextLines[index];
-            earlierBounds[index] = new(highest, lowest);
             if (DocxInlineLineGeometry.IsNonPaintingSourceCarrier(line)) continue;
             if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double bottom, out double top)) return null;
-            slots.Add(line, index);
+            if (slots.TryGetValue(line, out var slot))
+            {
+                if (slot.Index >= 0) return null;
+                slots[line] = (index, new(highest, lowest));
+            }
             lineBands[index] = new(top, bottom);
             highest = Math.Max(highest, top);
             lowest = Math.Min(lowest, bottom);
@@ -51,12 +58,12 @@ internal sealed partial class DocxLayoutEngine
         foreach (var candidate in candidates)
         {
             token.ThrowIfCancellationRequested();
-            if (!slots.TryGetValue(candidate.SourceLine, out int index)) continue;
+            var (index, earlier) = slots[candidate.SourceLine];
+            if (index < 0) continue;
             // A band that reaches preceding content needs a separate anchor
             // rule. Other bands can share the original owning cell frame.
-            var earlier = earlierBounds[index];
             if (candidate.Band.Bottom < earlier.Top && candidate.Band.Top > earlier.Bottom) continue;
-            pictures.Add(candidate.Drawing, new(index, candidate.Band));
+            if (!pictures.TryAdd(candidate.Drawing, new(index, candidate.Band))) return null;
             bands.Add(candidate.Band);
         }
         if (bands.Count == 0) return null;
@@ -107,11 +114,12 @@ internal sealed partial class DocxLayoutEngine
         {
             token.ThrowIfCancellationRequested();
             var image = images[index];
-            double offset;
-            if (image.SourceParagraphIndex is int paragraph && image.SourceLineIndex is int sourceLine &&
-                imageOffsets!.TryGetValue((paragraph, sourceLine), out offset)) { }
-            else if (image.LineFrame is null) offset = ClearanceAt(image.Y + image.Height, includeBoundary: true);
-            else return false;
+            if (!(image.SourceParagraphIndex is int paragraph && image.SourceLineIndex is int sourceLine &&
+                imageOffsets!.TryGetValue((paragraph, sourceLine), out double offset)))
+            {
+                if (image.LineFrame is not null) return false;
+                offset = ClearanceAt(image.Y + image.Height, includeBoundary: true);
+            }
             if (offset == 0d) continue;
             shiftedImages ??= images.ToArray();
             shiftedImages[index] = image.Translate(0d, -offset);
