@@ -4,8 +4,8 @@
 
 - Targets .NET 10 and .NET 11, with safe managed code and no runtime dependencies.
 - DOCX: improves mixed text/equation/picture layout, table flow, notes, pagination,
-  fields, review markup, numbering, static stories and navigation; fixes lost
-  content, clipping and overlap in supported combinations.
+  fields, review markup, numbering, static stories and navigation. Fixes lost
+  content, clipping and overlap, including text boxes in split table rows.
 - PPTX: improves chart data, axes, labels, legends, series order, merged tables,
   theme colors, percentage values, opacity, font fallback and text/link geometry.
   SVG pictures preserve authored fallbacks
