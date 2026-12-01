@@ -57,8 +57,9 @@ measured paragraph in the same outer cell when both fit. Oversized merge spans
 can continue between complete child rows when the restart row contains all of
 the merged cell's content and its edges use supported solid borders. The
 restart paints the content once. Shading and borders follow the page fragments.
-Other oversized merge geometry and keeps without a measured successor still
-limit fragmentation.
+Consecutive paragraphs before or after a child table use the cell's normal
+keep rules. A paragraph keep pointing to a child table, other oversized merge
+geometry and keeps without a measured successor still limit fragmentation.
 Fully visible unrotated pictures in complete child rows keep their click targets
 on the continuation page.
 

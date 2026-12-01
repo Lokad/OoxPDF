@@ -993,13 +993,22 @@ internal sealed partial class DocxLayoutEngine
                         // The planner can move a complete child table through the same
                         // source window as a line or box. Notes and unresolved drawing
                         // owners require a separate placement decision.
-                        if (cell.Paragraphs.Any(paragraph => paragraph.EffectiveProperties.KeepRules.KeepNext == true) ||
-                            !DocxTableCellClipGeometry.HasCompleteMeasuredRows(cell.NestedRows, cancellationToken,
+                        var sourceBlocks = DocxTableCellContent.GetBodyElements(row.Cells[cellIndex]);
+                        for (int block = 0; block < sourceBlocks.Count; block++)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            // Line-based keep resolution only connects adjacent
+                            // paragraphs. A child table is a distinct source owner.
+                            if (sourceBlocks[block] is DocxParagraphElement
+                                { Paragraph.EffectiveProperties.KeepRules.KeepNext: true } &&
+                                (block + 1 == sourceBlocks.Count || sourceBlocks[block + 1] is not DocxParagraphElement))
+                                return false;
+                        }
+                        if (!DocxTableCellClipGeometry.HasCompleteMeasuredRows(cell.NestedRows, cancellationToken,
                                 inspectCell: static child => child.InlineTextBoxes.Count == 0 && child.DrawingAnchors.Count == 0 &&
                                     child.Cell.Paragraphs.All(paragraph => paragraph.InlineReferences.Count == 0))) return false;
                         double cellTop = rowHeight - topInsets[cellIndex];
                         double cellBottom = cellTop - cell.UsedHeight;
-                        var sourceBlocks = DocxTableCellContent.GetBodyElements(row.Cells[cellIndex]);
                         int sourceBlock = 0, sourceParagraph = 0;
                         int nextRow = 0;
                         while (nextRow < cell.NestedRows.Count)
