@@ -735,6 +735,22 @@ internal static class DocxGlyphlessAnchorTests
             "The fixed line resumes at the physical picture's bottom on the scaled Review page.");
         TestAssert.Equal(scaledOverlap[1].Content, scaledWrap[1].Content);
 
+        anchor.Element(wp + "positionV")!.Element(wp + "posOffset")!.SetValue(136 * 12700);
+        var openingOverlap = Render(Write("wrapNone", 0), resolver, review, print);
+        var openingWrap = Render(Write("wrapTopAndBottom", 0), resolver, review, print);
+        TestAssert.Equal(2, openingWrap.Length);
+        var openingFrame = PaintedFrame(openingWrap[0]);
+        TestAssert.True(PaintedFrame(openingOverlap[0]).SequenceEqual(openingFrame), "The opening band keeps its page position.");
+        var priorBaselines = DocxTests.ExtractTextBaselines(openingOverlap[0].Content);
+        var admittedBaselines = DocxTests.ExtractTextBaselines(openingWrap[0].Content);
+        TestAssert.True(priorBaselines[0] > openingFrame[3] && priorBaselines[0] < openingFrame[3] + openingFrame[1],
+            "The opening label requires clearance from the picture.");
+        TestAssert.True(Math.Abs(admittedBaselines[0] - (openingFrame[3] - 19.2d)) < .003,
+            "Moving the first printed line preserves the original page projection.");
+        TestAssert.True(Math.Abs((priorBaselines[0] - priorBaselines[1]) - (admittedBaselines[0] - admittedBaselines[1])) < .003,
+            "Following lines keep the established printed pitch.");
+        TestAssert.Equal(openingOverlap[1].Content, openingWrap[1].Content);
+
         string Write(string wrapMode, int before)
         {
             wrap.Name = wp + wrapMode;
