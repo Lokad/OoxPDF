@@ -1007,6 +1007,78 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxCellPictureBandsFollowRowFragments()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement body = document.Descendants(w + "body").Single();
+        XElement section = body.Element(w + "sectPr")!;
+        section.Element(w + "pgSz")!.SetAttributeValue(w + "h", 4400);
+        string[] edges = ["top", "right", "bottom", "left"];
+        foreach (string edge in edges) section.Element(w + "pgMar")!.SetAttributeValue(w + edge, 720);
+        var template = new XElement(body.Descendants(wp + "anchor").Single());
+        foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) template.SetAttributeValue(edge, 0);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (bool leading in new[] { false, true })
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var actual = Render(Write(leading, positioned: false), resolver, OoxPdfDocxMarkupMode.Final,
+                OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout, diagnostics.Add);
+            var expected = Render(Write(leading, positioned: true), resolver, OoxPdfDocxMarkupMode.Final,
+                OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+            TestAssert.Equal(2, expected.Length);
+            TestAssert.Equal(expected.Length, actual.Length);
+            int imagePage = leading ? 1 : 0;
+            TestAssert.Equal(1, actual[imagePage].Images.Count);
+            TestAssert.Equal(0, actual[1 - imagePage].Images.Count);
+            TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
+                "Both anchor locations should keep their placed image.");
+            for (int page = 0; page < actual.Length; page++)
+                TestAssert.Equal(expected[page].Content, actual[page].Content);
+        }
+
+        string Write(bool leading, bool positioned)
+        {
+            XElement anchor = new(template);
+            anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 40 * 12700), new XAttribute("cy", 16 * 12700));
+            Position(anchor, "positionH", positioned ? "page" : "character", positioned ? 36 : 0);
+            Position(anchor, "positionV", positioned ? "page" : "line", positioned ? 60 : 0);
+            var wrap = new XElement(wp + (positioned ? "wrapNone" : "wrapTopAndBottom"));
+            anchor.Element(wp + "wrapSquare")!.ReplaceWith(wrap);
+            wrap.AddAfterSelf(new XElement(wp + "docPr", new XAttribute("id", 1), new XAttribute("name", "Fragment picture")));
+            var cell = new XElement(w + "tc", new XElement(w + "tcPr", TableWidth("tcW")));
+            if (leading) AddWitnesses(cell);
+            cell.Add(Paragraph(0, Run("FIRST CELL")),
+                Paragraph(positioned ? 320 : 0, new XElement(w + "r", new XElement(w + "drawing", anchor)), Run("ANCHOR LINE")),
+                Paragraph(0, Run("AFTER ANCHOR")), Paragraph(0, Run("LAST CELL")));
+            if (!leading) AddWitnesses(cell);
+            var margins = new XElement(w + "tblCellMar", edges.Select(edge => new XElement(w + edge,
+                new XAttribute(w + "w", 0), new XAttribute(w + "type", "dxa"))));
+            var table = new XElement(w + "tbl", new XElement(w + "tblPr", TableWidth("tblW"),
+                    new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed")), margins),
+                new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", 9600))),
+                new XElement(w + "tr", cell));
+            body.ReplaceNodes(table, section);
+            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+            return TestFixtures.WriteTempPackage(".docx", parts);
+        }
+
+        XElement Paragraph(int before, params XElement[] runs) => new(w + "p", new XElement(w + "pPr", new XElement(w + "spacing",
+            new XAttribute(w + "before", before), new XAttribute(w + "after", 0),
+            new XAttribute(w + "line", 480), new XAttribute(w + "lineRule", "exact"))), runs);
+        XElement Run(string text) => new(w + "r", new XElement(w + "t", text));
+        XElement TableWidth(string localName) => new(w + localName, new XAttribute(w + "w", 9600), new XAttribute(w + "type", "dxa"));
+        void Position(XElement anchor, string name, string relative, int offset) =>
+            anchor.Element(wp + name)!.ReplaceWith(new XElement(wp + name,
+                new XAttribute("relativeFrom", relative), new XElement(wp + "posOffset", offset * 12700)));
+        void AddWitnesses(XElement cell)
+        {
+            for (int line = 1; line <= 6; line++) cell.Add(Paragraph(0, Run($"WITNESS {line}")));
+        }
+    }
+
     public static void DocxRectangularSideWrapResumesSourceAtBothBandEdges()
     {
         var parts = ReadParts(CreateDocument());

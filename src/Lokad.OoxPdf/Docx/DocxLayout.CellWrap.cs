@@ -2,45 +2,87 @@ namespace Lokad.OoxPdf.Docx;
 
 internal readonly record struct DocxCellWrapPicture(int SourceLineIndex, DocxVerticalWrapBand Band);
 
-internal sealed record DocxCellWrapClearance(DocxTableCell Cell, double CellTop,
+internal sealed record DocxCellWrapClearance(DocxTableCell Cell,
     IReadOnlyList<DocxTextLineLayout> Lines, int ImageCount, double[] LineOffsets,
-    IReadOnlyList<DocxVerticalWrapBand> Bands, IReadOnlyDictionary<DocxFloatingDrawing, DocxCellWrapPicture> Pictures)
+    IReadOnlyDictionary<DocxFloatingDrawing, DocxCellWrapPicture> Pictures)
 {
     public double Amount => LineOffsets[^1];
 
-    public bool MatchesLine(int index, DocxTextLineLayout line)
-    {
-        var source = Lines[index];
-        return ReferenceEquals(line.SourceParagraph, source.SourceParagraph) && line.Text == source.Text &&
-            line.SourceParagraphIndex == source.SourceParagraphIndex && line.SourceLineIndex == source.SourceLineIndex;
-    }
+    public static bool MatchesSourceLine(DocxTextLineLayout source, DocxTextLineLayout line) =>
+        ReferenceEquals(line.SourceParagraph, source.SourceParagraph) && line.Text == source.Text &&
+        line.SourceParagraphIndex == source.SourceParagraphIndex && line.SourceLineIndex == source.SourceLineIndex;
 }
 
 internal sealed partial class DocxLayoutEngine
 {
     private readonly record struct CellWrapCandidate(int DrawingIndex, DocxFloatingDrawing Drawing,
-        DocxTextLineLayout SourceLine, DocxVerticalWrapBand Band);
+        DocxTextLineLayout SourceLine, DocxVerticalWrapBand Band, DocxMeasuredCellAnchor Anchor);
 
     private static bool CanReflowCell(DocxMeasuredCellAnchor owner) =>
-        owner.Row.Table.SourceBlockIndex >= 0 && owner.Row.FragmentCount == 1 && !owner.Row.IsHeader &&
+        owner.Row.Table.SourceBlockIndex >= 0 && !owner.Row.IsHeader &&
         owner.Row.HeightRuleValue != "exact" && !owner.Cell.Cell.ParticipatesInVerticalMerge &&
         owner.Cell.Cell.VerticalAlignment == DocxTableCellVerticalAlignment.Top;
 
-    private static DocxCellWrapClearance? MeasureCellWrapClearance(DocxTableCellLayout cell,
-        IReadOnlyList<CellWrapCandidate> candidates, CancellationToken token)
+    private static DocxCellWrapClearance? MeasureCellWrapClearance(DocxTableCell cell,
+        IReadOnlyList<CellWrapCandidate> candidates, IReadOnlyList<DocxLayoutPage> pages,
+        IDocxTextMeasurer? textMeasurer, double defaultTabStopPoints, double scale, CancellationToken token)
     {
+        var first = candidates[0].Anchor;
+        IReadOnlyList<DocxTextLineLayout> lines = first.Cell.TextLines;
+        int imageCount = first.Cell.InlineImages.Count;
+        if (first.Row.FragmentCount > 1)
+        {
+            // Fragment clips show only their admitted lines. Measure the complete
+            // source once, then express every affected band relative to its own
+            // source line in that measurement, including continuation anchors.
+            int page = first.Bounds.FirstPageIndex;
+            double height = first.Row.FullRowHeight;
+            var measured = LayoutTableCellContent(cell, first.Cell.X, -height, first.Cell.Width, height,
+                first.Cell.ContentPaddingTop, textMeasurer, defaultTabStopPoints, pages[page].GetPageNumber(page + 1),
+                first.Row.Table.PageCount, scale, mathEquations: first.Row.Table.MathEquations, cancellationToken: token);
+            if (measured.NestedRows.Count != 0 || measured.PlacedBoxes.Count != 0) return null;
+            lines = measured.Lines;
+            imageCount = measured.PlacedImages.Count;
+            var owners = new Dictionary<DocxDrawingTextSource, DocxTextLineLayout>();
+            foreach (var line in lines)
+            {
+                token.ThrowIfCancellationRequested();
+                foreach (var position in line.DrawingTextPositions)
+                {
+                    token.ThrowIfCancellationRequested();
+                    owners.TryAdd(position.Source, line);
+                }
+            }
+
+            var projected = new List<CellWrapCandidate>(candidates.Count);
+            foreach (var candidate in candidates)
+            {
+                token.ThrowIfCancellationRequested();
+                if (candidate.Anchor.Cell.Width != first.Cell.Width ||
+                    candidate.Drawing.TextSource is not { } source ||
+                    !owners.TryGetValue(source, out var line) ||
+                    !DocxCellWrapClearance.MatchesSourceLine(line, candidate.SourceLine) ||
+                    line.LineHeight != candidate.SourceLine.LineHeight ||
+                    Math.Abs(line.Width - candidate.SourceLine.Width) > .000001d)
+                    return null;
+                double shift = line.BaselineY - candidate.SourceLine.BaselineY;
+                projected.Add(candidate with { SourceLine = line, Band = new(candidate.Band.Top + shift, candidate.Band.Bottom + shift) });
+            }
+            candidates = projected;
+        }
+
         var slots = new Dictionary<DocxTextLineLayout, (int Index, DocxVerticalWrapBand Earlier)>(ReferenceEqualityComparer.Instance);
         foreach (var candidate in candidates)
         {
             token.ThrowIfCancellationRequested();
             slots.TryAdd(candidate.SourceLine, (-1, default));
         }
-        var lineBands = new DocxVerticalWrapBand?[cell.TextLines.Count];
+        var lineBands = new DocxVerticalWrapBand?[lines.Count];
         double highest = double.NegativeInfinity, lowest = double.PositiveInfinity;
-        for (int index = 0; index < cell.TextLines.Count; index++)
+        for (int index = 0; index < lines.Count; index++)
         {
             token.ThrowIfCancellationRequested();
-            var line = cell.TextLines[index];
+            var line = lines[index];
             if (DocxInlineLineGeometry.IsNonPaintingSourceCarrier(line)) continue;
             if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double bottom, out double top)) return null;
             if (slots.TryGetValue(line, out var slot))
@@ -80,8 +122,7 @@ internal sealed partial class DocxLayoutEngine
             }
             offsets[index] = clearance;
         }
-        return clearance > 0d ? new(cell.Cell, cell.Y + cell.Height, cell.TextLines, cell.InlineImages.Count,
-            offsets, bands, pictures) : null;
+        return clearance > 0d ? new(cell, lines, imageCount, offsets, pictures) : null;
     }
 
     private static bool TryApplyCellWrap(DocxCellWrapClearance clearance,
@@ -96,7 +137,7 @@ internal sealed partial class DocxLayoutEngine
         {
             token.ThrowIfCancellationRequested();
             var line = lines[index];
-            if (!clearance.MatchesLine(index, line)) return false;
+            if (!DocxCellWrapClearance.MatchesSourceLine(clearance.Lines[index], line)) return false;
             double offset = clearance.LineOffsets[index];
             if (offset > last)
             {
@@ -161,11 +202,20 @@ internal sealed partial class DocxLayoutEngine
         }
     }
 
-    private static bool CellLinesClearBands(DocxTableCellLayout cell, DocxCellWrapClearance clearance,
+    private static DocxCellWrapClearance? ApplyTableCellWrap(DocxTableLayoutContext context, DocxTableCell cell,
+        ref IReadOnlyList<DocxTextLineLayout> lines, ref IReadOnlyList<DocxInlineImageLayout> images,
+        ref IReadOnlyList<DocxPlacedDrawingAnchor> anchors, ref double usedHeight)
+    {
+        if (context.CellWrapClearances?.GetValueOrDefault(cell) is not { } clearance ||
+            !TryApplyCellWrap(clearance, ref lines, ref images, ref anchors, context.CancellationToken))
+            return null;
+        usedHeight += clearance.Amount;
+        return clearance;
+    }
+
+    private static bool CellLinesClearBands(DocxTableCellLayout cell, IReadOnlyList<DocxVerticalWrapBand> bands,
         CancellationToken token)
     {
-        if (cell.TextLines.Count != clearance.Lines.Count || cell.InlineImages.Count != clearance.ImageCount) return false;
-        double translation = cell.Y + cell.Height - clearance.CellTop;
         foreach (var line in cell.TextLines)
         {
             token.ThrowIfCancellationRequested();
@@ -182,9 +232,9 @@ internal sealed partial class DocxLayoutEngine
         bool HitsBand(double bottom, double top)
         {
             const double roundoff = .000001d;
-            double physicalTop = top - translation - roundoff;
+            double physicalTop = top - roundoff;
             double height = top - bottom - 2d * roundoff;
-            return height > 0d && DocxVerticalWrapBand.ResolveCursor(clearance.Bands, physicalTop, height, token) < physicalTop;
+            return height > 0d && DocxVerticalWrapBand.ResolveCursor(bands, physicalTop, height, token) < physicalTop;
         }
     }
 }

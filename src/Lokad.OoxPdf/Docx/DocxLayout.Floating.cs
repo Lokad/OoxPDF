@@ -489,8 +489,8 @@ internal sealed partial class DocxLayoutEngine
         Dictionary<DocxParagraphDrawingOwner, DocxMeasuredCellAnchor>? cellAnchors = null;
         Dictionary<DocxDrawingTextSource, DocxDrawingTextFrame>? textFrames = null;
         Dictionary<DocxTableCellLayout, PdfRectangle?>? cellContentBounds = null;
-        Dictionary<DocxTableCellLayout, List<CellWrapCandidate>>? cellCandidates = null;
-        Dictionary<DocxTableCellLayout, bool>? clearedCells = null;
+        Dictionary<DocxTableCell, List<CellWrapCandidate>>? cellCandidates = null;
+        Dictionary<DocxTableCellLayout, List<(int Index, DocxVerticalWrapBand Band, DocxCellWrapClearance Clearance)>>? placedCellWraps = null;
         for (int i = 0; i < drawings.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -526,14 +526,16 @@ internal sealed partial class DocxLayoutEngine
 
             var applied = cellAnchor?.Cell.WrapClearance;
             DocxCellWrapPicture picture = default;
+            double cellWrapTranslation = 0d;
             if (applied is not null)
             {
                 // Keep the frame used by the cell's exclusion. The row can
                 // move, so undo each source line's clearance in the final row.
                 if (applied.Pictures.TryGetValue(drawing, out picture) && textFrame is { } sourceFrame &&
-                    applied.MatchesLine(picture.SourceLineIndex, sourceFrame.Line))
+                    DocxCellWrapClearance.MatchesSourceLine(applied.Lines[picture.SourceLineIndex], sourceFrame.Line))
                 {
                     double offset = applied.LineOffsets[picture.SourceLineIndex];
+                    cellWrapTranslation = sourceFrame.Line.BaselineY + offset - applied.Lines[picture.SourceLineIndex].BaselineY;
                     textFrame = sourceFrame with { Top = sourceFrame.Top + offset, Bottom = sourceFrame.Bottom + offset };
                 }
                 else applied = null;
@@ -571,32 +573,23 @@ internal sealed partial class DocxLayoutEngine
                     TryMeasureCellPicture(placed, cellLine, measured.Clip, paragraphSpacingScale, out var exclusion))
                 {
                     var band = new DocxVerticalWrapBand(exclusion.Y + exclusion.Height, exclusion.Y);
-                    if (applied is not null)
+                    if (applied is not null &&
+                        Math.Abs(band.Top - picture.Band.Top - cellWrapTranslation) < .000001d &&
+                        Math.Abs(band.Bottom - picture.Band.Bottom - cellWrapTranslation) < .000001d)
                     {
-                        double translation = measured.Cell.Y + measured.Cell.Height - applied.CellTop;
-                        if (Math.Abs(band.Top - picture.Band.Top - translation) < .000001d &&
-                            Math.Abs(band.Bottom - picture.Band.Bottom - translation) < .000001d)
-                        {
-                            clearedCells ??= new(ReferenceEqualityComparer.Instance);
-                            if (!clearedCells.TryGetValue(measured.Cell, out bool clear))
-                            {
-                                clear = CellLinesClearBands(measured.Cell, applied, cancellationToken);
-                                clearedCells.Add(measured.Cell, clear);
-                            }
-                            if (clear)
-                            {
-                                layouts[i] = placed with { CellWrapClearance = applied };
-                                continue;
-                            }
-                        }
+                        placedCellWraps ??= new(ReferenceEqualityComparer.Instance);
+                        if (!placedCellWraps.TryGetValue(measured.Cell, out var wraps))
+                            placedCellWraps.Add(measured.Cell, wraps = []);
+                        wraps.Add((i, band, applied));
+                        continue;
                     }
                     bool sharesWidth = exclusion.X < foreground.X + foreground.Width && exclusion.X + exclusion.Width > foreground.X;
                     if (sharesWidth && measured.Cell.WrapClearance is null && CanReflowCell(measured))
                     {
                         cellCandidates ??= new(ReferenceEqualityComparer.Instance);
-                        if (!cellCandidates.TryGetValue(measured.Cell, out var candidates))
-                            cellCandidates.Add(measured.Cell, candidates = []);
-                        candidates.Add(new(i, drawing, cellLine.Line, band));
+                        if (!cellCandidates.TryGetValue(measured.Cell.Cell, out var candidates))
+                            cellCandidates.Add(measured.Cell.Cell, candidates = []);
+                        candidates.Add(new(i, drawing, cellLine.Line, band, measured));
                     }
                     if (!sharesWidth || band.Bottom >= foreground.Y + foreground.Height || band.Top <= foreground.Y)
                     {
@@ -604,15 +597,30 @@ internal sealed partial class DocxLayoutEngine
                         continue;
                     }
                 }
-                layouts[i] = placed with { PlacedX = null, PlacedTop = null, SourcePositionLine = null,
-                    WrapExclusionX = null, WrapExclusionTop = null, WrapExclusionWidth = null, WrapExclusionHeight = null };
+                layouts[i] = OmitCellPicture(placed);
             }
         }
+
+        if (placedCellWraps is not null)
+            foreach (var (cell, wraps) in placedCellWraps)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var bands = wraps.Select(wrap => wrap.Band).ToList();
+                DocxVerticalWrapBand.SortAndMerge(bands, cancellationToken);
+                bool clear = CellLinesClearBands(cell, bands, cancellationToken);
+                foreach (var (index, _, clearance) in wraps)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var drawing = layouts[index];
+                    layouts[index] = clear ? drawing with { CellWrapClearance = clearance } : OmitCellPicture(drawing);
+                }
+            }
 
         if (cellCandidates is not null)
             foreach (var (cell, candidates) in cellCandidates)
             {
-                if (MeasureCellWrapClearance(cell, candidates, cancellationToken) is not { } clearance) continue;
+                if (MeasureCellWrapClearance(cell, candidates, pages, textMeasurer, defaultTabStopPoints,
+                    paragraphSpacingScale, cancellationToken) is not { } clearance) continue;
                 foreach (var candidate in candidates)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -622,6 +630,12 @@ internal sealed partial class DocxLayoutEngine
             }
         return layouts;
     }
+
+    private static DocxFloatingDrawingLayout OmitCellPicture(DocxFloatingDrawingLayout drawing) => drawing with
+    {
+        PlacedX = null, PlacedTop = null, SourcePositionLine = null,
+        WrapExclusionX = null, WrapExclusionTop = null, WrapExclusionWidth = null, WrapExclusionHeight = null
+    };
 
     private readonly record struct DocxDrawingTextFrame(
         int PageIndex, int? ColumnIndex, double CharacterX, double Top, double Bottom, DocxTextLineLayout Line);
