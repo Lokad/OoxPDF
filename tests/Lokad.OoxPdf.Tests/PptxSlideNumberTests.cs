@@ -53,31 +53,56 @@ internal static class PptxSlideNumberTests
         }, unsupportedLast: true);
     }
 
-    public static void PptxNextSlideActionTargetsNextEmittedPage()
+    public static void PptxFixedSlideActionsTargetEmittedPages()
     {
-        var (direct, directDiagnostics) = Render(nextSlideLinks: false);
-        var (relative, relativeDiagnostics) = Render(nextSlideLinks: true);
-        TestAssert.Equal(2, relative.Length);
+        var (direct, directDiagnostics) = Render(slide =>
+            slide == 3 ? SlideJump("jumpFirst", "ppaction://hlinksldjump") : SlideJump("jump", "ppaction://hlinksldjump"));
+        TestAssert.Equal(2, direct.Length);
         TestAssert.Equal(0, directDiagnostics.Count);
-        TestAssert.Equal(direct[0].Content, relative[0].Content);
-        TestAssert.Equal(direct[1].Content, relative[1].Content);
+        for (int page = 0; page < direct.Length; page++)
+        {
+            PdfLinkAnnotation link = direct[page].Annotations.Single();
+            TestAssert.Equal(1 - page, link.Destination!.Value.PageIndex);
+            var label = PortableRenderingTests.ReadPaintedSourceLabel(direct[page], page == 0 ? "Slide 10 end" : "Slide 12 end");
+            TestAssert.True(label.All(glyph => glyph.Ink.X >= link.X && glyph.Ink.Y >= link.Y &&
+                glyph.Ink.X + glyph.Ink.Width <= link.X + link.Width && glyph.Ink.Y + glyph.Ink.Height <= link.Y + link.Height),
+                "The direct control must cover the visible source label.");
+        }
 
-        PdfLinkAnnotation link = relative[0].Annotations.Single();
-        TestAssert.Equal(direct[0].Annotations.Single(), link);
-        TestAssert.True(link.Destination is { PageIndex: 1 }, "The jump must skip the hidden slide and land on the second PDF page.");
-        var label = PortableRenderingTests.ReadPaintedSourceLabel(relative[0], "Slide 10 end");
-        TestAssert.True(label.All(glyph => glyph.Ink.X >= link.X && glyph.Ink.Y >= link.Y &&
-            glyph.Ink.X + glyph.Ink.Width <= link.X + link.Width && glyph.Ink.Y + glyph.Ink.Height <= link.Y + link.Height),
-            "The relative jump must cover the visible source label.");
-        PortableRenderingTests.ReadPaintedSourceLabel(relative[1], "Slide 12 end");
+        CheckLinks(Render(slide => ShowJump(slide == 3 ? "previousslide" : "nextslide")), supported: true);
+        CheckLinks(Render(slide => ShowJump(slide == 3 ? "firstslide" : "lastslide")), supported: true);
+        CheckLinks(Render(slide => slide == 3 ? ShowJump("lastslide", "jumpFirst") : ShowJump("firstslide", "jump")), supported: true);
+        CheckLinks(Render(slide => ShowJump(slide == 3 ? "nextslide" : "previousslide")), supported: false);
+        CheckLinks(Render(slide => ShowJump(slide == 3 ? "endshow" : "lastslideviewed")), supported: false);
 
-        TestAssert.Equal(0, relative[1].Annotations.Count);
-        var terminal = relativeDiagnostics.Single();
-        TestAssert.Equal("PPTX_UNSUPPORTED_HYPERLINK_ACTION", terminal.Id);
-        TestAssert.Equal(2, terminal.SlideIndex);
-        TestAssert.Equal("/ppt/slides/slide3.xml", terminal.PartName);
+        void CheckLinks((PdfPage[] Pages, List<OoxPdfDiagnostic> Warnings) result, bool supported)
+        {
+            TestAssert.Equal(direct.Length, result.Pages.Length);
+            TestAssert.Equal(supported ? 0 : 2, result.Warnings.Count);
+            for (int page = 0; page < direct.Length; page++)
+            {
+                PdfPage actual = result.Pages[page];
+                TestAssert.Equal(direct[page].Content, actual.Content);
+                if (supported)
+                {
+                    TestAssert.Equal(direct[page].Annotations.Single(), actual.Annotations.Single());
+                    continue;
+                }
 
-        static (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(bool nextSlideLinks)
+                TestAssert.Equal(0, actual.Annotations.Count);
+                var warning = result.Warnings.Single(item => item.SlideIndex == page + 1);
+                TestAssert.Equal("PPTX_UNSUPPORTED_HYPERLINK_ACTION", warning.Id);
+                TestAssert.Equal(page == 0 ? "/ppt/slides/slide1.xml" : "/ppt/slides/slide3.xml", warning.PartName);
+            }
+        }
+
+        static string ShowJump(string jump, string relationship = "") =>
+            SlideJump(relationship, "ppaction://hlinkshowjump?jump=" + jump);
+
+        static string SlideJump(string relationship, string action) =>
+            $"""<a:hlinkClick r:id="{relationship}" action="{action}"/>""";
+
+        static (PdfPage[] Pages, List<OoxPdfDiagnostic> Warnings) Render(Func<int, string?> clickForSlide)
         {
             PdfPage[] pages = [];
             var diagnostics = new List<OoxPdfDiagnostic>();
@@ -85,7 +110,7 @@ internal static class PptxSlideNumberTests
             {
                 pages = new PptxRenderer(new PortableRenderingTests.PinnedResolver())
                     .RenderPagesAsync(document, package, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
-            }, nextSlideLinks: nextSlideLinks);
+            }, clickForSlide: clickForSlide);
             return (pages, diagnostics);
         }
     }
@@ -183,7 +208,7 @@ internal static class PptxSlideNumberTests
 
     private static void WithDeck(string first, bool hidden, Action<PptxDocument,OoxPackage> check,
         bool unsupportedLast = false, bool absentList = false, bool reorder = false,
-        Func<int, string>? tableForSlide = null, bool nextSlideLinks = false)
+        Func<int, string>? tableForSlide = null, Func<int, string?>? clickForSlide = null)
     {
         const string p = "http://schemas.openxmlformats.org/presentationml/2006/main";
         const string a = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -213,14 +238,14 @@ internal static class PptxSlideNumberTests
             ["ppt/slideMasters/slideMaster1.xml"]=Story("sldMaster",Shape())
         };
         for (int i=1;i<=3;i++) {
-            string? click = nextSlideLinks
-                ? """<a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=nextslide"/>"""
+            string? click = clickForSlide is not null ? clickForSlide(i)
                 : i == 1 ? """<a:hlinkClick r:id="jump" action="ppaction://hlinksldjump"/>""" : null;
             string slideContent = Shape(click, unsupported: unsupportedLast && i == 3, slideLabel: true) +
                 (tableForSlide?.Invoke(i) ?? Table());
             parts["ppt/slides/slide"+i+".xml"] = Story("sld", slideContent)
                 .Replace("<p:sld ", "<p:sld show=\"" + (hidden && i == 2 ? "0" : "1") + "\" ");
-            parts["ppt/slides/_rels/slide"+i+".xml.rels"]=Rels(Rel("layout","slideLayout","../slideLayouts/slideLayout1.xml")+Rel("jump","slide","slide3.xml"));
+            parts["ppt/slides/_rels/slide"+i+".xml.rels"]=Rels(Rel("layout","slideLayout","../slideLayouts/slideLayout1.xml")+
+                Rel("jump","slide","slide3.xml")+Rel("jumpFirst","slide","slide1.xml"));
         }
         string path=TestFixtures.WriteTempPackage(".pptx",parts);
         try {

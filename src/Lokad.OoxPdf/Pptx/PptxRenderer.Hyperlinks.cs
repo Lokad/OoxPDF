@@ -147,10 +147,18 @@ internal sealed partial class PptxRenderer
         if (string.IsNullOrEmpty(relationshipId))
         {
             // Slide.Index follows the emitted page order after hidden slides are removed.
-            int nextPage = context.Slide.Index + 1;
-            if (action == "ppaction://hlinkshowjump?jump=nextslide" && nextPage < context.Document.Slides.Count)
+            int pageCount = context.Document.Slides.Count;
+            int pageIndex = action switch
             {
-                return new PptxHyperlinkResolution(true, null, new PdfLinkDestination(nextPage, null, null, null), string.Empty, string.Empty);
+                "ppaction://hlinkshowjump?jump=firstslide" => 0,
+                "ppaction://hlinkshowjump?jump=previousslide" => context.Slide.Index - 1,
+                "ppaction://hlinkshowjump?jump=nextslide" => context.Slide.Index + 1,
+                "ppaction://hlinkshowjump?jump=lastslide" => pageCount - 1,
+                _ => -1
+            };
+            if (pageIndex >= 0 && pageIndex < pageCount)
+            {
+                return new PptxHyperlinkResolution(true, null, new PdfLinkDestination(pageIndex, null, null, null), string.Empty, string.Empty);
             }
 
             if (!string.IsNullOrEmpty(action))
