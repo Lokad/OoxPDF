@@ -21,9 +21,9 @@ fallbacks, but visible content and geometry must also be checked independently.
 |---|---|---|
 | Text | Paragraph/run styles, common formatting, tab positioning, Latin wrapping, alignment, spacing, lists and supported fonts | Absolute alignment tabs fall back to a space. Phonetic guides retain base text and omit the pronunciation annotation. Both fallbacks emit warnings. Tab leaders and bar tab decorations are omitted. General complex-script shaping is unsupported. Word typography remains approximate. |
 | Lists | Decimal/padded decimal, Roman 1–3999, Latin letters, referenced-level formats, overrides, legal decimal references, suppressed markers and Word's abstract-level and section restart rules | Unknown formats use decimal fallback. Locale alphabets are unqualified. |
-| Pagination | Page/column breaks, section frames, supported keep/widow rules, repeated table headers and page fields | Column section starts can share a page when their grids and page-level settings agree, including inherited headers or footers in the same position. Other mixed sections, oversized/fragmented content and complex page ownership retain restrictions. |
+| Pagination | Page/column breaks, section frames, supported keep/widow rules, repeated table headers and page fields | Compatible sections can share a page across a column start when their grids and page-level settings agree. A page-relative, nonwrapping picture after a later authored page start can preserve this placement. Other mixed sections, oversized/fragmented content and complex page ownership retain restrictions. |
 | Tables | Fixed grids, supported widths, merges, borders, padding, vertical alignment, nested tables and mixed cell content. Page break before on the opening paragraph of a body row's first cell starts that row on a new page. Eligible automatic-height rows can continue at measured boundaries while keeping complete equation lines and fitting child tables intact. | Automatic sizing is approximate. Explicit widths can extend past the page edge and be cropped. Exact heights keep their clips, and complex rows have limited fragmentation. Unmatched vertical-merge continuations render as ordinary cells. |
-| Pictures and boxes | Supported inline and anchored pictures and text boxes, page and margin positioning, transforms and clipping. Measured body, cell, header and footer lines can position supported no-wrap drawings. Body flow supports top-and-bottom and rectangular side exclusions. Eligible cell exclusions clear measured lines on both sides of the anchor. Complete rows can combine in-cell exclusions in scaled Review. Body bands can follow their anchors when stable cell wrapping advances a row. | Body wrap that changes its own anchor ownership and some fragmented rows use fallback placement. Clear cell pictures can use an approximation. Nested inline boxes remain limited. |
+| Pictures and boxes | Inline and anchored pictures and text boxes with supported positioning, transforms and clipping. Measured body, cell, header and footer lines can position eligible no-wrap drawings. Rectangular side exclusions support eligible line-anchored body pictures. Complete rows can combine body and cell exclusions in scaled Review. | Wrap that changes anchor ownership and some fragmented rows use fallback placement. Clear cell pictures can use an approximation. Nested inline boxes remain limited. |
 | Stories | Section-selected headers/footers, footnotes/endnotes, supported fields and navigation | Note continuation/numbering eligibility is restricted; general note-row fragmentation is unsupported. |
 | Review | Final, Original, SimpleMarkup and AllMarkup, supported revisions, comment indicators and balloons | Word print fitting, mixed balloon collision and custom-paper Review placement remain approximate. |
 | Navigation | External links and supported bookmark/note targets using placed content, including body-level bookmarks around paragraphs and tables | Some unplaced or fragmented owners remain unsupported. |
@@ -131,9 +131,13 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
 - Uses authored slide dimensions and absolute shape/group transforms, supported
   slide/layout/master inheritance, themes, text, bullets, tables, pictures,
   fills, strokes, transparency and external/internal hyperlinks.
+- A picture without its own transform can use the frame from its matching
+  indexed slide-layout placeholder. Grouped shapes can inherit an authored
+  solid group fill.
 - DrawingML text uses authored and inherited default tab spacing, explicit left
-  stops and right-aligned fields that fit on one line. Center and decimal stops
-  and right-aligned fields that need to wrap use approximate placement.
+  stops and right-aligned fields that fit on one line. Text-body list styles
+  supply default paragraph properties when a level has no style. Center and
+  decimal stops and right-aligned fields that need to wrap use approximate placement.
 - Shape text honors explicitly enabled spacing before the first paragraph and
   after the last paragraph when aligning the text box.
 - Heart-shaped picture fills use the DrawingML silhouette and stretch or crop
@@ -153,7 +157,7 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   fallback; its Office behavior is uncalibrated.
 - Renders cached-data bar/column, line, area, pie/doughnut, scatter, bubble and radar
   charts, including supported axes, labels, legends and explicit styles. Scatter
-  and bubble plots use ordinal X positions when X is omitted or cached as text.
+  and bubble plots use ordinal X positions when X is omitted or authored as text.
   Numeric chart-side caches supply the plotted values. Embedded workbooks provide source provenance and
   row/column visibility; formulas are not recalculated and formula-only series
   do not fall back to workbook values. Supported Value From Cells labels use
