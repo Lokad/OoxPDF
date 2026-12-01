@@ -7151,6 +7151,7 @@
     "DocxReaderAppliesDefaultTableStyleCellMargins",
     "DocxReaderDirectTableCellMarginsOverrideDefaultTableStyle",
     "DocxReaderDirectTableBordersOverrideTableStyleCellBordersPerEdge",
+    "=DocxLogicalCellBordersOverrideInheritedSidesWithoutChangingNeighborPaint",
     "DocxTableStyleParagraphSpacingCollapsesInCellLayout",
     "DocxReaderTableBordersApplyOuterAndInsideEdges",
     "DocxReaderPreservesTableLookTokens",
