@@ -830,6 +830,17 @@ internal static class DocxGlyphlessAnchorTests
             (36, 736.8), (36, 664.8), (36, 640.8), (36, 616.8)
         }), "An indivisible word resumes below an unusable side frame without consuming source.");
 
+        Position("positionH", 190);
+        wrap.ReplaceAttributes(new XAttribute("wrapText", "largest"));
+        TestAssert.Equal((418d, 712.8d), Origins(228)[1]);
+        wrap.SetAttributeValue("distL", 4 * 12700);
+        wrap.SetAttributeValue("distR", 12 * 12700);
+        TestAssert.Equal((36d, 712.8d), Origins(228)[1]);
+
+        Position("positionH", 192);
+        wrap.ReplaceAttributes(new XAttribute("wrapText", "largest"));
+        TestAssert.Equal((36d, 712.8d), Origins(228)[1]);
+
         XElement Spacing() => new(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0),
             new XAttribute(w + "after", 0), new XAttribute(w + "line", 480), new XAttribute(w + "lineRule", "exact")));
 
