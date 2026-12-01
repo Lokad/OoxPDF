@@ -50,8 +50,9 @@ wrap bounds include authored effect extents.
 Other combinations of supported objects can still have layout limitations.
 
 Table-wide center and right alignment use the owning container for ordinary
-left-to-right tables. Direct properties override table styles. Mixed row
-alignment, joined table fragments and right-to-left table layout remain approximate.
+left-to-right tables. Direct properties override table styles, including
+cell borders authored as `start` or `end`. Mixed row alignment, joined table
+fragments and right-to-left table layout remain approximate.
 On a continuation, a fitting unsplittable body row can take precedence over a
 repeated heading when there is room for the row alone.
 In unequal columns, a fitting unsplittable row can skip a narrower column when
@@ -137,6 +138,8 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   slide/layout/master inheritance, themes, text, bullets, tables, pictures,
   fills, strokes, transparency and external/internal hyperlinks.
   Direct run clicks take precedence over defaults authored in the same paragraph.
+  Next Slide clicks target the next emitted PDF page. If no such page exists,
+  the converter reports an unsupported hyperlink action.
 - A picture without its own transform can use the frame from its matching
   indexed slide-layout placeholder. A slide shape with a local fill and no
   transform can paint in its inherited placeholder frame. Grouped shapes can
