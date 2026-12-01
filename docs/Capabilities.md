@@ -50,6 +50,8 @@ alignment, joined table fragments and right-to-left table layout remain approxim
 Within eligible automatic-height rows, tall child tables can continue between
 individually measured rows that fit the page. Child headings, vertical merges,
 keep chains and individually oversized child rows still limit fragmentation.
+Fully visible unrotated pictures in complete child rows keep their click targets
+on the continuation page.
 
 In eligible automatic-height cells, fitting inline text boxes can stay intact
 across row continuations and move with adjacent paragraphs in a keep group.
