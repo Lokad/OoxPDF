@@ -77,14 +77,13 @@ internal sealed partial class DocxLayoutEngine
             candidates = projected;
         }
 
-        var slots = new Dictionary<DocxTextLineLayout, (int Index, DocxVerticalWrapBand Earlier)>(ReferenceEqualityComparer.Instance);
+        var slots = new Dictionary<DocxTextLineLayout, int>(ReferenceEqualityComparer.Instance);
         foreach (var candidate in candidates)
         {
             token.ThrowIfCancellationRequested();
-            slots.TryAdd(candidate.Frame.Line, (-1, default));
+            slots.TryAdd(candidate.Frame.Line, -1);
         }
         var lineBands = new DocxVerticalWrapBand?[lines.Count];
-        double highest = double.NegativeInfinity, lowest = double.PositiveInfinity;
         for (int index = 0; index < lines.Count; index++)
         {
             token.ThrowIfCancellationRequested();
@@ -93,12 +92,10 @@ internal sealed partial class DocxLayoutEngine
             if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double bottom, out double top)) return null;
             if (slots.TryGetValue(line, out var slot))
             {
-                if (slot.Index >= 0) return null;
-                slots[line] = (index, new(highest, lowest));
+                if (slot >= 0) return null;
+                slots[line] = index;
             }
             lineBands[index] = new(top, bottom);
-            highest = Math.Max(highest, top);
-            lowest = Math.Min(lowest, bottom);
         }
 
         List<DocxVerticalWrapBand> bands = [];
@@ -106,11 +103,8 @@ internal sealed partial class DocxLayoutEngine
         foreach (var candidate in candidates)
         {
             token.ThrowIfCancellationRequested();
-            var (index, earlier) = slots[candidate.Frame.Line];
+            int index = slots[candidate.Frame.Line];
             if (index < 0) continue;
-            // A band that reaches preceding content needs a separate anchor
-            // rule. Other bands can share the original owning cell frame.
-            if (candidate.Band.Bottom < earlier.Top && candidate.Band.Top > earlier.Bottom) continue;
             if (!pictures.TryAdd(candidate.Drawing, new(index, candidate.Band,
                 candidate.Frame.CharacterX - candidate.Anchor.Cell.X,
                 candidate.Frame.Top - candidate.Frame.Line.BaselineY))) return null;

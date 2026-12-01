@@ -571,9 +571,20 @@ internal static class DocxGlyphlessAnchorTests
                     TestAssert.Equal(actual.Content, clear.Content);
                     TestAssert.Equal("DOCX_APPROXIMATED_CELL_PICTURE_WRAP", clearDiagnostic.Id);
                     TestAssert.Equal("Approximation", clearDiagnostic.Fallback);
-                    var collision = RenderWrappedCell(0, out var collisionDiagnostic);
-                    TestAssert.Equal(0, collision.Images.Count);
-                    TestAssert.Equal("DOCX_UNSUPPORTED_FLOATING_DRAWING", collisionDiagnostic.Id);
+                    var outside = RenderWrappedCell(450, out var outsideDiagnostic);
+                    TestAssert.Equal(0, outside.Images.Count);
+                    TestAssert.Equal("DOCX_UNSUPPORTED_FLOATING_DRAWING", outsideDiagnostic.Id);
+
+                    // The padding reaches the prior line. Clear it below the
+                    // picture's bottom plus distB, while keeping the viewport.
+                    var padded = RenderAt("character", 0, "line", 4);
+                    XElement spacing = paragraph.Element(w + "pPr")!.Element(w + "spacing")!;
+                    spacing.SetAttributeValue(w + "before", "1240");
+                    wrap.Name = wp + "wrapNone";
+                    var paddedControl = RenderAt("page", 72, "page", 100);
+                    TestAssert.Equal(paddedControl.Content, padded.Content);
+                    spacing.SetAttributeValue(w + "before", "0");
+                    wrap.Name = wp + "wrapTopAndBottom";
 
                     // This band overlaps a later line, leaving the measured
                     // source line and the picture's viewport in place.
