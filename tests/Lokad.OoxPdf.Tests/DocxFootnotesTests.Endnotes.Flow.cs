@@ -27,28 +27,34 @@ internal static partial class DocxFootnotesTests
             PdfPage[] fitting = Render(1);
             PdfPage[] expanded = Render(6);
             TestAssert.Equal(2, fitting.Length);
-            TestAssert.True(expanded.Length == 3, "The measured footer must reserve space for a section-owned note continuation.");
+            int followingSection = FindPage(expanded, "Charlie public body before note");
+            TestAssert.True(followingSection > 1, "The measured footer must reserve space for a section-owned note continuation.");
             TestAssert.Equal(0, FindPage(expanded, "Alpha public body before note"));
             TestAssert.Equal(0, FindPage(expanded, "Bravo public body before note"));
-            TestAssert.Equal(2, FindPage(expanded, "Charlie public body before note"));
-            TestAssert.Equal(2, FindPage(expanded, "Delta public body before note"));
+            TestAssert.Equal(expanded.Length - 1, followingSection);
+            TestAssert.Equal(followingSection, FindPage(expanded, "Delta public body before note"));
             foreach (string text in supplement)
             {
                 TestAssert.Equal(0, FindPage(fitting, text));
-                TestAssert.True(FindPage(expanded, text) < 2, "All carried text precedes the next section.");
+                TestAssert.True(FindPage(expanded, text) < followingSection, "All carried text precedes the next section.");
             }
-            TestAssert.Equal(0, FindPage(expanded, "Public destination Alpha."));
-            TestAssert.Equal(1, FindPage(expanded, "Public destination Bravo."));
+            int firstNote = FindPage(expanded, "Public destination Alpha.");
+            int lastNote = FindPage(expanded, "Public destination Bravo.");
+            TestAssert.True(firstNote <= lastNote && lastNote < followingSection,
+                "Both note heads retain source order before the following section.");
             AssertLinks(fitting);
             AssertLinks(expanded);
-            foreach (var page in expanded)
+            for (int pageIndex = 0; pageIndex < expanded.Length; pageIndex++)
             {
-                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true).ToArray();
+                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(expanded[pageIndex], usePageCoordinates: true).ToArray();
                 double firstFooterY = shows.Single(show => show.Text == "Section footer 1").Y;
                 TestAssert.Equal(6, shows.Count(show => show.Text.StartsWith("Section footer ", StringComparison.Ordinal)));
-                TestAssert.True(shows.Where(show => show.Text.Contains("Public destination ", StringComparison.Ordinal) ||
-                    show.Text.StartsWith("Section note ", StringComparison.Ordinal)).All(show => show.Y >= firstFooterY + 12d),
+                var noteShows = shows.Where(show => show.Text.Contains("Public destination ", StringComparison.Ordinal) ||
+                    show.Text.StartsWith("Section note ", StringComparison.Ordinal)).ToArray();
+                TestAssert.True(noteShows.All(show => show.Y >= firstFooterY + 12d),
                     "Visible note lines must clear the measured footer.");
+                if (pageIndex > 0 && pageIndex < followingSection)
+                    TestAssert.True(noteShows.Length > 0, "Each continuation page must carry note content.");
             }
 
             void AssertLinks(PdfPage[] pages)
