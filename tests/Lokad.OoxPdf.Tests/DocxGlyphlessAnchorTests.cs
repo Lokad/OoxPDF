@@ -441,26 +441,12 @@ internal static class DocxGlyphlessAnchorTests
         anchor.Element(wp + "wrapNone")!.AddAfterSelf(new XElement(wp + "docPr",
             new XAttribute("id", "3"), new XAttribute("name", "Anchored picture"),
             new XElement(a + "hlinkClick", new XAttribute(r + "id", "rIdLink"))));
-        paragraph.AddAfterSelf(new XElement(w + "p",
-            new XElement(w + "commentRangeStart", new XAttribute(w + "id", "0")),
-            new XElement(w + "r", new XElement(w + "t", "Commented label")),
-            new XElement(w + "commentRangeEnd", new XAttribute(w + "id", "0")),
-            new XElement(w + "r", new XElement(w + "commentReference", new XAttribute(w + "id", "0")))));
-        var comments = new XElement(w + "comments", new XElement(w + "comment",
-            new XAttribute(w + "id", "0"), new XAttribute(w + "author", "Reviewer"),
-            new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", "Review this label")))));
-        parts["word/comments.xml"] = TestFixtures.Utf8(comments.ToString(SaveOptions.DisableFormatting));
+        AddPrintedCommentAfter(paragraph, parts);
         var relations = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["word/_rels/document.xml.rels"]));
-        var relationship = relations.Name.Namespace + "Relationship";
-        relations.Add(new XElement(relationship, new XAttribute("Id", "rIdComments"),
-            new XAttribute("Type", r.NamespaceName + "/comments"), new XAttribute("Target", "comments.xml")),
-            new XElement(relationship, new XAttribute("Id", "rIdLink"), new XAttribute("Type", r.NamespaceName + "/hyperlink"),
-                new XAttribute("Target", uri), new XAttribute("TargetMode", "External")));
+        relations.Add(new XElement(relations.Name.Namespace + "Relationship", new XAttribute("Id", "rIdLink"),
+            new XAttribute("Type", r.NamespaceName + "/hyperlink"), new XAttribute("Target", uri),
+            new XAttribute("TargetMode", "External")));
         parts["word/_rels/document.xml.rels"] = TestFixtures.Utf8(relations.ToString(SaveOptions.DisableFormatting));
-        var types = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["[Content_Types].xml"]));
-        types.Add(new XElement(types.Name.Namespace + "Override", new XAttribute("PartName", "/word/comments.xml"),
-            new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml")));
-        parts["[Content_Types].xml"] = TestFixtures.Utf8(types.ToString(SaveOptions.DisableFormatting));
         parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
         var diagnostics = new List<OoxPdfDiagnostic>();
         var scaled = Render(TestFixtures.WriteTempPackage(".docx", parts), new PortableRenderingTests.PinnedResolver(),
@@ -487,6 +473,29 @@ internal static class DocxGlyphlessAnchorTests
             position.SetAttributeValue("relativeFrom", frame);
             position.ReplaceNodes(new XElement(wp + "posOffset", points * 12700));
         }
+    }
+
+    private static void AddPrintedCommentAfter(XElement paragraph, Dictionary<string, byte[]> parts)
+    {
+        XNamespace w = paragraph.Name.Namespace;
+        paragraph.AddAfterSelf(new XElement(w + "p",
+            new XElement(w + "commentRangeStart", new XAttribute(w + "id", "0")),
+            new XElement(w + "r", new XElement(w + "t", "Commented label")),
+            new XElement(w + "commentRangeEnd", new XAttribute(w + "id", "0")),
+            new XElement(w + "r", new XElement(w + "commentReference", new XAttribute(w + "id", "0")))));
+        var comments = new XElement(w + "comments", new XElement(w + "comment",
+            new XAttribute(w + "id", "0"), new XAttribute(w + "author", "Reviewer"),
+            new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", "Review this label")))));
+        parts["word/comments.xml"] = TestFixtures.Utf8(comments.ToString(SaveOptions.DisableFormatting));
+        var relations = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["word/_rels/document.xml.rels"]));
+        relations.Add(new XElement(relations.Name.Namespace + "Relationship", new XAttribute("Id", "rIdComments"),
+            new XAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments"),
+            new XAttribute("Target", "comments.xml")));
+        parts["word/_rels/document.xml.rels"] = TestFixtures.Utf8(relations.ToString(SaveOptions.DisableFormatting));
+        var types = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["[Content_Types].xml"]));
+        types.Add(new XElement(types.Name.Namespace + "Override", new XAttribute("PartName", "/word/comments.xml"),
+            new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml")));
+        parts["[Content_Types].xml"] = TestFixtures.Utf8(types.ToString(SaveOptions.DisableFormatting));
     }
 
     public static void DocxRelativeFloatingPictureUsesCellHeaderAndFooterLines()
@@ -705,6 +714,26 @@ internal static class DocxGlyphlessAnchorTests
                 TestAssert.Equal(0, actual[1].Images.Count);
             }
         }
+
+        AddPrintedCommentAfter(source, parts);
+        anchor.Element(wp + "positionH")!.Element(wp + "posOffset")!.SetValue(22 * 12700);
+        anchor.Element(wp + "positionV")!.Element(wp + "posOffset")!.SetValue(153 * 12700);
+        anchor.Element(wp + "extent")!.SetAttributeValue("cy", 36 * 12700);
+        const OoxPdfDocxMarkupMode review = OoxPdfDocxMarkupMode.AllMarkup;
+        const OoxPdfDocxMarkupGeometryMode print = OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+        var scaledOverlap = Render(Write("wrapNone", 0), resolver, review, print);
+        var scaledWrap = Render(Write("wrapTopAndBottom", 0), resolver, review, print);
+        TestAssert.Equal(2, scaledWrap.Length);
+        var imageFrame = PaintedFrame(scaledWrap[0]);
+        TestAssert.True(PaintedFrame(scaledOverlap[0]).SequenceEqual(imageFrame), "The Review picture keeps its physical frame.");
+        var unwrappedBaselines = DocxTests.ExtractTextBaselines(scaledOverlap[0].Content);
+        var wrappedBaselines = DocxTests.ExtractTextBaselines(scaledWrap[0].Content);
+        TestAssert.Equal(unwrappedBaselines[0], wrappedBaselines[0]);
+        TestAssert.True(unwrappedBaselines[1] > imageFrame[3] && unwrappedBaselines[1] < imageFrame[3] + imageFrame[1],
+            "The no-wrap label falls behind the picture.");
+        TestAssert.True(Math.Abs(wrappedBaselines[1] - (imageFrame[3] - 19.2d)) < .003,
+            "The fixed line resumes at the physical picture's bottom on the scaled Review page.");
+        TestAssert.Equal(scaledOverlap[1].Content, scaledWrap[1].Content);
 
         string Write(string wrapMode, int before)
         {
