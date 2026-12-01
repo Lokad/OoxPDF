@@ -571,19 +571,28 @@ internal sealed partial class DocxLayoutEngine
         DocxTableCellClipSnapshot clip, PdfRectangle? occupied, double scale)
     {
         if (occupied is not { } contents || drawing.WrapExclusionX is not double x ||
-            drawing.WrapExclusionTop is not double top || drawing.WrapExclusionWidth is not > 0d ||
-            drawing.WrapExclusionHeight is not > 0d) return false;
+            drawing.WrapExclusionTop is not double top || drawing.WrapExclusionWidth is not double width ||
+            drawing.WrapExclusionHeight is not double height || drawing.PlacedX is not double pictureX ||
+            drawing.PlacedTop is not double pictureTop || drawing.ExtentWidthPoints is not > 0d ||
+            drawing.ExtentHeightPoints is not > 0d) return false;
 
         // Both references are measured in cell coordinates. The authored
         // offsets and extent scale once around those references in Review.
-        x = source.CharacterX + (x - source.CharacterX) * scale;
-        top = source.Top + (top - source.Top) * scale;
-        double width = drawing.WrapExclusionWidth.Value * scale;
-        double bottom = top - drawing.WrapExclusionHeight.Value * scale;
-        return DocxTableCellClipGeometry.ContainsHorizontalRange(clip, x, width) &&
-            DocxTableCellClipGeometry.ContainsVerticalRange(clip, bottom, top) &&
-            (x >= contents.X + contents.Width || x + width <= contents.X ||
+        pictureX = ProjectX(pictureX);
+        pictureTop = ProjectY(pictureTop);
+        double pictureWidth = drawing.ExtentWidthPoints.Value * scale;
+        double pictureBottom = pictureTop - drawing.ExtentHeightPoints.Value * scale;
+        double left = Math.Min(pictureX, ProjectX(x));
+        double right = Math.Max(pictureX + pictureWidth, ProjectX(x + width));
+        double bottom = Math.Min(pictureBottom, ProjectY(top - height));
+        top = Math.Max(pictureTop, ProjectY(top));
+        return DocxTableCellClipGeometry.ContainsHorizontalRange(clip, pictureX, pictureWidth) &&
+            DocxTableCellClipGeometry.ContainsVerticalRange(clip, pictureBottom, pictureTop) &&
+            (left >= contents.X + contents.Width || right <= contents.X ||
                 bottom >= contents.Y + contents.Height || top <= contents.Y);
+
+        double ProjectX(double position) => source.CharacterX + (position - source.CharacterX) * scale;
+        double ProjectY(double position) => source.Top + (position - source.Top) * scale;
     }
 
     private static PdfRectangle? MeasureCellForeground(DocxTableCellLayout cell, CancellationToken token)
