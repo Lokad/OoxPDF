@@ -911,18 +911,18 @@ internal sealed partial class DocxLayoutEngine
                 // Unmatched collapsed/compound geometry keeps the prior fallback.
                 double naturalHeight = laidOutCells.Select((cell, index) => cell.UsedHeight + topInsets[index] + BottomInset(row.Cells[index], exposed: isTerminalSourceRow)).Max();
                 if (Math.Abs(naturalHeight - rowHeight) > .001d) return false;
-                var bounds = new (double Top, double Bottom)[laidOutCells.Count][];
+                var bounds = new List<(double Top, double Bottom, int FirstLine)>[laidOutCells.Count];
                 for (int cellIndex = 0; cellIndex < laidOutCells.Count; cellIndex++)
                 {
                     var cell = laidOutCells[cellIndex];
-                    if (!double.IsFinite(cell.UsedHeight) || cell.UsedHeight <= 0d || cell.TextLines.Count == 0) return false;
-                    bounds[cellIndex] = new (double, double)[cell.TextLines.Count];
+                    if (!double.IsFinite(cell.UsedHeight) || cell.UsedHeight <= 0d) return false;
+                    var bands = new List<(double Top, double Bottom, int FirstLine)>(cell.TextLines.Count);
                     for (int lineIndex = 0; lineIndex < cell.TextLines.Count; lineIndex++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var line = cell.TextLines[lineIndex];
                         if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lower, out double upper)) return false;
-                        bounds[cellIndex][lineIndex] = (rowHeight - upper, rowHeight - lower);
+                        bands.Add((rowHeight - upper, rowHeight - lower, lineIndex));
                     }
                     if (cell.Boxes.Count != 0)
                     {
@@ -940,24 +940,51 @@ internal sealed partial class DocxLayoutEngine
                         foreach (var box in cell.Boxes)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            if (box.SourceParagraphIndex is not { } paragraph ||
-                                !lineIndices.TryGetValue((paragraph, box.SourceLineIndex), out int lineIndex)) return false;
+                            if (box.SourceParagraphIndex is not { } paragraph || (uint)paragraph >= (uint)cell.Paragraphs.Count) return false;
                             double top = rowHeight - box.BoxTop - cell.BaselineCorrection;
-                            var line = bounds[cellIndex][lineIndex];
-                            bounds[cellIndex][lineIndex] = (Math.Min(line.Top, top), Math.Max(line.Bottom, top + box.BoxHeight));
+                            if (lineIndices.TryGetValue((paragraph, box.SourceLineIndex), out int lineIndex))
+                            {
+                                var line = bands[lineIndex];
+                                bands[lineIndex] = (Math.Min(line.Top, top), Math.Max(line.Bottom, top + box.BoxHeight), lineIndex);
+                            }
+                            else
+                            {
+                                // The drawing can consume source height even when the
+                                // paragraph emits no line. Keep-next chains still need
+                                // a boundary that accounts for their drawing-only owners.
+                                if (box.SourceLineIndex is not null ||
+                                    cell.Paragraphs[paragraph].EffectiveProperties.KeepRules.KeepNext == true ||
+                                    paragraph > 0 && cell.Paragraphs[paragraph - 1].EffectiveProperties.KeepRules.KeepNext == true)
+                                    return false;
+                                bands.Add((top, top + box.BoxHeight, -1));
+                            }
                         }
+                        if (bands.Count > cell.TextLines.Count)
+                            bands.Sort(static (a, b) => a.Top.CompareTo(b.Top));
                     }
+                    if (bands.Count == 0) return false;
                     double previousBottom = 0d;
-                    foreach (var span in bounds[cellIndex])
+                    int nextLine = 0;
+                    for (int bandIndex = 0; bandIndex < bands.Count; bandIndex++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
+                        var span = bands[bandIndex];
+                        if (!double.IsFinite(span.Top) || !double.IsFinite(span.Bottom)) return false;
                         if (span.Top < previousBottom - .001d || span.Bottom > cell.UsedHeight + topInsets[cellIndex] + .001d) return false;
+                        if (span.FirstLine < 0)
+                            bands[bandIndex] = (span.Top, span.Bottom, nextLine);
+                        else
+                        {
+                            if (span.FirstLine != nextLine) return false;
+                            nextLine++;
+                        }
                         previousBottom = span.Bottom;
                     }
+                    bounds[cellIndex] = bands;
                 }
                 var result = new List<DocxCellOwnedRowFragment>();
                 var starts = new double[laidOutCells.Count];
-                var nextLines = new int[laidOutCells.Count];
+                var nextBands = new int[laidOutCells.Count];
                 double capacity = firstCapacity;
                 while (true)
                 {
@@ -968,7 +995,7 @@ internal sealed partial class DocxLayoutEngine
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var cell = laidOutCells[cellIndex];
-                        if (nextLines[cellIndex] < cell.TextLines.Count)
+                        if (nextBands[cellIndex] < bounds[cellIndex].Count)
                             remainingContentHeight = Math.Max(remainingContentHeight, cell.UsedHeight + topInsets[cellIndex] - starts[cellIndex]);
                     }
                     // A complete final fragment shares the following row's edge.
@@ -981,31 +1008,41 @@ internal sealed partial class DocxLayoutEngine
                     for (int cellIndex = 0; cellIndex < laidOutCells.Count; cellIndex++)
                     {
                         var cell = laidOutCells[cellIndex];
-                        int first = nextLines[cellIndex], end = first;
-                        windows[cellIndex] = new(starts[cellIndex], 0d, first, 0);
-                        if (first == cell.TextLines.Count) continue;
-                        while (end < cell.TextLines.Count && bounds[cellIndex][end].Bottom - starts[cellIndex] + rowBottomPadding <= capacity + .001d)
+                        var bands = bounds[cellIndex];
+                        int first = nextBands[cellIndex], end = first;
+                        if (first == bands.Count)
+                        {
+                            windows[cellIndex] = new(starts[cellIndex], 0d, cell.TextLines.Count, 0);
+                            continue;
+                        }
+                        while (end < bands.Count && bands[end].Bottom - starts[cellIndex] + rowBottomPadding <= capacity + .001d)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             end++;
                         }
                         double emptyContentHeight = maximumPageContentHeight - topInsets[cellIndex] - finalBottomInset -
                             headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]);
-                        int keptEnd = ResolveKeepBoundary(cell.Paragraphs, cell.TextLines, first, end, emptyContentHeight);
-                        if (row.IsHeader && keptEnd != end) return false;
-                        end = keptEnd;
+                        int firstLine = bands[first].FirstLine;
+                        int endLine = end == bands.Count ? cell.TextLines.Count : bands[end].FirstLine;
+                        int keptEnd = ResolveKeepBoundary(cell.Paragraphs, cell.TextLines, firstLine, endLine, emptyContentHeight);
+                        if (keptEnd != endLine)
+                        {
+                            if (row.IsHeader) return false;
+                            while (end > first && bands[end - 1].FirstLine >= keptEnd) end--;
+                        }
                         if (end == first) return false;
-                        double cut = end == cell.TextLines.Count ? cell.UsedHeight + topInsets[cellIndex] : bounds[cellIndex][end].Top - topInsets[cellIndex];
-                        double contentHeight = (end == cell.TextLines.Count ? cell.UsedHeight + topInsets[cellIndex] : bounds[cellIndex][end - 1].Bottom) - starts[cellIndex];
+                        bool complete = end == bands.Count;
+                        double cut = complete ? cell.UsedHeight + topInsets[cellIndex] : bands[end].Top - topInsets[cellIndex];
+                        double contentHeight = (complete ? cell.UsedHeight + topInsets[cellIndex] : bands[end - 1].Bottom) - starts[cellIndex];
                         double occupied = contentHeight + rowBottomPadding;
                         if (!double.IsFinite(occupied) || occupied <= 0d || occupied > capacity + .001d) return false;
                         height = Math.Max(height, occupied);
                         // Source visibility excludes padding: a taller neighbor cannot expose
                         // the next object through the reserved bottom inset.
-                        windows[cellIndex] = new(starts[cellIndex], contentHeight, first, end - first);
+                        windows[cellIndex] = new(starts[cellIndex], contentHeight, firstLine, keptEnd - firstLine);
                         starts[cellIndex] = cut;
-                        nextLines[cellIndex] = end;
-                        more |= end < cell.TextLines.Count;
+                        nextBands[cellIndex] = end;
+                        more |= !complete;
                     }
                     if (height <= 0d) return false;
                     result.Add(new(height, windows));

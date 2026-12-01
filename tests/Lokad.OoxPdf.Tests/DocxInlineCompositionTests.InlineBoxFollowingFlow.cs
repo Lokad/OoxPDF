@@ -43,7 +43,7 @@ internal static partial class DocxInlineCompositionTests
     {
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
-        foreach (var (stacked, fragmented) in new[] { (false, false), (true, false), (true, true) })
+        foreach (var (stacked, prefixLines, standalone) in new[] { (false, 0, false), (true, 0, false), (true, 10, false), (true, 11, true) })
         {
             var source = ReadMutation("InlineBoxMath/inline-box-boxed-text-valid", mode, false, false, (xml, w, _) =>
             {
@@ -63,15 +63,19 @@ internal static partial class DocxInlineCompositionTests
                     .Select(label => Paragraph(label, 240, 20)));
 
                 var heading = Paragraph("CELL HEADING", 480, 24);
-                heading.Element(w + "pPr")!.Add(new XElement(w + "tabs", new XElement(w + "tab",
-                    new XAttribute(w + "val", "left"), new XAttribute(w + "pos", 2000))));
-                heading.Add(new XElement(w + "r", new XElement(w + "tab")), new XElement(w + "r", box));
+                if (standalone)
+                    heading.Elements(w + "r").Remove();
+                else
+                {
+                    heading.Element(w + "pPr")!.Add(new XElement(w + "tabs", new XElement(w + "tab",
+                        new XAttribute(w + "val", "left"), new XAttribute(w + "pos", 2000))));
+                    heading.Add(new XElement(w + "r", new XElement(w + "tab")));
+                }
+                heading.Add(new XElement(w + "r", box));
                 string[] edges = ["top", "bottom", "left", "right"];
                 var header = new XElement(w + "tr", new XElement(w + "tc", heading));
-                if (fragmented)
-                {
-                    heading.AddBeforeSelf(Enumerable.Range(1, 10).Select(line => Paragraph($"BODY {line}", 480, 24)));
-                }
+                if (prefixLines > 0)
+                    heading.AddBeforeSelf(Enumerable.Range(1, prefixLines).Select(line => Paragraph($"BODY {line}", 480, 24)));
                 if (!stacked) header.AddFirst(new XElement(w + "trPr", new XElement(w + "tblHeader")));
                 var table = new XElement(w + "tbl",
                     new XElement(w + "tblPr", Width("tblW", 4000), new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed")),
@@ -96,28 +100,31 @@ internal static partial class DocxInlineCompositionTests
             });
             var pages = new DocxRenderer(resolver, mode, CachedMathGeometry(mode))
                 .RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
-            TestAssert.Equal(stacked && !fragmented ? 1 : 3, pages.Length);
+            TestAssert.Equal(stacked && prefixLines == 0 ? 1 : 3, pages.Length);
             for (int pageIndex = 0; pageIndex < pages.Length; pageIndex++)
             {
                 var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[pageIndex], usePageCoordinates: true).ToArray();
                 var words = shows.Select(show => show.Text.Trim()).Where(text => text.Length != 0);
-                if (fragmented && pageIndex < pages.Length - 1)
+                if (prefixLines > 0 && pageIndex < pages.Length - 1)
                 {
-                    string[] witnesses = pageIndex == 0 ? ["BODY 1", "BODY 2", "BODY 3", "BODY 4", "BODY 5", "BODY 6"] :
-                        ["BODY 7", "BODY 8", "BODY 9", "BODY 10"];
+                    var witnesses = (pageIndex == 0 ? Enumerable.Range(1, 6) : Enumerable.Range(7, prefixLines - 6))
+                        .Select(line => $"BODY {line}");
                     TestAssert.Equal(string.Join("|", witnesses), string.Join("|", words));
                     continue;
                 }
                 var label = shows.Single(show => show.Text.Trim() == "BOX KEY");
-                var heading = shows.Single(show => show.Text.Trim() == "CELL HEADING");
-                double expectedX = heading.X + (stacked ? 0d : 100d);
+                double expectedX = standalone ? 36d :
+                    shows.Single(show => show.Text.Trim() == "CELL HEADING").X + (stacked ? 0d : 100d);
                 TestAssert.True(Math.Abs(label.X - expectedX) < .003d,
                     $"The authored box position should be {expectedX}, found {label.X} ({mode}, stacked: {stacked}).");
                 if (stacked) TestAssert.True(shows.Any(show => show.Text.Trim() == "BOX TAIL"),
                     "The automatic cell retains the last stacked-box line.");
-                if (fragmented)
-                    TestAssert.Equal("CELL HEADING|BOX KEY|MIDDLE|BOX TAIL|AFTER THE TABLE",
-                        string.Join("|", words));
+                if (prefixLines > 0)
+                {
+                    string expected = standalone ? "BOX KEY|MIDDLE|BOX TAIL|AFTER THE TABLE" :
+                        "CELL HEADING|BOX KEY|MIDDLE|BOX TAIL|AFTER THE TABLE";
+                    TestAssert.Equal(expected, string.Join("|", words));
+                }
             }
         }
     }
