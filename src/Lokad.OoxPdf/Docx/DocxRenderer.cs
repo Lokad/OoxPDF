@@ -660,15 +660,12 @@ internal sealed partial class DocxRenderer
         IReadOnlyList<DocxFloatingDrawingLayout> drawings, CancellationToken token)
     {
         Dictionary<DocxTableCell, DocxCellWrapClearance>? result = null;
-        HashSet<DocxTableCell>? ambiguous = null;
         foreach (var drawing in drawings)
         {
             token.ThrowIfCancellationRequested();
-            if (drawing.CellWrapClearance is not { } clearance || ambiguous?.Contains(clearance.Cell) == true) continue;
+            if (drawing.CellWrapClearance is not { } clearance) continue;
             result ??= new(ReferenceEqualityComparer.Instance);
-            if (result.TryAdd(clearance.Cell, clearance)) continue;
-            result.Remove(clearance.Cell);
-            (ambiguous ??= new(ReferenceEqualityComparer.Instance)).Add(clearance.Cell);
+            if (!result.TryAdd(clearance.Cell, clearance) && !ReferenceEquals(result[clearance.Cell], clearance)) return null;
         }
         return result is { Count: > 0 } ? result : null;
     }
@@ -795,7 +792,7 @@ internal sealed partial class DocxRenderer
             foreach (var frame in bandsByPage.Values)
                 foreach (var bands in frame.ColumnBands)
                 {
-                    if (bands?.Vertical is { Count: > 1 } vertical) SortAndMergeWrapBands(vertical, cancellationToken);
+                    if (bands?.Vertical is { Count: > 1 } vertical) DocxVerticalWrapBand.SortAndMerge(vertical, cancellationToken);
                     if (bands?.Side is { Count: > 1 } side)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -803,24 +800,6 @@ internal sealed partial class DocxRenderer
                     }
                 }
         return bandsByPage;
-    }
-
-    private static void SortAndMergeWrapBands(List<DocxVerticalWrapBand> bands, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        // A character- or line-relative frame can change its order with a
-        // page-relative frame in Review. Sort after both share physical space.
-        bands.Sort(static (left, right) => right.Top.CompareTo(left.Top));
-        int kept = 0;
-        for (int i = 1; i < bands.Count; i++)
-        {
-            token.ThrowIfCancellationRequested();
-            var next = bands[i];
-            if (bands[kept].Bottom <= next.Top)
-                bands[kept] = bands[kept] with { Bottom = Math.Min(next.Bottom, bands[kept].Bottom) };
-            else bands[++kept] = next;
-        }
-        bands.RemoveRange(kept + 1, bands.Count - kept - 1);
     }
 
     private static (double X, double Y, double StaticY) ResolveWrapPrintOffset(DocxMarkupContext context, DocxLayout layout,

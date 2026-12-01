@@ -489,6 +489,8 @@ internal sealed partial class DocxLayoutEngine
         Dictionary<DocxParagraphDrawingOwner, DocxMeasuredCellAnchor>? cellAnchors = null;
         Dictionary<DocxDrawingTextSource, DocxDrawingTextFrame>? textFrames = null;
         Dictionary<DocxTableCellLayout, PdfRectangle?>? cellContentBounds = null;
+        Dictionary<DocxTableCellLayout, List<CellWrapCandidate>>? cellCandidates = null;
+        Dictionary<DocxTableCellLayout, bool>? clearedCells = null;
         for (int i = 0; i < drawings.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -523,14 +525,17 @@ internal sealed partial class DocxLayoutEngine
             }
 
             var applied = cellAnchor?.Cell.WrapClearance;
-            if (applied is not null && !ReferenceEquals(applied.Drawing, drawing)) applied = null;
-            if (applied is { MovesSourceLine: true })
+            DocxCellWrapPicture picture = default;
+            if (applied is not null)
             {
                 // Keep the frame used by the cell's exclusion. The row can
-                // move to a new page, so undo the local line clearance in
-                // the row's final frame. Retain the actual placed source line.
-                if (textFrame is { } sourceFrame && applied.MatchesFirstMovedLine(sourceFrame.Line))
-                    textFrame = sourceFrame with { Top = sourceFrame.Top + applied.Amount, Bottom = sourceFrame.Bottom + applied.Amount };
+                // move, so undo each source line's clearance in the final row.
+                if (applied.Pictures.TryGetValue(drawing, out picture) && textFrame is { } sourceFrame &&
+                    applied.MatchesLine(picture.SourceLineIndex, sourceFrame.Line))
+                {
+                    double offset = applied.LineOffsets[picture.SourceLineIndex];
+                    textFrame = sourceFrame with { Top = sourceFrame.Top + offset, Bottom = sourceFrame.Bottom + offset };
+                }
                 else applied = null;
             }
             int? anchorPageIndex = textFrame?.PageIndex ?? sourceBlock?.FirstPageIndex;
@@ -562,33 +567,59 @@ internal sealed partial class DocxLayoutEngine
                     occupied = MeasureCellForeground(measured.Cell, cancellationToken);
                     cellContentBounds.Add(measured.Cell, occupied);
                 }
-                DocxCellWrapClearance? clearance = null;
                 if (occupied is { } foreground && cellLine.PageIndex == measured.Bounds.FirstPageIndex &&
                     TryMeasureCellPicture(placed, cellLine, measured.Clip, paragraphSpacingScale, out var exclusion))
                 {
                     var band = new DocxVerticalWrapBand(exclusion.Y + exclusion.Height, exclusion.Y);
-                    if (applied is not null &&
-                        measured.Cell.TextLines.Count == applied.LineCount && measured.Cell.InlineImages.Count == applied.ImageCount &&
-                        CellLinesClearBand(measured.Cell, band, cancellationToken))
+                    if (applied is not null)
                     {
-                        layouts[i] = placed with { CellWrapClearance = applied };
-                        continue;
+                        double translation = measured.Cell.Y + measured.Cell.Height - applied.CellTop;
+                        if (Math.Abs(band.Top - picture.Band.Top - translation) < .000001d &&
+                            Math.Abs(band.Bottom - picture.Band.Bottom - translation) < .000001d)
+                        {
+                            clearedCells ??= new(ReferenceEqualityComparer.Instance);
+                            if (!clearedCells.TryGetValue(measured.Cell, out bool clear))
+                            {
+                                clear = CellLinesClearBands(measured.Cell, applied, cancellationToken);
+                                clearedCells.Add(measured.Cell, clear);
+                            }
+                            if (clear)
+                            {
+                                layouts[i] = placed with { CellWrapClearance = applied };
+                                continue;
+                            }
+                        }
                     }
-                    if (exclusion.X >= foreground.X + foreground.Width || exclusion.X + exclusion.Width <= foreground.X ||
-                        band.Bottom >= foreground.Y + foreground.Height || band.Top <= foreground.Y)
+                    bool sharesWidth = exclusion.X < foreground.X + foreground.Width && exclusion.X + exclusion.Width > foreground.X;
+                    if (sharesWidth && measured.Cell.WrapClearance is null && CanReflowCell(measured))
+                    {
+                        cellCandidates ??= new(ReferenceEqualityComparer.Instance);
+                        if (!cellCandidates.TryGetValue(measured.Cell, out var candidates))
+                            cellCandidates.Add(measured.Cell, candidates = []);
+                        candidates.Add(new(i, drawing, cellLine.Line, band));
+                    }
+                    if (!sharesWidth || band.Bottom >= foreground.Y + foreground.Height || band.Top <= foreground.Y)
                     {
                         layouts[i] = placed with { ApproximatesCellWrap = true };
                         continue;
                     }
-                    if (measured.Cell.WrapClearance is null)
-                        clearance = MeasureCellWrapClearance(measured, cellLine, drawing, band, cancellationToken);
                 }
                 layouts[i] = placed with { PlacedX = null, PlacedTop = null, SourcePositionLine = null,
-                    WrapExclusionX = null, WrapExclusionTop = null, WrapExclusionWidth = null, WrapExclusionHeight = null,
-                    CellWrapClearance = clearance };
+                    WrapExclusionX = null, WrapExclusionTop = null, WrapExclusionWidth = null, WrapExclusionHeight = null };
             }
         }
 
+        if (cellCandidates is not null)
+            foreach (var (cell, candidates) in cellCandidates)
+            {
+                if (MeasureCellWrapClearance(cell, candidates, cancellationToken) is not { } clearance) continue;
+                foreach (var candidate in candidates)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (clearance.Pictures.ContainsKey(candidate.Drawing))
+                        layouts[candidate.DrawingIndex] = layouts[candidate.DrawingIndex] with { CellWrapClearance = clearance };
+                }
+            }
         return layouts;
     }
 

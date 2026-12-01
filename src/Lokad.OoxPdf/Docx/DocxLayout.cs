@@ -193,6 +193,22 @@ internal readonly record struct DocxBodySideFrame(double X, double Width, double
 
 internal readonly record struct DocxVerticalWrapBand(double Top, double Bottom)
 {
+    public static void SortAndMerge(List<DocxVerticalWrapBand> bands, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        bands.Sort(static (left, right) => right.Top.CompareTo(left.Top));
+        int kept = 0;
+        for (int i = 1; i < bands.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var next = bands[i];
+            if (bands[kept].Bottom <= next.Top)
+                bands[kept] = bands[kept] with { Bottom = Math.Min(next.Bottom, bands[kept].Bottom) };
+            else bands[++kept] = next;
+        }
+        if (bands.Count != 0) bands.RemoveRange(kept + 1, bands.Count - kept - 1);
+    }
+
     public static double ResolveCursor(IReadOnlyList<DocxVerticalWrapBand> bands, double top, double height,
         CancellationToken cancellationToken)
     {

@@ -53,7 +53,7 @@ internal sealed partial class DocxRenderer
                 // Cell reflow reserves a physical gap. Keep the original
                 // print origin when the displaced line is the page's first.
                 for (int index = 0; index < cell.TextLines.Count; index++)
-                    Include(cell.TextLines[index], index >= clearance.FirstMovedIndex ? clearance.Amount : 0d);
+                    Include(cell.TextLines[index], clearance.LineOffsets[index]);
             }
         }
 
