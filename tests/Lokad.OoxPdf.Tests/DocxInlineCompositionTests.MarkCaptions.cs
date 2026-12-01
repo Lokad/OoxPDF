@@ -86,7 +86,7 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
-    public static void DocxParagraphMarkCaptionsMatchIndependentWordTextAndHorizontalOrigins()
+    public static void DocxParagraphMarkCaptionsMatchIndependentWordTextAndOrigins()
     {
         if (!File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "cambria.ttc")))
             TestAssert.Skip("Independent caption origins require installed Word-compatible fonts.");
@@ -98,9 +98,12 @@ internal static partial class DocxInlineCompositionTests
             var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, true).ToArray();
             var title = shows.Single(show => show.Text.Trim() == row.GetProperty("Title").GetString());
             var body = shows.Single(show => show.Text.Trim() == row.GetProperty("Body").GetString());
+            string? input = row.GetProperty("Input").GetString();
             TestAssert.True(Math.Abs(title.X - row.GetProperty("TitleX").GetDouble()) < 1d &&
                 Math.Abs(body.X - row.GetProperty("BodyX").GetDouble()) < 1d,
-                "All caption sources retain the existing one-point Word horizontal-origin gate: " + row.GetProperty("Input").GetString());
+                "All caption sources retain the existing one-point Word horizontal-origin gate: " + input);
+            TestAssert.True(Math.Abs(title.Y - row.GetProperty("TitleY").GetDouble()) < 1d,
+                "Captions retain the independent one-point Word vertical-origin gate: " + input);
         }
     }
 
@@ -129,22 +132,6 @@ internal static partial class DocxInlineCompositionTests
             TestAssert.True(Math.Abs(positions[0].X - positions[1].X) < .001d &&
                 Math.Abs(positions[0].Y - positions[1].Y) < .001d,
                 "A paragraph-mark caption keeps its source placement when only the first fraction changes: " + row.GetProperty("Input").GetString());
-        }
-    }
-
-    public static void DocxParagraphMarkCaptionsMatchIndependentWordVerticalOrigins()
-    {
-        if (!File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "cambria.ttc")))
-            TestAssert.Skip("Independent caption origins require installed Word-compatible fonts.");
-        using var gold = ReadParagraphMarkCaptionGolden();
-        foreach (var row in gold.RootElement.GetProperty("Rows").EnumerateArray())
-        {
-            var page = new DocxRenderer(null, OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
-                .RenderPagesAsync(ReadParagraphMarkCaptionSource(row, OoxPdfDocxMarkupMode.AllMarkup), null, default).ToBlockingEnumerable().Single();
-            var title = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, true)
-                .Single(show => show.Text.Trim() == row.GetProperty("Title").GetString());
-            TestAssert.True(Math.Abs(title.Y - row.GetProperty("TitleY").GetDouble()) < 1d,
-                "Captions retain the independent one-point Word vertical-origin gate: " + row.GetProperty("Input").GetString());
         }
     }
 
