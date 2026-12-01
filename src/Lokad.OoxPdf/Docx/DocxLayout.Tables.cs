@@ -951,18 +951,28 @@ internal sealed partial class DocxLayoutEngine
                             double top = rowHeight - box.BoxTop - cell.BaselineCorrection;
                             double bottom = top + box.BoxHeight;
                             bool oversized = !row.IsHeader && box.BoxHeight + topInsets[cellIndex] + continuationBottomInset > pageHeight + .001d;
+                            DocxSplittableCellBox? splittable;
                             if (lineIndices.TryGetValue((paragraph, box.SourceLineIndex), out int lineIndex))
                             {
                                 var line = bands[lineIndex];
+                                // The fallback places a tall stacked box below
+                                // the paragraph's last line. Admit their measured
+                                // frames independently when the box must continue.
+                                bool separateStack = box.SourceLineIndex is null && top >= line.Bottom - .001d;
                                 // An ordered paragraph can carry one drawing in an
                                 // otherwise empty line whose frame is the box itself.
                                 var owner = cell.TextLines[lineIndex];
-                                var splittable = oversized && Math.Abs(line.Top - top) <= .001d && Math.Abs(line.Bottom - bottom) <= .001d &&
+                                bool fillsDrawingLine = Math.Abs(line.Top - top) <= .001d && Math.Abs(line.Bottom - bottom) <= .001d &&
                                     owner.SourceParagraph is { Images.Count: 0, InlineTextBoxes.Count: 1, DrawingOwners.Count: 0 } &&
-                                    !DocxInlineLineGeometry.HasTextOrMath(owner)
+                                    !DocxInlineLineGeometry.HasTextOrMath(owner);
+                                splittable = oversized && (separateStack || fillsDrawingLine)
                                     ? MeasureOversizedBoxBreaks(box, boxIndex, rowHeight - cell.BaselineCorrection) : null;
-                                bands[lineIndex] = line with { Top = Math.Min(line.Top, top), Bottom = Math.Max(line.Bottom, bottom),
-                                    IncludesStandaloneBox = splittable is not null, SplittableBox = splittable };
+                                if (!separateStack || splittable is null)
+                                {
+                                    bands[lineIndex] = line with { Top = Math.Min(line.Top, top), Bottom = Math.Max(line.Bottom, bottom),
+                                        IncludesStandaloneBox = splittable is not null, SplittableBox = splittable };
+                                    continue;
+                                }
                             }
                             else
                             {
@@ -970,11 +980,11 @@ internal sealed partial class DocxLayoutEngine
                                     row.IsHeader && (cell.Paragraphs[paragraph].EffectiveProperties.KeepRules.KeepNext == true ||
                                         paragraph > 0 && cell.Paragraphs[paragraph - 1].EffectiveProperties.KeepRules.KeepNext == true))
                                     return false;
-                                var splittable = oversized
+                                splittable = oversized
                                     ? MeasureOversizedBoxBreaks(box, boxIndex, rowHeight - cell.BaselineCorrection)
                                     : null;
-                                bands.Add(new(top, bottom, paragraph, 0, 0, IncludesStandaloneBox: true, SplittableBox: splittable));
                             }
+                            bands.Add(new(top, bottom, paragraph, 0, 0, IncludesStandaloneBox: true, SplittableBox: splittable));
                         }
                         hasStandaloneBoxes = bands.Count > cell.TextLines.Count;
                         if (hasStandaloneBoxes)

@@ -218,6 +218,21 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxOversizedStackedCellBoxKeepsItsParagraphInk()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "InlineBoxMath", "oversized-cell-box-sibling-text.docx");
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var pages = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry)
+                .RenderPagesAsync(DocxTests.ReadDocx(path, mode), null, default).ToBlockingEnumerable().ToArray();
+            var owner = pages.Single(page => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                .Any(show => show.Text.Trim() == "SIDE MARK"));
+            TestAssert.Equal(8, PortableRenderingTests.ReadPaintedSourceLabel(owner, "SIDE MARK").Count);
+        }
+    }
+
     public static void DocxCellInlineBoxesUseAuthoredTabOrReserveStackedDepth()
     {
         var resolver = new PortableRenderingTests.PinnedResolver();
