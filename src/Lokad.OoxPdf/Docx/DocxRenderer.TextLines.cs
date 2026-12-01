@@ -38,9 +38,28 @@ internal sealed partial class DocxRenderer
         if (page.BodyPrintOrigin is { } origin) return origin;
         double? baseline = null;
         double sourceOffset = 0d;
-        foreach (var line in EnumerateBodyTextLines(page))
+        foreach (var item in page.Items)
         {
-            double anchor = line.BaselineY;
+            if (item is DocxTextLineLayout line) Include(line, 0d);
+            if (item is not DocxTableRowLayout row) continue;
+            foreach (var cell in row.Cells)
+            {
+                if (cell.WrapClearance is not { } clearance)
+                {
+                    foreach (var cellLine in EnumerateTableCellTextLines(cell)) Include(cellLine, 0d);
+                    continue;
+                }
+
+                // Cell reflow reserves a physical gap. Keep the original
+                // print origin when the displaced line is the page's first.
+                for (int index = 0; index < cell.TextLines.Count; index++)
+                    Include(cell.TextLines[index], index >= clearance.FirstMovedIndex ? clearance.Amount : 0d);
+            }
+        }
+
+        void Include(DocxTextLineLayout line, double clearance)
+        {
+            double anchor = line.BaselineY + clearance;
             double offset = line.SourceBaselineOffset;
             if (line.InlineFrame is { TextBaselineInset: { } textInset } frame)
             {
@@ -561,25 +580,27 @@ internal sealed partial class DocxRenderer
     {
         foreach (DocxTableCellLayout cell in row.Cells)
         {
-            foreach (DocxTextLineLayout line in cell.TextLines)
-            {
-                yield return line;
-            }
+            foreach (DocxTextLineLayout line in EnumerateTableCellTextLines(cell)) yield return line;
+        }
+    }
 
-            foreach (DocxTableRowLayout nestedRow in cell.NestedRows)
-            {
-                foreach (DocxTextLineLayout nestedLine in EnumerateTableRowTextLines(nestedRow))
-                {
-                    yield return nestedLine;
-                }
-            }
+    private static IEnumerable<DocxTextLineLayout> EnumerateTableCellTextLines(DocxTableCellLayout cell)
+    {
+        foreach (DocxTextLineLayout line in cell.TextLines) yield return line;
 
-            foreach (DocxInlineTextBoxLayout box in cell.InlineTextBoxes)
+        foreach (DocxTableRowLayout nestedRow in cell.NestedRows)
+        {
+            foreach (DocxTextLineLayout nestedLine in EnumerateTableRowTextLines(nestedRow))
             {
-                foreach (DocxTextLineLayout boxLine in EnumerateTextBoxSourceLines(box.TextLines, box.TableRows))
-                {
-                    yield return boxLine;
-                }
+                yield return nestedLine;
+            }
+        }
+
+        foreach (DocxInlineTextBoxLayout box in cell.InlineTextBoxes)
+        {
+            foreach (DocxTextLineLayout boxLine in EnumerateTextBoxSourceLines(box.TextLines, box.TableRows))
+            {
+                yield return boxLine;
             }
         }
     }
