@@ -28,6 +28,9 @@ fallbacks, but visible content and geometry must also be checked independently.
 | Review | Final, Original, SimpleMarkup and AllMarkup, supported revisions, comment indicators and balloons | Word print fitting, mixed balloon collision and custom-paper Review placement remain approximate. |
 | Navigation | External links and supported bookmark/note targets using placed content, including body-level bookmarks around paragraphs and tables | Some unplaced or fragmented owners remain unsupported. |
 
+Comment text wraps in preserved and reserved margins when space permits.
+Crowded margins use compact previews and overflow summaries.
+
 Supported inline text, equations and pictures retain source order through body,
 table and supported static-story containers. Bookmarks, links and supported
 revision metadata preserve their owners. Inline bidirectional embeddings and
