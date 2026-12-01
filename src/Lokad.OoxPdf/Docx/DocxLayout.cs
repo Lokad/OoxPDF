@@ -778,6 +778,14 @@ internal sealed partial class DocxLayoutEngine
                 ? DocxVerticalWrapBand.ResolveCursor(bands, top, height, cancellationToken) : top;
         }
 
+        double ResolveBreakSpacingCursor(double top, double height, double bottom)
+        {
+            double wrappedTop = ResolveBodyWrapCursor(top, height);
+            // The break-only paragraph and its spill spaces can stay in the
+            // current frame when a drawing alone would force an extra frame.
+            return top - height >= bottom && wrappedTop - height < bottom ? top : wrappedTop;
+        }
+
         DocxBodySideFrame ResolveBodySideFrame(IReadOnlyList<DocxSideWrapBand> bands, double top,
             double height, double minimumWidth, double? continuationMinimumWidth = null)
         {
@@ -1570,11 +1578,7 @@ internal sealed partial class DocxLayoutEngine
                     double breakLineHeight = ResolveLineHeight(breakParagraph, breakFontSize, textMeasurer);
                     double paragraphAdvance = breakSpacingProfile.AppliedBeforeSpacing + breakLineHeight;
                     double frameBottom = CurrentFrameBottom();
-                    double wrappedTop = ResolveBodyWrapCursor(cursorY, paragraphAdvance);
-                    // A break-only paragraph can keep its explicit boundary
-                    // here when only its wrap displacement would make it overflow.
-                    if (wrappedTop - paragraphAdvance >= frameBottom || cursorY - paragraphAdvance < frameBottom)
-                        cursorY = wrappedTop;
+                    cursorY = ResolveBreakSpacingCursor(cursorY, paragraphAdvance, frameBottom);
                     if (cursorY - paragraphAdvance < frameBottom && (HasCurrentColumnContent() || CanDrainFootnoteReserve()))
                     {
                         AdvanceForOverflowingItem(paragraphAdvance, elementIndex);
@@ -2757,8 +2761,11 @@ internal sealed partial class DocxLayoutEngine
                     // other overflowing item instead of painting below the margin; fit
                     // accounting stays zero-consumption so the following break still
                     // fits on the fresh page.
-                    cursorY = ResolveBodyWrapCursor(cursorY, breakSpillAfterSpacing + lineHeight);
-                    bool breakSpillTurnedPage = cursorY - breakSpillAfterSpacing - lineHeight < CurrentParagraphFrameBottom() && (HasCurrentColumnContent() || CanDrainFootnoteReserve());
+                    double spillHeight = breakSpillAfterSpacing + lineHeight;
+                    double spillBottom = CurrentParagraphFrameBottom();
+                    cursorY = ResolveBreakSpacingCursor(cursorY, spillHeight, spillBottom);
+                    bool breakSpillTurnedPage = cursorY - spillHeight < spillBottom &&
+                        (HasCurrentColumnContent() || CanDrainFootnoteReserve());
                     if (breakSpillTurnedPage)
                     {
                         AdvanceForOverflowingItem(lineHeight, elementIndex, () => CurrentParagraphFrameBottom());
