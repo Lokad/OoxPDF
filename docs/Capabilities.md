@@ -101,6 +101,8 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   and right-aligned fields that need to wrap use approximate placement.
 - Shape text honors explicitly enabled spacing before the first paragraph and
   after the last paragraph when aligning the text box.
+- Heart-shaped picture fills use the DrawingML silhouette and stretch or crop
+  the image within its curved bounds.
 - Horizontal table cells can grow their rows to fit text. Following rows
   keep their declared heights in tightly framed tables. Authored clipping
   remains supported, and `PPTX_TABLE_CELL_TEXT_CLIPPED` reports completely

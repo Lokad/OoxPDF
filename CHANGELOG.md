@@ -8,6 +8,7 @@
   content, clipping and overlap, including text boxes in split table rows.
 - PPTX: improves chart data, axes, labels, legends, series order, merged tables,
   theme colors, percentage values, opacity, font fallback and text/link geometry.
+  Restores heart-shaped picture fills.
   SVG pictures preserve authored fallbacks
   and supported opacity; text renders as glyph outlines and unsupported recoloring
   reports its fallback.
