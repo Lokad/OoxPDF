@@ -594,6 +594,28 @@ internal static class DocxGlyphlessAnchorTests
                     var clearance = RenderAt("character", 0, "line", 28);
                     TestAssert.Equal(clearance.Content, reflowed.Content);
                     later.Remove();
+
+                    // Clearing the line that owns the picture retains the
+                    // viewport from before layout reserved the gap.
+                    wrap.Name = wp + "wrapTopAndBottom";
+                    var ownLine = RenderAt("character", 0, "line", 0);
+                    var runs = paragraph.Elements(w + "r").ToArray();
+                    var lineBreak = runs[0].Element(w + "br")!;
+                    lineBreak.Remove();
+                    foreach (var run in runs.Skip(1)) run.Remove();
+                    var moved = new XElement(w + "p", new XElement(paragraph.Element(w + "pPr")!), runs.Skip(1));
+                    moved.Element(w + "pPr")!.Element(w + "spacing")!.SetAttributeValue(w + "before", "320");
+                    paragraph.AddAfterSelf(moved);
+                    wrap.Name = wp + "wrapNone";
+                    var retainedViewport = RenderAt("page", 72, "page", 96);
+                    TestAssert.Equal(retainedViewport.Content, ownLine.Content);
+                    runs[0].Add(lineBreak);
+                    foreach (var run in runs.Skip(1))
+                    {
+                        run.Remove();
+                        paragraph.Add(run);
+                    }
+                    moved.Remove();
                     foreach (var distance in distances) anchor.SetAttributeValue(distance.Name, distance.Value);
                 }
 
