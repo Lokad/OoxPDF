@@ -372,6 +372,7 @@ internal sealed partial class PptxRenderer
         // Row sizing and placement use the same text source, style and wrap width.
         var textMeasurements = new Dictionary<XElement, TableCellTextMeasurement>();
         double[] minimumHeights = new double[rowHeights.Length];
+        List<(int FirstRow, double Height)>?[]? mergedMinimums = null;
         for (int rowIndex = 0; rowIndex < sceneTable.Rows.Count; rowIndex++)
         {
             IReadOnlyList<PptxSceneTableCell> cells = sceneTable.Rows[rowIndex].Cells;
@@ -397,14 +398,8 @@ internal sealed partial class PptxRenderer
                     }
                     else
                     {
-                        double currentSpannedHeight = rowHeights.Skip(rowIndex).Take(rowSpan).Sum();
-                        double deficit = minimumHeight - currentSpannedHeight;
-                        if (deficit > PptxTextMetricRules.TextStateTolerance)
-                        {
-                            minimumHeights[rowIndex + rowSpan - 1] = Math.Max(
-                                minimumHeights[rowIndex + rowSpan - 1],
-                                rowHeights[rowIndex + rowSpan - 1] + deficit);
-                        }
+                        mergedMinimums ??= new List<(int FirstRow, double Height)>?[rowHeights.Length];
+                        (mergedMinimums[rowIndex + rowSpan - 1] ??= []).Add((rowIndex, minimumHeight));
                     }
                 }
             }
@@ -421,36 +416,69 @@ internal sealed partial class PptxRenderer
             }
         }
 
-        // A source table with little or no space beyond its rows can grow
-        // downwards. Its following rows keep their declared heights.
+        // Growth already assigned to an individual row contributes to every
+        // merged cell that spans it.
+        grewToFitText |= GrowForMergedCells(rowHeights);
+        // A tight source table can grow downwards while following rows keep
+        // their declared heights.
         if (!hasFrameSlack) return (rowHeights, textMeasurements, grewToFitText);
 
-        // A frame with a separate height budget retains its qualified sizing
-        // policy, including shrinking only the space above content minimums.
-        double minimumTotal = minimumHeights.Sum();
-        if (minimumTotal > frameHeight + PptxTextMetricRules.TextStateTolerance)
-        {
-            return (minimumHeights, textMeasurements, false);
-        }
-
-        double overflow = rowHeights.Sum() - frameHeight;
+        double totalHeight = rowHeights.Sum();
+        double overflow = totalHeight - frameHeight;
         if (overflow > PptxTextMetricRules.TextStateTolerance)
         {
-            double shrinkCapacity = rowHeights
-                .Select((height, index) => Math.Max(0d, height - minimumHeights[index]))
-                .Sum();
+            GrowForMergedCells(minimumHeights);
+            double minimumTotal = minimumHeights.Sum();
+            if (minimumTotal > frameHeight + PptxTextMetricRules.TextStateTolerance)
+            {
+                return (minimumHeights, textMeasurements, false);
+            }
+
+            // Both height assignments satisfy the same row and span minimums.
+            // Interpolating toward the minimum assignment preserves those sums.
+            double shrinkCapacity = totalHeight - minimumTotal;
             if (shrinkCapacity > PptxTextMetricRules.TextStateTolerance)
             {
                 double shrink = Math.Min(overflow, shrinkCapacity);
                 for (int i = 0; i < rowHeights.Length; i++)
                 {
-                    double capacity = Math.Max(0d, rowHeights[i] - minimumHeights[i]);
-                    rowHeights[i] -= shrink * capacity / shrinkCapacity;
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    rowHeights[i] -= shrink * (rowHeights[i] - minimumHeights[i]) / shrinkCapacity;
                 }
             }
         }
 
         return (rowHeights, textMeasurements, false);
+
+        bool GrowForMergedCells(double[] heights)
+        {
+            if (mergedMinimums is null) return false;
+
+            // Resolve spans in order of their last row, once all preceding row
+            // heights are known. Any remaining growth belongs to that last row.
+            var precedingHeights = new double[heights.Length + 1];
+            bool grew = false;
+            for (int row = 0; row < heights.Length; row++)
+            {
+                context.CancellationToken.ThrowIfCancellationRequested();
+                if (mergedMinimums[row] is { } spans)
+                {
+                    foreach (var (first, minimum) in spans)
+                    {
+                        context.CancellationToken.ThrowIfCancellationRequested();
+                        double earlierHeight = precedingHeights[row] - precedingHeights[first];
+                        double required = minimum - earlierHeight;
+                        if (required - heights[row] > PptxTextMetricRules.TextStateTolerance)
+                        {
+                            heights[row] = required;
+                            grew = true;
+                        }
+                    }
+                }
+                precedingHeights[row + 1] = precedingHeights[row] + heights[row];
+            }
+            return grew;
+        }
 
         async ValueTask<double> EstimateTableCellMinimumHeightAsync(PptxSceneTableCell sceneCell, double width, PptxSceneTableCellTextStyle tableStyleTextStyle)
         {

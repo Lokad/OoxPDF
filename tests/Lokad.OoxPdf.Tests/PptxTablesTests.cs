@@ -239,6 +239,71 @@ internal static class PptxTablesTests
         TestAssert.Contains("Each complete source label paints once: Second", missing.Message);
     }
 
+    public static void PptxMergedTableCountsGrowthAlreadyOwnedBySpannedRows()
+    {
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        string first = MergedRowTestCell(["Merged first", "Merged middle", "Merged closing"], 18, "rowSpan=\"2\"");
+        string peer = MergedRowTestCell(["Peer first", "Peer middle", "Peer ending"], 18);
+        string second = MergedRowTestRow(20, MergedRowTestCell([], 10, "vMerge=\"1\""), MergedRowTestCell(["Middle row"], 10));
+        string third = MergedRowTestRow(20, MergedRowTestCell(["Tail row label"], 10), MergedRowTestCell(["Closing owner"], 10));
+        PdfPage measured = RenderMergedRowTestTable(440, 60, MergedRowTestRow(20, first, peer) + second + third, diagnostics.Add);
+        PdfPage authored = RenderMergedRowTestTable(440, 101, MergedRowTestRow(61, first, peer) + second + third, null);
+
+        TestAssert.Equal(authored.Content, measured.Content);
+        PortableRenderingTests.ReadPaintedSourceLabel(measured, "Tail row label");
+        PortableRenderingTests.ReadPaintedSourceLabel(measured, "Closing owner");
+        TestAssert.True(diagnostics.All(item => item.Id != "PPTX_TABLE_CELL_TEXT_CLIPPED"), "Both tail cells fit within the slide.");
+    }
+
+    public static void PptxMergedTableShrinkKeepsTheWholeMeasuredSpan()
+    {
+        string first = MergedRowTestRow(50,
+            MergedRowTestCell(["Merged first", "Merged middle", "Merged closing", "Fourth merge"], 18, "rowSpan=\"2\""),
+            MergedRowTestCell(["Peer first"], 18));
+        string second = MergedRowTestRow(30, MergedRowTestCell([], 10, "vMerge=\"1\""), MergedRowTestCell(["Middle row"], 10));
+        string third = MergedRowTestRow(20, MergedRowTestCell(["Budget first", "Budget closing"], 18), MergedRowTestCell(["Closing owner"], 10));
+        string fourth = MergedRowTestRow(40, MergedRowTestCell(["Last budget"], 10), MergedRowTestCell([], 10));
+        PdfPage page = RenderMergedRowTestTable(72, 150, first + second + third + fourth, null);
+
+        foreach (string label in new[] { "Fourth merge", "Budget closing", "Last budget" })
+        {
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, label);
+            TestAssert.True(glyphs.All(glyph => glyph.Ink.Y >= page.Height - 222d),
+                "The entire label belongs inside the authored table frame: " + label);
+        }
+    }
+
+    private static string MergedRowTestRow(int height, string left, string right) =>
+        FormattableString.Invariant($"""<a:tr h="{height * 12700}">{left}{right}</a:tr>""");
+
+    private static string MergedRowTestCell(string[] labels, int size, string merge = "")
+    {
+        string paragraphs = labels.Length == 0 ? "<a:p/>" : string.Concat(labels.Select(text => FormattableString.Invariant($$"""
+            <a:p><a:pPr><a:lnSpc><a:spcPts val="{{(size + 1) * 100}}"/></a:lnSpc>
+            <a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="0"/></a:spcAft></a:pPr>
+            <a:r><a:rPr sz="{{size * 100}}"><a:latin typeface="DejaVu Sans"/></a:rPr><a:t>{{text}}</a:t></a:r></a:p>
+            """)));
+        return $$"""<a:tc {{merge}}><a:txBody><a:bodyPr wrap="square"/><a:lstStyle/>{{paragraphs}}</a:txBody><a:tcPr marL="76200" marR="76200" marT="25400" marB="25400" anchor="t"/></a:tc>""";
+    }
+
+    private static PdfPage RenderMergedRowTestTable(int top, int height, string rows, Action<OoxPdfDiagnostic>? sink)
+    {
+        string slide = FormattableString.Invariant($$"""
+            <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:cSld><p:spTree><p:graphicFrame><p:xfrm>
+                <a:off x="914400" y="{{top * 12700}}"/><a:ext cx="5207000" cy="{{height * 12700}}"/>
+              </p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>
+                <a:tblGrid><a:gridCol w="2603500"/><a:gridCol w="2603500"/></a:tblGrid>{{rows}}
+              </a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld>
+            </p:sld>
+            """);
+        using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries(slide));
+        using var package = OoxPackage.Open(input, default);
+        return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+            .RenderPagesAsync(new PptxReader().Read(package, default), package, sink, default)
+            .ToBlockingEnumerable().Single();
+    }
+
     private const string WrappedHeaderText = "Alpha Beta Gamma Delta Epsilon Zeta";
 
     private static PdfPage RenderWrappedHeaderTable(int frameHeight, Action<OoxPdfDiagnostic> diagnosticSink) =>
