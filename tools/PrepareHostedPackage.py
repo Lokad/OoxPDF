@@ -23,6 +23,11 @@ def prepare(stage, check_local):
     require(prior_number < stage_number, "The predecessor must be an earlier stage")
 
     old = read(physical(prior / "bound-inputs.json"))
+    portable = manifest.get("PortableEnvironment", old)
+    if "PortableEnvironment" in manifest:
+        font_directory = physical(Path(portable["PortableWorkdir"]) / "Fonts")
+        require(portable["Fonts"] and all(checked(font).parent == font_directory for font in portable["Fonts"]),
+                "Portable fonts must be pinned in the selected working directory")
     revision = git("rev-parse", "HEAD").decode().strip()
     remote = git("rev-parse", REMOTE).decode().strip()
     proof = manifest["Qualification"]
@@ -81,7 +86,7 @@ def prepare(stage, check_local):
         InheritedDocxImageFailures=qualification["InheritedDocxImageFailures"]))
     binding = dict(Revision=revision, LocalRevision=local_revision, LocalIdentity=runtime, LocalQualification=pin(summary),
         PriorPackage=predecessor, RelatedQualifications=related, TransferScriptSource=old["TransferScriptSource"],
-        Fonts=old["Fonts"], PortableWorkdir=old["PortableWorkdir"], Controls=controls)
+        Fonts=portable["Fonts"], PortableWorkdir=portable["PortableWorkdir"], Controls=controls)
     path = stage / "bound-inputs.json"
     publish_json(path, binding)
     for host, key in (("windows", "ExpectedWindows"), ("ubuntu", "ExpectedUbuntu")):

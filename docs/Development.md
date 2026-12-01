@@ -90,6 +90,8 @@ to write the local binding and transfer receipts.
 Set `Predecessor` to the stage path and `Qualification` to a `{Path, Sha256}` pin.
 Each named entry in `Reports` maps `windows` and `ubuntu` to report pins.
 Each entry in `Controls` selects a report set, a `Check` and its CLI `Options`.
+When the transfer needs a different Ubuntu font set, supply `PortableEnvironment`
+with `PortableWorkdir` and the `Fonts` pins from its `Fonts/` directory.
 
 After the hosted jobs pass, bind the package and verify its binaries from the
 repository root. Use a stage directory under `artifacts/` containing
