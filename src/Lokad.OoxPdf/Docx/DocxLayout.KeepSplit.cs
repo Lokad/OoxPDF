@@ -415,8 +415,9 @@ internal sealed partial class DocxLayoutEngine
     private static bool HasAuthoredParagraphSpacing(DocxParagraph paragraph) =>
         double.IsFinite(paragraph.SpacingBeforePoints) && double.IsFinite(paragraph.SpacingAfterPoints) &&
         paragraph.SpacingBeforePoints >= 0d && paragraph.SpacingAfterPoints >= 0d &&
-        paragraph.Spacing.BeforeAutoSpacingValue is null && paragraph.Spacing.BeforeLinesValue is null &&
-        paragraph.Spacing.AfterAutoSpacingValue is null && paragraph.Spacing.AfterLinesValue is null;
+        paragraph.Spacing.BeforeLinesValue is null && paragraph.Spacing.AfterLinesValue is null &&
+        (paragraph.Spacing.BeforeAutoSpacingValue is null || OoxBoolean.IsOff(paragraph.Spacing.BeforeAutoSpacingValue)) &&
+        (paragraph.Spacing.AfterAutoSpacingValue is null || OoxBoolean.IsOff(paragraph.Spacing.AfterAutoSpacingValue));
 
     // Navigation ranges do not own paragraph spacing. Their run formatting is
     // measured normally; callers retain their content/clip/ownership contracts.

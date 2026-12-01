@@ -12,6 +12,63 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxTableCellsTests
 {
+    public static void DocxDeclaredTopRowsKeepGeometryWhenAutomaticSpacingIsExplicitlyOff()
+    {
+        var source = DocxTests.ReadDocx(TestFixtures.PublicCasePath("table-uniform-three-row-top-content-clip-declared.docx"),
+            OoxPdfDocxMarkupMode.Final);
+        var table = source.BodyElements.OfType<DocxTableElement>().Single().Table;
+        var measurer = new CellBoxTextMeasurer(new DocxTests.FamilyWidthTextMeasurer());
+
+        DocxTableRowLayout[] Layout(string? automatic, string? lines, bool before)
+        {
+            var rows = table.Rows.ToArray();
+            var cells = rows[^1].Cells.ToArray();
+            var cell = cells[0];
+            var paragraphs = cell.Paragraphs.ToArray();
+            var paragraph = paragraphs[0];
+            paragraphs[0] = paragraph with
+            {
+                Spacing = before
+                    ? paragraph.Spacing with { BeforeAutoSpacingValue = automatic, BeforeLinesValue = lines }
+                    : paragraph.Spacing with { AfterAutoSpacingValue = automatic, AfterLinesValue = lines }
+            };
+            cells[0] = cell with
+            {
+                Paragraphs = paragraphs,
+                BodyElements = paragraphs.Select(p => (DocxBodyElement)new DocxParagraphElement(p)).ToArray()
+            };
+            rows[^1] = rows[^1] with { Cells = cells };
+            var document = source with
+            {
+                BodyElements = source.BodyElements.Select(e => e is DocxTableElement
+                    ? new DocxTableElement(table with { Rows = rows }) : e).ToArray()
+            };
+            return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, measurer, CancellationToken.None).Pages.Single().Items
+                .OfType<DocxTableRowLayout>().ToArray();
+        }
+
+        var baseline = Layout(null, null, before: true);
+        TestAssert.Equal(3, baseline.Length);
+        TestAssert.Equal(12d, baseline[0].Table.AlignedMinimumRowBottomMargins[0]);
+        var baselineGeometry = Geometry(baseline).ToArray();
+        foreach (bool before in new[] { true, false })
+        {
+            foreach (string off in new[] { "0", "false", "off" })
+                TestAssert.True(baselineGeometry.SequenceEqual(Geometry(Layout(off, null, before))),
+                    $"Explicit automatic spacing '{off}' must preserve every row's baseline and height.");
+
+            foreach (var fallback in new[] { Layout("true", null, before), Layout("invalid", null, before), Layout(null, "0", before) })
+                TestAssert.Equal(0d, fallback[0].Table.AlignedMinimumRowBottomMargins[0]);
+        }
+
+        static IEnumerable<(double Height, string Text, double Baseline)> Geometry(IEnumerable<DocxTableRowLayout> rows) =>
+            from row in rows
+            from cell in row.Cells
+            from line in cell.TextLines
+            select (row.Height, line.Text, line.BaselineY);
+    }
+
     public static void DocxTableUniformThreeRowTopReusesQualifiedSlotsMasksAndFlow()
     {
         var full = new CellBoxTextMeasurer(new DocxTests.FamilyWidthTextMeasurer());
