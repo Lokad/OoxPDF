@@ -8788,6 +8788,7 @@
     "=DocxSplitTableRowKeepsParagraphsWithinCompleteChildRows",
     "=DocxSplitTableRowKeepsFittingChildRowGroupsTogether",
     "=DocxSplitTableRowContinuesOversizedChildKeepsBetweenCompleteMerges",
+    "=DocxSplitTableRowKeepsTerminalChildRowWithFollowingParagraph",
     "DocxReviewTable",
     "DocxReviewWrappedTable",
     "PortableRenderingCellPageNotesKeepLabelsMathImagesAndDestinations",

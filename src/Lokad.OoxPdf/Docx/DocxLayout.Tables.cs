@@ -13,7 +13,8 @@ internal sealed partial class DocxLayoutEngine
         int LeadingBoxIndex = -1, int TrailingBoxIndex = -1);
     private sealed record DocxSplittableCellBox(int Index, IReadOnlyList<(double Top, double Bottom)> OccupiedChildren);
     private readonly record struct DocxCellAdmissionBand(double Top, double Bottom, int? Paragraph, int FirstLine, int LineCount,
-        bool IncludesStandaloneBlock = false, DocxSplittableCellBox? SplittableBox = null, bool StartsOnFreshPage = false);
+        bool IncludesStandaloneBlock = false, DocxSplittableCellBox? SplittableBox = null, bool StartsOnFreshPage = false,
+        int? FollowingParagraph = null);
     private sealed record DocxCellOwnedRowFragment(double Height, IReadOnlyList<DocxCellSourceWindow> Cells)
     {
         public IReadOnlyList<DocxFootnoteHeadReservation> FootnoteReservations { get; init; } = [];
@@ -998,9 +999,20 @@ internal sealed partial class DocxLayoutEngine
                                     child.Cell.Paragraphs.All(paragraph => paragraph.InlineReferences.Count == 0))) return false;
                         double cellTop = rowHeight - topInsets[cellIndex];
                         double cellBottom = cellTop - cell.UsedHeight;
+                        var sourceBlocks = DocxTableCellContent.GetBodyElements(row.Cells[cellIndex]);
+                        int sourceBlock = 0, sourceParagraph = 0;
                         int nextRow = 0;
                         while (nextRow < cell.NestedRows.Count)
                         {
+                            while (sourceBlock < sourceBlocks.Count && sourceBlocks[sourceBlock] is DocxParagraphElement)
+                            {
+                                cancellationToken.ThrowIfCancellationRequested();
+                                sourceBlock++;
+                                sourceParagraph++;
+                            }
+                            if (sourceBlock >= sourceBlocks.Count || sourceBlocks[sourceBlock++] is not DocxTableElement) return false;
+                            int? followingParagraph = sourceBlock < sourceBlocks.Count && sourceBlocks[sourceBlock] is DocxParagraphElement
+                                ? sourceParagraph : null;
                             int firstRow = nextRow;
                             if (!TryMeasureChildRows(cell.NestedRows, ref nextRow, cellBottom, cellTop,
                                 out double bottom, out double top)) return false;
@@ -1016,12 +1028,16 @@ internal sealed partial class DocxLayoutEngine
                             {
                                 int groupStart = firstRow;
                                 if (!TryMeasureChildRows(cell.NestedRows, ref firstRow, cellBottom, cellTop,
-                                    out bottom, out top, splitTable: true)) return false;
+                                    out bottom, out top, splitTable: true, allowTrailingKeep: followingParagraph.HasValue)) return false;
+                                int? joinedParagraph = firstRow == nextRow && HasTrailingChildKeep(cell.NestedRows[firstRow - 1])
+                                    ? followingParagraph : null;
                                 if (top - bottom <= childCapacity + .001d)
                                 {
-                                    bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0, IncludesStandaloneBlock: true));
+                                    bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0,
+                                        IncludesStandaloneBlock: true, FollowingParagraph: joinedParagraph));
                                     continue;
                                 }
+                                if (joinedParagraph.HasValue) return false;
 
                                 // An oversized keep starts on a fresh page and uses
                                 // the available row cuts within the group. Merged
@@ -1059,8 +1075,8 @@ internal sealed partial class DocxLayoutEngine
                         else if (span.FirstLine != nextLine) return false;
                         nextLine += span.LineCount;
                     }
-                    if (hasStandaloneBlocks && !row.IsHeader)
-                        JoinDrawingKeepGroups(cell.Paragraphs, bands, emptyFrameHeight - topInsets[cellIndex]);
+                    if (hasStandaloneBlocks && !row.IsHeader &&
+                        !TryJoinDrawingKeepGroups(cell.Paragraphs, bands, emptyFrameHeight - topInsets[cellIndex])) return false;
                     double previousBottom = 0d;
                     foreach (var span in bands)
                     {
@@ -1228,7 +1244,7 @@ internal sealed partial class DocxLayoutEngine
 
             bool TryMeasureChildRows(IReadOnlyList<DocxTableRowLayout> rows, ref int nextRow,
                 double containerBottom, double containerTop, out double bottom, out double top,
-                bool splitTable = false, bool joinKeptRows = true)
+                bool splitTable = false, bool joinKeptRows = true, bool allowTrailingKeep = false)
             {
                 int table = rows[nextRow].Table.TableIndex;
                 bottom = double.PositiveInfinity;
@@ -1261,17 +1277,19 @@ internal sealed partial class DocxLayoutEngine
                     }
                     // A merge must reach its measured bottom before a cut. A
                     // trailing keep joins the following row in the same table.
-                    needsFollowingRow = splitTable && (mergeBottom < childRow.Y - .001d || joinKeptRows && childRow.Cells.Any(cell =>
-                        cell.Cell.Paragraphs is [.., { EffectiveProperties.KeepRules.KeepNext: true }]));
+                    needsFollowingRow = splitTable && (mergeBottom < childRow.Y - .001d || joinKeptRows && HasTrailingChildKeep(childRow));
                 }
                 while ((!splitTable || needsFollowingRow) && nextRow < rows.Count && rows[nextRow].Table.TableIndex == table);
-                if (needsFollowingRow) return false;
+                if (needsFollowingRow && (!allowTrailingKeep || mergeBottom < rows[nextRow - 1].Y - .001d)) return false;
                 bottom = Math.Max(bottom, containerBottom);
                 top = Math.Min(top, containerTop);
                 return double.IsFinite(bottom) && double.IsFinite(top) && top > bottom;
             }
 
-            void JoinDrawingKeepGroups(IReadOnlyList<DocxParagraph> paragraphs, List<DocxCellAdmissionBand> bands, double capacity)
+            static bool HasTrailingChildKeep(DocxTableRowLayout row) => row.Cells.Any(cell =>
+                cell.Cell.Paragraphs is [.., { EffectiveProperties.KeepRules.KeepNext: true }]);
+
+            bool TryJoinDrawingKeepGroups(IReadOnlyList<DocxParagraph> paragraphs, List<DocxCellAdmissionBand> bands, double capacity)
             {
                 int write = 0;
                 for (int first = 0; first < bands.Count;)
@@ -1280,7 +1298,9 @@ internal sealed partial class DocxLayoutEngine
                     var group = bands[first];
                     bool hasOversizedBox = group.SplittableBox is not null;
                     int end = first + 1;
-                    int? paragraph = group.Paragraph;
+                    if (group.FollowingParagraph is { } following &&
+                        (end >= bands.Count || bands[end].Paragraph != following)) return false;
+                    int? paragraph = group.FollowingParagraph ?? group.Paragraph;
                     while (paragraph is { } owner && end < bands.Count && bands[end].Paragraph is { } next &&
                         (next == owner || next == owner + 1 && paragraphs[owner].EffectiveProperties.KeepRules.KeepNext == true))
                     {
@@ -1295,11 +1315,13 @@ internal sealed partial class DocxLayoutEngine
                     // fitting chain with a drawing also owns its complete frame.
                     if (paragraph != group.Paragraph && group.IncludesStandaloneBlock && !hasOversizedBox && group.Bottom - group.Top <= capacity + .001d)
                         bands[write++] = group;
+                    else if (group.FollowingParagraph.HasValue) return false;
                     else
                         for (int index = first; index < end; index++) bands[write++] = bands[index];
                     first = end;
                 }
                 bands.RemoveRange(write, bands.Count - write);
+                return true;
             }
 
             // A median pitch describes capacity, not the origin of every line.

@@ -357,8 +357,12 @@ internal static class DocxRepeatedTableHeaderTests
     public static void DocxSplitTableRowContinuesOversizedChildKeepsBetweenCompleteMerges() =>
         AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true, childRowKeeps: 7);
 
+    public static void DocxSplitTableRowKeepsTerminalChildRowWithFollowingParagraph() =>
+        AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true, terminalChildKeep: true);
+
     private static void AssertTableRowKeepsCompleteMathAndFollowingProse(bool nested, int additionalChildRows = 0,
-        bool childGrid = false, bool childHeadings = false, bool containedKeep = false, int childRowKeeps = 0)
+        bool childGrid = false, bool childHeadings = false, bool containedKeep = false, int childRowKeeps = 0,
+        bool terminalChildKeep = false)
     {
         var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
         foreach (var geometry in Modes)
@@ -406,6 +410,8 @@ internal static class DocxRepeatedTableHeaderTests
                             Enumerable.Range(1, beforeCount).Select(ChildRow),
                             new XElement(w + "tr", new XElement(w + "tc", new XElement(formula))),
                             Enumerable.Range(beforeCount + 1, additionalChildRows - beforeCount).Select(ChildRow));
+                        if (terminalChildKeep)
+                            childTable.Elements(w + "tr").Last().Descendants(w + "pPr").Single().Add(new XElement(w + "keepNext"));
                         if (childRowKeeps > 0)
                         {
                             grid.Element(w + "gridCol")!.SetAttributeValue(w + "w", "3600");
@@ -469,6 +475,8 @@ internal static class DocxRepeatedTableHeaderTests
             if (nested)
             {
                 TestAssert.Equal(1, text.Sum(page => page.AsSpan().Count("Nested caption")));
+                if (terminalChildKeep)
+                    TestAssert.Contains("Report line 09", text.Single(page => page.Contains("Nested row 12", StringComparison.Ordinal)));
                 if (childHeadings && childGrid)
                     TestAssert.Equal(1, text.Sum(page => page.AsSpan().Count("Nested details")));
                 if (containedKeep)
