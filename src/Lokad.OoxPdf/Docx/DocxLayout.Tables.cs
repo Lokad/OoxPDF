@@ -956,6 +956,7 @@ internal sealed partial class DocxLayoutEngine
                             if (box.SourceParagraphIndex is not { } paragraph || (uint)paragraph >= (uint)cell.Paragraphs.Count) return false;
                             double top = rowHeight - box.BoxTop - cell.BaselineCorrection;
                             double bottom = top + box.BoxHeight;
+                            double boxCapacity = pageHeight - topInsets[cellIndex] - continuationBottomInset;
                             bool oversized = !row.IsHeader && box.BoxHeight + topInsets[cellIndex] + continuationBottomInset > pageHeight + .001d;
                             DocxSplittableCellBox? splittable;
                             if (lineIndices.TryGetValue((paragraph, box.SourceLineIndex), out int lineIndex))
@@ -972,7 +973,7 @@ internal sealed partial class DocxLayoutEngine
                                     owner.SourceParagraph is { Images.Count: 0, InlineTextBoxes.Count: 1, DrawingOwners.Count: 0 } &&
                                     !DocxInlineLineGeometry.HasTextOrMath(owner);
                                 splittable = oversized && (separateStack || fillsDrawingLine)
-                                    ? MeasureOversizedBoxBreaks(box, boxIndex, rowHeight - cell.BaselineCorrection) : null;
+                                    ? MeasureOversizedBoxBreaks(box, boxIndex, rowHeight - cell.BaselineCorrection, boxCapacity) : null;
                                 if (!separateStack || splittable is null)
                                 {
                                     bands[lineIndex] = line with { Top = Math.Min(line.Top, top), Bottom = Math.Max(line.Bottom, bottom),
@@ -987,7 +988,7 @@ internal sealed partial class DocxLayoutEngine
                                         paragraph > 0 && cell.Paragraphs[paragraph - 1].EffectiveProperties.KeepRules.KeepNext == true))
                                     return false;
                                 splittable = oversized
-                                    ? MeasureOversizedBoxBreaks(box, boxIndex, rowHeight - cell.BaselineCorrection)
+                                    ? MeasureOversizedBoxBreaks(box, boxIndex, rowHeight - cell.BaselineCorrection, boxCapacity)
                                     : null;
                             }
                             bands.Add(new(top, bottom, paragraph, 0, 0, IncludesStandaloneBlock: true, SplittableBox: splittable));
@@ -1001,9 +1002,7 @@ internal sealed partial class DocxLayoutEngine
                         var sourceBlocks = DocxTableCellContent.GetBodyElements(row.Cells[cellIndex]);
                         if (sourceBlocks is [.., DocxParagraphElement { Paragraph.EffectiveProperties.KeepRules.KeepNext: true }])
                             return false;
-                        if (!DocxTableCellClipGeometry.HasCompleteMeasuredRows(cell.NestedRows, cancellationToken,
-                                inspectCell: static child => child.InlineTextBoxes.Count == 0 && child.DrawingAnchors.Count == 0 &&
-                                    child.Cell.Paragraphs.All(paragraph => paragraph.InlineReferences.Count == 0))) return false;
+                        if (!HasCompleteMeasuredChildRows(cell.NestedRows)) return false;
                         double cellTop = rowHeight - topInsets[cellIndex];
                         double cellBottom = cellTop - cell.UsedHeight;
                         int sourceBlock = 0, sourceParagraph = 0;
@@ -1232,7 +1231,31 @@ internal sealed partial class DocxLayoutEngine
                 return result.Count > 1;
             }
 
-            DocxSplittableCellBox? MeasureOversizedBoxBreaks(DocxInlineTextBoxLayout box, int index, double rowTop)
+            bool HasCompleteMeasuredChildRows(IReadOnlyList<DocxTableRowLayout> rows) =>
+                DocxTableCellClipGeometry.HasCompleteMeasuredRows(rows, cancellationToken,
+                    inspectCell: static child => child.InlineTextBoxes.Count == 0 && child.DrawingAnchors.Count == 0 &&
+                        child.Cell.Paragraphs.All(paragraph => paragraph.InlineReferences.Count == 0));
+
+            DocxSplittableCellBox? MeasureOversizedBoxBreaks(DocxInlineTextBoxLayout box, int index, double rowTop, double capacity)
+            {
+                var occupied = MeasureBoxBands(box, rowTop, capacity, allowTableCuts: false);
+                if (occupied is null) return null;
+                // A whole table or touching child envelopes can fill an
+                // impossible window. Retry using the measured shared row edges
+                // when the child's content was inside the authored box.
+                if (box.TableRows.Count != 0 && double.IsFinite(capacity) && capacity > 0d &&
+                    occupied.Any(band => band.Bottom - band.Top > capacity + .001d) &&
+                    TryReadInlineBoxExtent(box.TextBox, out _, out double authoredHeight) &&
+                    box.BoxHeight <= authoredHeight * box.PrintScale + .001d &&
+                    HasCompleteMeasuredChildRows(box.TableRows) &&
+                    MeasureBoxBands(box, rowTop, capacity, allowTableCuts: true) is { } divided &&
+                    divided.All(band => band.Bottom - band.Top <= capacity + .001d))
+                    occupied = divided;
+                return new(index, occupied);
+            }
+
+            List<(double Top, double Bottom)>? MeasureBoxBands(DocxInlineTextBoxLayout box, double rowTop, double capacity,
+                bool allowTableCuts)
             {
                 var occupied = new List<(double Top, double Bottom)>(box.TextLines.Count + box.InlineImages.Count + box.TableRows.Count);
                 foreach (var line in box.TextLines)
@@ -1250,14 +1273,23 @@ internal sealed partial class DocxLayoutEngine
                     if (!InsideBox(image.Y, upper)) return null;
                     occupied.Add((rowTop - upper, rowTop - image.Y));
                 }
-                // Keep a child table together so row spans and shared borders
-                // retain the same neighbors as in the unfragmented box.
                 int nextRow = 0;
                 while (nextRow < box.TableRows.Count)
                 {
+                    int firstRow = nextRow;
                     if (!TryMeasureChildRows(box.TableRows, ref nextRow, box.BoxTop - box.BoxHeight, box.BoxTop,
-                        out double bottom, out double top)) return null;
-                    occupied.Add((rowTop - top, rowTop - bottom));
+                        out double bottom, out double top, shareRowEdges: allowTableCuts)) return null;
+                    if (!allowTableCuts || top - bottom <= capacity + .001d)
+                    {
+                        occupied.Add((rowTop - top, rowTop - bottom));
+                        continue;
+                    }
+                    while (firstRow < nextRow)
+                    {
+                        if (!TryMeasureChildRows(box.TableRows, ref firstRow, box.BoxTop - box.BoxHeight, box.BoxTop,
+                            out bottom, out top, splitTable: true)) return null;
+                        occupied.Add((rowTop - top, rowTop - bottom));
+                    }
                 }
                 if (occupied.Count == 0) return null;
                 if (box.InlineImages.Count != 0 || box.TableRows.Count != 0)
@@ -1276,7 +1308,7 @@ internal sealed partial class DocxLayoutEngine
                         occupied[merged++] = next;
                 }
                 occupied.RemoveRange(merged, occupied.Count - merged);
-                return new(index, occupied);
+                return occupied;
 
                 bool InsideBox(double lower, double upper) => double.IsFinite(lower) && double.IsFinite(upper) &&
                     upper > lower && upper <= box.BoxTop + .001d && lower >= box.BoxTop - box.BoxHeight - .001d;
@@ -1284,7 +1316,8 @@ internal sealed partial class DocxLayoutEngine
 
             bool TryMeasureChildRows(IReadOnlyList<DocxTableRowLayout> rows, ref int nextRow,
                 double containerBottom, double containerTop, out double bottom, out double top,
-                bool splitTable = false, bool joinKeptRows = true, bool allowTrailingKeep = false, bool sliceMerges = false)
+                bool splitTable = false, bool joinKeptRows = true, bool allowTrailingKeep = false, bool sliceMerges = false,
+                bool shareRowEdges = false)
             {
                 int table = rows[nextRow].Table.TableIndex;
                 bottom = double.PositiveInfinity;
@@ -1310,7 +1343,7 @@ internal sealed partial class DocxLayoutEngine
                         var borders = childCell.VisualCell.Borders;
                         // Solid borders share the cut between complete rows. The
                         // painter resolves the exposed edges on each page.
-                        bool sharedEdge = splitTable && borders.All(border => DocxTableBorderGeometry.Classify(border.Value)
+                        bool sharedEdge = (splitTable || shareRowEdges) && borders.All(border => DocxTableBorderGeometry.Classify(border.Value)
                             is DocxTableBorderKind.Single or DocxTableBorderKind.Suppressed);
                         if (sliceMerges && (restart || childCell.IsVerticalMergeContinuation) && !sharedEdge) return false;
                         if (sliceMerges && restart)

@@ -17162,6 +17162,7 @@
     "PortableRenderingStaticSourceFramesKeepProseOnPage"
   ],
   "docx-inline-box-following-flow": [
+    "=DocxOversizedCellTextBoxContinuesNestedRows",
     "DocxInlineBoxFollowingFlowMatchesIndependentWord",
     "DocxInlineBoxOccupiedFramesOwnZeroSpacingAdmissionInBodyAndCells",
     "DocxInlineBoxMathKeepsIndependentContentAcrossContainers",

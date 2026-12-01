@@ -218,6 +218,60 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxOversizedCellTextBoxContinuesNestedRows()
+    {
+        string[] labels = Enumerable.Range(1, 18).Select(number => $"BOXROW{number:00}").ToArray();
+        string[] expectedPaint = ["BOX KEY", .. labels, "BOX TAIL"];
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (bool separated in new[] { false, true })
+        {
+            var source = ReadMutation("InlineBoxMath/oversized-cell-box-table", mode, false, false, (xml, w, _) =>
+            {
+                var content = xml.Descendants(w + "txbxContent").Single();
+                var drawing = content.Ancestors(w + "drawing").First();
+                foreach (var extent in drawing.Descendants().Where(node => node.Name.LocalName is "extent" or "ext"))
+                    if (extent.Attribute("cy") is not null) extent.SetAttributeValue("cy", 400 * 12700);
+
+                var table = content.Element(w + "tbl")!;
+                var row = table.Element(w + "tr")!;
+                row.Remove();
+                var borders = new XElement(w + "tblBorders", new[] { "top", "left", "bottom", "right", "insideH" }.Select(edge =>
+                    new XElement(w + edge, new XAttribute(w + "val", "single"), new XAttribute(w + "sz", 16),
+                        new XAttribute(w + "color", "D01030"))));
+                table.Element(w + "tblPr")!.Element(w + "tblW")!.AddAfterSelf(borders);
+                var spacer = new XElement(content.Elements(w + "p").First());
+                spacer.Descendants(w + "t").Single().Value = " ";
+                foreach (string[] chunk in labels.Chunk(separated ? 6 : labels.Length))
+                {
+                    if (chunk[0] != labels[0]) table.AddBeforeSelf(new XElement(spacer));
+                    var child = new XElement(table);
+                    foreach (string label in chunk)
+                    {
+                        var copy = new XElement(row);
+                        copy.Descendants(w + "t").Single().Value = label;
+                        child.Add(copy);
+                    }
+                    table.AddBeforeSelf(child);
+                }
+                table.Remove();
+            });
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, CachedMathGeometry(mode));
+            var pages = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+            var painted = pages.Select((page, index) => (Page: index, Labels: DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
+                usePageCoordinates: true).Select(show => show.Text.Trim()).Where(text => expectedPaint.Contains(text)).ToArray())).ToArray();
+            TestAssert.True(expectedPaint.SequenceEqual(painted.SelectMany(page => page.Labels)),
+                "The box and every table label paint exactly once in source order.");
+            foreach (var (index, found) in painted.Where(page => page.Labels.Length != 0))
+                PortableRenderingTests.ReadPaintedSourceLabels(pages[index], found);
+            TestAssert.True(painted.Count(page => page.Labels.Any(text => text.StartsWith("BOXROW", StringComparison.Ordinal))) > 1,
+                "The tall table continues across page windows.");
+            if (separated)
+                foreach (string[] chunk in labels.Chunk(6))
+                    TestAssert.True(painted.Any(page => chunk.All(label => page.Labels.Contains(label))),
+                        "A fitting bordered table stays in its own page window.");
+        }
+    }
+
     public static void DocxOversizedStackedCellBoxKeepsItsParagraphInk()
     {
         string path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "InlineBoxMath", "oversized-cell-box-sibling-text.docx");

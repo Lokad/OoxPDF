@@ -70,11 +70,13 @@ on the continuation page.
 In eligible automatic-height cells, fitting inline text boxes can stay intact
 across row continuations and move with adjacent paragraphs in a keep group.
 Oversized boxes with measured child geometry can continue between complete
-lines, pictures and fitting child tables. A picture and its intersecting text
-share a continuation window. Each fitting child table stays together.
+lines, pictures and tables. A picture and its intersecting text share a
+continuation window. Fitting child tables stay together. An overheight table
+can continue between complete measured row groups inside the authored box.
 An oversized stacked box can continue independently of the measured line
 above it when their measured frames are disjoint.
-Oversized or unmeasured children use the ordinary fragment fallback.
+Unmeasured children and row groups that cannot fit a page use the ordinary
+fragment fallback.
 
 Symbol runs retain printable BMP character codes and their declared font.
 Malformed or nonprinting symbol payloads use a diagnosed replacement character;
