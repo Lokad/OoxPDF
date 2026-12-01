@@ -1298,6 +1298,61 @@ internal static class DocxGlyphlessAnchorTests
             new XAttribute(w + "lineRule", "exact"))), new XElement(w + "r", new XElement(w + "t", text)));
     }
 
+    public static void DocxRepeatedHeadingTextBoxKeepsItsSourcePageField()
+    {
+        const string spacing = """<w:pPr><w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="exact"/></w:pPr>""";
+        string bodyRows = string.Concat(Enumerable.Range(1, 15).Select(line => $"<w:p>{spacing}<w:r><w:t>BODY {line}</w:t></w:r></w:p>"));
+        string input = TestFixtures.WriteDocxInlinePng($"""
+            <w:p><w:r><w:t>PRECEDING BODY PAGE</w:t><w:br w:type="page"/></w:r></w:p>
+            <w:tbl>
+              <w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+              <w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>
+              <w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p>{spacing}
+                <w:r><w:drawing><wp:anchor layoutInCell="1" allowOverlap="1">
+                  <wp:positionH relativeFrom="character"><wp:posOffset>1270000</wp:posOffset></wp:positionH>
+                  <wp:positionV relativeFrom="line"><wp:posOffset>91440</wp:posOffset></wp:positionV>
+                  <wp:extent cx="1041400" cy="241300"/><wp:wrapNone/><wp:docPr id="1" name="Heading key"/>
+                  <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+                    <wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+                      <wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1041400" cy="241300"/></a:xfrm></wps:spPr>
+                      <wps:txbx><w:txbxContent><w:p>
+                        <w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr>
+                        <w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">BOX KEY </w:t></w:r>
+                        <w:fldSimple w:instr=" PAGE "><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>99</w:t></w:r></w:fldSimple>
+                      </w:p></w:txbxContent></wps:txbx>
+                      <wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/>
+                    </wps:wsp>
+                  </a:graphicData></a:graphic>
+                </wp:anchor></w:drawing></w:r>
+                <w:r><w:t>HEADING</w:t></w:r>
+              </w:p></w:tc></w:tr>
+              <w:tr><w:tc>{bodyRows}</w:tc></w:tr>
+            </w:tbl>
+            """, TestFixtures.CreateRgbPng(1, 1, [255, 0, 0]));
+        var parts = ReadParts(input);
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement section = document.Descendants(w + "sectPr").Single();
+        section.Element(w + "pgSz")!.SetAttributeValue(w + "h", 4400);
+        section.Add(new XElement(w + "pgMar", new[] { "top", "bottom", "left", "right" }
+            .Select(edge => new XAttribute(w + edge, 720))));
+        parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+        string fixture = TestFixtures.WriteTempPackage(".docx", parts);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var pages = Render(fixture, resolver, mode, geometry, diagnostics.Add);
+            TestAssert.Equal(4, pages.Length);
+            TestAssert.Equal(0, diagnostics.Count);
+            var text = pages.Select(page => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page).Select(show => show.Text))).ToArray();
+            TestAssert.True(text[0].Contains("PRECEDING BODY PAGE", StringComparison.Ordinal) &&
+                !text[0].Contains("BOX KEY", StringComparison.Ordinal), "The prefix page does not own the table heading.");
+            TestAssert.True(text.Skip(1).All(page => page.Contains("HEADING", StringComparison.Ordinal) &&
+                page.Contains("BOX KEY 2", StringComparison.Ordinal)), "The repeated drawing keeps its measured source PAGE value.");
+        }
+    }
+
     public static void DocxRectangularSideWrapResumesSourceAtBothBandEdges()
     {
         var parts = ReadParts(CreateDocument());

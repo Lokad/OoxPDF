@@ -650,20 +650,20 @@ internal sealed partial class DocxLayoutEngine
         string.Equals(drawing.HorizontalRelativeFromValue, "character", StringComparison.OrdinalIgnoreCase) &&
         string.Equals(drawing.EffectiveVerticalRelativeFromValue, "line", StringComparison.OrdinalIgnoreCase);
 
-    internal static DocxLayout PlaceRepeatedHeaderPictures(DocxLayout layout, double scale, CancellationToken token)
+    internal static DocxLayout PlaceRepeatedHeaderDrawings(DocxLayout layout, double scale, CancellationToken token)
     {
-        Dictionary<DocxParagraphDrawingOwner, List<DocxFloatingDrawing>>? sources = null;
+        Dictionary<DocxParagraphDrawingOwner, List<DocxFloatingDrawingLayout>>? sources = null;
         foreach (var original in layout.FloatingDrawings)
         {
             token.ThrowIfCancellationRequested();
             var drawing = original.Drawing;
             if (drawing.ParagraphOwner is not { } owner ||
-                drawing.Image is null || drawing.TextBoxBodyElements.Count != 0 ||
+                (drawing.TextBoxBodyElements.Count == 0 ? drawing.Image is null : original.TextBoxLayout is null) ||
                 (drawing.WrapKind is not (null or DocxFloatingWrapKind.None) && !IsCellWrapPicture(drawing)))
                 continue;
             sources ??= new();
             if (!sources.TryGetValue(owner, out var drawings)) sources.Add(owner, drawings = []);
-            drawings.Add(drawing);
+            drawings.Add(original);
         }
         if (sources is null) return layout;
 
@@ -699,14 +699,17 @@ internal sealed partial class DocxLayoutEngine
                     }
                     var bounds = new DocxLayoutSourceBlockBounds(pageIndex, pageIndex, column, anchor.Top, anchor.Bottom)
                         { AnchorTextLine = paragraphLines!.GetValueOrDefault(anchor.Owner) };
-                    foreach (var drawing in drawings)
+                    foreach (var original in drawings)
                     {
                         token.ThrowIfCancellationRequested();
+                        var drawing = original.Drawing;
                         DocxDrawingTextFrame? frame = drawing.TextSource is { } source && textFrames.TryGetValue(source, out var found)
                             ? found : null;
+                        // The header's source content keeps its single
+                        // measurement. Only the drawing reference frame moves.
                         var copy = CreateFloatingDrawingLayout(drawing, page, pageIndex, pageIndex, pageIndex, column,
                             bounds, story: null, pageCount: null, textMeasurer: null, WordDefaultTabStopPoints, scale,
-                            token, textFrame: frame);
+                            token, textFrame: frame, measuredTextBox: original.TextBoxLayout);
                         if (IsCellWrapPicture(drawing))
                         {
                             // Repeated rows already have their admitted height.
@@ -1199,7 +1202,8 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken,
         IDocxTextMeasurer? unscaledTextMeasurer = null,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
-        DocxDrawingTextFrame? textFrame = null)
+        DocxDrawingTextFrame? textFrame = null,
+        DocxRelatedStoryLayout? measuredTextBox = null)
     {
         var simplePosition = drawing.SimplePositionPoints;
         bool useSimplePosition = simplePosition.HasValue;
@@ -1248,7 +1252,7 @@ internal sealed partial class DocxLayoutEngine
         double? placedX = horizontalPlacement.Position;
         double? placedTop = verticalPlacement.Position;
         DocxWrapExclusionFrame? wrapExclusion = CreateWrapExclusionFrame();
-        DocxRelatedStoryLayout? textBoxLayout = CreateFloatingTextBoxLayout(
+        DocxRelatedStoryLayout? textBoxLayout = measuredTextBox ?? CreateFloatingTextBoxLayout(
             anchorPageIndex is { } index ? anchorPage?.GetPageNumber(index + 1) ?? new DocxPageNumber(index + 1) : null);
         return new DocxFloatingDrawingLayout(
             drawing,
