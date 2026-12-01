@@ -49,9 +49,9 @@ left-to-right tables. Direct properties override table styles. Mixed row
 alignment, joined table fragments and right-to-left table layout remain approximate.
 Within eligible automatic-height rows, tall child tables can continue between
 individually measured rows that fit the page, including rows with solid borders.
-Nested headings render once in source order. Keeps within a complete child row
-stay together. Cross-row keeps, vertical merges and individually oversized
-child rows still limit fragmentation.
+Nested headings render once in source order. Fitting groups of child rows stay
+together when linked by a keep or vertical merge. Groups that exceed the page
+and keeps that extend beyond the child table still limit fragmentation.
 Fully visible unrotated pictures in complete child rows keep their click targets
 on the continuation page.
 
