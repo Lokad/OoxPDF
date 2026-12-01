@@ -352,10 +352,13 @@ internal static class DocxRepeatedTableHeaderTests
         AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true, containedKeep: true);
 
     public static void DocxSplitTableRowKeepsFittingChildRowGroupsTogether() =>
-        AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true, childRowGroup: true);
+        AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true, childRowKeeps: 1);
+
+    public static void DocxSplitTableRowContinuesOversizedChildKeepsBetweenCompleteMerges() =>
+        AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true, childRowKeeps: 7);
 
     private static void AssertTableRowKeepsCompleteMathAndFollowingProse(bool nested, int additionalChildRows = 0,
-        bool childGrid = false, bool childHeadings = false, bool containedKeep = false, bool childRowGroup = false)
+        bool childGrid = false, bool childHeadings = false, bool containedKeep = false, int childRowKeeps = 0)
     {
         var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
         foreach (var geometry in Modes)
@@ -403,14 +406,15 @@ internal static class DocxRepeatedTableHeaderTests
                             Enumerable.Range(1, beforeCount).Select(ChildRow),
                             new XElement(w + "tr", new XElement(w + "tc", new XElement(formula))),
                             Enumerable.Range(beforeCount + 1, additionalChildRows - beforeCount).Select(ChildRow));
-                        if (childRowGroup)
+                        if (childRowKeeps > 0)
                         {
                             grid.Element(w + "gridCol")!.SetAttributeValue(w + "w", "3600");
                             grid.Add(new XElement(w + "gridCol", new XAttribute(w + "w", "1200")));
                             var rows = childTable.Elements(w + "tr").ToArray();
                             int firstMerged = beforeCount;
                             int lastMerged = firstMerged + 2;
-                            rows[lastMerged].Descendants(w + "pPr").Single().Add(new XElement(w + "keepNext"));
+                            foreach (var kept in rows.Skip(lastMerged).Take(childRowKeeps))
+                                kept.Descendants(w + "pPr").Single().Add(new XElement(w + "keepNext"));
                             for (int index = 0; index < rows.Length; index++)
                             {
                                 var props = new XElement(w + "tcPr", new XElement(w + "tcW",
@@ -472,12 +476,16 @@ internal static class DocxRepeatedTableHeaderTests
                     TestAssert.Equal(1, text.Sum(page => page.AsSpan().Count("Kept detail")));
                     TestAssert.Contains("Nested row 05", text.Single(page => page.Contains("Kept detail", StringComparison.Ordinal)));
                 }
-                if (childRowGroup)
+                if (childRowKeeps > 0)
                 {
                     TestAssert.Equal(1, text.Sum(page => page.AsSpan().Count("Group total")));
-                    string group = text[Array.IndexOf(math, glyphs)];
-                    foreach (string label in new[] { "Group total", "Nested row 04", "Nested row 05", "Nested row 06" })
+                    int groupPage = Array.IndexOf(math, glyphs);
+                    string group = text[groupPage];
+                    foreach (string label in new[] { "Group total", "Nested row 04", "Nested row 05" })
                         TestAssert.Contains(label, group);
+                    if (childRowKeeps == 1) TestAssert.Contains("Nested row 06", group);
+                    else TestAssert.True(text.Skip(groupPage + 1).Any(page => page.Contains("Nested row 12", StringComparison.Ordinal)),
+                        "The oversized keep continues on a later page with its remaining rows.");
                 }
                 if (additionalChildRows == 0)
                     TestAssert.Contains("Nested caption", text[Array.IndexOf(math, glyphs)]);

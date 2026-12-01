@@ -13,7 +13,7 @@ internal sealed partial class DocxLayoutEngine
         int LeadingBoxIndex = -1, int TrailingBoxIndex = -1);
     private sealed record DocxSplittableCellBox(int Index, IReadOnlyList<(double Top, double Bottom)> OccupiedChildren);
     private readonly record struct DocxCellAdmissionBand(double Top, double Bottom, int? Paragraph, int FirstLine, int LineCount,
-        bool IncludesStandaloneBlock = false, DocxSplittableCellBox? SplittableBox = null);
+        bool IncludesStandaloneBlock = false, DocxSplittableCellBox? SplittableBox = null, bool StartsOnFreshPage = false);
     private sealed record DocxCellOwnedRowFragment(double Height, IReadOnlyList<DocxCellSourceWindow> Cells)
     {
         public IReadOnlyList<DocxFootnoteHeadReservation> FootnoteReservations { get; init; } = [];
@@ -1014,9 +1014,28 @@ internal sealed partial class DocxLayoutEngine
                             // table owns header repetition on continuation pages.
                             while (firstRow < nextRow)
                             {
+                                int groupStart = firstRow;
                                 if (!TryMeasureChildRows(cell.NestedRows, ref firstRow, cellBottom, cellTop,
-                                    out bottom, out top, splitTable: true) || top - bottom > childCapacity + .001d) return false;
-                                bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0, IncludesStandaloneBlock: true));
+                                    out bottom, out top, splitTable: true)) return false;
+                                if (top - bottom <= childCapacity + .001d)
+                                {
+                                    bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0, IncludesStandaloneBlock: true));
+                                    continue;
+                                }
+
+                                // An oversized keep starts on a fresh page and uses
+                                // the available row cuts within the group. Merged
+                                // spans still require a complete paint frame.
+                                bool firstPart = true;
+                                while (groupStart < firstRow)
+                                {
+                                    if (!TryMeasureChildRows(cell.NestedRows, ref groupStart, cellBottom, cellTop,
+                                        out bottom, out top, splitTable: true, joinKeptRows: false) || top - bottom > childCapacity + .001d)
+                                        return false;
+                                    bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0,
+                                        IncludesStandaloneBlock: true, StartsOnFreshPage: firstPart));
+                                    firstPart = false;
+                                }
                             }
                         }
                     }
@@ -1088,6 +1107,7 @@ internal sealed partial class DocxLayoutEngine
                         while (end < bands.Count && bands[end].Bottom - starts[cellIndex] + rowBottomPadding <= capacity + .001d)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
+                            if (bands[end].StartsOnFreshPage && (end > first || result.Count == 0 && capacity < pageHeight - .001d)) break;
                             end++;
                         }
                         double emptyContentHeight = emptyFrameHeight - topInsets[cellIndex];
@@ -1207,7 +1227,8 @@ internal sealed partial class DocxLayoutEngine
             }
 
             bool TryMeasureChildRows(IReadOnlyList<DocxTableRowLayout> rows, ref int nextRow,
-                double containerBottom, double containerTop, out double bottom, out double top, bool splitTable = false)
+                double containerBottom, double containerTop, out double bottom, out double top,
+                bool splitTable = false, bool joinKeptRows = true)
             {
                 int table = rows[nextRow].Table.TableIndex;
                 bottom = double.PositiveInfinity;
@@ -1240,7 +1261,7 @@ internal sealed partial class DocxLayoutEngine
                     }
                     // A merge must reach its measured bottom before a cut. A
                     // trailing keep joins the following row in the same table.
-                    needsFollowingRow = splitTable && (mergeBottom < childRow.Y - .001d || childRow.Cells.Any(cell =>
+                    needsFollowingRow = splitTable && (mergeBottom < childRow.Y - .001d || joinKeptRows && childRow.Cells.Any(cell =>
                         cell.Cell.Paragraphs is [.., { EffectiveProperties.KeepRules.KeepNext: true }]));
                 }
                 while ((!splitTable || needsFollowingRow) && nextRow < rows.Count && rows[nextRow].Table.TableIndex == table);
