@@ -13,7 +13,7 @@ internal sealed partial class DocxLayoutEngine
         int LeadingBoxIndex = -1, int TrailingBoxIndex = -1);
     private sealed record DocxSplittableCellBox(int Index, IReadOnlyList<(double Top, double Bottom)> OccupiedChildren);
     private readonly record struct DocxCellAdmissionBand(double Top, double Bottom, int? Paragraph, int FirstLine, int LineCount,
-        bool IncludesStandaloneBox = false, DocxSplittableCellBox? SplittableBox = null);
+        bool IncludesStandaloneBlock = false, DocxSplittableCellBox? SplittableBox = null);
     private sealed record DocxCellOwnedRowFragment(double Height, IReadOnlyList<DocxCellSourceWindow> Cells)
     {
         public IReadOnlyList<DocxFootnoteHeadReservation> FootnoteReservations { get; init; } = [];
@@ -519,7 +519,6 @@ internal sealed partial class DocxLayoutEngine
             }
             IReadOnlyList<double> rowHeights = frame.RowHeights;
             double rowHeight = rowHeights[rowIndex];
-            bool nestedMath = HasPreparedNestedTableMath(row, frame.Context.MathEquations, cancellationToken);
             // Use the active printed frame. Advancing can change note and footer reserves.
             double initialGroupHeight = rowIndex == 0 && hasFrameContent()
                 ? ResolveInitialTableRowGroupHeight(table, rowHeights, continuationContentHeight, cancellationToken) : rowHeight;
@@ -561,7 +560,7 @@ internal sealed partial class DocxLayoutEngine
                 bool canSplit = !row.CantSplit || (triedFreshPage || !frameContainsNonHeadingContent) && !row.IsHeader &&
                     HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) &&
                     rowHeight > ResolveTableRowContinuationCapacity(row, frame, headerRows, continuationContentHeight) + .001d;
-                if (canSplit && !nestedMath && remainingPageHeight > 0.001d &&
+                if (canSplit && remainingPageHeight > 0.001d &&
                     CanSplitTableRowAtPageBoundary(row, frame, rowHeight, remainingPageHeight,
                         isTerminalSourceRow: rowIndex == table.Rows.Count - 1, out double splitPitch,
                         out IReadOnlyList<double> fragmentBoundaries, out var cellFragments))
@@ -651,7 +650,7 @@ internal sealed partial class DocxLayoutEngine
             var currentPageNumber = getPageNumber();
             int? currentPageCount = frame.Context.PageCount;
             var laidOutCells = new List<(IReadOnlyList<DocxParagraph> Paragraphs, IReadOnlyList<DocxTextLineLayout> TextLines, double UsedHeight,
-                IReadOnlyList<DocxInlineTextBoxLayout> Boxes, double BaselineCorrection)>();
+                IReadOnlyList<DocxInlineTextBoxLayout> Boxes, double BaselineCorrection, IReadOnlyList<DocxTableRowLayout> NestedRows)>();
             var splitLineBaselines = new List<double>();
             bool requiresMeasuredFragments = false;
             double fragmentBaselineScale = ResolveTableRowFragmentBaselineScale(row, paragraphSpacingScale, fragmentCount: 2);
@@ -675,7 +674,7 @@ internal sealed partial class DocxLayoutEngine
                     correction = ResolveTableCellFirstBaselineInset(cellParagraphs, textMeasurer) * (1d - fragmentBaselineScale);
                     textLines = textLines.Select(line => line with { BaselineY = line.BaselineY + correction }).ToArray();
                 }
-                laidOutCells.Add((cellParagraphs, textLines, measuredCell.UsedHeight, measuredCell.PlacedBoxes, correction));
+                laidOutCells.Add((cellParagraphs, textLines, measuredCell.UsedHeight, measuredCell.PlacedBoxes, correction, measuredCell.NestedRows));
                 splitLineBaselines.AddRange(textLines.Select(line => line.BaselineY));
             }
 
@@ -685,7 +684,7 @@ internal sealed partial class DocxLayoutEngine
             }
             // Measured fragments keep each complete equation in its line's own
             // source window. A baseline cut alone cannot establish that the box fits.
-            if (requiresMeasuredFragments) return false;
+            if (requiresMeasuredFragments || HasPreparedNestedTableMath(row, frame.Context.MathEquations, cancellationToken)) return false;
 
             // RV06 pagination probe (edge-page-ex48-r550, Word 16.0): test the floored
             // capacity the execution packs, not the raw remainder. A boundary landing
@@ -700,7 +699,7 @@ internal sealed partial class DocxLayoutEngine
                 double fragmentBottomY = rowHeight - flooredFirstFragmentHeight;
                 double earlierHeight = flooredFirstFragmentHeight;
                 bool hasContentOnBothSides = false;
-                foreach (var (paragraphs, textLines, _, _, _) in laidOutCells)
+                foreach (var (paragraphs, textLines, _, _, _, _) in laidOutCells)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     foreach (IGrouping<int?, DocxTextLineLayout> group in textLines.GroupBy(line => line.SourceParagraphIndex))
@@ -904,7 +903,7 @@ internal sealed partial class DocxLayoutEngine
                         cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top ||
                         cell.VerticalAlignmentValue is not (null or "top") ||
                         cell.Borders.Any(border => DocxTableBorderGeometry.ResolveVisibleWidth(border) > 0d && border.Value != "single") ||
-                        DocxTableCellContent.GetBodyElements(cell).Any(element => element is not DocxParagraphElement) ||
+                        DocxTableCellContent.GetBodyElements(cell).Any(element => element is not (DocxParagraphElement or DocxTableElement)) ||
                         (DocxFieldText.GetDependencies(DocxTableCellContent.GetBodyElements(cell), cancellationToken) & DocxCounterDependencies.PageNumber) != 0))
                     return false;
                 var topInsets = row.Cells.Select(cell => rowTopPadding + ResolveTableCellTopBorderContentInset(cell, paragraphSpacingScale)).ToArray();
@@ -924,7 +923,6 @@ internal sealed partial class DocxLayoutEngine
                     var cell = laidOutCells[cellIndex];
                     if (!double.IsFinite(cell.UsedHeight) || cell.UsedHeight <= 0d) return false;
                     var bands = new List<DocxCellAdmissionBand>(cell.TextLines.Count);
-                    bool hasStandaloneBoxes = false;
                     for (int lineIndex = 0; lineIndex < cell.TextLines.Count; lineIndex++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -972,7 +970,7 @@ internal sealed partial class DocxLayoutEngine
                                 if (!separateStack || splittable is null)
                                 {
                                     bands[lineIndex] = line with { Top = Math.Min(line.Top, top), Bottom = Math.Max(line.Bottom, bottom),
-                                        IncludesStandaloneBox = splittable is not null, SplittableBox = splittable };
+                                        IncludesStandaloneBlock = splittable is not null, SplittableBox = splittable };
                                     continue;
                                 }
                             }
@@ -986,12 +984,30 @@ internal sealed partial class DocxLayoutEngine
                                     ? MeasureOversizedBoxBreaks(box, boxIndex, rowHeight - cell.BaselineCorrection)
                                     : null;
                             }
-                            bands.Add(new(top, bottom, paragraph, 0, 0, IncludesStandaloneBox: true, SplittableBox: splittable));
+                            bands.Add(new(top, bottom, paragraph, 0, 0, IncludesStandaloneBlock: true, SplittableBox: splittable));
                         }
-                        hasStandaloneBoxes = bands.Count > cell.TextLines.Count;
-                        if (hasStandaloneBoxes)
-                            bands.Sort(static (a, b) => a.Top.CompareTo(b.Top));
                     }
+                    if (cell.NestedRows.Count != 0)
+                    {
+                        // The planner can move a complete child table through the same
+                        // source window as a line or box. Notes and unresolved drawing
+                        // owners require a separate placement decision.
+                        if (cell.Paragraphs.Any(paragraph => paragraph.EffectiveProperties.KeepRules.KeepNext == true) ||
+                            !DocxTableCellClipGeometry.HasCompleteMeasuredRows(cell.NestedRows, cancellationToken,
+                                inspectCell: static child => child.InlineTextBoxes.Count == 0 && child.DrawingAnchors.Count == 0 &&
+                                    child.Cell.Paragraphs.All(paragraph => paragraph.InlineReferences.Count == 0))) return false;
+                        double cellTop = rowHeight - topInsets[cellIndex];
+                        double cellBottom = cellTop - cell.UsedHeight;
+                        int nextRow = 0;
+                        while (nextRow < cell.NestedRows.Count)
+                        {
+                            if (!TryMeasureChildTable(cell.NestedRows, ref nextRow, cellBottom, cellTop,
+                                out double bottom, out double top)) return false;
+                            bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0, IncludesStandaloneBlock: true));
+                        }
+                    }
+                    bool hasStandaloneBlocks = bands.Count > cell.TextLines.Count;
+                    if (hasStandaloneBlocks) bands.Sort(static (a, b) => a.Top.CompareTo(b.Top));
                     if (bands.Count == 0) return false;
                     int nextLine = 0;
                     int previousParagraph = -1;
@@ -1001,7 +1017,7 @@ internal sealed partial class DocxLayoutEngine
                         var span = bands[bandIndex];
                         if (!double.IsFinite(span.Top) || !double.IsFinite(span.Bottom) ||
                             span.Bottom > cell.UsedHeight + topInsets[cellIndex] + .001d) return false;
-                        if (hasStandaloneBoxes && span.Paragraph is { } paragraph)
+                        if (hasStandaloneBlocks && span.Paragraph is { } paragraph)
                         {
                             if (paragraph < previousParagraph || paragraph >= cell.Paragraphs.Count) return false;
                             previousParagraph = paragraph;
@@ -1010,7 +1026,7 @@ internal sealed partial class DocxLayoutEngine
                         else if (span.FirstLine != nextLine) return false;
                         nextLine += span.LineCount;
                     }
-                    if (hasStandaloneBoxes && !row.IsHeader)
+                    if (hasStandaloneBlocks && !row.IsHeader)
                         JoinDrawingKeepGroups(cell.Paragraphs, bands, emptyFrameHeight - topInsets[cellIndex]);
                     double previousBottom = 0d;
                     foreach (var span in bands)
@@ -1093,7 +1109,7 @@ internal sealed partial class DocxLayoutEngine
                             double firstBandHeight = bands[first].Bottom - starts[cellIndex];
                             // A complete drawing can wait while another cell advances.
                             // A fragment with no progress in any cell still falls back.
-                            if (row.IsHeader || !bands[first].IncludesStandaloneBox ||
+                            if (row.IsHeader || !bands[first].IncludesStandaloneBlock ||
                                 bands[first].SplittableBox is null && firstBandHeight + continuationBottomInset > pageHeight + .001d)
                                 return false;
                             windows[cellIndex] = new(starts[cellIndex], 0d, firstLine, 0, 0d);
@@ -1149,27 +1165,8 @@ internal sealed partial class DocxLayoutEngine
                 int nextRow = 0;
                 while (nextRow < box.TableRows.Count)
                 {
-                    int table = box.TableRows[nextRow].Table.TableIndex;
-                    double bottom = double.PositiveInfinity, top = double.NegativeInfinity;
-                    do
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        var childRow = box.TableRows[nextRow++];
-                        if (!InsideBox(childRow.Y, childRow.Y + childRow.Height)) return null;
-                        bottom = Math.Min(bottom, childRow.Y);
-                        top = Math.Max(top, childRow.Y + childRow.Height);
-                        foreach (var childCell in childRow.Cells)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            double edge = childCell.VisualCell.Borders.Select(DocxTableBorderGeometry.ResolveVisibleWidth).DefaultIfEmpty().Max();
-                            bottom = Math.Min(bottom, childCell.Y - edge);
-                            top = Math.Max(top, childCell.Y + childCell.Height + edge);
-                        }
-                    }
-                    while (nextRow < box.TableRows.Count && box.TableRows[nextRow].Table.TableIndex == table);
-                    bottom = Math.Max(box.BoxTop - box.BoxHeight, bottom);
-                    top = Math.Min(box.BoxTop, top);
-                    if (!InsideBox(bottom, top)) return null;
+                    if (!TryMeasureChildTable(box.TableRows, ref nextRow, box.BoxTop - box.BoxHeight, box.BoxTop,
+                        out double bottom, out double top)) return null;
                     occupied.Add((rowTop - top, rowTop - bottom));
                 }
                 if (occupied.Count == 0) return null;
@@ -1195,6 +1192,35 @@ internal sealed partial class DocxLayoutEngine
                     upper > lower && upper <= box.BoxTop + .001d && lower >= box.BoxTop - box.BoxHeight - .001d;
             }
 
+            bool TryMeasureChildTable(IReadOnlyList<DocxTableRowLayout> rows, ref int nextRow,
+                double containerBottom, double containerTop, out double bottom, out double top)
+            {
+                int table = rows[nextRow].Table.TableIndex;
+                bottom = double.PositiveInfinity;
+                top = double.NegativeInfinity;
+                do
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var childRow = rows[nextRow++];
+                    double rowTop = childRow.Y + childRow.Height;
+                    if (!double.IsFinite(childRow.Y) || !double.IsFinite(rowTop) || rowTop <= childRow.Y ||
+                        childRow.Y < containerBottom - .001d || rowTop > containerTop + .001d) return false;
+                    bottom = Math.Min(bottom, childRow.Y);
+                    top = Math.Max(top, rowTop);
+                    foreach (var childCell in childRow.Cells)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        double edge = childCell.VisualCell.Borders.Select(DocxTableBorderGeometry.ResolveVisibleWidth).DefaultIfEmpty().Max();
+                        bottom = Math.Min(bottom, childCell.Y - edge);
+                        top = Math.Max(top, childCell.Y + childCell.Height + edge);
+                    }
+                }
+                while (nextRow < rows.Count && rows[nextRow].Table.TableIndex == table);
+                bottom = Math.Max(bottom, containerBottom);
+                top = Math.Min(top, containerTop);
+                return double.IsFinite(bottom) && double.IsFinite(top) && top > bottom;
+            }
+
             void JoinDrawingKeepGroups(IReadOnlyList<DocxParagraph> paragraphs, List<DocxCellAdmissionBand> bands, double capacity)
             {
                 int write = 0;
@@ -1212,12 +1238,12 @@ internal sealed partial class DocxLayoutEngine
                         var band = bands[end++];
                         hasOversizedBox |= band.SplittableBox is not null;
                         group = group with { Bottom = Math.Max(group.Bottom, band.Bottom), LineCount = group.LineCount + band.LineCount,
-                            IncludesStandaloneBox = group.IncludesStandaloneBox || band.IncludesStandaloneBox };
+                            IncludesStandaloneBlock = group.IncludesStandaloneBlock || band.IncludesStandaloneBlock };
                         paragraph = next;
                     }
                     // Plain text uses its established keep and widow rules. A
                     // fitting chain with a drawing also owns its complete frame.
-                    if (paragraph != group.Paragraph && group.IncludesStandaloneBox && !hasOversizedBox && group.Bottom - group.Top <= capacity + .001d)
+                    if (paragraph != group.Paragraph && group.IncludesStandaloneBlock && !hasOversizedBox && group.Bottom - group.Top <= capacity + .001d)
                         bands[write++] = group;
                     else
                         for (int index = first; index < end; index++) bands[write++] = bands[index];
@@ -1243,7 +1269,7 @@ internal sealed partial class DocxLayoutEngine
                     if (cuts.Count >= MaxTableRowFragments - 1) return false;
                     double raw = consumed + FloorTableRowFragmentHeightToPitch(capacity, pitch);
                     double oldBottom = rowHeight - raw, cut = double.PositiveInfinity;
-                    foreach (var (_, lines, _, _, _) in laidOutCells)
+                    foreach (var (_, lines, _, _, _, _) in laidOutCells)
                     {
                         foreach (var line in lines)
                         {
@@ -1257,7 +1283,7 @@ internal sealed partial class DocxLayoutEngine
                     if (!double.IsFinite(cut) || cut <= consumed + .001d || cut > consumed + capacity + .001d) return false;
                     double bottom = rowHeight - cut, start = rowHeight - consumed;
                     bool hasEarlier = false, hasLater = false;
-                    foreach (var (paragraphs, lines, _, _, _) in laidOutCells)
+                    foreach (var (paragraphs, lines, _, _, _, _) in laidOutCells)
                     {
                         foreach (var line in lines)
                         {
@@ -2330,10 +2356,7 @@ internal sealed partial class DocxLayoutEngine
         return Math.Max(1d, height);
     }
 
-    // Boundary tail admission is a natural-flow contract. Authored row heights,
-    // keeps, merges, positioned content and shifted glyphs retain their fallback.
-    // Nested math shares the existing atomic-row fallback until fragmented
-    // nested mathematical frames have independent placement qualification.
+    // Keep unmeasured rows with nested math out of the baseline-only fallback.
     private static bool HasPreparedNestedTableMath(DocxTableRow row,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations, CancellationToken token)
     {
@@ -2349,6 +2372,7 @@ internal sealed partial class DocxLayoutEngine
         return false;
     }
 
+    // Authored row heights, keeps, merges and positioned content retain their tail spacing.
     private static bool CanDiscardTableRowAfterSpacing(DocxTableRow row)
     {
         if (row.IsHeader || row.CantSplit || !HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue))
@@ -2838,7 +2862,10 @@ internal sealed partial class DocxLayoutEngine
                     inlineTextBoxes.Add(box);
             }
             IReadOnlyList<DocxTableRowLayout> nestedTableRows = cellNestedRows
-                .Where(nestedRow => VerticalOverlap(nestedRow.Y, nestedRow.Height, visualY, visualHeight) > 0.001d)
+                .Where(nestedRow => sourceWindow is null
+                    ? VerticalOverlap(nestedRow.Y, nestedRow.Height, visualY, visualHeight) > 0.001d
+                    : nestedRow.Y >= fragmentContentY - .001d &&
+                        nestedRow.Y + nestedRow.Height <= fragmentContentY + fragmentContentHeight + .001d)
                 .ToArray();
             // Complete measured source content already admitted by its restart
             // row is consumed once. Continuations retain the visual cell for

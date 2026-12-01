@@ -5,7 +5,8 @@ namespace Lokad.OoxPdf.Docx;
 internal static class DocxTableCellClipGeometry
 {
     internal static bool HasCompleteMeasuredRows(IReadOnlyList<DocxTableRowLayout> rows, CancellationToken token,
-        Func<DocxTextLineLayout, DocxTableCellClipSnapshot?, bool>? inspect = null)
+        Func<DocxTextLineLayout, DocxTableCellClipSnapshot?, bool>? inspect = null,
+        Func<DocxTableCellLayout, bool>? inspectCell = null)
     {
         long expected = 0, visible = 0;
         bool Count(IReadOnlyList<DocxTableRowLayout> current, DocxTableCellClipSnapshot? parent)
@@ -17,6 +18,7 @@ internal static class DocxTableCellClipGeometry
                 foreach (var cell in row.Cells)
                 {
                     token.ThrowIfCancellationRequested();
+                    if (inspectCell is not null && !inspectCell(cell)) return false;
                     var clip = Resolve(row, cell, parent);
                     // A measured text carrier does not prove that its separate
                     // picture placements survive the source cell/ancestor clips.
