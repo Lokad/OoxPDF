@@ -624,9 +624,9 @@ internal sealed partial class DocxRenderer
             footerDisplacementByPage[pageIndex] = page.BodyFooterDisplacement(footerTop);
         }
 
-        if (markupContext.WordCompatiblePrintScale == 1d && first.FloatingDrawings.Count != 0 &&
-            ResolveFloatingWrapBands(document, first, headerDisplacementByPage, footerDisplacementByPage,
-                cancellationToken, out var affectedDrawings) is { } floatingBands)
+        if (first.FloatingDrawings.Count != 0 &&
+            ResolveFloatingWrapBands(document, first, markupContext, headerDisplacementByPage, footerDisplacementByPage,
+                cancellationToken, out var affectedDrawings, out var printOffsets) is { } floatingBands)
         {
             DocxLayout displaced = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
                 headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations, floatingBands);
@@ -634,6 +634,7 @@ internal sealed partial class DocxRenderer
             // the band's position. Fragmented rows keep their existing fallback
             // when their independent continuation planner crosses a band.
             if (affectedDrawings.All(index => OwnsSamePageFrame(first.FloatingDrawings[index], displaced.FloatingDrawings[index])) &&
+                HaveStableWrapPrintOrigins(displaced, markupContext, printOffsets, cancellationToken) &&
                 TableRowsClearWrapBands(displaced, floatingBands, cancellationToken))
                 return displaced;
         }
@@ -644,10 +645,13 @@ internal sealed partial class DocxRenderer
     }
 
     private static IReadOnlyDictionary<int, List<DocxVerticalWrapBand>>? ResolveFloatingWrapBands(DocxDocument document, DocxLayout layout,
+        DocxMarkupContext markupContext,
         IReadOnlyDictionary<int, double> headerDisplacements, IReadOnlyDictionary<int, double> footerDisplacements,
-        CancellationToken cancellationToken, out List<int> affectedDrawings)
+        CancellationToken cancellationToken, out List<int> affectedDrawings, out Dictionary<int, (double X, double Y)>? printedOffsets)
     {
         affectedDrawings = [];
+        printedOffsets = null;
+        bool? separateHeaders = null;
         Dictionary<int, List<DocxVerticalWrapBand>>? bandsByPage = null;
         var drawings = layout.FloatingDrawings;
         foreach (int index in Enumerable.Range(0, drawings.Count)
@@ -667,12 +671,28 @@ internal sealed partial class DocxRenderer
                 continue;
 
             var page = layout.Pages[pageIndex];
+            if (page.ColumnFrames.Count > 1) continue;
+            (double X, double Y)? projection = null;
+            if (markupContext.WordCompatiblePrintScale != 1d)
+            {
+                if (printedOffsets?.TryGetValue(pageIndex, out var offset) != true)
+                {
+                    separateHeaders ??= CanSeparatePlainHeaderOrigins(layout);
+                    offset = ResolveWrapPrintOffset(markupContext, layout, pageIndex, separateHeaders.Value);
+                }
+                // The floating picture uses physical page coordinates. Body
+                // rows and lines consume bands before the final print shift.
+                x -= offset.X;
+                top += offset.Y;
+                projection = offset;
+            }
             double frameTop = page.Height - page.MarginTop - headerDisplacements[pageIndex];
             double bottom = top - height;
-            if (page.ColumnFrames.Count > 1 || x >= page.Width - page.MarginRight || x + width <= page.MarginLeft ||
+            if (x >= page.Width - page.MarginRight || x + width <= page.MarginLeft ||
                 bottom >= frameTop || bottom <= page.MarginBottom + footerDisplacements[pageIndex])
                 continue;
 
+            if (projection is { } placed) (printedOffsets ??= []).TryAdd(pageIndex, placed);
             bandsByPage ??= [];
             if (!bandsByPage.TryGetValue(pageIndex, out var bands)) bandsByPage.Add(pageIndex, bands = []);
             top = Math.Min(top, frameTop);
@@ -682,6 +702,27 @@ internal sealed partial class DocxRenderer
             affectedDrawings.Add(index);
         }
         return bandsByPage;
+    }
+
+    private static (double X, double Y) ResolveWrapPrintOffset(DocxMarkupContext context, DocxLayout layout,
+        int pageIndex, bool separateHeaders)
+    {
+        var offsets = WithPageTextEmissionOffsets(context, layout, pageIndex, separateHeaders);
+        return (ResolveTextEmissionXOffset(offsets), ResolveTextEmissionBaselineOffset(offsets));
+    }
+
+    private static bool HaveStableWrapPrintOrigins(DocxLayout layout, DocxMarkupContext context,
+        Dictionary<int, (double X, double Y)>? printedOffsets, CancellationToken token)
+    {
+        if (printedOffsets is null) return true;
+        bool separateHeaders = CanSeparatePlainHeaderOrigins(layout);
+        foreach (var (index, offset) in printedOffsets)
+        {
+            token.ThrowIfCancellationRequested();
+            if (index >= layout.Pages.Count || offset != ResolveWrapPrintOffset(context, layout, index, separateHeaders))
+                return false;
+        }
+        return true;
     }
 
     private static bool TableRowsClearWrapBands(DocxLayout layout, IReadOnlyDictionary<int, List<DocxVerticalWrapBand>> bandsByPage,
