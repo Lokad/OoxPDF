@@ -949,10 +949,20 @@ internal sealed partial class DocxLayoutEngine
                             var box = cell.Boxes[boxIndex];
                             if (box.SourceParagraphIndex is not { } paragraph || (uint)paragraph >= (uint)cell.Paragraphs.Count) return false;
                             double top = rowHeight - box.BoxTop - cell.BaselineCorrection;
+                            double bottom = top + box.BoxHeight;
+                            bool oversized = !row.IsHeader && box.BoxHeight + topInsets[cellIndex] + continuationBottomInset > pageHeight + .001d;
                             if (lineIndices.TryGetValue((paragraph, box.SourceLineIndex), out int lineIndex))
                             {
                                 var line = bands[lineIndex];
-                                bands[lineIndex] = line with { Top = Math.Min(line.Top, top), Bottom = Math.Max(line.Bottom, top + box.BoxHeight) };
+                                // An ordered paragraph can carry one drawing in an
+                                // otherwise empty line whose frame is the box itself.
+                                var owner = cell.TextLines[lineIndex];
+                                var splittable = oversized && Math.Abs(line.Top - top) <= .001d && Math.Abs(line.Bottom - bottom) <= .001d &&
+                                    owner.SourceParagraph is { Images.Count: 0, InlineTextBoxes.Count: 1, DrawingOwners.Count: 0 } &&
+                                    !DocxInlineLineGeometry.HasTextOrMath(owner)
+                                    ? MeasureOversizedBoxBreaks(box, boxIndex, rowHeight - cell.BaselineCorrection) : null;
+                                bands[lineIndex] = line with { Top = Math.Min(line.Top, top), Bottom = Math.Max(line.Bottom, bottom),
+                                    IncludesStandaloneBox = splittable is not null, SplittableBox = splittable };
                             }
                             else
                             {
@@ -960,10 +970,10 @@ internal sealed partial class DocxLayoutEngine
                                     row.IsHeader && (cell.Paragraphs[paragraph].EffectiveProperties.KeepRules.KeepNext == true ||
                                         paragraph > 0 && cell.Paragraphs[paragraph - 1].EffectiveProperties.KeepRules.KeepNext == true))
                                     return false;
-                                var splittable = !row.IsHeader && box.BoxHeight + topInsets[cellIndex] + continuationBottomInset > pageHeight + .001d
+                                var splittable = oversized
                                     ? MeasureOversizedBoxBreaks(box, boxIndex, rowHeight - cell.BaselineCorrection)
                                     : null;
-                                bands.Add(new(top, top + box.BoxHeight, paragraph, 0, 0, IncludesStandaloneBox: true, SplittableBox: splittable));
+                                bands.Add(new(top, bottom, paragraph, 0, 0, IncludesStandaloneBox: true, SplittableBox: splittable));
                             }
                         }
                         hasStandaloneBoxes = bands.Count > cell.TextLines.Count;
