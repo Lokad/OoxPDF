@@ -657,7 +657,9 @@ internal sealed partial class DocxRenderer
             cancellationToken.ThrowIfCancellationRequested();
             var drawing = drawings[index];
             var source = drawing.Drawing;
-            if (source.WrapKind != DocxFloatingWrapKind.TopAndBottom || source.ParagraphOwner is not null ||
+            string? side = source.WrapKind == DocxFloatingWrapKind.Square ? source.WrapTextValue?.ToLowerInvariant() : null;
+            if (source.WrapKind != DocxFloatingWrapKind.TopAndBottom && side is not ("left" or "right") ||
+                source.ParagraphOwner is not null ||
                 (source.EffectiveVerticalRelativeFromValue?.ToLowerInvariant() is not ("page" or "margin") &&
                  !(UsesSourceLine(drawing) && drawing.SourcePositionLine is not null)) ||
                 (source.LayoutBlockIndex ?? source.SourceBlockIndex) is not int block ||
@@ -714,12 +716,17 @@ internal sealed partial class DocxRenderer
                     // The first measured line establishes the page's print map.
                     // A wrap band displaces content in that map's units, including
                     // on the first line. Retain the origin for layout and paint.
-                    frame = new(page.ColumnFrames, new List<DocxVerticalWrapBand>?[page.ColumnFrames.Count],
+                    frame = new(page.ColumnFrames, new DocxColumnWrapBands?[page.ColumnFrames.Count],
                         projection is null ? null : ResolveBodyPrintOrigin(page), projection);
                     (bandsByPage ??= []).Add(pageIndex, frame);
                 }
-                var bands = frame.ColumnBands[column.Index] ??= [];
-                bands.Add(new(top, bottom));
+                var bands = frame.ColumnBands[column.Index] ??= new();
+                if (side is { } requested)
+                {
+                    bool textOnRight = requested == "right";
+                    (bands.Side ??= []).Add(new(top, bottom, textOnRight ? x + width : x, textOnRight));
+                }
+                else (bands.Vertical ??= []).Add(new(top, bottom));
                 affectsColumn = true;
             }
             if (affectsColumn) affectedDrawings.Add(index);
@@ -727,7 +734,7 @@ internal sealed partial class DocxRenderer
         if (bandsByPage is not null)
             foreach (var frame in bandsByPage.Values)
                 foreach (var bands in frame.ColumnBands)
-                    if (bands is { Count: > 1 }) SortAndMergeWrapBands(bands, cancellationToken);
+                    if (bands?.Vertical is { Count: > 1 } vertical) SortAndMergeWrapBands(vertical, cancellationToken);
         return bandsByPage;
     }
 
@@ -778,7 +785,7 @@ internal sealed partial class DocxRenderer
                 int? column = bands.Columns.Count == 1 ? 0 : DocxLayoutColumnOwnership.ResolveColumnIndex(bands.Columns,
                     row.Table.TableX, row.Table.ResolvedTableWidth);
                 if (column is not int owner) return false;
-                if (bands.ColumnBands[owner] is not { } columnBands) continue;
+                if (bands.ColumnBands[owner]?.Vertical is not { } columnBands) continue;
                 double top = row.Y + row.Height;
                 if (DocxVerticalWrapBand.ResolveCursor(columnBands, top, row.Height, cancellationToken) != top) return false;
             }
