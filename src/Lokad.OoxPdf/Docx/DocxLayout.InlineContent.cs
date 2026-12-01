@@ -25,6 +25,7 @@ internal sealed record DocxMeasuredInlineLine(IReadOnlyList<DocxMeasuredInlineFr
     public double TextBaselineInset { get; init; }
     public double LeadingTabAdvance { get; init; }
     public DocxInlineSourceCursor EndCursor { get; init; }
+    public bool EndsAtExplicitBreak { get; init; }
     public IReadOnlyList<DocxTextSegmentLayout> ListLabelSegments { get; init; } = [];
     public ReadOnlyMemory<DocxMeasuredDrawingTextPosition> DrawingTextPositions { get; init; }
 }
@@ -83,6 +84,31 @@ internal sealed partial class DocxLayoutEngine
             : DocxLineMetrics.ResolveBodyBaselineOffset(size, lineHeight, DocxPlainBodyFrame.HasFixedLineFlow(paragraph),
             DocxLineMetrics.ResolveHheaAscenderPoints(paragraph, measurer as IDocxLineMetricsProvider),
             DocxLineMetrics.ResolveBodyTierAMaxPoints(paragraph, measurer));
+
+    private static DocxMeasuredInlineLine JoinOrderedInlineFragments(DocxMeasuredInlineLine first,
+        DocxMeasuredInlineLine second, double startAdvance)
+    {
+        int right = first.Fragments.Count;
+        DocxMeasuredInlineFragment[] fragments = [.. first.Fragments, .. second.Fragments];
+        if (right < fragments.Length)
+            fragments[right] = fragments[right] with
+            {
+                LeadingAdvance = fragments[right].LeadingAdvance + second.LeadingTabAdvance +
+                    (startAdvance - first.Advance)
+            };
+        double inset = Math.Max(first.BaselineInset, second.BaselineInset);
+        double descent = Math.Max(first.OccupiedHeight - first.BaselineInset, second.OccupiedHeight - second.BaselineInset);
+        return first with
+        {
+            Fragments = fragments,
+            Advance = second.Fragments.Count == 0 ? first.Advance : startAdvance + second.Advance,
+            BaselineInset = inset,
+            OccupiedHeight = inset + descent,
+            TextBaselineInset = Math.Max(first.TextBaselineInset, second.TextBaselineInset),
+            EndCursor = second.EndCursor with { LineIndex = first.EndCursor.LineIndex },
+            EndsAtExplicitBreak = second.EndsAtExplicitBreak
+        };
+    }
 
     private static (DocxMeasuredInlineLine Line, DocxLineHeightProfile? Profile, double FontSize)
         ResolveOrderedBodyLine(DocxParagraph paragraph, DocxMeasuredInlineLine line,
@@ -836,7 +862,7 @@ internal sealed partial class DocxLayoutEngine
             token.ThrowIfCancellationRequested();
             if (Atom(index).Source is DocxInlineBreak)
             {
-                Flush(new(index + 1));
+                Flush(new(index + 1), explicitBreak: true);
                 authoredLineStart = true;
                 if (stopAfterFirstLine) { lines = output; return true; }
                 index++; continue;
@@ -1185,7 +1211,7 @@ internal sealed partial class DocxLayoutEngine
                 fontSize, RequireTextMeasurer(), [], 36d, null);
             return Measure(lastText + firstText) - Measure(lastText) - Measure(firstText);
         }
-        void Flush(DocxInlineSourceCursor endCursor)
+        void Flush(DocxInlineSourceCursor endCursor, bool explicitBreak = false)
         {
             // Only soft wrapping discards the next line's leading spaces.
             // Authored starts retain their spaces and the closing paragraph
@@ -1334,6 +1360,7 @@ internal sealed partial class DocxLayoutEngine
                 { DisplayAlignment = displayGroup ? atoms.DisplayAlignment : null,
                     ListLabelSegments = labelSegments, TextBaselineInset = textInset,
                     LeadingTabAdvance = leadingTabAdvance ?? 0d,
+                    EndsAtExplicitBreak = explicitBreak,
                     EndCursor = endCursor with { LineIndex = cursor.LineIndex + output.Count + 1 } });
             current.Clear(); advance = 0d; above = baselineInset; below = Math.Max(0d, lineHeight - baselineInset);
             leadingTabAdvance = null;

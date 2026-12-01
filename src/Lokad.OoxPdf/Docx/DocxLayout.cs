@@ -1881,44 +1881,68 @@ internal sealed partial class DocxLayoutEngine
                     int? admittedLineCount = null;
 
                     (DocxMeasuredInlineLine Line, DocxLineHeightProfile? Profile, double FontSize,
-                        double X, double Width, double Top)? MeasureLine(
+                        double X, double Width, double Top, double TextX)? MeasureLine(
                         DocxInlineSourceCursor from, double top, IReadOnlyList<DocxSideWrapBand>? sideBands)
                     {
                         double inset = from.LineIndex == 0 ? firstInset : nextInset;
-                        double frameWidth = width;
+                        var currentFrame = new DocxBodySideFrame(x, width, top, null);
                         double slotHeight = 0d;
-                        double? clearance = null;
                         while (true)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            double lineWidth = Math.Max(1d, frameWidth - inset - rightInset);
-                            if (!TryGetNextOrderedInlineLine(bound, from, lineWidth,
-                                    Math.Max(1d, frameWidth - nextInset - rightInset), cancellationToken, out var next,
+                            double lineWidth = Math.Max(1d, currentFrame.Width - inset - rightInset);
+                            double nextWidth = Math.Max(1d, (currentFrame.SecondInterval?.Width ?? currentFrame.Width) - nextInset - rightInset);
+                            double textX = currentFrame.X + inset;
+                            if (!TryGetNextOrderedInlineLine(bound, from, lineWidth, nextWidth, cancellationToken, out var next,
                                     physicalTextBaselineInset: baseInset * paragraphSpacingScale) ||
-                                clearance is not null && !FitsLineWidth(next.Advance, lineWidth))
+                                currentFrame.ClearTop is not null && !FitsLineWidth(next.Advance, lineWidth))
                             {
-                                if (clearance is not double clearTop) return null;
-                                // Keep the entire inline atom and try the first
-                                // lower frame before advancing to another page.
-                                top = clearTop;
-                                frameWidth = width;
-                                slotHeight = 0d;
-                                clearance = null;
+                                if (!TryClear()) return null;
                                 continue;
                             }
-
+                            textX += ResolveOrderedInlineAlignment(next, effective.Alignment, lineWidth);
+                            if (currentFrame.SecondInterval is { } second && !next.IsDisplayGroup &&
+                                !next.EndsAtExplicitBreak && !next.EndCursor.IsComplete(bound) &&
+                                TryGetNextOrderedInlineLine(bound, next.EndCursor, nextWidth, lineWidth, cancellationToken,
+                                    out var right, physicalTextBaselineInset: baseInset * paragraphSpacingScale) &&
+                                !right.IsDisplayGroup && FitsLineWidth(right.Advance, nextWidth) &&
+                                ConsumedSource(next.EndCursor, right.EndCursor))
+                            {
+                                // The intervening advance is geometry. It never
+                                // enters the source cursor or the emitted text.
+                                double rightX = second.X + nextInset + ResolveOrderedInlineAlignment(right, effective.Alignment, nextWidth);
+                                next = JoinOrderedInlineFragments(next, right, rightX - textX);
+                            }
+                            if (currentFrame.SecondInterval is not null && !ConsumedSource(from, next.EndCursor))
+                            {
+                                if (!TryClear()) return null;
+                                continue;
+                            }
                             var shaped = ResolveOrderedBodyLine(paragraph, next, textMeasurer, paragraphSpacingScale, baseInset);
                             if (sideBands is null)
-                                return (shaped.Line, shaped.Profile, shaped.FontSize, x, frameWidth, top);
+                                return (shaped.Line, shaped.Profile, shaped.FontSize, x, width, top, textX);
                             slotHeight = Math.Max(slotHeight, shaped.Line.OccupiedHeight);
-                            var frame = ResolveBodySideFrame(sideBands, ResolveBodyWrapCursor(top, slotHeight),
-                                slotHeight, inset + rightInset + 1d);
-                            if (frame.Width == frameWidth)
-                                return (shaped.Line, shaped.Profile, shaped.FontSize, frame.X, frame.Width, frame.Top);
-                            top = frame.Top;
-                            frameWidth = frame.Width;
-                            clearance = frame.ClearTop;
+                            var frame = ResolveBodySideFrame(sideBands, ResolveBodyWrapCursor(currentFrame.Top, slotHeight),
+                                slotHeight, inset + rightInset + 1d,
+                                bound.DisplayAlignment is null ? nextInset + rightInset + 1d : null);
+                            if (frame.X == currentFrame.X && frame.Width == currentFrame.Width &&
+                                frame.SecondInterval == currentFrame.SecondInterval)
+                                return (shaped.Line, shaped.Profile, shaped.FontSize, frame.X, frame.Width, frame.Top, textX);
+                            currentFrame = frame;
                         }
+
+                        bool TryClear()
+                        {
+                            // Keep the entire atom unconsumed and try the first
+                            // lower frame before advancing to another page.
+                            if (currentFrame.ClearTop is not double clearTop) return false;
+                            currentFrame = new(x, width, clearTop, null);
+                            slotHeight = 0d;
+                            return true;
+                        }
+
+                        static bool ConsumedSource(DocxInlineSourceCursor start, DocxInlineSourceCursor end) =>
+                            (start.AtomIndex, start.TextOffset) != (end.AtomIndex, end.TextOffset);
                     }
 
                     while (!sourceCursor.IsComplete(atoms))
@@ -2024,12 +2048,9 @@ internal sealed partial class DocxLayoutEngine
                             admittedLineCount = null;
                             continue; // Admission did not consume any source or bind its counters.
                         }
-                        double inset = index == 0 ? firstInset : nextInset;
-                        double available = Math.Max(1d, bodyLine.Width - inset - rightInset);
-                        double align = ResolveOrderedInlineAlignment(line, effective.Alignment, available);
                         line = BindOrderedDrawingPositions(line, orderedDrawingPositions, ref nextDrawingPosition,
                             cancellationToken);
-                        var placed = PlaceOrderedInlineLine(paragraph, line, bodyLine.X + inset + align, bodyLine.X, cursorY - anchorInset,
+                        var placed = PlaceOrderedInlineLine(paragraph, line, bodyLine.TextX, bodyLine.X, cursorY - anchorInset,
                             bodyLine.FontSize, paragraphSpacingScale, pages.Count + 1, elementIndex, 0, index,
                             DocxStoryId.Body(), cancellationToken);
                         currentItems.Add(placed.Line with
