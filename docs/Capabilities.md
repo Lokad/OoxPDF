@@ -38,6 +38,8 @@ overrides retain supported children in source order with an approximation warnin
 including when Word writes the wrapper inside an equation.
 External picture clicks can use the drawing frame or the selected picture's
 nonvisual properties. Click regions follow the supported painted frame.
+Simple inline VML shapes and rectangles can display a stored picture. Grouped
+VML rectangles and authored outlines on rectangles use the unsupported fallback.
 Paragraph-relative drawings follow the first placed fragment across page and
 column breaks. A standalone display equation can own a floating picture.
 The wrapping element's valid distances override the anchor's distances. Rectangular
@@ -133,7 +135,8 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   fills, strokes, transparency and external/internal hyperlinks.
 - A picture without its own transform can use the frame from its matching
   indexed slide-layout placeholder. Grouped shapes can inherit an authored
-  solid group fill.
+  solid group fill. When both child extents are explicitly zero, a group
+  keeps its authored position, rotation and flip and uses unit scale.
 - DrawingML text uses authored and inherited default tab spacing, explicit left
   stops and right-aligned fields that fit on one line. Text-body list styles
   supply default paragraph properties when a level has no style. Center and
@@ -144,7 +147,8 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   the image within its curved bounds.
 - Horizontal table rows can grow to fit text. A merged cell's measured height
   applies across its full row span. Following rows keep their declared heights
-  in tightly framed tables. Authored clipping
+  in tightly framed tables. Default side borders follow the measured rows.
+  Authored clipping
   remains supported, and `PPTX_TABLE_CELL_TEXT_CLIPPED` reports completely
   omitted cell text. DrawingML right-to-left grids position logical columns
   from the right edge, including merged cells and their borders.
