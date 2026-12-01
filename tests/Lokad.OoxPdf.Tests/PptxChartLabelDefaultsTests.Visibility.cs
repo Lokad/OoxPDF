@@ -11,13 +11,13 @@ internal static partial class PptxChartLabelDefaultsTests
 {
     // Independent Office controls cover these five families.
     // A key is an adornment of label text, not a standalone label unit.
-    private static readonly (string Input, int Keys, bool Stroke)[] VisibilityCases =
+    private static readonly (string Input, int Keys, bool Stroke, string[] UnformattedComponents)[] VisibilityCases =
     [
-        ("BuiltinPalettes/line-3.pptx", 18, true),
-        ("BuiltinPalettes/area-3.pptx", 18, false),
-        ("BuiltinPalettes/count-series-3.pptx", 18, false),
-        ("BuiltinPalettes/pie-vary.pptx", 6, false),
-        ("pptx-ladder-11-chart-scatter-clusters-port.pptx", 10, false)
+        ("BuiltinPalettes/line-3.pptx", 18, true, ["showPercent", "showBubbleSize"]),
+        ("BuiltinPalettes/area-3.pptx", 18, false, ["showPercent", "showBubbleSize"]),
+        ("BuiltinPalettes/count-series-3.pptx", 18, false, ["showPercent", "showBubbleSize"]),
+        ("BuiltinPalettes/pie-vary.pptx", 6, false, ["showBubbleSize"]),
+        ("pptx-ladder-11-chart-scatter-clusters-port.pptx", 10, false, ["showPercent"])
     ];
 
     public static void PptxEmptyDataLabelKeysPreserveDisabledContentAcrossPlotKinds()
@@ -27,7 +27,20 @@ internal static partial class PptxChartLabelDefaultsTests
             var disabled = RenderVisibilityCase(source.Input, key: false, value: false);
             var keyOnly = RenderVisibilityCase(source.Input, key: true, value: false);
             TestAssert.Equal(disabled.Content, keyOnly.Content);
-            TestAssert.Equal(disabled.Annotations.Count, keyOnly.Annotations.Count);
+            TestAssert.True(disabled.Annotations.SequenceEqual(keyOnly.Annotations), source.Input + ": key-only labels add no annotations.");
+
+            var baselineFills = PptxChartPaletteTests.ReadColoredPaints(keyOnly.Content, strokes: false).ToArray();
+            var baselineStrokes = PptxChartPaletteTests.ReadColoredPaints(keyOnly.Content, strokes: true).ToArray();
+            foreach (string component in source.UnformattedComponents)
+            {
+                var empty = RenderVisibilityCase(source.Input, key: true, value: false,
+                    labels => labels.Element(C + component)!.SetAttributeValue("val", "1"));
+                TestAssert.True(baselineFills.SequenceEqual(PptxChartPaletteTests.ReadColoredPaints(empty.Content, strokes: false)) &&
+                    baselineStrokes.SequenceEqual(PptxChartPaletteTests.ReadColoredPaints(empty.Content, strokes: true)),
+                    $"{source.Input}: {component} adds no key paint without formatted text.");
+                TestAssert.True(keyOnly.Annotations.SequenceEqual(empty.Annotations),
+                    $"{source.Input}: {component} adds no annotations without formatted text.");
+            }
         }
     }
 
@@ -68,32 +81,9 @@ internal static partial class PptxChartLabelDefaultsTests
         TestAssert.Equal(9, PptxChartPaletteTests.ReadColoredPaints(page.Content, strokes: true).Count());
     }
 
-    public static void PptxEmptyFormattedDataLabelsDoNotPaintKeys()
-    {
-        foreach (var (input, component) in new[] {
-            ("BuiltinPalettes/line-3.pptx", "showPercent"),
-            ("BuiltinPalettes/line-3.pptx", "showBubbleSize"),
-            ("BuiltinPalettes/area-3.pptx", "showPercent"),
-            ("BuiltinPalettes/area-3.pptx", "showBubbleSize"),
-            ("BuiltinPalettes/count-series-3.pptx", "showPercent"),
-            ("BuiltinPalettes/count-series-3.pptx", "showBubbleSize"),
-            ("BuiltinPalettes/pie-vary.pptx", "showBubbleSize"),
-            ("pptx-ladder-11-chart-scatter-clusters-port.pptx", "showPercent") })
-        {
-            var absent = RenderVisibilityCase(input, key: true, value: false);
-            var empty = RenderVisibilityCase(input, key: true, value: false,
-                labels => labels.Element(C + component)!.SetAttributeValue("val", "1"));
-            foreach (bool strokes in new[] { false, true })
-                TestAssert.True(PptxChartPaletteTests.ReadColoredPaints(absent.Content, strokes: strokes)
-                    .SequenceEqual(PptxChartPaletteTests.ReadColoredPaints(empty.Content, strokes: strokes)),
-                    input + ": a component with no formatted text cannot paint a standalone key.");
-        }
-    }
-
     private static PdfPage RenderVisibilityCase(string input, bool key, bool value, Action<XElement>? customize = null)
     {
-        string path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", input));
-        using var archive = ZipFile.OpenRead(path);
+        using var archive = ZipFile.OpenRead(TestFixtures.PublicCasePath(input));
         var parts = new Dictionary<string, byte[]>();
         foreach (var entry in archive.Entries)
         {
