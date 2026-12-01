@@ -630,12 +630,9 @@ internal sealed partial class DocxRenderer
         {
             DocxLayout displaced = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
                 headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations, floatingBands);
-            // Wrap is owned by physical drawings. A changed owner invalidates
-            // the band's position. Fragmented rows keep their existing fallback
-            // when their independent continuation planner crosses a band.
-            if (affectedDrawings.All(index => OwnsSamePageFrame(first.FloatingDrawings[index], displaced.FloatingDrawings[index])) &&
-                WrapBandsMatchPlacedPages(displaced, markupContext, floatingBands, cancellationToken))
-                return displaced;
+            if (WrapBandsMatchPlacedPages(displaced, markupContext, floatingBands, cancellationToken) &&
+                KeepAdmittedWrapFrames(first, displaced, affectedDrawings, cancellationToken) is { } admitted)
+                return admitted;
         }
 
         return headerDisplacementByPage.Values.All(value => value == 0d) && footerDisplacementByPage.Values.All(value => value == 0d)
@@ -646,7 +643,7 @@ internal sealed partial class DocxRenderer
     private static IReadOnlyDictionary<int, DocxPageWrapBands>? ResolveFloatingWrapBands(DocxDocument document, DocxLayout layout,
         DocxMarkupContext markupContext,
         IReadOnlyDictionary<int, double> headerDisplacements, IReadOnlyDictionary<int, double> footerDisplacements,
-        CancellationToken cancellationToken, out List<int> affectedDrawings)
+        CancellationToken cancellationToken, out List<(int Index, bool WrapsOwnLine)> affectedDrawings)
     {
         affectedDrawings = [];
         bool? separateHeaders = null;
@@ -705,6 +702,10 @@ internal sealed partial class DocxRenderer
 
             bool affectsColumn = false;
             top = Math.Min(top, frameTop);
+            bool intersectsSourceLine = UsesSourceLine(drawing) &&
+                drawing.VerticalReferenceTop is double sourceTop && drawing.VerticalReferenceBottom is double sourceBottom &&
+                top > sourceBottom && bottom < sourceTop;
+            bool wrapsSourceColumn = false;
             foreach (var column in page.ColumnFrames)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -734,8 +735,9 @@ internal sealed partial class DocxRenderer
                 }
                 else (bands.Vertical ??= []).Add(new(top, bottom));
                 affectsColumn = true;
+                wrapsSourceColumn |= page.ColumnFrames.Count == 1 || drawing.AnchorColumnIndex == column.Index;
             }
-            if (affectsColumn) affectedDrawings.Add(index);
+            if (affectsColumn) affectedDrawings.Add((index, intersectsSourceLine && wrapsSourceColumn));
         }
         if (bandsByPage is not null)
             foreach (var frame in bandsByPage.Values)
@@ -806,9 +808,41 @@ internal sealed partial class DocxRenderer
         return true;
     }
 
-    private static bool OwnsSamePageFrame(DocxFloatingDrawingLayout original, DocxFloatingDrawingLayout adjusted) =>
-        original.AnchorPageIndex == adjusted.AnchorPageIndex && original.AnchorColumnIndex == adjusted.AnchorColumnIndex &&
-        original.PlacedX == adjusted.PlacedX && original.PlacedTop == adjusted.PlacedTop;
+    private static DocxLayout? KeepAdmittedWrapFrames(DocxLayout first, DocxLayout displaced,
+        IReadOnlyList<(int Index, bool WrapsOwnLine)> affectedDrawings, CancellationToken cancellationToken)
+    {
+        DocxFloatingDrawingLayout[]? retained = null;
+        foreach (var (index, wrapsOwnLine) in affectedDrawings)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if ((uint)index >= (uint)displaced.FloatingDrawings.Count) return null;
+            var original = first.FloatingDrawings[index];
+            var placed = displaced.FloatingDrawings[index];
+            if (!ReferenceEquals(original.Drawing, placed.Drawing) || original.AnchorPageIndex != placed.AnchorPageIndex ||
+                original.AnchorColumnIndex != placed.AnchorColumnIndex)
+                return null;
+            if (original.PlacedX == placed.PlacedX && original.PlacedTop == placed.PlacedTop) continue;
+
+            if (!wrapsOwnLine || original.SourcePositionLine is not { } before || placed.SourcePositionLine is not { } after ||
+                before.SourceBlockIndex != after.SourceBlockIndex || before.SourceParagraphIndex != after.SourceParagraphIndex)
+                return null;
+
+            // A line can move out of its own exclusion without moving the
+            // source to another page or column. Keep the viewport used for
+            // admission, including the original line for Review projection.
+            retained ??= displaced.FloatingDrawings.ToArray();
+            retained[index] = original with
+            {
+                PageStartIndex = placed.PageStartIndex,
+                PageEndIndex = placed.PageEndIndex,
+                AnchorBlockVerticalTop = placed.AnchorBlockVerticalTop,
+                AnchorBlockVerticalBottom = placed.AnchorBlockVerticalBottom,
+                AnchorTextLine = placed.AnchorTextLine,
+                TextBoxLayout = placed.TextBoxLayout
+            };
+        }
+        return retained is null ? displaced : displaced with { FloatingDrawings = retained };
+    }
 
     private DocxMarkupContext ResolveEffectiveMarkupContext(DocxDocument document, CancellationToken cancellationToken = default)
     {
