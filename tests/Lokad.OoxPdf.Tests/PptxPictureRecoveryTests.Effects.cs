@@ -12,8 +12,10 @@ internal static partial class PptxPictureRecoveryTests
         foreach (bool cropped in new[] { false, true })
         foreach (string? local in new string?[] { null, "0.5" })
         {
-            var actual = SvgEffectParts("svg-only", new XElement(A + "alphaModFix", new XAttribute("amt", "25000")), local, nested, cropped);
-            var expected = SvgEffectParts("svg-only", null, local is null ? "0.25" : "0.125", nested, cropped);
+            var actual = SvgEffectParts("svg-only",
+                [new XElement(A + "alphaModFix", new XAttribute("amt", "50%")),
+                 new XElement(A + "alphaModFix", new XAttribute("amt", "50000"))], local, nested, cropped);
+            var expected = SvgEffectParts("svg-only", [], local is null ? "0.25" : "0.125", nested, cropped);
             byte[] actualPdf = ConvertFallback(actual, new RecoveryFontResolver(), out var diagnostics);
             byte[] expectedPdf = ConvertFallback(expected, new RecoveryFontResolver(), out var expectedDiagnostics);
             TestAssert.Equal(0, diagnostics.Count);
@@ -27,8 +29,8 @@ internal static partial class PptxPictureRecoveryTests
     {
         foreach (int opacity in new[] { 0, 100000 })
         {
-            var actual = SvgEffectParts("svg-only", new XElement(A + "alphaModFix", new XAttribute("amt", opacity)));
-            var expected = SvgEffectParts("svg-only", null, opacity == 0 ? "0" : null);
+            var actual = SvgEffectParts("svg-only", [new XElement(A + "alphaModFix", new XAttribute("amt", opacity))]);
+            var expected = SvgEffectParts("svg-only", [], opacity == 0 ? "0" : null);
             byte[] actualPdf = ConvertFallback(actual, new RecoveryFontResolver(), out var diagnostics);
             byte[] expectedPdf = ConvertFallback(expected, new RecoveryFontResolver(), out var expectedDiagnostics);
             TestAssert.Equal(0, diagnostics.Count);
@@ -42,11 +44,11 @@ internal static partial class PptxPictureRecoveryTests
         string[] effects = ["<a:grayscl/>", "<a:biLevel thresh=\"50000\"/>",
             "<a:lum bright=\"10000\" contrast=\"20000\"/>",
             "<a:duotone><a:srgbClr val=\"000000\"/><a:srgbClr val=\"FFFFFF\"/></a:duotone>"];
-        byte[] original = ConvertFallback(SvgEffectParts("svg-only", null), new RecoveryFontResolver(), out _);
+        byte[] original = ConvertFallback(SvgEffectParts("svg-only", []), new RecoveryFontResolver(), out _);
         foreach (string effect in effects)
         {
             XElement transform = XElement.Parse($"<root xmlns:a=\"{A}\">{effect}</root>").Elements().Single();
-            byte[] svg = ConvertFallback(SvgEffectParts("svg-only", transform), new RecoveryFontResolver(), out var diagnostics);
+            byte[] svg = ConvertFallback(SvgEffectParts("svg-only", [transform]), new RecoveryFontResolver(), out var diagnostics);
             TestAssert.True(svg.AsSpan().SequenceEqual(original), "Unsupported vector recolor retains the authored vector paint.");
             var warning = diagnostics.Single();
             TestAssert.Equal("PPTX_UNSUPPORTED_IMAGE_RECOLOR", warning.Id);
@@ -55,18 +57,18 @@ internal static partial class PptxPictureRecoveryTests
 
             // A usable authored raster preview remains the preferred source and
             // keeps the existing managed recolor implementation.
-            ConvertFallback(SvgEffectParts("valid", new XElement(transform)), new RecoveryFontResolver(), out var previewDiagnostics);
+            ConvertFallback(SvgEffectParts("valid", [new XElement(transform)]), new RecoveryFontResolver(), out var previewDiagnostics);
             TestAssert.True(previewDiagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_IMAGE_RECOLOR"),
                 "Supported preview recoloring must not inherit the vector fallback diagnostic.");
         }
     }
 
-    private static Dictionary<string, byte[]> SvgEffectParts(string variant, XElement? effect,
+    private static Dictionary<string, byte[]> SvgEffectParts(string variant, XElement[] effects,
         string? rootOpacity = null, bool nested = false, bool cropped = false)
     {
         var parts = FallbackParts(variant, cropped: cropped);
         var slide = XDocument.Parse(Encoding.UTF8.GetString(parts["ppt/slides/slide1.xml"]));
-        if (effect is not null) slide.Descendants(A + "blip").Single().Add(effect);
+        if (effects.Length > 0) slide.Descendants(A + "blip").Single().Add(effects);
         parts["ppt/slides/slide1.xml"] = TestFixtures.Utf8(slide.ToString());
         string opacity = rootOpacity is null ? "" : $" opacity=\"{rootOpacity}\"";
         string paint = "<rect width=\"70\" height=\"100\" fill=\"red\"/><rect x=\"30\" width=\"70\" height=\"100\" fill=\"red\"/>" +

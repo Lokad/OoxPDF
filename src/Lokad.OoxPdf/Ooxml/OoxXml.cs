@@ -43,8 +43,18 @@ internal static class OoxXml
 
     public static double ReadDrawingPictureOpacity(XElement? blip, out string? amount)
     {
-        amount = (string?)blip?.Element(DrawingNamespace + "alphaModFix")?.Attribute("amt");
-        return TryParsePercentage(amount, out double opacity) ? Math.Clamp(opacity, 0d, 1d) : 1d;
+        XName modifierName = DrawingNamespace + "alphaModFix";
+        XElement? first = blip?.Element(modifierName);
+        // Keep the first authored token for inspection. Each fixed modifier
+        // scales the alpha left by the preceding modifiers.
+        amount = (string?)first?.Attribute("amt");
+        double opacity = ReadScale(amount);
+        foreach (XElement modifier in first?.ElementsAfterSelf(modifierName) ?? [])
+            opacity *= ReadScale((string?)modifier.Attribute("amt"));
+        return opacity;
+
+        static double ReadScale(string? value) =>
+            TryParsePercentage(value, out double scale) ? Math.Clamp(scale, 0d, 1d) : 1d;
     }
 
     // DrawingML accepts thousandths of a percent or a decimal percent literal.

@@ -219,10 +219,17 @@ internal static class DocxImagesTests
             """;
         foreach (bool anchored in new[] { false, true })
         foreach (bool preview in new[] { false, true })
-        foreach (var (amount, opacity) in new[] { ("50000", .5d), ("50%", .5d), ("0%", 0d), ("invalid", 1d) })
+        foreach (var (effects, opacity) in new[]
         {
-            string input = WriteSvgDocxFixture(preview ? "<svg" : vector, anchored: anchored,
-                blipEffects: $"""<a:alphaModFix amt="{amount}"/>""");
+            ("""<a:alphaModFix amt="50000"/>""", .5d),
+            ("""<a:alphaModFix amt="50%"/>""", .5d),
+            ("""<a:alphaModFix amt="0%"/>""", 0d),
+            ("""<a:alphaModFix amt="invalid"/>""", 1d),
+            ("""<a:alphaModFix amt="100000"/><a:alphaModFix amt="50%"/>""", .5d),
+            ("""<a:alphaModFix amt="invalid"/><a:alphaModFix amt="50000"/>""", .5d)
+        })
+        {
+            string input = WriteSvgDocxFixture(preview ? "<svg" : vector, anchored: anchored, blipEffects: effects);
             try
             {
                 var mode = OoxPdfDocxMarkupMode.Final;
