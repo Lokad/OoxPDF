@@ -1255,6 +1255,70 @@ internal static partial class PptxChartsTests
         TestAssert.DoesNotContain("-1 w", invalid);
     }
 
+    public static void PptxChartLocalColorMapPreservesCategoryLabelInk()
+    {
+        const string chartPart = "ppt/charts/chart1.xml";
+        const string captionPaint = "0.969 0.588 0.275 rg";
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        var template = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-11-composite-two-charts-port.pptx"),
+            "78D39BAA0979E1421E5868760F8BB004665E2D17FDE23504A0EF8CC4B76EE37F");
+        XElement masterMap = XDocument.Parse(Encoding.UTF8.GetString(template["ppt/slideMasters/slideMaster1.xml"]))
+            .Root!.Element(p + "clrMap")!;
+        PptxInheritanceFixture.Edit(template, "ppt/slides/slide1.xml", xml =>
+        {
+            var slideMap = new XElement(a + "overrideClrMapping", masterMap.Attributes());
+            slideMap.SetAttributeValue("accent6", "lt1");
+            xml.Root!.Element(p + "clrMapOvr")!.ReplaceNodes(slideMap);
+        });
+        PptxInheritanceFixture.Edit(template, chartPart, xml =>
+            xml.Root!.Element(c + "chart")!.AddBeforeSelf(new XElement(c + "clrMapOvr", masterMap.Attributes())));
+
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        PdfPage literal = RenderCaptions(new XElement(a + "srgbClr", new XAttribute("val", "F79646")));
+        PdfPage local = RenderCaptions(new XElement(a + "schemeClr", new XAttribute("val", "accent6")), checkScene: true);
+        TestAssert.Equal(literal.Content, local.Content);
+
+        var frames = DocxNoteClippingTests.ReadPhysicalPaintFrames(local)
+            .Where(frame => frame.Block.StartsWith("BT", StringComparison.Ordinal) &&
+                frame.Block.Contains("/CCA", StringComparison.Ordinal)).ToArray();
+        TestAssert.Equal(3, frames.Length);
+        TestAssert.True(frames.All(frame => frame.Block.Split('\n').Any(line => line.TrimEnd('\r') == captionPaint)),
+            "All three category captions must paint with the chart's contrasting color.");
+        PortableRenderingTests.ReadPaintedSourceLabels(local, ["Jan", "Feb", "Mar"]);
+        TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(local, "Share").SequenceEqual(
+            PortableRenderingTests.ReadPaintedSourceLabel(literal, "Share")),
+            "The sibling chart keeps its visible title and glyph origins.");
+
+        PdfPage RenderCaptions(XElement color, bool checkScene = false)
+        {
+            var parts = new Dictionary<string, byte[]>(template, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, chartPart, xml =>
+                xml.Descendants(c + "catAx").Single().Element(c + "tickLblPos")!.AddAfterSelf(
+                    new XElement(c + "txPr", new XElement(a + "bodyPr"), new XElement(a + "lstStyle"),
+                        new XElement(a + "p", new XElement(a + "pPr", new XElement(a + "defRPr",
+                            new XElement(a + "solidFill", color))), new XElement(a + "endParaRPr")))));
+            PdfPage? page = null;
+            PptxInheritanceFixture.WithDeck(parts, (document, package) =>
+            {
+                if (checkScene)
+                {
+                    PptxSceneSlide slide = new PptxSceneBuilder().Build(document, package, default).Slides.Single();
+                    var charts = slide.SlideNodes.Select(node => node.Chart).OfType<PptxSceneChart>().ToArray();
+                    TestAssert.Equal(2, charts.Length);
+                    TestAssert.Equal((RgbColor?)new RgbColor(247, 150, 70),
+                        charts[0].Axes.Single(axis => axis.AxisKind == PptxSceneChartAxisKind.Category).TextStyle.Color);
+                    TestAssert.Equal("lt1", slide.SlideColorMap.ResolveSchemeColor("accent6"));
+                    TestAssert.True(ReferenceEquals(slide.SlideColorMap, charts[1].ColorMap),
+                        "A chart override must stay with its chart.");
+                }
+                page = new PptxRenderer(fonts).RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+            });
+            return page ?? throw new InvalidOperationException("The composed chart color control produced no page.");
+        }
+    }
+
     private static void AssertLineProbeAxisStroke(string pdf, bool horizontal, string? color, string? width)
     {
         MatchCollection strokes = Regex.Matches(pdf,

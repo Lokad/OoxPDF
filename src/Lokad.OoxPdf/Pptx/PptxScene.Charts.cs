@@ -11,7 +11,7 @@ internal sealed partial class PptxSceneBuilder
         XElement frame,
         OoxPackage package,
         PptxTheme theme,
-        PptxColorMap colorMap,
+        PptxColorMap sourceColorMap,
         IReadOnlyDictionary<string, OoxRelationship> relationships,
         CancellationToken cancellationToken)
     {
@@ -30,6 +30,8 @@ internal sealed partial class PptxSceneBuilder
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            XElement? chartSpace = chartXml?.Root;
+            PptxColorMap colorMap = PptxColorMap.FromElement(chartSpace?.Element(ChartNamespace + "clrMapOvr"), sourceColorMap);
             IReadOnlyDictionary<string, OoxRelationship> chartRelationships = chartPart is null
                 ? new Dictionary<string, OoxRelationship>(StringComparer.Ordinal)
                 : package.GetRelationshipDictionary(chartPart.Name, cancellationToken);
@@ -48,7 +50,6 @@ internal sealed partial class PptxSceneBuilder
             XElement? plotArea = chartXml?.Descendants(ChartNamespace + "plotArea").FirstOrDefault();
             IReadOnlyList<PptxSceneChartPlot> plots = ReadChartPlots(plotArea, theme, colorMap);
             cancellationToken.ThrowIfCancellationRequested();
-            XElement? chartSpace = chartXml?.Root;
             string legacyStyleValue = ReadChartElementValue(chartSpace, "style");
             int? preferredGalleryStyle = OoxMarkupCompatibility.ReadPreferredChartGalleryStyle(chartSpace);
             int? galleryStyle = preferredGalleryStyle - 100;
