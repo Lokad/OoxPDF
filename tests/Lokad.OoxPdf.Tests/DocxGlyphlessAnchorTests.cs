@@ -751,6 +751,22 @@ internal static class DocxGlyphlessAnchorTests
             "Following lines keep the established printed pitch.");
         TestAssert.Equal(openingOverlap[1].Content, openingWrap[1].Content);
 
+        document.Descendants(w + "sectPr").Single().Add(new XElement(w + "cols",
+            new XAttribute(w + "num", 2), new XAttribute(w + "space", 720)));
+        source.AddAfterSelf(new XElement(w + "p", new XElement(w + "pPr", new XElement(space)),
+            new XElement(w + "r", new XElement(w + "br", new XAttribute(w + "type", "column"))),
+            new XElement(w + "r", new XElement(w + "t", "ADJACENT COLUMN LABEL"))));
+        anchor.Element(wp + "positionH")!.Element(wp + "posOffset")!.SetValue(36 * 12700);
+        anchor.Element(wp + "positionV")!.Element(wp + "posOffset")!.SetValue(60 * 12700);
+        anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 220 * 12700), new XAttribute("cy", 56 * 12700));
+        var columnLiteral = Render(Write("wrapNone", 1120), resolver,
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var columnWrap = Render(Write("wrapTopAndBottom", 0), resolver,
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        TestAssert.Equal(2, columnWrap.Length);
+        TestAssert.Equal(columnLiteral[0].Content, columnWrap[0].Content);
+        TestAssert.Equal(columnLiteral[1].Content, columnWrap[1].Content);
+
         string Write(string wrapMode, int before)
         {
             wrap.Name = wp + wrapMode;
