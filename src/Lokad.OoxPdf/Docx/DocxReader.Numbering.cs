@@ -460,11 +460,9 @@ internal sealed partial class DocxReader
 
     private static DocxNumberingIndent ReadNumberingIndent(XElement level)
     {
-        XElement? indent = level
-            .Element(WordprocessingNamespace + "pPr")
-            ?.Element(WordprocessingNamespace + "ind");
-        XElement? numberingTab = level
-            .Element(WordprocessingNamespace + "pPr")
+        XElement? properties = level.Element(WordprocessingNamespace + "pPr");
+        XElement? indent = properties?.Element(WordprocessingNamespace + "ind");
+        XElement? numberingTab = properties
             ?.Element(WordprocessingNamespace + "tabs")
             ?.Elements(WordprocessingNamespace + "tab")
             .FirstOrDefault(tab => string.Equals(
@@ -480,8 +478,6 @@ internal sealed partial class DocxReader
             ReadLogicalStartValue(indent),
             ReadLogicalEndValue(indent),
             (string?)indent?.Attribute(WordprocessingNamespace + "firstLine"),
-            (string?)indent?.Attribute(WordprocessingNamespace + "hanging"),
-            (string?)numberingTab?.Attribute(WordprocessingNamespace + "val"),
-            (string?)numberingTab?.Attribute(WordprocessingNamespace + "pos"));
+            (string?)indent?.Attribute(WordprocessingNamespace + "hanging"));
     }
 }

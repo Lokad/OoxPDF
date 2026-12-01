@@ -473,11 +473,9 @@ internal sealed record DocxNumberingIndent(
     string? LeftValue,
     string? RightValue,
     string? FirstLineValue,
-    string? HangingValue,
-    string? NumberingTabValue,
-    string? NumberingTabPositionValue)
+    string? HangingValue)
 {
-    public static DocxNumberingIndent Empty { get; } = new(null, null, null, null, null, null, null, null, null, null, null);
+    public static DocxNumberingIndent Empty { get; } = new(null, null, null, null, null, null, null, null, null);
 }
 
 // R17: parsed run vertical alignment. The raw w:val spelling stays on

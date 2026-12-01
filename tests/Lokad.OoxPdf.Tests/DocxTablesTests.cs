@@ -304,7 +304,7 @@ internal static class DocxTablesTests
             "tab",
             "7",
             0,
-            new DocxNumberingIndent(36d, null, 6d, 18d, 54d, "720", null, "120", "360", "num", "1080"),
+            new DocxNumberingIndent(36d, null, 6d, 18d, 54d, "720", null, "120", "360"),
             DocxTextRunStyle.Empty);
         DocxParagraph cellParagraph = DocxTests.CreateDocxLayoutParagraph("Cell 42", fontSize: 9d, lineSpacingPoints: 10d) with
         {
