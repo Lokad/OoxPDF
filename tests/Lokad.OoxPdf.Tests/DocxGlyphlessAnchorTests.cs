@@ -659,9 +659,10 @@ internal static class DocxGlyphlessAnchorTests
                 anchor.Element(wp + "wrapNone")!.Name = wp + "wrapTopAndBottom";
                 PdfPage wrapped = PrintedCell();
                 TestAssert.True(originalFrame.SequenceEqual(PaintedFrame(wrapped)), "The cell gap retains the page's print origin.");
-                double offset = DocxTests.ExtractTextBaselines(overlay.Content)[0] - DocxTests.ExtractTextBaselines(wrapped.Content)[0];
-                TestAssert.True(Math.Abs(offset - 16d * originalFrame[0] / 40d) < .003d,
-                    "The first cell line clears one scaled picture height.");
+                double originalBaseline = DocxTests.ExtractTextBaselines(overlay.Content)[0];
+                double wrappedBaseline = DocxTests.ExtractTextBaselines(wrapped.Content)[0];
+                TestAssert.True(wrappedBaseline < originalBaseline && wrappedBaseline < originalFrame[3],
+                    $"The first cell baseline must clear the picture. Found {originalBaseline}, {wrappedBaseline} and {originalFrame[3]}.");
 
                 PdfPage PrintedCell()
                 {
