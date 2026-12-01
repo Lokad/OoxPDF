@@ -1856,6 +1856,48 @@ internal sealed partial class DocxLayoutEngine
                     int referenceLine = 0;
                     double measuredWidth = width;
                     int? admittedLineCount = null;
+
+                    (DocxMeasuredInlineLine Line, DocxLineHeightProfile? Profile, double FontSize,
+                        double X, double Width, double Top)? MeasureLine(
+                        DocxInlineSourceCursor from, double top, IReadOnlyList<DocxSideWrapBand>? sideBands)
+                    {
+                        double inset = from.LineIndex == 0 ? firstInset : nextInset;
+                        double frameWidth = width;
+                        double slotHeight = 0d;
+                        double? clearance = null;
+                        while (true)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            double lineWidth = Math.Max(1d, frameWidth - inset - rightInset);
+                            if (!TryGetNextOrderedInlineLine(bound, from, lineWidth,
+                                    Math.Max(1d, frameWidth - nextInset - rightInset), cancellationToken, out var next,
+                                    physicalTextBaselineInset: baseInset * paragraphSpacingScale) ||
+                                clearance is not null && !FitsLineWidth(next.Advance, lineWidth))
+                            {
+                                if (clearance is not double clearTop) return null;
+                                // Keep the entire inline atom and try the first
+                                // lower frame before advancing to another page.
+                                top = clearTop;
+                                frameWidth = width;
+                                slotHeight = 0d;
+                                clearance = null;
+                                continue;
+                            }
+
+                            var shaped = ResolveOrderedBodyLine(paragraph, next, textMeasurer, paragraphSpacingScale, baseInset);
+                            if (sideBands is null)
+                                return (shaped.Line, shaped.Profile, shaped.FontSize, x, frameWidth, top);
+                            slotHeight = Math.Max(slotHeight, shaped.Line.OccupiedHeight);
+                            var frame = ResolveBodySideFrame(sideBands, ResolveBodyWrapCursor(top, slotHeight),
+                                slotHeight, inset + rightInset + 1d);
+                            if (frame.Width == frameWidth)
+                                return (shaped.Line, shaped.Profile, shaped.FontSize, frame.X, frame.Width, frame.Top);
+                            top = frame.Top;
+                            frameWidth = frame.Width;
+                            clearance = frame.ClearTop;
+                        }
+                    }
+
                     while (!sourceCursor.IsComplete(atoms))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -1867,7 +1909,7 @@ internal sealed partial class DocxLayoutEngine
                             continue;
                         }
                         int index = sourceCursor.LineIndex;
-                        double textInset = index == 0 ? firstInset : nextInset;
+                        var sideBands = ResolveBodyWrapBands()?.Side;
                         // Preparation admitted only fields whose inputs are
                         // available here. Losing one is an internal invariant.
                         if (boundPage != CurrentPageNumber())
@@ -1883,7 +1925,7 @@ internal sealed partial class DocxLayoutEngine
                             // Only the fitting fragment and up to two following
                             // lines can affect head/tail admission. Do not wrap
                             // the entire remaining paragraph after every frame.
-                            bool initialWrap = index == 0 && width == measuredWidth && ReferenceEquals(bound, atoms);
+                            bool initialWrap = sideBands is null && index == 0 && width == measuredWidth && ReferenceEquals(bound, atoms);
                             var previewCursor = sourceCursor;
                             double bottom = cursorY;
                             int remaining = 0, fitting = 0;
@@ -1891,18 +1933,20 @@ internal sealed partial class DocxLayoutEngine
                             while (!previewCursor.IsComplete(atoms))
                             {
                                 cancellationToken.ThrowIfCancellationRequested();
-                                DocxMeasuredInlineLine? pending;
-                                if (initialWrap) pending = measured[remaining];
-                                else if (!TryGetNextOrderedInlineLine(bound, previewCursor,
-                                    Math.Max(1d, width - (previewCursor.LineIndex == 0 ? firstInset : nextInset) - rightInset),
-                                    Math.Max(1d, width - nextInset - rightInset), cancellationToken, out pending,
-                                    physicalTextBaselineInset: baseInset * paragraphSpacingScale))
+                                DocxMeasuredInlineLine pending;
+                                if (initialWrap)
+                                    pending = ResolveOrderedBodyLine(paragraph, measured[remaining], textMeasurer,
+                                        paragraphSpacingScale, baseInset).Line;
+                                else if (MeasureLine(previewCursor, bottom, sideBands) is { } preview)
+                                {
+                                    pending = preview.Line;
+                                    if (!full) bottom = preview.Top;
+                                }
+                                else
                                 {
                                     supportedPreview = false;
                                     break; // An unfit atomic item retains its existing placement fallback.
                                 }
-                                pending = ResolveOrderedBodyLine(paragraph, pending, textMeasurer,
-                                    paragraphSpacingScale, baseInset).Line;
                                 remaining++;
                                 full |= bottom - pending.OccupiedHeight < CurrentParagraphFrameBottom(
                                     pending.EndCursor.IsComplete(atoms) ? spacingProfile.ParagraphAfterSpacing : 0d);
@@ -1920,10 +1964,7 @@ internal sealed partial class DocxLayoutEngine
                                 if (admittedLineCount == 0) continue;
                             }
                         }
-                        bool hasLine = TryGetNextOrderedInlineLine(bound, sourceCursor,
-                            Math.Max(1d, width - textInset - rightInset), Math.Max(1d, width - nextInset - rightInset),
-                            cancellationToken, out var line, physicalTextBaselineInset: baseInset * paragraphSpacingScale);
-                        if (!hasLine || line is null)
+                        if (MeasureLine(sourceCursor, cursorY, sideBands) is not { } bodyLine)
                         {
                             // An atomic item may fit the paragraph's initial
                             // column but not a narrower continuation column.
@@ -1933,6 +1974,7 @@ internal sealed partial class DocxLayoutEngine
                             admittedLineCount = null;
                             continue;
                         }
+                        var line = bodyLine.Line;
                         if (line.DisplayAlignment == DocxMathDisplayAlignment.CenterGroup)
                         {
                             // Resumed wrapping can change line counts, but pure math
@@ -1946,12 +1988,10 @@ internal sealed partial class DocxLayoutEngine
                             if (referenceLine < measured.Count && measured[referenceLine].EndCursor.AtomIndex == line.EndCursor.AtomIndex)
                                 line = line with { DisplayGroupAdvance = measured[referenceLine].DisplayGroupAdvance };
                         }
-                        var bodyLine = ResolveOrderedBodyLine(paragraph, line, textMeasurer, paragraphSpacingScale, baseInset);
-                        line = bodyLine.Line;
                         var bodyLineProfile = bodyLine.Profile ?? lineHeightProfile;
                         if (completeFootnoteAdmission is not null)
                             RegisterInFlightFootnotesForSourceBlock(elementIndex, line.Fragments.SelectMany(fragment => fragment.Text));
-                        cursorY = ResolveBodyWrapCursor(cursorY, line.OccupiedHeight);
+                        cursorY = ResolveBodyWrapCursor(bodyLine.Top, line.OccupiedHeight);
                         if (cursorY - line.OccupiedHeight < CurrentParagraphFrameBottom(
                             line.EndCursor.IsComplete(atoms) ? spacingProfile.ParagraphAfterSpacing : 0d) &&
                             (HasCurrentColumnContent() || CanDrainFootnoteReserve()))
@@ -1962,11 +2002,11 @@ internal sealed partial class DocxLayoutEngine
                             continue; // Admission did not consume any source or bind its counters.
                         }
                         double inset = index == 0 ? firstInset : nextInset;
-                        double available = Math.Max(1d, width - inset - rightInset);
+                        double available = Math.Max(1d, bodyLine.Width - inset - rightInset);
                         double align = ResolveOrderedInlineAlignment(line, effective.Alignment, available);
                         line = BindOrderedDrawingPositions(line, orderedDrawingPositions, ref nextDrawingPosition,
                             cancellationToken);
-                        var placed = PlaceOrderedInlineLine(paragraph, line, x + inset + align, x, cursorY - anchorInset,
+                        var placed = PlaceOrderedInlineLine(paragraph, line, bodyLine.X + inset + align, bodyLine.X, cursorY - anchorInset,
                             bodyLine.FontSize, paragraphSpacingScale, pages.Count + 1, elementIndex, 0, index,
                             DocxStoryId.Body(), cancellationToken);
                         currentItems.Add(placed.Line with
@@ -1975,7 +2015,7 @@ internal sealed partial class DocxLayoutEngine
                             // An object-only row uses its occupied top instead;
                             // undo this container's baseline shift in that map.
                             SourceBaselineOffset = DocxInlineLineGeometry.HasTextOrMath(placed.Line) ? 0d : -anchorInset,
-                            ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, HasFollowingParagraphShading(document.BodyElements, elementIndex), x, width, placed.Line.X,
+                            ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, HasFollowingParagraphShading(document.BodyElements, elementIndex), bodyLine.X, bodyLine.Width, placed.Line.X,
                                 line.BaselineInset, line.OccupiedHeight, paragraphSpacingScale,
                                 line.EndCursor.IsComplete(atoms) ? spacingProfile.ParagraphAfterSpacing : 0d,
                                 index == 0 ? ResolveParagraphShadingBeforeSpacing(previousParagraph, paragraph, spacingProfile) : 0d),
