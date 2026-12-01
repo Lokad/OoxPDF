@@ -26,17 +26,12 @@ internal sealed record PptxSceneTextBody(
     bool HasUnsupportedTextOrientation,
     IReadOnlyList<PptxSceneTextParagraph> Paragraphs);
 
-internal sealed record PptxSceneCascadeLayer(
-    string Name,
-    string Kind,
-    XElement? Source);
-
 internal sealed record PptxSceneTextParagraph(
     XElement? Properties,
     XElement? EndParagraphProperties,
     int Level,
     IReadOnlyList<PptxSceneTextRun> Runs,
-    IReadOnlyList<PptxSceneCascadeLayer> CascadeLayers,
+    IReadOnlyList<PptxParagraphStyleLayer> CascadeLayers,
     XElement? Source);
 
 internal sealed record PptxSceneTextRun(string Text);

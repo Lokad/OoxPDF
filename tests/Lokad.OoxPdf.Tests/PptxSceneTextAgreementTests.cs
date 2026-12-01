@@ -76,7 +76,7 @@ internal static class PptxSceneTextAgreementTests
         for (int index = 0; index < sceneParagraph.CascadeLayers.Count; index++)
         {
             TestAssert.Equal(snapshotParagraph.CascadeLayerNames[index], sceneParagraph.CascadeLayers[index].Name);
-            TestAssert.Equal(snapshotParagraph.CascadeLayerKinds[index], sceneParagraph.CascadeLayers[index].Kind);
+            TestAssert.Equal(snapshotParagraph.CascadeLayerKinds[index], sceneParagraph.CascadeLayers[index].Kind.ToString());
         }
         TestAssert.True(sceneParagraph.CascadeLayers.Any(layer => layer.Name == "layout.placeholder.lstStyle"),
             "Expected the matched placeholder to retain the layout placeholder list-style layer.");

@@ -594,58 +594,14 @@ internal sealed partial class PptxRenderer
             XElement? paragraphProperties = paragraph.Element(DrawingNamespace + "pPr");
             int paragraphLevel = PptxTextStyleInheritance.ReadParagraphLevel(paragraphProperties);
             string levelName = PptxTextStyleInheritance.ParagraphLevelName(paragraphLevel);
-            PptxParagraphStyleCascade cascade = BuildParagraphStyleCascade(levelName);
+            var cascade = new PptxParagraphStyleCascade(levelName, PptxTextStyleInheritance.ReadParagraphLayers(
+                shape, textBody, inheritedPlaceholders, placeholderSources, defaultTextStyle, levelName));
             paragraphs.Add(BuildParagraphModel(paragraph, paragraphProperties, paragraph.Element(DrawingNamespace + "endParaRPr"),
                 paragraphLevel, cascade, theme, colorMap, slideNumber, bodyProperties, bodyProperties.FontScale,
                 compatibleDefaultLineSpacingFactor, shapeFontPaint, tableStyleTextStyle, disableZeroKerning));
         }
 
         return paragraphs;
-
-
-        PptxParagraphStyleCascade BuildParagraphStyleCascade(string levelName)
-        {
-            var layers = new List<PptxParagraphStyleLayer>
-            {
-                new(
-                    "shape.lstStyle",
-                    PptxParagraphStyleLayerKind.ShapeListStyle,
-                    PptxTextStyleInheritance.FindParagraphStyle(textBody.Element(DrawingNamespace + "lstStyle"), levelName))
-            };
-            layers.AddRange(inheritedPlaceholders
-                .Select((placeholder, index) => new PptxParagraphStyleLayer(
-                    InheritedPlaceholderLayerName(placeholder, index, placeholderSources.Count),
-                    InheritedPlaceholderLayerKind(placeholder, index, placeholderSources.Count),
-                    PptxTextStyleInheritance.FindParagraphStyle(
-                        placeholder.Element(PresentationNamespace + "txBody")?.Element(DrawingNamespace + "lstStyle"), levelName)))
-                .Reverse());
-            layers.Add(new PptxParagraphStyleLayer(
-                "inherited.txStyle",
-                PptxParagraphStyleLayerKind.InheritedTextStyle,
-                PptxTextStyleInheritance.FindInheritedTextStyle(shape, placeholderSources, levelName)));
-            layers.Add(new PptxParagraphStyleLayer(
-                "defaultTextStyle",
-                PptxParagraphStyleLayerKind.DefaultTextStyle,
-                PptxTextStyleInheritance.FindParagraphStyle(defaultTextStyle, levelName)));
-            return new PptxParagraphStyleCascade(levelName, layers);
-
-            PptxParagraphStyleLayerKind InheritedPlaceholderLayerKind(XElement placeholder, int sourceIndex, int sourceCount)
-            {
-                return PptxTextStyleInheritance.PlaceholderListStyleLayerKindName(placeholder, sourceIndex, sourceCount) switch
-                {
-                    "MasterPlaceholderListStyle" => PptxParagraphStyleLayerKind.MasterPlaceholderListStyle,
-                    "LayoutPlaceholderListStyle" => PptxParagraphStyleLayerKind.LayoutPlaceholderListStyle,
-                    _ => PptxParagraphStyleLayerKind.InheritedPlaceholderListStyle,
-                };
-            }
-
-            string InheritedPlaceholderLayerName(XElement placeholder, int sourceIndex, int sourceCount)
-            {
-                return PptxTextStyleInheritance.PlaceholderListStyleLayerName(placeholder, sourceIndex, sourceCount);
-            }
-        }
-
-
     }
 
     // The scene retains the paragraph cascade, including its placeholder and master sources.
@@ -669,9 +625,7 @@ internal sealed partial class PptxRenderer
             XElement paragraph = sceneParagraph.Source;
             XElement? paragraphProperties = sceneParagraph.Properties;
             string levelName = PptxTextStyleInheritance.ParagraphLevelName(sceneParagraph.Level);
-            var cascade = new PptxParagraphStyleCascade(
-                levelName,
-                sceneParagraph.CascadeLayers.Select(layer => new PptxParagraphStyleLayer(layer.Name, SceneCascadeLayerKind(layer.Kind), layer.Source)).ToList());
+            var cascade = new PptxParagraphStyleCascade(levelName, sceneParagraph.CascadeLayers);
             paragraphs.Add(BuildParagraphModel(paragraph, paragraphProperties, sceneParagraph.EndParagraphProperties,
                 sceneParagraph.Level, cascade, theme, colorMap, slideNumber, frameModel.BodyProperties, frameModel.FontScale,
                 compatibleDefaultLineSpacingFactor, frameModel.ShapeFontPaint, default, disableZeroKerning));
@@ -772,20 +726,6 @@ internal sealed partial class PptxRenderer
         }
 
         return runs;
-    }
-
-    private static PptxParagraphStyleLayerKind SceneCascadeLayerKind(string kind)
-    {
-        return kind switch
-        {
-            "ShapeListStyle" => PptxParagraphStyleLayerKind.ShapeListStyle,
-            "MasterPlaceholderListStyle" => PptxParagraphStyleLayerKind.MasterPlaceholderListStyle,
-            "LayoutPlaceholderListStyle" => PptxParagraphStyleLayerKind.LayoutPlaceholderListStyle,
-            "InheritedPlaceholderListStyle" => PptxParagraphStyleLayerKind.InheritedPlaceholderListStyle,
-            "InheritedTextStyle" => PptxParagraphStyleLayerKind.InheritedTextStyle,
-            "DefaultTextStyle" => PptxParagraphStyleLayerKind.DefaultTextStyle,
-            _ => throw new InvalidOperationException("Unknown scene cascade layer kind."),
-        };
     }
 
     internal static async ValueTask<IReadOnlyList<PptxPositionedTextSpan>> BuildSceneFedTextSpansAsync(

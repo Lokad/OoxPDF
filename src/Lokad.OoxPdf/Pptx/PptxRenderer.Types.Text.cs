@@ -387,22 +387,6 @@ internal sealed partial class PptxRenderer
         }
     }
 
-    private enum PptxParagraphStyleLayerKind
-    {
-        ShapeListStyle,
-        InheritedPlaceholderListStyle,
-        MasterPlaceholderListStyle,
-        LayoutPlaceholderListStyle,
-        InheritedTextStyle,
-        DefaultTextStyle,
-        ParagraphProperties
-    }
-
-    private sealed record PptxParagraphStyleLayer(
-        string Name,
-        PptxParagraphStyleLayerKind Kind,
-        XElement? Source);
-
     internal sealed record PptxTextRunModel(
         int RunIndex,
         PptxTextRunKind Kind,

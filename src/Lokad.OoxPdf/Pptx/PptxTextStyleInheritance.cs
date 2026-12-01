@@ -5,6 +5,19 @@ using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
 namespace Lokad.OoxPdf.Pptx;
 
+internal enum PptxParagraphStyleLayerKind
+{
+    ShapeListStyle,
+    InheritedPlaceholderListStyle,
+    MasterPlaceholderListStyle,
+    LayoutPlaceholderListStyle,
+    InheritedTextStyle,
+    DefaultTextStyle,
+    ParagraphProperties
+}
+
+internal sealed record PptxParagraphStyleLayer(string Name, PptxParagraphStyleLayerKind Kind, XElement? Source);
+
 internal static class PptxTextStyleInheritance
 {
     public static int ReadParagraphLevel(XElement? paragraphProperties) =>
@@ -13,7 +26,37 @@ internal static class PptxTextStyleInheritance
     public static string ParagraphLevelName(int level) =>
         "lvl" + (Math.Clamp(level, 0, 8) + 1).ToString(CultureInfo.InvariantCulture) + "pPr";
 
-    public static XElement? FindInheritedTextStyle(XElement shape, IReadOnlyList<XDocument> placeholderSources, string levelName)
+    public static IReadOnlyList<PptxParagraphStyleLayer> ReadParagraphLayers(XElement shape, XElement textBody,
+        IReadOnlyList<XElement> placeholders, IReadOnlyList<XDocument> placeholderSources, XElement? defaultTextStyle,
+        string levelName)
+    {
+        var layers = new List<PptxParagraphStyleLayer>
+        {
+            new("shape.lstStyle", PptxParagraphStyleLayerKind.ShapeListStyle,
+                FindParagraphStyle(textBody.Element(DrawingNamespace + "lstStyle"), levelName))
+        };
+        for (int index = placeholders.Count - 1; index >= 0; index--)
+        {
+            XElement placeholder = placeholders[index];
+            var kind = ReadPlaceholderLayerKind(placeholder, index, placeholderSources.Count);
+            string name = kind switch
+            {
+                PptxParagraphStyleLayerKind.MasterPlaceholderListStyle => "master.placeholder.lstStyle",
+                PptxParagraphStyleLayerKind.LayoutPlaceholderListStyle => "layout.placeholder.lstStyle",
+                _ => $"inherited.placeholder[{index}].lstStyle"
+            };
+            XElement? styles = placeholder.Element(PresentationNamespace + "txBody")?.Element(DrawingNamespace + "lstStyle");
+            layers.Add(new(name, kind, FindParagraphStyle(styles, levelName)));
+        }
+
+        layers.Add(new("inherited.txStyle", PptxParagraphStyleLayerKind.InheritedTextStyle,
+            FindInheritedTextStyle(shape, placeholderSources, levelName)));
+        layers.Add(new("defaultTextStyle", PptxParagraphStyleLayerKind.DefaultTextStyle,
+            FindParagraphStyle(defaultTextStyle, levelName)));
+        return layers;
+    }
+
+    private static XElement? FindInheritedTextStyle(XElement shape, IReadOnlyList<XDocument> placeholderSources, string levelName)
     {
         string styleName = ReadPlaceholderTextStyleName(shape);
         foreach (XDocument source in placeholderSources)
@@ -31,48 +74,19 @@ internal static class PptxTextStyleInheritance
         return null;
     }
 
-    public static string PlaceholderListStyleLayerKindName(XElement placeholder, int sourceIndex, int sourceCount)
+    private static PptxParagraphStyleLayerKind ReadPlaceholderLayerKind(XElement placeholder, int sourceIndex, int sourceCount)
     {
-        string? sourceRootName = placeholder.Document?.Root?.Name.LocalName;
-        if (sourceRootName == "sldMaster")
+        return (placeholder.Document?.Root?.Name.LocalName, sourceCount, sourceIndex) switch
         {
-            return "MasterPlaceholderListStyle";
-        }
-
-        if (sourceRootName == "sldLayout")
-        {
-            return "LayoutPlaceholderListStyle";
-        }
-
-        return (sourceCount, sourceIndex) switch
-        {
-            (2, 0) => "MasterPlaceholderListStyle",
-            (2, _) => "LayoutPlaceholderListStyle",
-            _ => "InheritedPlaceholderListStyle",
+            ("sldMaster", _, _) => PptxParagraphStyleLayerKind.MasterPlaceholderListStyle,
+            ("sldLayout", _, _) => PptxParagraphStyleLayerKind.LayoutPlaceholderListStyle,
+            (_, 2, 0) => PptxParagraphStyleLayerKind.MasterPlaceholderListStyle,
+            (_, 2, _) => PptxParagraphStyleLayerKind.LayoutPlaceholderListStyle,
+            _ => PptxParagraphStyleLayerKind.InheritedPlaceholderListStyle
         };
     }
 
-    public static string PlaceholderListStyleLayerName(XElement placeholder, int sourceIndex, int sourceCount)
-    {
-        string? sourceRootName = placeholder.Document?.Root?.Name.LocalName;
-        if (sourceRootName == "sldMaster")
-        {
-            return "master.placeholder.lstStyle";
-        }
-
-        if (sourceRootName == "sldLayout")
-        {
-            return "layout.placeholder.lstStyle";
-        }
-
-        return (sourceCount, sourceIndex) switch
-        {
-            (2, 0) => "master.placeholder.lstStyle",
-            (2, _) => "layout.placeholder.lstStyle",
-            _ => $"inherited.placeholder[{sourceIndex}].lstStyle",
-        };
-    }
-    public static XElement? FindParagraphStyle(XElement? styles, string levelName)
+    private static XElement? FindParagraphStyle(XElement? styles, string levelName)
     {
         return styles?.Element(DrawingNamespace + levelName) ??
             styles?.Element(DrawingNamespace + "defPPr");
