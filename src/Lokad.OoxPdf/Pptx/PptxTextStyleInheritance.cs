@@ -21,8 +21,7 @@ internal static class PptxTextStyleInheritance
             XElement? style = source.Root?
                 .Element(PresentationNamespace + "txStyles")
                 ?.Element(PresentationNamespace + styleName);
-            XElement? level = style?.Element(DrawingNamespace + levelName) ??
-                style?.Element(DrawingNamespace + "defPPr");
+            XElement? level = FindParagraphStyle(style, levelName);
             if (level is not null)
             {
                 return level;
@@ -73,10 +72,10 @@ internal static class PptxTextStyleInheritance
             _ => $"inherited.placeholder[{sourceIndex}].lstStyle",
         };
     }
-    public static XElement? FindDefaultTextStyle(XElement? presentationDefaultTextStyle, string levelName)
+    public static XElement? FindParagraphStyle(XElement? styles, string levelName)
     {
-        return presentationDefaultTextStyle?.Element(DrawingNamespace + levelName) ??
-            presentationDefaultTextStyle?.Element(DrawingNamespace + "defPPr");
+        return styles?.Element(DrawingNamespace + levelName) ??
+            styles?.Element(DrawingNamespace + "defPPr");
     }
 
     private static string ReadPlaceholderTextStyleName(XElement shape)

@@ -610,13 +610,14 @@ internal sealed partial class PptxRenderer
                 new(
                     "shape.lstStyle",
                     PptxParagraphStyleLayerKind.ShapeListStyle,
-                    textBody.Element(DrawingNamespace + "lstStyle")?.Element(DrawingNamespace + levelName))
+                    PptxTextStyleInheritance.FindParagraphStyle(textBody.Element(DrawingNamespace + "lstStyle"), levelName))
             };
             layers.AddRange(inheritedPlaceholders
                 .Select((placeholder, index) => new PptxParagraphStyleLayer(
                     InheritedPlaceholderLayerName(placeholder, index, placeholderSources.Count),
                     InheritedPlaceholderLayerKind(placeholder, index, placeholderSources.Count),
-                    placeholder.Element(PresentationNamespace + "txBody")?.Element(DrawingNamespace + "lstStyle")?.Element(DrawingNamespace + levelName)))
+                    PptxTextStyleInheritance.FindParagraphStyle(
+                        placeholder.Element(PresentationNamespace + "txBody")?.Element(DrawingNamespace + "lstStyle"), levelName)))
                 .Reverse());
             layers.Add(new PptxParagraphStyleLayer(
                 "inherited.txStyle",
@@ -625,7 +626,7 @@ internal sealed partial class PptxRenderer
             layers.Add(new PptxParagraphStyleLayer(
                 "defaultTextStyle",
                 PptxParagraphStyleLayerKind.DefaultTextStyle,
-                PptxTextStyleInheritance.FindDefaultTextStyle(defaultTextStyle, levelName)));
+                PptxTextStyleInheritance.FindParagraphStyle(defaultTextStyle, levelName)));
             return new PptxParagraphStyleCascade(levelName, layers);
 
             PptxParagraphStyleLayerKind InheritedPlaceholderLayerKind(XElement placeholder, int sourceIndex, int sourceCount)

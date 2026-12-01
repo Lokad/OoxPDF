@@ -595,6 +595,45 @@ internal static class PptxTextSpacingTests
         TestAssert.Contains("2022", pdf);
     }
 
+    public static void PptxTextBoxListDefaultsPreservePaintedBulletsAndWrap()
+    {
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        PdfPage direct = Render(string.Empty, BulletProperties("pPr"), fonts);
+        PdfPage defaults = Render(BulletProperties("defPPr"), string.Empty, fonts);
+        PdfPage levelOverride = Render("<a:defPPr><a:buNone/></a:defPPr>" + BulletProperties("lvl1pPr"), string.Empty, fonts);
+
+        TestAssert.Equal(direct.Content, defaults.Content);
+        TestAssert.Equal(direct.Content, levelOverride.Content);
+        var ink = PortableRenderingTests.ReadPaintedSourceLabels(defaults, ["• Short item", "• Long bullet item", "text start"]);
+        TestAssert.Equal(10, ink[0].Count);
+        TestAssert.Equal(15, ink[1].Count);
+        TestAssert.True(ink[1][0].Origin.Y > ink[2][0].Origin.Y, "The second bullet retains its continuation line.");
+
+        static string BulletProperties(string element) => $"""
+            <a:{element} marL="457200" indent="-228600"><a:buFont typeface="DejaVu Sans"/><a:buChar char="&#x2022;"/></a:{element}>
+            """;
+
+        static PdfPage Render(string listStyle, string paragraphProperties, IFontResolver fonts)
+        {
+            using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries($$"""
+                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <p:cSld><p:spTree><p:sp>
+                    <p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="5486400" cy="2743200"/></a:xfrm>
+                      <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
+                    </p:spPr>
+                    <p:txBody>
+                      <a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0"/>
+                      <a:lstStyle>{{listStyle}}</a:lstStyle>
+                      <a:p>{{paragraphProperties}}<a:r><a:rPr sz="1800"><a:latin typeface="DejaVu Sans"/></a:rPr><a:t>Short item</a:t></a:r></a:p>
+                      <a:p>{{paragraphProperties}}<a:r><a:rPr sz="1800"><a:latin typeface="DejaVu Sans"/></a:rPr><a:t>Long bullet item should wrap with the continuation aligned under the text start</a:t></a:r></a:p>
+                    </p:txBody>
+                  </p:sp></p:spTree></p:cSld>
+                </p:sld>
+                """));
+            return PptxTests.RenderSingleSlidePage(input, fonts);
+        }
+    }
+
     public static void PptxSyntheticTextBoxInheritsListStyleBulletCharacters()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>

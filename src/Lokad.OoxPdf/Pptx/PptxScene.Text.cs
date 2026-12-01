@@ -45,13 +45,15 @@ internal sealed partial class PptxSceneBuilder
         string levelName = PptxTextStyleInheritance.ParagraphLevelName(level);
         var cascadeLayers = new List<PptxSceneCascadeLayer>
         {
-            new("shape.lstStyle", "ShapeListStyle", textBody.Element(DrawingNamespace + "lstStyle")?.Element(DrawingNamespace + levelName)),
+            new("shape.lstStyle", "ShapeListStyle",
+                PptxTextStyleInheritance.FindParagraphStyle(textBody.Element(DrawingNamespace + "lstStyle"), levelName)),
         };
         cascadeLayers.AddRange(inheritedPlaceholderShapes
             .Select((placeholder, index) => new PptxSceneCascadeLayer(
                 PptxTextStyleInheritance.PlaceholderListStyleLayerName(placeholder, index, placeholderSources.Count),
                 PptxTextStyleInheritance.PlaceholderListStyleLayerKindName(placeholder, index, placeholderSources.Count),
-                placeholder.Element(PresentationNamespace + "txBody")?.Element(DrawingNamespace + "lstStyle")?.Element(DrawingNamespace + levelName)))
+                PptxTextStyleInheritance.FindParagraphStyle(
+                    placeholder.Element(PresentationNamespace + "txBody")?.Element(DrawingNamespace + "lstStyle"), levelName)))
             .Reverse());
         cascadeLayers.Add(new PptxSceneCascadeLayer(
             "inherited.txStyle",
@@ -61,7 +63,7 @@ internal sealed partial class PptxSceneBuilder
         cascadeLayers.Add(new PptxSceneCascadeLayer(
             "defaultTextStyle",
             "DefaultTextStyle",
-            PptxTextStyleInheritance.FindDefaultTextStyle(defaultTextStyle, levelName))
+            PptxTextStyleInheritance.FindParagraphStyle(defaultTextStyle, levelName))
 );
         return new PptxSceneTextParagraph(
             properties,
