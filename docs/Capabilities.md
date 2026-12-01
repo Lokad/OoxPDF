@@ -48,8 +48,9 @@ Table-wide center and right alignment use the owning container for ordinary
 left-to-right tables. Direct properties override table styles. Mixed row
 alignment, joined table fragments and right-to-left table layout remain approximate.
 Within eligible automatic-height rows, tall child tables can continue between
-individually measured rows that fit the page. Child headings, vertical merges,
-keep chains and individually oversized child rows still limit fragmentation.
+individually measured rows that fit the page, including rows with solid borders.
+Child headings, vertical merges, keep chains and individually oversized child
+rows still limit fragmentation.
 Fully visible unrotated pictures in complete child rows keep their click targets
 on the continuation page.
 
