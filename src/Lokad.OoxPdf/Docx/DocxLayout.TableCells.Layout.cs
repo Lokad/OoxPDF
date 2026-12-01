@@ -120,6 +120,8 @@ internal sealed partial class DocxLayoutEngine
         double paddingBottom = ResolveTableCellVerticalPadding(cell.Margins.BottomPoints, paragraphSpacingScale);
         double textWidth = Math.Max(1d, cellWidth - paddingLeft - paddingRight);
         double contentHeight = paddingTop + paddingBottom;
+        double stackedBoxDepth = 0d;
+        double? firstBaselineInset = null;
         double minimumPictureOverlap = 0d;
         bool containsMath = false;
         double pendingSpacingAfter = 0d;
@@ -295,6 +297,8 @@ internal sealed partial class DocxLayoutEngine
                 }
 
                 contentHeight += boxContribution;
+                firstBaselineInset ??= ResolveTableCellFirstBaselineInset(paragraphs, textMeasurer);
+                stackedBoxDepth = Math.Max(stackedBoxDepth, contentHeight + firstBaselineInset.Value);
             }
 
             pendingSpacingAfter = spacingProfile.ParagraphAfterSpacing;
@@ -304,8 +308,14 @@ internal sealed partial class DocxLayoutEngine
         }
 
         contentHeight += pendingSpacingAfter;
-        return new(contentHeight, minimumPictureOverlap)
-        { TrailingAfterSpacing = Math.Max(0d, pendingSpacingAfter), ContainsMath = containsMath };
+        // Stacked boxes start at the baseline cursor. An automatic cell must
+        // also reserve the inset above that cursor if later flow does not.
+        double fullHeight = Math.Max(contentHeight, stackedBoxDepth);
+        double trailingAfter = Math.Max(0d, pendingSpacingAfter);
+        if (stackedBoxDepth > 0d)
+            trailingAfter = Math.Min(trailingAfter, fullHeight - stackedBoxDepth);
+        return new(fullHeight, minimumPictureOverlap)
+        { TrailingAfterSpacing = trailingAfter, ContainsMath = containsMath };
     }
 
     private static double MeasureNestedTableHeight(
@@ -425,6 +435,7 @@ internal sealed partial class DocxLayoutEngine
         }
 
         double cursorY = startBaselineY;
+        double stackedBoxDepth = 0d;
         var lines = new List<DocxTextLineLayout>();
         var placedImages = new List<DocxInlineImageLayout>();
         var placedBoxes = new List<DocxInlineTextBoxLayout>();
@@ -913,6 +924,7 @@ internal sealed partial class DocxLayoutEngine
                 tuckApplied |= tuckThisBox;
                 placedBoxes.Add(textBoxLayout);
                 cursorY = boxTop - textBoxLayout.BoxHeight;
+                stackedBoxDepth = Math.Max(stackedBoxDepth, startBaselineY - cursorY + cellFirstBaselineInset);
             }
 
             pendingSpacingAfter = spacingProfile.ParagraphAfterSpacing;
@@ -948,7 +960,7 @@ internal sealed partial class DocxLayoutEngine
         }
 
         cursorY -= pendingSpacingAfter;
-        double usedHeight = Math.Max(0d, startBaselineY - cursorY);
+        double usedHeight = Math.Max(stackedBoxDepth, startBaselineY - cursorY);
 
         if (cellMemo is not null)
         {

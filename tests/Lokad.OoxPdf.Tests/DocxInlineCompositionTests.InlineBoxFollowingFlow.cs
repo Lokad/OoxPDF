@@ -1,4 +1,6 @@
+using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Ooxml;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -34,6 +36,74 @@ internal static partial class DocxInlineCompositionTests
                 "Zero paragraph spacing joins complete box frames without an extra gap.");
             if (cell) TestAssert.True(Math.Abs(row!.Height - 84d) < .001d,
                 "Cell measurement reserves two36pt boxes and the12pt following line once.");
+        }
+    }
+
+    public static void DocxCellInlineBoxesUseAuthoredTabOrReserveStackedDepth()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (bool stacked in new[] { false, true })
+        {
+            var source = ReadMutation("InlineBoxMath/inline-box-boxed-text-valid", mode, false, false, (xml, w, _) =>
+            {
+                var content = xml.Descendants(w + "txbxContent").Single();
+                var drawing = content.Ancestors(w + "drawing").First();
+                var box = new XElement(drawing);
+                box.Descendants(OoxNamespaces.DrawingNamespace + "ln").Remove();
+                foreach (var extent in box.Descendants().Where(node => node.Name.LocalName is "extent" or "ext"))
+                    if (extent.Attribute("cy") is not null)
+                    {
+                        extent.SetAttributeValue("cy", (stacked ? 36 : 19) * 12700);
+                        extent.SetAttributeValue("cx", 82 * 12700);
+                    }
+                foreach (var properties in box.Descendants().Where(node => node.Name.LocalName == "bodyPr"))
+                    foreach (string inset in new[] { "lIns", "rIns", "tIns", "bIns" }) properties.SetAttributeValue(inset, 0);
+                box.Descendants(w + "txbxContent").Single().ReplaceNodes((stacked ? new[] { "BOX KEY", "MIDDLE", "BOX TAIL" } : ["BOX KEY"])
+                    .Select(label => Paragraph(label, 240, 20)));
+
+                var heading = Paragraph("CELL HEADING", 480, 24);
+                heading.Element(w + "pPr")!.Add(new XElement(w + "tabs", new XElement(w + "tab",
+                    new XAttribute(w + "val", "left"), new XAttribute(w + "pos", 2000))));
+                heading.Add(new XElement(w + "r", new XElement(w + "tab")), new XElement(w + "r", box));
+                string[] edges = ["top", "bottom", "left", "right"];
+                var header = new XElement(w + "tr", new XElement(w + "tc", heading));
+                if (!stacked) header.AddFirst(new XElement(w + "trPr", new XElement(w + "tblHeader")));
+                var table = new XElement(w + "tbl",
+                    new XElement(w + "tblPr", Width("tblW", 4000), new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed")),
+                        new XElement(w + "tblCellMar", edges.Select(edge => Width(edge, 0)))),
+                    new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", 4000))), header);
+                if (!stacked)
+                    table.Add(new XElement(w + "tr", new XElement(w + "tc",
+                        Enumerable.Range(1, 13).Select(line => Paragraph($"BODY {line}", 480, 24)))));
+                var body = xml.Descendants(w + "body").Single();
+                body.ReplaceNodes(table, Paragraph("AFTER THE TABLE", 480, 24), new XElement(w + "sectPr",
+                    new XElement(w + "pgSz", new XAttribute(w + "w", 12240), new XAttribute(w + "h", 4400)),
+                    new XElement(w + "pgMar", edges.Select(edge => new XAttribute(w + edge, 720)))));
+
+                XElement Width(string name, int twips) => new(w + name,
+                    new XAttribute(w + "w", twips), new XAttribute(w + "type", "dxa"));
+                XElement Paragraph(string text, int height, int size) =>
+                    new(w + "p", new XElement(w + "pPr", new XElement(w + "spacing",
+                            new XAttribute(w + "line", height), new XAttribute(w + "lineRule", "exact"),
+                            new XAttribute(w + "before", 0), new XAttribute(w + "after", 0))),
+                        new XElement(w + "r", new XElement(w + "rPr", new XElement(w + "sz", new XAttribute(w + "val", size))),
+                            new XElement(w + "t", text)));
+            });
+            var pages = new DocxRenderer(resolver, mode, CachedMathGeometry(mode))
+                .RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+            TestAssert.Equal(stacked ? 1 : 3, pages.Length);
+            foreach (var page in pages)
+            {
+                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true).ToArray();
+                var label = shows.Single(show => show.Text.Trim() == "BOX KEY");
+                var heading = shows.Single(show => show.Text.Trim() == "CELL HEADING");
+                double expectedX = heading.X + (stacked ? 0d : 100d);
+                TestAssert.True(Math.Abs(label.X - expectedX) < .003d,
+                    $"The authored box position should be {expectedX}, found {label.X} ({mode}, stacked: {stacked}).");
+                if (stacked) TestAssert.True(shows.Any(show => show.Text.Trim() == "BOX TAIL"),
+                    "The automatic cell retains the last stacked-box line.");
+            }
         }
     }
 }

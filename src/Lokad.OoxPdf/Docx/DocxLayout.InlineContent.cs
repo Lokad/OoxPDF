@@ -410,10 +410,12 @@ internal sealed partial class DocxLayoutEngine
         // Declared-flow admission needs the captured ordered source view.
         // Legacy reconstructed owners retain their calibrated frame.
         bool ordinaryContent = HasCapturedOrdinaryInlineContent(paragraph);
+        bool fixedFlow = DocxPlainBodyFrame.HasFixedLineFlow(paragraph);
+        bool fixedBoxFlow = fixedFlow && includeInlineTextBoxes && paragraph.InlineTextBoxes.Count != 0 &&
+            paragraph.Equations.Count == 0;
         bool supportedOrdinaryFlow = ordinaryContent || ordinaryStaticContent
-            ? DocxPlainBodyFrame.HasContentDrivenLineFlow(paragraph) ||
-                DocxPlainBodyFrame.HasFixedLineFlow(paragraph)
-            : DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph);
+            ? DocxPlainBodyFrame.HasContentDrivenLineFlow(paragraph) || fixedFlow
+            : DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) || fixedBoxFlow;
         if (paragraph.Equations.Count != 0)
         {
             if (items is null || equations is null && !allowStaticFallback ||
@@ -441,7 +443,7 @@ internal sealed partial class DocxLayoutEngine
         }
         bool hasTabs = items.Any(item => item is DocxInlineTab tab && !tab.Run.EffectiveProperties.Hidden);
         if (!double.IsFinite(scale) || scale <= 0d) return false;
-        if (DocxPlainBodyFrame.HasFixedLineFlow(paragraph))
+        if (fixedFlow)
         {
             // Containers share the authored physical slot; measured ink may
             // overhang it without changing advance or the text baseline.
@@ -621,7 +623,13 @@ internal sealed partial class DocxLayoutEngine
         // Keep the established fallback when an omitted box or equation leaves
         // no supported measured neighbor to own the line.
         if (measured.Count == 0 && (omittedInlineBox || paragraph.Equations.Count != 0)) return false;
-        if ((ordinaryContent || ordinaryStaticContent) && DocxPlainBodyFrame.HasFixedLineFlow(paragraph))
+        // A fixed slot keeps its own strut. The complete box must fit before
+        // its source is admitted at the inline position.
+        if (fixedBoxFlow && measured.Any(fragment => fragment.Source is DocxInlineBox or DocxInlinePicture &&
+            (fragment.BaselineInset > baselineInset + .001d ||
+             fragment.OccupiedHeight - fragment.BaselineInset > lineHeight - baselineInset + .001d)))
+            return false;
+        if ((ordinaryContent || ordinaryStaticContent) && fixedFlow)
         {
             bool followingText = false;
             for (int index = measured.Count - 1; index >= 0; index--)
