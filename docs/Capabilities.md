@@ -40,6 +40,7 @@ External picture clicks can use the drawing frame or the selected picture's
 nonvisual properties. Click regions follow the supported painted frame.
 Simple inline VML shapes and rectangles can display a stored picture. Grouped
 VML rectangles and authored outlines on rectangles use the unsupported fallback.
+An explicitly unpainted text box outline contributes no inset.
 Paragraph-relative drawings follow the first placed fragment across page and
 column breaks. A standalone display equation can own a floating picture.
 The wrapping element's valid distances override the anchor's distances. Rectangular
@@ -134,9 +135,10 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   slide/layout/master inheritance, themes, text, bullets, tables, pictures,
   fills, strokes, transparency and external/internal hyperlinks.
 - A picture without its own transform can use the frame from its matching
-  indexed slide-layout placeholder. Grouped shapes can inherit an authored
-  solid group fill. When both child extents are explicitly zero, a group
-  keeps its authored position, rotation and flip and uses unit scale.
+  indexed slide-layout placeholder. A slide shape with a local fill and no
+  transform can paint in its inherited placeholder frame. Grouped shapes can
+  inherit a solid group fill. Two explicitly zero child extents use unit scale
+  and preserve the group's position, rotation and flip.
 - DrawingML text uses authored and inherited default tab spacing, explicit left
   stops and right-aligned fields that fit on one line. Text-body list styles
   supply default paragraph properties when a level has no style. Center and
@@ -165,8 +167,8 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   Numeric chart-side caches supply the plotted values. Embedded workbooks provide source provenance and
   row/column visibility; formulas are not recalculated and formula-only series
   do not fall back to workbook values. Supported Value From Cells labels use
-  their chart-side string caches. A field with a missing cache keeps its saved
-  text.
+  their chart-side string caches, including under an ignorable namespace
+  declaration. A field with a missing cache keeps its saved text.
 - Complete unique nonnegative series orders resolve within a plot. Missing,
   negative, duplicate or malformed orders retain XML sibling order, preserving
   series identities, explicit styles and data.
@@ -303,10 +305,11 @@ SVG paths accept absolute and relative cubic and quadratic Bézier commands,
 including smooth forms. An unsupported command reports a warning and stops the
 path at that command. A solid stroke can retain the preceding supported segments.
 
-PPTX picture opacity composes with supported SVG opacity. Usable authored raster
-previews retain precedence. Unsupported SVG picture recoloring retains original
-colors with `PPTX_UNSUPPORTED_IMAGE_RECOLOR` / Original image; managed raster
-recoloring remains available.
+Supported embedded SVG picture references survive ignorable namespace declarations.
+DOCX conversion uses the resolved vector. PPTX conversion prefers a usable
+authored raster preview and composes picture opacity with supported SVG opacity.
+Unsupported SVG picture recoloring keeps the original colors with
+`PPTX_UNSUPPORTED_IMAGE_RECOLOR` / Original image. Raster recoloring remains available.
 
 Known consequential or unresolved cases include partially clipped compressed
 standalone cell equations; severe displacement on some custom-paper Review pages;
