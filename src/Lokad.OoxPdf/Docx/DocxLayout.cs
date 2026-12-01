@@ -436,6 +436,14 @@ internal sealed partial class DocxLayoutEngine
         this.knownPageCount = knownPageCount;
     }
 
+    internal static double ReadPageDisplacement(IReadOnlyDictionary<int, double>? displacementByPage, int pageIndex)
+    {
+        // Pages added during layout reuse the last measured displacement.
+        if (displacementByPage is null) return 0d;
+        return displacementByPage.TryGetValue(pageIndex, out double displacement)
+            ? displacement : displacementByPage.GetValueOrDefault(displacementByPage.Count - 1);
+    }
+
     public DocxLayout Create(DocxDocument document, PdfEmbeddedFont? embedded, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -844,22 +852,8 @@ internal sealed partial class DocxLayoutEngine
             }
         }
 
-        double ResolvePagedDisplacement(IReadOnlyDictionary<int, double>? displacementByPage, int? pageIndex = null)
-        {
-            // Pages beyond a short map reuse its last entry (extra pages arise from the
-            // displacement itself under repeated headers and footers).
-            double displacement = 0d;
-            if (displacementByPage is not null)
-            {
-                if (!displacementByPage.TryGetValue(pageIndex ?? (ProjectCurrentPageNumber() - 1), out displacement) &&
-                    displacementByPage.Count != 0)
-                {
-                    displacementByPage.TryGetValue(displacementByPage.Count - 1, out displacement);
-                }
-            }
-
-            return displacement;
-        }
+        double ResolvePagedDisplacement(IReadOnlyDictionary<int, double>? displacementByPage, int? pageIndex = null) =>
+            displacementByPage is null ? 0d : ReadPageDisplacement(displacementByPage, pageIndex ?? (ProjectCurrentPageNumber() - 1));
 
         IDocxTextMeasurer? separatorMeasurerForNotes = unscaledTextMeasurer ?? textMeasurer;
 

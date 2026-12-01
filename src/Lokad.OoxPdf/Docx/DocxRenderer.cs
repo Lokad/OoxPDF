@@ -592,8 +592,8 @@ internal sealed partial class DocxRenderer
         // and change nothing (empty map returns the first layout untouched). Footer
         // content tops raise the body frame symmetrically (w48 multi-line footer plus
         // long body: body breaks before footer content instead of overlapping it).
-        // A combined retry admits static frames and floating wrap. If the retry
-        // moves a drawing's anchor, the static frames still get their own pass.
+        // A combined retry admits static frames and floating wrap. If cell
+        // admission moves body anchors, measure those bands once on the new pages.
         // Page/content charges apply once per emitted final page.
         DocxLayoutEngine engine = new(geometryMode, markupContext.WordCompatiblePrintScale, markupContext.CommentMarkerLabels,
             useCompleteFootnoteReserve, requestedGeometryMode: markupContext.GeometryMode, knownPageCount: pageCount)
@@ -631,29 +631,52 @@ internal sealed partial class DocxRenderer
             var cellClearances = CollectCellWrapClearances(first.FloatingDrawings, cancellationToken);
             if (floatingBands is not null || cellClearances is not null)
             {
-                if (TryWrap(cellClearances) is { } admitted) return admitted;
-                // Cell reflow may change the page projections of body bands.
-                // In that case preserve any independently valid body wrap.
-                if (floatingBands is not null && cellClearances is not null && TryWrap(null) is { } bodyOnly)
-                    return bodyOnly;
+                if (TryWrap(first, floatingBands, affectedDrawings, cellClearances) is { } admitted) return admitted;
+                if (floatingBands is not null && cellClearances is not null)
+                {
+                    // Measure ownership without applying body bands from the old
+                    // pagination. Confirm the resulting projections once.
+                    if (TryWrap(first, null, [], cellClearances) is { } cellsOnly &&
+                        ResolveFloatingWrapBands(document, cellsOnly, markupContext, headerDisplacementByPage,
+                            footerDisplacementByPage, cancellationToken, out var revisedDrawings) is { } revisedBands &&
+                        IncludesOriginalBodyBands(affectedDrawings, revisedDrawings, cancellationToken) &&
+                        TryWrap(cellsOnly, revisedBands, revisedDrawings, cellClearances) is { } combined)
+                        return combined;
+
+                    if (TryWrap(first, floatingBands, affectedDrawings, null) is { } bodyOnly) return bodyOnly;
+                }
             }
 
-            DocxLayout? TryWrap(IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? clearances)
+            DocxLayout? TryWrap(DocxLayout reference, IReadOnlyDictionary<int, DocxPageWrapBands>? bands,
+                IReadOnlyList<(int Index, bool WrapsOwnLine)> drawings, IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? clearances)
             {
                 DocxLayout displaced = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
-                    headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations, floatingBands, clearances);
+                    headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations, bands, clearances);
                 if (clearances is not null &&
                     !CellWrapsMatchPlacedDrawings(first.FloatingDrawings, displaced.FloatingDrawings, clearances, cancellationToken))
                     return null;
-                if (floatingBands is null) return displaced;
-                return WrapBandsMatchPlacedPages(displaced, markupContext, floatingBands, cancellationToken)
-                    ? KeepAdmittedWrapFrames(first, displaced, affectedDrawings, cancellationToken) : null;
+                if (bands is null) return displaced;
+                return WrapBandsMatchPlacedPages(displaced, markupContext, bands, cancellationToken)
+                    ? KeepAdmittedWrapFrames(reference, displaced, drawings, cancellationToken) : null;
             }
         }
 
         return headerDisplacementByPage.Values.All(value => value == 0d) && footerDisplacementByPage.Values.All(value => value == 0d)
             ? first
             : engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer, headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations);
+    }
+
+    private static bool IncludesOriginalBodyBands(IReadOnlyList<(int Index, bool WrapsOwnLine)> original,
+        IReadOnlyList<(int Index, bool WrapsOwnLine)> revised, CancellationToken token)
+    {
+        int next = 0;
+        foreach (var drawing in revised)
+        {
+            token.ThrowIfCancellationRequested();
+            if (next == original.Count) return true;
+            if (drawing.Index == original[next].Index) next++;
+        }
+        return next == original.Count;
     }
 
     private static IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? CollectCellWrapClearances(
@@ -744,9 +767,11 @@ internal sealed partial class DocxRenderer
                 x -= projection.Value.X;
                 top += projection.Value.Y;
             }
-            double frameTop = page.Height - page.MarginTop - headerDisplacements[pageIndex];
+            double header = page.HasFixedTopMargin ? 0d : DocxLayoutEngine.ReadPageDisplacement(headerDisplacements, pageIndex);
+            double footer = page.HasFixedBottomMargin ? 0d : DocxLayoutEngine.ReadPageDisplacement(footerDisplacements, pageIndex);
+            double frameTop = page.Height - page.MarginTop - header;
             double bottom = top - height;
-            if (bottom >= frameTop || bottom <= page.MarginBottom + footerDisplacements[pageIndex])
+            if (bottom >= frameTop || bottom <= page.MarginBottom + footer)
                 continue;
 
             bool affectsColumn = false;
