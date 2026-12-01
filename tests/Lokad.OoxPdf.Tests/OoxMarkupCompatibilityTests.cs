@@ -14,7 +14,7 @@ internal static partial class OoxMarkupCompatibilityTests
     public static void IgnorableChartRangeLabelsKeepOnlyOwnedExtensions()
     {
         XNamespace c = OoxNamespaces.ChartNamespace;
-        XNamespace c15 = OoxNamespaces.Chart2013Namespace;
+        XNamespace c15 = "http://schemas.microsoft.com/office/drawing/2012/chart";
         XDocument document = Load($$"""
             <c:chartSpace xmlns:c="{{c}}" xmlns:c15="{{c15}}" xmlns:mc="{{Mc}}"
                           mc:Ignorable="c15" mc:MustUnderstand="c15">
@@ -39,8 +39,10 @@ internal static partial class OoxMarkupCompatibilityTests
 
         XElement series = document.Descendants(c + "ser").Single();
         XElement labels = document.Descendants(c + "dLbls").Single();
-        TestAssert.Equal("East", OoxXml.ReadChartRangeLabelCache(series)?.Descendants(c + "v").Single().Value);
-        TestAssert.Equal("0", (string?)OoxXml.ReadChartRangeLabelFlag(labels)?.Attribute("val"));
+        XElement? cache = series.Descendants(c15 + "dlblRangeCache").SingleOrDefault();
+        XElement? flag = labels.Descendants(c15 + "showDataLabelsRange").SingleOrDefault();
+        TestAssert.Equal("East", cache?.Element(c + "pt")?.Element(c + "v")?.Value);
+        TestAssert.Equal("0", (string?)flag?.Attribute("val"));
         TestAssert.True(document.Descendants().Where(element => element.Name.Namespace == c15)
             .Select(element => element.Name.LocalName).SequenceEqual(["datalabelsRange", "dlblRangeCache", "showDataLabelsRange"]),
             "The chart reader's supported range, cache and visibility flag survive at their owned paths.");

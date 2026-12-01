@@ -6,7 +6,7 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PptxChartLabelDefaultsTests
 {
-    private static readonly XNamespace CellRangeExtension = OoxNamespaces.Chart2013Namespace;
+    private static readonly XNamespace CellRangeExtension = "http://schemas.microsoft.com/office/drawing/2012/chart";
 
     public static void PptxCachedCellRangeLabelsUseTheirSeriesPointAndVisibility()
     {
