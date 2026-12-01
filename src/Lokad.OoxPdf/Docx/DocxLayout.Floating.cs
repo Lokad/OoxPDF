@@ -521,6 +521,18 @@ internal sealed partial class DocxLayoutEngine
                      !string.Equals(drawing.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase)))
                     textFrame = frame;
             }
+
+            var applied = cellAnchor?.Cell.WrapClearance;
+            if (applied is not null && !ReferenceEquals(applied.Drawing, drawing)) applied = null;
+            if (applied is { MovesSourceLine: true })
+            {
+                // Keep the frame used by the cell's exclusion. The row can
+                // move to a new page, so undo the local line clearance in
+                // the row's final frame. Retain the actual placed source line.
+                if (textFrame is { } sourceFrame && applied.MatchesFirstMovedLine(sourceFrame.Line))
+                    textFrame = sourceFrame with { Top = sourceFrame.Top + applied.Amount, Bottom = sourceFrame.Bottom + applied.Amount };
+                else applied = null;
+            }
             int? anchorPageIndex = textFrame?.PageIndex ?? sourceBlock?.FirstPageIndex;
             DocxLayoutPage? anchorPage = anchorPageIndex is int index ? pages[index] : pages.FirstOrDefault();
             layouts[i] = CreateFloatingDrawingLayout(
@@ -555,7 +567,7 @@ internal sealed partial class DocxLayoutEngine
                     TryMeasureCellPicture(placed, cellLine, measured.Clip, paragraphSpacingScale, out var exclusion))
                 {
                     var band = new DocxVerticalWrapBand(exclusion.Y + exclusion.Height, exclusion.Y);
-                    if (measured.Cell.WrapClearance is { } applied && ReferenceEquals(applied.Drawing, drawing) &&
+                    if (applied is not null &&
                         measured.Cell.TextLines.Count == applied.LineCount && measured.Cell.InlineImages.Count == applied.ImageCount &&
                         CellLinesClearBand(measured.Cell, band, cancellationToken))
                     {

@@ -1,7 +1,12 @@
 namespace Lokad.OoxPdf.Docx;
 
 internal sealed record DocxCellWrapClearance(DocxTableCell Cell, DocxFloatingDrawing Drawing,
-    int FirstMovedIndex, int LineCount, int ImageCount, DocxTextLineLayout FirstMovedLine, double Amount);
+    int FirstMovedIndex, int LineCount, int ImageCount, DocxTextLineLayout FirstMovedLine, double Amount, bool MovesSourceLine)
+{
+    public bool MatchesFirstMovedLine(DocxTextLineLayout line) =>
+        ReferenceEquals(line.SourceParagraph, FirstMovedLine.SourceParagraph) && line.Text == FirstMovedLine.Text &&
+        line.SourceParagraphIndex == FirstMovedLine.SourceParagraphIndex && line.SourceLineIndex == FirstMovedLine.SourceLineIndex;
+}
 
 internal sealed partial class DocxLayoutEngine
 {
@@ -21,17 +26,18 @@ internal sealed partial class DocxLayoutEngine
         {
             token.ThrowIfCancellationRequested();
             var line = cell.TextLines[index];
+            bool isSource = ReferenceEquals(line, source.Line);
             if (DocxInlineLineGeometry.IsNonPaintingSourceCarrier(line)) continue;
             if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double bottom, out double top)) return null;
             double cleared = DocxVerticalWrapBand.ResolveCursor(bands, top, top - bottom, token);
             if (cleared != top)
             {
-                // A moving source would move the band again. The stable band
-                // can move a following line and travel with a complete row.
-                return passedSource && line.SourceParagraphIndex is not null && line.SourceLineIndex is not null
-                    ? new(cell.Cell, drawing, index, cell.TextLines.Count, cell.InlineImages.Count, line, top - cleared) : null;
+                // A band can displace its own line or any following line.
+                // Moving a preceding line would also move the band and needs a different placement rule.
+                return (passedSource || isSource) && line.SourceParagraphIndex is not null && line.SourceLineIndex is not null
+                    ? new(cell.Cell, drawing, index, cell.TextLines.Count, cell.InlineImages.Count, line, top - cleared, isSource) : null;
             }
-            passedSource |= ReferenceEquals(line, source.Line);
+            passedSource |= isSource;
         }
         return null;
     }
@@ -42,9 +48,7 @@ internal sealed partial class DocxLayoutEngine
     {
         if (lines.Count != clearance.LineCount || images.Count != clearance.ImageCount) return false;
         var first = lines[clearance.FirstMovedIndex];
-        var expected = clearance.FirstMovedLine;
-        if (!ReferenceEquals(first.SourceParagraph, expected.SourceParagraph) || first.Text != expected.Text ||
-            first.SourceParagraphIndex != expected.SourceParagraphIndex || first.SourceLineIndex != expected.SourceLineIndex ||
+        if (!clearance.MatchesFirstMovedLine(first) ||
             !DocxInlineLineGeometry.TryGetOccupiedBounds(first, out _, out double top)) return false;
 
         DocxInlineImageLayout[]? shiftedImages = null;
