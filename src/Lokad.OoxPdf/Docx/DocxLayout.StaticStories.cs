@@ -287,9 +287,14 @@ internal sealed partial class DocxLayoutEngine
             }
 
             DocxParagraph paragraph = paragraphElement.Paragraph;
-            // Header/footer line-height behavior has separate Office residuals;
-            // retain its existing contextual-spacing fallback until qualified.
-            DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph, pendingSpacingAfter, paragraphSpacingScale, resolveContextualContributions: false);
+            // Automatic lines use the shared same-style spacing rule. Keep the
+            // established fallback for explicit line boxes and page starts.
+            bool useContextualContributions = previousParagraph is { PageBreakBefore: false } &&
+                !paragraph.PageBreakBefore && DocxPlainBodyFrame.HasAutomaticLineFlow(previousParagraph) &&
+                DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph);
+            DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph,
+                pendingSpacingAfter, paragraphSpacingScale, resolveContextualContributions: useContextualContributions,
+                allowSourceAffinedImages: true);
             cursorY -= spacingProfile.AppliedBeforeSpacing;
             pendingSpacingAfter = 0d;
             double paragraphTop = cursorY;
