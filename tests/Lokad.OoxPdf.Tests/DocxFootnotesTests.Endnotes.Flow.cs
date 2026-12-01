@@ -14,6 +14,100 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxFootnotesTests
 {
+    public static void DocxSectionEndnotesContinueBeforeMeasuredFooter()
+    {
+        string[] destinations = ["Alpha", "Bravo", "Charlie", "Delta"];
+        string[] supplement = ["Section note method.", "Section note assumptions.", "Section note conclusion."];
+        foreach (var (mode, geometry) in new[]
+        {
+            (OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout),
+            (OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
+        })
+        {
+            PdfPage[] fitting = Render(3);
+            PdfPage[] expanded = Render(6);
+            TestAssert.Equal(2, fitting.Length);
+            TestAssert.Equal(3, expanded.Length, "The measured footer must reserve space for a section-owned note continuation.");
+            TestAssert.Equal(0, FindPage(expanded, "Alpha public body before note"));
+            TestAssert.Equal(0, FindPage(expanded, "Bravo public body before note"));
+            TestAssert.Equal(2, FindPage(expanded, "Charlie public body before note"));
+            TestAssert.Equal(2, FindPage(expanded, "Delta public body before note"));
+            foreach (string text in supplement)
+            {
+                TestAssert.Equal(0, FindPage(fitting, text));
+                TestAssert.True(FindPage(expanded, text) < 2, "All carried text precedes the next section.");
+            }
+            TestAssert.Equal(0, FindPage(expanded, "Public destination Alpha."));
+            TestAssert.Equal(1, FindPage(expanded, "Public destination Bravo."));
+            AssertLinks(fitting);
+            AssertLinks(expanded);
+            foreach (var page in expanded)
+            {
+                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true).ToArray();
+                double firstFooterY = shows.Single(show => show.Text == "Section footer 1").Y;
+                TestAssert.Equal(6, shows.Count(show => show.Text.StartsWith("Section footer ", StringComparison.Ordinal)));
+                TestAssert.True(shows.Where(show => show.Text.Contains("Public destination ", StringComparison.Ordinal) ||
+                    show.Text.StartsWith("Section note ", StringComparison.Ordinal)).All(show => show.Y >= firstFooterY + 12d),
+                    "Visible note lines must clear the measured footer.");
+            }
+
+            void AssertLinks(PdfPage[] pages)
+            {
+                var links = pages.SelectMany(page => page.Annotations).ToArray();
+                TestAssert.Equal(destinations.Length, links.Length);
+                for (int i = 0; i < destinations.Length; i++)
+                    TestAssert.Equal(FindPage(pages, $"Public destination {destinations[i]}."),
+                        links[i].Destination!.Value.PageIndex, "The body reference must follow its note's placed head.");
+            }
+
+            PdfPage[] Render(int footerLineCount)
+            {
+                var document = ReadSectionNumberingFixture("endnote", (xml, settings, parts) =>
+                {
+                    XNamespace w = NoteWord;
+                    XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+                    var sections = xml.Descendants(w + "sectPr").ToArray();
+                    sections[0].Element(w + "pgSz")!.SetAttributeValue(w + "h", 5000);
+                    foreach (var section in sections)
+                    {
+                        section.AddFirst(new XElement(w + "footerReference", new XAttribute(w + "type", "default"),
+                            new XAttribute(r + "id", "rIdMeasuredFooter")));
+                        var margin = section.Element(w + "pgMar")!;
+                        margin.SetAttributeValue(w + "top", 720);
+                        margin.SetAttributeValue(w + "bottom", 720);
+                        margin.SetAttributeValue(w + "footer", 160);
+                    }
+                    settings.Descendants(w + "endnotePr").Single().AddFirst(new XElement(w + "pos", new XAttribute(w + "val", "sectEnd")));
+                    var notes = XElement.Parse(parts["word/endnotes.xml"]);
+                    var first = notes.Elements(w + "endnote").First(note => note.Attribute(w + "type") is null);
+                    first.Add(supplement.Select(text => Paragraph(text, 360)));
+                    parts["word/endnotes.xml"] = notes.ToString(SaveOptions.DisableFormatting);
+                    parts["word/footer1.xml"] = new XElement(w + "ftr", Enumerable.Range(1, footerLineCount)
+                        .Select(line => Paragraph($"Section footer {line}", 480))).ToString(SaveOptions.DisableFormatting);
+
+                    var relationships = XElement.Parse(parts["word/_rels/document.xml.rels"]);
+                    relationships.Add(new XElement(relationships.Name.Namespace + "Relationship", new XAttribute("Id", "rIdMeasuredFooter"),
+                        new XAttribute("Type", r.NamespaceName + "/footer"), new XAttribute("Target", "footer1.xml")));
+                    parts["word/_rels/document.xml.rels"] = relationships.ToString(SaveOptions.DisableFormatting);
+                    var contentTypes = XElement.Parse(parts["[Content_Types].xml"]);
+                    contentTypes.Add(new XElement(contentTypes.Name.Namespace + "Override", new XAttribute("PartName", "/word/footer1.xml"),
+                        new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml")));
+                    parts["[Content_Types].xml"] = contentTypes.ToString(SaveOptions.DisableFormatting);
+
+                    XElement Paragraph(string text, int lineHeight) => new(w + "p",
+                        new XElement(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
+                            new XAttribute(w + "line", lineHeight), new XAttribute(w + "lineRule", "exact"))),
+                        new XElement(w + "r", new XElement(w + "t", text)));
+                }, mode);
+                var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
+                return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+            }
+        }
+
+        static int FindPage(PdfPage[] pages, string text) => Enumerable.Range(0, pages.Length).Single(index =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[index]).Any(show => show.Text.Trim() == text));
+    }
+
     public static void DocxDocumentEndnotesFollowTrailingBodySpacingAtNominalScale()
     {
         var renderer = new DocxRenderer(new TestFaceFontResolver(), OoxPdfDocxMarkupMode.AllMarkup,

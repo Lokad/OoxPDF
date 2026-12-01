@@ -3048,6 +3048,12 @@ internal sealed partial class DocxLayoutEngine
             Math.Max(templatePage.MarginBottom, ResolveFooterBounds(templatePage, pageNumber, pageCount).Body);
         double ResolveNoteFooterKeepOut(DocxLayoutPage templatePage, int pageNumber, int pageCount) =>
             Math.Max(templatePage.MarginBottom, ResolveFooterBounds(templatePage, pageNumber, pageCount).Note);
+        double ResolveSectionEndnoteFooterKeepOut(DocxLayoutPage templatePage, int pageNumber, int pageCount)
+        {
+            if (templatePage.ColumnFrames.Count > 1) return templatePage.MarginBottom;
+            var footer = ResolveFooterBounds(templatePage, pageNumber, pageCount);
+            return footer.CompleteContent ? Math.Max(templatePage.MarginBottom, footer.Body) : templatePage.MarginBottom;
+        }
         bool HasCompleteEndnoteFrame(DocxLayoutPage page, int pageNumber, int pageCount)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -3086,7 +3092,8 @@ internal sealed partial class DocxLayoutEngine
         DocxLayoutPage[] pagesWithRelatedStories = AddPlacedRelatedStories(document, pages, locationsByBlock,
             GetRelatedStoryLayouts, BindRelatedStoryPage, HasCompleteEndnoteFrame, cancellationToken,
             paragraphSpacingScale, unscaledTextMeasurer ?? textMeasurer, ResolveHeaderKeepOut, placedStoryKeys,
-            ResolveFooterKeepOut, ResolveNoteFooterKeepOut, MapBodyBoundaryToNoteDesign).ToArray();
+            ResolveFooterKeepOut, ResolveNoteFooterKeepOut, MapBodyBoundaryToNoteDesign,
+            paragraphSpacingScale == 1d && textMeasurer is IDocxStaticTextMetricsProvider ? ResolveSectionEndnoteFooterKeepOut : null).ToArray();
         actualNotePageShifts = null;
         if (pagesWithRelatedStories.Length != pages.Count)
         {

@@ -24,7 +24,8 @@ internal sealed partial class DocxLayoutEngine
         ISet<(DocxRelatedStoryKind Kind, string Id)>? alreadyPlacedStoryKeys = null,
         Func<DocxLayoutPage, int, int, double>? footerKeepOut = null,
         Func<DocxLayoutPage, int, int, double>? ownedFootnoteFooterKeepOut = null,
-        Func<DocxLayoutPage, int, double, double?>? bodyBoundaryToNoteDesign = null)
+        Func<DocxLayoutPage, int, double, double?>? bodyBoundaryToNoteDesign = null,
+        Func<DocxLayoutPage, int, int, double>? sectionEndnoteFooterKeepOut = null)
     {
         if (pages.Count == 0)
         {
@@ -215,7 +216,7 @@ internal sealed partial class DocxLayoutEngine
                     }
                     DocxRelatedStoryLayout? endnoteContinuationLayout = FindSpecialRelatedStoryLayout(groupLayouts, DocxRelatedStoryKind.Endnote, DocxRelatedStoryType.ContinuationSeparator) ?? endnoteSeparatorLayout;
                     int pageCountBeforePlacement = outputPages.Count;
-                    PlaceSectionEndEndnoteStories(document, outputPages, sectionEndPageIndex, sectionEndStories, endnoteSeparatorLayout, endnoteContinuationLayout, cancellationToken, printScale, separatorMeasurer, completeStaticFrame, headerKeepOut, footerKeepOut, bodyBoundaryToNoteDesign);
+                    PlaceSectionEndEndnoteStories(document, outputPages, sectionEndPageIndex, sectionEndStories, endnoteSeparatorLayout, endnoteContinuationLayout, cancellationToken, printScale, separatorMeasurer, completeStaticFrame, headerKeepOut, footerKeepOut, bodyBoundaryToNoteDesign, sectionEndnoteFooterKeepOut);
                     // Placement only updates notes on existing pages. New
                     // continuation pages can shift the indexed body pages.
                     if (outputPages.Count != pageCountBeforePlacement) endnoteIndex = null;
@@ -533,7 +534,8 @@ internal sealed partial class DocxLayoutEngine
         bool hasCompleteStaticFrame,
         Func<DocxLayoutPage, int, int, double>? headerKeepOut = null,
         Func<DocxLayoutPage, int, int, double>? footerKeepOut = null,
-        Func<DocxLayoutPage, int, double, double?>? bodyBoundaryToNoteDesign = null)
+        Func<DocxLayoutPage, int, double, double?>? bodyBoundaryToNoteDesign = null,
+        Func<DocxLayoutPage, int, int, double>? sectionEndnoteFooterKeepOut = null)
     {
         int activePageIndex = sectionEndPageIndex;
         DocxLayoutPage activePage = outputPages[activePageIndex];
@@ -542,6 +544,9 @@ internal sealed partial class DocxLayoutEngine
         bool completeBoundaries = CanUseFittingEndnoteBoundaries(document, activePage, activePlacedStories,
             endnoteSeparatorLayout, printScale, storyLayouts, cancellationToken, hasCompleteStaticFrame,
             footerKeepOut?.Invoke(activePage, activePageIndex + 1, outputPages.Count) ?? activePage.MarginBottom);
+        // A measured footer bounds the occupied space even when the note group
+        // needs to continue. Keep paragraph typography gated on the full fit.
+        var frameBottom = completeBoundaries ? footerKeepOut : sectionEndnoteFooterKeepOut;
         bool followsBodyParagraph = completeBoundaries || CanUseTrailingParagraphEndnoteStart(activePage, activePlacedStories,
             endnoteSeparatorLayout, printScale, storyLayouts);
         // Preserve existing plain-story placement. Newly admitted complete source
@@ -580,8 +585,8 @@ internal sealed partial class DocxLayoutEngine
         {
             cancellationToken.ThrowIfCancellationRequested();
             var (gap, overlap) = ResolveEndnoteParagraphBoundary(previous, story.StoryLayout, cursorTop,
-                completeBoundaries ? footerKeepOut?.Invoke(activePage, activePageIndex + 1, outputPages.Count) ?? activePage.MarginBottom
-                    : activePage.MarginBottom, completeBoundaries, plainFlow: false, localBoundaries, cancellationToken);
+                frameBottom?.Invoke(activePage, activePageIndex + 1, outputPages.Count) ?? activePage.MarginBottom,
+                completeBoundaries, plainFlow: false, localBoundaries, cancellationToken);
             cursorTop += gap + overlap;
             PlaceRelatedStorySlices(
                 outputPages,
@@ -595,7 +600,7 @@ internal sealed partial class DocxLayoutEngine
                 endnoteContinuationLayout,
                 separatorMeasurer,
                 printScale,
-                headerKeepOut, noteDestinationTopOffset: overlap, frameBottom: completeBoundaries ? footerKeepOut : null,
+                headerKeepOut, noteDestinationTopOffset: overlap, frameBottom: frameBottom,
                 cancellationToken: cancellationToken);
             if (completeBoundaries) cursorTop += FootnoteSeparatorGapPoints;
             previous = story.StoryLayout;
