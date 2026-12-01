@@ -53,6 +53,7 @@ Table-wide center and right alignment use the owning container for ordinary
 left-to-right tables. Direct properties override table styles, including
 cell borders authored as `start` or `end`. Mixed row alignment, joined table
 fragments and right-to-left table layout remain approximate.
+An authored row height without a rule is a minimum height.
 On a continuation, a fitting unsplittable body row can take precedence over a
 repeated heading when there is room for the row alone.
 In unequal columns, a fitting unsplittable row can skip a narrower column when
@@ -137,6 +138,7 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
 - Uses authored slide dimensions and absolute shape/group transforms, supported
   slide/layout/master inheritance, themes, text, bullets, tables, pictures,
   fills, strokes, transparency and external/internal hyperlinks.
+  An explicit master color-map selection uses the slide's owning master map.
   Direct run clicks take precedence over defaults authored in the same paragraph.
   Next Slide clicks target the next emitted PDF page. If no such page exists,
   the converter reports an unsupported hyperlink action.

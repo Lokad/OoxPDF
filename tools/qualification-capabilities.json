@@ -3065,6 +3065,7 @@
     "DocxAuthoredZeroTableIndentsKeepIndependentWordAnchors",
     "DocxAuthoredTableMarginsKeepIndependentBorderedWordOrigins",
     "DocxAuthoredTableMarginPresenceKeepsUnsetAndStaticGridFallbacks",
+    "=DocxOmittedRowHeightRuleKeepsVisibleSuccessorWithExplicitMinimum",
     "DocxInlineCompositionTableGridOriginsMatchIndependentWord",
     "DocxInlineCompositionSignedTableIndentsMatchIndependentWord",
     "DocxInlineCompositionSignedTableIndentsKeepContainerWidthAndOneGrid",
@@ -19243,6 +19244,7 @@
   ],
   "pptx-layout-oracle-portability": [
     "=PptxPicturePlaceholderInheritsMatchingLayoutFrame",
+    "=PptxExplicitMasterColorMapRestoresVisibleSlideTitle",
     "=PptxNestedGroupFillOverridesShapeStyle",
     "=PptxSyntheticTextAndShapesUseSiblingOrder",
     "=PptxSyntheticUnknownGraphicFrameDoesNotDisableSiblingOrder",
