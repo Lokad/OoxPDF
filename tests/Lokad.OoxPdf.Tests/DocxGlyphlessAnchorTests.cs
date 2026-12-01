@@ -609,6 +609,18 @@ internal static class DocxGlyphlessAnchorTests
                     wrap.Name = wp + "wrapNone";
                     var retainedViewport = RenderAt("page", 72, "page", 96);
                     TestAssert.Equal(retainedViewport.Content, ownLine.Content);
+
+                    var secondDrawing = new XElement(anchor.Parent!);
+                    var secondAnchor = secondDrawing.Element(wp + "anchor")!;
+                    secondAnchor.Element(wp + "docPr")!.SetAttributeValue("id", "2");
+                    var secondPosition = secondAnchor.Element(wp + "positionV")!;
+                    secondPosition.Element(wp + "posOffset")!.SetValue(136 * 12700);
+                    anchor.Parent!.AddAfterSelf(secondDrawing);
+                    var late = new XElement(later);
+                    late.Element(w + "pPr")!.Element(w + "spacing")!.SetAttributeValue(w + "before", "320");
+                    moved.AddAfterSelf(late);
+                    var twoFixed = RenderAt("page", 72, "page", 96);
+
                     runs[0].Add(lineBreak);
                     foreach (var run in runs.Skip(1))
                     {
@@ -616,6 +628,20 @@ internal static class DocxGlyphlessAnchorTests
                         paragraph.Add(run);
                     }
                     moved.Remove();
+                    var lateRuns = late.Elements(w + "r").ToArray();
+                    lateRuns[0].AddFirst(new XElement(w + "br"));
+                    foreach (var run in lateRuns) { run.Remove(); paragraph.Add(run); }
+                    late.Remove();
+                    wrap.Name = wp + "wrapTopAndBottom";
+                    secondAnchor.Element(wp + "wrapNone")!.Name = wp + "wrapTopAndBottom";
+                    secondAnchor.Element(wp + "positionH")!.SetAttributeValue("relativeFrom", "character");
+                    secondAnchor.Element(wp + "positionH")!.Element(wp + "posOffset")!.SetValue(0);
+                    secondPosition.SetAttributeValue("relativeFrom", "line");
+                    secondPosition.Element(wp + "posOffset")!.SetValue(40 * 12700);
+                    TestAssert.Equal(twoFixed.Content, RenderAt("character", 0, "line", 0).Content);
+                    foreach (var run in lateRuns) run.Remove();
+                    secondDrawing.Remove();
+                    wrap.Name = wp + "wrapNone";
                     foreach (var distance in distances) anchor.SetAttributeValue(distance.Name, distance.Value);
                 }
 
