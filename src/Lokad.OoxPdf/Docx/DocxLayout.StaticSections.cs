@@ -49,6 +49,25 @@ internal sealed partial class DocxLayoutEngine
             : new DocxSelectedStaticStory([], null);
     }
 
+    private static bool SharesStaticStoryMeasurement(DocxLayoutPage page, DocxLayoutPage measured, int pageNumber, bool header)
+    {
+        if (measured.IsBlankParityPage || page.PageNumberOffset != measured.PageNumberOffset ||
+            page.Width != measured.Width || page.Height != measured.Height ||
+            page.MarginLeft != measured.MarginLeft || page.MarginRight != measured.MarginRight ||
+            page.MarginTop != measured.MarginTop || page.MarginBottom != measured.MarginBottom ||
+            (header
+                ? page.HasFixedTopMargin != measured.HasFixedTopMargin || ResolveHeaderDistance(page) != ResolveHeaderDistance(measured)
+                : page.HasFixedBottomMargin != measured.HasFixedBottomMargin || ResolveFooterDistance(page) != ResolveFooterDistance(measured)))
+            return false;
+
+        var number = page.GetPageNumber(pageNumber);
+        string variant = GetStaticStoryVariant(page.PageSettings, number, page.SectionFirstPageNumber);
+        string measuredVariant = GetStaticStoryVariant(measured.PageSettings, number, measured.SectionFirstPageNumber);
+        var source = SelectStaticHeaderFooter(page.PageSettings, header, variant).BodyElements;
+        var measuredSource = SelectStaticHeaderFooter(measured.PageSettings, header, measuredVariant).BodyElements;
+        return ReferenceEquals(source, measuredSource) || source.Count == 0 && measuredSource.Count == 0;
+    }
+
     private sealed record DocxSelectedStaticStory(IReadOnlyList<DocxBodyElement> BodyElements, string? VariantType);
 
     private static DocxSelectedStaticDrawings SelectStaticHeaderFooterDrawings(DocxPageSettings settings, bool header, string variant)

@@ -24,8 +24,12 @@ internal static partial class DocxInlineCompositionTests
             var first = engine.Create(source, measurer, default);
             TestAssert.True(measurer.NoteCalls > 0, "The source note fragments are measured before placement.");
             measurer.NoteCalls = 0;
-            var shifted = engine.Create(source, measurer, default,
-                headerOverflowDisplacementByPage: new Dictionary<int, double> { [0] = 8d });
+            var page = first.Pages[0];
+            var measured = first with
+            {
+                HeaderContentBottomByPage = new Dictionary<int, double> { [0] = page.Height - page.MarginTop - 8d }
+            };
+            var shifted = engine.Create(source, measurer, default, previousStaticLayout: measured);
             TestAssert.Equal(0, measurer.NoteCalls);
             TestAssert.True(first.Pages[0].Items.OfType<DocxTextLineLayout>().First().BaselineY >
                 shifted.Pages[0].Items.OfType<DocxTextLineLayout>().First().BaselineY,

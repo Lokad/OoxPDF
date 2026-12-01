@@ -450,7 +450,8 @@ internal sealed partial class DocxLayoutEngine
         return Create(document, textMeasurer, cancellationToken);
     }
 
-    internal DocxLayout Create(DocxDocument document, IDocxTextMeasurer? textMeasurer, CancellationToken cancellationToken, IDocxTextMeasurer? unscaledTextMeasurer = null, IReadOnlyDictionary<int, double>? headerOverflowDisplacementByPage = null, IReadOnlyDictionary<int, double>? footerFrameBottomDisplacementByPage = null,
+    internal DocxLayout Create(DocxDocument document, IDocxTextMeasurer? textMeasurer, CancellationToken cancellationToken,
+        IDocxTextMeasurer? unscaledTextMeasurer = null, DocxLayout? previousStaticLayout = null,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         IReadOnlyDictionary<int, DocxPageWrapBands>? floatingWrapBandsByPage = null,
         IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances = null)
@@ -458,7 +459,7 @@ internal sealed partial class DocxLayoutEngine
         cancellationToken.ThrowIfCancellationRequested();
         document = DocxFinalSectionParagraph.Materialize(document, cancellationToken, paragraphSpacingScale);
         DocxLayout first = CreateLayout(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
-            headerOverflowDisplacementByPage, footerFrameBottomDisplacementByPage, mathEquations,
+            previousStaticLayout, mathEquations,
             floatingWrapBandsByPage, cellWrapClearances, null, out var notePageShifts);
         if (notePageShifts is null ||
             (!first.Pages.Any(page => page.PageSettings.DecimalPageNumberStart is not null ||
@@ -471,7 +472,7 @@ internal sealed partial class DocxLayoutEngine
         // parity. Confirm the note shifts after remeasuring, since counter
         // widths or the added space can change how many pages fit.
         DocxLayout adjusted = CreateLayout(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
-            headerOverflowDisplacementByPage, footerFrameBottomDisplacementByPage, mathEquations,
+            previousStaticLayout, mathEquations,
             floatingWrapBandsByPage, cellWrapClearances, notePageShifts,
             out var confirmedShifts);
         return confirmedShifts is not null && notePageShifts.AsSpan().SequenceEqual(confirmedShifts) ? adjusted : first;
@@ -481,8 +482,7 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private DocxLayout CreateLayout(DocxDocument document, IDocxTextMeasurer? textMeasurer, CancellationToken cancellationToken,
-        IDocxTextMeasurer? unscaledTextMeasurer, IReadOnlyDictionary<int, double>? headerOverflowDisplacementByPage,
-        IReadOnlyDictionary<int, double>? footerFrameBottomDisplacementByPage,
+        IDocxTextMeasurer? unscaledTextMeasurer, DocxLayout? previousStaticLayout,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
         IReadOnlyDictionary<int, DocxPageWrapBands>? floatingWrapBandsByPage,
         IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances, int[]? projectedNotePageShifts,
@@ -534,8 +534,8 @@ internal sealed partial class DocxLayoutEngine
         double x = ResolveActiveColumnFrame(page, activeColumnIndex).X;
         double width = ResolveActiveColumnFrame(page, activeColumnIndex).Width;
         double defaultTabStopPoints = document.Settings.DefaultTabStopPoints ?? WordDefaultTabStopPoints;
-        (DocxPageGeometry Geometry, int Number, int NumberOffset, int SectionStart)? newStaticPage = null;
-        (double Header, double Footer) newStaticClearances = default;
+        (DocxPageGeometry Geometry, int Number, int NumberOffset, int SectionStart)? staticPage = null;
+        (double Header, double Footer) staticClearances = default;
         double cursorY = ResolvePageStartCursor();
         double pendingSpacingAfter = 0d;
         DocxParagraph? previousParagraph = null;
@@ -706,7 +706,7 @@ internal sealed partial class DocxLayoutEngine
         }
 
         double ResolveBodyFooterDisplacement() => page.HasFixedBottomMargin
-            ? 0d : ResolveCurrentStaticDisplacement(footerFrameBottomDisplacementByPage, header: false);
+            ? 0d : ResolveCurrentStaticClearances().Footer;
 
         double CurrentParagraphFrameBottom(double finalAfterSpacing = 0d) =>
             ParagraphFrameBottom(currentPageFootnoteReserveHeight, finalAfterSpacing);
@@ -752,7 +752,7 @@ internal sealed partial class DocxLayoutEngine
         double ResolvePageStartCursor()
         {
             double displacement = page.HasFixedTopMargin ? 0d :
-                ResolveCurrentStaticDisplacement(headerOverflowDisplacementByPage, header: true);
+                ResolveCurrentStaticClearances().Header;
             return ResolveBodyWrapCursor(page.Height - page.MarginTop - displacement, 0d);
         }
 
@@ -833,31 +833,34 @@ internal sealed partial class DocxLayoutEngine
             }
         }
 
-        double ResolveCurrentStaticDisplacement(IReadOnlyDictionary<int, double>? measured, bool header)
+        (double Header, double Footer) ResolveCurrentStaticClearances()
         {
-            if (measured is null) return 0d;
+            if (previousStaticLayout is null) return default;
             int number = ProjectCurrentPageNumber();
-            if (measured.TryGetValue(number - 1, out double displacement)) return displacement;
-
-            // Repagination can open a page that did not have a measured frame.
-            // Admit the selected story using its own page and section geometry.
             var key = (page, number, pageNumberOffset, pageSectionFirstPageNumber);
-            if (newStaticPage != key)
+            if (staticPage != key)
             {
                 DocxLayoutPage frame = CreatePageFrame([]);
-                newStaticClearances = (
-                    MeasureStaticDisplacement(frame, number, headerOverflowDisplacementByPage, header: true),
-                    MeasureStaticDisplacement(frame, number, footerFrameBottomDisplacementByPage, header: false));
-                newStaticPage = key;
+                staticClearances = (ResolveStaticDisplacement(frame, number, header: true),
+                    ResolveStaticDisplacement(frame, number, header: false));
+                staticPage = key;
             }
-            return header ? newStaticClearances.Header : newStaticClearances.Footer;
+            return staticClearances;
         }
 
-        double MeasureStaticDisplacement(DocxLayoutPage frame, int number, IReadOnlyDictionary<int, double>? measured, bool header)
+        double ResolveStaticDisplacement(DocxLayoutPage frame, int number, bool header)
         {
-            if (measured is null || (header ? frame.HasFixedTopMargin : frame.HasFixedBottomMargin)) return 0d;
-            if (measured.TryGetValue(number - 1, out double displacement)) return displacement;
-            int count = Math.Max(number, knownPageCount ?? measured.Count);
+            if (previousStaticLayout is null || (header ? frame.HasFixedTopMargin : frame.HasFixedBottomMargin)) return 0d;
+            int index = number - 1;
+            if (index < previousStaticLayout.Pages.Count &&
+                SharesStaticStoryMeasurement(frame, previousStaticLayout.Pages[index], number, header))
+            {
+                var (previousHeader, previousFooter) = previousStaticLayout.GetBodyStaticClearances(index);
+                return header ? previousHeader : previousFooter;
+            }
+
+            // A new or reassigned page needs the actual owner's story edge.
+            int count = Math.Max(number, knownPageCount ?? previousStaticLayout.Pages.Count);
             var story = LayoutContinuationStaticStory(frame, number, count, textMeasurer, defaultTabStopPoints,
                 paragraphSpacingScale, unscaledTextMeasurer, cancellationToken, header, mathEquations);
             if (story is null) return 0d;
@@ -3018,8 +3021,7 @@ internal sealed partial class DocxLayoutEngine
             if (bodyBaseline is not { } baseline) return null;
             // Body paint and following note boxes share this page's source
             // origin. A heading on another page cannot translate this boundary.
-            double displacement = MeasureStaticDisplacement(targetPage, pageIndex + 1,
-                headerOverflowDisplacementByPage, header: true);
+            double displacement = ResolveStaticDisplacement(targetPage, pageIndex + 1, header: true);
             double offset = new DocxPrintedPageFrame(targetPage.Height, paragraphSpacingScale)
                 .BodyYOffset(baseline + displacement, sourceOffset);
             double result = new DocxPrintedPageFrame(targetPage.Height, paragraphSpacingScale).UnmapY(bodyY - offset);

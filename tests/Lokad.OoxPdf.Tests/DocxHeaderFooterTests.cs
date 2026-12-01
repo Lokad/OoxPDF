@@ -1090,15 +1090,19 @@ internal static partial class DocxHeaderFooterTests
             }
         };
         DocxDocument document = new(100d, 100d, 10d, 10d, 10d, 10d, settings, [], [], [], [new DocxParagraphElement(first), new DocxParagraphElement(second)]);
-        var footerMap = new Dictionary<int, double> { [0] = 60d };
-        DocxLayout layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None, null, null, footerMap);
+        var engine = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var measurer = new DocxTests.FamilyWidthTextMeasurer();
+        DocxLayout measured = engine.Create(document, measurer, default) with
+        {
+            FooterContentTopByPage = new Dictionary<int, double> { [0] = 70d }
+        };
+        DocxLayout layout = engine.Create(document, measurer, default, previousStaticLayout: measured);
         TestAssert.Equal(2, layout.Pages.Count);
         DocxTextLineLayout secondPageFirstLine = layout.Pages[1].Items.OfType<DocxTextLineLayout>().First();
         TestAssert.Equal(80.6, Math.Round(secondPageFirstLine.BaselineY, 4));
 
         DocxDocument fixedBottom = document with { PageSettings = settings with { MarginBottomValue = "-200" } };
-        DocxLayout fixedLayout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
-            .Create(fixedBottom, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None, null, null, footerMap);
+        DocxLayout fixedLayout = engine.Create(fixedBottom, measurer, default, previousStaticLayout: measured);
         TestAssert.Equal(10d, fixedLayout.Pages.Single().MarginBottom);
         TestAssert.Equal(2, fixedLayout.Pages.Single().Items.OfType<DocxTextLineLayout>().Count());
     }
@@ -1336,8 +1340,13 @@ internal static partial class DocxHeaderFooterTests
             }
         };
         DocxDocument document = new(200d, 200d, 10d, 10d, 20d, 20d, settings, [], [], [], [new DocxParagraphElement(body)]);
-        var displacement = new Dictionary<int, double> { [0] = 34.75d };
-        DocxLayout layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None, null, displacement);
+        var engine = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var measurer = new DocxTests.FamilyWidthTextMeasurer();
+        DocxLayout measured = engine.Create(document, measurer, default) with
+        {
+            HeaderContentBottomByPage = new Dictionary<int, double> { [0] = 180d - 34.75d }
+        };
+        DocxLayout layout = engine.Create(document, measurer, default, previousStaticLayout: measured);
         DocxTextLineLayout bodyLine = layout.Pages[0].Items.OfType<DocxTextLineLayout>().Single();
         TestAssert.Equal(135.85, Math.Round(bodyLine.BaselineY, 4));
     }
@@ -1388,8 +1397,8 @@ internal static partial class DocxHeaderFooterTests
         DocxLayout undisplaced = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None);
         double headerBottom = undisplaced.HeaderContentBottomByPage[0];
         TestAssert.Equal(132.8333, Math.Round(headerBottom, 4));
-        var displacement = new Dictionary<int, double> { [0] = 180d - 132.8333d };
-        DocxLayout layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None, null, displacement);
+        DocxLayout layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(document, new DocxTests.FamilyWidthTextMeasurer(), default, previousStaticLayout: undisplaced);
         DocxTextLineLayout bodyLine = layout.Pages[0].Items.OfType<DocxTextLineLayout>().Single();
         TestAssert.Equal(111.4333, Math.Round(bodyLine.BaselineY, 4));
     }
@@ -1414,9 +1423,14 @@ internal static partial class DocxHeaderFooterTests
             null);
         DocxPageSettings settings = DocxPageSettings.Empty;
         DocxDocument document = new(100d, 100d, 10d, 10d, 10d, 10d, settings, [], [], [], [new DocxParagraphElement(body)]);
-        var headerMap = new Dictionary<int, double> { [0] = 11.5833d, [1] = 0d };
-        var footerMap = new Dictionary<int, double> { [0] = 60d, [1] = 0d };
-        DocxLayout layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None, null, headerMap, footerMap);
+        var engine = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var measurer = new DocxTests.FamilyWidthTextMeasurer();
+        DocxLayout measured = engine.Create(document, measurer, default) with
+        {
+            HeaderContentBottomByPage = new Dictionary<int, double> { [0] = 90d - 11.5833d, [1] = 90d },
+            FooterContentTopByPage = new Dictionary<int, double> { [0] = 70d, [1] = 10d }
+        };
+        DocxLayout layout = engine.Create(document, measurer, default, previousStaticLayout: measured);
         TestAssert.True(layout.Pages.Count > 1, "The long body should paginate.");
         DocxTextLineLayout secondPageFirstLine = layout.Pages[1].Items.OfType<DocxTextLineLayout>().First();
         TestAssert.Equal(80.6, Math.Round(secondPageFirstLine.BaselineY, 4));
@@ -1431,9 +1445,9 @@ internal static partial class DocxHeaderFooterTests
             int firstPageLines = evenLines == 5 ? 3 : 2;
             var stories = new Dictionary<string, IReadOnlyList<DocxBodyElement>>(StringComparer.OrdinalIgnoreCase)
             {
-                ["default"] = Story("ODD", 4, oddPitch)
+                ["default"] = ExactStaticStory("ODD", 4, oddPitch)
             };
-            if (evenLines != 0) stories["even"] = Story("EVEN", evenLines, evenLines == 5 ? 24 : 31);
+            if (evenLines != 0) stories["even"] = ExactStaticStory("EVEN", evenLines, evenLines == 5 ? 24 : 31);
             DocxPageSettings settings = DocxPageSettings.Empty with
             {
                 EvenAndOddHeaders = true,
@@ -1458,29 +1472,77 @@ internal static partial class DocxHeaderFooterTests
                 {
                     if (manualBreaks && (line == firstPageLines || evenLines == 5 && line == 5))
                         body.Add(new DocxPageBreakElement(DocxBreakSourceKind.RunBreak, "page", null));
-                    body.Add(Line($"BODY {line}", 24));
+                    body.Add(ExactLine($"BODY {line}", 24));
                 }
                 var document = new DocxDocument(612d, 220d, 36d, 36d, 36d, 36d, settings, [], [], [], body);
                 return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
             }
         }
 
-        static DocxParagraphElement Line(string text, int pitch)
-        {
-            var paragraph = DocxTests.CreateDocxLayoutParagraph(text, 12d, pitch) with
-            {
-                Spacing = DocxParagraphSpacing.Empty with
-                {
-                    BeforeValue = "0", AfterValue = "0",
-                    LineValue = (pitch * 20).ToString(CultureInfo.InvariantCulture), LineRuleValue = "exact"
-                }
-            };
-            return new DocxParagraphElement(paragraph);
-        }
-
-        static DocxBodyElement[] Story(string name, int count, int pitch) =>
-            Enumerable.Range(1, count).Select(i => (DocxBodyElement)Line($"{name} {i}", pitch)).ToArray();
     }
+
+    public static void DocxRepaginatedBodyPagesKeepTheirSectionStaticClearance()
+    {
+        foreach (bool header in new[] { true, false })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), OoxPdfDocxMarkupMode.Final,
+                OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+            PdfPage[] expected = Render(true);
+            PdfPage[] actual = Render(false);
+            TestAssert.Equal(4, expected.Length);
+            TestAssert.Equal(expected.Length, actual.Length);
+            for (int page = 0; page < actual.Length; page++)
+                TestAssert.Equal(expected[page].Content, actual[page].Content);
+
+            PdfPage[] Render(bool manualBreaks)
+            {
+                DocxPageSettings first = SectionStories("FIRST", 5);
+                DocxPageSettings second = SectionStories("SECOND", 1);
+                var body = new List<DocxBodyElement>();
+                for (int line = 0; line < 6; line++)
+                {
+                    if (manualBreaks && line is 2 or 4)
+                        body.Add(new DocxPageBreakElement(DocxBreakSourceKind.RunBreak, "page", null));
+                    body.Add(ExactLine($"BODY {line}", 24));
+                }
+                body.Add(new DocxSectionBreakElement(first, DocxSectionBreakType.NextPage, null, null, null, []));
+                body.Add(ExactLine("SECOND SECTION CONTENT", 24));
+                var document = new DocxDocument(612d, 220d, 36d, 36d, 36d, 36d, second, [], [], [], body)
+                {
+                    FinalSectionBreak = new DocxSectionBreakElement(second, DocxSectionBreakType.NextPage, null, null, null, [])
+                };
+                return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+            }
+
+            DocxPageSettings SectionStories(string name, int count)
+            {
+                var stories = new Dictionary<string, IReadOnlyList<DocxBodyElement>> { ["default"] = ExactStaticStory(name, count, 24) };
+                return DocxPageSettings.Empty with
+                {
+                    HeaderDistancePoints = 8d,
+                    FooterDistancePoints = 8d,
+                    HeaderBodyElementsByType = header ? stories : DocxPageSettings.Empty.HeaderBodyElementsByType,
+                    FooterBodyElementsByType = header ? DocxPageSettings.Empty.FooterBodyElementsByType : stories
+                };
+            }
+        }
+    }
+
+    private static DocxParagraphElement ExactLine(string text, int pitch)
+    {
+        var paragraph = DocxTests.CreateDocxLayoutParagraph(text, 12d, pitch) with
+        {
+            Spacing = DocxParagraphSpacing.Empty with
+            {
+                BeforeValue = "0", AfterValue = "0",
+                LineValue = (pitch * 20).ToString(CultureInfo.InvariantCulture), LineRuleValue = "exact"
+            }
+        };
+        return new DocxParagraphElement(paragraph);
+    }
+
+    private static DocxBodyElement[] ExactStaticStory(string name, int count, int pitch) =>
+        Enumerable.Range(1, count).Select(i => (DocxBodyElement)ExactLine($"{name} {i}", pitch)).ToArray();
 
     public static void DocxStaticHeaderAutoAdvanceFollowsSingleLineFactor()
     {

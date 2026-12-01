@@ -18,9 +18,16 @@ internal static partial class DocxInlineCompositionTests
             var document = new DocxDocument(300d, 200d, 20d, 20d, 20d, 20d, DocxPageSettings.Empty, [], [], [],
                 paragraphs.Select(paragraph => (DocxBodyElement)new DocxParagraphElement(paragraph)).ToArray());
             var measurer = new DocxTests.FamilyWidthTextMeasurer();
-            var layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup, scale)
-                .Create(document, new DocxRenderer.ScaledDocxTextMeasurer(measurer, scale, scale), default, measurer,
-                    footerFrameBottomDisplacementByPage: Enumerable.Range(0, paragraphs.Length).ToDictionary(page => page, _ => reserve));
+            var printedMeasurer = new DocxRenderer.ScaledDocxTextMeasurer(measurer, scale, scale);
+            var engine = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup, scale);
+            DocxLayout measured = engine.Create(document, printedMeasurer, default, measurer);
+            // Give each possible page the same measured footer edge.
+            measured = measured with
+            {
+                Pages = Enumerable.Repeat(measured.Pages[0], paragraphs.Length).ToArray(),
+                FooterContentTopByPage = Enumerable.Range(0, paragraphs.Length).ToDictionary(page => page, _ => 20d + reserve)
+            };
+            var layout = engine.Create(document, printedMeasurer, default, measurer, measured);
             // The160pt source body becomes80/120pt. A measured footer's10/20pt
             // reserve is already printed geometry, independent of that scale.
             double lowerEdge = 180d - 160d * scale + reserve;

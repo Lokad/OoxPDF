@@ -602,15 +602,6 @@ internal sealed partial class DocxRenderer
         };
         IDocxTextMeasurer? scaledTextMeasurer = ResolveLayoutTextMeasurer(fontResources, markupContext);
         DocxLayout first = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer, mathEquations: fontResources.MathEquations);
-        Dictionary<int, double> headerDisplacementByPage = [];
-        Dictionary<int, double> footerDisplacementByPage = [];
-        for (int pageIndex = 0; pageIndex < first.Pages.Count; pageIndex++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            (headerDisplacementByPage[pageIndex], footerDisplacementByPage[pageIndex]) =
-                first.GetBodyStaticClearances(pageIndex);
-        }
-
         if (first.FloatingDrawings.Count != 0)
         {
             var floatingBands = ResolveFloatingWrapBands(document, first, markupContext, cancellationToken, out var affectedDrawings);
@@ -637,7 +628,7 @@ internal sealed partial class DocxRenderer
                 IReadOnlyList<(int Index, bool WrapsOwnLine)> drawings, IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? clearances)
             {
                 DocxLayout displaced = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
-                    headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations, bands, clearances);
+                    first, fontResources.MathEquations, bands, clearances);
                 if (clearances is not null &&
                     !CellWrapsMatchPlacedDrawings(first.FloatingDrawings, displaced.FloatingDrawings, clearances, cancellationToken))
                     return null;
@@ -647,9 +638,13 @@ internal sealed partial class DocxRenderer
             }
         }
 
-        return headerDisplacementByPage.Values.All(value => value == 0d) && footerDisplacementByPage.Values.All(value => value == 0d)
-            ? first
-            : engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer, headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations);
+        for (int pageIndex = 0; pageIndex < first.Pages.Count; pageIndex++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (first.GetBodyStaticClearances(pageIndex) != default)
+                return engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer, first, fontResources.MathEquations);
+        }
+        return first;
     }
 
     private static bool IncludesOriginalBodyBands(IReadOnlyList<(int Index, bool WrapsOwnLine)> original,
