@@ -1815,6 +1815,40 @@ internal static partial class PptxShapesTests
         TestAssert.True(lines[0].EndX - lines[0].StartX <= 150d, "Fitted vertical text should stay inside the rotated text width.");
     }
 
+    public static void PptxNestedGroupFillOverridesShapeStyle()
+    {
+        string directFill = Render("""<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>""");
+        TestAssert.Contains("1 0 0 rg", directFill);
+        TestAssert.Equal(directFill, Render("<a:grpFill/>"));
+        TestAssert.Contains("0 0 1 rg", Render(string.Empty));
+
+        static string Render(string fill)
+        {
+            using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries($$"""
+                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <p:cSld><p:spTree><p:grpSp>
+                    <p:grpSpPr><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:grpSpPr>
+                    <p:grpSp>
+                      <p:grpSpPr><a:grpFill/></p:grpSpPr>
+                      <p:sp><p:spPr>
+                        <a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm>
+                        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                        {{fill}}
+                        <a:ln w="25400"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>
+                      </p:spPr><p:style>
+                        <a:lnRef idx="0"><a:schemeClr val="accent1"/></a:lnRef>
+                        <a:fillRef idx="1"><a:srgbClr val="0000FF"/></a:fillRef>
+                        <a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>
+                        <a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef>
+                      </p:style></p:sp>
+                    </p:grpSp>
+                  </p:grpSp></p:spTree></p:cSld>
+                </p:sld>
+                """));
+            return PptxTests.RenderSingleSlideContent(input);
+        }
+    }
+
     public static void PptxSyntheticRotatedGroupRotatesChildShape()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>

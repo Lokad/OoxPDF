@@ -49,10 +49,9 @@ internal sealed partial class PptxSceneBuilder
         XElement? shapeProperties = shape.Element(PresentationNamespace + "spPr");
         PptxFormatSchemeReference fillReference = PptxFormatSchemeResolver.ResolveFillReference(shape, theme);
         PptxFormatSchemeReference lineReference = PptxFormatSchemeResolver.ResolveLineReference(shape, theme);
-        PptxSceneFillStyle fill = TryReadShapeFill(shapeProperties, theme, colorMap, fillReference, out RgbColor fillColor, out double fillAlpha) ||
-            TryReadInheritedGroupFill(shape, theme, colorMap, out fillColor, out fillAlpha)
-                ? new PptxSceneFillStyle(true, fillColor, fillAlpha)
-                : default;
+        PptxSceneFillStyle fill = TryReadShapeFill(shapeProperties, theme, colorMap, fillReference, out RgbColor fillColor, out double fillAlpha)
+            ? new PptxSceneFillStyle(true, fillColor, fillAlpha)
+            : default;
         XElement? explicitLine = shapeProperties?.Element(DrawingNamespace + "ln");
         PptxSceneLineStyle line = ReadShapeLine(explicitLine, theme, colorMap, lineReference, widthSpecifiedByDefault: true);
         return new PptxSceneShape(
