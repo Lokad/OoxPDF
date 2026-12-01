@@ -227,6 +227,8 @@ internal sealed record DocxWrappedTextLine(
 {
     public int? InlineObjectCharOffset { get; init; }
     public int SourceTextStart { get; init; }
+    public DocxWrappedTextLine? SecondFragment { get; init; }
+    public IEnumerable<DocxTextSpan> RowSpans => SecondFragment is { } next ? Spans.Concat(next.Spans) : Spans;
 }
 
 internal sealed record DocxInlineImageLayout(

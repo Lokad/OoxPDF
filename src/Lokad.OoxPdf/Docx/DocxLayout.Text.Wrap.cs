@@ -152,7 +152,8 @@ internal sealed partial class DocxLayoutEngine
         DocxPageNumber? dynamicFieldPageNumber,
         CancellationToken cancellationToken = default,
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null,
-        int sourceStartOffset = 0, DocxParagraph? sourceParagraph = null, bool firstLineHasContent = false)
+        int sourceStartOffset = 0, DocxParagraph? sourceParagraph = null, bool firstLineHasContent = false,
+        double? secondIntervalWidth = null)
     {
         string text = string.Concat(spans.Select(span => span.Text));
         int lineIndex = 0;
@@ -161,11 +162,29 @@ internal sealed partial class DocxLayoutEngine
         {
             int breakIndex = text.IndexOf('\n', segmentStart);
             int segmentLength = breakIndex < 0 ? text.Length - segmentStart : breakIndex - segmentStart;
+            bool firstSegment = lineIndex == 0;
+            double Width(int fragmentIndex) =>
+                secondIntervalWidth is double second && (fragmentIndex & 1) != 0 ? second :
+                fragmentIndex == 0 && firstSegment ? firstLineMaxWidth : continuationLineMaxWidth;
             bool yielded = false;
-            foreach (DocxWrappedTextLine line in WrapWords(text, spans, segmentStart, segmentLength, index => index == 0 && lineIndex == 0 ? firstLineMaxWidth : continuationLineMaxWidth, fontSize, textMeasurer, tabStops, defaultTabStopPoints, allowOverwideTokenBreaks, dynamicFieldPageNumber, cancellationToken, inlineImageWidths, sourceParagraph, firstLineHasContent && lineIndex == 0))
+            DocxWrappedTextLine? firstFragment = null;
+            foreach (DocxWrappedTextLine line in WrapWords(text, spans, segmentStart, segmentLength, Width,
+                fontSize, textMeasurer, tabStops, defaultTabStopPoints, allowOverwideTokenBreaks,
+                dynamicFieldPageNumber, cancellationToken, inlineImageWidths, sourceParagraph, firstLineHasContent && firstSegment))
             {
                 yielded = true;
-                yield return line;
+                if (secondIntervalWidth is not null && firstFragment is null)
+                {
+                    firstFragment = line;
+                    continue;
+                }
+                yield return firstFragment is null ? line : firstFragment with { SecondFragment = line };
+                firstFragment = null;
+                lineIndex++;
+            }
+            if (firstFragment is not null)
+            {
+                yield return firstFragment;
                 lineIndex++;
             }
 

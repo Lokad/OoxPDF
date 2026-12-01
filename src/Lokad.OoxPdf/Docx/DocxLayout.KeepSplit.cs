@@ -331,7 +331,7 @@ internal sealed partial class DocxLayoutEngine
         DocxPlainBodyFrame.HasPlainTextContent(paragraph.ListLabel is null ? paragraph : paragraph with { ListLabel = null });
 
     private static DocxParagraph? GetBodyTextLineMetricParagraph(DocxParagraph paragraph, DocxWrappedTextLine line)
-        => GetBodyTextLineMetricParagraph(paragraph, line.Spans.Select(span => span.StyleRun));
+        => GetBodyTextLineMetricParagraph(paragraph, line.RowSpans.Select(span => span.StyleRun));
 
     private static DocxParagraph? GetBodyTextLineMetricParagraph(DocxParagraph paragraph, IEnumerable<DocxTextRun> sourceRuns)
     {

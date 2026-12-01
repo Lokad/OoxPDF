@@ -658,7 +658,7 @@ internal sealed partial class DocxRenderer
             var drawing = drawings[index];
             var source = drawing.Drawing;
             string? side = source.WrapKind == DocxFloatingWrapKind.Square ? source.WrapTextValue?.ToLowerInvariant() : null;
-            if (source.WrapKind != DocxFloatingWrapKind.TopAndBottom && side is not ("left" or "right" or "largest") ||
+            if (source.WrapKind != DocxFloatingWrapKind.TopAndBottom && side is not ("left" or "right" or "largest" or "bothsides") ||
                 source.ParagraphOwner is not null ||
                 (source.EffectiveVerticalRelativeFromValue?.ToLowerInvariant() is not ("page" or "margin") &&
                  !(UsesSourceLine(drawing) && drawing.SourcePositionLine is not null)) ||
@@ -728,7 +728,9 @@ internal sealed partial class DocxRenderer
                     // intervals retain the first side in that reading order.
                     bool textOnRight = requested == "right" ||
                         requested == "largest" && columnRight - rightEdge > x - columnLeft;
-                    (bands.Side ??= []).Add(new(top, bottom, textOnRight ? rightEdge : x, textOnRight));
+                    var wrapSide = requested == "bothsides" ? DocxSideWrapSide.Both :
+                        textOnRight ? DocxSideWrapSide.Right : DocxSideWrapSide.Left;
+                    (bands.Side ??= []).Add(new(top, bottom, x, rightEdge, wrapSide));
                 }
                 else (bands.Vertical ??= []).Add(new(top, bottom));
                 affectsColumn = true;
