@@ -534,9 +534,25 @@ internal sealed partial class DocxLayoutEngine
                 if (applied.Pictures.TryGetValue(drawing, out picture) && textFrame is { } sourceFrame &&
                     DocxCellWrapClearance.MatchesSourceLine(applied.Lines[picture.SourceLineIndex], sourceFrame.Line))
                 {
+                    var sourceLine = applied.Lines[picture.SourceLineIndex];
                     double offset = applied.LineOffsets[picture.SourceLineIndex];
-                    cellWrapTranslation = sourceFrame.Line.BaselineY + offset - applied.Lines[picture.SourceLineIndex].BaselineY;
+                    cellWrapTranslation = sourceFrame.Line.BaselineY + offset - sourceLine.BaselineY;
                     textFrame = sourceFrame with { Top = sourceFrame.Top + offset, Bottom = sourceFrame.Bottom + offset };
+                    if (applied.FromFragmentedRow && cellAnchor is { Row.FragmentCount: > 1 } endpoint &&
+                        (sourceFrame.PageIndex > endpoint.Bounds.FirstPageIndex ||
+                         sourceFrame.PageIndex == endpoint.Bounds.FirstPageIndex && sourceFrame.ColumnIndex > endpoint.Bounds.FirstColumnIndex) &&
+                        sourceLine.LineHeight is double height && height == sourceFrame.Line.LineHeight &&
+                        Math.Abs(sourceLine.Width - sourceFrame.Line.Width) <= .000001d)
+                    {
+                        // Clearance can carry the text to a later fragment
+                        // while the paragraph's first line still owns the
+                        // picture. Project the measured frame into that cell.
+                        var cell = endpoint.Cell;
+                        cellWrapTranslation = cell.Y + cell.Height + cell.WrapSourceTopOffset;
+                        double top = sourceLine.BaselineY + cellWrapTranslation + picture.LineTopInset;
+                        textFrame = new(endpoint.Bounds.FirstPageIndex, endpoint.Bounds.FirstColumnIndex,
+                            cell.X + picture.CharacterInset, top, top - height, sourceFrame.Line);
+                    }
                 }
                 else applied = null;
             }
@@ -589,7 +605,7 @@ internal sealed partial class DocxLayoutEngine
                         cellCandidates ??= new(ReferenceEqualityComparer.Instance);
                         if (!cellCandidates.TryGetValue(measured.Cell.Cell, out var candidates))
                             cellCandidates.Add(measured.Cell.Cell, candidates = []);
-                        candidates.Add(new(i, drawing, cellLine.Line, band, measured));
+                        candidates.Add(new(i, drawing, cellLine, band, measured));
                     }
                     if (!sharesWidth || band.Bottom >= foreground.Y + foreground.Height || band.Top <= foreground.Y)
                     {

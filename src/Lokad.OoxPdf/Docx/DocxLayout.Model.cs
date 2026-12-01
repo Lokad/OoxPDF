@@ -392,6 +392,7 @@ internal sealed record DocxTableCellLayout(
     public IReadOnlyList<DocxPlacedDrawingAnchor> DrawingAnchors { get; init; } = [];
     public bool OwnsAdmittedMergeSource { get; init; }
     public DocxCellWrapClearance? WrapClearance { get; init; }
+    public double WrapSourceTopOffset { get; init; }
     public IReadOnlyList<DocxTableRowLayout> NestedRows => NestedTableRows ?? [];
 
     public DocxTableCell VisualCell =>

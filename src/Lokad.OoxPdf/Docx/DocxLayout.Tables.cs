@@ -2620,7 +2620,9 @@ internal sealed partial class DocxLayoutEngine
                 InlineTextBoxes = inlineTextBoxes,
                 DrawingAnchors = drawingAnchors,
                 OwnsAdmittedMergeSource = ownsMergeSource && admittedMergeSource,
-                WrapClearance = appliedWrap
+                WrapClearance = appliedWrap,
+                WrapSourceTopOffset = appliedWrap?.FromFragmentedRow == true
+                    ? contentY + contentHeight - cursorY + fragmentBaselineCorrection : 0d
             });
             cellX += cellWidth + (table.CellSpacingPoints ?? 0d) * paragraphSpacingScale;
             gridColumnIndex += Math.Max(1, cell.GridSpan);

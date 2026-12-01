@@ -1,6 +1,7 @@
 namespace Lokad.OoxPdf.Docx;
 
-internal readonly record struct DocxCellWrapPicture(int SourceLineIndex, DocxVerticalWrapBand Band);
+internal readonly record struct DocxCellWrapPicture(int SourceLineIndex, DocxVerticalWrapBand Band,
+    double CharacterInset, double LineTopInset);
 
 internal sealed record DocxCellWrapClearance(DocxTableCell Cell,
     IReadOnlyList<DocxTextLineLayout> Lines, int ImageCount, double[] LineOffsets, bool FromFragmentedRow,
@@ -16,7 +17,7 @@ internal sealed record DocxCellWrapClearance(DocxTableCell Cell,
 internal sealed partial class DocxLayoutEngine
 {
     private readonly record struct CellWrapCandidate(int DrawingIndex, DocxFloatingDrawing Drawing,
-        DocxTextLineLayout SourceLine, DocxVerticalWrapBand Band, DocxMeasuredCellAnchor Anchor);
+        DocxDrawingTextFrame Frame, DocxVerticalWrapBand Band, DocxMeasuredCellAnchor Anchor);
 
     private static bool CanReflowCell(DocxMeasuredCellAnchor owner) =>
         owner.Row.Table.SourceBlockIndex >= 0 && !owner.Row.IsHeader &&
@@ -62,12 +63,16 @@ internal sealed partial class DocxLayoutEngine
                 if (candidate.Anchor.Cell.Width != first.Cell.Width ||
                     candidate.Drawing.TextSource is not { } source ||
                     !owners.TryGetValue(source, out var line) ||
-                    !DocxCellWrapClearance.MatchesSourceLine(line, candidate.SourceLine) ||
-                    line.LineHeight != candidate.SourceLine.LineHeight ||
-                    Math.Abs(line.Width - candidate.SourceLine.Width) > .000001d)
+                    !DocxCellWrapClearance.MatchesSourceLine(line, candidate.Frame.Line) ||
+                    line.LineHeight != candidate.Frame.Line.LineHeight ||
+                    Math.Abs(line.Width - candidate.Frame.Line.Width) > .000001d)
                     return null;
-                double shift = line.BaselineY - candidate.SourceLine.BaselineY;
-                projected.Add(candidate with { SourceLine = line, Band = new(candidate.Band.Top + shift, candidate.Band.Bottom + shift) });
+                double shift = line.BaselineY - candidate.Frame.Line.BaselineY;
+                projected.Add(candidate with
+                {
+                    Frame = candidate.Frame with { Line = line, Top = candidate.Frame.Top + shift, Bottom = candidate.Frame.Bottom + shift },
+                    Band = new(candidate.Band.Top + shift, candidate.Band.Bottom + shift)
+                });
             }
             candidates = projected;
         }
@@ -76,7 +81,7 @@ internal sealed partial class DocxLayoutEngine
         foreach (var candidate in candidates)
         {
             token.ThrowIfCancellationRequested();
-            slots.TryAdd(candidate.SourceLine, (-1, default));
+            slots.TryAdd(candidate.Frame.Line, (-1, default));
         }
         var lineBands = new DocxVerticalWrapBand?[lines.Count];
         double highest = double.NegativeInfinity, lowest = double.PositiveInfinity;
@@ -101,12 +106,14 @@ internal sealed partial class DocxLayoutEngine
         foreach (var candidate in candidates)
         {
             token.ThrowIfCancellationRequested();
-            var (index, earlier) = slots[candidate.SourceLine];
+            var (index, earlier) = slots[candidate.Frame.Line];
             if (index < 0) continue;
             // A band that reaches preceding content needs a separate anchor
             // rule. Other bands can share the original owning cell frame.
             if (candidate.Band.Bottom < earlier.Top && candidate.Band.Top > earlier.Bottom) continue;
-            if (!pictures.TryAdd(candidate.Drawing, new(index, candidate.Band))) return null;
+            if (!pictures.TryAdd(candidate.Drawing, new(index, candidate.Band,
+                candidate.Frame.CharacterX - candidate.Anchor.Cell.X,
+                candidate.Frame.Top - candidate.Frame.Line.BaselineY))) return null;
             bands.Add(candidate.Band);
         }
         if (bands.Count == 0) return null;
