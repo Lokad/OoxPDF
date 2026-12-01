@@ -20230,6 +20230,7 @@
   ],
   "docx-variable-column-widths": [
     "=DocxColumnAdmissionKeepsCompleteRowsAcrossUnequalWidths",
+    "=DocxColumnAdmissionSplitRowsReuseTheirMeasuredGrid",
     "DocxOrderedInlineParagraphsHonorDefaultAndDisabledWidowControl",
     "DocxParagraphLayout",
     "DocxEmergencyWrappingBreaksOrdinaryWordsWithoutChangingProtectedSpans",

@@ -569,7 +569,7 @@ internal sealed partial class DocxLayoutEngine
                 {
                     // Complete measured frames own explicit cuts; unknown geometry keeps
                     // the qualified median-pitch capacity and fragmentation fallback.
-                    AddSplitTableRowLayout(table, row, rowIndex, headerRows, headerSourcePages, textMeasurer,
+                    AddSplitTableRowLayout(table, row, rowIndex, frame, sourceColumnCount, headerRows, headerSourcePages, textMeasurer,
                         defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, resolveFrame,
                         fragmentBoundaries, advanceFrame, paragraphSpacingScale, splitPitch, continuationContentHeight,
                         getFrameBottom, resolveWrapCursor, cellMemo, cellFragments);
@@ -2665,6 +2665,8 @@ internal sealed partial class DocxLayoutEngine
         DocxTable table,
         DocxTableRow row,
         int rowIndex,
+        DocxTableLayoutFrame initialFrame,
+        int sourceColumnCount,
         IReadOnlyList<(DocxTableRow Row, int RowIndex)> headerRows,
         IReadOnlyList<DocxPageNumber?> headerSourcePages,
         IDocxTextMeasurer? textMeasurer,
@@ -2674,7 +2676,7 @@ internal sealed partial class DocxLayoutEngine
         ref double cursorY,
         Func<DocxTableLayoutFrame> resolveFrame,
         IReadOnlyList<double> fragmentBoundariesFromRowTop,
-        Action finishPage,
+        Action advanceFrame,
         double paragraphSpacingScale,
         double splitPitch,
         double continuationPageHeight,
@@ -2683,16 +2685,15 @@ internal sealed partial class DocxLayoutEngine
         DocxTableCellTextLinesMemo? cellMemo = null,
         IReadOnlyList<DocxCellOwnedRowFragment>? cellFragments = null)
     {
-        DocxTableLayoutFrame initialFrame = resolveFrame();
         double rowHeight = initialFrame.RowHeights[rowIndex];
         double continuationContentHeight = ResolveTableRowContinuationCapacity(row, initialFrame, headerRows, continuationPageHeight);
         IReadOnlyList<double> fragmentHeights = cellFragments is null
             ? ComputeTableRowFragmentHeights(rowHeight, fragmentBoundariesFromRowTop, continuationContentHeight, splitPitch)
             : cellFragments.Select(fragment => fragment.Height).ToArray();
         double consumedHeight = 0d;
+        DocxTableLayoutFrame frame = initialFrame;
         for (int fragmentIndex = 0; fragmentIndex < fragmentHeights.Count; fragmentIndex++)
         {
-            DocxTableLayoutFrame frame = resolveFrame();
             double fragmentHeight = fragmentHeights[fragmentIndex];
             currentItems.Add(CreateTableRowLayout(
                 table,
@@ -2725,16 +2726,36 @@ internal sealed partial class DocxLayoutEngine
 
             if (fragmentIndex + 1 < fragmentHeights.Count)
             {
-                finishPage();
+                AdvanceFragmentFrame();
                 if (!row.IsHeader)
                 {
-                    frame = resolveFrame();
-                    AddRepeatedTableHeaderRows(table, rowIndex, frame, headerRows, headerSourcePages,
+                    var (repeatedFrame, repeated) = AddRepeatedTableHeaderRows(table, rowIndex, frame, headerRows, headerSourcePages,
                         textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY,
-                        paragraphSpacingScale, getFrameBottom, resolveFrame, finishPage, resolveWrapCursor,
+                        paragraphSpacingScale, getFrameBottom, () => frame, AdvanceFragmentFrame, resolveWrapCursor,
                         followingFragmentHeight: fragmentHeights[fragmentIndex + 1]);
+                    frame = repeated ? resolveFrame() : repeatedFrame;
+                    if (!HasCompatibleGrid())
+                        throw new NotSupportedException("DOCX table row continuation requires a compatible column grid.");
                 }
             }
+        }
+
+        bool HasCompatibleGrid() => sourceColumnCount == 1 ||
+            frame.Context.ResolvedColumnWidths.SequenceEqual(initialFrame.Context.ResolvedColumnWidths);
+
+        void AdvanceFragmentFrame()
+        {
+            // Both ordinal line windows and legacy height cuts refer to ink
+            // measured at the initial grid. Keep the destination's live origin,
+            // but advance past columns that would wrap that source differently.
+            for (int column = 0; column < sourceColumnCount; column++)
+            {
+                initialFrame.Context.CancellationToken.ThrowIfCancellationRequested();
+                advanceFrame();
+                frame = resolveFrame();
+                if (HasCompatibleGrid()) return;
+            }
+            throw new NotSupportedException("DOCX table row continuation requires a compatible column grid.");
         }
     }
 

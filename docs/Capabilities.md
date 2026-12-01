@@ -50,8 +50,9 @@ alignment, joined table fragments and right-to-left table layout remain approxim
 On a continuation, a fitting unsplittable body row can take precedence over a
 repeated heading when there is room for the row alone.
 In unequal columns, a fitting unsplittable row can skip a narrower column when
-its content exceeds that column's frame. Fragmentation across different column
-widths remains limited.
+its content exceeds that column's frame. A measured split row continues in
+columns that preserve its grid widths. Reflow of one row across different
+widths remains unsupported.
 Within eligible automatic-height rows, tall child tables can continue between
 individually measured rows that fit the page, including rows with solid borders.
 Nested headings render once in source order. Fitting groups of child rows stay

@@ -20,44 +20,8 @@ internal static partial class DocxColumnAdmissionTests
             (int Page, PdfLinkAnnotation Link, string Text) Render(int[] widths, int labelCount = 30,
                 int introductionHeight = 122, int paperHeight = 220, bool forcePage = false)
             {
-                var input = DocxInlineCompositionTests.ReadMutation("Composition/composed-picture-navigation-report",
-                    mode, false, false, (source, w, _) =>
-                    {
-                        XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
-                        var body = source.Root!.Element(w + "body")!;
-                        var picture = body.Descendants(w + "r").First(run => (string?)run.Element(w + "drawing")?
-                            .Element(wp + "inline")?.Element(wp + "docPr")?.Attribute("id") == "1");
-                        var settings = body.Element(w + "sectPr")!;
-                        settings.Elements().Where(e => e.Name != w + "pgSz" && e.Name != w + "pgMar").Remove();
-                        settings.Element(w + "pgSz")!.SetAttributeValue(w + "w", "12240");
-                        settings.Element(w + "pgSz")!.SetAttributeValue(w + "h", paperHeight * 20);
-                        foreach (string side in new[] { "top", "bottom", "left", "right" })
-                            settings.Element(w + "pgMar")!.SetAttributeValue(w + side, "720");
-                        settings.Add(new XElement(w + "cols", new XAttribute(w + "num", widths.Length),
-                            new XAttribute(w + "equalWidth", "0"), new XAttribute(w + "space", "360"),
-                            widths.Select((width, index) => new XElement(w + "col", new XAttribute(w + "w", 20 * width),
-                                index + 1 == widths.Length ? null : new XAttribute(w + "space", "360")))));
-
-                        XElement Paragraph(string text, XElement properties) =>
-                            new(w + "p", new XElement(w + "pPr", properties), new XElement(w + "r", new XElement(w + "t", text)));
-                        XElement Break(string type) =>
-                            new(w + "p", new XElement(w + "r", new XElement(w + "br", new XAttribute(w + "type", type))));
-                        var introduction = Paragraph("Manufacturing registry introduction.",
-                            new XElement(w + "spacing", new XAttribute(w + "line", 20 * introductionHeight),
-                                new XAttribute(w + "lineRule", "exact")));
-                        var caption = Paragraph(string.Join(" ", labels.Take(labelCount)) + " " + tail, new XElement(w + "keepLines"));
-                        var table = new XElement(w + "tbl",
-                            new XElement(w + "tblPr",
-                                new XElement(w + "tblW", new XAttribute(w + "w", "5000"), new XAttribute(w + "type", "pct")),
-                                new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed"))),
-                            new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", "8640"))),
-                            new XElement(w + "tr", new XElement(w + "trPr", new XElement(w + "cantSplit")),
-                                new XElement(w + "tc", new XElement(w + "tcPr",
-                                    new XElement(w + "tcW", new XAttribute(w + "w", "5000"), new XAttribute(w + "type", "pct"))),
-                                    new XElement(w + "p", new XElement(picture)), caption)));
-                        body.ReplaceNodes(widths[0] == 90 ? Break("column") : null, introduction,
-                            forcePage ? Break("page") : null, table, settings);
-                    });
+                var input = ReadColumnRow(mode, widths, string.Join(" ", labels.Take(labelCount)) + " " + tail,
+                    introductionHeight, paperHeight, keepRow: true, skipFirstColumn: widths[0] == 90, forcePage: forcePage);
                 var pages = new DocxRenderer(fonts, mode, geometry)
                     .RenderPagesAsync(input, null, default).ToBlockingEnumerable().ToArray();
                 var (page, index) = pages.Select((page, index) => (page, index)).Single(x => x.page.Images.Count != 0);
@@ -93,4 +57,80 @@ internal static partial class DocxColumnAdmissionTests
             TestAssert.True(later.Link.X is >= 368d and < 369d, "The next fitting wider column can still own the row on the same page.");
         }
     }
+
+    public static void DocxColumnAdmissionSplitRowsReuseTheirMeasuredGrid()
+    {
+        const string tail = "FigureTailWitness.";
+        const string uri = "https://example.invalid/composed-picture/document/1";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (var (widths, captionCount, fixedWidth) in new (int[], int, int?)[]
+        {
+            ([432, 90], 150, null), ([90, 432], 150, null), ([261, 261], 150, null), ([432, 90], 35, 90)
+        })
+        {
+            string[] labels = Enumerable.Range(0, captionCount).Select(i => $"Asset{i:000}").ToArray();
+            var input = ReadColumnRow(mode, widths, string.Join(" ", labels) + " " + tail, introductionHeight: 25,
+                paperHeight: 220, keepRow: false, fixedWidth: fixedWidth);
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode, geometry);
+            var pages = renderer.RenderPagesAsync(input, null, default).ToBlockingEnumerable().ToArray();
+            var shows = pages.SelectMany(page => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)).ToArray();
+            string text = string.Concat(shows.Select(s => s.Text));
+            TestAssert.True(Regex.Matches(text, @"Asset\d{3}").Select(m => m.Value).SequenceEqual(labels),
+                "A row fragment must replay its measured grid and paint each authored label once and in order.");
+            TestAssert.Contains(tail, Regex.Replace(text, @"\s+", ""));
+            TestAssert.True(shows.Where(s => s.Text.Contains("Asset", StringComparison.Ordinal) ||
+                    s.Text.Contains("FigureTail", StringComparison.Ordinal)).All(s => s.Y is >= 36d and <= 184d),
+                "Caption ink stays inside its admitted vertical frame.");
+            var imagePage = pages.Single(page => page.Images.Count != 0);
+            TestAssert.Equal(1, imagePage.Images.Count);
+            var link = pages.SelectMany(page => page.Annotations).Single(annotation => annotation.Uri == uri);
+            TestAssert.True(imagePage.Annotations.Contains(link) && link.Width == 36d && link.Height == 18d,
+                "The full linked picture belongs to one fragment.");
+            bool paintsSecondColumn = shows.Any(s => s.Text.Contains("Asset", StringComparison.Ordinal) &&
+                s.X >= 36d + widths[0] + 18d);
+            TestAssert.Equal(widths[0] == widths[1] || fixedWidth is not null, paintsSecondColumn);
+        }
+    }
+
+    private static DocxDocument ReadColumnRow(OoxPdfDocxMarkupMode mode, int[] widths, string captionText,
+        int introductionHeight, int paperHeight, bool keepRow, bool skipFirstColumn = false, bool forcePage = false,
+        int? fixedWidth = null) =>
+        DocxInlineCompositionTests.ReadMutation("Composition/composed-picture-navigation-report", mode, false, false, (source, w, _) =>
+        {
+            XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+            var body = source.Root!.Element(w + "body")!;
+            var picture = body.Descendants(w + "r").First(run => (string?)run.Element(w + "drawing")?
+                .Element(wp + "inline")?.Element(wp + "docPr")?.Attribute("id") == "1");
+            var settings = body.Element(w + "sectPr")!;
+            settings.Elements().Where(e => e.Name != w + "pgSz" && e.Name != w + "pgMar").Remove();
+            settings.Element(w + "pgSz")!.SetAttributeValue(w + "w", "12240");
+            settings.Element(w + "pgSz")!.SetAttributeValue(w + "h", paperHeight * 20);
+            foreach (string side in new[] { "top", "bottom", "left", "right" })
+                settings.Element(w + "pgMar")!.SetAttributeValue(w + side, "720");
+            settings.Add(new XElement(w + "cols", new XAttribute(w + "num", widths.Length),
+                new XAttribute(w + "equalWidth", "0"), new XAttribute(w + "space", "360"),
+                widths.Select((width, index) => new XElement(w + "col", new XAttribute(w + "w", 20 * width),
+                    index + 1 == widths.Length ? null : new XAttribute(w + "space", "360")))));
+
+            XElement Paragraph(string text, XElement? properties) => new(w + "p",
+                properties is null ? null : new XElement(w + "pPr", properties), new XElement(w + "r", new XElement(w + "t", text)));
+            XElement Break(string type) =>
+                new(w + "p", new XElement(w + "r", new XElement(w + "br", new XAttribute(w + "type", type))));
+            XElement Width(string name) => new(w + name, new XAttribute(w + "w", fixedWidth is { } points ? points * 20 : 5000),
+                new XAttribute(w + "type", fixedWidth is null ? "pct" : "dxa"));
+            var introduction = Paragraph("Manufacturing registry introduction.",
+                new XElement(w + "spacing", new XAttribute(w + "line", 20 * introductionHeight),
+                    new XAttribute(w + "lineRule", "exact")));
+            var caption = Paragraph(captionText, keepRow ? new XElement(w + "keepLines") : null);
+            var table = new XElement(w + "tbl",
+                new XElement(w + "tblPr", Width("tblW"), new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed"))),
+                new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", "8640"))),
+                new XElement(w + "tr", keepRow ? new XElement(w + "trPr", new XElement(w + "cantSplit")) : null,
+                    new XElement(w + "tc", new XElement(w + "tcPr", Width("tcW")),
+                        new XElement(w + "p", new XElement(picture)), caption)));
+            body.ReplaceNodes(skipFirstColumn ? Break("column") : null, introduction,
+                forcePage ? Break("page") : null, table, settings);
+        });
 }
