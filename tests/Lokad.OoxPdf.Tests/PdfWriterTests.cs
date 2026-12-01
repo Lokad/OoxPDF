@@ -424,15 +424,21 @@ internal static partial class PdfWriterTests
 
     public static void WritesJpegImageColorSpaceFromFrameMetadata()
     {
-        PdfImageXObject image = PdfImageXObject.Jpeg(1, 1, [0xFF, 0xD8, 0xFF, 0xD9], componentCount: 1, bitsPerComponent: 8);
-        var page = new PdfPage(100, 100, string.Empty, [], [new PdfImageResource("Im1", image)]);
+        foreach (var (components, colorSpace, interpolate) in new[]
+        {
+            (1, "/DeviceGray", false), (3, "/DeviceRGB", true), (4, "/DeviceCMYK", false)
+        })
+        {
+            PdfImageXObject image = PdfImageXObject.Jpeg(1, 1, [0xFF, 0xD8, 0xFF, 0xD9], components, bitsPerComponent: 8);
+            var page = new PdfPage(100, 100, string.Empty, [], [new PdfImageResource("Im1", image)]);
+            string pdf = WritePdfText([page]);
 
-        string pdf = WritePdfText([page]);
-
-        TestAssert.Contains("/Subtype /Image", pdf);
-        TestAssert.Contains("/ColorSpace /DeviceGray", pdf);
-        TestAssert.Contains("/BitsPerComponent 8", pdf);
-        TestAssert.Contains("/Filter /DCTDecode", pdf);
+            TestAssert.Contains("/Subtype /Image", pdf);
+            TestAssert.Contains($"/ColorSpace {colorSpace}", pdf);
+            TestAssert.Contains("/BitsPerComponent 8", pdf);
+            TestAssert.Contains("/Filter /DCTDecode", pdf);
+            TestAssert.Equal(interpolate, pdf.Contains("/Interpolate true", StringComparison.Ordinal));
+        }
     }
 
     public static void WritesDistinctImageObjectsForDifferentSoftMasks()
@@ -466,6 +472,7 @@ internal static partial class PdfWriterTests
             string image = ReadObject(pdf, Regex.Match(images, $@"/{name} (\d+) 0 R").Groups[1].Value);
             TestAssert.Contains("/Subtype /Image /Width 2 /Height 1", image);
             TestAssert.Contains("/ColorSpace /DeviceRGB", image);
+            TestAssert.DoesNotContain("/Interpolate", image);
 
             string mask = ReadObject(pdf, Regex.Match(image, @"/SMask (\d+) 0 R").Groups[1].Value);
             TestAssert.Contains("/Subtype /Image /Width 2 /Height 1", mask);

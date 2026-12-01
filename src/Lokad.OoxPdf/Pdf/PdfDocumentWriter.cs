@@ -549,8 +549,10 @@ internal sealed class PdfDocumentWriter
         OoxConversionBudget.Current?.ChargePdfImageBytes(checked((long)image.Bytes.Length + (image.Alpha?.Length ?? 0)));
         string smask = objects.SoftMask is null ? string.Empty : FormattableString.Invariant($" /SMask {objects.SoftMask.Value} 0 R");
         string decode = image.InvertedCmyk ? " /Decode [1 0 1 0 1 0 1 0]" : string.Empty;
+        // Office exports request interpolation for RGB JPEG image streams.
+        string interpolate = image.Filter == "/DCTDecode" && image.ColorSpace == "/DeviceRGB" ? " /Interpolate true" : string.Empty;
         await writer.WriteStreamObjectAsync(objects.Image, FormattableString.Invariant(
-            $"/Type /XObject /Subtype /Image /Width {image.Width} /Height {image.Height} /ColorSpace {image.ColorSpace} /BitsPerComponent {image.BitsPerComponent} /Filter {image.Filter}{decode}{smask}"), image.Bytes).ConfigureAwait(false);
+            $"/Type /XObject /Subtype /Image /Width {image.Width} /Height {image.Height} /ColorSpace {image.ColorSpace} /BitsPerComponent {image.BitsPerComponent} /Filter {image.Filter}{decode}{interpolate}{smask}"), image.Bytes).ConfigureAwait(false);
         if (image.Alpha is not null && objects.SoftMask is not null)
         {
             await writer.WriteStreamObjectAsync(objects.SoftMask.Value, FormattableString.Invariant(
