@@ -261,7 +261,11 @@ internal sealed partial class PptxRenderer
                 double cellX = Math.Min(columnEdges[columnIndex], columnEdges[columnIndex + columnSpan]);
                 for (int boundary = columnIndex + 1; boundary < columnIndex + columnSpan; boundary++)
                 {
-                    skippedVerticalGridSegments[boundary, rowIndex] = true;
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    for (int coveredRow = rowIndex; coveredRow < rowIndex + rowSpan; coveredRow++)
+                    {
+                        skippedVerticalGridSegments[boundary, coveredRow] = true;
+                    }
                 }
 
                 for (int boundary = rowIndex + 1; boundary < rowIndex + rowSpan; boundary++)

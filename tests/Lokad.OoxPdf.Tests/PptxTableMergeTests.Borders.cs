@@ -51,6 +51,50 @@ internal static partial class PptxTableMergeTests
         }
     }
 
+    public static void PptxDefaultGridSkipsInteriorDividersAcrossMergedRows()
+    {
+        foreach (bool rightToLeft in new[] { false, true })
+        {
+            PdfPage merged = Render(rightToLeft, collapseGrid: false);
+            PdfPage collapsed = Render(rightToLeft, collapseGrid: true);
+            string[] strokes = BorderStrokes(merged);
+            TestAssert.True(strokes.SequenceEqual(BorderStrokes(collapsed)),
+                "The internal grid slot must not add a visible divider through the rectangular merge.");
+            TestAssert.True(strokes.Contains(rightToLeft ? "216 468.5 m 216 324 l S" : "360 468.5 m 360 324 l S"),
+                "The vertical divider between the merged and neighboring cells remains visible.");
+            TestAssert.True(strokes.Contains(rightToLeft ? "72 396 m 216.5 396 l S" : "359.5 396 m 504 396 l S"),
+                "The horizontal divider remains visible past the merged cell.");
+            TestAssert.Equal(collapsed.Content, merged.Content);
+            string[] words = DocxCommentsTests.ReadEmbeddedGlyphTextShows(merged).Select(show => show.Text).ToArray();
+            TestAssert.True(words.SequenceEqual(["Merged block", "Right tail", "Below right"]),
+                "The merged cell and both neighbors retain their text.");
+        }
+
+        static PdfPage Render(bool rightToLeft, bool collapseGrid)
+        {
+            PdfPage? rendered = null;
+            WithSlide("rectangle", slide =>
+            {
+                slide.Descendants(A + "tblPr").Single().SetAttributeValue("rtl", rightToLeft ? "1" : "0");
+                if (!collapseGrid) return;
+                var columns = slide.Descendants(A + "gridCol").ToArray();
+                columns[0].SetAttributeValue("w", (long)columns[0].Attribute("w")! + (long)columns[1].Attribute("w")!);
+                columns[1].Remove();
+                foreach (var row in slide.Descendants(A + "tr"))
+                {
+                    var cells = row.Elements(A + "tc").ToArray();
+                    cells[0].SetAttributeValue("gridSpan", null);
+                    cells[1].Remove();
+                }
+            }, path =>
+            {
+                using FileStream input = File.OpenRead(path);
+                rendered = PptxTests.RenderSingleSlidePage(input, new TestFaceFontResolver());
+            });
+            return rendered ?? throw new InvalidOperationException("The merged grid control produced no page.");
+        }
+    }
+
     public static void PptxTableBordersKeepDisconnectedSourceIntervals()
     {
         foreach (bool vertical in new[] { false, true })
