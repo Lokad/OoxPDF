@@ -919,6 +919,74 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxRectangularWrapClearsIntersectingTableGrids()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement opening = document.Descendants(w + "p").Single();
+        XElement anchor = opening.Descendants(wp + "anchor").Single();
+        foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
+        anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 200 * 12700),
+            new XAttribute("cy", 56 * 12700));
+        XElement horizontalPosition = anchor.Element(wp + "positionH")!;
+        horizontalPosition.SetAttributeValue("relativeFrom", "page");
+        horizontalPosition.ReplaceNodes(new XElement(wp + "posOffset", 36 * 12700));
+        XElement verticalPosition = anchor.Element(wp + "positionV")!;
+        verticalPosition.SetAttributeValue("relativeFrom", "page");
+        verticalPosition.ReplaceNodes(new XElement(wp + "posOffset", 60 * 12700));
+        XElement wrap = anchor.Element(wp + "wrapSquare")!;
+        wrap.RemoveAttributes();
+        foreach (string edge in new[] { "top", "right", "bottom", "left" })
+            document.Descendants(w + "pgMar").Single().SetAttributeValue(w + edge, 720);
+        opening.AddFirst(Spacing());
+        opening.Add(new XElement(w + "r", new XElement(w + "t", "THE OPENING LABEL")));
+        var preferredWidth = new XElement(w + "tblW", new XAttribute(w + "type", "dxa"));
+        var gridWidth = new XElement(w + "gridCol");
+        var cellWidth = new XElement(w + "tcW", new XAttribute(w + "type", "dxa"));
+        opening.AddAfterSelf(new XElement(w + "tbl",
+            new XElement(w + "tblPr", preferredWidth, new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed"))),
+            new XElement(w + "tblGrid", gridWidth),
+            new XElement(w + "tr", new XElement(w + "tc", new XElement(w + "tcPr", cellWidth),
+                new XElement(w + "p", Spacing(), new XElement(w + "r", new XElement(w + "t", "THE COVERED LABEL")))))));
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        SetTableWidth(540);
+        PdfPage overlap = Convert(null);
+        double[] picture = PaintedFrame(overlap);
+        var baseline = DocxTests.ExtractTextBaselines(overlap.Content);
+        TestAssert.True(baseline[1] > picture[3] && baseline[1] < picture[3] + picture[1],
+            "The no-wrap table label lies inside the picture.");
+        foreach (string side in new[] { "bothSides", "left", "right", "largest" })
+        {
+            PdfPage page = Convert(side);
+            var baselines = DocxTests.ExtractTextBaselines(page.Content);
+            TestAssert.Equal(baseline[0], baselines[0]);
+            TestAssert.True(baselines[1] < picture[3] && PaintedFrame(page).SequenceEqual(picture),
+                "The full-width grid clears the exclusion while the picture retains its frame.");
+        }
+
+        SetTableWidth(240);
+        horizontalPosition.Element(wp + "posOffset")!.SetValue(336 * 12700);
+        TestAssert.Equal(Convert(null).Content, Convert("bothSides").Content);
+
+        XElement Spacing() => new(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0),
+            new XAttribute(w + "after", 0), new XAttribute(w + "line", 480), new XAttribute(w + "lineRule", "exact")));
+        void SetTableWidth(int points)
+        {
+            foreach (var width in new[] { preferredWidth, gridWidth, cellWidth })
+                width.SetAttributeValue(w + "w", points * 20);
+        }
+        PdfPage Convert(string? side)
+        {
+            wrap.Name = wp + (side is null ? "wrapNone" : "wrapSquare");
+            wrap.SetAttributeValue("wrapText", side);
+            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+            return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, OoxPdfDocxMarkupMode.Final,
+                OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).Single();
+        }
+    }
+
     public static void DocxBothSidesWrapKeepsOneHyperlinkOffTheFloatingPicture()
     {
         const string textUri = "https://example.invalid/text-span";
