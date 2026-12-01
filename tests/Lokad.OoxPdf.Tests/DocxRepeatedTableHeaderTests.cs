@@ -260,7 +260,16 @@ internal static class DocxRepeatedTableHeaderTests
         }
     }
 
-    public static void DocxSplitTableRowKeepsTheCompletePictureClickTarget()
+    public static void DocxSplitTableRowKeepsTheCompletePictureClickTarget() =>
+        AssertSplitTableRowKeepsPictureClickTarget(childRowCount: 0);
+
+    public static void DocxSplitTableRowKeepsPictureClickTargetInCompleteChildRows()
+    {
+        AssertSplitTableRowKeepsPictureClickTarget(childRowCount: 1);
+        AssertSplitTableRowKeepsPictureClickTarget(childRowCount: 13);
+    }
+
+    private static void AssertSplitTableRowKeepsPictureClickTarget(int childRowCount)
     {
         const string uri = "https://example.invalid/public-picture";
         var resolver = new PortableRenderingTests.PinnedResolver();
@@ -286,17 +295,22 @@ internal static class DocxRepeatedTableHeaderTests
                         extent.SetAttributeValue("cx", "952500");
                         extent.SetAttributeValue("cy", "762000");
                     }
-                    var table = new XElement(w + "tbl",
-                        new XElement(w + "tblPr", new XElement(w + "tblW", new XAttribute(w + "w", "4000"), new XAttribute(w + "type", "dxa")),
-                            new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed"))),
-                        new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", "4000"))),
+                    var picture = Paragraph(new XElement(drawing));
+                    var content = childRowCount == 0 ? picture : TableWithRows(
+                        Enumerable.Range(0, childRowCount).Select(index => new XElement(w + "tr", new XElement(w + "tc",
+                            index == childRowCount / 2 ? picture : Paragraph(new XElement(w + "t", "Equipment line"))))));
+                    var table = TableWithRows([
                         new XElement(w + "tr", new XElement(w + "trPr", new XElement(w + "tblHeader")),
                             new XElement(w + "tc", Paragraph(new XElement(w + "t", "Repeated heading")))),
                         new XElement(w + "tr", new XElement(w + "tc",
-                            Labels("Body alpha", "Body bravo", "Body charlie"), Paragraph(new XElement(drawing)),
-                            Labels("Body delta", "Body echo", "Body foxtrot", "Body golf"))));
+                            Labels("Body alpha", "Body bravo", "Body charlie"), content,
+                            Labels("Body delta", "Body echo", "Body foxtrot", "Body golf")))]);
                     body.ReplaceNodes(Labels("Opening narrative", "Context ahead"), table, Labels("Ending narrative"), section);
 
+                    XElement TableWithRows(IEnumerable<XElement> rows) => new(w + "tbl",
+                        new XElement(w + "tblPr", new XElement(w + "tblW", new XAttribute(w + "w", "4000"), new XAttribute(w + "type", "dxa")),
+                            new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed"))),
+                        new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", "4000"))), rows);
                     IEnumerable<XElement> Labels(params string[] labels) => labels.Select(label => Paragraph(new XElement(w + "t", label)));
                     XElement Paragraph(XElement content) => new(w + "p",
                         new XElement(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", "0"), new XAttribute(w + "after", "0"))),

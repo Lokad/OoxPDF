@@ -8500,6 +8500,7 @@
   ],
   "docx-inline-picture-links": [
     "=DocxSplitTableRowKeepsTheCompletePictureClickTarget",
+    "=DocxSplitTableRowKeepsPictureClickTargetInCompleteChildRows",
     "DocxPictureLinks",
     "DocxInlinePictureLinks",
     "DocxOrderedPictureRotationKeepsMeasuredFramesAcrossContainers",

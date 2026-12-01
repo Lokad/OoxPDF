@@ -2921,6 +2921,7 @@ internal sealed partial class DocxLayoutEngine
                 InlineTextBoxes = inlineTextBoxes,
                 DrawingAnchors = drawingAnchors,
                 OwnsAdmittedMergeSource = ownsMergeSource && admittedMergeSource,
+                OwnsCompleteNestedRows = sourceWindow is not null && nestedTableRows.Count != 0,
                 WrapClearance = appliedWrap,
                 WrapSourceTopOffset = appliedWrap?.FromFragmentedRow == true
                     ? contentY + contentHeight - cursorY + fragmentBaselineCorrection : 0d

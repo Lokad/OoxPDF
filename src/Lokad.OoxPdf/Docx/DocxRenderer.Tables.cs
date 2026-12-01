@@ -257,13 +257,14 @@ internal sealed partial class DocxRenderer
                 graphics.SaveState();
                 DocxTableCellClipSnapshot clip = DocxTableCellClipGeometry.Resolve(geometryRow, geometryCell);
                 graphics.ClipRectangle(clip.X, clip.Y, clip.Width, clip.Height);
-                bool ownsCompleteCell = row.FragmentCount == 1 && OwnsUnmergedPictureCell(cellLayout);
+                bool ownsUnmergedCell = OwnsUnmergedPictureCell(cellLayout);
+                bool ownsCompleteCell = row.FragmentCount == 1 && ownsUnmergedCell;
+                bool ownsNestedPictureUris = navigation.AllowsUnrotatedCellUris && ownsCompleteCell;
                 var cellNavigation = navigation.ClipTo(new PdfRectangle(clip.X, clip.Y, clip.Width, clip.Height)) with
                 {
                     AllowsRotatedInlineUris = navigation.AllowsRotatedInlineUris && ownsCompleteCell,
-                    // A fragmented or merged ancestor may replay a nested row.
-                    AllowsUnrotatedCellUris = navigation.AllowsRotatedInlineUris &&
-                        (cellLayout.OwnsAdmittedMergeSource || row.FragmentCount > 1 && OwnsUnmergedPictureCell(cellLayout))
+                    AllowsUnrotatedCellUris = ownsNestedPictureUris || navigation.AllowsRotatedInlineUris &&
+                        (cellLayout.OwnsAdmittedMergeSource || row.FragmentCount > 1 && ownsUnmergedCell)
                 };
                 RenderParagraphBackgrounds(cellLayout.TextLines.Cast<DocxLayoutItem>().Concat(cellLayout.InlineImages), graphics, markupContext, cancellationToken);
                 foreach (DocxTextLineLayout line in cellLayout.TextLines)
@@ -296,6 +297,13 @@ internal sealed partial class DocxRenderer
                     graphics.ClipRectangle(clip.X, clip.Y, clip.Width, clip.Height);
                 }
 
+                // A measured source window assigns each complete nested row to one
+                // fragment. Geometric overlap in the ordinary fallback can replay it.
+                var nestedNavigation = cellNavigation with
+                {
+                    AllowsUnrotatedCellUris = ownsNestedPictureUris ||
+                        cellLayout.OwnsCompleteNestedRows && ownsUnmergedCell && cellNavigation.AllowsUnrotatedCellUris
+                };
                 DocxTableRowLayout? nextNestedGeometry = null;
                 for (int nestedRowIndex = 0; nestedRowIndex < cellLayout.NestedRows.Count; nestedRowIndex++)
                 {
@@ -315,7 +323,7 @@ internal sealed partial class DocxRenderer
                         pageNumber,
                         pageCount,
                         cancellationToken,
-                        imageCache, ref imageIndex, cellNavigation, cellBackground);
+                        imageCache, ref imageIndex, nestedNavigation, cellBackground);
                 }
 
                 graphics.RestoreState();
