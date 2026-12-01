@@ -11,7 +11,7 @@ internal sealed partial class DocxLayoutEngine
 {
     private readonly record struct DocxCellSourceWindow(double Offset, double Height, int FirstLine, int LineCount, double LeadingInset,
         int LeadingBoxIndex = -1, int TrailingBoxIndex = -1);
-    private sealed record DocxSplittableCellBox(int Index, IReadOnlyList<(double Top, double Bottom)> OccupiedLines);
+    private sealed record DocxSplittableCellBox(int Index, IReadOnlyList<(double Top, double Bottom)> OccupiedChildren);
     private readonly record struct DocxCellAdmissionBand(double Top, double Bottom, int? Paragraph, int FirstLine, int LineCount,
         bool IncludesStandaloneBox = false, DocxSplittableCellBox? SplittableBox = null);
     private sealed record DocxCellOwnedRowFragment(double Height, IReadOnlyList<DocxCellSourceWindow> Cells)
@@ -1066,12 +1066,12 @@ internal sealed partial class DocxLayoutEngine
                         {
                             double limit = starts[cellIndex] + capacity - rowBottomPadding;
                             double minimum = end == first ? ownedTop : bands[end].Top;
-                            foreach (var line in box.OccupiedLines)
+                            foreach (var child in box.OccupiedChildren)
                             {
                                 cancellationToken.ThrowIfCancellationRequested();
-                                if (limit <= line.Top + .001d) break;
-                                if (limit >= line.Bottom - .001d) continue;
-                                limit = line.Top;
+                                if (limit <= child.Top + .001d) break;
+                                if (limit >= child.Bottom - .001d) continue;
+                                limit = child.Top;
                                 break;
                             }
                             if (limit > minimum + .001d) insideBoxCut = limit;
@@ -1116,23 +1116,43 @@ internal sealed partial class DocxLayoutEngine
 
             DocxSplittableCellBox? MeasureOversizedBoxBreaks(DocxInlineTextBoxLayout box, int index, double rowTop)
             {
-                if (box.TextLines.Count == 0 || box.InlineImages.Count != 0 || box.TableRows.Count != 0) return null;
-                var occupied = new List<(double Top, double Bottom)>(box.TextLines.Count);
+                if (box.TableRows.Count != 0) return null;
+                var occupied = new List<(double Top, double Bottom)>(box.TextLines.Count + box.InlineImages.Count);
                 foreach (var line in box.TextLines)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lower, out double upper) ||
-                        upper > box.BoxTop + .001d || lower < box.BoxTop - box.BoxHeight - .001d) return null;
-                    double top = rowTop - upper, bottom = rowTop - lower;
-                    if (occupied.Count != 0 && top < occupied[^1].Bottom - .001d)
-                    {
-                        if (top < occupied[^1].Top - .001d) return null;
-                        occupied[^1] = (occupied[^1].Top, Math.Max(occupied[^1].Bottom, bottom));
-                    }
-                    else
-                        occupied.Add((top, bottom));
+                    if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lower, out double upper) || !InsideBox(lower, upper)) return null;
+                    double top = rowTop - upper;
+                    if (occupied.Count != 0 && top < occupied[^1].Top - .001d) return null;
+                    occupied.Add((top, rowTop - lower));
                 }
+                foreach (var image in box.InlineImages)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    double upper = image.Y + image.Height;
+                    if (!InsideBox(image.Y, upper)) return null;
+                    occupied.Add((rowTop - upper, rowTop - image.Y));
+                }
+                if (occupied.Count == 0) return null;
+                if (box.InlineImages.Count != 0) occupied.Sort(static (a, b) => a.Top.CompareTo(b.Top));
+
+                // Intersecting children share the same continuation window.
+                int merged = 1;
+                for (int i = 1; i < occupied.Count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var next = occupied[i];
+                    var previous = occupied[merged - 1];
+                    if (next.Top < previous.Bottom - .001d)
+                        occupied[merged - 1] = (previous.Top, Math.Max(previous.Bottom, next.Bottom));
+                    else
+                        occupied[merged++] = next;
+                }
+                occupied.RemoveRange(merged, occupied.Count - merged);
                 return new(index, occupied);
+
+                bool InsideBox(double lower, double upper) => double.IsFinite(lower) && double.IsFinite(upper) &&
+                    upper > lower && upper <= box.BoxTop + .001d && lower >= box.BoxTop - box.BoxHeight - .001d;
             }
 
             void JoinDrawingKeepGroups(IReadOnlyList<DocxParagraph> paragraphs, List<DocxCellAdmissionBand> bands, double capacity)
@@ -2859,6 +2879,13 @@ internal sealed partial class DocxLayoutEngine
                 upper <= top + .001d && lower >= bottom - .001d)
                 lines.Add(line);
         }
-        return box with { TextLines = lines, FragmentSlice = (box.BoxTop - top, box.BoxTop - bottom) };
+        var images = new List<DocxInlineImageLayout>();
+        foreach (var image in box.InlineImages)
+        {
+            token.ThrowIfCancellationRequested();
+            if (image.Y + image.Height <= top + .001d && image.Y >= bottom - .001d)
+                images.Add(image);
+        }
+        return box with { TextLines = lines, InlineImages = images, FragmentSlice = (box.BoxTop - top, box.BoxTop - bottom) };
     }
 }

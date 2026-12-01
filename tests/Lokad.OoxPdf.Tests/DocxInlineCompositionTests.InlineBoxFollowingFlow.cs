@@ -171,6 +171,31 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxOversizedCellTextBoxKeepsPictureWithItsChildLine()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "InlineBoxMath", "oversized-cell-box-picture.docx");
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var pages = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry)
+                .RenderPagesAsync(DocxTests.ReadDocx(path, mode), null, default).ToBlockingEnumerable().ToArray();
+            TestAssert.Equal(3, pages.Length);
+            var paints = pages.SelectMany((page, index) => DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+                .Where(frame => page.Images.Any(image => frame.Block == $"/{image.ResourceName} Do"))
+                .Select(frame => (Page: index, Frame: frame))).ToArray();
+            TestAssert.Equal(1, paints.Length);
+            var (owner, paint) = paints.Single();
+            var m = paint.Transform;
+            TestAssert.True(m.M31 >= paint.Clip.X - .01d && m.M31 + m.M11 <= paint.Clip.X + paint.Clip.Width + .01d &&
+                m.M32 >= paint.Clip.Y - .01d && m.M32 + m.M22 <= paint.Clip.Y + paint.Clip.Height + .01d,
+                "The image's entire painted rectangle belongs to one source-window clip.");
+            var labels = pages.SelectMany((page, index) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                .Where(show => show.Text.Trim() == "MIDDLE").Select(_ => index));
+            TestAssert.True(labels.SequenceEqual([owner]), "The picture's companion word appears once on the same page.");
+        }
+    }
+
     public static void DocxCellInlineBoxesUseAuthoredTabOrReserveStackedDepth()
     {
         var resolver = new PortableRenderingTests.PinnedResolver();
