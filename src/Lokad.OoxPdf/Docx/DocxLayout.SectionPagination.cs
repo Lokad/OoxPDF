@@ -25,6 +25,32 @@ internal sealed partial class DocxLayoutEngine
         paragraph.Revisions.Count == 0 && !DocxInlineContent.HasContentRevisionRanges(paragraph) &&
         !paragraph.HasDeletedParagraphMark && paragraph.DeletedText.Length == 0 && paragraph.ListLabel is null;
 
+    private static int FirstSeparatePagePictureBoundary(DocxDocument document, CancellationToken token)
+    {
+        int firstPictureBlock = document.BodyElements.Count;
+        foreach (var drawing in document.FloatingDrawings)
+        {
+            token.ThrowIfCancellationRequested();
+            if (drawing.WrapKind != DocxFloatingWrapKind.None || drawing.Image is null ||
+                drawing.TextBoxBodyElements.Count != 0 || !drawing.HasBodyParagraphOwner(document.BodyElements) ||
+                !string.Equals(drawing.HorizontalRelativeFromValue, "page", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(drawing.EffectiveVerticalRelativeFromValue, "page", StringComparison.OrdinalIgnoreCase) ||
+                drawing.LayoutBlockIndex is not int block)
+                return -1;
+            firstPictureBlock = Math.Min(firstPictureBlock, block);
+        }
+
+        // Every picture follows this authored page start. An occupied earlier
+        // page must end before those page-relative anchors can be placed.
+        for (int index = firstPictureBlock - 1; index >= 0; index--)
+        {
+            token.ThrowIfCancellationRequested();
+            if (document.BodyElements[index] is DocxPageBreakElement { SourceKind: DocxBreakSourceKind.PageBreakBefore })
+                return index;
+        }
+        return -1;
+    }
+
     private static bool CanShareSectionColumn(DocxPageGeometry current, DocxPageGeometry next,
         DocxPageNumber pageNumber, int currentSectionFirstPage) =>
         HasMatchingSectionPageBox(current, next) &&

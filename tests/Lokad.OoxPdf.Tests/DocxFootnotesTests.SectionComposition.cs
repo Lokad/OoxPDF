@@ -126,6 +126,87 @@ internal static partial class DocxFootnotesTests
         XElement Field(string instruction) => new(w + "fldSimple", new XAttribute(w + "instr", instruction), Run("900"));
     }
 
+    public static void DocxLaterPagePictureKeepsEarlierNextColumnOwnership()
+    {
+        XNamespace w = NoteWord;
+        XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        const string laterLabel = "LATER PICTURE PAGE";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var control = Render(withPicture: false);
+            var later = Render(withPicture: true);
+            TestAssert.Equal(2, control.Length);
+            TestAssert.True(later.Length == control.Length, "A picture after the authored page start preserves the earlier shared column.");
+            for (int page = 0; page < later.Length; page++)
+                TestAssert.True(PhysicalSectionGlyphs(control[page]).SequenceEqual(PhysicalSectionGlyphs(later[page])),
+                    "The picture preserves visible words and their physical page geometry.");
+            var firstGlyphs = PhysicalSectionGlyphs(later[0]);
+            TestAssert.True(firstGlyphs.Single(g => g.Text == "SECOND SECTION WORDS").X >
+                firstGlyphs.Single(g => g.Text == "FIRST SECTION WORDS").X + 150d, "The second section occupies the next column.");
+            TestAssert.True(Destinations(later[0]).SequenceEqual(new int?[] { 0, 1 }),
+                "Both links keep their authored physical destinations.");
+            TestAssert.Equal(1, later[0].Images.Count);
+            TestAssert.Equal(1, later[1].Images.Count);
+            TestAssert.Contains($"/{later[1].Images.Single().ResourceName} Do", later[1].Content);
+
+            var neighbouring = Render(withPicture: true, neighbouringPicture: true);
+            TestAssert.Equal(3, neighbouring.Length);
+            TestAssert.True(PhysicalSectionGlyphs(neighbouring[1]).Any(g => g.Text == "SECOND SECTION WORDS") &&
+                neighbouring[1].Images.Count == 1, "The neighbouring picture retains the established separate-page fallback.");
+            TestAssert.True(Destinations(neighbouring[0]).SequenceEqual(new int?[] { 1, 2 }),
+                "Both links follow the fallback's physical page ownership.");
+
+            PdfPage[] Render(bool withPicture, bool neighbouringPicture = false)
+            {
+                var source = ReadComposedSections("nextPage", "nextColumn", "picture", mode, editBody: body =>
+                {
+                    var first = body.Elements(w + "p").First();
+                    var second = body.Elements(w + "p").Last();
+                    var final = body.Element(w + "sectPr")!;
+                    first.Descendants(w + "sectPr").Single().Add(SectionColumns(2));
+                    final.Add(SectionColumns(2));
+                    first.Add(Link("ColumnBody", "Go"), Link("LaterBody", "Later"));
+                    Bookmark(second, 1, "ColumnBody");
+                    var start = Paragraph("LATER PAGE START");
+                    start.AddFirst(new XElement(w + "pPr", new XElement(w + "pageBreakBefore")));
+                    var tail = Paragraph(laterLabel);
+                    Bookmark(tail, 2, "LaterBody");
+                    final.AddBeforeSelf(start, tail);
+                    if (withPicture)
+                    {
+                        var graphic = new XElement(first.Descendants(a + "graphic").Single());
+                        var transformExtent = graphic.Descendants(a + "ext").Single();
+                        transformExtent.SetAttributeValue("cx", 144 * 12700);
+                        transformExtent.SetAttributeValue("cy", 72 * 12700);
+                        (neighbouringPicture ? second : tail).Add(new XElement(w + "r", new XElement(w + "drawing",
+                            new XElement(wp + "anchor",
+                                new XElement(wp + "positionH", new XAttribute("relativeFrom", "page"),
+                                    new XElement(wp + "posOffset", 220 * 12700)),
+                                new XElement(wp + "positionV", new XAttribute("relativeFrom", "page"),
+                                    new XElement(wp + "posOffset", 240 * 12700)),
+                                new XElement(wp + "extent", new XAttribute("cx", 144 * 12700), new XAttribute("cy", 72 * 12700)),
+                                new XElement(wp + "wrapNone"),
+                                new XElement(wp + "docPr", new XAttribute("id", 2), new XAttribute("name", "Public anchored picture")),
+                                graphic))));
+                    }
+                });
+                return SectionCompositionRenderer(mode).RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+            }
+        }
+
+        static IEnumerable<int?> Destinations(PdfPage page) =>
+            page.Annotations.Select(link => link.Destination?.PageIndex).Distinct().Order();
+        XElement Paragraph(string text) => new(w + "p", new XElement(w + "r", new XElement(w + "t", text)));
+        XElement Link(string target, string label) => new(w + "hyperlink", new XAttribute(w + "anchor", target),
+            new XElement(w + "r", new XElement(w + "t", label)));
+        void Bookmark(XElement paragraph, int id, string name)
+        {
+            paragraph.AddFirst(new XElement(w + "bookmarkStart", new XAttribute(w + "id", id), new XAttribute(w + "name", name)));
+            paragraph.Add(new XElement(w + "bookmarkEnd", new XAttribute(w + "id", id)));
+        }
+    }
+
     public static void DocxNextColumnSharesOnlyCompatibleStaticFrames()
     {
         XNamespace w = NoteWord;

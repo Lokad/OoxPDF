@@ -502,8 +502,10 @@ internal sealed partial class DocxLayoutEngine
         var continuationHeaderByPage = new Dictionary<(DocxPageSettings, double, DocxPageNumber, int, int), DocxStaticStoryLayoutResult?>();
         var continuationFooterTopByPage = new Dictionary<(DocxPageSettings, double, DocxPageNumber, int, int), (double Body, double Note, double? Physical, bool CompleteContent)>();
         var plainFootnoteFooterFrames = new Dictionary<(DocxPageSettings, double, double, double, double, double, double, int, int), DocxLayoutPage?>();
-        bool useSourceSectionStarts = document.FinalSectionBreak is not null &&
-            document.Settings.MirrorMargins != true && document.FloatingDrawings.Count == 0;
+        bool hasSourceSectionStarts = document.FinalSectionBreak is not null && document.Settings.MirrorMargins != true;
+        bool useSourceSectionStarts = hasSourceSectionStarts && document.FloatingDrawings.Count == 0;
+        int nextColumnPictureBoundary = hasSourceSectionStarts && !useSourceSectionStarts
+            ? FirstSeparatePagePictureBoundary(document, cancellationToken) : -1;
         bool useSimpleSectionFootnoteAdmission = useSourceSectionStarts &&
             UsesSimpleSectionFootnoteAdmission(document, cancellationToken) &&
             (Math.Abs(paragraphSpacingScale - 1d) < 0.000001d ||
@@ -1654,7 +1656,8 @@ internal sealed partial class DocxLayoutEngine
                     if (followingType == DocxSectionBreakType.NextColumn)
                     {
                         boundaryType = followingType;
-                        if (useSourceSectionStarts && activeColumnIndex + 1 < page.ColumnFrames.Count)
+                        if ((useSourceSectionStarts || elementIndex < nextColumnPictureBoundary && HasPageContent()) &&
+                            activeColumnIndex + 1 < page.ColumnFrames.Count)
                         {
                             DocxPageGeometry nextGeometry = ResolveSectionGeometry(document, following, reserveMarkupMargin,
                                 retuneReserveToPrintScale, reservePrintScale, pages.Count + 1);
