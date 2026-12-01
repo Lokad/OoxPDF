@@ -24,7 +24,7 @@ internal static partial class DocxInlineCompositionTests
         {
             var table = new DocxTable(null, [200d], [new DocxTableRow([
                 new DocxTableCell(paragraphs, null, null, null, null, [], DocxTableCellMargins.Empty)], null)]);
-            DocxDocument document = new(300d, 156d, 36d, 36d, 36d, 36d, DocxPageSettings.Empty, [], [], [],
+            DocxDocument document = new(300d, cell ? 166d : 156d, 36d, 36d, 36d, 36d, DocxPageSettings.Empty, [], [], [],
                 cell ? [new DocxTableElement(table)] : paragraphs.Select(paragraph => (DocxBodyElement)new DocxParagraphElement(paragraph)).ToArray());
             var layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
                 .Create(document, new DocxTests.FamilyWidthTextMeasurer(), default);
@@ -41,6 +41,14 @@ internal static partial class DocxInlineCompositionTests
                 TestAssert.True(DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double bottom, out double top) &&
                     Math.Abs(top - (boxes[1].BoxTop - boxes[1].BoxHeight)) < .001d && bottom >= placed.Y - .001d,
                     "The following line starts below the complete boxes and fits the measured row.");
+                var tight = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                    .Create(document with { PageHeightPoints = 156d }, new DocxTests.FamilyWidthTextMeasurer(), default);
+                TestAssert.Equal(2, tight.Pages.Count);
+                var first = tight.Pages[0].Items.OfType<DocxTableRowLayout>().Single().Cells.Single();
+                var next = tight.Pages[1].Items.OfType<DocxTableRowLayout>().Single().Cells.Single();
+                TestAssert.Equal(2, first.InlineTextBoxes.Count);
+                TestAssert.Equal(0, next.InlineTextBoxes.Count);
+                TestAssert.Equal("Following", next.TextLines.Single().Text.Trim());
             }
         }
     }
