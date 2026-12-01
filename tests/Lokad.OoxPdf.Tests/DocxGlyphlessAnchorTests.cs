@@ -562,6 +562,32 @@ internal static class DocxGlyphlessAnchorTests
                 TestAssert.True(frame.SequenceEqual(new double[] { 40d, 16d, 252d, 792d - top - 16d }),
                     $"The {owner} line owns the picture frame. Found {string.Join(", ", frame)}.");
 
+                if (owner == "cell")
+                {
+                    anchor.SetAttributeValue("layoutInCell", "1");
+                    XElement wrap = anchor.Element(wp + "wrapNone")!;
+                    wrap.Name = wp + "wrapTopAndBottom";
+                    var clear = RenderWrappedCell(180, out var clearDiagnostic);
+                    TestAssert.Equal(actual.Content, clear.Content);
+                    TestAssert.Equal("DOCX_APPROXIMATED_CELL_PICTURE_WRAP", clearDiagnostic.Id);
+                    TestAssert.Equal("Approximation", clearDiagnostic.Fallback);
+                    var collision = RenderWrappedCell(0, out var collisionDiagnostic);
+                    TestAssert.Equal(0, collision.Images.Count);
+                    TestAssert.Equal("DOCX_UNSUPPORTED_FLOATING_DRAWING", collisionDiagnostic.Id);
+                    wrap.Name = wp + "wrapNone";
+                }
+
+                PdfPage RenderWrappedCell(int x, out OoxPdfDiagnostic diagnostic)
+                {
+                    Position("positionH", "character", x);
+                    Publish(ownerPart, renderedPart);
+                    var diagnostics = new List<OoxPdfDiagnostic>();
+                    PdfPage page = Render(TestFixtures.WriteTempPackage(".docx", parts), new PortableRenderingTests.PinnedResolver(),
+                        mode, geometry, diagnostics.Add).Single();
+                    diagnostic = diagnostics.Single();
+                    return page;
+                }
+
                 PdfPage RenderAt(string horizontal, int x, string vertical, int y)
                 {
                     Position("positionH", horizontal, x);

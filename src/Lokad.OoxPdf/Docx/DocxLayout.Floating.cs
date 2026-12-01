@@ -486,17 +486,19 @@ internal sealed partial class DocxLayoutEngine
     {
         var layouts = new DocxFloatingDrawingLayout[drawings.Count];
         IReadOnlyDictionary<int, DocxLayoutSourceBlockBounds>? sourceBlocks = null;
-        Dictionary<DocxParagraphDrawingOwner, DocxLayoutSourceBlockBounds>? cellAnchors = null;
+        Dictionary<DocxParagraphDrawingOwner, DocxMeasuredCellAnchor>? cellAnchors = null;
         Dictionary<DocxDrawingTextSource, DocxDrawingTextFrame>? textFrames = null;
+        Dictionary<DocxTableCellLayout, PdfRectangle?>? cellContentBounds = null;
         for (int i = 0; i < drawings.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             DocxFloatingDrawing drawing = drawings[i];
             DocxLayoutSourceBlockBounds? sourceBlock = null;
+            DocxMeasuredCellAnchor? cellAnchor = null;
             if (drawing.ParagraphOwner is { } owner)
             {
                 cellAnchors ??= IndexBodyCellDrawingAnchors(pages, paragraphSpacingScale < 1d, cancellationToken);
-                cellAnchors.TryGetValue(owner, out sourceBlock);
+                if (cellAnchors.TryGetValue(owner, out cellAnchor)) sourceBlock = cellAnchor.Bounds;
             }
             if (sourceBlock is null && (drawing.LayoutBlockIndex ?? drawing.SourceBlockIndex) is { } blockIndex)
             {
@@ -504,9 +506,13 @@ internal sealed partial class DocxLayoutEngine
                 sourceBlocks.TryGetValue(blockIndex, out sourceBlock);
             }
             DocxDrawingTextFrame? textFrame = null;
+            bool cellWrapPicture = cellAnchor is not null && drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom &&
+                drawing.Image is { RotationDegrees: 0d } && OoxBoolean.IsTrue(drawing.LayoutInCellValue) &&
+                string.Equals(drawing.HorizontalRelativeFromValue, "character", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(drawing.EffectiveVerticalRelativeFromValue, "line", StringComparison.OrdinalIgnoreCase);
             if (drawing.NeedsSourcePosition &&
                 (drawing.WrapKind == DocxFloatingWrapKind.None ||
-                 drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom && drawing.ParagraphOwner is null) &&
+                 drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom && (drawing.ParagraphOwner is null || cellWrapPicture)) &&
                 drawing.TextSource is { } source)
             {
                 textFrames ??= IndexDrawingTextFrames(pages, cancellationToken);
@@ -534,6 +540,22 @@ internal sealed partial class DocxLayoutEngine
                 unscaledTextMeasurer: unscaledTextMeasurer,
                 mathEquations: mathEquations,
                 textFrame: textFrame);
+
+            if (cellWrapPicture && textFrame is { } cellLine && cellAnchor is { } measured)
+            {
+                var placed = layouts[i];
+                cellContentBounds ??= new(ReferenceEqualityComparer.Instance);
+                if (!cellContentBounds.TryGetValue(measured.Cell, out var occupied))
+                {
+                    occupied = MeasureCellForeground(measured.Cell, cancellationToken);
+                    cellContentBounds.Add(measured.Cell, occupied);
+                }
+                layouts[i] = cellLine.PageIndex == measured.Bounds.FirstPageIndex &&
+                    CanKeepCellPicture(placed, cellLine, measured.Clip, occupied, paragraphSpacingScale)
+                    ? placed with { ApproximatesCellWrap = true }
+                    : placed with { PlacedX = null, PlacedTop = null, SourcePositionLine = null,
+                        WrapExclusionX = null, WrapExclusionTop = null, WrapExclusionWidth = null, WrapExclusionHeight = null };
+            }
         }
 
         return layouts;
@@ -541,6 +563,69 @@ internal sealed partial class DocxLayoutEngine
 
     private readonly record struct DocxDrawingTextFrame(
         int PageIndex, int? ColumnIndex, double CharacterX, double Top, double Bottom, DocxTextLineLayout Line);
+
+    private sealed record DocxMeasuredCellAnchor(DocxLayoutSourceBlockBounds Bounds, DocxTableCellClipSnapshot Clip,
+        DocxTableCellLayout Cell);
+
+    private static bool CanKeepCellPicture(DocxFloatingDrawingLayout drawing, DocxDrawingTextFrame source,
+        DocxTableCellClipSnapshot clip, PdfRectangle? occupied, double scale)
+    {
+        if (occupied is not { } contents || drawing.WrapExclusionX is not double x ||
+            drawing.WrapExclusionTop is not double top || drawing.WrapExclusionWidth is not > 0d ||
+            drawing.WrapExclusionHeight is not > 0d) return false;
+
+        // Both references are measured in cell coordinates. The authored
+        // offsets and extent scale once around those references in Review.
+        x = source.CharacterX + (x - source.CharacterX) * scale;
+        top = source.Top + (top - source.Top) * scale;
+        double width = drawing.WrapExclusionWidth.Value * scale;
+        double bottom = top - drawing.WrapExclusionHeight.Value * scale;
+        return DocxTableCellClipGeometry.ContainsHorizontalRange(clip, x, width) &&
+            DocxTableCellClipGeometry.ContainsVerticalRange(clip, bottom, top) &&
+            (x >= contents.X + contents.Width || x + width <= contents.X ||
+                bottom >= contents.Y + contents.Height || top <= contents.Y);
+    }
+
+    private static PdfRectangle? MeasureCellForeground(DocxTableCellLayout cell, CancellationToken token)
+    {
+        if (cell.NestedRows.Count != 0 || cell.InlineTextBoxes.Count != 0) return null;
+        double left = double.PositiveInfinity, bottom = double.PositiveInfinity;
+        double right = double.NegativeInfinity, top = double.NegativeInfinity;
+        foreach (var line in cell.TextLines)
+        {
+            token.ThrowIfCancellationRequested();
+            if (DocxInlineLineGeometry.IsNonPaintingSourceCarrier(line)) continue;
+            if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lineBottom, out double lineTop) ||
+                !double.IsFinite(line.X) || !double.IsFinite(line.Width) || line.Width < 0d) return null;
+            Include(line.X, lineBottom, line.X + line.Width, lineTop);
+            foreach (var segment in line.Segments)
+            {
+                token.ThrowIfCancellationRequested();
+                Include(segment.X, lineBottom, segment.X + segment.Width, lineTop);
+            }
+            foreach (var extent in line.InlineSourceExtents)
+            {
+                token.ThrowIfCancellationRequested();
+                Include(line.X + extent.StartOffset, lineBottom, line.X + extent.EndOffset, lineTop);
+            }
+        }
+        foreach (var image in cell.InlineImages)
+        {
+            token.ThrowIfCancellationRequested();
+            if (image.Image.RotationDegrees != 0d) return null;
+            Include(image.X, image.Y, image.X + image.Width, image.Y + image.Height);
+        }
+        return double.IsFinite(left) && double.IsFinite(right) && double.IsFinite(bottom) && double.IsFinite(top)
+            ? new(left, bottom, right - left, top - bottom) : null;
+
+        void Include(double minX, double minY, double maxX, double maxY)
+        {
+            left = Math.Min(left, minX);
+            bottom = Math.Min(bottom, minY);
+            right = Math.Max(right, maxX);
+            top = Math.Max(top, maxY);
+        }
+    }
 
     private static Dictionary<DocxDrawingTextSource, DocxDrawingTextFrame> IndexDrawingTextFrames(
         IReadOnlyList<DocxLayoutPage> pages, CancellationToken token)
@@ -633,10 +718,10 @@ internal sealed partial class DocxLayoutEngine
         return placed;
     }
 
-    private static Dictionary<DocxParagraphDrawingOwner, DocxLayoutSourceBlockBounds> IndexBodyCellDrawingAnchors(
+    private static Dictionary<DocxParagraphDrawingOwner, DocxMeasuredCellAnchor> IndexBodyCellDrawingAnchors(
         IReadOnlyList<DocxLayoutPage> pages, bool usePrintedLines, CancellationToken cancellationToken)
     {
-        var anchors = new Dictionary<DocxParagraphDrawingOwner, DocxLayoutSourceBlockBounds>();
+        var anchors = new Dictionary<DocxParagraphDrawingOwner, DocxMeasuredCellAnchor>();
         for (int pageIndex = 0; pageIndex < pages.Count; pageIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -647,8 +732,8 @@ internal sealed partial class DocxLayoutEngine
                 if (item is not DocxTableRowLayout row) continue;
                 int? column = ResolveItemColumnIndex(page, row);
                 bool admitted = false;
-                foreach (var (anchor, _, _) in EnumerateCellDrawingAnchors(row, null, cancellationToken))
-                    admitted |= anchors.TryAdd(anchor.Owner, new(pageIndex, pageIndex, column, anchor.Top, anchor.Bottom));
+                foreach (var (anchor, clip, _, cell) in EnumerateCellDrawingAnchors(row, null, cancellationToken))
+                    admitted |= anchors.TryAdd(anchor.Owner, new(new(pageIndex, pageIndex, column, anchor.Top, anchor.Bottom), clip, cell));
                 if (!usePrintedLines || !admitted) continue;
 
                 // The row's finalized lines include its Review projection and
@@ -658,8 +743,8 @@ internal sealed partial class DocxLayoutEngine
                     if (line is not { IsFirstParagraphLine: true, SourceParagraph: { } paragraph }) continue;
                     foreach (var owner in paragraph.DrawingOwners)
                     {
-                        if (anchors.TryGetValue(owner, out var bounds) && bounds.FirstPageIndex == pageIndex && bounds.AnchorTextLine is null)
-                            anchors[owner] = bounds with { AnchorTextLine = line };
+                        if (anchors.TryGetValue(owner, out var anchor) && anchor.Bounds.FirstPageIndex == pageIndex && anchor.Bounds.AnchorTextLine is null)
+                            anchors[owner] = anchor with { Bounds = anchor.Bounds with { AnchorTextLine = line } };
                     }
                 }
             }
@@ -702,7 +787,7 @@ internal sealed partial class DocxLayoutEngine
                     {
                         cellAnchors = new();
                         foreach (var row in placedStory.TableRows)
-                        foreach (var (cellAnchor, clip, physicalY) in EnumerateCellDrawingAnchors(row, null, cancellationToken))
+                        foreach (var (cellAnchor, clip, physicalY, _) in EnumerateCellDrawingAnchors(row, null, cancellationToken))
                             cellAnchors.TryAdd(cellAnchor.Owner, (cellAnchor,
                                 physicalY ? DocxStaticAnchorY.Physical : DocxStaticAnchorY.Text,
                                 new(clip.X, clip.Y, clip.Width, clip.Height)));
@@ -752,7 +837,7 @@ internal sealed partial class DocxLayoutEngine
         }
     }
 
-    private static IEnumerable<(DocxPlacedDrawingAnchor Anchor, DocxTableCellClipSnapshot Clip, bool PhysicalY)> EnumerateCellDrawingAnchors(
+    private static IEnumerable<(DocxPlacedDrawingAnchor Anchor, DocxTableCellClipSnapshot Clip, bool PhysicalY, DocxTableCellLayout Cell)> EnumerateCellDrawingAnchors(
         DocxTableRowLayout row, DocxTableCellClipSnapshot? parent, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -767,7 +852,7 @@ internal sealed partial class DocxLayoutEngine
                 cancellationToken.ThrowIfCancellationRequested();
                 if (double.IsFinite(anchor.Top) && double.IsFinite(anchor.Bottom) && anchor.Top >= anchor.Bottom &&
                     anchor.Top >= clip.Y - .000001d && anchor.Bottom <= clip.Y + clip.Height + .000001d)
-                    yield return (anchor, clip, row.StaticStoryUsesPhysicalY);
+                    yield return (anchor, clip, row.StaticStoryUsesPhysicalY, cell);
             }
             foreach (var nested in cell.NestedRows)
                 foreach (var anchor in EnumerateCellDrawingAnchors(nested, clip, cancellationToken))

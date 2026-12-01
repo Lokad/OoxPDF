@@ -1165,18 +1165,30 @@ internal sealed partial class DocxRenderer
         DocxFontResources fontResources = prepared.FontResources;
         DocxLayout layout = prepared.Layout;
         ReportEquationDiagnostics(document, EnumeratePaintedEquations(layout, cancellationToken), diagnosticSink, cancellationToken, layout);
-        if (diagnosticSink is not null && !document.ReportedUnsupportedFloatingDrawing)
+        if (diagnosticSink is not null)
         {
+            bool reportedIgnored = document.ReportedUnsupportedFloatingDrawing;
+            bool reportedCellWrap = false;
             foreach (var drawing in layout.FloatingDrawings.Concat(layout.StaticFloatingDrawings))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!drawing.Drawing.NeedsSourcePosition || drawing.PlacedX is not null && drawing.PlacedTop is not null)
-                    continue;
-                diagnosticSink(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_FLOATING_DRAWING", OoxPdfSeverity.Warning,
-                    "Unsupported DOCX feature 'floating drawing' was detected and ignored or approximated.",
-                    drawing.Drawing.SourcePartName ?? document.MainPartName, SlideIndex: null, PageIndex: null,
-                    Feature: "floating drawing", Fallback: "Ignored"));
-                break;
+                if (!reportedCellWrap && drawing.ApproximatesCellWrap)
+                {
+                    diagnosticSink(new OoxPdfDiagnostic("DOCX_APPROXIMATED_CELL_PICTURE_WRAP", OoxPdfSeverity.Warning,
+                        "A floating picture was positioned in its table cell without reflowing the cell's contents.",
+                        drawing.Drawing.SourcePartName ?? document.MainPartName, SlideIndex: null, PageIndex: null,
+                        Feature: "table cell picture wrap", Fallback: "Approximation"));
+                    reportedCellWrap = true;
+                }
+                if (!reportedIgnored && drawing.Drawing.NeedsSourcePosition && (drawing.PlacedX is null || drawing.PlacedTop is null))
+                {
+                    diagnosticSink(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_FLOATING_DRAWING", OoxPdfSeverity.Warning,
+                        "Unsupported DOCX feature 'floating drawing' was detected and ignored or approximated.",
+                        drawing.Drawing.SourcePartName ?? document.MainPartName, SlideIndex: null, PageIndex: null,
+                        Feature: "floating drawing", Fallback: "Ignored"));
+                    reportedIgnored = true;
+                }
+                if (reportedIgnored && reportedCellWrap) break;
             }
         }
         // RV06: comment balloons and range washes wear first-seen author colors;
