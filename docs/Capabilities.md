@@ -106,8 +106,9 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   after the last paragraph when aligning the text box.
 - Heart-shaped picture fills use the DrawingML silhouette and stretch or crop
   the image within its curved bounds.
-- Horizontal table cells can grow their rows to fit text. Following rows
-  keep their declared heights in tightly framed tables. Authored clipping
+- Horizontal table rows can grow to fit text. A merged cell's measured height
+  applies across its full row span. Following rows keep their declared heights
+  in tightly framed tables. Authored clipping
   remains supported, and `PPTX_TABLE_CELL_TEXT_CLIPPED` reports completely
   omitted cell text. DrawingML right-to-left grids position logical columns
   from the right edge, including merged cells and their borders.
