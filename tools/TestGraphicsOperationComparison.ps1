@@ -124,6 +124,24 @@ $emptyHash = $hashed.PSObject.Copy(); $emptyHash.TextHash = ' '
 Invoke-Case 'hash-empty' @($hashed) @($emptyHash) 1 0 '-MatchTextHash' -ExpectedError 'TextHash is required'
 Invoke-Case 'optional-hash-disabled' @($hashed) @($a) 0 0
 
+$sourceOp = New-Rect 'Fill' 15 15 20 20 'W'
+$sourceOp | Add-Member SourceOperator 'f'
+$emptySourceOp = $a.PSObject.Copy()
+$emptySourceOp | Add-Member SourceOperator ''
+$graphics = @($sourceOp, $emptySourceOp, $k1, $page2)
+Invoke-Case 'kind-and-operator-selection' $graphics @($sourceOp, $a) 0 0 '-Kinds Fill,Stroke -Operators f,f* -PageNumber 1 -MatchOperator'
+$invalidOtherPage = $page2.PSObject.Copy()
+$invalidOtherPage.MinX = $null
+Invoke-Case 'validate-before-page-selection' @($a) @($a, $invalidOtherPage) 1 0 '-PageNumber 1' -ExpectedError 'finite MinX'
+
+$rollupInput = Write-Ops 'graphics-rollup' $graphics
+$rollup = & (Join-Path $PSScriptRoot 'SummarizePdfGraphicsOperations.ps1') -InputJson $rollupInput `
+    -Kinds @('Fill, Stroke', '') -Operators @('f, f*', '') -PageNumber 1 | ConvertFrom-Json
+$rollupOk = $rollup.OperationCount -eq 2 -and $rollup.BucketCount -eq 2 -and
+    (@($rollup.Buckets.Operator | Sort-Object) -join ',') -ceq 'f,f*'
+$checks.Add([pscustomobject]@{Id='rollup-selection'; OperationCount=$rollup.OperationCount; BucketCount=$rollup.BucketCount; Passed=$rollupOk})
+if (!$rollupOk) { $failures += 'rollup-selection' }
+
 $cellLayout = Join-Path $scratch 'cell-layout.json'
 '{"Pages":[{"TableRows":[{"TableIndex":0,"RowIndex":0,"FragmentCount":1,"Cells":[{"CellIndex":0,"X":10,"Y":10,"Width":20,"Height":20}]}]}]}' |
     Set-Content -LiteralPath $cellLayout -Encoding utf8

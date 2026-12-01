@@ -55,14 +55,10 @@ param(
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "JsonArray.ps1")
+. (Join-Path $PSScriptRoot "PdfGraphicsOperationSelection.ps1")
 
 function Select-Ops($items) {
-    $selectedKinds = @($Kinds | ForEach-Object { [string]$_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
-    $selectedOperators = @($Operators | ForEach-Object { [string]$_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
-    $selected = @($items | Where-Object { $selectedKinds -contains $_.Kind })
-    if ($selectedOperators.Count -gt 0) {
-        $selected = @($selected | Where-Object { $selectedOperators -contains (OperationSourceOperator $_) })
-    }
+    $selected = Select-PdfGraphicsOperations $items $Kinds $Operators
 
     foreach ($op in $selected) {
         foreach ($name in @('PageNumber', 'MinX', 'MinY', 'MaxX', 'MaxY')) {
@@ -85,22 +81,6 @@ function Select-Ops($items) {
     }
 
     return ,$selected
-}
-
-function OperationSourceOperator($op) {
-    if ($null -eq $op) {
-        return ""
-    }
-
-    if (HasValue $op.SourceOperator) {
-        return [string]$op.SourceOperator
-    }
-
-    if (HasValue $op.Operator) {
-        return [string]$op.Operator
-    }
-
-    return ""
 }
 
 . (Join-Path $PSScriptRoot "CompareMath.ps1")

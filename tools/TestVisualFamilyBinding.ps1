@@ -198,7 +198,7 @@ finally {
 # raster helpers are stubbed. The real scripts decide preparation and forwarding.
 foreach($name in @('CheckVisualCase.ps1','DocxMarkupReference.ps1','InspectPdf.ps1','JsonArray.ps1','CompareMath.ps1','PathHelpers.ps1',
     'PdfTextGeometry.ps1','ComparePdfTextLineStarts.ps1','ComparePdfTextOperations.ps1',
-    'ComparePdfGraphicsOperations.ps1','ClassifyPdfChartGraphics.ps1','ClassifyPdfChartText.ps1')) {
+    'ComparePdfGraphicsOperations.ps1','PdfGraphicsOperationSelection.ps1','ClassifyPdfChartGraphics.ps1','ClassifyPdfChartText.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $repo 'tools') -Force
 }
 $vendor=Join-Path $repo 'tools/vendor/pdfium/win-x64'

@@ -18,23 +18,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "JsonArray.ps1")
-
-function OperationSourceOperator($Operation) {
-    if ($null -eq $Operation) {
-        return ""
-    }
-
-    if ($null -ne $Operation.SourceOperator -and [string]$Operation.SourceOperator -ne "") {
-        return [string]$Operation.SourceOperator
-    }
-
-    if ($null -ne $Operation.Operator -and [string]$Operation.Operator -ne "") {
-        return [string]$Operation.Operator
-    }
-
-    return ""
-}
-
+. (Join-Path $PSScriptRoot "PdfGraphicsOperationSelection.ps1")
 . (Join-Path $PSScriptRoot "PathHelpers.ps1")
 
 function Round-Bounds([double] $Value) {
@@ -50,14 +34,8 @@ function Round-Bounds([double] $Value) {
     return $rounded
 }
 
-$selectedKinds = @($Kinds | ForEach-Object { [string]$_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
-$selectedOperators = @($Operators | ForEach-Object { [string]$_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
-
 $allOperations = Read-JsonArray $InputJson
-$operations = @($allOperations | Where-Object { $selectedKinds -contains $_.Kind })
-if ($selectedOperators.Count -gt 0) {
-    $operations = @($operations | Where-Object { $selectedOperators -contains (OperationSourceOperator $_) })
-}
+$operations = Select-PdfGraphicsOperations $allOperations $Kinds $Operators
 
 if ($PageNumber -gt 0) {
     $operations = @($operations | Where-Object { [int]$_.PageNumber -eq $PageNumber })
