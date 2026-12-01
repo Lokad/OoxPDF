@@ -121,10 +121,10 @@ internal static class DocxTableCellsTests
         var full = new CellBoxTextMeasurer(new DocxTests.FamilyWidthTextMeasurer());
         foreach (int columns in new[] { 1, 2 })
         foreach (string? rule in new string?[] { null, "auto", "exact", "atLeast" })
-        foreach (string variant in new[] { "header", "rich", "four-rows", "three-columns", "wide-border", "frame", "metrics", "default-rule", "unknown-rule", "nonpositive", "alignment" })
+        foreach (string variant in new[] { "header", "rich", "four-rows", "three-columns", "wide-border", "frame", "metrics", "unknown-rule", "nonpositive", "alignment" })
         {
-            string? actualRule = variant == "default-rule" ? null : variant == "unknown-rule" ? "other" : rule;
-            double? height = variant == "default-rule" ? 180d : variant == "nonpositive" ? 0d :
+            string? actualRule = variant == "unknown-rule" ? "other" : rule;
+            double? height = variant == "nonpositive" ? 0d :
                 actualRule is null ? null : actualRule == "auto" ? 320d : 180d;
             var layout = CreateParagraphMinimumLayout("min-single", variant == "metrics" ? new MinimumMetricsFallback(full) : full,
                 variant is "header" or "rich" ? variant : "", rowHeight: height, rowRule: actualRule,
@@ -137,6 +137,47 @@ internal static class DocxTableCellsTests
             foreach (var cell in row.Cells)
                 TestAssert.True(!DocxTableCellClipGeometry.Resolve(row, cell).Admitted,
                     $"Excluded uniform three-row layout retains fallback: variant={variant}, rule={rule}.");
+        }
+    }
+
+    public static void DocxTableTopRowsUseTheSameGeometryForOmittedAndExplicitMinimumRules()
+    {
+        var measurer = new CellBoxTextMeasurer(new DocxTests.FamilyWidthTextMeasurer());
+        foreach (int columns in new[] { 1, 2 })
+        foreach (int rows in new[] { 2, 3 })
+        foreach (int? minimumRow in new int?[] { null, 0, 1 })
+        {
+            DocxLayout Layout(string? minimumRule)
+            {
+                var heights = Enumerable.Range(0, rows).Select(i => minimumRow is null || minimumRow == i
+                    ? ((double?)180d, minimumRule) : ((double?)null, (string?)null)).ToArray();
+                return CreateParagraphMinimumLayout("min-single", measurer, verticalAlignment: "top",
+                    rowCount: rows, columnCount: columns, rowHeightRules: heights, pageHeight: 2400d,
+                    borderSize: rows == 3 && minimumRow is null ? "8" : null);
+            }
+
+            var explicitPage = Layout("atLeast").Pages.Single();
+            var implicitPage = Layout(null).Pages.Single();
+            var expectedRows = explicitPage.Items.OfType<DocxTableRowLayout>().ToArray();
+            var actualRows = implicitPage.Items.OfType<DocxTableRowLayout>().ToArray();
+            TestAssert.Equal(rows, expectedRows.Length);
+            TestAssert.Equal(rows, actualRows.Length);
+            for (int r = 0; r < rows; r++)
+            {
+                var expected = expectedRows[r];
+                var actual = actualRows[r];
+                TestAssert.Equal((expected.Y, expected.Height), (actual.Y, actual.Height));
+                for (int c = 0; c < columns; c++)
+                {
+                    var expectedCell = expected.Cells[c];
+                    var actualCell = actual.Cells[c];
+                    TestAssert.Equal(DocxTableCellClipGeometry.Resolve(expected, expectedCell),
+                        DocxTableCellClipGeometry.Resolve(actual, actualCell));
+                    TestAssert.Equal(expectedCell.TextLines.Single().BaselineY, actualCell.TextLines.Single().BaselineY);
+                }
+            }
+            TestAssert.Equal(explicitPage.Items.OfType<DocxTextLineLayout>().Single().BaselineY,
+                implicitPage.Items.OfType<DocxTextLineLayout>().Single().BaselineY);
         }
     }
 
@@ -224,11 +265,11 @@ internal static class DocxTableCellsTests
     {
         var full = new CellBoxTextMeasurer(new DocxTests.FamilyWidthTextMeasurer());
         foreach (int columns in new[] { 1, 2 })
-        foreach (string variant in new[] { "header", "rich", "four-rows", "three-columns", "wide-border", "frame", "metrics", "default-rule", "unknown-rule", "nonpositive" })
+        foreach (string variant in new[] { "header", "rich", "four-rows", "three-columns", "wide-border", "frame", "metrics", "unknown-rule", "nonpositive" })
         {
             int count = variant == "four-rows" ? 4 : 3;
             var heights = Enumerable.Range(0, count).Select(i => i == 1 ?
-                ((double?)(variant == "nonpositive" ? 0d : 180d), variant == "default-rule" ? null : variant == "unknown-rule" ? "other" : "exact") :
+                ((double?)(variant == "nonpositive" ? 0d : 180d), variant == "unknown-rule" ? "other" : "exact") :
                 ((double?)null, (string?)null)).ToArray();
             var layout = CreateParagraphMinimumLayout("min-single", variant == "metrics" ? new MinimumMetricsFallback(full) : full,
                 variant is "header" or "rich" ? variant : "", verticalAlignment: "top", rowCount: count,
@@ -271,11 +312,11 @@ internal static class DocxTableCellsTests
     public static void DocxTableOneColumnMixedTopRetainsExcludedShapesRulesAndFrames()
     {
         var full = new CellBoxTextMeasurer(new DocxTests.FamilyWidthTextMeasurer());
-        foreach (string variant in new[] { "header", "rich", "three-columns", "four-rows", "frame", "metrics", "default-rule", "unknown-rule", "nonpositive" })
+        foreach (string variant in new[] { "header", "rich", "three-columns", "four-rows", "frame", "metrics", "unknown-rule", "nonpositive" })
         {
             int count = variant == "four-rows" ? 4 : 2;
             var heights = Enumerable.Range(0, count).Select(i => i == 1 ?
-                ((double?)(variant == "nonpositive" ? 0d : 180d), variant == "default-rule" ? null : variant == "unknown-rule" ? "other" : "exact") :
+                ((double?)(variant == "nonpositive" ? 0d : 180d), variant == "unknown-rule" ? "other" : "exact") :
                 ((double?)null, (string?)null)).ToArray();
             var layout = CreateParagraphMinimumLayout("min-single", variant == "metrics" ? new MinimumMetricsFallback(full) : full,
                 variant is "header" or "rich" ? variant : "", verticalAlignment: "top", rowCount: count,
@@ -354,11 +395,11 @@ internal static class DocxTableCellsTests
     public static void DocxTableMixedTopRetainsExcludedShapesRulesAndFrames()
     {
         var full = new CellBoxTextMeasurer(new DocxTests.FamilyWidthTextMeasurer());
-        foreach (string variant in new[] { "header", "rich", "four-columns", "three-columns", "four-rows", "frame", "metrics", "default-rule", "unknown-rule", "nonpositive" })
+        foreach (string variant in new[] { "header", "rich", "four-columns", "three-columns", "four-rows", "frame", "metrics", "unknown-rule", "nonpositive" })
         {
             int count = variant == "four-rows" ? 4 : 2;
             var heights = Enumerable.Range(0, count).Select(i => i == 1 ?
-                ((double?)(variant == "nonpositive" ? 0d : 180d), variant == "default-rule" ? null : variant == "unknown-rule" ? "other" : "exact") :
+                ((double?)(variant == "nonpositive" ? 0d : 180d), variant == "unknown-rule" ? "other" : "exact") :
                 ((double?)null, (string?)null)).ToArray();
             var layout = CreateParagraphMinimumLayout("min-single", variant == "metrics" ? new MinimumMetricsFallback(full) : full,
                 variant is "header" or "rich" ? variant : "", verticalAlignment: "top", rowCount: count,
@@ -433,13 +474,13 @@ internal static class DocxTableCellsTests
     public static void DocxTableDeclaredTopRetainsHeightFrameAndComplexFallbacks()
     {
         var full = new CellBoxTextMeasurer(new DocxTests.FamilyWidthTextMeasurer());
-        foreach (string variant in new[] { "mixed-auto-three-columns", "default-rule", "header", "rich", "frame", "metrics", "four-rows", "three-columns", "content-dominated" })
+        foreach (string variant in new[] { "mixed-auto-three-columns", "header", "rich", "frame", "metrics", "four-rows", "three-columns", "content-dominated" })
         {
             IDocxTextMeasurer measurer = variant == "metrics" ? new MinimumMetricsFallback(full) : full;
             var heights = variant == "mixed-auto-three-columns" ? new (double? Height, string? Rule)[] { (180d, "exact"), (320d, "auto") } : null;
             var layout = CreateParagraphMinimumLayout(variant == "content-dominated" ? "min,min,min" : "min-single", measurer,
                 variant is "header" or "rich" ? variant : "", rowHeight: variant == "content-dominated" ? 10d : 180d,
-                rowRule: variant == "default-rule" ? null : variant == "content-dominated" ? "atLeast" : "exact",
+                rowRule: variant == "content-dominated" ? "atLeast" : "exact",
                 verticalAlignment: "top", rowCount: variant == "four-rows" ? 4 : 2,
                 columnCount: variant is "three-columns" or "mixed-auto-three-columns" ? 3 : 2, rowHeightRules: heights,
                 pageHeight: variant == "frame" ? 160d : 2400d);
@@ -527,11 +568,11 @@ internal static class DocxTableCellsTests
         {
             var heights = new (double? Height, string? Rule)[] { (180d, rule), (null, null) };
             var layout = CreateParagraphMinimumLayout("min-single", full, verticalAlignment: "top",
-                rowCount: 2, columnCount: rule is null ? 2 : 3, rowHeightRules: heights);
+                rowCount: 2, columnCount: 3, rowHeightRules: heights);
             foreach (var row in layout.Pages[0].Items.OfType<DocxTableRowLayout>())
             foreach (var cell in row.Cells)
                 TestAssert.True(!DocxTableCellClipGeometry.Resolve(row, cell).Admitted,
-                    "Default declared rules and larger mixed top tables retain their unqualified masks.");
+                    "Three-column mixed top tables retain their unqualified masks for every minimum height spelling.");
         }
     }
 
