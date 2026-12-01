@@ -129,7 +129,8 @@ internal static partial class DocxMathNaryTests
     {
         var nary = Nary("\u2211");
         foreach (var invalid in new[] { nary with { CharacterValue = "\u2A0C" }, nary with { LimitLocationValue = "unknown" },
-            nary with { SubscriptHiddenValue = true }, nary with { SuperscriptHiddenValue = true },
+            nary with { SubscriptHiddenValue = true, Subscript = nary.Subscript with
+                { Bookmarks = [new(new("1", "StoredLimit"), 0)] } },
             nary with { Body = new([nary]) }, nary with { HasUnsupportedProperties = true } })
             TestAssert.True(!DocxMathLayout.TryGetRuns(Equation(invalid), CancellationToken.None, out _),
                 "Unqualified defaults, roles and sizing retain complete source fallback.");
