@@ -273,17 +273,50 @@ internal static class PptxTablesTests
         }
     }
 
+    public static void PptxTableCellWritingDirectionOwnsVisibleLabel()
+    {
+        PdfPage cellDirections = RenderMergedRowTestTable(72, 410,
+            MergedRowTestRow(205,
+                MergedRowTestCell(["Downward"], 12, cellDirection: "vert"),
+                MergedRowTestCell(["Upward"], 12, cellDirection: "vert270")) +
+            MergedRowTestRow(205,
+                MergedRowTestCell(["Horizontal"], 12, cellDirection: "vert270", bodyDirection: "horz"),
+                MergedRowTestCell(["Other mode"], 12, cellDirection: "eaVert")), null);
+        PdfPage bodyDirections = RenderMergedRowTestTable(72, 410,
+            MergedRowTestRow(205,
+                MergedRowTestCell(["Downward"], 12, bodyDirection: "vert"),
+                MergedRowTestCell(["Upward"], 12, bodyDirection: "vert270")) +
+            MergedRowTestRow(205,
+                MergedRowTestCell(["Horizontal"], 12, bodyDirection: "horz"),
+                MergedRowTestCell(["Other mode"], 12)), null);
+        TestAssert.Equal(bodyDirections.Content, cellDirections.Content);
+
+        var down = PortableRenderingTests.ReadPaintedSourceLabel(cellDirections, "Downward");
+        var up = PortableRenderingTests.ReadPaintedSourceLabel(cellDirections, "Upward");
+        var horizontal = PortableRenderingTests.ReadPaintedSourceLabel(cellDirections, "Horizontal");
+        TestAssert.True(down[^1].Origin.Y < down[0].Origin.Y && Math.Abs(down[^1].Origin.X - down[0].Origin.X) < .01d,
+            "The complete vert label must paint downward on a single vertical line.");
+        TestAssert.True(up[^1].Origin.Y > up[0].Origin.Y && Math.Abs(up[^1].Origin.X - up[0].Origin.X) < .01d,
+            "The complete vert270 label must paint upward on a single vertical line.");
+        TestAssert.True(horizontal[^1].Origin.X > horizontal[0].Origin.X &&
+            Math.Abs(horizontal[^1].Origin.Y - horizontal[0].Origin.Y) < .01d,
+            "An explicit horizontal body direction must retain the horizontal label.");
+    }
+
     private static string MergedRowTestRow(int height, string left, string right) =>
         FormattableString.Invariant($"""<a:tr h="{height * 12700}">{left}{right}</a:tr>""");
 
-    private static string MergedRowTestCell(string[] labels, int size, string merge = "")
+    private static string MergedRowTestCell(string[] labels, int size, string merge = "",
+        string? cellDirection = null, string? bodyDirection = null)
     {
         string paragraphs = labels.Length == 0 ? "<a:p/>" : string.Concat(labels.Select(text => FormattableString.Invariant($$"""
             <a:p><a:pPr><a:lnSpc><a:spcPts val="{{(size + 1) * 100}}"/></a:lnSpc>
             <a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="0"/></a:spcAft></a:pPr>
             <a:r><a:rPr sz="{{size * 100}}"><a:latin typeface="DejaVu Sans"/></a:rPr><a:t>{{text}}</a:t></a:r></a:p>
             """)));
-        return $$"""<a:tc {{merge}}><a:txBody><a:bodyPr wrap="square"/><a:lstStyle/>{{paragraphs}}</a:txBody><a:tcPr marL="76200" marR="76200" marT="25400" marB="25400" anchor="t"/></a:tc>""";
+        string cellMode = cellDirection is null ? "" : $" vert=\"{cellDirection}\"";
+        string bodyMode = bodyDirection is null ? "" : $" vert=\"{bodyDirection}\"";
+        return $$"""<a:tc {{merge}}><a:txBody><a:bodyPr wrap="square"{{bodyMode}}/><a:lstStyle/>{{paragraphs}}</a:txBody><a:tcPr marL="76200" marR="76200" marT="25400" marB="25400" anchor="t"{{cellMode}}/></a:tc>""";
     }
 
     private static PdfPage RenderMergedRowTestTable(int top, int height, string rows, Action<OoxPdfDiagnostic>? sink)

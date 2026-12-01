@@ -402,6 +402,20 @@ internal sealed partial class PptxRenderer
         PptxDocument document = context.Document;
         XElement textBody = tableFrame.TextBody;
         PptxTextBodyProperties baseBodyProperties = ReadTextBodyProperties(textBody, inheritedTextBody: null);
+        if (baseBodyProperties.OrientationValue is null && tableFrame.CellOrientationValue is { } cellOrientationValue)
+        {
+            PptxTextOrientation cellOrientation = ParseTextOrientation(cellOrientationValue);
+            if (cellOrientation is PptxTextOrientation.Vertical or PptxTextOrientation.Vertical270)
+            {
+                baseBodyProperties = baseBodyProperties with
+                {
+                    Orientation = cellOrientation,
+                    OrientationValue = cellOrientationValue,
+                    OrientationSource = PptxTextBodyPropertySource.TableCellProperties
+                };
+            }
+        }
+
         PptxTextBodyProperties bodyProperties = baseBodyProperties with
         {
             Insets = tableFrame.Insets,

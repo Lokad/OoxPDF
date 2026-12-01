@@ -82,6 +82,7 @@ internal readonly record struct PptxSceneTableCell(
     PptxSceneTableCellVerticalAnchor VerticalAnchor,
     string? VerticalAnchorValue,
     PptxSceneTableCellVerticalAnchorSource VerticalAnchorSource,
+    string? CellOrientationValue,
     PptxSceneFillStyle Fill,
     PptxSceneTableCellBorders Borders,
     PptxSceneFillStyle StyleFill,

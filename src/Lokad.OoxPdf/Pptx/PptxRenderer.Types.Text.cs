@@ -255,6 +255,7 @@ internal sealed partial class PptxRenderer
         TextVerticalAnchor VerticalAnchor,
         string? VerticalAnchorValue,
         PptxTextBodyPropertySource VerticalAnchorSource,
+        string? CellOrientationValue,
         PptxColorMap ColorMap,
         PptxSceneTableCellTextStyle TextStyle);
 

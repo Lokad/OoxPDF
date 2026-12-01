@@ -126,6 +126,7 @@ internal sealed partial class PptxSceneBuilder
             verticalAnchor,
             verticalAnchorValue,
             verticalAnchorSource,
+            (string?)cell.Element(DrawingNamespace + "tcPr")?.Attribute("vert"),
             ReadTableCellFill(cell, theme, colorMap),
             ReadTableCellBorders(cell, theme, colorMap),
             // Explicit no-fill blocks the inherited fill for both placement and paint.
