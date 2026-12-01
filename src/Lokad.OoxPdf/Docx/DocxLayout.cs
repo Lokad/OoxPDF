@@ -1881,7 +1881,7 @@ internal sealed partial class DocxLayoutEngine
                     int? admittedLineCount = null;
 
                     (DocxMeasuredInlineLine Line, DocxLineHeightProfile? Profile, double FontSize,
-                        double X, double Width, double Top, double TextX)? MeasureLine(
+                        double X, double Width, double Top, double? SplitTextX)? MeasureLine(
                         DocxInlineSourceCursor from, double top, IReadOnlyList<DocxSideWrapBand>? sideBands)
                     {
                         double inset = from.LineIndex == 0 ? firstInset : nextInset;
@@ -1892,7 +1892,6 @@ internal sealed partial class DocxLayoutEngine
                             cancellationToken.ThrowIfCancellationRequested();
                             double lineWidth = Math.Max(1d, currentFrame.Width - inset - rightInset);
                             double nextWidth = Math.Max(1d, (currentFrame.SecondInterval?.Width ?? currentFrame.Width) - nextInset - rightInset);
-                            double textX = currentFrame.X + inset;
                             if (!TryGetNextOrderedInlineLine(bound, from, lineWidth, nextWidth, cancellationToken, out var next,
                                     physicalTextBaselineInset: baseInset * paragraphSpacingScale) ||
                                 currentFrame.ClearTop is not null && !FitsLineWidth(next.Advance, lineWidth))
@@ -1900,7 +1899,7 @@ internal sealed partial class DocxLayoutEngine
                                 if (!TryClear()) return null;
                                 continue;
                             }
-                            textX += ResolveOrderedInlineAlignment(next, effective.Alignment, lineWidth);
+                            double? splitTextX = null;
                             if (currentFrame.SecondInterval is { } second && !next.IsDisplayGroup &&
                                 !next.EndsAtExplicitBreak && !next.EndCursor.IsComplete(bound) &&
                                 TryGetNextOrderedInlineLine(bound, next.EndCursor, nextWidth, lineWidth, cancellationToken,
@@ -1910,8 +1909,10 @@ internal sealed partial class DocxLayoutEngine
                             {
                                 // The intervening advance is geometry. It never
                                 // enters the source cursor or the emitted text.
+                                double leftX = currentFrame.X + inset + ResolveOrderedInlineAlignment(next, effective.Alignment, lineWidth);
                                 double rightX = second.X + nextInset + ResolveOrderedInlineAlignment(right, effective.Alignment, nextWidth);
-                                next = JoinOrderedInlineFragments(next, right, rightX - textX);
+                                next = JoinOrderedInlineFragments(next, right, rightX - leftX);
+                                splitTextX = leftX;
                             }
                             if (currentFrame.SecondInterval is not null && !ConsumedSource(from, next.EndCursor))
                             {
@@ -1920,14 +1921,14 @@ internal sealed partial class DocxLayoutEngine
                             }
                             var shaped = ResolveOrderedBodyLine(paragraph, next, textMeasurer, paragraphSpacingScale, baseInset);
                             if (sideBands is null)
-                                return (shaped.Line, shaped.Profile, shaped.FontSize, x, width, top, textX);
+                                return (shaped.Line, shaped.Profile, shaped.FontSize, x, width, top, splitTextX);
                             slotHeight = Math.Max(slotHeight, shaped.Line.OccupiedHeight);
                             var frame = ResolveBodySideFrame(sideBands, ResolveBodyWrapCursor(currentFrame.Top, slotHeight),
                                 slotHeight, inset + rightInset + 1d,
                                 bound.DisplayAlignment is null ? nextInset + rightInset + 1d : null);
                             if (frame.X == currentFrame.X && frame.Width == currentFrame.Width &&
                                 frame.SecondInterval == currentFrame.SecondInterval)
-                                return (shaped.Line, shaped.Profile, shaped.FontSize, frame.X, frame.Width, frame.Top, textX);
+                                return (shaped.Line, shaped.Profile, shaped.FontSize, frame.X, frame.Width, frame.Top, splitTextX);
                             currentFrame = frame;
                         }
 
@@ -2048,9 +2049,12 @@ internal sealed partial class DocxLayoutEngine
                             admittedLineCount = null;
                             continue; // Admission did not consume any source or bind its counters.
                         }
+                        double inset = index == 0 ? firstInset : nextInset;
+                        double textX = bodyLine.SplitTextX ?? bodyLine.X + inset + ResolveOrderedInlineAlignment(line,
+                            effective.Alignment, Math.Max(1d, bodyLine.Width - inset - rightInset));
                         line = BindOrderedDrawingPositions(line, orderedDrawingPositions, ref nextDrawingPosition,
                             cancellationToken);
-                        var placed = PlaceOrderedInlineLine(paragraph, line, bodyLine.TextX, bodyLine.X, cursorY - anchorInset,
+                        var placed = PlaceOrderedInlineLine(paragraph, line, textX, bodyLine.X, cursorY - anchorInset,
                             bodyLine.FontSize, paragraphSpacingScale, pages.Count + 1, elementIndex, 0, index,
                             DocxStoryId.Body(), cancellationToken);
                         currentItems.Add(placed.Line with
