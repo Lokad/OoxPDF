@@ -7170,6 +7170,7 @@
     "PptxTableGridProduct"
   ],
   "pptx-table-merges-portable": [
+    "PptxDefaultTableSidesEndAtMeasuredRows",
     "PptxMergedTableCountsGrowthAlreadyOwnedBySpannedRows",
     "PptxMergedTableShrinkKeepsTheWholeMeasuredSpan",
     "PptxSlideNumbersReserveWrappedTableRowsForDisplayedFields",

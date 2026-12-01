@@ -15,9 +15,9 @@ internal sealed partial class PptxRenderer
             .Any(cell => cell.Borders.HasExplicitBorder);
     }
 
-    private static void StrokeDefaultTableGrid(PdfGraphicsBuilder graphics, double x, double yTop, double width, double height, IReadOnlyList<double> columnEdges, IReadOnlyList<double> rowTops, PptxSceneTableStyle tableStyle, int rowCount, bool[,] skippedVerticalGridSegments, bool[,] skippedHorizontalGridSegments)
+    private static void StrokeDefaultTableGrid(PdfGraphicsBuilder graphics, TableDefaultGrid grid)
     {
-        if (tableStyle.HasStyle)
+        if (grid.TableStyle.HasStyle)
         {
             graphics.SetStrokeRgb(255, 255, 255);
         }
@@ -27,26 +27,26 @@ internal sealed partial class PptxRenderer
         }
 
         graphics.SetLineWidth(1d);
-        for (int boundary = 0; boundary < columnEdges.Count; boundary++)
+        for (int boundary = 0; boundary < grid.ColumnEdges.Count; boundary++)
         {
-            StrokeDefaultVerticalGridLine(graphics, columnEdges[boundary], yTop, height, rowTops, skippedVerticalGridSegments, boundary);
+            StrokeDefaultVerticalGridLine(graphics, grid.ColumnEdges[boundary], grid.RowTops, grid.SkippedVerticalSegments, boundary);
         }
 
-        for (int i = 0; i < rowTops.Count; i++)
+        for (int i = 0; i < grid.RowTops.Count; i++)
         {
             bool firstRowBoundary = i == 1 &&
-                tableStyle.FirstRow &&
-                rowCount > 1;
+                grid.TableStyle.FirstRow &&
+                grid.RowTops.Count > 2;
             graphics.SetLineWidth(firstRowBoundary ? 3d : 1d);
-            StrokeDefaultHorizontalGridLine(graphics, x, width, rowTops[i], columnEdges, skippedHorizontalGridSegments, i);
+            StrokeDefaultHorizontalGridLine(graphics, grid.X, grid.Width, grid.RowTops[i], grid.ColumnEdges, grid.SkippedHorizontalSegments, i);
         }
     }
 
-    private static void StrokeDefaultVerticalGridLine(PdfGraphicsBuilder graphics, double x, double yTop, double height, IReadOnlyList<double> rowTops, bool[,] skippedSegments, int boundaryIndex)
+    private static void StrokeDefaultVerticalGridLine(PdfGraphicsBuilder graphics, double x, IReadOnlyList<double> rowTops, bool[,] skippedSegments, int boundaryIndex)
     {
         if (boundaryIndex == 0 || boundaryIndex == skippedSegments.GetLength(0) - 1)
         {
-            graphics.StrokeLine(x, yTop + 0.5d, x, yTop - height - 0.5d);
+            graphics.StrokeLine(x, rowTops[0] + 0.5d, x, rowTops[^1] - 0.5d);
             return;
         }
 

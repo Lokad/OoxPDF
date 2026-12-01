@@ -7,6 +7,50 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PptxTableMergeTests
 {
+    public static void PptxDefaultTableSidesEndAtMeasuredRows()
+    {
+        const string shortRow = """<a:tr h="457200"><a:tc/><a:tc/></a:tr>""";
+        const string mergedRows = """
+            <a:tr h="457200"><a:tc rowSpan="2"/><a:tc/></a:tr>
+            <a:tr h="457200"><a:tc vMerge="1"/><a:tc/></a:tr>
+            """;
+
+        CheckSides(Render(shortRow, 1828800), 432, 431.5);
+        PdfPage merged = Render(mergedRows, 914400);
+        CheckSides(merged, 396, 395.5);
+        TestAssert.True(BorderStrokes(merged).Contains("179.5 432 m 288 432 l S"),
+            "The internal row line still skips the merged cell.");
+
+        static void CheckSides(PdfPage page, int bottom, double sideEnd)
+        {
+            string[] strokes = BorderStrokes(page);
+            TestAssert.True(strokes.Contains(FormattableString.Invariant($"71.5 {bottom} m 288.5 {bottom} l S")),
+                "The horizontal border marks the final measured row.");
+            foreach (int side in new[] { 72, 288 })
+            {
+                string start = FormattableString.Invariant($"{side} 468.5 m {side} ");
+                TestAssert.Equal(start + FormattableString.Invariant($"{sideEnd} l S"),
+                    strokes.Single(stroke => stroke.StartsWith(start, StringComparison.Ordinal)));
+            }
+        }
+
+        static PdfPage Render(string rows, int frameHeight)
+        {
+            using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries(FormattableString.Invariant($$"""
+                <p:sld xmlns:p="{{P}}" xmlns:a="{{A}}"><p:cSld><p:spTree>
+                  <p:graphicFrame><p:xfrm><a:off x="914400" y="914400"/><a:ext cx="2743200" cy="{{frameHeight}}"/></p:xfrm>
+                    <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>
+                      <a:tblPr><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId></a:tblPr>
+                      <a:tblGrid><a:gridCol w="1371600"/><a:gridCol w="1371600"/></a:tblGrid>
+                      {{rows}}
+                    </a:tbl></a:graphicData></a:graphic>
+                  </p:graphicFrame>
+                </p:spTree></p:cSld></p:sld>
+                """)));
+            return PptxTests.RenderSingleSlidePage(input);
+        }
+    }
+
     public static void PptxTableBordersKeepDisconnectedSourceIntervals()
     {
         foreach (bool vertical in new[] { false, true })

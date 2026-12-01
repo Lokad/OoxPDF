@@ -52,13 +52,10 @@ internal sealed partial class PptxRenderer
 
     internal sealed record TableDefaultGrid(
         double X,
-        double YTop,
         double Width,
-        double Height,
         IReadOnlyList<double> ColumnEdges,
         IReadOnlyList<double> RowTops,
         PptxSceneTableStyle TableStyle,
-        int RowCount,
         bool[,] SkippedVerticalSegments,
         bool[,] SkippedHorizontalSegments);
 
@@ -332,13 +329,10 @@ internal sealed partial class PptxRenderer
         {
             var defaultGrid = new TableDefaultGrid(
                 frameX,
-                frameTop,
                 frameWidth,
-                paintedTableHeight,
                 columnEdges,
                 rowTops,
                 tableStyle,
-                rows.Count,
                 skippedVerticalGridSegments,
                 skippedHorizontalGridSegments);
             return new TableFrameLayout(textSpans, textFrames ?? [], cellFills, frameX, frameTop, frameWidth, paintedTableHeight, defaultGrid, [], textClippedCellCount);
@@ -565,18 +559,7 @@ internal sealed partial class PptxRenderer
 
         if (layout.DefaultGrid is { } defaultGrid)
         {
-            StrokeDefaultTableGrid(
-                graphics,
-                defaultGrid.X,
-                defaultGrid.YTop,
-                defaultGrid.Width,
-                defaultGrid.Height,
-                defaultGrid.ColumnEdges,
-                defaultGrid.RowTops,
-                defaultGrid.TableStyle,
-                defaultGrid.RowCount,
-                defaultGrid.SkippedVerticalSegments,
-                defaultGrid.SkippedHorizontalSegments);
+            StrokeDefaultTableGrid(graphics, defaultGrid);
         }
         else
         {
