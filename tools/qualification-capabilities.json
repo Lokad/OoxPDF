@@ -2394,6 +2394,7 @@
     "DocxFloatingChildUnpreparedMathPreservesFixedPictureFallback"
   ],
   "docx-floating-nested-table": [
+    "DocxDisabledBoxOutlineWidthKeepsChildInkAndLinks",
     "DocxPresetBoxOutlinesMatchNumericPaintInFinalAndReview",
     "=DocxFloatingBoxFollowsPrintedBodyCellOwner",
     "DocxFloatingBoxParagraphTopMatchesItsPrintedParagraphBackground",

@@ -464,13 +464,7 @@ internal sealed partial class DocxReader
         DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, revision, cancellationToken);
         XElement? textBoxBodyProperties = EnumerateDrawingOwnedElements(anchor, WordprocessingShapeNamespace + "bodyPr", cancellationToken)
             .FirstOrDefault();
-        // RV05 floatbox probe (Word COM reference edge-floatbox): stroked textbox
-        // content starts inside the border, so the outline width joins the insets.
-        // Nested drawings own their own properties, as for inline text boxes.
-        XElement? textBoxOutline = EnumerateDrawingOwnedElements(anchor, DrawingNamespace + "ln", cancellationToken)
-            .FirstOrDefault(element => element.Attribute("w") is not null);
-        string? textBoxStrokeWidthEmuValue = (string?)textBoxOutline?.Attribute("w");
-        string? textBoxStrokeColorHex = ResolveTextBoxOutlineColorHex(textBoxOutline);
+        var (textBoxStrokeWidthEmuValue, textBoxStrokeColorHex) = ReadTextBoxOutline(anchor, cancellationToken);
         IReadOnlyList<DocxBodyElement> textBoxBodyElements = ReadTextBoxBodyElements(
             anchor,
             styles,
@@ -558,6 +552,17 @@ internal sealed partial class DocxReader
         return long.TryParse((string?)point?.Attribute("x"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long x) &&
             long.TryParse((string?)point?.Attribute("y"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long y)
             ? (OoxUnits.EmuToPoints(x), OoxUnits.EmuToPoints(y)) : null;
+    }
+
+    private static (string? WidthEmuValue, string? ColorHex) ReadTextBoxOutline(XElement drawing, CancellationToken token)
+    {
+        // Word places box content inside the painted outline. An explicit
+        // no-fill outline leaves the stored line width inactive for layout.
+        // The drawing owner excludes outlines in nested drawings.
+        XElement? outline = EnumerateDrawingOwnedElements(drawing, DrawingNamespace + "ln", token)
+            .FirstOrDefault(element => element.Attribute("w") is not null);
+        return outline?.Element(DrawingNamespace + "noFill") is not null ? default :
+            ((string?)outline?.Attribute("w"), ResolveTextBoxOutlineColorHex(outline));
     }
 
     // Resolved outline color hex (RRGGBB) for frame stroking.

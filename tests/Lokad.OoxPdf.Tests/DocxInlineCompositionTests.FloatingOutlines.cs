@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Pdf;
 
@@ -80,6 +81,49 @@ internal static partial class DocxInlineCompositionTests
             TestAssert.True(Math.Abs(inner.Clip.X - (72d + 12d + inset)) < .001d &&
                 inner.Clip.Width <= 216d - 18d - 2d * inset + .001d && inner.Clip.Height < 120d,
                 "Descendants keep their original inset and table-cell clips.");
+        }
+    }
+
+    public static void DocxDisabledBoxOutlineWidthKeepsChildInkAndLinks()
+    {
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = CachedMathGeometry(mode);
+            var renderer = new DocxRenderer(fonts, mode, geometry);
+            var original = Render(useNoFill: false, null);
+            var control = Render(useNoFill: true, null);
+            var storedWidth = Render(useNoFill: true, "406400");
+
+            AssertSourceLabelsPaint(control.Page, mode, ["BOX TABLE NORTH", "BOX TABLE SOUTH"], "widthless no-fill outline");
+            TestAssert.True(control.Page.Content == storedWidth.Page.Content,
+                "A dormant outline width must preserve the complete child paint and clip.");
+            TestAssert.Equal(2, control.Page.Annotations.Count);
+            TestAssert.True(control.Page.Annotations.SequenceEqual(storedWidth.Page.Annotations),
+                "A dormant outline width leaves both the internal and external navigation frames exact.");
+            TestAssert.True(control.Diagnostics.SequenceEqual(storedWidth.Diagnostics),
+                "A dormant outline width does not change diagnostics.");
+            if (mode == OoxPdfDocxMarkupMode.Final)
+            {
+                TestAssert.Equal(1, ReadFloatingOutline(original.Page, 60d).Count());
+                TestAssert.Equal(0, ReadFloatingOutline(control.Page, 60d).Count());
+            }
+
+            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(bool useNoFill, string? width)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var source = ReadMutation("TableGridOrigins/Containers/floating-table-ordered", mode, false, false,
+                    (xml, _, _) =>
+                    {
+                        if (!useNoFill) return;
+                        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+                        var outline = xml.Descendants(a + "ln").Single();
+                        outline.ReplaceNodes(new XElement(a + "noFill"));
+                        outline.SetAttributeValue("w", width);
+                    }, diagnosticSink: diagnostics.Add);
+                var page = renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single();
+                return (page, diagnostics);
+            }
         }
     }
 

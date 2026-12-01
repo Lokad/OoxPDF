@@ -149,12 +149,7 @@ internal sealed partial class DocxReader
             XElement? extent = inline.Element(WordprocessingDrawingNamespace + "extent");
             XElement? textBoxBodyProperties = EnumerateDrawingOwnedElements(inline, WordprocessingShapeNamespace + "bodyPr", cancellationToken)
                 .FirstOrDefault();
-            // RV05 inline-box probe (Word COM reference edge-inlinebox): stroked inline
-            // textbox content starts inside the border like floating boxes. First
-            // outlined a:ln wins; un-outlined shapes keep legacy insets.
-            XElement? textBoxOutline = EnumerateDrawingOwnedElements(inline, DrawingNamespace + "ln", cancellationToken)
-                .FirstOrDefault(element => element.Attribute("w") is not null);
-            string? textBoxStrokeWidthEmuValue = (string?)textBoxOutline?.Attribute("w");
+            var (textBoxStrokeWidthEmuValue, textBoxStrokeColorHex) = ReadTextBoxOutline(inline, cancellationToken);
             var position = (positions ??= ReadRunInlinePositions(run, cancellationToken))[inline];
             (textBoxes ??= []).Add(new DocxInlineTextBox(
                 (string?)extent?.Attribute("cx"),
@@ -164,7 +159,7 @@ internal sealed partial class DocxReader
                 (string?)textBoxBodyProperties?.Attribute("rIns"),
                 (string?)textBoxBodyProperties?.Attribute("bIns"),
                 TextBoxStrokeWidthEmuValue: textBoxStrokeWidthEmuValue,
-                TextBoxStrokeColorHex: ResolveTextBoxOutlineColorHex(textBoxOutline))
+                TextBoxStrokeColorHex: textBoxStrokeColorHex)
             {
                 SourceRunIndex = sourceRunIndex,
                 SourceTextOffsetInRun = position.Offset,
