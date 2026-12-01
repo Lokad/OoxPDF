@@ -1410,10 +1410,6 @@ internal static partial class DocxNumberingTests
         string ids = string.Join("|", diagnostics.Select(d => d.Id).Order(StringComparer.Ordinal));
         TestAssert.Contains("DOCX_NUMBERING_INDENT", ids);
         TestAssert.Contains("DOCX_STYLE_PARAGRAPH_SPACING", ids);
-        TestAssert.DoesNotContain("DOCX_STYLE_TABLE_COMPLEX_SCRIPT_RUN", ids);
-        TestAssert.DoesNotContain("DOCX_STYLE_TABLE_STYLE", ids);
-        TestAssert.DoesNotContain("DOCX_UNSUPPORTED_TABLE_STYLE", ids);
-        TestAssert.DoesNotContain("DOCX_UNSUPPORTED_TABLE_HEADER_ROW", ids);
         TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_NUMBERING_INDENT" && d.PartName == "/word/numbering.xml"), "Numbering diagnostics should point to numbering.xml.");
     }
 

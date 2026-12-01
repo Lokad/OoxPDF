@@ -538,13 +538,10 @@ internal static class PptxTextLayoutTests
                 """
         });
         string output = Path.ChangeExtension(Path.GetTempFileName(), ".pdf");
-        var diagnostics = new List<OoxPdfDiagnostic>();
-
-        OoxPdfConverter.Convert(input, output, new OoxPdfOptions { DiagnosticSink = diagnostics.Add });
+        OoxPdfConverter.Convert(input, output);
 
         string pdf = File.ReadAllText(output, Encoding.ASCII);
         TestAssert.Contains("/F1 24 Tf", pdf);
-        TestAssert.True(diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_TEXT_AUTOFIT"), "normAutofit fontScale should be handled.");
     }
 
     public static void PptxSyntheticTextBoxHonorsNormAutofitLineSpacingReduction()

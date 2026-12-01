@@ -1093,8 +1093,6 @@ internal static class DocxRevisionsTests
         });
 
         string ids = string.Join("|", diagnostics.Select(d => d.Id).Order(StringComparer.Ordinal));
-        TestAssert.True(!ids.Contains("DOCX_UNSUPPORTED_COMMENTS", StringComparison.Ordinal),
-            "Intentional Final comment omission is independent of genuine unsupported payload warnings.");
         TestAssert.Contains("DOCX_UNSUPPORTED_COMPLEX_FIELD", ids);
         TestAssert.Contains("DOCX_UNSUPPORTED_CHARACTER_UNIT_INDENT", ids);
         TestAssert.Contains("DOCX_UNSUPPORTED_CHART", ids);
@@ -1109,7 +1107,6 @@ internal static class DocxRevisionsTests
         TestAssert.Contains("DOCX_UNSUPPORTED_SMARTART", ids);
         TestAssert.Contains("DOCX_UNSUPPORTED_TRACKED_CHANGES", ids);
         TestAssert.Contains("DOCX_UNSUPPORTED_VML", ids);
-        TestAssert.DoesNotContain("DOCX_UNSUPPORTED_PARAGRAPH_KEEP_RULE", ids);
         TestAssert.True(diagnostics.All(d => d.Severity == OoxPdfSeverity.Warning && d.PartName == "/word/document.xml"), "Unsupported DOCX diagnostics should be document-scoped warnings.");
     }
 

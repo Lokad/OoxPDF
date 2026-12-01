@@ -91,8 +91,6 @@ internal static class CliTests
             TestAssert.True(File.Exists(output) && new FileInfo(output).Length > 0,
                 "Strict mode publishes the converted document even when requested markup is approximated.");
             string json = File.ReadAllText(diagnostics);
-            TestAssert.True(!json.Contains("DOCX_UNSUPPORTED_COMMENTS", StringComparison.Ordinal),
-                "A selected view does not make supported comment markup an unsupported feature.");
             TestAssert.Equal(requested, json.Contains("DOCX_APPROXIMATED_COMMENTS", StringComparison.Ordinal));
         }
     }

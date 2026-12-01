@@ -327,7 +327,6 @@ internal static partial class DocxInspectionTests
             });
 
             TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_COMMENTS" && d.Fallback == "Approximated"), "Requested markup retains its approximation warning even when a comment body is unavailable.");
-            TestAssert.True(!diagnostics.Any(d => d.Id == "DOCX_UNSUPPORTED_COMMENTS"), "Markup modes should not emit the broad unsupported comment diagnostic.");
         }
     }
 

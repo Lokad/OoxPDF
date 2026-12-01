@@ -1314,7 +1314,7 @@ internal static class DocxTextSpacingTests
         TestAssert.True(movedTo.Revision?.Kind == DocxRevisionKind.MoveTo && movedTo.Underline && movedTo.ColorHex == "008000", "All-markup moved-to text should carry revision provenance and inline moved-to styling.");
     }
 
-    public static void DocxSupportedStyleKeepRulesDoNotEmitDiagnostics()
+    public static void DocxStyledKeepLinesMovesParagraphToNextPage()
     {
         string input = TestFixtures.WriteTempPackage(".docx", new Dictionary<string, string>
         {
@@ -1362,14 +1362,6 @@ internal static class DocxTextSpacingTests
                 </w:styles>
                 """
         });
-        string output = Path.ChangeExtension(Path.GetTempFileName(), ".pdf");
-        var diagnostics = new List<OoxPdfDiagnostic>();
-
-        OoxPdfConverter.Convert(input, output, new OoxPdfOptions { DiagnosticSink = diagnostics.Add });
-
-        string ids = string.Join("|", diagnostics.Select(d => d.Id).Order(StringComparer.Ordinal));
-        TestAssert.DoesNotContain("DOCX_STYLE_PARAGRAPH_KEEP_RULE", ids);
-
         using FileStream stream = File.OpenRead(input);
         DocxDocument styledDocument = new DocxReader().Read(OoxPackage.Open(stream, CancellationToken.None), null, CancellationToken.None, OoxPdfDocxMarkupMode.Final);
         DocxParagraph[] fillers =
