@@ -128,24 +128,10 @@ internal sealed partial record DocxLayoutSnapshot(
             .Cast<DocxLayoutItem>()
             .Concat(story.InlineImages)
             .Concat(story.TableRows)
-            .OrderBy(item => item.GetSourceBlockIndex() ?? int.MaxValue)
-            .ThenByDescending(item => GetVerticalBounds(item).Y)
             .Select(item => ToSnapshot(item, []))
+            .OrderBy(item => item.SourceBlockIndex ?? int.MaxValue)
+            .ThenByDescending(item => item.Y)
             .ToArray();
-    }
-
-    private static (double Y, double Height) GetVerticalBounds(DocxLayoutItem item)
-    {
-        return item switch
-        {
-            DocxTextLineLayout text => (text.BaselineY, text.FontSize),
-            DocxEquationLayout equation => (equation.BaselineY - equation.Math.Box.BelowBaseline * equation.Scale,
-                (equation.Math.Box.AboveBaseline + equation.Math.Box.BelowBaseline) * equation.Scale),
-            DocxInlineImageLayout image => (image.Y, image.Height),
-            DocxTableRowLayout row => (row.Y, row.Height),
-            DocxInlineTextBoxLayout box => (box.BoxTop, box.BoxHeight),
-            _ => (0d, 0d)
-        };
     }
 
     private static IReadOnlyList<DocxFloatingDrawingLayoutSnapshot> ToFloatingDrawingSnapshots(
@@ -512,8 +498,12 @@ internal sealed partial record DocxLayoutSnapshot(
 
     private static DocxLayoutItemSnapshot ToSnapshot(DocxLayoutItem item, IReadOnlyList<DocxLayoutColumnFrame> columnFrames)
     {
-        (double itemX, double itemWidth) = GetHorizontalBounds(item);
-        int? columnIndex = DocxLayoutColumnOwnership.ResolveColumnIndex(columnFrames, itemX, itemWidth);
+        int? columnIndex = null;
+        if (columnFrames.Count != 0)
+        {
+            (double itemX, double itemWidth) = GetHorizontalBounds(item);
+            columnIndex = DocxLayoutColumnOwnership.ResolveColumnIndex(columnFrames, itemX, itemWidth);
+        }
         return item switch
         {
             DocxTextLineLayout text => new DocxLayoutItemSnapshot("TextLine", text.X, text.BaselineY, text.Width, text.FontSize)
