@@ -513,10 +513,10 @@ internal sealed partial class DocxLayoutEngine
             DocxTableLayoutFrame frame = resolveFrame();
             if (startedPage && !row.IsHeader)
             {
-                frame = AddRepeatedTableHeaderRows(table, rowIndex, frame, headerRows, headerSourcePages,
+                (frame, bool repeated) = AddRepeatedTableHeaderRows(table, rowIndex, frame, headerRows, headerSourcePages,
                     textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY,
                     paragraphSpacingScale, getFrameBottom, resolveFrame, advanceFrame, resolveWrapCursor);
-                if (headerRows.Count != 0) markBoundaryContent();
+                if (repeated) markBoundaryContent();
             }
             IReadOnlyList<double> rowHeights = frame.RowHeights;
             double rowHeight = rowHeights[rowIndex];
@@ -585,10 +585,10 @@ internal sealed partial class DocxLayoutEngine
                 frame = resolveFrame();
                 if (!row.IsHeader)
                 {
-                    frame = AddRepeatedTableHeaderRows(table, rowIndex, frame, headerRows, headerSourcePages,
+                    (frame, bool repeated) = AddRepeatedTableHeaderRows(table, rowIndex, frame, headerRows, headerSourcePages,
                         textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY,
                         paragraphSpacingScale, getFrameBottom, resolveFrame, advanceFrame, resolveWrapCursor);
-                    markBoundaryContent();
+                    if (repeated) markBoundaryContent();
                 }
                 rowHeights = frame.RowHeights;
                 rowHeight = rowHeights[rowIndex];
@@ -2722,7 +2722,7 @@ internal sealed partial class DocxLayoutEngine
         }
     }
 
-    private static DocxTableLayoutFrame AddRepeatedTableHeaderRows(
+    private static (DocxTableLayoutFrame Frame, bool Repeated) AddRepeatedTableHeaderRows(
         DocxTable table,
         int bodyRowIndex,
         DocxTableLayoutFrame frame,
@@ -2741,15 +2741,30 @@ internal sealed partial class DocxLayoutEngine
         double? followingFragmentHeight = null)
     {
         CancellationToken cancellationToken = frame.Context.CancellationToken;
-        if (headerRows.Count != 0 && resolveWrapCursor is not null)
+        bool repeat = headerRows.Count != 0;
+        bool keepCompleteRow = followingFragmentHeight is null && table.Rows[bodyRowIndex].CantSplit;
+        if (repeat && (resolveWrapCursor is not null || keepCompleteRow))
         {
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 double headerHeight = headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]);
-                double groupHeight = headerHeight + (followingFragmentHeight ?? frame.RowHeights[bodyRowIndex]);
-                double top = resolveWrapCursor(frame, cursorY, groupHeight);
+                double bodyHeight = followingFragmentHeight ?? frame.RowHeights[bodyRowIndex];
+                double groupHeight = headerHeight + bodyHeight;
                 double bottom = getFrameBottom();
+                double available = cursorY - bottom;
+                // A generated heading must leave room for a complete row that
+                // can fit in the active frame on its own. Planned continuations
+                // already accounted for their repeated headings.
+                if (keepCompleteRow && groupHeight > frame.PageContentHeight &&
+                    groupHeight > available && bodyHeight <= available &&
+                    (resolveWrapCursor is null || resolveWrapCursor(frame, cursorY, bodyHeight) - bottom >= bodyHeight))
+                {
+                    repeat = false;
+                    break;
+                }
+                if (resolveWrapCursor is null) break;
+                double top = resolveWrapCursor(frame, cursorY, groupHeight);
                 // Oversized source rows retain the existing fragmentation
                 // policy. A repeat still needs room for its complete headings.
                 double required = groupHeight <= frame.PageContentHeight ? groupHeight : headerHeight;
@@ -2771,6 +2786,7 @@ internal sealed partial class DocxLayoutEngine
         cancellationToken.ThrowIfCancellationRequested();
         OoxConversionBudget.Current?.AdmitDocxLayoutPages(getPageNumber().Physical);
         cancellationToken.ThrowIfCancellationRequested();
+        if (!repeat) return (frame, false);
         foreach ((DocxTableRow headerRow, int headerRowIndex) in headerRows)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -2779,7 +2795,7 @@ internal sealed partial class DocxLayoutEngine
                 fieldPageNumber: ResolveTableHeaderPageNumber(headerRowIndex, null, headerSourcePages),
                 isRepeatedHeader: true);
         }
-        return frame;
+        return (frame, true);
     }
 
     internal const int MaxTableRowFragments = 1000;

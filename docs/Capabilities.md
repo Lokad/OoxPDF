@@ -47,6 +47,8 @@ Other combinations of supported objects can still have layout limitations.
 Table-wide center and right alignment use the owning container for ordinary
 left-to-right tables. Direct properties override table styles. Mixed row
 alignment, joined table fragments and right-to-left table layout remain approximate.
+On a continuation, a fitting unsplittable body row can take precedence over a
+repeated heading when there is room for the row alone.
 Within eligible automatic-height rows, tall child tables can continue between
 individually measured rows that fit the page, including rows with solid borders.
 Nested headings render once in source order. Fitting groups of child rows stay

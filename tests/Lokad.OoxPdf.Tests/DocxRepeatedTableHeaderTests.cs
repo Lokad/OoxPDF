@@ -1,12 +1,100 @@
 using System.Globalization;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Pdf;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
 namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxRepeatedTableHeaderTests
 {
+    public static void DocxRepeatedTableHeadingsDoNotClipCompleteFittingRows()
+    {
+        const string heading = "HeadingWitness003.";
+        const string tail = "FigureTailWitness.";
+        const string figureUri = "https://example.invalid/composed-picture/document/1";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var fonts = new PortableRenderingTests.PinnedResolver(mathFont: true);
+            (int Page, int HeadingCount, double TailY, PdfLinkAnnotation PictureLink) Render(
+                bool repeat = true, int rowHeight = 140, int pageHeight = 220, bool forcePage = false,
+                string heightRule = "exact")
+            {
+                var input = DocxInlineCompositionTests.ReadMutation("Composition/composed-picture-navigation-report",
+                    mode, false, false, (source, w, _) =>
+                    {
+                        XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+                        var body = source.Root!.Element(w + "body")!;
+                        var picture = body.Descendants(w + "r").First(run => (string?)run.Element(w + "drawing")?
+                            .Element(wp + "inline")?.Element(wp + "docPr")?.Attribute("id") == "1");
+                        var settings = body.Element(w + "sectPr")!;
+                        settings.Elements().Where(e => e.Name != w + "pgSz" && e.Name != w + "pgMar").Remove();
+                        settings.Element(w + "pgSz")!.SetAttributeValue(w + "h", pageHeight * 20);
+                        foreach (string side in new[] { "top", "bottom", "left", "right" })
+                            settings.Element(w + "pgMar")!.SetAttributeValue(w + side, "720");
+
+                        XElement Paragraph(string text) => new(w + "p", new XElement(w + "r", new XElement(w + "t", text)));
+                        XElement Row(int height, XElement content, bool header = false, bool bottom = false) => new(w + "tr",
+                            new XElement(w + "trPr", new XElement(w + "cantSplit"),
+                                new XElement(w + "trHeight", new XAttribute(w + "val", height * 20),
+                                    new XAttribute(w + "hRule", bottom ? heightRule : "exact")),
+                                header ? new XElement(w + "tblHeader") : null),
+                            new XElement(w + "tc", new XElement(w + "tcPr",
+                                new XElement(w + "tcW", new XAttribute(w + "w", "5800"), new XAttribute(w + "type", "dxa")),
+                                bottom ? new XElement(w + "vAlign", new XAttribute(w + "val", "bottom")) : null),
+                                content));
+
+                        var pictureParagraph = new XElement(w + "p",
+                            forcePage ? new XElement(w + "pPr", new XElement(w + "pageBreakBefore")) : null,
+                            new XElement(picture));
+                        var tailRow = Row(rowHeight, pictureParagraph, bottom: true);
+                        tailRow.Element(w + "tc")!.Add(Paragraph(tail));
+                        var table = new XElement(w + "tbl",
+                            new XElement(w + "tblPr",
+                                new XElement(w + "tblW", new XAttribute(w + "w", "5800"), new XAttribute(w + "type", "dxa")),
+                                new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed"))),
+                            new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", "5800"))),
+                            Row(60, Paragraph(heading), header: repeat), Row(42, Paragraph("PrecedingRegisterItem.")), tailRow);
+                        body.ReplaceNodes(Paragraph("A public manufacturing figure register."), table, settings);
+                    });
+                var pages = new DocxRenderer(fonts, mode, geometry)
+                    .RenderPagesAsync(input, null, default).ToBlockingEnumerable().ToArray();
+                var matching = pages.Select((page, index) => (page, index)).Where(x => x.page.Images.Count != 0).ToArray();
+                TestAssert.True(matching.Length == 1, $"The {rowHeight}pt {heightRule} row on {pageHeight}pt paper owns one picture page.");
+                var (page, index) = matching[0];
+                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true).ToArray();
+                var link = page.Annotations.SingleOrDefault(annotation => annotation.Uri == figureUri);
+                if (rowHeight <= pageHeight - 72)
+                    TestAssert.Equal(figureUri, link.Uri);
+                return (index + 1, shows.Count(show => show.Text.Contains(heading, StringComparison.Ordinal)),
+                    shows.SingleOrDefault(show => show.Text.Contains(tail, StringComparison.Ordinal)).Y, link);
+            }
+
+            var withoutRepeat = Render(repeat: false);
+            TestAssert.Equal(2, withoutRepeat.Page);
+            TestAssert.True(withoutRepeat.TailY >= 36d, "The complete control row fits the fresh physical page.");
+            foreach (var actual in new[] { Render(), Render(forcePage: true), Render(heightRule: "atLeast") })
+            {
+                TestAssert.Equal(withoutRepeat.Page, actual.Page);
+                TestAssert.True(actual.TailY >= 36d,
+                    "The optional repeat must leave the complete cantSplit row and its tail inside the fresh page.");
+                TestAssert.Equal(0, actual.HeadingCount);
+                TestAssert.Equal(withoutRepeat.PictureLink, actual.PictureLink);
+            }
+            var fitting = Render(rowHeight: 76);
+            TestAssert.Equal(2, fitting.Page);
+            TestAssert.Equal(1, fitting.HeadingCount);
+            TestAssert.True(fitting.TailY >= 36d, "A fitting repeat and complete row still share the page.");
+            var explicitBreak = Render(pageHeight: 340, forcePage: true);
+            TestAssert.Equal(2, explicitBreak.Page);
+            TestAssert.Equal(1, explicitBreak.HeadingCount);
+            TestAssert.True(explicitBreak.TailY >= 36d, "An authored page break retains a fitting repeated heading.");
+            TestAssert.Equal(1, Render(rowHeight: 160).HeadingCount);
+        }
+    }
+
     public static void DocxTableHeaderGroupsAreAdmittedWithTheirKeptHeading()
     {
         foreach (var mode in Modes)

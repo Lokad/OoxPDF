@@ -3511,6 +3511,7 @@
   ],
   "docx-table-header-group-admission": [
       "=DocxContinuingTableUsesTheActivePageNoteBoundary",
+      "=DocxRepeatedTableHeadingsDoNotClipCompleteFittingRows",
       "DocxTableHeaderGroup",
       "DocxTableCellPageBreakBeforeKeepsContentOnSamePage",
       "DocxTableLayoutStageMovesCellPageBreakSplitToNextPageWhenFirstFragmentDoesNotFit",
