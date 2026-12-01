@@ -9,8 +9,8 @@ internal static partial class DocxEndnoteBlockTests
     {
         var baseline = PictureLayout(36, OoxPdfDocxMarkupMode.Final).RelatedStories.Single(s => s.Story.Id == "37");
         var inspect = typeof(DocxLayoutEngine).GetMethod("HasCompleteMeasuredNoteBlocks", BindingFlags.Static | BindingFlags.NonPublic)!
-            .CreateDelegate<Func<DocxRelatedStoryLayout, CancellationToken, bool>>();
-        TestAssert.True(inspect(baseline, default), "The control has a complete measured picture and source block.");
+            .CreateDelegate<Func<DocxRelatedStoryLayout, CancellationToken, bool, bool>>();
+        TestAssert.True(inspect(baseline, default, false), "The control has a complete measured picture and source block.");
         foreach (bool cell in new[] { false, true })
         {
             var revision = new DocxRevisionInfo(cell ? DocxRevisionKind.TableCellPropertiesChange : DocxRevisionKind.TableRowPropertiesChange,
@@ -27,16 +27,16 @@ internal static partial class DocxEndnoteBlockTests
                     } : element).ToArray() }
             };
             var valid = WithHistory(revision);
-            TestAssert.True(inspect(valid, default), "One resolved property snapshot retains its measured source frame.");
+            TestAssert.True(inspect(valid, default, false), "One resolved property snapshot retains its measured source frame.");
             foreach (var invalid in new[] {
                 WithHistory(revision, revision with { Id = "6802" }),
                 WithHistory(revision with { Kind = DocxRevisionKind.Insertion, SourceElement = "ins", PropertyChangeFamily = null }),
                 WithHistory(revision with { Kind = DocxRevisionKind.MoveFrom }),
                 WithHistory(revision with { SourceElement = "pPrChange" }),
                 WithHistory(revision with { PropertyChangeFamily = DocxRevisionPropertyFamily.Paragraph }) })
-                TestAssert.True(!inspect(invalid, default), "Duplicate, content, move and mismatched property owners keep their existing fallback.");
+                TestAssert.True(!inspect(invalid, default, false), "Duplicate, content, move and mismatched property owners keep their existing fallback.");
             using var canceled = new CancellationTokenSource(); canceled.Cancel();
-            TestAssert.Equal(canceled.Token, TestAssert.Throws<OperationCanceledException>(() => inspect(valid, canceled.Token)).CancellationToken);
+            TestAssert.Equal(canceled.Token, TestAssert.Throws<OperationCanceledException>(() => inspect(valid, canceled.Token, false)).CancellationToken);
         }
     }
 }

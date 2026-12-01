@@ -422,7 +422,7 @@ internal sealed partial class DocxLayoutEngine
     // Navigation ranges do not own paragraph spacing. Their run formatting is
     // measured normally; callers retain their content/clip/ownership contracts.
     internal static bool IsPlainContextualSpacingParagraph(DocxParagraph paragraph,
-        bool allowSourceAffinedImages = false) =>
+        bool allowSourceAffinedImages = false, bool measuredTextInsertions = false) =>
         HasAuthoredParagraphSpacing(paragraph) &&
         // Source-affined pictures own spacing without requiring adjacent text.
         // Measured-content callers still prove the complete painted frames.
@@ -432,7 +432,8 @@ internal sealed partial class DocxLayoutEngine
                 double.IsFinite(i.HeightPoints) && i.HeightPoints > 0d)) &&
         paragraph.InlineTextBoxes.Count == 0 &&
         DocxInlineContent.HasCounterFieldResults(paragraph.FieldReferences, paragraph.Runs) &&
-        paragraph.CommentRanges.Count == 0 && paragraph.Revisions.Count == 0 && !DocxInlineContent.HasContentRevisionRanges(paragraph) &&
+        paragraph.CommentRanges.Count == 0 && (paragraph.Revisions.Count == 0 || measuredTextInsertions) &&
+        !DocxInlineContent.HasContentRevisionRanges(paragraph) &&
         paragraph.ListLabel is null &&
         paragraph.Runs.All(r => !r.Text.Contains('\n') && !r.Text.Contains('\r') && !r.Text.Contains('\t'));
 

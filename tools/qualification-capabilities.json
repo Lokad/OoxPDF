@@ -2024,6 +2024,7 @@
     "DocxEmptyFinalSectionRetainsContinuousAndParityFallbacks"
   ],
   "docx-note-property-composition": [
+    "DocxMeasuredEndnoteRowsRetainVisibleTextInsertions",
     "DocxEndnotePropertyHistoryKeepsContinuationPaintInsideUnscaledClips",
     "DocxEndnoteOnlyContinuationsKeepUnscaledTextMathPictureAndClipOrigins",
     "DocxBalloonlessUnitScaleOriginsDoNotRequireBodyText",
@@ -19871,6 +19872,7 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "docx-complete-endnote-rows": [
+    "DocxMeasuredEndnoteRowsRetainVisibleTextInsertions",
     "DocxPictureOnly",
     "DocxNestedCellEndMarkHasNoOccupiedHeightAndRetainsItsSource",
     "DocxOversizedEndnoteRowsDeferBeforeTheirBoundedClip",

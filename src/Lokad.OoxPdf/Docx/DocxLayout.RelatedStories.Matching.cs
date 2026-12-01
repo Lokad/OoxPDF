@@ -586,8 +586,10 @@ internal sealed partial class DocxLayoutEngine
             paragraph.LineSpacingPoints is { } fixedHeight && double.IsFinite(fixedHeight) && fixedHeight > 0d &&
             string.Equals(paragraph.Spacing.LineRuleValue, "exact", StringComparison.OrdinalIgnoreCase));
 
-    private static bool HasNoteParagraphFlowProperties(DocxParagraph paragraph, bool allowSourceAffinedImages = false) =>
-        IsPlainContextualSpacingParagraph(paragraph, allowSourceAffinedImages) && paragraph.Spacing.ContextualSpacing != true &&
+    private static bool HasNoteParagraphFlowProperties(DocxParagraph paragraph, bool allowSourceAffinedImages = false,
+        bool measuredTextInsertions = false) =>
+        IsPlainContextualSpacingParagraph(paragraph, allowSourceAffinedImages, measuredTextInsertions) &&
+        paragraph.Spacing.ContextualSpacing != true &&
         paragraph.KeepRules.KeepNext != true && paragraph.KeepRules.KeepLines != true &&
         IsNumericNoteTwips(paragraph.Spacing.BeforeValue) && IsNumericNoteTwips(paragraph.Spacing.AfterValue);
 

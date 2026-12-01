@@ -13,7 +13,7 @@ internal sealed partial class DocxLayoutEngine
         if (story.Story.Kind != DocxRelatedStoryKind.Endnote || !story.Story.IsNormalStoryType ||
             story.TableRows.Count == 0 || !double.IsFinite(printScale) || printScale <= 0d || printScale > 1d ||
             story.ContentHeight <= top - (frameBottom?.Invoke(page, pageIndex + 1, outputPages.Count) ?? page.MarginBottom) ||
-            !HasCompleteMeasuredNoteBlocks(story, token)) return false;
+            !HasCompleteMeasuredNoteBlocks(story, token, allowMeasuredTextInsertions: true)) return false;
 
         // Note blocks and their admitted frames already use design coordinates;
         // painting maps both through the same printed page frame.

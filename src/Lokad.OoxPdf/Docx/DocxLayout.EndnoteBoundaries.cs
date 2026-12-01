@@ -153,26 +153,50 @@ internal sealed partial class DocxLayoutEngine
     // Fitting-boundary collapse and complete-block admission use the same source
     // and occupied-frame proof. A measured first line alone cannot admit a cell
     // whose remaining content is clipped or whose source owner is unsupported.
-    private static bool HasCompleteMeasuredNoteBlocks(DocxRelatedStoryLayout story, CancellationToken token)
+    private static bool HasCompleteMeasuredNoteBlocks(DocxRelatedStoryLayout story, CancellationToken token,
+        bool allowMeasuredTextInsertions = false)
     {
         if (!story.HasResolvedCounterInputs || story.Story.BodyElements.Count == 0 || story.FloatingDrawings.Count != 0 ||
             !double.IsFinite(story.ContentHeight) || story.ContentHeight <= 0d) return false;
         var measured = new Dictionary<DocxParagraph, bool>(ReferenceEqualityComparer.Instance);
         var sources = new HashSet<DocxParagraph>(ReferenceEqualityComparer.Instance);
+        Dictionary<DocxParagraph, List<DocxTextRun>>? measuredInsertionRuns = null;
         bool Index(DocxTextLineLayout line)
         {
             token.ThrowIfCancellationRequested();
             if (line.SourceParagraph is not { } paragraph || !double.IsFinite(line.BaselineY)) return false;
             bool frame = DocxInlineLineGeometry.TryGetOccupiedBounds(line, out _, out _);
             measured[paragraph] = frame && (!measured.TryGetValue(paragraph, out bool previous) || previous);
+            if (allowMeasuredTextInsertions && paragraph.Revisions.Count != 0)
+                foreach (var segment in line.Segments)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (segment.StyleRun.Revision?.Kind != DocxRevisionKind.Insertion ||
+                        segment.Role != DocxTextSegmentRole.Text || string.IsNullOrWhiteSpace(segment.Text) ||
+                        segment.Width <= 0d || !double.IsFinite(segment.Width) || !double.IsFinite(segment.X)) continue;
+                    measuredInsertionRuns ??= new(ReferenceEqualityComparer.Instance);
+                    if (!measuredInsertionRuns.TryGetValue(paragraph, out var runs))
+                        measuredInsertionRuns.Add(paragraph, runs = []);
+                    runs.Add(segment.StyleRun);
+                }
             return true;
         }
-        bool Paragraph(DocxParagraph paragraph)
+        bool Paragraph(DocxParagraphElement element)
         {
             token.ThrowIfCancellationRequested();
-            return sources.Add(paragraph) && measured.TryGetValue(paragraph, out bool frame) &&
-                HasNoteParagraphFlowProperties(paragraph, allowSourceAffinedImages: true) &&
-                (IsPlainNoteFlowParagraph(paragraph) || DocxPlainBodyFrame.HasContentDrivenLineFlow(paragraph)) &&
+            var paragraph = element.Paragraph;
+            if (!sources.Add(paragraph) || !measured.TryGetValue(paragraph, out bool frame)) return false;
+            bool measuredTextInsertions = measuredInsertionRuns is not null &&
+                measuredInsertionRuns.TryGetValue(paragraph, out var runs) &&
+                HasOnlyVisibleNoteTextInsertions(paragraph, runs, token);
+            // Paragraph elements mirror the same revision records. A separate
+            // revision collection still represents an unproven block owner.
+            return (element.Revisions.Count == 0 || measuredTextInsertions &&
+                    ReferenceEquals(element.Revisions, paragraph.Revisions)) &&
+                HasNoteParagraphFlowProperties(paragraph, allowSourceAffinedImages: true,
+                measuredTextInsertions: measuredTextInsertions) &&
+                (DocxPlainBodyFrame.HasContentDrivenLineFlow(paragraph) ||
+                    paragraph.Images.Count == 0 && DocxPlainBodyFrame.HasFixedLineFlow(paragraph)) &&
                 (paragraph.Images.Count == 0 && paragraph.Equations.Count == 0 || frame);
         }
         foreach (var line in story.TextLines) if (!Index(line)) return false;
@@ -184,14 +208,13 @@ internal sealed partial class DocxLayoutEngine
             foreach (var element in elements)
             {
                 token.ThrowIfCancellationRequested();
-                if (element.Revisions.Count != 0) return false;
                 if (element is DocxParagraphElement paragraph)
                 {
-                    if (!Paragraph(paragraph.Paragraph)) return false;
+                    if (!Paragraph(paragraph)) return false;
                 }
                 else if (element is DocxTableElement table)
                 {
-                    if (table.Table.Revisions.Count != 0) return false;
+                    if (element.Revisions.Count != 0 || table.Table.Revisions.Count != 0) return false;
                     foreach (var row in table.Table.Rows)
                     {
                         token.ThrowIfCancellationRequested();
@@ -219,6 +242,38 @@ internal sealed partial class DocxLayoutEngine
             DocxRevisionKind kind, DocxRevisionPropertyFamily family, string element) =>
             revisions.Count == 0 || revisions is [var revision] && revision.Kind == kind &&
                 revision.PropertyChangeFamily == family && revision.SourceElement == element;
+    }
+
+    // The reader has already selected and styled these inline insertions. Their
+    // source-owned text flows through the measured lines with its original style.
+    // Marks, metadata and inserted drawings do not prove visible text ownership.
+    private static bool HasOnlyVisibleNoteTextInsertions(DocxParagraph paragraph,
+        IReadOnlyList<DocxTextRun> measuredRuns, CancellationToken token)
+    {
+        if (paragraph.PropertyRevision is not null || paragraph.HasDeletedParagraphMark ||
+            paragraph.DeletedText.Length != 0 || paragraph.ConsumedParagraphMarks.Count != 0 ||
+            paragraph.ParagraphMarkRun is { } mark && (mark.Revision is not null || mark.Revisions.Count != 0) ||
+            paragraph.NonRenderingRunOwners.Count != 0 ||
+            paragraph.InlineReferences.Any(reference => reference.Revision is not null || reference.Revisions.Count != 0) ||
+            paragraph.Equations.Any(equation => equation.Revision is not null || equation.HasRunRevisions)) return false;
+
+        foreach (var revision in paragraph.Revisions)
+        {
+            token.ThrowIfCancellationRequested();
+            if (revision is not { Kind: DocxRevisionKind.Insertion, SourceElement: "ins", PropertyChangeFamily: null })
+                return false;
+        }
+        foreach (var run in paragraph.Runs)
+        {
+            token.ThrowIfCancellationRequested();
+            if (run.Revision is null && run.Revisions.Count == 0) continue;
+            if (run.Revision is not { Kind: DocxRevisionKind.Insertion, SourceElement: "ins", PropertyChangeFamily: null } revision ||
+                run.Revisions is not [var owner] ||
+                !ReferenceEquals(revision, owner) || run.SourceRunIndex < 0 || run.Hidden ||
+                run.FieldKind is not null || run.IsAutomaticNoteStoryMarker || run.IsAutomaticNoteReferenceMarker ||
+                run.LiteralNoteMarkerOffset is not null) return false;
+        }
+        return DocxInlineContent.HasSupportedRunRevisionOwners(paragraph.Revisions, measuredRuns, token);
     }
 
 }
