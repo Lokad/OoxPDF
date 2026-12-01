@@ -19233,6 +19233,7 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "pptx-layout-oracle-portability": [
+    "=PptxNestedGroupFillOverridesShapeStyle",
     "=PptxSyntheticTextAndShapesUseSiblingOrder",
     "=PptxSyntheticUnknownGraphicFrameDoesNotDisableSiblingOrder",
     "PptxVerticalShapeClipUsesWritingFrameAxes",
