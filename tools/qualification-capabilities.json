@@ -20032,6 +20032,7 @@
     "=DocxLaterSectionEndnoteUsesReferencePageAfterEarlierContinuation",
     "DocxNoteMathFieldsReferenceBindingIsIndependentOfStaticTypography",
     "DocxNoteMathFieldsCounterAdmissionUsesTheSelectedFooterEdge",
+    "=DocxSectionEndnotesContinueBeforeMeasuredFooter",
     "DocxSectionEndnotePageCountersPreserveReferenceAndFollowingSection",
     "DocxContinuedPlainEndnoteCountersPreserveLiteralPagesAndGeometry",
     "RelatedStoryPageIndexMatchesLegacyMatching",
