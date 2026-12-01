@@ -1056,31 +1056,14 @@ internal sealed partial class DocxLayoutEngine
                                 // merges within the group still stay together. The
                                 // last measured part owns the terminal keep.
                                 bool firstPart = true;
-                                while (groupStart < firstRow)
-                                {
-                                    int partStart = groupStart;
-                                    if (!TryMeasureChildRows(cell.NestedRows, ref groupStart, cellBottom, cellTop,
-                                    out bottom, out top, splitTable: true, joinKeptRows: false)) return false;
-                                    if (top - bottom > childCapacity + .001d)
+                                if (!TryMeasureOversizedChildGroup(cell.NestedRows, groupStart, firstRow,
+                                    cellBottom, cellTop, childCapacity, (lower, upper, last) =>
                                     {
-                                        // Keep each row's content whole and let the
-                                        // spanning cell's decoration follow the cut.
-                                        int partEnd = groupStart;
-                                        for (int cut = partStart; cut < partEnd;)
-                                        {
-                                            if (!TryMeasureChildRows(cell.NestedRows, ref cut, cellBottom, cellTop,
-                                                out bottom, out top, splitTable: true, joinKeptRows: false, sliceMerges: true) ||
-                                                top - bottom > childCapacity + .001d) return false;
-                                            AddChildBand(following: cut == firstRow ? joinedParagraph : null,
-                                                startsOnFreshPage: firstPart);
-                                            firstPart = false;
-                                        }
-                                        continue;
-                                    }
-                                    AddChildBand(following: groupStart == firstRow ? joinedParagraph : null,
-                                        startsOnFreshPage: firstPart);
-                                    firstPart = false;
-                                }
+                                        bottom = lower;
+                                        top = upper;
+                                        AddChildBand(following: last ? joinedParagraph : null, startsOnFreshPage: firstPart);
+                                        firstPart = false;
+                                    })) return false;
                             }
 
                             void AddChildBand(int? following = null, bool startsOnFreshPage = false)
@@ -1286,9 +1269,14 @@ internal sealed partial class DocxLayoutEngine
                     }
                     while (firstRow < nextRow)
                     {
+                        int groupStart = firstRow;
                         if (!TryMeasureChildRows(box.TableRows, ref firstRow, box.BoxTop - box.BoxHeight, box.BoxTop,
                             out bottom, out top, splitTable: true)) return null;
-                        occupied.Add((rowTop - top, rowTop - bottom));
+                        if (top - bottom <= capacity + .001d)
+                            occupied.Add((rowTop - top, rowTop - bottom));
+                        else if (!TryMeasureOversizedChildGroup(box.TableRows, groupStart, firstRow,
+                            box.BoxTop - box.BoxHeight, box.BoxTop, capacity,
+                            (lower, upper, _) => occupied.Add((rowTop - upper, rowTop - lower)))) return null;
                     }
                 }
                 if (occupied.Count == 0) return null;
@@ -1312,6 +1300,32 @@ internal sealed partial class DocxLayoutEngine
 
                 bool InsideBox(double lower, double upper) => double.IsFinite(lower) && double.IsFinite(upper) &&
                     upper > lower && upper <= box.BoxTop + .001d && lower >= box.BoxTop - box.BoxHeight - .001d;
+            }
+
+            bool TryMeasureOversizedChildGroup(IReadOnlyList<DocxTableRowLayout> rows, int first, int end,
+                double containerBottom, double containerTop, double capacity, Action<double, double, bool> addPart)
+            {
+                while (first < end)
+                {
+                    int partStart = first;
+                    if (!TryMeasureChildRows(rows, ref first, containerBottom, containerTop,
+                        out double bottom, out double top, splitTable: true, joinKeptRows: false)) return false;
+                    if (top - bottom <= capacity + .001d)
+                    {
+                        addPart(bottom, top, first == end);
+                        continue;
+                    }
+                    // Slice only the overheight connected merge. The restart
+                    // owns whole content, and its decoration follows the cut.
+                    while (partStart < first)
+                    {
+                        if (!TryMeasureChildRows(rows, ref partStart, containerBottom, containerTop,
+                            out bottom, out top, splitTable: true, joinKeptRows: false, sliceMerges: true) ||
+                            top - bottom > capacity + .001d) return false;
+                        addPart(bottom, top, partStart == end);
+                    }
+                }
+                return true;
             }
 
             bool TryMeasureChildRows(IReadOnlyList<DocxTableRowLayout> rows, ref int nextRow,
@@ -3142,6 +3156,7 @@ internal sealed partial class DocxLayoutEngine
             token.ThrowIfCancellationRequested();
             if (Contains(row.Y, row.Y + row.Height)) rows.Add(row);
         }
+        ProjectNestedMergeFragments(rows, bottom, token);
         return box with { TextLines = lines, InlineImages = images, TableRows = rows, FragmentSlice = (box.BoxTop - top, box.BoxTop - bottom) };
 
         bool Contains(double lower, double upper) => upper <= top + .001d && lower >= bottom - .001d;

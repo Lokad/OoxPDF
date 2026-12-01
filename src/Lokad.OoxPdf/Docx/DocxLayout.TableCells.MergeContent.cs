@@ -25,10 +25,10 @@ internal sealed partial class DocxLayoutEngine
         (string.IsNullOrEmpty(cell.VerticalAlignmentValue) ||
             string.Equals(cell.VerticalAlignmentValue, "top", StringComparison.OrdinalIgnoreCase));
 
-    private static void ProjectNestedMergeFragments(DocxTableRowLayout[] rows, double fragmentBottom, CancellationToken token)
+    private static void ProjectNestedMergeFragments(IList<DocxTableRowLayout> rows, double fragmentBottom, CancellationToken token)
     {
         const double roundoff = .001d;
-        for (int index = 0; index < rows.Length; index++)
+        for (int index = 0; index < rows.Count; index++)
         {
             token.ThrowIfCancellationRequested();
             var row = rows[index];

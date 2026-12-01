@@ -17163,6 +17163,7 @@
   ],
   "docx-inline-box-following-flow": [
     "=DocxOversizedCellTextBoxContinuesNestedRows",
+    "=DocxOversizedCellTextBoxContinuesOverheightMerge",
     "DocxInlineBoxFollowingFlowMatchesIndependentWord",
     "DocxInlineBoxOccupiedFramesOwnZeroSpacingAdmissionInBodyAndCells",
     "DocxInlineBoxMathKeepsIndependentContentAcrossContainers",

@@ -220,10 +220,23 @@ internal static partial class DocxInlineCompositionTests
 
     public static void DocxOversizedCellTextBoxContinuesNestedRows()
     {
-        string[] labels = Enumerable.Range(1, 18).Select(number => $"BOXROW{number:00}").ToArray();
-        string[] expectedPaint = ["BOX KEY", .. labels, "BOX TAIL"];
+        CheckOversizedCellTextBoxRows(separated: false, mergeRows: 0);
+        CheckOversizedCellTextBoxRows(separated: true, mergeRows: 0);
+    }
+
+    public static void DocxOversizedCellTextBoxContinuesOverheightMerge()
+    {
+        CheckOversizedCellTextBoxRows(separated: false, mergeRows: 18);
+        CheckOversizedCellTextBoxRows(separated: false, mergeRows: 3);
+    }
+
+    private static void CheckOversizedCellTextBoxRows(bool separated, int mergeRows)
+    {
+        string prefix = mergeRows == 0 ? "BOXROW" : "NROW";
+        string[] labels = Enumerable.Range(1, 18).Select(number => $"{prefix}{number:00}").ToArray();
+        string[] expectedPaint = mergeRows == 0 ? ["BOX KEY", .. labels, "BOX TAIL"]
+            : ["BOX KEY", labels[0], "ID", .. labels.Skip(1), "BOX TAIL"];
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
-        foreach (bool separated in new[] { false, true })
         {
             var source = ReadMutation("InlineBoxMath/oversized-cell-box-table", mode, false, false, (xml, w, _) =>
             {
@@ -239,16 +252,38 @@ internal static partial class DocxInlineCompositionTests
                     new XElement(w + edge, new XAttribute(w + "val", "single"), new XAttribute(w + "sz", 16),
                         new XAttribute(w + "color", "D01030"))));
                 table.Element(w + "tblPr")!.Element(w + "tblW")!.AddAfterSelf(borders);
+                if (mergeRows != 0)
+                {
+                    var grid = table.Element(w + "tblGrid")!;
+                    grid.Element(w + "gridCol")!.SetAttributeValue(w + "w", 1040);
+                    grid.Add(new XElement(w + "gridCol", new XAttribute(w + "w", 400)));
+                }
                 var spacer = new XElement(content.Elements(w + "p").First());
                 spacer.Descendants(w + "t").Single().Value = " ";
+                int rowNumber = 0;
                 foreach (string[] chunk in labels.Chunk(separated ? 6 : labels.Length))
                 {
                     if (chunk[0] != labels[0]) table.AddBeforeSelf(new XElement(spacer));
                     var child = new XElement(table);
                     foreach (string label in chunk)
                     {
+                        rowNumber++;
                         var copy = new XElement(row);
                         copy.Descendants(w + "t").Single().Value = label;
+                        if (mergeRows != 0)
+                        {
+                            var firstCell = copy.Element(w + "tc")!;
+                            firstCell.Element(w + "tcPr")!.Element(w + "tcW")!.SetAttributeValue(w + "w", 1040);
+                            var mergeCell = new XElement(firstCell);
+                            var properties = mergeCell.Element(w + "tcPr")!;
+                            properties.Element(w + "tcW")!.SetAttributeValue(w + "w", 400);
+                            properties.Element(w + "shd")!.SetAttributeValue(w + "fill", "EDA4CF");
+                            if (rowNumber <= mergeRows)
+                                properties.Add(new XElement(w + "vMerge", rowNumber == 1 ? new XAttribute(w + "val", "restart") : null));
+                            if (rowNumber == 1) mergeCell.Descendants(w + "t").Single().Value = "ID";
+                            else mergeCell.Element(w + "p")!.Elements(w + "r").Remove();
+                            copy.Add(mergeCell);
+                        }
                         child.Add(copy);
                     }
                     table.AddBeforeSelf(child);
@@ -263,12 +298,18 @@ internal static partial class DocxInlineCompositionTests
                 "The box and every table label paint exactly once in source order.");
             foreach (var (index, found) in painted.Where(page => page.Labels.Length != 0))
                 PortableRenderingTests.ReadPaintedSourceLabels(pages[index], found);
-            TestAssert.True(painted.Count(page => page.Labels.Any(text => text.StartsWith("BOXROW", StringComparison.Ordinal))) > 1,
+            TestAssert.True(painted.Count(page => page.Labels.Any(text => text.StartsWith(prefix, StringComparison.Ordinal))) > 1,
                 "The tall table continues across page windows.");
             if (separated)
                 foreach (string[] chunk in labels.Chunk(6))
                     TestAssert.True(painted.Any(page => chunk.All(label => page.Labels.Contains(label))),
                         "A fitting bordered table stays in its own page window.");
+            if (mergeRows == 3)
+            {
+                var leading = painted.Single(page => page.Labels.Contains("ID"));
+                TestAssert.True(labels.Take(mergeRows).All(leading.Labels.Contains),
+                    "A fitting vertical merge occupies one page window.");
+            }
         }
     }
 

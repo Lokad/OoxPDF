@@ -73,6 +73,9 @@ Oversized boxes with measured child geometry can continue between complete
 lines, pictures and tables. A picture and its intersecting text share a
 continuation window. Fitting child tables stay together. An overheight table
 can continue between complete measured row groups inside the authored box.
+Fitting vertical merges stay together. An overheight solid-bordered merge
+can continue when its restart contains all of the merged cell's content.
+The restart paints the content once. Shading and borders follow the page windows.
 An oversized stacked box can continue independently of the measured line
 above it when their measured frames are disjoint.
 Unmeasured children and row groups that cannot fit a page use the ordinary
