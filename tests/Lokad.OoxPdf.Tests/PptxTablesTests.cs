@@ -1051,7 +1051,7 @@ internal static class PptxTablesTests
         {
             using var input = TestFixtures.CreateZipPackage(parts);
             using var output = new MemoryStream();
-            OoxPdfConverter.Convert(input, output, null);
+            OoxPdfConverter.Convert(input, output, new OoxPdfOptions { InputKind = OoxPdfInputKind.Pptx });
             return output.ToArray();
         }
     }
