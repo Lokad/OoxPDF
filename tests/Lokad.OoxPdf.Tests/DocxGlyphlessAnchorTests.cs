@@ -612,7 +612,8 @@ internal static class DocxGlyphlessAnchorTests
 
                     var secondDrawing = new XElement(anchor.Parent!);
                     var secondAnchor = secondDrawing.Element(wp + "anchor")!;
-                    secondAnchor.Element(wp + "docPr")!.SetAttributeValue("id", "2");
+                    secondAnchor.Element(wp + "wrapNone")!.AddAfterSelf(new XElement(wp + "docPr",
+                        new XAttribute("id", "2"), new XAttribute("name", "Second picture")));
                     var secondPosition = secondAnchor.Element(wp + "positionV")!;
                     secondPosition.Element(wp + "posOffset")!.SetValue(136 * 12700);
                     anchor.Parent!.AddAfterSelf(secondDrawing);
