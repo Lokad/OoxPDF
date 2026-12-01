@@ -115,7 +115,13 @@ internal sealed partial class DocxRenderer
             drawing.HorizontalReferenceX is double x)
         {
             double designX = (x + ResolveTextEmissionXOffset(context)) / scale;
-            drawing = drawing with { HorizontalReferenceX = designX, PlacedX = drawing.PlacedX + (designX - x) };
+            double deltaX = designX - x;
+            drawing = drawing with
+            {
+                HorizontalReferenceX = designX,
+                PlacedX = drawing.PlacedX + deltaX,
+                WrapExclusionX = drawing.WrapExclusionX + deltaX
+            };
         }
         if (UsesSourceLine(drawing) && drawing.SourcePositionLine is { } line &&
             drawing.VerticalReferenceTop is double top && drawing.VerticalReferenceBottom is double bottom)
@@ -125,11 +131,13 @@ internal sealed partial class DocxRenderer
                 offset += context.WordCompatibleStaticTextYAdjustmentPoints;
             var frame = new DocxPrintedPageFrame(pageHeight, scale);
             double designTop = frame.UnmapY(top + offset);
+            double deltaY = designTop - top;
             drawing = drawing with
             {
                 VerticalReferenceTop = designTop,
                 VerticalReferenceBottom = frame.UnmapY(bottom + offset),
-                PlacedTop = drawing.PlacedTop + (designTop - top)
+                PlacedTop = drawing.PlacedTop + deltaY,
+                WrapExclusionTop = drawing.WrapExclusionTop + deltaY
             };
         }
         return drawing;

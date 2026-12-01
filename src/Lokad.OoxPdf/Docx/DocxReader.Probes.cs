@@ -386,7 +386,9 @@ internal sealed partial class DocxReader
 
         // The renderer checks whether this syntax obtained its placed
         // source frame. Other positioning and payload diagnostics stay here.
-        bool allowSourcePosition = hasPageOwner && anchor.Element(WordprocessingDrawingNamespace + "wrapNone") is not null;
+        bool allowSourcePosition = hasPageOwner &&
+            (anchor.Element(WordprocessingDrawingNamespace + "wrapNone") is not null ||
+             anchor.Element(WordprocessingDrawingNamespace + "wrapTopAndBottom") is not null);
         XElement? horizontal = anchor.Element(WordprocessingDrawingNamespace + "positionH");
         XElement? vertical = anchor.Element(WordprocessingDrawingNamespace + "positionV");
         return !IsSupportedFloatingWrap(anchor) || ReadSimpleAnchorPosition(anchor) is null &&

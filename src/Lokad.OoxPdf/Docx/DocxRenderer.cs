@@ -652,15 +652,14 @@ internal sealed partial class DocxRenderer
         bool? separateHeaders = null;
         Dictionary<int, DocxPageWrapBands>? bandsByPage = null;
         var drawings = layout.FloatingDrawings;
-        foreach (int index in Enumerable.Range(0, drawings.Count)
-            .Where(i => drawings[i].Drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom)
-            .OrderByDescending(i => drawings[i].WrapExclusionTop))
+        for (int index = 0; index < drawings.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var drawing = drawings[index];
             var source = drawing.Drawing;
-            if (source.ParagraphOwner is not null ||
-                source.EffectiveVerticalRelativeFromValue?.ToLowerInvariant() is not ("page" or "margin") ||
+            if (source.WrapKind != DocxFloatingWrapKind.TopAndBottom || source.ParagraphOwner is not null ||
+                (source.EffectiveVerticalRelativeFromValue?.ToLowerInvariant() is not ("page" or "margin") &&
+                 !(UsesSourceLine(drawing) && drawing.SourcePositionLine is not null)) ||
                 (source.LayoutBlockIndex ?? source.SourceBlockIndex) is not int block ||
                 (uint)block >= (uint)document.BodyElements.Count || document.BodyElements[block] is not DocxParagraphElement ||
                 drawing.AnchorPageIndex is not int pageIndex || drawing.WrapExclusionTop is not double top ||
@@ -678,8 +677,22 @@ internal sealed partial class DocxRenderer
                     separateHeaders ??= CanSeparatePlainHeaderOrigins(layout);
                     projection = ResolveWrapPrintOffset(markupContext, layout, pageIndex, separateHeaders.Value);
                 }
-                // The floating picture uses physical page coordinates. Body
-                // rows and lines consume bands before the final print shift.
+                if (drawing.SourcePositionLine is not null &&
+                    FloatingTextBoxEmissionMap.TryCreate(markupContext, page.Height, out var map))
+                {
+                    var paint = markupContext with
+                    {
+                        WordCompatibleTextXOffset = projection.Value.X,
+                        WordCompatibleTextYOffset = projection.Value.Y,
+                        WordCompatibleStaticTextYAdjustmentPoints = projection.Value.StaticY
+                    };
+                    var design = ReframeSourcePosition(drawing, paint, page.Height);
+                    x = map.MapEmissionX(design.WrapExclusionX!.Value);
+                    top = map.MapEmissionY(design.WrapExclusionTop!.Value);
+                    width = map.ScaleExtent(width);
+                    height = map.ScaleExtent(height);
+                }
+                // Body rows and lines consume physical bands before their final print shift.
                 x -= projection.Value.X;
                 top += projection.Value.Y;
             }
@@ -706,14 +719,34 @@ internal sealed partial class DocxRenderer
                     (bandsByPage ??= []).Add(pageIndex, frame);
                 }
                 var bands = frame.ColumnBands[column.Index] ??= [];
-                if (bands.Count > 0 && bands[^1].Bottom <= top)
-                    bands[^1] = bands[^1] with { Bottom = Math.Min(bottom, bands[^1].Bottom) };
-                else bands.Add(new(top, bottom));
+                bands.Add(new(top, bottom));
                 affectsColumn = true;
             }
             if (affectsColumn) affectedDrawings.Add(index);
         }
+        if (bandsByPage is not null)
+            foreach (var frame in bandsByPage.Values)
+                foreach (var bands in frame.ColumnBands)
+                    if (bands is { Count: > 1 }) SortAndMergeWrapBands(bands, cancellationToken);
         return bandsByPage;
+    }
+
+    private static void SortAndMergeWrapBands(List<DocxVerticalWrapBand> bands, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        // A character- or line-relative frame can change its order with a
+        // page-relative frame in Review. Sort after both share physical space.
+        bands.Sort(static (left, right) => right.Top.CompareTo(left.Top));
+        int kept = 0;
+        for (int i = 1; i < bands.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var next = bands[i];
+            if (bands[kept].Bottom <= next.Top)
+                bands[kept] = bands[kept] with { Bottom = Math.Min(next.Bottom, bands[kept].Bottom) };
+            else bands[++kept] = next;
+        }
+        bands.RemoveRange(kept + 1, bands.Count - kept - 1);
     }
 
     private static (double X, double Y, double StaticY) ResolveWrapPrintOffset(DocxMarkupContext context, DocxLayout layout,

@@ -505,7 +505,9 @@ internal sealed partial class DocxLayoutEngine
             }
             DocxDrawingTextFrame? textFrame = null;
             if (drawing.NeedsSourcePosition &&
-                drawing.WrapKind == DocxFloatingWrapKind.None && drawing.TextSource is { } source)
+                (drawing.WrapKind == DocxFloatingWrapKind.None ||
+                 drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom && drawing.ParagraphOwner is null) &&
+                drawing.TextSource is { } source)
             {
                 textFrames ??= IndexDrawingTextFrames(pages, cancellationToken);
                 if (textFrames.TryGetValue(source, out var frame) &&
