@@ -9,7 +9,7 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxLayoutEngine
 {
-    private readonly record struct DocxCellSourceWindow(double Offset, double Height, int FirstLine, int LineCount);
+    private readonly record struct DocxCellSourceWindow(double Offset, double Height, int FirstLine, int LineCount, double LeadingInset);
     private sealed record DocxCellOwnedRowFragment(double Height, IReadOnlyList<DocxCellSourceWindow> Cells)
     {
         public IReadOnlyList<DocxFootnoteHeadReservation> FootnoteReservations { get; init; } = [];
@@ -1012,7 +1012,7 @@ internal sealed partial class DocxLayoutEngine
                         int first = nextBands[cellIndex], end = first;
                         if (first == bands.Count)
                         {
-                            windows[cellIndex] = new(starts[cellIndex], 0d, cell.TextLines.Count, 0);
+                            windows[cellIndex] = new(starts[cellIndex], 0d, cell.TextLines.Count, 0, 0d);
                             continue;
                         }
                         while (end < bands.Count && bands[end].Bottom - starts[cellIndex] + rowBottomPadding <= capacity + .001d)
@@ -1039,7 +1039,8 @@ internal sealed partial class DocxLayoutEngine
                         height = Math.Max(height, occupied);
                         // Source visibility excludes padding: a taller neighbor cannot expose
                         // the next object through the reserved bottom inset.
-                        windows[cellIndex] = new(starts[cellIndex], contentHeight, firstLine, keptEnd - firstLine);
+                        windows[cellIndex] = new(starts[cellIndex], contentHeight, firstLine, keptEnd - firstLine,
+                            bands[first].Top - starts[cellIndex]);
                         starts[cellIndex] = cut;
                         nextBands[cellIndex] = end;
                         more |= !complete;
@@ -2645,8 +2646,12 @@ internal sealed partial class DocxLayoutEngine
             IReadOnlyList<DocxInlineImageLayout> inlineImages = cellPlacedImages
                 .Where(image => VerticalOverlap(image.Y, image.Height, fragmentContentY, fragmentContentHeight) > 0.001d)
                 .ToArray();
+            // The leading inset preserves the frame's printed padding. A box
+            // from the preceding source window may intersect that padding.
+            double boxTopLimit = sourceWindow is { } sourceFrame ? cursorY - sourceFrame.LeadingInset : double.PositiveInfinity;
             IReadOnlyList<DocxInlineTextBoxLayout> inlineTextBoxes = cellPlacedBoxes
-                .Where(box => VerticalOverlap(box.BoxTop - box.BoxHeight, box.BoxHeight, fragmentContentY, fragmentContentHeight) > 0.001d)
+                .Where(box => box.BoxTop <= boxTopLimit + .001d &&
+                    VerticalOverlap(box.BoxTop - box.BoxHeight, box.BoxHeight, fragmentContentY, fragmentContentHeight) > .001d)
                 .ToArray();
             IReadOnlyList<DocxTableRowLayout> nestedTableRows = cellNestedRows
                 .Where(nestedRow => VerticalOverlap(nestedRow.Y, nestedRow.Height, visualY, visualHeight) > 0.001d)

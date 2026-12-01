@@ -43,7 +43,10 @@ internal static partial class DocxInlineCompositionTests
     {
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
-        foreach (var (stacked, prefixLines, standalone) in new[] { (false, 0, false), (true, 0, false), (true, 10, false), (true, 11, true) })
+        foreach (var (stacked, prefixLines, standalone, paddedContinuation) in new[]
+        {
+            (false, 0, false, false), (true, 0, false, false), (true, 10, false, false), (true, 11, true, false), (true, 8, true, true),
+        })
         {
             var source = ReadMutation("InlineBoxMath/inline-box-boxed-text-valid", mode, false, false, (xml, w, _) =>
             {
@@ -76,6 +79,15 @@ internal static partial class DocxInlineCompositionTests
                 var header = new XElement(w + "tr", new XElement(w + "tc", heading));
                 if (prefixLines > 0)
                     heading.AddBeforeSelf(Enumerable.Range(1, prefixLines).Select(line => Paragraph($"BODY {line}", 480, 24)));
+                if (paddedContinuation)
+                {
+                    var second = new XElement(heading);
+                    second.Descendants(w + "txbxContent").Single().ReplaceNodes(new[] { "SECOND KEY", "SECOND MID", "SECOND TAIL" }
+                        .Select(label => Paragraph(label, 240, 20)));
+                    second.Descendants().Single(element => element.Name.LocalName == "docPr").SetAttributeValue("id", 71);
+                    heading.AddAfterSelf(second);
+                    header.Element(w + "tc")!.AddFirst(new XElement(w + "tcPr", new XElement(w + "tcMar", Width("top", 240))));
+                }
                 if (!stacked) header.AddFirst(new XElement(w + "trPr", new XElement(w + "tblHeader")));
                 var table = new XElement(w + "tbl",
                     new XElement(w + "tblPr", Width("tblW", 4000), new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed")),
@@ -105,6 +117,17 @@ internal static partial class DocxInlineCompositionTests
             {
                 var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[pageIndex], usePageCoordinates: true).ToArray();
                 var words = shows.Select(show => show.Text.Trim()).Where(text => text.Length != 0);
+                if (paddedContinuation)
+                {
+                    string expectedPage = pageIndex switch
+                    {
+                        0 => "BODY 1|BODY 2|BODY 3|BODY 4|BODY 5",
+                        1 => "BODY 6|BODY 7|BODY 8|BOX KEY|MIDDLE|BOX TAIL",
+                        _ => "SECOND KEY|SECOND MID|SECOND TAIL|AFTER THE TABLE",
+                    };
+                    TestAssert.Equal(expectedPage, string.Join("|", words));
+                    continue;
+                }
                 if (prefixLines > 0 && pageIndex < pages.Length - 1)
                 {
                     var witnesses = (pageIndex == 0 ? Enumerable.Range(1, 6) : Enumerable.Range(7, prefixLines - 6))
