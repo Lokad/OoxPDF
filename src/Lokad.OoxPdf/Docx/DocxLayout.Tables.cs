@@ -506,14 +506,14 @@ internal sealed partial class DocxLayoutEngine
             bool startedPage = row.PageBreakBefore && hasPageContent();
             if (startedPage) AdvanceTableFrame(physicalPage: true);
             DocxTableLayoutFrame frame = resolveFrame();
-            IReadOnlyList<double> rowHeights = frame.RowHeights;
             if (startedPage && !row.IsHeader)
             {
-                AddRepeatedTableHeaderRows(table, frame.Context, rowHeights, headerRows, headerSourcePages,
-                    frame.EffectiveColumns, frame.Scale, textMeasurer, defaultTabStopPoints, getPageNumber,
-                    ref currentItems, ref cursorY, paragraphSpacingScale);
+                frame = AddRepeatedTableHeaderRows(table, rowIndex, frame, headerRows, headerSourcePages,
+                    textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY,
+                    paragraphSpacingScale, getFrameBottom, resolveFrame, advanceFrame, resolveWrapCursor);
                 if (headerRows.Count != 0) markBoundaryContent();
             }
+            IReadOnlyList<double> rowHeights = frame.RowHeights;
             double rowHeight = rowHeights[rowIndex];
             bool nestedMath = HasPreparedNestedTableMath(row, frame.Context.MathEquations, cancellationToken);
             // Use the active printed frame. Advancing can change note and footer reserves.
@@ -564,7 +564,10 @@ internal sealed partial class DocxLayoutEngine
                 {
                     // Complete measured frames own explicit cuts; unknown geometry keeps
                     // the qualified median-pitch capacity and fragmentation fallback.
-                    AddSplitTableRowLayout(table, row, rowIndex, headerRows, headerSourcePages, textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, resolveFrame, fragmentBoundaries, advanceFrame, paragraphSpacingScale, splitPitch, continuationContentHeight, cellMemo, cellFragments);
+                    AddSplitTableRowLayout(table, row, rowIndex, headerRows, headerSourcePages, textMeasurer,
+                        defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, resolveFrame,
+                        fragmentBoundaries, advanceFrame, paragraphSpacingScale, splitPitch, continuationContentHeight,
+                        getFrameBottom, resolveWrapCursor, cellMemo, cellFragments);
                     markBoundaryContent();
                     frameContainsNonHeadingContent |= !row.IsHeader;
                     fragmented = true;
@@ -576,12 +579,14 @@ internal sealed partial class DocxLayoutEngine
                 advanceFrame();
                 triedFreshPage = true;
                 frame = resolveFrame();
-                rowHeights = frame.RowHeights;
                 if (!row.IsHeader)
                 {
-                    AddRepeatedTableHeaderRows(table, frame.Context, rowHeights, headerRows, headerSourcePages, frame.EffectiveColumns, frame.Scale, textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, paragraphSpacingScale);
+                    frame = AddRepeatedTableHeaderRows(table, rowIndex, frame, headerRows, headerSourcePages,
+                        textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY,
+                        paragraphSpacingScale, getFrameBottom, resolveFrame, advanceFrame, resolveWrapCursor);
                     markBoundaryContent();
                 }
+                rowHeights = frame.RowHeights;
                 rowHeight = rowHeights[rowIndex];
                 if (resolveWrapCursor is not null) cursorY = resolveWrapCursor(frame, cursorY, rowHeight);
                 remainingPageHeight = Math.Max(0d, cursorY - getFrameBottom());
@@ -2194,6 +2199,8 @@ internal sealed partial class DocxLayoutEngine
         double paragraphSpacingScale,
         double splitPitch,
         double continuationPageHeight,
+        Func<double> getFrameBottom,
+        Func<DocxTableLayoutFrame, double, double, double>? resolveWrapCursor,
         DocxTableCellTextLinesMemo? cellMemo = null,
         IReadOnlyList<DocxCellOwnedRowFragment>? cellFragments = null)
     {
@@ -2243,37 +2250,72 @@ internal sealed partial class DocxLayoutEngine
                 if (!row.IsHeader)
                 {
                     frame = resolveFrame();
-                    AddRepeatedTableHeaderRows(table, frame.Context, frame.RowHeights, headerRows, headerSourcePages, frame.EffectiveColumns, frame.Scale, textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, paragraphSpacingScale);
+                    AddRepeatedTableHeaderRows(table, rowIndex, frame, headerRows, headerSourcePages,
+                        textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY,
+                        paragraphSpacingScale, getFrameBottom, resolveFrame, finishPage, resolveWrapCursor,
+                        followingFragmentHeight: fragmentHeights[fragmentIndex + 1]);
                 }
             }
         }
     }
 
-    private static void AddRepeatedTableHeaderRows(
+    private static DocxTableLayoutFrame AddRepeatedTableHeaderRows(
         DocxTable table,
-        DocxTableLayoutContext tableContext,
-        IReadOnlyList<double> rowHeights,
+        int bodyRowIndex,
+        DocxTableLayoutFrame frame,
         IReadOnlyList<(DocxTableRow Row, int RowIndex)> headerRows,
         IReadOnlyList<DocxPageNumber?> headerSourcePages,
-        IReadOnlyList<double> effectiveColumns,
-        double scale,
         IDocxTextMeasurer? textMeasurer,
         double defaultTabStopPoints,
         Func<DocxPageNumber> getPageNumber,
         ref List<DocxLayoutItem> currentItems,
         ref double cursorY,
-        double paragraphSpacingScale)
+        double paragraphSpacingScale,
+        Func<double> getFrameBottom,
+        Func<DocxTableLayoutFrame> resolveFrame,
+        Action advanceFrame,
+        Func<DocxTableLayoutFrame, double, double, double>? resolveWrapCursor,
+        double? followingFragmentHeight = null)
     {
-        CancellationToken cancellationToken = tableContext.CancellationToken;
+        CancellationToken cancellationToken = frame.Context.CancellationToken;
+        if (headerRows.Count != 0 && resolveWrapCursor is not null)
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                double headerHeight = headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]);
+                double groupHeight = headerHeight + (followingFragmentHeight ?? frame.RowHeights[bodyRowIndex]);
+                double top = resolveWrapCursor(frame, cursorY, groupHeight);
+                double bottom = getFrameBottom();
+                // Oversized source rows retain the existing fragmentation
+                // policy. A repeat still needs room for its complete headings.
+                double required = groupHeight <= frame.PageContentHeight ? groupHeight : headerHeight;
+                double unwrappedTop = bottom + frame.PageContentHeight;
+                if (required <= frame.PageContentHeight && top - required < bottom &&
+                    (top < cursorY || cursorY < unwrappedTop &&
+                        resolveWrapCursor(frame, unwrappedTop, groupHeight) < unwrappedTop))
+                {
+                    // This frame lost usable height to a drawing. Defer the
+                    // whole group before painting any of its source rows.
+                    advanceFrame();
+                    frame = resolveFrame();
+                    continue;
+                }
+                cursorY = top;
+                break;
+            }
+        }
         cancellationToken.ThrowIfCancellationRequested();
         OoxConversionBudget.Current?.AdmitDocxLayoutPages(getPageNumber().Physical);
         cancellationToken.ThrowIfCancellationRequested();
         foreach ((DocxTableRow headerRow, int headerRowIndex) in headerRows)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            AddTableRowLayout(table, tableContext, headerRow, headerRowIndex, rowHeights, effectiveColumns, scale, textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, paragraphSpacingScale,
+            AddTableRowLayout(table, frame.Context, headerRow, headerRowIndex, frame.RowHeights, frame.EffectiveColumns,
+                frame.Scale, textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, paragraphSpacingScale,
                 fieldPageNumber: ResolveTableHeaderPageNumber(headerRowIndex, null, headerSourcePages));
         }
+        return frame;
     }
 
     internal const int MaxTableRowFragments = 1000;
