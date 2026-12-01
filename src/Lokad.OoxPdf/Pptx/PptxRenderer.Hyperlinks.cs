@@ -43,7 +43,7 @@ internal sealed partial class PptxRenderer
     {
         ShapeBounds? sourceBounds = node.Bounds is { } bounds ? ToShapeBounds(bounds)
             : node.Kind == PptxSceneNodeKind.Shape
-                ? ReadShapeBounds(node.Source, FindInheritedPlaceholderShapes(node.Source, context.InheritedXml), out _)
+                ? ReadInheritedSceneShapeBounds(node, context)
                 : null;
         if (sourceBounds is null) return null;
         ShapeBounds mapped = transform.Apply(sourceBounds.Value);

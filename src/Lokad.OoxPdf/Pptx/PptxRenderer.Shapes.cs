@@ -67,37 +67,42 @@ internal sealed partial class PptxRenderer
 
     private static PdfRectangle? RenderShape(
         PptxSceneNode shape,
-        PptxDocument document,
+        PptxRenderContext context,
         PdfGraphicsBuilder graphics,
-        Action<OoxPdfDiagnostic>? diagnosticSink,
-        int slideIndex,
         GroupTransform groupTransform,
         List<PdfImageResource>? images,
         Dictionary<string, RasterPicture>? imageCache,
         ref int imageIndex,
         CancellationToken cancellationToken)
     {
-        if (shape.Shape is null || shape.Bounds is null)
+        cancellationToken.ThrowIfCancellationRequested();
+        if (shape.Shape is null || shape.Source.Element(PresentationNamespace + "spPr") is not { } properties)
         {
             return null;
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        if (shape.Source.Element(PresentationNamespace + "spPr") is null)
+        ShapeBounds? bounds = shape.Bounds is { } direct ? ToShapeBounds(direct) : null;
+        if (bounds is null && shape.Kind == PptxSceneNodeKind.Shape && shape.IsPlaceholder &&
+            properties.Element(DrawingNamespace + "xfrm") is null)
+        {
+            // Only the frame comes from the same placeholder owner as the text.
+            bounds = ReadInheritedSceneShapeBounds(shape, context);
+        }
+        if (bounds is null)
         {
             return null;
         }
 
         return RenderShape(
-            document,
+            context.Document,
             graphics,
-            diagnosticSink,
-            slideIndex,
+            context.DiagnosticSink,
+            context.SlideNumber,
             groupTransform,
             images,
             imageCache,
             ref imageIndex,
-            ToShapeBounds(shape.Bounds),
+            bounds.Value,
             shape.Shape.Preset,
             shape.Shape.PresetAdjustments,
             shape.Shape.HasCustomGeometry,
@@ -114,6 +119,9 @@ internal sealed partial class PptxRenderer
             shape.HyperlinkClick.IsDefined,
             cancellationToken);
     }
+
+    private static ShapeBounds? ReadInheritedSceneShapeBounds(PptxSceneNode node, PptxRenderContext context) =>
+        ReadShapeBounds(node.Source, FindInheritedPlaceholderShapes(node.Source, context.InheritedXml), out _);
 
     private static PdfRectangle? RenderShape(
         PptxDocument document,

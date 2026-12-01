@@ -216,10 +216,8 @@ internal sealed partial class PptxRenderer
             BeginSlideNodeClip(context, graphics);
             PdfRectangle? linkBounds = RenderShape(
                 node,
-                context.Document,
+                context,
                 graphics,
-                context.DiagnosticSink,
-                context.SlideNumber,
                 transform,
                 images,
                 context.ImageCache,

@@ -99,6 +99,39 @@ internal static partial class PptxInheritanceTests
             RenderPlaceholderFrames("", malformedPeers, PlaceholderShape("bad", PlaceholderFrame(40), "CROSSING")).Content);
     }
 
+    public static void PptxPlaceholderLocalPaintUsesItsResolvedFrame()
+    {
+        string master = PlaceholderShape("1", PlaceholderFrame(40), fill: "FF0000");
+        foreach (bool layoutHasFrame in new[] { true, false })
+        {
+            string layout = PlaceholderShape("1", layoutHasFrame ? PlaceholderFrame(80) : "", fill: "0000FF");
+            int inheritedX = layoutHasFrame ? 80 : 40;
+            PdfPage inherited = RenderPlaceholderFrames(master, layout, PaintedSlide(""));
+            PdfPage materialized = RenderPlaceholderFrames(master, layout, PaintedSlide(PlaceholderFrame(inheritedX)));
+
+            AssertPaint(inherited, inheritedX);
+            TestAssert.Equal(materialized.Content, inherited.Content);
+            TestAssert.Equal(materialized.Annotations.Single(), inherited.Annotations.Single());
+            AssertPaint(RenderPlaceholderFrames(master, layout, PaintedSlide(PlaceholderFrame(120))), 120);
+        }
+
+        static string PaintedSlide(string frame) => PlaceholderShape("1", frame, "INHERITED", link: true, fill: "00FF00");
+
+        static void AssertPaint(PdfPage page, int x)
+        {
+            TestAssert.Contains($"0 1 0 rg\n{x} 420 300 80 re f*", page.Content.ReplaceLineEndings("\n"));
+            TestAssert.DoesNotContain("1 0 0 rg", page.Content);
+            TestAssert.DoesNotContain("0 0 1 rg", page.Content);
+            TestAssert.Equal("INHERITED".Length, PortableRenderingTests.ReadPaintedSourceLabel(page, "INHERITED").Count);
+            var link = page.Annotations.Single();
+            TestAssert.Equal((double)x, link.X);
+            TestAssert.Equal(420d, link.Y);
+            TestAssert.Equal(300d, link.Width);
+            TestAssert.Equal(80d, link.Height);
+            TestAssert.Equal("https://example.test/placeholder", link.Uri);
+        }
+    }
+
     private static PdfPage RenderPlaceholderFrames(string master, string layout, string slide, bool grouped = false)
     {
         PdfPage? page = null;
@@ -137,10 +170,12 @@ internal static partial class PptxInheritanceTests
     private static string PlaceholderFrame(int x, int width = 300, int height = 80) =>
         $"<a:xfrm><a:off x='{x * 12700}' y='508000'/><a:ext cx='{width * 12700}' cy='{height * 12700}'/></a:xfrm>";
 
-    private static string PlaceholderShape(string? index, string? frame, string text = "", int id = 2, bool link = false, string color = "000000")
+    private static string PlaceholderShape(string? index, string? frame, string text = "", int id = 2, bool link = false,
+        string color = "000000", string? fill = null)
     {
         string phIndex = index is null ? "" : " idx='" + index + "'";
-        string properties = frame is null ? "" : "<p:spPr>" + frame + "<a:prstGeom prst='rect'/><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>";
+        string fillPaint = fill is null ? "<a:noFill/>" : $"<a:solidFill><a:srgbClr val='{fill}'/></a:solidFill>";
+        string properties = frame is null ? "" : "<p:spPr>" + frame + "<a:prstGeom prst='rect'/>" + fillPaint + "<a:ln><a:noFill/></a:ln></p:spPr>";
         string click = link ? "<a:hlinkClick r:id='link'/>" : "";
         // The empty inherited paragraph owns defaults; the actual source run
         // does not repeat them, so matching affects typography as well as width.
