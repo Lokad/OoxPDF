@@ -871,6 +871,20 @@ internal static class DocxGlyphlessAnchorTests
         TestAssert.True(InlineFrame(blockedPicture).SequenceEqual(new[] { 24d, 12d, 36d, 664.8d }),
             "An indivisible picture retains its full rectangle after clearing the side band.");
 
+        Position("positionH", 186);
+        wrap.ReplaceAttributes(new XAttribute("wrapText", "bothSides"),
+            new XAttribute("distL", 8 * 12700), new XAttribute("distR", 8 * 12700));
+        var inline = run.Element(w + "drawing")!;
+        run.ReplaceNodes(new XElement(w + "t", "LEFT WINDOW ALPHA"),
+            inline, new XElement(w + "t", "RIGHT BETA"), new XElement(w + "br"),
+            new XElement(w + "t", "THE TRAILING LABEL"));
+        TestAssert.True(InlineFrame(RenderPicture(240)).SequenceEqual(new[] { 24d, 12d, 434d, 712.8d }),
+            "The inline picture stays on the owning row in the second interval.");
+        var orderedOrigins = AllOrigins(240).ToArray();
+        TestAssert.True(orderedOrigins.Contains((458d, 712.8d)) &&
+            orderedOrigins.Select(origin => origin.Y).Distinct().SequenceEqual(new[] { 736.8d, 712.8d, 688.8d }),
+            "The picture's following text shares its row, and the explicit break consumes one line.");
+
         XElement Spacing() => new(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0),
             new XAttribute(w + "after", 0), new XAttribute(w + "line", 480), new XAttribute(w + "lineRule", "exact")));
 
