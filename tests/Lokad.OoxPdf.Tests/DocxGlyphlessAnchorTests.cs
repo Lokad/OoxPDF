@@ -1027,7 +1027,7 @@ internal static class DocxGlyphlessAnchorTests
         {
             PdfPage[] wrapped = Convert(intersectsBody: true, "wrapTopAndBottom");
             PdfPage[] positioned = Convert(intersectsBody: true, "wrapTopAndBottom", pageBreak: true);
-            TestAssert.Equal(2, wrapped.Length, "The table must leave the page blocked by the foreground picture.");
+            TestAssert.True(wrapped.Length == 2, "The table must leave the page blocked by the foreground picture.");
             TestAssert.Equal(2, positioned.Length);
             TestAssert.Equal(0, TableText(wrapped[0]).Length);
             TestAssert.Equal(0, wrapped[1].Images.Count);
