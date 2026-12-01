@@ -262,15 +262,15 @@ internal sealed partial class PptxRenderer
     private const int MaxSpreadsheetRow = 1048576;
 
     // Single owner for A1-style references. Formula ranges use the Excel grid
-    // bounds; worksheet table/dimension refs pass unbounded limits to preserve
+    // bounds; worksheet table refs pass unbounded limits to preserve
     // their validation policy.
     private static bool TryParseCellReference(
         string reference,
         out int column,
         out int row,
-        int maxColumn = MaxSpreadsheetColumn,
-        int maxRow = MaxSpreadsheetRow,
-        int maxLetters = 3)
+        int maxColumn,
+        int maxRow,
+        int maxLetters)
     {
         column = 0;
         row = 0;
@@ -429,7 +429,8 @@ internal sealed partial class PptxRenderer
             string? reference = (string?)tableElement.Attribute("ref");
             if (string.IsNullOrWhiteSpace(name) ||
                 string.IsNullOrWhiteSpace(reference) ||
-                !TryParseTableReference(reference, out int firstColumn, out int firstRow, out int lastColumn, out int lastRow))
+                !TryParseRangeEndpoints(reference, out int firstColumn, out int firstRow, out int lastColumn, out int lastRow,
+                    maxColumn: int.MaxValue, maxRow: int.MaxValue, maxLetters: int.MaxValue))
             {
                 continue;
             }
@@ -463,14 +464,22 @@ internal sealed partial class PptxRenderer
         return tables;
     }
 
-    private static bool TryParseTableReference(string reference, out int firstColumn, out int firstRow, out int lastColumn, out int lastRow)
+    private static bool TryParseRangeEndpoints(
+        string reference,
+        out int firstColumn,
+        out int firstRow,
+        out int lastColumn,
+        out int lastRow,
+        int maxColumn = MaxSpreadsheetColumn,
+        int maxRow = MaxSpreadsheetRow,
+        int maxLetters = 3)
     {
         firstColumn = 0;
         firstRow = 0;
         lastColumn = 0;
         lastRow = 0;
         string[] references = reference.Split(':', 2, StringSplitOptions.TrimEntries);
-        if (!TryParseCellReference(references[0], out firstColumn, out firstRow, maxColumn: int.MaxValue, maxRow: int.MaxValue, maxLetters: int.MaxValue))
+        if (!TryParseCellReference(references[0], out firstColumn, out firstRow, maxColumn, maxRow, maxLetters))
         {
             return false;
         }
@@ -482,7 +491,7 @@ internal sealed partial class PptxRenderer
             return true;
         }
 
-        return TryParseCellReference(references[1], out lastColumn, out lastRow, maxColumn: int.MaxValue, maxRow: int.MaxValue, maxLetters: int.MaxValue);
+        return TryParseCellReference(references[1], out lastColumn, out lastRow, maxColumn, maxRow, maxLetters);
     }
 
     private static int? ReadSpreadsheetCellStyleIndex(XElement cell)

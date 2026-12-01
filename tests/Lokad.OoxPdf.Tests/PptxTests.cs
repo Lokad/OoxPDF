@@ -381,7 +381,7 @@ internal static class PptxTests
         return Regex.Matches(pdf, @"1 0 0 1 [0-9.]+ [0-9.]+ Tm").Count;
     }
 
-    internal static byte[] EmbeddedChartWorkbook()
+    internal static byte[] EmbeddedChartWorkbook(string firstTableRange = "A1:C4")
     {
         using MemoryStream stream = TestFixtures.CreateZipPackage(new Dictionary<string, string>
         {
@@ -472,10 +472,10 @@ internal static class PptxTests
                   <tableParts count="2"><tablePart r:id="rId1"/><tablePart r:id="rId2"/></tableParts>
                 </worksheet>
                 """,
-            ["xl/tables/table1.xml"] = """
+            ["xl/tables/table1.xml"] = $$"""
                 <?xml version="1.0" encoding="UTF-8"?>
                 <table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-                       id="1" name="SalesTable" displayName="Sales_Table" ref="A1:C4" headerRowCount="1" totalsRowShown="0">
+                       id="1" name="SalesTable" displayName="Sales_Table" ref="{{firstTableRange}}" headerRowCount="1" totalsRowShown="0">
                   <autoFilter ref="A1:C4">
                     <filterColumn colId="0" showButton="1"><filters><filter val="North"/></filters></filterColumn>
                     <filterColumn colId="1"><customFilters><customFilter operator="greaterThan" val="3"/></customFilters></filterColumn>

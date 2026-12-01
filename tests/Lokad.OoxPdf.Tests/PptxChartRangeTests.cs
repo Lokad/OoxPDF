@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pptx;
@@ -31,16 +30,11 @@ internal static class PptxChartRangeTests
 
     public static void TableReferencesKeepUnboundedValidation()
     {
-        MethodInfo parse = typeof(PptxRenderer).GetMethod(
-            "TryParseTableReference",
-            BindingFlags.NonPublic | BindingFlags.Static) ?? throw new InvalidOperationException("Expected table reference parser.");
-        object?[] args = ["A1:XFE1048577", 0, 0, 0, 0];
-        bool parsed = (bool)parse.Invoke(null, args)!;
-        TestAssert.True(parsed, "Worksheet table refs keep unbounded validation (column 16385, row 1048577 must parse).");
-        TestAssert.Equal(1, (int)args[1]!);
-        TestAssert.Equal(1, (int)args[2]!);
-        TestAssert.Equal(16385, (int)args[3]!);
-        TestAssert.Equal(1048577, (int)args[4]!);
+        using var input = new MemoryStream(PptxTests.EmbeddedChartWorkbook(firstTableRange: "A1:XFE1048577"));
+        using var package = OoxPackage.Open(input, default);
+        var workbook = ReadWorkbook(package);
+        // The metadata extends beyond the grid, but its named header is within it.
+        TestAssert.Equal("Share", workbook.ReadRangeCells("SalesTable[[#Headers],[Amount]]").Single().Text);
     }
 
     public static void SmallRangeReadsCells()

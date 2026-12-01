@@ -451,20 +451,7 @@ internal sealed partial class PptxRenderer
             }
 
             sheetName = NormalizeSheetName(trimmed[..separator]);
-            string[] references = trimmed[(separator + 1)..].Split(':', 2, StringSplitOptions.TrimEntries);
-            if (!TryParseCellReference(references[0], out firstColumn, out firstRow))
-            {
-                return false;
-            }
-
-            if (references.Length == 1)
-            {
-                lastColumn = firstColumn;
-                lastRow = firstRow;
-                return true;
-            }
-
-            return TryParseCellReference(references[1], out lastColumn, out lastRow);
+            return TryParseRangeEndpoints(trimmed[(separator + 1)..], out firstColumn, out firstRow, out lastColumn, out lastRow);
         }
 
         private static string[] SplitRangeAreas(string formula)
