@@ -48,9 +48,9 @@ alignment, joined table fragments and right-to-left table layout remain approxim
 In eligible automatic-height cells, fitting inline text boxes can stay intact
 across row continuations and move with adjacent paragraphs in a keep group.
 Oversized boxes with measured child geometry can continue between complete
-lines and pictures. A picture and its intersecting text share a continuation
-window. Boxes with nested tables or unmeasured child geometry use the ordinary
-fragment fallback.
+lines, pictures and fitting child tables. A picture and its intersecting text
+share a continuation window. Each fitting child table stays together.
+Oversized or unmeasured children use the ordinary fragment fallback.
 
 Symbol runs retain printable BMP character codes and their declared font.
 Malformed or nonprinting symbol payloads use a diagnosed replacement character;
