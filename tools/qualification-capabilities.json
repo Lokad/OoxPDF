@@ -19193,6 +19193,7 @@
     "PptxLineLabelsReserveAuthoredMarkerExtentInEachPosition"
   ],
   "pptx-text-oracle-portability": [
+    "=PptxTextBoxListDefaultsPreservePaintedBulletsAndWrap",
     "=PptxAuthoredDefaultTabSizeResolvesAcrossTheParagraphCascade",
     "=PptxAuthoredOuterParagraphSpacingMatchesLiteralInsets",
     "=PptxRightTabFitsSplitFieldAndLinkAtTheFrameEdge",
@@ -19403,6 +19404,7 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "docx-glyphless-anchors": [
+    "=DocxLineRelativeSquarePictureRetainsPaintAndNavigation",
     "=DocxGlyphlessAutofitHonorsFixedNoWrapWidthFloors",
     "=DocxCellTextSizingPreservesPicturesAndCaption",
     "=DocxGlyphlessCellPicturesUseTheCellWidthWithTextSizing",
