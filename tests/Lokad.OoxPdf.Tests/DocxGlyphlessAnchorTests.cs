@@ -767,6 +767,27 @@ internal static class DocxGlyphlessAnchorTests
         TestAssert.Equal(columnLiteral[0].Content, columnWrap[0].Content);
         TestAssert.Equal(columnLiteral[1].Content, columnWrap[1].Content);
 
+        XElement owningLine = source.ElementsBeforeSelf(w + "p").First();
+        XElement drawingRun = anchor.Parent!.Parent!;
+        drawingRun.Remove();
+        owningLine.Element(w + "pPr")!.AddAfterSelf(drawingRun);
+        XElement horizontalPosition = anchor.Element(wp + "positionH")!;
+        XElement verticalPosition = anchor.Element(wp + "positionV")!;
+        verticalPosition.Element(wp + "posOffset")!.SetValue(66 * 12700);
+        var pageAnchor = Render(Write("wrapTopAndBottom", 0), resolver,
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        horizontalPosition.SetAttributeValue("relativeFrom", "character");
+        horizontalPosition.Element(wp + "posOffset")!.SetValue(0);
+        verticalPosition.SetAttributeValue("relativeFrom", "line");
+        verticalPosition.Element(wp + "posOffset")!.SetValue(30 * 12700);
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        var lineAnchor = Render(Write("wrapTopAndBottom", 0), resolver,
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout, diagnostics.Add);
+        TestAssert.True(diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
+            "The measured source line supports the wrapping picture.");
+        TestAssert.Equal(pageAnchor.Length, lineAnchor.Length);
+        TestAssert.Equal(pageAnchor[0].Content, lineAnchor[0].Content);
+
         string Write(string wrapMode, int before)
         {
             wrap.Name = wp + wrapMode;
