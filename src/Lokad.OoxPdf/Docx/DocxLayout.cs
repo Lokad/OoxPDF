@@ -1806,6 +1806,7 @@ internal sealed partial class DocxLayoutEngine
 
                 // Complete rows own the same printed frame on every page.
                 // Text-only fragment admission is a separate eligibility policy.
+                DocxTableLayoutFrame? admittedCompleteTableFrame = null;
                 void AdvanceTableBoundary(bool physicalPage)
                 {
                     if (projectsReviewTableFrames && textMeasurer is { } measurer)
@@ -1818,11 +1819,11 @@ internal sealed partial class DocxLayoutEngine
                     if (physicalPage) FinishPage();
                     else AdvanceColumnOrPage();
                     tableActiveFrameHasContent = false;
+                    admittedCompleteTableFrame = null;
                 }
                 Func<bool> hasTableBoundaryContent = page.ColumnFrames.Count > 1
                     ? () => HasCurrentColumnContent() || tableActiveFrameHasContent
                     : HasPageContent;
-                DocxTableLayoutFrame? admittedCompleteTableFrame = null;
                 // A repeated table header paints the same source row again.
                 // Its fields retain the page where that row was first admitted;
                 // physical page indices still belong to the current placement.
@@ -1849,9 +1850,8 @@ internal sealed partial class DocxLayoutEngine
                         allowAutomaticMinimumGridPlacement: page.ColumnFrames.Count <= 1,
                         mathEquations: mathEquations,
                         headerSourcePages: headerSourcePages, cellWrapClearances: cellWrapClearances);
-                    // An admitted complete table fits at its original
-                    // origin. Later rows must not recheck its full height against
-                    // the remaining space after preceding rows have advanced.
+                    // Reuse a complete table admission while placing rows in
+                    // this frame. A page or column turn remeasures at its new origin.
                     if (frame.Context.AdmittedMergeSpanHeights.Count != 0 ||
                         bodyTable.Rows.Count == 3 && (frame.Context.AutomaticTopRowContentClip ||
                             frame.Context.DeclaredTopRowContentClips.Any(admitted => admitted)))
