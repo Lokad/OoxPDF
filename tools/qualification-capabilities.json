@@ -7177,6 +7177,7 @@
     "PptxMergedTableShrinkKeepsTheWholeMeasuredSpan",
     "PptxSlideNumbersReserveWrappedTableRowsForDisplayedFields",
     "=PptxTableCellLayoutReusesSourceAndTrimsOnlyLeadingEmptyParagraphs",
+    "=PptxTableCellWritingDirectionOwnsVisibleLabel",
     "PptxMergedTableNeighborsKeepAllSourceContent",
     "PptxMergedTableColumnsKeepStyleAndLinkOwnership",
     "PptxMergedTableHeightMatchesCompactRecovery",

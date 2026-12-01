@@ -156,6 +156,8 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
 - Horizontal table rows can grow to fit text. A merged cell's measured height
   applies across its full row span. Following rows keep their declared heights
   in tightly framed tables. Default side borders follow the measured rows.
+  Cell-level `vert` and `vert270` use the existing rotated text layout when
+  the text body provides no writing direction.
   Authored clipping
   remains supported, and `PPTX_TABLE_CELL_TEXT_CLIPPED` reports completely
   omitted cell text. DrawingML right-to-left grids position logical columns
