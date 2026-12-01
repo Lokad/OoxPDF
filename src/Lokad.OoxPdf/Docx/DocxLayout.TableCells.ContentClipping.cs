@@ -12,15 +12,11 @@ internal sealed partial class DocxLayoutEngine
         // only in a complete two/three-row grid with one or two columns.
         bool mixedRows = table.Rows.Count is 2 or 3 && table.ColumnWidthsPoints.Count is 1 or 2 &&
             table.Rows.Any(row => HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue)) &&
-            table.Rows.Any(row => row.HeightPoints is > 0d &&
-                (string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(row.HeightRuleValue, "atLeast", StringComparison.OrdinalIgnoreCase)));
+            table.Rows.Any(HasPositiveDeclaredRowHeight);
         return table.Rows.All(row =>
             row.Cells.Count == table.ColumnWidthsPoints.Count &&
             (mixedRows && HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) ||
-            row.HeightPoints is > 0d && double.IsFinite(row.HeightPoints.Value) &&
-            (string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(row.HeightRuleValue, "atLeast", StringComparison.OrdinalIgnoreCase))) &&
+                HasPositiveDeclaredRowHeight(row)) &&
             row.Cells.All(cell => cell.VerticalAlignment == DocxTableCellVerticalAlignment.Top &&
                 (cell.VerticalAlignmentValue is null ||
                     string.Equals(cell.VerticalAlignmentValue, "top", StringComparison.OrdinalIgnoreCase)) &&
@@ -29,6 +25,11 @@ internal sealed partial class DocxLayoutEngine
                 cell.Paragraphs.All(p => p.Runs.Count != 0) &&
                 cell.Paragraphs.Any(p => p.EffectiveProperties.LineSpacingPoints is > 0d &&
                     string.Equals(p.EffectiveProperties.Spacing.LineRuleValue, "atLeast", StringComparison.OrdinalIgnoreCase))));
+
+        static bool HasPositiveDeclaredRowHeight(DocxTableRow row) =>
+            row.HeightPoints is > 0d && double.IsFinite(row.HeightPoints.Value) &&
+            (string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase) ||
+                HasMinimumTableRowHeight(row.HeightPoints, row.HeightRuleValue));
     }
 
     private static bool IsEligibleAutomaticTopContentTable(

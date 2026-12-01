@@ -1,5 +1,8 @@
+using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -44,6 +47,50 @@ internal static partial class DocxInlineCompositionTests
                 .Create(document, new TrackingMeasurer(), default).Pages.Single().Items.OfType<DocxTableRowLayout>().Single();
             TestAssert.True(Math.Abs(row.Height - 144d * scale) < .001d && row.DeclaredHeightPoints == 144d,
                 "Authored minima and exact extents enter printed space once, while source metadata remains unchanged.");
+        }
+    }
+
+    public static void DocxOmittedRowHeightRuleKeepsVisibleSuccessorWithExplicitMinimum()
+    {
+        const string successor = "Public body successor.";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        PdfPage explicitMinimum = Render("atLeast");
+        PdfPage implicitMinimum = Render(null);
+        var explicitTail = DocxCommentsTests.ReadEmbeddedGlyphTextShows(explicitMinimum, usePageCoordinates: true)
+            .Single(show => show.Text.Trim() == successor);
+        var implicitTail = DocxCommentsTests.ReadEmbeddedGlyphTextShows(implicitMinimum, usePageCoordinates: true)
+            .Single(show => show.Text.Trim() == successor);
+        TestAssert.True(explicitTail.Y == implicitTail.Y,
+            "The implicit minimum consumes the same bottom padding before the visible body successor.");
+        TestAssert.Equal(explicitMinimum.Content, implicitMinimum.Content);
+        foreach (var page in new[] { explicitMinimum, implicitMinimum })
+        {
+            string text = DocxPageFootnoteNumberingTests.DecodeText(page).Normalize(NormalizationForm.FormKC);
+            TestAssert.Contains("Before formula:", text);
+            TestAssert.Contains("∫∫", text);
+            TestAssert.Contains("after formula.", text);
+            TestAssert.Contains("Following prose.", text);
+        }
+
+        PdfPage Render(string? heightRule)
+        {
+            var document = ReadMutation("CompositionProbes/math-minimum-line-72-cell", mode, false, false, (xml, w, _) =>
+            {
+                var body = xml.Root!.Element(w + "body")!;
+                var row = body.Element(w + "tbl")!.Element(w + "tr")!;
+                var cell = row.Element(w + "tc")!;
+                var paragraphs = cell.Elements(w + "p").ToArray();
+                foreach (var paragraph in paragraphs.Skip(1).SkipLast(1)) paragraph.Remove();
+                cell.Element(w + "tcPr")!.Add(new XElement(w + "tcMar",
+                    new XElement(w + "bottom", new XAttribute(w + "type", "dxa"), new XAttribute(w + "w", 960))));
+                var height = new XElement(w + "trHeight", new XAttribute(w + "val", 2880));
+                height.SetAttributeValue(w + "hRule", heightRule);
+                row.AddFirst(new XElement(w + "trPr", height));
+                body.Element(w + "p")!.Add(new XElement(w + "r", new XElement(w + "t", successor)));
+            });
+            return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
         }
     }
 }
