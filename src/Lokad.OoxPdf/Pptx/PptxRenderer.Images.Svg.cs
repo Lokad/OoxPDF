@@ -95,7 +95,8 @@ internal sealed partial class PptxRenderer
         }
 
 
-        var (imageX, imageY, imageWidth, imageHeight) = fillRect.ResolveDestination(x, y, width, height);
+        var (imageX, imageY, imageWidth, imageHeight) = ResolvePresetPictureDestination(
+            fillRect, picturePreset, x, y, width, height);
         double sourceLeft = Math.Clamp(crop.Left, 0d, 0.999d);
         double sourceTop = Math.Clamp(crop.Top, 0d, 0.999d);
         double sourceRight = Math.Clamp(crop.Right, 0d, 0.999d);

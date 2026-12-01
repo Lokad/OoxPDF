@@ -148,6 +148,11 @@ internal sealed partial class PptxRenderer
         {
             graphics.FillRoundedRectangleEvenOdd(x, y, width, height, ReadRoundRectangleRadius(presetAdjustments, width, height));
         }
+        else if (preset == "heart")
+        {
+            AppendHeartPath(graphics, x, y, width, height);
+            graphics.FillCurrentPathEvenOdd();
+        }
         else if (TryCreatePresetPolygonPoints(preset, x, y, width, height, out (double X, double Y)[] polygonPoints))
         {
             graphics.FillPolygonEvenOdd(polygonPoints);

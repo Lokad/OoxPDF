@@ -128,7 +128,8 @@ internal sealed partial class PptxRenderer
         }
 
         string name = "Im" + index++;
-        var (imageX, imageY, imageWidth, imageHeight) = fillRect.ResolveDestination(x, y, width, height);
+        var (imageX, imageY, imageWidth, imageHeight) = ResolvePresetPictureDestination(
+            fillRect, preset, x, y, width, height);
         bool transparent = alpha < 0.999d;
         if (hasTransform)
         {
@@ -613,8 +614,25 @@ internal sealed partial class PptxRenderer
 
     private static bool CanRenderPictureFillPreset(string preset)
     {
-        return preset is "rect" or "ellipse" or "roundRect" ||
+        return preset is "rect" or "ellipse" or "roundRect" or "heart" ||
             ResolvePresetPolygonFactory(preset) is not null;
+    }
+
+    private static (double X, double Y, double Width, double Height) ResolvePresetPictureDestination(
+        FillRect fill, string? preset, double x, double y, double width, double height)
+    {
+        if (preset == "heart")
+        {
+            // The cubic extrema define the bounding box used by a:fillRect.
+            const double sideOutsetFraction = 0.0036453698232759d;
+            const double topInsetFraction = 0.0123882090776197d;
+            double sideOutset = width * sideOutsetFraction;
+            x -= sideOutset;
+            width += 2d * sideOutset;
+            height *= 1d - topInsetFraction;
+        }
+
+        return fill.ResolveDestination(x, y, width, height);
     }
 
     private static void RenderShapePictureFill(
@@ -627,7 +645,8 @@ internal sealed partial class PptxRenderer
         IReadOnlyDictionary<string, double>? adjustments,
         (PptxSceneCustomGeometry Geometry, PptxSceneCustomPath Path)? customMask = null)
     {
-        var (imageX, imageY, imageWidth, imageHeight) = fill.Fill.ResolveDestination(x, y, width, height);
+        var (imageX, imageY, imageWidth, imageHeight) = ResolvePresetPictureDestination(
+            fill.Fill, customMask is null ? preset : null, x, y, width, height);
         bool transparent = fill.Alpha < 0.999d;
         if (transparent)
         {
@@ -672,6 +691,11 @@ internal sealed partial class PptxRenderer
         if (preset == "ellipse") graphics.StrokeEllipse(x, y, width, height);
         else if (preset == "roundRect")
             graphics.StrokeRoundedRectangle(x, y, width, height, ReadRoundRectangleRadius(adjustments, width, height));
+        else if (preset == "heart")
+        {
+            AppendHeartPath(graphics, x, y, width, height);
+            graphics.StrokeCurrentPath();
+        }
         else if (TryCreatePresetPolygonPoints(preset, x, y, width, height, out (double X, double Y)[] points))
             graphics.StrokePolygon(points);
         else
@@ -699,6 +723,11 @@ internal sealed partial class PptxRenderer
         else if (preset == "roundRect")
         {
             graphics.ClipRoundedRectangle(x, y, width, height, ReadRoundRectangleRadius(presetAdjustments, width, height));
+        }
+        else if (preset == "heart")
+        {
+            AppendHeartPath(graphics, x, y, width, height);
+            graphics.ClipCurrentPath(evenOdd: true);
         }
         else if (TryCreatePresetPolygonPoints(preset, x, y, width, height, out (double X, double Y)[] polygonPoints))
         {

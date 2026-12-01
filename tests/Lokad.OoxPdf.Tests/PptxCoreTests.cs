@@ -462,7 +462,7 @@ internal static class PptxCoreTests
                     <p:sp><p:spPr><a:effectLst><a:reflection/></a:effectLst></p:spPr></p:sp>
                     <p:sp><p:spPr><a:custGeom/></p:spPr></p:sp>
                     <p:sp><p:spPr><a:prstGeom prst="wedgeRoundRectCallout"/></p:spPr></p:sp>
-                    <p:sp><p:spPr><a:prstGeom prst="heart"/><a:blipFill><a:blip/></a:blipFill></p:spPr></p:sp>
+                    <p:sp><p:spPr><a:prstGeom prst="gear6"/><a:blipFill><a:blip/></a:blipFill></p:spPr></p:sp>
                     <p:pic><p:blipFill><a:blip><a:grayscl/></a:blip><a:tile/></p:blipFill></p:pic>
                     <p:sp><p:txBody><a:bodyPr vert="vert270" vertOverflow="ellipsis"/><a:lstStyle/><a:p/></p:txBody></p:sp>
                   </p:spTree></p:cSld>

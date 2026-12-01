@@ -37,6 +37,20 @@ internal sealed partial class PptxRenderer
         double x, double y, double width, double height, ShapeBounds bounds) =>
         CenteredTransformMatrix(bounds.RotationDegrees, x + width / 2d, y + height / 2d, bounds.FlipHorizontal, bounds.FlipVertical);
 
+    private static void AppendHeartPath(PdfGraphicsBuilder graphics, double x, double y, double width, double height)
+    {
+        // ECMA-376 Part 1, Annex D preset geometry, expressed in PDF's y-up coordinates.
+        double center = x + width / 2d;
+        double notch = y + height * 3d / 4d;
+        double nearControl = width * 10d / 48d;
+        double farControl = width * 49d / 48d;
+        double upperControl = y + height * 4d / 3d;
+        graphics.MoveTo(center, notch);
+        graphics.CurveTo(center + nearControl, upperControl, center + farControl, notch, center, y);
+        graphics.CurveTo(center - farControl, notch, center - nearControl, upperControl, center, notch);
+        graphics.ClosePath();
+    }
+
     private static void StrokeShapePatternFill(
         PdfGraphicsBuilder graphics,
         string preset,

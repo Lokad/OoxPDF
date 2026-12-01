@@ -33,6 +33,23 @@ internal static partial class PptxImagesTests
         }
     }
 
+    public static void PptxPictureGeometryHeartFillUsesItsCurvedBounds()
+    {
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        string path = TestFixtures.PublicCasePath("pptx-ladder-12-picture-fill-diagnostic.pptx");
+        PdfPage page = RenderGeometryPages(path, diagnostics).Single();
+        TestAssert.Equal(0, diagnostics.Count);
+        string image = page.Images.Single().ResourceName;
+        string content = NormalizeGeometryContent(page.Content);
+        // The PowerPoint reference's two-sided silhouette has a notch and
+        // lobes that extend beyond the nominal width. Use its actual fill box.
+        const string clip = "390 320 m 427.5 413.333 573.75 320 390 200 c 206.25 320 352.5 413.333 390 320 c h W* n";
+        string paint = $"181.312 0 0 158.018 299.344 200 cm /{image} Do";
+        int clipStart = content.IndexOf(clip, StringComparison.Ordinal);
+        TestAssert.True(clipStart >= 0 && clipStart < content.IndexOf(paint, StringComparison.Ordinal),
+            "The heart mask must clip the correctly stretched image.");
+    }
+
     public static void PptxPictureGeometryPaintClipsTheAuthoredFrameAndKeepsSourceCrop()
     {
         var diagnostics = new List<OoxPdfDiagnostic>();
