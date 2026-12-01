@@ -574,7 +574,27 @@ internal static class DocxGlyphlessAnchorTests
                     var collision = RenderWrappedCell(0, out var collisionDiagnostic);
                     TestAssert.Equal(0, collision.Images.Count);
                     TestAssert.Equal("DOCX_UNSUPPORTED_FLOATING_DRAWING", collisionDiagnostic.Id);
+
+                    // This band overlaps a later line, leaving the measured
+                    // source line and the picture's viewport in place.
+                    var distances = anchor.Attributes().Where(attribute => attribute.Name.LocalName is "distT" or "distB" or "distL" or "distR")
+                        .Select(attribute => new XAttribute(attribute)).ToArray();
+                    foreach (var distance in distances) anchor.SetAttributeValue(distance.Name, 0);
+                    var covered = new XElement(w + "r", new XElement(w + "br"), new XElement(w + "t", "Covered label"));
+                    var following = new XElement(w + "r", new XElement(w + "br"), new XElement(w + "t", "Following label"));
+                    paragraph.Add(covered, following);
+                    var reflowed = RenderAt("character", 0, "line", 28);
+                    covered.Remove();
+                    following.Remove();
+                    var later = new XElement(w + "p", new XElement(paragraph.Element(w + "pPr")!), covered, following);
+                    later.Element(w + "pPr")!.Element(w + "spacing")!.SetAttributeValue(w + "before", "400");
+                    later.Descendants(w + "br").First().Remove();
+                    paragraph.AddAfterSelf(later);
                     wrap.Name = wp + "wrapNone";
+                    var clearance = RenderAt("character", 0, "line", 28);
+                    TestAssert.Equal(clearance.Content, reflowed.Content);
+                    later.Remove();
+                    foreach (var distance in distances) anchor.SetAttributeValue(distance.Name, distance.Value);
                 }
 
                 PdfPage RenderWrappedCell(int x, out OoxPdfDiagnostic diagnostic)
