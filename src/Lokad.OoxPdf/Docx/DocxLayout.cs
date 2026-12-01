@@ -110,7 +110,8 @@ internal sealed record DocxWrapExclusionFrame(
     double Height);
 
 internal sealed record DocxPageWrapBands(
-    List<DocxVerticalWrapBand> Bands,
+    IReadOnlyList<DocxLayoutColumnFrame> Columns,
+    List<DocxVerticalWrapBand>?[] ColumnBands,
     (double? BaselineY, double SourceBaselineOffset)? BodyPrintOrigin,
     (double X, double Y, double StaticY)? PrintOffsets);
 
@@ -674,11 +675,15 @@ internal sealed partial class DocxLayoutEngine
 
         double ResolveBodyWrapCursor(double top, double height)
         {
-            if (floatingWrapBandsByPage is null || page.ColumnFrames.Count > 1 ||
-                !floatingWrapBandsByPage.TryGetValue(ProjectCurrentPageNumber() - 1, out var bands))
+            if (floatingWrapBandsByPage is null ||
+                !floatingWrapBandsByPage.TryGetValue(ProjectCurrentPageNumber() - 1, out var frame) ||
+                frame.Columns.Count != page.ColumnFrames.Count ||
+                (uint)activeColumnIndex >= (uint)frame.ColumnBands.Length ||
+                frame.ColumnBands[activeColumnIndex] is not { } bands ||
+                frame.Columns.Count > 1 && frame.Columns[activeColumnIndex] != page.ColumnFrames[activeColumnIndex])
                 return top;
 
-            return DocxVerticalWrapBand.ResolveCursor(bands.Bands, top, height, cancellationToken);
+            return DocxVerticalWrapBand.ResolveCursor(bands, top, height, cancellationToken);
         }
 
         double ResolvePagedDisplacement(IReadOnlyDictionary<int, double>? displacementByPage, int? pageIndex = null)
