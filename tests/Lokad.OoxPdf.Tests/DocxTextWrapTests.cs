@@ -1539,7 +1539,7 @@ internal static class DocxTextWrapTests
         try
         {
             object? result = wrap.Invoke(null, [token, spans, 0, token.Length, widths, 11d, measurer,
-                Array.Empty<DocxTabStop>(), 36d, allowOverwide, null, cancellationToken, null, null, false]);
+                Array.Empty<DocxTabStop>(), 36d, allowOverwide, null, cancellationToken, null, null, false, 1]);
             return ((System.Collections.IEnumerable)result!).Cast<DocxWrappedTextLine>().ToArray();
         }
         catch (TargetInvocationException ex)
