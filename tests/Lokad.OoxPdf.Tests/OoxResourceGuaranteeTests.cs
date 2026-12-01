@@ -624,64 +624,56 @@ internal static class OoxResourceGuaranteeTests
         }
     }
 
-    public static void TinyWindowMatchesDefaultBytesOnFileAndStream()
+    public static void TinyWindowPreservesBytesAndReportsSpill()
     {
-        // R06.3: forced file escalation must emit byte-identical output on both
-        // public paths; the window changes residency, never bytes.
         string input = TestFixtures.PublicCasePath("docx-tables.docx");
-        string defaultPdf = Path.ChangeExtension(Path.GetTempFileName(), ".pdf");
-        string spilledPdf = Path.ChangeExtension(Path.GetTempFileName(), ".pdf");
-        OoxPdfConverter.Convert(input, defaultPdf, new OoxPdfOptions { InputKind = OoxPdfInputKind.Docx });
-        OoxPdfConverter.Convert(input, spilledPdf, new OoxPdfOptions
-        { TemporaryStorage = new OoxPdfFileTemporaryStorage(Path.GetTempPath()),
-            InputKind = OoxPdfInputKind.Docx,
-            ConversionLimits = new OoxConversionLimits { MaxResidentPageContentBytesPerConversion = 1 },
-        });
-        TestAssert.True(File.ReadAllBytes(defaultPdf).SequenceEqual(File.ReadAllBytes(spilledPdf)), "Window must not alter emitted bytes.");
-        using FileStream defaultInput = File.OpenRead(input);
-        using FileStream spilledInput = File.OpenRead(input);
-        using var defaultOutput = new MemoryStream();
-        using var spilledOutput = new MemoryStream();
-        OoxPdfConverter.Convert(defaultInput, defaultOutput, new OoxPdfOptions { InputKind = OoxPdfInputKind.Docx });
-        OoxPdfConverter.Convert(spilledInput, spilledOutput, new OoxPdfOptions
-        { TemporaryStorage = new OoxPdfFileTemporaryStorage(Path.GetTempPath()),
-            InputKind = OoxPdfInputKind.Docx,
-            ConversionLimits = new OoxConversionLimits { MaxResidentPageContentBytesPerConversion = 1 },
-        });
-        TestAssert.True(defaultOutput.ToArray().SequenceEqual(spilledOutput.ToArray()), "Window must not alter stream bytes.");
-    }
-
-    public static void TinyWindowSpillsAndReports()
-    {
-        // R06.3: a one-byte window spills every content byte; the typed summary
-        // reports exactly the serialized content total, and the spill diagnostic fires.
-        // The default window spills nothing and stays silent.
-        string input = TestFixtures.PublicCasePath("docx-tables.docx");
+        string defaultPdf = TestFixtures.NewTemporaryPath(".pdf");
+        string spilledPdf = TestFixtures.NewTemporaryPath(".pdf");
+        var defaultDiagnostics = new List<OoxPdfDiagnostic>();
         var spilledDiagnostics = new List<OoxPdfDiagnostic>();
-        string spilledPdf = Path.ChangeExtension(Path.GetTempFileName(), ".pdf");
-        OoxPdfConverter.Convert(input, spilledPdf, new OoxPdfOptions
-        { TemporaryStorage = new OoxPdfFileTemporaryStorage(Path.GetTempPath()),
+
+        OoxPdfOptions SpillOptions(Action<OoxPdfDiagnostic>? diagnostics = null) => new()
+        {
+            TemporaryStorage = new OoxPdfFileTemporaryStorage(Path.GetTempPath()),
             InputKind = OoxPdfInputKind.Docx,
-            ReportResourceUsage = true,
-            DiagnosticSink = spilledDiagnostics.Add,
+            ReportResourceUsage = diagnostics is not null,
+            DiagnosticSink = diagnostics,
             ConversionLimits = new OoxConversionLimits { MaxResidentPageContentBytesPerConversion = 1 },
-        });
+        };
+
+        try
+        {
+            OoxPdfConverter.Convert(input, defaultPdf, new OoxPdfOptions
+            {
+                InputKind = OoxPdfInputKind.Docx,
+                ReportResourceUsage = true,
+                DiagnosticSink = defaultDiagnostics.Add,
+            });
+            OoxPdfConverter.Convert(input, spilledPdf, SpillOptions(spilledDiagnostics.Add));
+            TestAssert.True(File.ReadAllBytes(defaultPdf).SequenceEqual(File.ReadAllBytes(spilledPdf)), "Window must not alter emitted bytes.");
+        }
+        finally
+        {
+            File.Delete(defaultPdf);
+            File.Delete(spilledPdf);
+        }
+
         OoxPdfDiagnostic spilledSummary = spilledDiagnostics.Single(d => d.Id == "CONVERSION_RESOURCE_SUMMARY");
         int contentBytes = ParseCounter(spilledSummary.Message, "pdfContentBytes=");
         TestAssert.True(contentBytes > 0, "Content must exist to spill.");
         TestAssert.Equal(contentBytes, ParseCounter(spilledSummary.Message, "pageContentSpilledBytes="));
         TestAssert.True(spilledDiagnostics.Any(d => d.Id == "PDF_PAGE_CONTENT_SPILLED"), "Escalation must notify.");
-        var defaultDiagnostics = new List<OoxPdfDiagnostic>();
-        string defaultPdf = Path.ChangeExtension(Path.GetTempFileName(), ".pdf");
-        OoxPdfConverter.Convert(input, defaultPdf, new OoxPdfOptions
-        {
-            InputKind = OoxPdfInputKind.Docx,
-            ReportResourceUsage = true,
-            DiagnosticSink = defaultDiagnostics.Add,
-        });
         OoxPdfDiagnostic defaultSummary = defaultDiagnostics.Single(d => d.Id == "CONVERSION_RESOURCE_SUMMARY");
         TestAssert.Equal(0, ParseCounter(defaultSummary.Message, "pageContentSpilledBytes="));
         TestAssert.True(defaultDiagnostics.All(d => d.Id != "PDF_PAGE_CONTENT_SPILLED"), "Default window must stay silent.");
+
+        using FileStream defaultInput = File.OpenRead(input);
+        using FileStream spilledInput = File.OpenRead(input);
+        using var defaultOutput = new MemoryStream();
+        using var spilledOutput = new MemoryStream();
+        OoxPdfConverter.Convert(defaultInput, defaultOutput, new OoxPdfOptions { InputKind = OoxPdfInputKind.Docx });
+        OoxPdfConverter.Convert(spilledInput, spilledOutput, SpillOptions());
+        TestAssert.True(defaultOutput.ToArray().SequenceEqual(spilledOutput.ToArray()), "Window must not alter stream bytes.");
     }
 
     public static void SpilledBytesScaleWithPages()
@@ -714,9 +706,11 @@ internal static class OoxResourceGuaranteeTests
         // R06.3: a zero output budget trips during emission after the spill, so the
         // owned spill temp must vanish with the staging; nothing is published.
         string input = TestFixtures.PublicCasePath("docx-tables.docx");
-        string output = Path.ChangeExtension(Path.GetTempFileName(), ".pdf");
+        string output = TestFixtures.NewTemporaryPath(".pdf");
+        string spillDirectory = Path.Combine(Path.GetTempPath(), "ooxpdf-spill-failure-" + Guid.NewGuid().ToString("N"));
         TestAssert.Throws<OoxPdfLimitExceededException>(() => OoxPdfConverter.Convert(input, output, new OoxPdfOptions
-        { TemporaryStorage = new OoxPdfFileTemporaryStorage(Path.GetTempPath()),
+        {
+            TemporaryStorage = new OoxPdfFileTemporaryStorage(spillDirectory),
             InputKind = OoxPdfInputKind.Docx,
             ConversionLimits = new OoxConversionLimits
             {
@@ -725,6 +719,9 @@ internal static class OoxResourceGuaranteeTests
             },
         }));
         TestAssert.True(!File.Exists(output), "Budget failure must not publish a partial PDF.");
+        TestAssert.True(Directory.Exists(spillDirectory), "The test must reach spill storage.");
+        TestAssert.True(!Directory.EnumerateFileSystemEntries(spillDirectory).Any(), "Budget failure must release all spill files.");
+        Directory.Delete(spillDirectory);
     }
 
     public static void ForwardOnlyStreamWithTinyWindowMatchesDefault()
