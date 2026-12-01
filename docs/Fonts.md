@@ -94,6 +94,10 @@ Each pack is served from `<source>/<packId>/manifest.json`. Font files are addre
 }
 ```
 
+`fallbacks` lists preferred families in order for requests with no exact match.
+For consistent pagination across hosts, choose a prose face as the first
+fallback and map the document's math family to a math face in `families`.
+
 Without resolved font programs, conversion may still produce a PDF, but typography, wrapping, glyph coverage, and visual fidelity are degraded.
 
 Custom resolvers return a `FontFaceResolution` containing the requested and
