@@ -27,7 +27,7 @@ internal static partial class DocxFootnotesTests
             PdfPage[] fitting = Render(3);
             PdfPage[] expanded = Render(6);
             TestAssert.Equal(2, fitting.Length);
-            TestAssert.Equal(3, expanded.Length, "The measured footer must reserve space for a section-owned note continuation.");
+            TestAssert.True(expanded.Length == 3, "The measured footer must reserve space for a section-owned note continuation.");
             TestAssert.Equal(0, FindPage(expanded, "Alpha public body before note"));
             TestAssert.Equal(0, FindPage(expanded, "Bravo public body before note"));
             TestAssert.Equal(2, FindPage(expanded, "Charlie public body before note"));
@@ -56,8 +56,8 @@ internal static partial class DocxFootnotesTests
                 var links = pages.SelectMany(page => page.Annotations).ToArray();
                 TestAssert.Equal(destinations.Length, links.Length);
                 for (int i = 0; i < destinations.Length; i++)
-                    TestAssert.Equal(FindPage(pages, $"Public destination {destinations[i]}."),
-                        links[i].Destination!.Value.PageIndex, "The body reference must follow its note's placed head.");
+                    TestAssert.True(FindPage(pages, $"Public destination {destinations[i]}.") == links[i].Destination!.Value.PageIndex,
+                        "The body reference must follow its note's placed head.");
             }
 
             PdfPage[] Render(int footerLineCount)
