@@ -43,7 +43,7 @@ internal static partial class DocxInlineCompositionTests
     {
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
-        foreach (bool stacked in new[] { false, true })
+        foreach (var (stacked, fragmented) in new[] { (false, false), (true, false), (true, true) })
         {
             var source = ReadMutation("InlineBoxMath/inline-box-boxed-text-valid", mode, false, false, (xml, w, _) =>
             {
@@ -68,6 +68,10 @@ internal static partial class DocxInlineCompositionTests
                 heading.Add(new XElement(w + "r", new XElement(w + "tab")), new XElement(w + "r", box));
                 string[] edges = ["top", "bottom", "left", "right"];
                 var header = new XElement(w + "tr", new XElement(w + "tc", heading));
+                if (fragmented)
+                {
+                    heading.AddBeforeSelf(Enumerable.Range(1, 10).Select(line => Paragraph($"BODY {line}", 480, 24)));
+                }
                 if (!stacked) header.AddFirst(new XElement(w + "trPr", new XElement(w + "tblHeader")));
                 var table = new XElement(w + "tbl",
                     new XElement(w + "tblPr", Width("tblW", 4000), new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed")),
@@ -92,10 +96,18 @@ internal static partial class DocxInlineCompositionTests
             });
             var pages = new DocxRenderer(resolver, mode, CachedMathGeometry(mode))
                 .RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
-            TestAssert.Equal(stacked ? 1 : 3, pages.Length);
-            foreach (var page in pages)
+            TestAssert.Equal(stacked && !fragmented ? 1 : 3, pages.Length);
+            for (int pageIndex = 0; pageIndex < pages.Length; pageIndex++)
             {
-                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true).ToArray();
+                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[pageIndex], usePageCoordinates: true).ToArray();
+                var words = shows.Select(show => show.Text.Trim()).Where(text => text.Length != 0);
+                if (fragmented && pageIndex < pages.Length - 1)
+                {
+                    string[] witnesses = pageIndex == 0 ? ["BODY 1", "BODY 2", "BODY 3", "BODY 4", "BODY 5", "BODY 6"] :
+                        ["BODY 7", "BODY 8", "BODY 9", "BODY 10"];
+                    TestAssert.Equal(string.Join("|", witnesses), string.Join("|", words));
+                    continue;
+                }
                 var label = shows.Single(show => show.Text.Trim() == "BOX KEY");
                 var heading = shows.Single(show => show.Text.Trim() == "CELL HEADING");
                 double expectedX = heading.X + (stacked ? 0d : 100d);
@@ -103,6 +115,9 @@ internal static partial class DocxInlineCompositionTests
                     $"The authored box position should be {expectedX}, found {label.X} ({mode}, stacked: {stacked}).");
                 if (stacked) TestAssert.True(shows.Any(show => show.Text.Trim() == "BOX TAIL"),
                     "The automatic cell retains the last stacked-box line.");
+                if (fragmented)
+                    TestAssert.Equal("CELL HEADING|BOX KEY|MIDDLE|BOX TAIL|AFTER THE TABLE",
+                        string.Join("|", words));
             }
         }
     }

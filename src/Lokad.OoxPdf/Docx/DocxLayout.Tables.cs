@@ -646,7 +646,8 @@ internal sealed partial class DocxLayoutEngine
             double rowTopPadding = ResolveTableRowTopPadding(row, paragraphSpacingScale);
             var currentPageNumber = getPageNumber();
             int? currentPageCount = frame.Context.PageCount;
-            var laidOutCells = new List<(IReadOnlyList<DocxParagraph> Paragraphs, IReadOnlyList<DocxTextLineLayout> TextLines, double UsedHeight)>();
+            var laidOutCells = new List<(IReadOnlyList<DocxParagraph> Paragraphs, IReadOnlyList<DocxTextLineLayout> TextLines, double UsedHeight,
+                IReadOnlyList<DocxInlineTextBoxLayout> Boxes, double BaselineCorrection)>();
             var splitLineBaselines = new List<double>();
             double fragmentBaselineScale = ResolveTableRowFragmentBaselineScale(row, paragraphSpacingScale, fragmentCount: 2);
             for (int cellIndex = 0; cellIndex < row.Cells.Count; cellIndex++)
@@ -665,12 +666,13 @@ internal sealed partial class DocxLayoutEngine
                 // fragments have their own placement qualification.
                 if (textLines.Any(line => line.Math is not null || line.InlineMath.Count != 0)) { return false; }
                 IReadOnlyList<DocxParagraph> cellParagraphs = DocxBlockTraversal.EnumerateDirectParagraphs(DocxTableCellContent.GetBodyElements(cell)).ToArray();
+                double correction = 0d;
                 if (fragmentBaselineScale < 1d)
                 {
-                    double correction = ResolveTableCellFirstBaselineInset(cellParagraphs, textMeasurer) * (1d - fragmentBaselineScale);
+                    correction = ResolveTableCellFirstBaselineInset(cellParagraphs, textMeasurer) * (1d - fragmentBaselineScale);
                     textLines = textLines.Select(line => line with { BaselineY = line.BaselineY + correction }).ToArray();
                 }
-                laidOutCells.Add((cellParagraphs, textLines, measuredCell.UsedHeight));
+                laidOutCells.Add((cellParagraphs, textLines, measuredCell.UsedHeight, measuredCell.PlacedBoxes, correction));
                 splitLineBaselines.AddRange(textLines.Select(line => line.BaselineY));
             }
 
@@ -692,7 +694,7 @@ internal sealed partial class DocxLayoutEngine
                 double fragmentBottomY = rowHeight - flooredFirstFragmentHeight;
                 double earlierHeight = flooredFirstFragmentHeight;
                 bool hasContentOnBothSides = false;
-                foreach (var (paragraphs, textLines, _) in laidOutCells)
+                foreach (var (paragraphs, textLines, _, _, _) in laidOutCells)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     foreach (IGrouping<int?, DocxTextLineLayout> group in textLines.GroupBy(line => line.SourceParagraphIndex))
@@ -915,15 +917,41 @@ internal sealed partial class DocxLayoutEngine
                     var cell = laidOutCells[cellIndex];
                     if (!double.IsFinite(cell.UsedHeight) || cell.UsedHeight <= 0d || cell.TextLines.Count == 0) return false;
                     bounds[cellIndex] = new (double, double)[cell.TextLines.Count];
-                    double previousBottom = 0d;
                     for (int lineIndex = 0; lineIndex < cell.TextLines.Count; lineIndex++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var line = cell.TextLines[lineIndex];
                         if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lower, out double upper)) return false;
-                        var span = (Top: rowHeight - upper, Bottom: rowHeight - lower);
+                        bounds[cellIndex][lineIndex] = (rowHeight - upper, rowHeight - lower);
+                    }
+                    if (cell.Boxes.Count != 0)
+                    {
+                        // Ordered boxes name their line. A stacked box follows the
+                        // last measured line of its paragraph in the source flow.
+                        var lineIndices = new Dictionary<(int Paragraph, int? Line), int>();
+                        for (int lineIndex = 0; lineIndex < cell.TextLines.Count; lineIndex++)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            var line = cell.TextLines[lineIndex];
+                            if (line.SourceParagraphIndex is not { } paragraph) continue;
+                            lineIndices[(paragraph, line.SourceLineIndex)] = lineIndex;
+                            lineIndices[(paragraph, null)] = lineIndex;
+                        }
+                        foreach (var box in cell.Boxes)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (box.SourceParagraphIndex is not { } paragraph ||
+                                !lineIndices.TryGetValue((paragraph, box.SourceLineIndex), out int lineIndex)) return false;
+                            double top = rowHeight - box.BoxTop - cell.BaselineCorrection;
+                            var line = bounds[cellIndex][lineIndex];
+                            bounds[cellIndex][lineIndex] = (Math.Min(line.Top, top), Math.Max(line.Bottom, top + box.BoxHeight));
+                        }
+                    }
+                    double previousBottom = 0d;
+                    foreach (var span in bounds[cellIndex])
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
                         if (span.Top < previousBottom - .001d || span.Bottom > cell.UsedHeight + topInsets[cellIndex] + .001d) return false;
-                        bounds[cellIndex][lineIndex] = span;
                         previousBottom = span.Bottom;
                     }
                 }
@@ -1005,7 +1033,7 @@ internal sealed partial class DocxLayoutEngine
                     if (cuts.Count >= MaxTableRowFragments - 1) return false;
                     double raw = consumed + FloorTableRowFragmentHeightToPitch(capacity, pitch);
                     double oldBottom = rowHeight - raw, cut = double.PositiveInfinity;
-                    foreach (var (_, lines, _) in laidOutCells)
+                    foreach (var (_, lines, _, _, _) in laidOutCells)
                     {
                         foreach (var line in lines)
                         {
@@ -1019,7 +1047,7 @@ internal sealed partial class DocxLayoutEngine
                     if (!double.IsFinite(cut) || cut <= consumed + .001d || cut > consumed + capacity + .001d) return false;
                     double bottom = rowHeight - cut, start = rowHeight - consumed;
                     bool hasEarlier = false, hasLater = false;
-                    foreach (var (paragraphs, lines, _) in laidOutCells)
+                    foreach (var (paragraphs, lines, _, _, _) in laidOutCells)
                     {
                         foreach (var line in lines)
                         {
