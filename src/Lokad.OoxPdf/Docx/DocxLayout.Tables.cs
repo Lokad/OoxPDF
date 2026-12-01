@@ -658,7 +658,7 @@ internal sealed partial class DocxLayoutEngine
                 }
 
                 var measuredCell = LayoutTableCellContent(cell, 0d, 0d, cellWidths[cellIndex], rowHeight, rowTopPadding, textMeasurer, defaultTabStopPoints, currentPageNumber, currentPageCount, paragraphSpacingScale: paragraphSpacingScale, cellMemo: cellMemo, mathEquations: frame.Context.MathEquations, cancellationToken: cancellationToken);
-                ApplyTableCellWrap(frame.Context, cell, ref measuredCell.Lines, ref measuredCell.PlacedImages,
+                ApplyTableCellWrap(frame.Context, cell, fragmented: true, ref measuredCell.Lines, ref measuredCell.PlacedImages,
                     ref measuredCell.DrawingAnchors, ref measuredCell.UsedHeight);
                 IReadOnlyList<DocxTextLineLayout> textLines = measuredCell.Lines;
                 // Keep only painted math boxes atomic until math-bearing row
@@ -2521,7 +2521,8 @@ internal sealed partial class DocxLayoutEngine
                 ? (Array.Empty<DocxTextLineLayout>(), Array.Empty<DocxInlineImageLayout>(), Array.Empty<DocxInlineTextBoxLayout>(), Array.Empty<DocxTableRowLayout>(), 0d, Array.Empty<DocxPlacedDrawingAnchor>())
                 : LayoutTableCellContent(contentCell, cellX, contentY, cellWidth, contentHeight, rowTopPadding, textMeasurer, defaultTabStopPoints, counterPageNumber, pageCount, paragraphSpacingScale, cellMemo, currentPageIndex, tableContext.MathEquations, tableContext.CancellationToken);
             DocxCellWrapClearance? appliedWrap = visualOwnership == DocxTableCellVisualOwnership.OwnCell
-                ? ApplyTableCellWrap(tableContext, contentCell, ref cellTextLines, ref cellPlacedImages, ref drawingAnchors, ref cellUsedHeight)
+                ? ApplyTableCellWrap(tableContext, contentCell, FragmentCount > 1,
+                    ref cellTextLines, ref cellPlacedImages, ref drawingAnchors, ref cellUsedHeight)
                 : null;
             if (adjustAtLeastBodySpacing && FragmentCount == 1 && paragraphSpacingScale == 1d)
                 (cellTextLines, cellPlacedImages) = AdjustTableMinimumLinePlacement(table, row, contentCell, cellTextLines, cellPlacedImages, textMeasurer,

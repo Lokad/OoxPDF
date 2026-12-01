@@ -3,7 +3,7 @@ namespace Lokad.OoxPdf.Docx;
 internal readonly record struct DocxCellWrapPicture(int SourceLineIndex, DocxVerticalWrapBand Band);
 
 internal sealed record DocxCellWrapClearance(DocxTableCell Cell,
-    IReadOnlyList<DocxTextLineLayout> Lines, int ImageCount, double[] LineOffsets,
+    IReadOnlyList<DocxTextLineLayout> Lines, int ImageCount, double[] LineOffsets, bool FromFragmentedRow,
     IReadOnlyDictionary<DocxFloatingDrawing, DocxCellWrapPicture> Pictures)
 {
     public double Amount => LineOffsets[^1];
@@ -28,9 +28,10 @@ internal sealed partial class DocxLayoutEngine
         IDocxTextMeasurer? textMeasurer, double defaultTabStopPoints, double scale, CancellationToken token)
     {
         var first = candidates[0].Anchor;
+        bool fromFragmentedRow = first.Row.FragmentCount > 1;
         IReadOnlyList<DocxTextLineLayout> lines = first.Cell.TextLines;
         int imageCount = first.Cell.InlineImages.Count;
-        if (first.Row.FragmentCount > 1)
+        if (fromFragmentedRow)
         {
             // Fragment clips show only their admitted lines. Measure the complete
             // source once, then express every affected band relative to its own
@@ -122,7 +123,7 @@ internal sealed partial class DocxLayoutEngine
             }
             offsets[index] = clearance;
         }
-        return clearance > 0d ? new(cell, lines, imageCount, offsets, pictures) : null;
+        return clearance > 0d ? new(cell, lines, imageCount, offsets, fromFragmentedRow, pictures) : null;
     }
 
     private static bool TryApplyCellWrap(DocxCellWrapClearance clearance,
@@ -202,11 +203,13 @@ internal sealed partial class DocxLayoutEngine
         }
     }
 
-    private static DocxCellWrapClearance? ApplyTableCellWrap(DocxTableLayoutContext context, DocxTableCell cell,
+    private static DocxCellWrapClearance? ApplyTableCellWrap(DocxTableLayoutContext context, DocxTableCell cell, bool fragmented,
         ref IReadOnlyList<DocxTextLineLayout> lines, ref IReadOnlyList<DocxInlineImageLayout> images,
         ref IReadOnlyList<DocxPlacedDrawingAnchor> anchors, ref double usedHeight)
     {
+        // Only a plan normalized from fragment owners establishes clearance across page breaks.
         if (context.CellWrapClearances?.GetValueOrDefault(cell) is not { } clearance ||
+            fragmented && !clearance.FromFragmentedRow ||
             !TryApplyCellWrap(clearance, ref lines, ref images, ref anchors, context.CancellationToken))
             return null;
         usedHeight += clearance.Amount;
