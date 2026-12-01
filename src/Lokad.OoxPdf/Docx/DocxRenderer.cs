@@ -770,13 +770,11 @@ internal sealed partial class DocxRenderer
                 top += projection.Value.Y;
             }
             var (header, footer) = layout.GetBodyStaticClearances(pageIndex);
-            double frameTop = page.Height - page.MarginTop - header;
-            double bottom = top - height;
-            if (bottom >= frameTop || bottom <= page.MarginBottom + footer)
-                continue;
+            double bottom = Math.Max(top - height, page.MarginBottom + footer);
+            top = Math.Min(top, page.Height - page.MarginTop - header);
+            if (top <= bottom) continue;
 
             bool affectsColumn = false;
-            top = Math.Min(top, frameTop);
             bool intersectsSourceLine = UsesSourceLine(drawing) &&
                 drawing.VerticalReferenceTop is double sourceTop && drawing.VerticalReferenceBottom is double sourceBottom &&
                 top > sourceBottom && bottom < sourceTop;

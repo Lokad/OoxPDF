@@ -1018,6 +1018,92 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxFloatingWrapClearsTableWhenPictureReachesBottomMargin()
+    {
+        string[] labels = ["Merged source Alpha.", "Merged source Beta.", "Merged source Gamma.", "Merged source Delta.",
+            "Peer source One.", "Peer source Two."];
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage[] wrapped = Convert(intersectsBody: true, "wrapTopAndBottom");
+            PdfPage[] positioned = Convert(intersectsBody: true, "wrapTopAndBottom", pageBreak: true);
+            TestAssert.Equal(2, wrapped.Length, "The table must leave the page blocked by the foreground picture.");
+            TestAssert.Equal(2, positioned.Length);
+            TestAssert.Equal(0, TableText(wrapped[0]).Length);
+            TestAssert.Equal(0, wrapped[1].Images.Count);
+            TestAssert.True(PaintedFrame(positioned[0]).SequenceEqual(PaintedFrame(wrapped[0])),
+                "The picture must stay on the page owned by its anchor.");
+            var actual = TableText(wrapped[1]);
+            var expected = TableText(positioned[1]);
+            TestAssert.Equal(labels.Length, actual.Length);
+            TestAssert.True(actual.All(show => show.X >= 108d) && actual.SequenceEqual(expected),
+                "All table labels must use the destination page's mirrored margin.");
+
+            PdfPage outside = Convert(intersectsBody: false, "wrapTopAndBottom").Single();
+            PdfPage outsideControl = Convert(intersectsBody: false, "wrapNone").Single();
+            TestAssert.Equal(labels.Length, TableText(outside).Length);
+            TestAssert.Equal(outsideControl.Content, outside.Content);
+
+            (string Text, double X)[] TableText(PdfPage page) =>
+                DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                    .Where(show => labels.Contains(show.Text)).Select(show => (show.Text, show.X)).ToArray();
+
+            PdfPage[] Convert(bool intersectsBody, string wrap, bool pageBreak = false)
+            {
+                string merged = string.Concat(labels.Take(4).Select(label => $"<w:p><w:r><w:t>{label}</w:t></w:r></w:p>"));
+                string input = TestFixtures.WriteDocxInlinePng($"""
+                    <w:p><w:r><w:drawing><wp:anchor behindDoc="0" layoutInCell="1" allowOverlap="0">
+                      <wp:positionH relativeFrom="page"><wp:posOffset>{36 * 12700}</wp:posOffset></wp:positionH>
+                      <wp:positionV relativeFrom="page"><wp:posOffset>{(intersectsBody ? 60 : 208) * 12700}</wp:posOffset></wp:positionV>
+                      <wp:extent cx="{270 * 12700}" cy="{(intersectsBody ? 155 : 24) * 12700}"/>
+                      <wp:{wrap}/><wp:docPr id="1" name="Foreground picture"/>
+                      <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                        <pic:pic><pic:blipFill><a:blip r:embed="rIdImage1"/></pic:blipFill></pic:pic>
+                      </a:graphicData></a:graphic>
+                    </wp:anchor></w:drawing></w:r><w:r><w:t>THE OPENING LABEL</w:t></w:r></w:p>
+                    {(pageBreak ? """<w:p><w:r><w:br w:type="page"/></w:r></w:p>""" : string.Empty)}
+                    <w:tbl>
+                      <w:tblPr><w:tblW w:w="7200" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+                      <w:tblGrid><w:gridCol w:w="3600"/><w:gridCol w:w="3600"/></w:tblGrid>
+                      <w:tr>
+                        <w:trPr><w:trHeight w:val="500" w:hRule="atLeast"/></w:trPr>
+                        <w:tc><w:tcPr><w:tcW w:w="3600" w:type="dxa"/><w:vMerge w:val="restart"/></w:tcPr>{merged}</w:tc>
+                        <w:tc><w:p><w:r><w:t>{labels[4]}</w:t></w:r></w:p></w:tc>
+                      </w:tr>
+                      <w:tr>
+                        <w:trPr><w:trHeight w:val="500" w:hRule="atLeast"/></w:trPr>
+                        <w:tc><w:tcPr><w:tcW w:w="3600" w:type="dxa"/><w:vMerge/></w:tcPr><w:p/></w:tc>
+                        <w:tc><w:p><w:r><w:t>{labels[5]}</w:t></w:r></w:p></w:tc>
+                      </w:tr>
+                    </w:tbl>
+                    """, TestFixtures.CreateRgbPng(1, 1, [255, 0, 0]));
+                var parts = ReadParts(input);
+                XNamespace w = OoxNamespaces.WordprocessingNamespace;
+                var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+                XElement section = document.Descendants(w + "sectPr").Single();
+                section.Element(w + "pgSz")!.SetAttributeValue(w + "h", 4800);
+                section.Add(new XElement(w + "pgMar", new XAttribute(w + "top", 720), new XAttribute(w + "bottom", 720),
+                    new XAttribute(w + "left", 720), new XAttribute(w + "right", 2160)));
+                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                parts["word/settings.xml"] = TestFixtures.Utf8($"""<w:settings xmlns:w="{w}"><w:mirrorMargins/></w:settings>""");
+                AddPackageElement("word/_rels/document.xml.rels", new XElement("Relationship",
+                    new XAttribute("Id", "rIdSettings"), new XAttribute("Target", "settings.xml"),
+                    new XAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings")));
+                AddPackageElement("[Content_Types].xml", new XElement("Override", new XAttribute("PartName", "/word/settings.xml"),
+                    new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml")));
+                return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry);
+
+                void AddPackageElement(string name, XElement item)
+                {
+                    var root = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts[name]));
+                    item.Name = root.Name.Namespace + item.Name.LocalName;
+                    root.Add(item);
+                    parts[name] = TestFixtures.Utf8(root.ToString(SaveOptions.DisableFormatting));
+                }
+            }
+        }
+    }
+
     public static void DocxCellPictureBandsFollowRowFragments()
     {
         var parts = ReadParts(CreateDocument());
