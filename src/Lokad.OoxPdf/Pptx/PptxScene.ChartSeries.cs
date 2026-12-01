@@ -66,9 +66,10 @@ internal sealed partial class PptxSceneBuilder
             {
                 NegativeInversion = ReadChartNegativeInversion(seriesElement),
                 CellRangeLabels = ReadDataLabelsRangeCache(seriesElement),
+                // A string reference declares text even without its optional cache.
                 UsesOrdinalXValues = plotKind is PptxSceneChartPlotKind.Scatter or PptxSceneChartPlotKind.Bubble &&
                     (xValues is null || xValues.Element(ChartNamespace + "strLit") is not null ||
-                     xValues.Element(ChartNamespace + "strRef")?.Element(ChartNamespace + "strCache") is not null)
+                     xValues.Element(ChartNamespace + "strRef") is not null)
             });
         }
 

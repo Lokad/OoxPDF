@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
@@ -9,6 +10,65 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PptxScatterIntervalTests
 {
+    public static void PptxScatterStringReferenceKeepsMarkersWithoutItsCache()
+    {
+        const string chartPart = "ppt/charts/chart1.xml";
+        const string workbookPart = "ppt/embeddings/Microsoft_Excel_Sheet1.xlsx";
+        const string sheetPart = "xl/worksheets/sheet1.xml";
+        string[] labels = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"];
+        var parts = ReadChartParts("pptx-ladder-11-chart-scatter-clusters-port.pptx");
+        var chart = XDocument.Parse(Encoding.UTF8.GetString(parts[chartPart]));
+        var xValues = chart.Descendants(CurveC + "scatterChart").Single()
+            .Elements(CurveC + "ser").First().Element(CurveC + "xVal")!;
+        var formula = xValues.Element(CurveC + "numRef")!.Element(CurveC + "f")!;
+        TestAssert.Equal("Sheet1!$A$2:$A$6", formula.Value);
+        var cache = new XElement(CurveC + "strCache", new XElement(CurveC + "ptCount", new XAttribute("val", labels.Length)),
+            labels.Select((label, index) => new XElement(CurveC + "pt", new XAttribute("idx", index), new XElement(CurveC + "v", label))));
+        xValues.ReplaceNodes(new XElement(CurveC + "strRef", new XElement(formula), cache));
+
+        using var workbook = new MemoryStream();
+        workbook.Write(parts[workbookPart]);
+        workbook.Position = 0;
+        using (var zip = new ZipArchive(workbook, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            ZipArchiveEntry entry = zip.GetEntry(sheetPart)!;
+            XDocument sheet;
+            using (var input = entry.Open())
+                sheet = XDocument.Load(input);
+            XNamespace s = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            for (int i = 0; i < labels.Length; i++)
+            {
+                string address = FormattableString.Invariant($"A{i + 2}");
+                XElement cell = sheet.Descendants(s + "c").Single(element => (string?)element.Attribute("r") == address);
+                cell.SetAttributeValue("t", "inlineStr");
+                cell.ReplaceNodes(new XElement(s + "is", new XElement(s + "t", labels[i])));
+            }
+            entry.Delete();
+            using var output = zip.CreateEntry(sheetPart).Open();
+            sheet.Save(output);
+        }
+        parts[workbookPart] = workbook.ToArray();
+
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        PdfPage cached = Render();
+        cache.Remove();
+        PdfPage uncached = Render();
+        foreach (PdfPage page in new[] { cached, uncached })
+        {
+            var paints = PptxChartPaletteTests.ReadColoredPaints(page.Content).ToArray();
+            TestAssert.Equal(5, paints.Count(fill => fill == new RgbColor(0x4F, 0x81, 0xBD)));
+            TestAssert.Equal(5, paints.Count(fill => fill == new RgbColor(0xC0, 0x50, 0x4D)));
+        }
+        TestAssert.Equal(cached.Content, uncached.Content);
+
+        PdfPage Render()
+        {
+            parts[chartPart] = TestFixtures.Utf8(chart.ToString(SaveOptions.DisableFormatting));
+            using var stream = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(stream, fonts);
+        }
+    }
+
     public static void PptxSparsePointSeriesKeepAuthoredLabelsLinksAndPaint()
     {
         foreach (var (input, marks) in new[]
