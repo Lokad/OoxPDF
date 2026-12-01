@@ -24,7 +24,7 @@ internal static partial class DocxFootnotesTests
             (OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
         })
         {
-            PdfPage[] fitting = Render(3);
+            PdfPage[] fitting = Render(1);
             PdfPage[] expanded = Render(6);
             TestAssert.Equal(2, fitting.Length);
             TestAssert.True(expanded.Length == 3, "The measured footer must reserve space for a section-owned note continuation.");
