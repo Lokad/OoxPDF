@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
@@ -25,20 +26,70 @@ internal static partial class DocxInlineCompositionTests
                 TestAssert.Equal(control.Length, pages.Length);
                 for (int index = 0; index < pages.Length; index++)
                 {
-                    string Markers(PdfPage page)
-                    {
-                        var mathFonts = page.Fonts.Where(font => font.ResourceName.StartsWith("Eq", StringComparison.Ordinal))
-                            .Select(font => font.Font).ToHashSet();
-                        return string.Join('|', DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, true)
-                            .Where(show => show.Size < 9d && !mathFonts.Contains(show.Font) &&
-                                show.Text.Length != 0 && show.Text.All(char.IsAsciiDigit)).Select(show => show.Text));
-                    }
-                    TestAssert.Equal("09|10|09|10", Markers(control[index]));
-                    TestAssert.Equal(Markers(control[index]), Markers(pages[index]));
+                    TestAssert.Equal("09|10|09|10", SmallNoteMarkers(control[index]));
+                    TestAssert.Equal(SmallNoteMarkers(control[index]), SmallNoteMarkers(pages[index]));
                     TestAssert.Equal(DocxPageFootnoteNumberingTests.DecodeText(control[index]), DocxPageFootnoteNumberingTests.DecodeText(pages[index]));
                 }
             }
         }
+    }
+
+    public static void DocxUnreferencedFootnoteRecordsKeepMeasuredPageNumbering()
+    {
+        const string fixture = "CompositionProbes/cell-page-notes-arial-11-zero";
+        const string inactive = "Archived public note has no body reference.";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode, CachedMathGeometry(mode));
+            var control = Render(null, out var baselineDiagnostics);
+            var orphan = Render("137", out var orphanDiagnostics);
+            var duplicate = Render("073", out _);
+            TestAssert.Equal(2, control.Length);
+            TestAssert.Equal(control.Length, orphan.Length);
+            TestAssert.Equal(control.Length, duplicate.Length);
+            TestAssert.True(baselineDiagnostics.SequenceEqual(orphanDiagnostics), "The inactive record leaves diagnostics unchanged.");
+            for (int page = 0; page < control.Length; page++)
+            {
+                TestAssert.Equal("09|10|09|10", SmallNoteMarkers(control[page]));
+                TestAssert.True(SmallNoteMarkers(orphan[page]) == SmallNoteMarkers(control[page]),
+                    "An unreferenced note must preserve both source and target numbers on each page.");
+                var text = DocxPageFootnoteNumberingTests.DecodeText(orphan[page]);
+                TestAssert.Equal(DocxPageFootnoteNumberingTests.DecodeText(control[page]), text);
+                TestAssert.DoesNotContain(inactive, text);
+                TestAssert.True(control[page].Annotations.SequenceEqual(orphan[page].Annotations),
+                    "Both existing reference links keep their printed destinations.");
+                TestAssert.Equal(2, orphan[page].Images.Count);
+                foreach (var image in orphan[page].Images)
+                    TestAssert.Contains($"/{image.ResourceName} Do", orphan[page].Content);
+                string first = page == 0 ? "105" : "107";
+                string second = page == 0 ? "106" : "108";
+                TestAssert.True(SmallNoteMarkers(duplicate[page]) == $"{first}|{second}|{first}|{second}",
+                    "Two definitions with the same normalized active ID retain fallback numbering.");
+                TestAssert.DoesNotContain(inactive, DocxPageFootnoteNumberingTests.DecodeText(duplicate[page]));
+            }
+
+            PdfPage[] Render(string? id, out List<OoxPdfDiagnostic> diagnostics)
+            {
+                var source = ReadMutation(fixture, mode, false, false, partOverride: "word/footnotes.xml",
+                    change: (xml, w, _) =>
+                    {
+                        if (id is not null)
+                            xml.Root!.Add(new XElement(w + "footnote", new XAttribute(w + "id", id),
+                                new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", inactive)))));
+                    });
+                diagnostics = [];
+                return renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
+            }
+        }
+    }
+
+    private static string SmallNoteMarkers(PdfPage page)
+    {
+        var mathFonts = page.Fonts.Where(font => font.ResourceName.StartsWith("Eq", StringComparison.Ordinal))
+            .Select(font => font.Font).ToHashSet();
+        return string.Join('|', DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, true)
+            .Where(show => show.Size < 9d && !mathFonts.Contains(show.Font) &&
+                show.Text.Length != 0 && show.Text.All(char.IsAsciiDigit)).Select(show => show.Text));
     }
 
     public static void DocxInactiveStaticTemplatesKeepFinalEndnotePageFrames()

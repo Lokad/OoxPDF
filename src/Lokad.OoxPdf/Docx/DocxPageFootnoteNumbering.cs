@@ -316,8 +316,22 @@ internal static class DocxPageFootnoteNumbering
                         !segment.StyleRun.EffectiveProperties.Hidden))) return false;
             }
         }
-        return pages.Count > 0 && pages.Count == notes.Count &&
-            pages.Count == document.RelatedStories.Count(s => s.IsNormalStoryType);
+        if (pages.Count == 0 || pages.Count != notes.Count) return false;
+        if (!forNumbering) return pages.Count == document.RelatedStories.Count(s => s.IsNormalStoryType);
+
+        // Numbering follows the complete placed references. The reader also
+        // retains inactive definitions, which cannot consume a page counter.
+        // Each stored normal ID must still be valid and unambiguous.
+        var definedIds = new HashSet<string>(StringComparer.Ordinal);
+        int activeDefinitions = 0;
+        foreach (var story in document.RelatedStories)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!story.IsNormalStoryType) continue;
+            if (string.IsNullOrEmpty(story.Id) || !definedIds.Add(story.Id)) return false;
+            if (pages.ContainsKey(story.Id)) activeDefinitions++;
+        }
+        return activeDefinitions == pages.Count;
     }
 
     internal static bool TryGetWrappedCalibriPages(DocxDocument document, DocxLayout layout,
