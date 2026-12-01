@@ -196,6 +196,28 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxOversizedCellTextBoxKeepsNestedTableInOneWindow()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "InlineBoxMath", "oversized-cell-box-table.docx");
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var pages = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry)
+                .RenderPagesAsync(DocxTests.ReadDocx(path, mode), null, default).ToBlockingEnumerable().ToArray();
+            TestAssert.Equal(3, pages.Length);
+            int tablePage = Enumerable.Range(0, pages.Length).Single(index =>
+                ReadVisibleFilledRectangles(pages[index]).Any(fill => Math.Abs(fill.Width - 72d) < .01d));
+            var words = pages.SelectMany((page, index) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                .Select(show => show.Text.Trim()).Where(text => text.Contains("NESTED", StringComparison.Ordinal) ||
+                                                              text.Contains("TOKEN", StringComparison.Ordinal))
+                .Select(text => (Page: index, Text: text))).ToArray();
+            TestAssert.Equal("NESTED TOKEN", string.Join(" ", words.Select(label => label.Text)));
+            TestAssert.True(words.All(label => label.Page == tablePage),
+                "The entire painted table fill and both words belong to one page.");
+        }
+    }
+
     public static void DocxCellInlineBoxesUseAuthoredTabOrReserveStackedDepth()
     {
         var resolver = new PortableRenderingTests.PinnedResolver();

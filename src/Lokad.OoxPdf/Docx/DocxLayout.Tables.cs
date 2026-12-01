@@ -1116,8 +1116,7 @@ internal sealed partial class DocxLayoutEngine
 
             DocxSplittableCellBox? MeasureOversizedBoxBreaks(DocxInlineTextBoxLayout box, int index, double rowTop)
             {
-                if (box.TableRows.Count != 0) return null;
-                var occupied = new List<(double Top, double Bottom)>(box.TextLines.Count + box.InlineImages.Count);
+                var occupied = new List<(double Top, double Bottom)>(box.TextLines.Count + box.InlineImages.Count + box.TableRows.Count);
                 foreach (var line in box.TextLines)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -1133,8 +1132,37 @@ internal sealed partial class DocxLayoutEngine
                     if (!InsideBox(image.Y, upper)) return null;
                     occupied.Add((rowTop - upper, rowTop - image.Y));
                 }
+                // Keep a child table together so row spans and shared borders
+                // retain the same neighbors as in the unfragmented box.
+                int nextRow = 0;
+                while (nextRow < box.TableRows.Count)
+                {
+                    int table = box.TableRows[nextRow].Table.TableIndex;
+                    double bottom = double.PositiveInfinity, top = double.NegativeInfinity;
+                    do
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var childRow = box.TableRows[nextRow++];
+                        if (!InsideBox(childRow.Y, childRow.Y + childRow.Height)) return null;
+                        bottom = Math.Min(bottom, childRow.Y);
+                        top = Math.Max(top, childRow.Y + childRow.Height);
+                        foreach (var childCell in childRow.Cells)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            double edge = childCell.VisualCell.Borders.Select(DocxTableBorderGeometry.ResolveVisibleWidth).DefaultIfEmpty().Max();
+                            bottom = Math.Min(bottom, childCell.Y - edge);
+                            top = Math.Max(top, childCell.Y + childCell.Height + edge);
+                        }
+                    }
+                    while (nextRow < box.TableRows.Count && box.TableRows[nextRow].Table.TableIndex == table);
+                    bottom = Math.Max(box.BoxTop - box.BoxHeight, bottom);
+                    top = Math.Min(box.BoxTop, top);
+                    if (!InsideBox(bottom, top)) return null;
+                    occupied.Add((rowTop - top, rowTop - bottom));
+                }
                 if (occupied.Count == 0) return null;
-                if (box.InlineImages.Count != 0) occupied.Sort(static (a, b) => a.Top.CompareTo(b.Top));
+                if (box.InlineImages.Count != 0 || box.TableRows.Count != 0)
+                    occupied.Sort(static (a, b) => a.Top.CompareTo(b.Top));
 
                 // Intersecting children share the same continuation window.
                 int merged = 1;
@@ -2875,17 +2903,24 @@ internal sealed partial class DocxLayoutEngine
         foreach (var line in box.TextLines)
         {
             token.ThrowIfCancellationRequested();
-            if (DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lower, out double upper) &&
-                upper <= top + .001d && lower >= bottom - .001d)
+            if (DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lower, out double upper) && Contains(lower, upper))
                 lines.Add(line);
         }
         var images = new List<DocxInlineImageLayout>();
         foreach (var image in box.InlineImages)
         {
             token.ThrowIfCancellationRequested();
-            if (image.Y + image.Height <= top + .001d && image.Y >= bottom - .001d)
+            if (Contains(image.Y, image.Y + image.Height))
                 images.Add(image);
         }
-        return box with { TextLines = lines, InlineImages = images, FragmentSlice = (box.BoxTop - top, box.BoxTop - bottom) };
+        var rows = new List<DocxTableRowLayout>();
+        foreach (var row in box.TableRows)
+        {
+            token.ThrowIfCancellationRequested();
+            if (Contains(row.Y, row.Y + row.Height)) rows.Add(row);
+        }
+        return box with { TextLines = lines, InlineImages = images, TableRows = rows, FragmentSlice = (box.BoxTop - top, box.BoxTop - bottom) };
+
+        bool Contains(double lower, double upper) => upper <= top + .001d && lower >= bottom - .001d;
     }
 }
