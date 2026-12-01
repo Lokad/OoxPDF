@@ -94,6 +94,74 @@ internal static partial class DocxColumnAdmissionTests
         }
     }
 
+    public static void DocxColumnAdmissionSplitRowsHonorSelectedStaticCapacity()
+    {
+        const string tail = "FigureTailWitness.";
+        string[] labels = Enumerable.Range(0, 150).Select(i => $"Asset{i:000}").ToArray();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var input = ReadColumnRow(mode, [540], string.Join(" ", labels) + " " + tail,
+                introductionHeight: 25, paperHeight: 220, keepRow: false);
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode, geometry);
+            var final = TestAssert.NotNull(input.FinalSectionBreak);
+            int noFooterSecondPageLabels = 0;
+            foreach (int footerLines in new[] { 0, 5 })
+            {
+                var footer = Enumerable.Range(1, footerLines).Select(index => DocxBodyElementFactory.CreateParagraph(
+                    DocxTests.CreateDocxLayoutParagraph($"EvenFooterWitness{index}.", 12d, 24d) with
+                    {
+                        Spacing = DocxParagraphSpacing.Empty with { LineRuleValue = "exact", LineValue = "480" }
+                    })).Cast<DocxBodyElement>().ToArray();
+                var settings = final.PageSettings with
+                {
+                    EvenAndOddHeaders = true,
+                    FooterDistancePoints = 8d,
+                    FooterBodyElementsByType = new Dictionary<string, IReadOnlyList<DocxBodyElement>> { ["even"] = footer }
+                };
+                var pages = renderer.RenderPagesAsync(input with
+                {
+                    PageSettings = settings,
+                    FinalSectionBreak = final with { PageSettings = settings }
+                }, null, default).ToBlockingEnumerable().ToArray();
+                var shows = pages.Select(page => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
+                    usePageCoordinates: true).ToArray()).ToArray();
+                string text = string.Concat(shows.SelectMany(page => page).Select(show => show.Text));
+                TestAssert.True(Regex.Matches(text, @"Asset\d{3}").Select(match => match.Value).SequenceEqual(labels),
+                    "The live footer capacity preserves every source label in order.");
+                TestAssert.Contains(tail, Regex.Replace(text, @"\s+", ""));
+                var imagePage = pages.Single(page => page.Images.Count != 0);
+                TestAssert.Equal(1, imagePage.Images.Count);
+                var link = imagePage.Annotations.Single(annotation =>
+                    annotation.Uri == "https://example.invalid/composed-picture/document/1");
+                TestAssert.Equal(36d, link.Width);
+                TestAssert.Equal(18d, link.Height);
+                int secondPageLabels = shows[1].Sum(show => Regex.Matches(show.Text, @"Asset\d{3}").Count);
+                if (footerLines == 0)
+                {
+                    noFooterSecondPageLabels = secondPageLabels;
+                    continue;
+                }
+
+                TestAssert.True(secondPageLabels > 0 && secondPageLabels < noFooterSecondPageLabels,
+                    "The continuation uses the available even-page space and carries the rest forward.");
+                for (int pageIndex = 0; pageIndex < pages.Length; pageIndex++)
+                {
+                    var painted = shows[pageIndex];
+                    var footerShows = painted.Where(show => show.Text.Contains("EvenFooterWitness", StringComparison.Ordinal)).ToArray();
+                    TestAssert.Equal(pageIndex % 2 == 0 ? 0 : footerLines, footerShows.Length);
+                    if (footerShows.Length == 0) continue;
+                    double footerInkTop = footerShows.Max(show => show.Y + show.Size);
+                    TestAssert.True(painted.Where(show => show.Text.Contains("Asset", StringComparison.Ordinal) ||
+                            show.Text.Contains("FigureTail", StringComparison.Ordinal))
+                        .All(show => show.Y - show.Size * .25d >= footerInkTop),
+                        "A continuation's complete caption stays vertically clear of its selected footer.");
+                }
+            }
+        }
+    }
+
     private static DocxDocument ReadColumnRow(OoxPdfDocxMarkupMode mode, int[] widths, string captionText,
         int introductionHeight, int paperHeight, bool keepRow, bool skipFirstColumn = false, bool forcePage = false,
         int? fixedWidth = null) =>

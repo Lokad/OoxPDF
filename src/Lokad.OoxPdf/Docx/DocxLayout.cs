@@ -720,6 +720,11 @@ internal sealed partial class DocxLayoutEngine
             double requiredAfter = completeFootnoteAdmission is not null && noteReserve > 0d
                 ? Math.Max(0d, finalAfterSpacing) : 0d;
             if (!UsesPrintedBodyFrame()) return bottom + requiredAfter;
+            return PrintedParagraphFrameBottom(bottom, ResolveBodyFooterDisplacement()) + requiredAfter;
+        }
+
+        double PrintedParagraphFrameBottom(double bottom, double footerDisplacement)
+        {
             // Paragraph advances already occupy printed points below the source
             // top. Static stories cannot enlarge paragraph capacity.
             // Tables use this same body capacity. Their fragment-baseline
@@ -731,8 +736,8 @@ internal sealed partial class DocxLayoutEngine
             // remains a lower bound instead of being scaled a second time.
             double occupiedReserve = Math.Max(0d, bottom - page.MarginBottom);
             double printedReserve = Math.Max(occupiedReserve * paragraphSpacingScale,
-                ResolveBodyFooterDisplacement());
-            return Math.Max(bottom, printedBottom + printedReserve) + requiredAfter;
+                footerDisplacement);
+            return Math.Max(bottom, printedBottom + printedReserve);
         }
 
         DocxLayoutPage? GetCurrentPlainFootnoteFooterFrame()
@@ -867,6 +872,41 @@ internal sealed partial class DocxLayoutEngine
             return header ? frame.BodyHeaderDisplacement(ResolveStaticHeaderContentBottom(story)) :
                 frame.BodyFooterDisplacement(ResolveStaticFooterContentTop(story,
                     (unscaledTextMeasurer as IDocxLineMetricsProvider) ?? (textMeasurer as IDocxLineMetricsProvider)));
+        }
+
+        Func<int, double>? ResolveTableContinuationStaticCapacity(int sourceBlockIndex, double noteReserve)
+        {
+            // These source choices make each continuation's physical page
+            // predictable. Note shifts, wrap and nonuniform column frames
+            // already have separate admission policies.
+            if (previousStaticLayout is null || page.ColumnFrames.Count != 1 || projectedNotePageShifts is not null ||
+                document.Settings.MirrorMargins == true ||
+                floatingWrapBandsByPage is { Count: > 0 } || cellWrapClearances is { Count: > 0 } ||
+                page.PageSettings != activeSectionSettings.PageSettings || page.SectionProperties != activeSectionSettings.SectionProperties ||
+                page.HasFixedTopMargin && page.HasFixedBottomMargin) return null;
+            var settings = page.PageSettings;
+            if (settings.TitlePage != true && settings.EvenAndOddHeaders != true) return null;
+            if (settings.HeaderFloatingDrawingsByType.Values.Concat(settings.FooterFloatingDrawingsByType.Values)
+                .Any(drawings => drawings.Count != 0)) return null;
+            if (noteReserve > 0d || currentPageFootnoteReserveHeight > 0d ||
+                locationsByBlock.GetValueOrDefault(sourceBlockIndex)?.Any(location =>
+                    location.Reference.Kind == DocxRelatedStoryKind.Footnote) == true ||
+                GetCurrentPlainFootnoteFooterFrame() is not null) return null;
+            var stories = settings.HeaderBodyElementsByType.Values.Concat(settings.FooterBodyElementsByType.Values);
+            if (!stories.Any(story => story.Count != 0) || stories.Any(story =>
+                DocxFieldText.GetDependencies(story, cancellationToken) != DocxCounterDependencies.None)) return null;
+
+            var template = CreatePageFrame([]);
+            return fragmentIndex =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int pageNumber = ProjectCurrentPageNumber() + fragmentIndex;
+                double header = ResolveStaticDisplacement(template, pageNumber, header: true);
+                double footer = ResolveStaticDisplacement(template, pageNumber, header: false);
+                double bottom = page.MarginBottom + footer;
+                if (UsesPrintedBodyFrame()) bottom = PrintedParagraphFrameBottom(bottom, footer);
+                return page.Height - page.MarginTop - header - bottom;
+            };
         }
 
         IDocxTextMeasurer? separatorMeasurerForNotes = unscaledTextMeasurer ?? textMeasurer;
@@ -1817,7 +1857,8 @@ internal sealed partial class DocxLayoutEngine
                         ResolveBodyWrapBands()?.ResolveTableCursor(top, height, tableFrame.TableX,
                             tableFrame.Context.ResolvedTableWidth, cancellationToken) ?? top,
                     resolveNoteFragments: noteAdmission is null ? null : (row, fragments) => noteAdmission.TryPlan(row, fragments,
-                        NoteFrameBottom, cursorY, page.Height - page.MarginTop, cancellationToken));
+                        NoteFrameBottom, cursorY, page.Height - page.MarginTop, cancellationToken),
+                    resolveStaticContinuationCapacity: ResolveTableContinuationStaticCapacity(elementIndex, continuationNoteReserve));
                 if (scaleBaselineOffsetTransitions &&
                     (completedPagesBeforeTable == pages.Count || projectsReviewTableFrames) && textMeasurer is not null)
                 {

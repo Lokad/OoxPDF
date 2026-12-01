@@ -53,6 +53,8 @@ In unequal columns, a fitting unsplittable row can skip a narrower column when
 its content exceeds that column's frame. A measured split row continues in
 columns that preserve its grid widths. Reflow of one row across different
 widths remains unsupported.
+In stable single-column sections, measured split rows account for the selected
+header and footer on each continuation page.
 Within eligible automatic-height rows, tall child tables can continue between
 individually measured rows that fit the page, including rows with solid borders.
 Nested headings render once in source order. Fitting groups of child rows stay

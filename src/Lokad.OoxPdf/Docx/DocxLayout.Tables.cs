@@ -489,7 +489,8 @@ internal sealed partial class DocxLayoutEngine
         DocxPageNumber?[] headerSourcePages,
         DocxTableCellTextLinesMemo? cellMemo = null,
         Func<DocxTableLayoutFrame, double, double, double>? resolveWrapCursor = null,
-        Func<DocxTableRow, IReadOnlyList<IReadOnlyList<DocxTextLineLayout>>, DocxTableNoteFragmentPlan?>? resolveNoteFragments = null)
+        Func<DocxTableRow, IReadOnlyList<IReadOnlyList<DocxTextLineLayout>>, DocxTableNoteFragmentPlan?>? resolveNoteFragments = null,
+        Func<int, double>? resolveStaticContinuationCapacity = null)
     {
         IReadOnlyList<(DocxTableRow Row, int RowIndex)> headerRows = table.Rows
             .Select((row, rowIndex) => (row, rowIndex))
@@ -662,6 +663,7 @@ internal sealed partial class DocxLayoutEngine
             // without an authored widow rule. Other row layouts retain their
             // conservative default. Explicit and inherited rules win in both.
             bool defaultWidowControl = !CanUseNaturalTextRowFragments(row);
+            double repeatedHeaderHeight = headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]);
             double[] cellWidths = GetTableRowCellWidths(row, frame.EffectiveColumns, frame.Scale);
             double rowTopPadding = ResolveTableRowTopPadding(row, paragraphSpacingScale);
             var currentPageNumber = getPageNumber();
@@ -787,7 +789,7 @@ internal sealed partial class DocxLayoutEngine
             {
                 fragments = null;
                 double pageCapacity = Math.Min(frame.PageContentHeight, continuationContentHeight);
-                double headerHeight = headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]);
+                double headerHeight = repeatedHeaderHeight;
                 double continuationHeight = row.IsHeader ? pageCapacity : Math.Max(1d, pageCapacity - headerHeight);
                 if (!TryResolveCellOwnedFragments(firstCapacity, continuationHeight, out var owned)) return false;
                 // One source-owner refinement can reclaim future-head reserve.
@@ -937,7 +939,7 @@ internal sealed partial class DocxLayoutEngine
                 // Unmatched collapsed/compound geometry keeps the prior fallback.
                 double naturalHeight = laidOutCells.Select((cell, index) => cell.UsedHeight + topInsets[index] + BottomInset(row.Cells[index], exposed: isTerminalSourceRow)).Max();
                 if (Math.Abs(naturalHeight - rowHeight) > .001d) return false;
-                double emptyFrameHeight = maximumPageContentHeight - headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]) - finalBottomInset;
+                double emptyFrameHeight = maximumPageContentHeight - repeatedHeaderHeight - finalBottomInset;
                 var bounds = new List<DocxCellAdmissionBand>[laidOutCells.Count];
                 HashSet<int>?[]? keepsToChildren = null;
                 for (int cellIndex = 0; cellIndex < laidOutCells.Count; cellIndex++)
@@ -1224,7 +1226,9 @@ internal sealed partial class DocxLayoutEngine
                     if (height <= 0d) return false;
                     result.Add(new(height, windows));
                     if (!more) break;
-                    capacity = pageHeights is not null && result.Count < pageHeights.Count ? pageHeights[result.Count] : pageHeight;
+                    capacity = pageHeights is not null && result.Count < pageHeights.Count ? pageHeights[result.Count] :
+                        resolveStaticContinuationCapacity is null ? pageHeight : Math.Min(pageHeight,
+                            resolveStaticContinuationCapacity(result.Count) - repeatedHeaderHeight);
                 }
                 fragments = result;
                 return result.Count > 1;

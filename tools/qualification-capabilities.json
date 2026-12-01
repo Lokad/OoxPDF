@@ -17461,6 +17461,7 @@
     "DocxInlineBoxMathPreparationObservesCancellationBetweenChildren"
   ],
   "docx-printed-footer-reserve": [
+    "=DocxColumnAdmissionSplitRowsHonorSelectedStaticCapacity",
     "DocxScaledMeasurerPreservesDesignInsetAndScalesAdvances",
     "PortableRenderingFooterTableAdmissionKeepsBodyAboveTheCompleteFrame",
     "DocxStaticTableMathOccupiedHeightUsesPreparedCellFrames",
