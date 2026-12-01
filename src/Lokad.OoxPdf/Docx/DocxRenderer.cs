@@ -602,32 +602,18 @@ internal sealed partial class DocxRenderer
         };
         IDocxTextMeasurer? scaledTextMeasurer = ResolveLayoutTextMeasurer(fontResources, markupContext);
         DocxLayout first = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer, mathEquations: fontResources.MathEquations);
-        // Maps stay dense: explicitly unconstrained pages record zero so the
-        // beyond-map last-entry fallback in Create only fires past the first layout's
-        // page count, never for a recorded storyless page (w53 even-pages probe:
-        // page two has no stories, so it must start at the top with a full frame even
-        // though page one displaces by 33.27 and raises by 156.73).
         Dictionary<int, double> headerDisplacementByPage = [];
         Dictionary<int, double> footerDisplacementByPage = [];
         for (int pageIndex = 0; pageIndex < first.Pages.Count; pageIndex++)
         {
-            DocxLayoutPage page = first.Pages[pageIndex];
-            double bodyTop = page.Height - page.MarginTop;
-            double headerBottom = first.HeaderContentBottomByPage.TryGetValue(pageIndex, out double bottom)
-                ? bottom
-                : bodyTop;
-            headerDisplacementByPage[pageIndex] = page.BodyHeaderDisplacement(headerBottom);
-
-            double footerTop = first.FooterContentTopByPage.TryGetValue(pageIndex, out double top)
-                ? top
-                : double.NegativeInfinity;
-            footerDisplacementByPage[pageIndex] = page.BodyFooterDisplacement(footerTop);
+            cancellationToken.ThrowIfCancellationRequested();
+            (headerDisplacementByPage[pageIndex], footerDisplacementByPage[pageIndex]) =
+                first.GetBodyStaticClearances(pageIndex);
         }
 
         if (first.FloatingDrawings.Count != 0)
         {
-            var floatingBands = ResolveFloatingWrapBands(document, first, markupContext, headerDisplacementByPage,
-                footerDisplacementByPage, cancellationToken, out var affectedDrawings);
+            var floatingBands = ResolveFloatingWrapBands(document, first, markupContext, cancellationToken, out var affectedDrawings);
             var cellClearances = CollectCellWrapClearances(first.FloatingDrawings, cancellationToken);
             if (floatingBands is not null || cellClearances is not null)
             {
@@ -637,8 +623,8 @@ internal sealed partial class DocxRenderer
                     // Measure ownership without applying body bands from the old
                     // pagination. Confirm the resulting projections once.
                     if (TryWrap(first, null, [], cellClearances) is { } cellsOnly &&
-                        ResolveFloatingWrapBands(document, cellsOnly, markupContext, headerDisplacementByPage,
-                            footerDisplacementByPage, cancellationToken, out var revisedDrawings) is { } revisedBands &&
+                        ResolveFloatingWrapBands(document, cellsOnly, markupContext, cancellationToken,
+                            out var revisedDrawings) is { } revisedBands &&
                         IncludesOriginalBodyBands(affectedDrawings, revisedDrawings, cancellationToken) &&
                         TryWrap(cellsOnly, revisedBands, revisedDrawings, cellClearances) is { } combined)
                         return combined;
@@ -713,9 +699,8 @@ internal sealed partial class DocxRenderer
     }
 
     private static IReadOnlyDictionary<int, DocxPageWrapBands>? ResolveFloatingWrapBands(DocxDocument document, DocxLayout layout,
-        DocxMarkupContext markupContext,
-        IReadOnlyDictionary<int, double> headerDisplacements, IReadOnlyDictionary<int, double> footerDisplacements,
-        CancellationToken cancellationToken, out List<(int Index, bool WrapsOwnLine)> affectedDrawings)
+        DocxMarkupContext markupContext, CancellationToken cancellationToken,
+        out List<(int Index, bool WrapsOwnLine)> affectedDrawings)
     {
         affectedDrawings = [];
         bool? separateHeaders = null;
@@ -767,8 +752,7 @@ internal sealed partial class DocxRenderer
                 x -= projection.Value.X;
                 top += projection.Value.Y;
             }
-            double header = page.HasFixedTopMargin ? 0d : DocxLayoutEngine.ReadPageDisplacement(headerDisplacements, pageIndex);
-            double footer = page.HasFixedBottomMargin ? 0d : DocxLayoutEngine.ReadPageDisplacement(footerDisplacements, pageIndex);
+            var (header, footer) = layout.GetBodyStaticClearances(pageIndex);
             double frameTop = page.Height - page.MarginTop - header;
             double bottom = top - height;
             if (bottom >= frameTop || bottom <= page.MarginBottom + footer)

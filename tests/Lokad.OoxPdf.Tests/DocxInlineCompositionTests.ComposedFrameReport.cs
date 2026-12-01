@@ -20,7 +20,7 @@ internal static partial class DocxInlineCompositionTests
             var measurer = new DocxTests.FamilyWidthTextMeasurer();
             var layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup, scale)
                 .Create(document, new DocxRenderer.ScaledDocxTextMeasurer(measurer, scale, scale), default, measurer,
-                    footerFrameBottomDisplacementByPage: new Dictionary<int, double> { [0] = reserve });
+                    footerFrameBottomDisplacementByPage: Enumerable.Range(0, paragraphs.Length).ToDictionary(page => page, _ => reserve));
             // The160pt source body becomes80/120pt. A measured footer's10/20pt
             // reserve is already printed geometry, independent of that scale.
             double lowerEdge = 180d - 160d * scale + reserve;

@@ -2835,7 +2835,7 @@
     "DocxBodyStartsBelowOverflowingHeaderContent",
     "DocxBodyAppliesOwnBeforeBelowHeaderContentBottom",
     "DocxRecordedZeroDisplacementBeatsFallback",
-    "DocxBodyDisplacementFallsBackToLastEntryBeyondMap",
+    "DocxNewBodyPagesUseTheirSelectedStaticStories",
     "DocxStaticHeaderAutoAdvanceFollowsSingleLineFactor",
     "DocxStaticFooterAutoAdvanceBottomAnchorsBlock",
     "DocxStaticFooterFollowerLinesUseBodyRuleOffsets",

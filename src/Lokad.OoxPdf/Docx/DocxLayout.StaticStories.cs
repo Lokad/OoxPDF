@@ -36,6 +36,7 @@ internal sealed partial class DocxLayoutEngine
         double bodyWidth = Math.Max(1d, templatePage.Width - templatePage.MarginLeft - templatePage.MarginRight);
         string variant = GetStaticStoryVariant(templatePage.PageSettings, templatePage.GetPageNumber(pageNumber), templatePage.SectionFirstPageNumber);
         DocxSelectedStaticStory selectedStory = SelectStaticHeaderFooter(templatePage.PageSettings, header, variant);
+        if (selectedStory.BodyElements.Count == 0) return null;
         DocxStaticStoryLayoutResult layout = CreatePageStaticStoryLayout(
             templatePage, selectedStory,
             templatePage.MarginLeft,
@@ -65,6 +66,9 @@ internal sealed partial class DocxLayoutEngine
             layout.TableRows.Count != 0 ||
             layout.InlineTextBoxes.Count != 0;
     }
+
+    private static double ResolveStaticHeaderContentBottom(DocxStaticStoryLayoutResult layout) =>
+        HasVisibleStaticContent(layout) ? layout.EndCursorY - layout.EndPendingAfterSpacing : double.PositiveInfinity;
 
     private static double ResolveStaticFooterContentTop(DocxStaticStoryLayoutResult footerLayout,
         IDocxLineMetricsProvider? unscaledLineMetrics)
@@ -197,11 +201,7 @@ internal sealed partial class DocxLayoutEngine
             // which would otherwise read as overflow whenever the header distance is
             // smaller than the top margin (table-fragment regression 2026-09-08: empty
             // headers on a 100pt page displaced body by 8).
-            bool headerHasVisibleContent = HasVisibleStaticContent(headerLayout);
-
-            headerBottomCursors[pageIndex] = headerHasVisibleContent
-                ? headerLayout.EndCursorY - headerLayout.EndPendingAfterSpacing
-                : double.PositiveInfinity;
+            headerBottomCursors[pageIndex] = ResolveStaticHeaderContentBottom(headerLayout);
             // The footer's occupied edge bounds the body frame from below.
             // Text uses the first line's top under the body baseline rule.
             double footerContentTop = ResolveStaticFooterContentTop(footerLayout, unscaledLineMetrics);
