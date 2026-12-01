@@ -139,6 +139,12 @@ internal sealed partial class PptxRenderer
         List<PdfLinkAnnotation> linkAnnotations,
         HashSet<string> reportedHyperlinkIds)
     {
+        if (sceneChart.Title.InferredSeriesNameFormula is { } formula &&
+            ReadWorkbookChartSeriesName(chartWorkbook, formula) is { } title)
+        {
+            sceneChart = sceneChart with { Title = sceneChart.Title.WithInferredText(title) };
+        }
+
         PptxColorMap chartColorMap = sceneChart.ColorMap;
 
         if ((await TryRenderChartAsync(graphics, context.Document, context.Theme, chartColorMap, bounds, sceneChart, chartWorkbook, fonts, context.FontResolver, context, linkAnnotations, reportedHyperlinkIds).ConfigureAwait(false)))

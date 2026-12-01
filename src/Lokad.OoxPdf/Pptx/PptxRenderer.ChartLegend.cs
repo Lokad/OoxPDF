@@ -193,11 +193,16 @@ internal sealed partial class PptxRenderer
                     return series.Name.Trim();
                 }
 
-                string? workbookName = workbook?.ReadRangeCells(series.Formulas.Name)
-                    .FirstOrDefault(cell => cell.HasValue && !string.IsNullOrWhiteSpace(cell.Text)).Text;
-                return string.IsNullOrWhiteSpace(workbookName) ? $"Series {index + 1}" : workbookName.Trim();
+                return ReadWorkbookChartSeriesName(workbook, series.Formulas.Name) ?? $"Series {index + 1}";
             })
             .ToArray();
+    }
+
+    private static string? ReadWorkbookChartSeriesName(ChartWorkbookData? workbook, string? formula)
+    {
+        string? name = workbook?.ReadRangeCells(formula)
+            .FirstOrDefault(cell => cell.HasValue && !string.IsNullOrWhiteSpace(cell.Text)).Text;
+        return name?.Trim();
     }
 
     private static ChartLegendLayout ReadSceneChartLegendLayout(PptxSceneChart sceneChart)

@@ -1,8 +1,10 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pptx;
 
@@ -10,6 +12,77 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PptxChartTitleDefaultsTests
 {
+    public static void PptxInferredTitleUsesWorkbookWhenSeriesNameCacheIsAbsent()
+    {
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        byte[] source = File.ReadAllBytes(TestFixtures.PublicCasePath("ChartTitles/automatic-title-default.pptx"));
+        byte[] cached = Render();
+        TestAssert.True(HasTitle(cached), "The Office fixture must paint an automatic chart title.");
+        TestAssert.True(cached.AsSpan().SequenceEqual(Render(chart => SeriesReference(chart).Element(c + "strCache")!.Remove())),
+            "The same series name in the workbook must retain the chart title, plot layout, and complete PDF.");
+
+        byte[] suppressed = Render(chart =>
+        {
+            SeriesReference(chart).Element(c + "strCache")!.Remove();
+            chart.Element(c + "autoTitleDeleted")!.SetAttributeValue("val", 1);
+        });
+        byte[] missing = Render(chart =>
+        {
+            SeriesReference(chart).Element(c + "strCache")!.Remove();
+            SeriesReference(chart).Element(c + "f")!.Value = "Sheet1!$Z$99";
+        });
+        TestAssert.True(!HasTitle(suppressed) && suppressed.AsSpan().SequenceEqual(missing),
+            "A suppressed title or missing workbook name must not create a title from a generic series label.");
+
+        byte[] explicitTitle = Render(AddTitle);
+        byte[] explicitUncachedTitle = Render(chart =>
+        {
+            SeriesReference(chart).Element(c + "strCache")!.Remove();
+            AddTitle(chart);
+        });
+        TestAssert.True(HasTitle(explicitTitle) && explicitTitle.AsSpan().SequenceEqual(explicitUncachedTitle),
+            "An explicit title must remain in charge when the series-name cache is absent.");
+
+        XElement SeriesReference(XElement chart) =>
+            chart.Descendants(c + "ser").Single().Element(c + "tx")!.Element(c + "strRef")!;
+
+        void AddTitle(XElement chart) => chart.AddFirst(new XElement(c + "title",
+            new XElement(c + "tx", new XElement(c + "rich", new XElement(a + "bodyPr"),
+                new XElement(a + "lstStyle"), new XElement(a + "p",
+                    new XElement(a + "r", new XElement(a + "t", "Reviewed forecast")))))));
+
+        byte[] Render(Action<XElement>? edit = null)
+        {
+            using var input = new MemoryStream();
+            input.Write(source);
+            input.Position = 0;
+            if (edit is not null)
+            {
+                using var package = new ZipArchive(input, ZipArchiveMode.Update, leaveOpen: true);
+                const string chartPart = "ppt/charts/chart1.xml";
+                ZipArchiveEntry entry = package.GetEntry(chartPart)!;
+                XDocument xml;
+                using (Stream stream = entry.Open())
+                    xml = XDocument.Load(stream);
+                edit(xml.Root!.Element(c + "chart")!);
+                entry.Delete();
+                using Stream replacement = package.CreateEntry(chartPart).Open();
+                xml.Save(replacement, SaveOptions.DisableFormatting);
+            }
+            input.Position = 0;
+            using var output = new MemoryStream();
+            OoxPdfConverter.Convert(input, output, new OoxPdfOptions
+            {
+                InputKind = OoxPdfInputKind.Pptx,
+                FontResolver = new TestFaceFontResolver()
+            });
+            return output.ToArray();
+        }
+
+        static bool HasTitle(byte[] pdf) => Regex.IsMatch(Encoding.ASCII.GetString(pdf), @"/CT[0-9]+ [0-9.]+ Tf");
+    }
+
     public static void PptxInferredTitleDefaultsMatchIndependentOfficeSizes()
     {
         string directory = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "ChartTitles"));
