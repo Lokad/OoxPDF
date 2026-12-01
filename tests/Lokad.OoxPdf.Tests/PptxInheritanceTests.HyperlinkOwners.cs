@@ -8,6 +8,76 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PptxInheritanceTests
 {
+    public static void PptxParagraphDefaultLinksKeepTheirOwnRelationshipOwner()
+    {
+        const string shapeUri = "https://example.test/placeholder";
+        const string overrideUri = "https://example.test/override";
+        const string cellUri = "https://example.test/cell";
+        const string layoutUri = "https://example.test/layout";
+        var parts = PlaceholderFrameParts("", PlaceholderShape("1", PlaceholderFrame(40, 350, 150)),
+            PlaceholderShape("1", PlaceholderFrame(40, 350, 150), "Owner"));
+        AddRelationship("ppt/slides/_rels/slide1.xml.rels", "override", overrideUri);
+        AddRelationship("ppt/slides/_rels/slide1.xml.rels", "cell", cellUri);
+        AddRelationship("ppt/slideLayouts/_rels/slideLayout1.xml.rels", "link", layoutUri);
+        Edit(parts, "ppt/slideLayouts/slideLayout1.xml", xml =>
+            xml.Descendants(A + "defRPr").Single().Add(Click("link")));
+        Edit(parts, "ppt/slides/slide1.xml", xml =>
+        {
+            XElement textBody = xml.Descendants(P + "txBody").Single();
+            textBody.Element(A + "p")!.ReplaceWith(
+                new XElement(A + "p", ParagraphDefault("link"), Run("Own "), Run("Override ", "override"),
+                    Run("Unresolved", "missingExplicit")),
+                new XElement(A + "p", ParagraphDefault("missingDefault"), Run("Missing default")),
+                new XElement(A + "p", Run("Layout only")));
+            XElement table = XElement.Parse($$"""
+                <p:graphicFrame xmlns:p="{{P}}" xmlns:a="{{A}}">
+                  <p:xfrm><a:off x="5715000" y="508000"/><a:ext cx="2286000" cy="914400"/></p:xfrm>
+                  <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">
+                    <a:tbl><a:tblGrid><a:gridCol w="2286000"/></a:tblGrid>
+                      <a:tr h="914400"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/></a:txBody><a:tcPr/></a:tc></a:tr>
+                    </a:tbl>
+                  </a:graphicData></a:graphic>
+                </p:graphicFrame>
+                """);
+            table.Descendants(A + "txBody").Single().Add(new XElement(A + "p", ParagraphDefault("cell"), Run("Cell")));
+            xml.Descendants(P + "spTree").Single().Add(table);
+        });
+
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        WithDeck(parts, (document, package) =>
+        {
+            PdfPage page = Render(document, package, diagnostics).Single();
+            TestAssert.True(page.Annotations.Select(link => link.Uri).SequenceEqual([shapeUri, overrideUri, cellUri]),
+                "Only the slide paragraph defaults and its run override own click areas.");
+            TestAssert.True(page.Annotations.All(link => link.Width > 0d && link.Height > 0d),
+                "Each actual click covers visible text.");
+            TestAssert.True(page.Annotations[1].X > page.Annotations[0].X && page.Annotations[2].X >= 450d,
+                "The run override stays after the default link and the cell link stays inside the table.");
+            string[] labels = ["Own", "Override", "Unresolved", "Missing default", "Layout only", "Cell"];
+            var painted = PortableRenderingTests.ReadPaintedSourceLabels(page, labels);
+            for (int index = 0; index < labels.Length; index++)
+                TestAssert.Equal(labels[index].Count(c => !char.IsWhiteSpace(c)), painted[index].Count);
+            PdfContentValidator.ValidatePage(page, 0, default);
+        });
+        var missing = diagnostics.Where(item => item.Id == "PPTX_UNSUPPORTED_HYPERLINK").ToArray();
+        TestAssert.Equal(2, missing.Length);
+        TestAssert.True(missing.All(item => item.PartName == "/ppt/slides/slide1.xml") &&
+            missing.Any(item => item.Message.Contains("missingExplicit", StringComparison.Ordinal)) &&
+            missing.Any(item => item.Message.Contains("missingDefault", StringComparison.Ordinal)),
+            "The two unresolved slide clicks are diagnosed against their owner.");
+
+        static XElement Click(string id) => new(A + "hlinkClick", new XAttribute(R + "id", id));
+        static XElement ParagraphDefault(string id) => new(A + "pPr", new XElement(A + "defRPr", Click(id)));
+        static XElement Run(string text, string? id = null) =>
+            new(A + "r", new XElement(A + "rPr", new XAttribute("sz", 1800), id is null ? null : Click(id)),
+                new XElement(A + "t", text));
+
+        void AddRelationship(string part, string id, string url) => Edit(parts, part, xml =>
+            xml.Root!.Add(new XElement(xml.Root.Name.Namespace + "Relationship", new XAttribute("Id", id),
+                new XAttribute("Type", R.NamespaceName + "/hyperlink"), new XAttribute("Target", url),
+                new XAttribute("TargetMode", "External"))));
+    }
+
     public static void PptxHyperlinkDiagnosticsKeepNodeAndRunPartOwners()
     {
         foreach (bool action in new[] { false, true })

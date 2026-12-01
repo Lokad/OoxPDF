@@ -77,6 +77,11 @@ internal sealed partial class PptxRenderer
         XElement? runProperties = cascade.DirectProperties;
         XElement? defaultRunProperties = cascade.ResolvedDefaultProperties;
         PptxSceneHyperlinkClick hyperlink = PptxSceneBuilder.ReadHyperlinkClick(runProperties);
+        if (!hyperlink.IsDefined)
+        {
+            // The authored paragraph shares the run's relationship owner.
+            hyperlink = PptxSceneBuilder.ReadHyperlinkClick(paragraphDefaults);
+        }
         double nominalFontSize = ReadFontSize(runProperties, defaultRunProperties) * fontScale;
         double baselineOffset = ReadBaselineOffset(runProperties, defaultRunProperties, nominalFontSize);
         double fontSize = PptxTextMetricRules.ShouldScaleSuperscriptSubscript(baselineOffset, nominalFontSize)
