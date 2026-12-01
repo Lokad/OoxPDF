@@ -1630,6 +1630,8 @@ internal sealed partial class DocxRenderer
                     ? BodyHyperlinkRectHorizontalPadPoints * textEmissionFontScale
                     : HyperlinkRectHorizontalPadEm * line.FontSize;
                 var mergedLinkRects = new List<(DocxHyperlinkSpan Link, double MinX, double MaxX, double Top, double BaseBl, double BaseFs, PdfRectangle? Clip)>();
+                double gapCenterX = line.X + textEmissionXOffset + (line.WrapGapCenterOffsetX ?? double.PositiveInfinity);
+                bool SameWrapInterval(double first, double second) => (first < gapCenterX) == (second < gapCenterX);
                 double paintedInlineBottom = double.PositiveInfinity;
                 double mathLineBottom = 0d, mathLineTop = 0d;
                 Action<DocxHyperlinkSpan, double, double, double, PdfRectangle?>? rootMathLink =
@@ -1720,12 +1722,12 @@ internal sealed partial class DocxRenderer
                         (uint)extent.ItemIndex >= (uint)items.Count || items[extent.ItemIndex] is not DocxInlinePicture picture ||
                         picture.Image.ClickTarget is not null || FindInlineLink(paragraph, extent.ItemIndex) is not { } link)
                         continue;
-                    int index = mergedLinkRects.FindIndex(item => ReferenceEquals(item.Link, link));
-                    if (index < 0) continue;
                     linkedPictures ??= ReadLinkedPictureFrames();
                     if (!linkedPictures.TryGetValue(picture.Image, out var placed) || placed is null ||
                         placed.SourceLineIndex is null || placed.SourceLineIndex != line.SourceLineIndex) continue;
-                    if (!TryResolveLinkClip(clip, placed.X, placed.X + placed.Width, placed.Y,
+                    int index = mergedLinkRects.FindIndex(item => ReferenceEquals(item.Link, link) &&
+                        SameWrapInterval(item.MinX, placed.X));
+                    if (index < 0 || !TryResolveLinkClip(clip, placed.X, placed.X + placed.Width, placed.Y,
                         placed.Y + placed.Height, out var fragmentClip)) continue;
                     var merged = mergedLinkRects[index];
                     mergedLinkRects[index] = (link, Math.Min(merged.MinX, placed.X), Math.Max(merged.MaxX, placed.X + placed.Width),
@@ -1755,7 +1757,8 @@ internal sealed partial class DocxRenderer
                     bool fragmentAbsorbed = false;
                     for (int mergedIndex = 0; mergedIndex < mergedLinkRects.Count; mergedIndex++)
                     {
-                        if (!ReferenceEquals(mergedLinkRects[mergedIndex].Link, link))
+                        if (!ReferenceEquals(mergedLinkRects[mergedIndex].Link, link) ||
+                            !SameWrapInterval(mergedLinkRects[mergedIndex].MinX, fragmentMinX))
                         {
                             continue;
                         }

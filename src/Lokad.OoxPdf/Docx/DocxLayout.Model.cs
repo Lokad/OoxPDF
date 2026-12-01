@@ -151,6 +151,8 @@ internal sealed record DocxTextLineLayout(
     public DocxOccupiedLineBox? OccupiedLineBox { get; init; }
     public bool UsesUniformBodyTypographicBaseline { get; init; }
     public double? InlineObjectEndOffsetX { get; init; }
+    // Both fragments share a baseline, but their links cannot bridge the picture.
+    public double? WrapGapCenterOffsetX { get; init; }
     public IReadOnlyList<DocxInlineSourceExtent> InlineSourceExtents { get; init; } = [];
     public IReadOnlyList<DocxPlacedDrawingTextPosition> DrawingTextPositions { get; init; } = [];
     public DocxPreparedMathParagraph? Math { get; init; }
