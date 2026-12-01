@@ -1012,11 +1012,13 @@ internal sealed partial class DocxLayoutEngine
                             }
                             // Nested headings keep their source position. The outer
                             // table owns header repetition on continuation pages.
+                            // A complete child row satisfies keeps within its cells.
+                            // A trailing keep can extend beyond the row.
                             while (firstRow < nextRow)
                             {
                                 var childRow = cell.NestedRows[firstRow];
                                 if (childRow.Cells.Any(child => child.Cell.ParticipatesInVerticalMerge ||
-                                    child.Cell.Paragraphs.Any(p => p.EffectiveProperties.KeepRules.KeepNext == true)) ||
+                                    child.Cell.Paragraphs is [.., { EffectiveProperties.KeepRules.KeepNext: true }]) ||
                                     !TryMeasureChildRows(cell.NestedRows, ref firstRow, cellBottom, cellTop,
                                         out bottom, out top, singleRow: true) || top - bottom > childCapacity + .001d) return false;
                                 bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0, IncludesStandaloneBlock: true));
