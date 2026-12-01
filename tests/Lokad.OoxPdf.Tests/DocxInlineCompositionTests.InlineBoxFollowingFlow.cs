@@ -39,6 +39,41 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxSplitCellsDeferWholeDrawingWhileSiblingAdvances()
+    {
+        var box = new DocxInlineTextBox("1041400", "457200")
+        {
+            BodyElements = new[] { "BOX KEY", "MIDDLE", "BOX TAIL" }
+                .Select(text => (DocxBodyElement)new DocxParagraphElement(DocxTests.CreateDocxLayoutParagraph(text, 10d, 12d)))
+                .ToArray()
+        };
+        var owner = DocxTests.CreateDocxLayoutParagraph("", 12d, 24d) with { Runs = [], InlineTextBoxes = [box] };
+        var witnesses = Enumerable.Range(1, 11)
+            .Select(index => DocxTests.CreateDocxLayoutParagraph($"ROW {index}", 12d, 18d)).ToArray();
+        var row = new DocxTableRow([
+            new DocxTableCell(witnesses, null, null, null, null, [], DocxTableCellMargins.Empty),
+            new DocxTableCell([owner], null, null, null, null, [], DocxTableCellMargins.Empty),
+        ], null);
+        DocxBodyElement[] body = [
+            ..Enumerable.Range(1, 5).Select(index => new DocxParagraphElement(DocxTests.CreateDocxLayoutParagraph($"BEFORE {index}", 12d, 24d))),
+            new DocxTableElement(new DocxTable(null, [330d, 170d], [row])),
+            new DocxParagraphElement(DocxTests.CreateDocxLayoutParagraph("AFTER", 12d, 24d)),
+        ];
+        var source = new DocxDocument(612d, 220d, 36d, 36d, 36d, 36d, DocxPageSettings.Empty, [], [], [], body);
+        var layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(source, new DocxTests.FamilyWidthTextMeasurer(), default);
+
+        var fragments = layout.Pages.Select(page => page.Items.OfType<DocxTableRowLayout>().Single()).ToArray();
+        TestAssert.Equal(3, fragments.Length);
+        TestAssert.Equal("ROW 1", fragments[0].Cells[0].TextLines.Single().Text.Trim());
+        TestAssert.Equal(0, fragments[0].Cells[1].InlineTextBoxes.Count);
+        var admitted = fragments[1].Cells[1];
+        var placed = admitted.InlineTextBoxes.Single();
+        TestAssert.True(placed.BoxTop <= admitted.Y + admitted.Height + .001d && placed.BoxTop - placed.BoxHeight >= admitted.Y - .001d,
+            "The continuing cell owns the complete box frame.");
+        TestAssert.Equal(0, fragments[2].Cells[1].InlineTextBoxes.Count);
+    }
+
     public static void DocxCellInlineBoxesUseAuthoredTabOrReserveStackedDepth()
     {
         var resolver = new PortableRenderingTests.PinnedResolver();

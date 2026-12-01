@@ -1030,7 +1030,18 @@ internal sealed partial class DocxLayoutEngine
                             if (row.IsHeader) return false;
                             while (end > first && bands[end - 1].FirstLine >= keptEnd) end--;
                         }
-                        if (end == first) return false;
+                        if (end == first)
+                        {
+                            int linesAfterBand = first + 1 == bands.Count ? cell.TextLines.Count : bands[first + 1].FirstLine;
+                            double firstBandHeight = bands[first].Bottom - starts[cellIndex];
+                            // A complete drawing can wait while another cell advances.
+                            // A fragment with no progress in any cell still falls back.
+                            if (row.IsHeader || linesAfterBand != firstLine ||
+                                firstBandHeight + continuationBottomInset > pageHeight + .001d) return false;
+                            windows[cellIndex] = new(starts[cellIndex], 0d, firstLine, 0, 0d);
+                            more = true;
+                            continue;
+                        }
                         bool complete = end == bands.Count;
                         double cut = complete ? cell.UsedHeight + topInsets[cellIndex] : bands[end].Top - topInsets[cellIndex];
                         double contentHeight = (complete ? cell.UsedHeight + topInsets[cellIndex] : bands[end - 1].Bottom) - starts[cellIndex];
