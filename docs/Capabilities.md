@@ -50,8 +50,9 @@ alignment, joined table fragments and right-to-left table layout remain approxim
 Within eligible automatic-height rows, tall child tables can continue between
 individually measured rows that fit the page, including rows with solid borders.
 Nested headings render once in source order. Fitting groups of child rows stay
-together when linked by a keep or vertical merge. Groups that exceed the page
-and keeps that extend beyond the child table still limit fragmentation.
+together when linked by a keep or vertical merge. Oversized keeps start on a
+fresh page and continue between complete rows or merged spans. Oversized merge
+spans and keeps that extend beyond the child table still limit fragmentation.
 Fully visible unrotated pictures in complete child rows keep their click targets
 on the continuation page.
 
