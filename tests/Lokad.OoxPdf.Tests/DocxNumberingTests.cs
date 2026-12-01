@@ -270,135 +270,32 @@ internal static partial class DocxNumberingTests
 
     public static void DocxReaderSizesListLabelFromNumberingThenParagraphStyle()
     {
-        string input = TestFixtures.WriteTempPackage(".docx", new Dictionary<string, string>
-        {
-            ["[Content_Types].xml"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-                  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-                  <Default Extension="xml" ContentType="application/xml"/>
-                  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-                  <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
-                  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
-                </Types>
-                """,
-            ["_rels/.rels"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
-                </Relationships>
-                """,
-            ["word/_rels/document.xml.rels"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                  <Relationship Id="rIdNumbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
-                  <Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-                </Relationships>
-                """,
-            ["word/styles.xml"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:sz w:val="28"/></w:rPr></w:style>
-                </w:styles>
-                """,
-            ["word/numbering.xml"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                  <w:abstractNum w:abstractNumId="0">
-                    <w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="&#xF0B7;"/><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr></w:lvl>
-                  </w:abstractNum>
-                  <w:abstractNum w:abstractNumId="1">
-                    <w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="&#xF0B7;"/><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/><w:sz w:val="36"/></w:rPr></w:lvl>
-                  </w:abstractNum>
-                  <w:num w:numId="7"><w:abstractNumId w:val="0"/></w:num>
-                  <w:num w:numId="8"><w:abstractNumId w:val="1"/></w:num>
-                </w:numbering>
-                """,
-            ["word/document.xml"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                  <w:body>
-                    <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="7"/></w:numPr></w:pPr><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>Styled label</w:t></w:r></w:p>
-                    <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="8"/></w:numPr></w:pPr><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>Explicit label</w:t></w:r></w:p>
-                    <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>
-                  </w:body>
-                </w:document>
-                """
-        });
+        const string symbolFonts = """<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>""";
+        DocxDocument document = ReadBulletSizeDocument(
+            BulletSizeParagraph("Styled label", 20) + BulletSizeParagraph("Explicit label", 20, numberingId: 8),
+            normalProperties: """<w:rPr><w:sz w:val="28"/></w:rPr>""",
+            numberingProperties: $"<w:rPr>{symbolFonts}</w:rPr>",
+            alternateNumberingProperties: $"""<w:rPr>{symbolFonts}<w:sz w:val="36"/></w:rPr>""");
 
-        using FileStream stream = File.OpenRead(input);
-        OoxPackage package = OoxPackage.Open(stream, CancellationToken.None);
-        DocxDocument document = new DocxReader().Read(package, null, CancellationToken.None, OoxPdfDocxMarkupMode.Final);
-
-        // Office sizes bullets from the numbering level, then the paragraph style chain, and only then
-        // direct formatting (bullet-size probe 2026-09-06).
+        // Office uses the numbering level size before the paragraph style size.
         TestAssert.Equal(2, document.Paragraphs.Count);
+        TestAssert.Equal("Styled label", document.Paragraphs[0].Runs.Single().Text);
         TestAssert.Equal(14d, document.Paragraphs[0].ListLabel?.Style.FontSize ?? 0d);
+        TestAssert.Equal("Explicit label", document.Paragraphs[1].Runs.Single().Text);
         TestAssert.Equal(18d, document.Paragraphs[1].ListLabel?.Style.FontSize ?? 0d);
     }
 
     public static void DocxReaderSizesListLabelFromDocumentDefaults()
     {
-        string input = TestFixtures.WriteTempPackage(".docx", new Dictionary<string, string>
-        {
-            ["[Content_Types].xml"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-                  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-                  <Default Extension="xml" ContentType="application/xml"/>
-                  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-                  <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
-                  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
-                </Types>
-                """,
-            ["_rels/.rels"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
-                </Relationships>
-                """,
-            ["word/_rels/document.xml.rels"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                  <Relationship Id="rIdNumbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
-                  <Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-                </Relationships>
-                """,
-            ["word/styles.xml"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                  <w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault></w:docDefaults>
-                  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
-                </w:styles>
-                """,
-            ["word/numbering.xml"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                  <w:abstractNum w:abstractNumId="0">
-                    <w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="&#xF0B7;"/></w:lvl>
-                  </w:abstractNum>
-                  <w:num w:numId="7"><w:abstractNumId w:val="0"/></w:num>
-                </w:numbering>
-                """,
-            ["word/document.xml"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                  <w:body>
-                    <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="7"/></w:numPr></w:pPr><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>Small</w:t></w:r></w:p>
-                    <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="7"/></w:numPr></w:pPr><w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>Large</w:t></w:r></w:p>
-                    <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>
-                  </w:body>
-                </w:document>
-                """
-        });
+        DocxDocument document = ReadBulletSizeDocument(
+            BulletSizeParagraph("Small", 20) + BulletSizeParagraph("Large", 28),
+            normalProperties: "", runDefaults: """<w:sz w:val="16"/>""");
 
-        using FileStream stream = File.OpenRead(input);
-        OoxPackage package = OoxPackage.Open(stream, CancellationToken.None);
-        DocxDocument document = new DocxReader().Read(package, null, CancellationToken.None, OoxPdfDocxMarkupMode.Final);
-
-        // Document defaults win outright over body runs (bullet-chain probes 2026-09-06).
+        // Document defaults supply the marker size regardless of the run size.
         TestAssert.Equal(2, document.Paragraphs.Count);
+        TestAssert.Equal("Small", document.Paragraphs[0].Runs.Single().Text);
         TestAssert.Equal(8d, document.Paragraphs[0].ListLabel?.Style.FontSize ?? 0d);
+        TestAssert.Equal("Large", document.Paragraphs[1].Runs.Single().Text);
         TestAssert.Equal(8d, document.Paragraphs[1].ListLabel?.Style.FontSize ?? 0d);
     }
 
@@ -459,10 +356,10 @@ internal static partial class DocxNumberingTests
 
     private const string CalibriBulletFonts = """<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>""";
 
-    private static string BulletSizeParagraph(string text, int size, string fonts = "") =>
+    private static string BulletSizeParagraph(string text, int size, string fonts = "", int numberingId = 7) =>
         FormattableString.Invariant($$"""
             <w:p>
-              <w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="7"/></w:numPr></w:pPr>
+              <w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="{{numberingId}}"/></w:numPr></w:pPr>
               <w:r><w:rPr>{{fonts}}<w:sz w:val="{{size}}"/></w:rPr><w:t>{{text}}</w:t></w:r>
             </w:p>
             """);
@@ -475,8 +372,14 @@ internal static partial class DocxNumberingTests
         """;
 
     private static DocxDocument ReadBulletSizeDocument(string content, string? normalProperties = null,
-        string? runDefaults = null, string numberingProperties = "")
+        string? runDefaults = null, string numberingProperties = "", string? alternateNumberingProperties = null)
     {
+        string alternateLevel = alternateNumberingProperties is null ? "" : $$"""
+            <w:abstractNum w:abstractNumId="1">
+              <w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="&#xF0B7;"/>{{alternateNumberingProperties}}</w:lvl>
+            </w:abstractNum>
+            """;
+        const string alternateInstance = """<w:num w:numId="8"><w:abstractNumId w:val="1"/></w:num>""";
         var entries = new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>",
@@ -493,7 +396,9 @@ internal static partial class DocxNumberingTests
                   <w:abstractNum w:abstractNumId="0">
                     <w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="&#xF0B7;"/>{{numberingProperties}}</w:lvl>
                   </w:abstractNum>
+                  {{alternateLevel}}
                   <w:num w:numId="7"><w:abstractNumId w:val="0"/></w:num>
+                  {{(alternateNumberingProperties is null ? "" : alternateInstance)}}
                 </w:numbering>
                 """,
             ["word/document.xml"] = $$"""
