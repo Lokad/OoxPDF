@@ -797,6 +797,63 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxRectangularSideWrapResumesSourceAtBothBandEdges()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement opening = document.Descendants(w + "p").Single();
+        XElement anchor = opening.Descendants(wp + "anchor").Single();
+        foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
+        var wrap = anchor.Element(wp + "wrapSquare")!;
+        wrap.ReplaceAttributes(new XAttribute("wrapText", "right"), new XAttribute("distR", 8 * 12700));
+        Position("positionH", 36);
+        Position("positionV", 60);
+        foreach (string edge in new[] { "top", "right", "bottom", "left" })
+            document.Descendants(w + "pgMar").Single().SetAttributeValue(w + edge, 720);
+        opening.AddFirst(Spacing());
+        opening.Add(new XElement(w + "r", new XElement(w + "t", "THE OPENING LABEL")));
+        opening.AddAfterSelf(new XElement(w + "p", Spacing(),
+            new XElement(w + "r", new XElement(w + "t", "THE COVERED LABEL"), new XElement(w + "br"),
+                new XElement(w + "t", "THE SECOND LABEL"), new XElement(w + "br"),
+                new XElement(w + "t", "THE TRAILING LABEL"))));
+
+        var fit = Origins(200);
+        TestAssert.True(fit.SequenceEqual(new (double X, double Y)[]
+        {
+            (36, 736.8), (244, 712.8), (244, 688.8), (36, 664.8)
+        }), "Both lines use the padded edge, and the same paragraph returns to full width below it.");
+        var blocked = Origins(530);
+        TestAssert.True(blocked.SequenceEqual(new (double X, double Y)[]
+        {
+            (36, 736.8), (36, 664.8), (36, 640.8), (36, 616.8)
+        }), "An indivisible word resumes below an unusable side frame without consuming source.");
+
+        XElement Spacing() => new(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0),
+            new XAttribute(w + "after", 0), new XAttribute(w + "line", 480), new XAttribute(w + "lineRule", "exact")));
+
+        void Position(string axis, int points)
+        {
+            XElement position = anchor.Element(wp + axis)!;
+            position.SetAttributeValue("relativeFrom", "page");
+            position.ReplaceNodes(new XElement(wp + "posOffset", points * 12700));
+        }
+
+        (double X, double Y)[] Origins(int pictureWidth)
+        {
+            anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", pictureWidth * 12700),
+                new XAttribute("cy", 48 * 12700));
+            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+            var page = Render(TestFixtures.WriteTempPackage(".docx", parts), new PortableRenderingTests.PinnedResolver(),
+                OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).Single();
+            return Regex.Matches(page.Content, @"1 0 0 1 ([\d.]+) ([\d.]+) Tm")
+                .Select(match => (X: double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
+                    Y: double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture)))
+                .DistinctBy(origin => origin.Y).ToArray();
+        }
+    }
+
     public static void DocxFloatingDrawingDistancesFollowTheirWrapOwner()
     {
         var parts = ReadParts(CreateDocument());
