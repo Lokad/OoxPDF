@@ -49,6 +49,78 @@ internal static partial class PptxInheritanceTests
         }
     }
 
+    public static void PptxExplicitMasterColorMapRestoresVisibleSlideTitle()
+    {
+        const string title = "Dashboard: Monthly KPIs";
+        const string slidePart = "ppt/slides/slide1.xml";
+        var template = ReadParts(TestFixtures.PublicCasePath("pptx-ladder-11-dashboard-table-chart-port.pptx"),
+            "F05546B846FD3430C7588F21C961D903BC5863F32BFD6B96473E08656A320C6F");
+        var masterMap = new XElement(A + "overrideClrMapping");
+        Edit(template, "ppt/slideMasters/slideMaster1.xml", xml =>
+        {
+            XElement source = xml.Root!.Element(P + "clrMap")!;
+            source.SetAttributeValue("accent6", "accent5");
+            masterMap.ReplaceAttributes(source.Attributes());
+        });
+        Edit(template, "ppt/theme/theme1.xml", xml =>
+            xml.Descendants(A + "clrScheme").Single().Element(A + "accent5")!.ReplaceNodes(
+                new XElement(A + "srgbClr", new XAttribute("val", "0000FF"))));
+        Edit(template, "ppt/slideLayouts/slideLayout7.xml", xml =>
+        {
+            var layoutMap = new XElement(masterMap);
+            layoutMap.SetAttributeValue("accent6", "lt1");
+            xml.Root!.Element(P + "clrMapOvr")!.ReplaceNodes(layoutMap);
+        });
+        Edit(template, slidePart, xml =>
+        {
+            XElement run = xml.Descendants(A + "r").Single(candidate => (string?)candidate.Element(A + "t") == title);
+            run.AddFirst(new XElement(A + "rPr",
+                new XElement(A + "solidFill", new XElement(A + "schemeClr", new XAttribute("val", "accent6")))));
+        });
+
+        var masterSelection = new XElement(A + "masterClrMapping");
+        PdfPage selected = RenderChoice(masterSelection);
+        PdfPage explicitCopy = RenderChoice(masterMap);
+        TestAssert.Equal(explicitCopy.Content, selected.Content);
+        AssertTitlePaint(selected, "0 0 1 rg");
+        TestAssert.Equal(title.Count(character => !char.IsWhiteSpace(character)),
+            PortableRenderingTests.ReadPaintedSourceLabel(selected, title).Count);
+
+        PdfPage inherited = RenderChoice();
+        AssertTitlePaint(inherited, "1 g");
+        TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(selected, "Revenue").SequenceEqual(
+            PortableRenderingTests.ReadPaintedSourceLabel(inherited, "Revenue")),
+            "The other table text keeps its exact glyph ink and origins.");
+
+        var explicitOverride = new XElement(masterMap);
+        explicitOverride.SetAttributeValue("accent6", "dk1");
+        PdfPage overridden = RenderChoice(explicitOverride);
+        AssertTitlePaint(overridden, "0 g");
+        TestAssert.Equal(overridden.Content, RenderChoice(masterSelection, explicitOverride).Content);
+
+        PdfPage RenderChoice(params XElement[] choices)
+        {
+            var parts = new Dictionary<string, byte[]>(template, StringComparer.Ordinal);
+            Edit(parts, slidePart, xml =>
+            {
+                XElement mapping = xml.Root!.Element(P + "clrMapOvr")!;
+                if (choices.Length == 0) mapping.Remove();
+                else mapping.ReplaceNodes(choices);
+            });
+            PdfPage? page = null;
+            WithDeck(parts, (document, package) => page = Render(document, package).Single());
+            return page ?? throw new InvalidOperationException("The master color control produced no page.");
+        }
+
+        static void AssertTitlePaint(PdfPage page, string command)
+        {
+            var firstText = DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+                .First(frame => frame.Block.StartsWith("BT", StringComparison.Ordinal));
+            TestAssert.True(firstText.Block.Split('\n').Any(line => line.TrimEnd('\r') == command),
+                "The title must paint with the color map selected by its slide.");
+        }
+    }
+
     public static void PptxInheritanceResolvesSolidBackgroundStyleReferences()
     {
         (int Owner, string Index, bool Overridden, string Paint, string? Warning, double? Alpha)[] cases =

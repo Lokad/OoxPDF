@@ -88,7 +88,7 @@ internal sealed partial class PptxSceneBuilder
                     : layoutXml is null ? [masterXml] : [masterXml, layoutXml];
                 PptxColorMap masterColorMap = ReadMasterColorMap(masterXml);
                 PptxColorMap layoutColorMap = ReadColorMapOverride(layoutXml, masterColorMap);
-                PptxColorMap slideColorMap = ReadColorMapOverride(slideXml, layoutColorMap);
+                PptxColorMap slideColorMap = ReadColorMapOverride(slideXml, masterColorMap, layoutColorMap);
                 slides.Add(new PptxSceneSlide(
                     slide.Index,
                     slide.PartName,
@@ -172,12 +172,17 @@ internal sealed partial class PptxSceneBuilder
         return PptxColorMap.FromElement(xml?.Root?.Element(PresentationNamespace + "clrMap"));
     }
 
-    private static PptxColorMap ReadColorMapOverride(XDocument? xml, PptxColorMap inheritedColorMap)
+    private static PptxColorMap ReadColorMapOverride(XDocument? xml, PptxColorMap masterColorMap,
+        PptxColorMap? layoutColorMap = null)
     {
-        XElement? overrideColorMap = xml?.Root?
-            .Element(PresentationNamespace + "clrMapOvr")?
-            .Element(DrawingNamespace + "overrideClrMapping");
-        return PptxColorMap.FromElement(overrideColorMap, inheritedColorMap);
+        XElement? mapping = xml?.Root?.Element(PresentationNamespace + "clrMapOvr");
+        XElement? overrideColorMap = mapping?.Element(DrawingNamespace + "overrideClrMapping");
+        if (overrideColorMap is null && mapping?.Element(DrawingNamespace + "masterClrMapping") is not null)
+        {
+            return masterColorMap;
+        }
+
+        return PptxColorMap.FromElement(overrideColorMap, layoutColorMap ?? masterColorMap);
     }
 
     private static OoxPart? GetRelatedPart(OoxPackage package, string sourcePartName, string relationshipType, CancellationToken cancellationToken)
