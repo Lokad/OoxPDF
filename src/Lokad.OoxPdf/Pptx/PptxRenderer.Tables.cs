@@ -94,10 +94,8 @@ internal sealed partial class PptxRenderer
     private static ShapeBounds? GetTableFrameBounds(PptxSceneNode node, GroupTransform transform) =>
         node.Bounds is { } rawBounds ? transform.Apply(ToShapeBounds(rawBounds)) : null;
 
-    // font collection rebuilt fills, borders, row metrics, frames, and spans
-    // that painting rebuilds again. The layout is a pure function of (node, bounds,
-    // color map) within a slide render; the style diagnostic rides separately so its
-    // paint-order emission count is preserved exactly.
+    // Font preparation and paint reuse one layout per node, bounds and color map.
+    // Paint emits the style diagnostic in slide order.
     private static async ValueTask<TableFrameLayout?> GetOrBuildTableFrameLayoutAsync(
         PptxRenderContext context,
         ShapeBounds? bounds,
