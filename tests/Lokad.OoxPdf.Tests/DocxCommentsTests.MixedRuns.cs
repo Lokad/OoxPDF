@@ -894,13 +894,13 @@ internal static partial class DocxCommentsTests
     }
 
     public static void DocxWordCompatibleMixedBalloonMovesPreservedFifthClosingRunToOwnRow() =>
-        VerifyFifthClosingRunRow(FifthClosingRunText("."));
+        VerifySplitFifthClosingRun(" ", new string('m', 15) + ".");
 
     public static void DocxWordCompatibleMixedBalloonMovesPreservedTwoWordFifthClosingRunToOwnRow() =>
-        VerifyFifthClosingRunRow(FifthClosingRunText(" m."));
+        VerifySplitFifthClosingRun(" ", new string('m', 15) + " m.");
 
     public static void DocxWordCompatibleMixedBalloonMovesPreservedThreeWordFifthClosingRunToOwnRow() =>
-        VerifyFifthClosingRunRow(FifthClosingRunText(" m m."));
+        VerifySplitFifthClosingRun(" ", new string('m', 15) + " m m.");
 
     public static void DocxWordCompatibleMixedBalloonPreservesCompleteFifthClosingRunFallback()
     {
@@ -992,40 +992,6 @@ internal static partial class DocxCommentsTests
 
     private static string FifthClosingRunText(string suffix) => " " + new string('m', 15) + suffix;
 
-    private static void VerifyFifthClosingRunRow(string closing)
-    {
-        foreach (var (renderer, document, story, terminal) in FifthClosingRunFixtures(closing))
-        {
-            var (balloon, shows) = ReadFifthClosingRunBody(renderer, document);
-            string leading = string.Join(" ", story.BodyElements.Take(4).OfType<DocxParagraphElement>()
-                .Select(element => element.Paragraph.Runs[0].Text));
-            TestAssert.Equal(leading + " " + terminal.Runs[0].Text + closing + " ", string.Concat(shows.Select(show => show.Text)));
-            var rows = shows.GroupBy(show => show.Y).OrderByDescending(group => group.Key).ToArray();
-            TestAssert.True(rows.Length >= 7, "Four preceding bodies and terminal source rows remain distinct.");
-            var last = rows[^1].ToArray();
-            var preceding = rows[^2].ToArray();
-            TestAssert.Equal(closing.TrimStart(' '), last[0].Text);
-            TestAssert.Equal(" ", last[1].Text);
-            TestAssert.Equal(2, last.Length);
-            TestAssert.True(preceding[0].Text.EndsWith(" finish.", StringComparison.Ordinal),
-                "A preserved closing separator keeps the preceding whole word on its original row.");
-            TestAssert.Equal(" ", preceding[^1].Text);
-            TestAssert.Equal(last[0].Font, preceding[^1].Font);
-            double size = last[0].Size;
-            var previousFont = preceding[0].Font.Font;
-            var closingFont = last[0].Font.Font;
-            double transition = (-previousFont.Hhea.HorizontalDescender / (double)previousFont.UnitsPerEm +
-                (closingFont.Hhea.HorizontalAscender + closingFont.Hhea.HorizontalLineGap) / (double)closingFont.UnitsPerEm) * size;
-            TestAssert.True(Math.Abs(preceding[0].Y - last[0].Y - transition) < 0.02d,
-                "A closing-only row uses its own ascent/gap and the preceding first-body descent.");
-            TestAssert.True(Math.Abs(last[0].X - preceding[0].X) < 0.001d &&
-                Math.Abs(last[1].X - last[0].X - last[0].Font.MeasureTextPoints(last[0].Text, size)) < 0.04d,
-                "The closing-only row resets to the continuation inset and retains its nominal mark advance.");
-            TestAssert.True(Math.Abs(balloon.Height - (12.61d + shows[0].Y - last[0].Y)) < 0.03d,
-                "Height includes the independent closing-only transition.");
-        }
-    }
-
     private static (DocxMarkupBalloonPlacementSnapshot Balloon, (PdfEmbeddedFont Font, string Text, double Size, double X, double Y)[] Shows)
         ReadFifthClosingRunBody(DocxRenderer renderer, DocxDocument document)
     {
@@ -1092,17 +1058,17 @@ internal static partial class DocxCommentsTests
     }
 
     public static void DocxWordCompatibleMixedBalloonKeepsFittingFirstWordOfFifthClosingRun() =>
-        VerifyFittingFifthClosingRun(" a ", new string('m', 15) + ".");
+        VerifySplitFifthClosingRun(" a ", new string('m', 15) + ".");
 
     public static void DocxWordCompatibleMixedBalloonKeepsFittingFirstWordOfThreeWordFifthClosingRun() =>
-        VerifyFittingFifthClosingRun(" a ", new string('m', 15) + ". third.");
+        VerifySplitFifthClosingRun(" a ", new string('m', 15) + ". third.");
 
     public static void DocxWordCompatibleMixedBalloonKeepsFittingFirstTwoWordsOfThreeWordFifthClosingRun() =>
-        VerifyFittingFifthClosingRun(" a b ", new string('m', 15) + ".");
+        VerifySplitFifthClosingRun(" a b ", new string('m', 15) + ".");
 
-    private static void VerifyFittingFifthClosingRun(string fittingText, string nextRowText)
+    private static void VerifySplitFifthClosingRun(string firstRowText, string nextRowText)
     {
-        string closing = fittingText + nextRowText;
+        string closing = firstRowText + nextRowText;
         foreach (var (renderer, document, story, terminal) in FifthClosingRunFixtures(closing))
         {
             var (balloon, shows) = ReadFifthClosingRunBody(renderer, document);
@@ -1118,16 +1084,19 @@ internal static partial class DocxCommentsTests
             TestAssert.Equal(2, last.Length);
             TestAssert.True(preceding[0].Text.EndsWith(" finish.", StringComparison.Ordinal),
                 "A preserved closing separator keeps the preceding whole word on its original row.");
-            TestAssert.Equal(fittingText, preceding[^1].Text);
+            TestAssert.Equal(firstRowText, preceding[^1].Text);
             TestAssert.Equal(last[0].Font, preceding[^1].Font);
             double size = last[0].Size;
             var previousFont = preceding[0].Font.Font;
             var closingFont = last[0].Font.Font;
-            double mixedPitch = (-previousFont.Hhea.HorizontalDescender / (double)previousFont.UnitsPerEm +
-                Math.Max((previousFont.Hhea.HorizontalAscender + previousFont.Hhea.HorizontalLineGap) / (double)previousFont.UnitsPerEm,
-                    (closingFont.Hhea.HorizontalAscender + closingFont.Hhea.HorizontalLineGap) / (double)closingFont.UnitsPerEm)) * size;
-            TestAssert.True(Math.Abs(rows[^3].Key - rows[^2].Key - mixedPitch) < 0.02d,
-                "The last first-body row includes the fitting closing face's ascent/gap.");
+            if (!string.IsNullOrWhiteSpace(firstRowText))
+            {
+                double mixedPitch = (-previousFont.Hhea.HorizontalDescender / (double)previousFont.UnitsPerEm +
+                    Math.Max((previousFont.Hhea.HorizontalAscender + previousFont.Hhea.HorizontalLineGap) / (double)previousFont.UnitsPerEm,
+                        (closingFont.Hhea.HorizontalAscender + closingFont.Hhea.HorizontalLineGap) / (double)closingFont.UnitsPerEm)) * size;
+                TestAssert.True(Math.Abs(rows[^3].Key - rows[^2].Key - mixedPitch) < 0.02d,
+                    "The last first-body row includes the fitting closing face's ascent/gap.");
+            }
             double transition = (-previousFont.Hhea.HorizontalDescender / (double)previousFont.UnitsPerEm +
                 (closingFont.Hhea.HorizontalAscender + closingFont.Hhea.HorizontalLineGap) / (double)closingFont.UnitsPerEm) * size;
             TestAssert.True(Math.Abs(preceding[0].Y - last[0].Y - transition) < 0.02d,
