@@ -462,11 +462,13 @@ internal sealed partial class DocxLayoutEngine
         DocxParagraph paragraph,
         double pendingAfterSpacing,
         double spacingScale,
-        bool resolveContextualContributions = true)
+        bool resolveContextualContributions = true,
+        bool allowSourceAffinedImages = false)
     {
         DocxEffectiveParagraphProperties effective = paragraph.EffectiveProperties;
         bool plainBoundary = resolveContextualContributions && previousParagraph is not null &&
-            IsPlainContextualSpacingParagraph(previousParagraph) && IsPlainContextualSpacingParagraph(paragraph);
+            IsPlainContextualSpacingParagraph(previousParagraph, allowSourceAffinedImages) &&
+            IsPlainContextualSpacingParagraph(paragraph, allowSourceAffinedImages);
         bool sameStyle = HasSameContextualSpacingStyle(previousParagraph, paragraph, resolveDefaultStyle: plainBoundary);
         bool suppressBefore = sameStyle && effective.Spacing.ContextualSpacing == true;
         bool suppressAfter = sameStyle && previousParagraph!.Spacing.ContextualSpacing == true;

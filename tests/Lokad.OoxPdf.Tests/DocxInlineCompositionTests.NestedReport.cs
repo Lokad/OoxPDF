@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Fonts;
@@ -16,6 +17,67 @@ internal static partial class DocxInlineCompositionTests
     {
         if (!OperatingSystem.IsWindows()) TestAssert.Skip("Independent compound report controls use installed Windows fonts.");
         CheckNestedReport(null);
+    }
+
+    public static void DocxNestedCellContextualSpacingIgnoresSourceAffinedPicture()
+    {
+        const string caption = "Figure caption: accepted calculation ratio.";
+        const string detail = "Detail: review the accepted ratio.";
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        foreach (var (mode, geometry) in new[]
+        {
+            (OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout),
+            (OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
+        })
+        {
+            PdfPage[] collapsed = Render(0, contextual: true);
+            PdfPage[] contextual = Render(960, contextual: true);
+            PdfPage[] unsuppressed = Render(960, contextual: false);
+            TestAssert.Equal(collapsed.Length, contextual.Length);
+            TestAssert.Equal(collapsed.Length, unsuppressed.Length);
+            foreach (string text in new[] { caption, detail })
+            {
+                double expected = Baseline(collapsed[0], text);
+                TestAssert.True(Math.Abs(expected - Baseline(contextual[0], text)) < .001d,
+                    "A same-style caption suppresses its predecessor's contextual gap around a source-owned picture.");
+                double unsuppressedAdvance = expected - Baseline(unsuppressed[0], text);
+                TestAssert.True(mode == OoxPdfDocxMarkupMode.Final
+                    ? Math.Abs(unsuppressedAdvance - 48d) < .001d : unsuppressedAdvance is > 30d and < 48d,
+                    "Disabling contextual spacing preserves the authored after-spacing.");
+            }
+            TestAssert.Equal(NestedLink(collapsed[0]), NestedLink(contextual[0]));
+            TestAssert.True(NestedLink(unsuppressed[0]).Destination != NestedLink(contextual[0]).Destination,
+                "The internal annotation follows its shifted target when the spacing is retained.");
+            foreach (var pages in new[] { collapsed, contextual, unsuppressed })
+            {
+                TestAssert.Equal(2, pages.Sum(page => page.Images.Sum(image =>
+                    Regex.Matches(page.Content, "/" + Regex.Escape(image.ResourceName) + @"\s+Do\b").Count)));
+                string text = DocxPageFootnoteNumberingTests.DecodeText(pages[0]).Normalize(NormalizationForm.FormKC);
+                TestAssert.Equal(2, text.Split("ratetime", StringSplitOptions.None).Length - 1);
+            }
+
+            PdfPage[] Render(int after, bool contextual)
+            {
+                var document = ReadMutation("Composition/composed-nested-navigation-report", mode, false, false, (xml, w, m) =>
+                {
+                    var figure = xml.Descendants(w + "tc").SelectMany(cell => cell.Elements(w + "p")).Single(paragraph =>
+                        paragraph.Descendants(w + "drawing").Any() && paragraph.Descendants(m + "oMath").Count() == 2);
+                    var properties = figure.Element(w + "pPr")!;
+                    var font = properties.Element(w + "rPr")!;
+                    properties.AddFirst(Spacing(after), new XElement(w + "contextualSpacing", new XAttribute(w + "val", contextual ? 1 : 0)));
+                    figure.AddAfterSelf(new XElement(w + "p", new XElement(w + "pPr", Spacing(0), new XElement(font)),
+                        new XElement(w + "r", new XElement(font), new XElement(w + "t", caption))));
+
+                    XElement Spacing(int value) => new(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", value));
+                });
+                var renderer = new DocxRenderer(resolver, mode, geometry);
+                return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+            }
+        }
+
+        static double Baseline(PdfPage page, string text) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+            .Single(show => show.Text.Trim() == text).Y;
+        static PdfLinkAnnotation NestedLink(PdfPage page) => page.Annotations.Single(link => link.Destination?.PageIndex == 0);
     }
 
     internal static void CheckNestedReport(IFontResolver? resolver)
