@@ -136,6 +136,7 @@ internal sealed partial class DocxLayoutEngine
             if (bodyElement is DocxTableElement tableElement)
             {
                 contentHeight += pendingSpacingAfter;
+                ClearStackedBoxFrame();
                 pendingSpacingAfter = 0d;
                 previousParagraph = null;
                 previousParagraphHasText = false;
@@ -184,6 +185,7 @@ internal sealed partial class DocxLayoutEngine
             DocxMidLinePlan? estimatePlan = null;
             if (textMeasurer is not null && TryGetStandaloneMath(paragraph, textWidth, paragraphSpacingScale, mathEquations, out var math))
             {
+                ClearStackedBoxFrame();
                 contentHeight += math.LineHeight * paragraphSpacingScale;
                 containsMath = true;
                 pendingSpacingAfter = spacingProfile.ParagraphAfterSpacing;
@@ -198,6 +200,7 @@ internal sealed partial class DocxLayoutEngine
             if (TryMeasureOrderedCellContent(cell, paragraph, paragraphs, measureContext, textWidth, fontSize, lineHeight,
                 out var orderedLines))
             {
+                ClearStackedBoxFrame();
                 contentHeight += orderedLines.Sum(line => line.OccupiedHeight);
                 containsMath |= orderedLines.Any(line => line.Fragments.Any(fragment => fragment.Math is not null));
                 pendingSpacingAfter = spacingProfile.ParagraphAfterSpacing;
@@ -212,6 +215,7 @@ internal sealed partial class DocxLayoutEngine
                 textSpans = CreateTextSpans(paragraph.Runs, pageNumber, pageCount);
                 if (textSpans.Count != 0)
                 {
+                    ClearStackedBoxFrame();
                     double textStartOffset = GetParagraphFirstLineTextStartOffset(paragraph, fontSize, textMeasurer, paragraphSpacingScale, defaultTabStopPoints);
                     double firstParagraphWidth = ResolveTableCellTextWrapWidth(cell, textWidth - textStartOffset - GetParagraphRightInset(paragraph, paragraphSpacingScale));
                     double continuationParagraphWidth = ResolveTableCellTextWrapWidth(cell, textWidth - GetParagraphTextStartOffset(paragraph, paragraphSpacingScale) - GetParagraphRightInset(paragraph, paragraphSpacingScale));
@@ -316,6 +320,11 @@ internal sealed partial class DocxLayoutEngine
             trailingAfter = Math.Min(trailingAfter, fullHeight - stackedBoxDepth);
         return new(fullHeight, minimumPictureOverlap)
         { TrailingAfterSpacing = trailingAfter, ContainsMath = containsMath };
+
+        void ClearStackedBoxFrame()
+        {
+            if (stackedBoxDepth > 0d) contentHeight = Math.Max(contentHeight, stackedBoxDepth);
+        }
     }
 
     private static double MeasureNestedTableHeight(
@@ -454,6 +463,7 @@ internal sealed partial class DocxLayoutEngine
             if (bodyElement is DocxTableElement tableElement)
             {
                 cursorY -= pendingSpacingAfter;
+                if (stackedBoxDepth > 0d) cursorY = Math.Min(cursorY, startBaselineY - stackedBoxDepth);
                 pendingSpacingAfter = 0d;
                 previousParagraph = null;
                 previousParagraphHasText = false;
@@ -575,6 +585,7 @@ internal sealed partial class DocxLayoutEngine
             DocxMidLinePlan? midLinePlan = null;
             if (measurer is not null && TryGetStandaloneMath(paragraph, textWidth, context.ParagraphSpacingScale, context.MathEquations, out var math))
             {
+                ClearStackedBoxFrame();
                 // Preserve a nominal paragraph fallback when the model has no
                 // recorded cell anchor; parsed empty runs normally carry it.
                 double mathBaselineAnchor = cellFirstBaselineInset > 0d ? cellFirstBaselineInset
@@ -597,6 +608,7 @@ internal sealed partial class DocxLayoutEngine
             if (TryMeasureOrderedCellContent(cell, paragraph, paragraphs, context, textWidth, fontSize, lineHeight,
                 out var orderedLines))
             {
+                ClearStackedBoxFrame();
                 for (int index = 0; index < orderedLines.Count; index++)
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();
@@ -643,6 +655,7 @@ internal sealed partial class DocxLayoutEngine
                 }
                 else
                 {
+                    ClearStackedBoxFrame();
                     DocxTextRun firstRun = paragraph.Runs[0];
                     double textStartOffset = GetParagraphFirstLineTextStartOffset(paragraph, fontSize, measurer, context.ParagraphSpacingScale, context.DefaultTabStopPoints);
                     double continuationTextStartOffset = GetParagraphTextStartOffset(paragraph, context.ParagraphSpacingScale);
@@ -950,6 +963,13 @@ internal sealed partial class DocxLayoutEngine
                         ParagraphBeforeSpacing = 0d, ParagraphAfterSpacing = 0d };
             }
             RecordDrawingAnchors();
+
+            void ClearStackedBoxFrame()
+            {
+                if (stackedBoxDepth <= 0d || terminalMark) return;
+                cursorY = Math.Min(cursorY, startBaselineY - stackedBoxDepth);
+                paragraphTop = cursorY + cellFirstBaselineInset;
+            }
 
             void RecordDrawingAnchors()
             {

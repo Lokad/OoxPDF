@@ -34,8 +34,53 @@ internal static partial class DocxInlineCompositionTests
             TestAssert.Equal(2, boxes.Count);
             TestAssert.True(Math.Abs(boxes[0].BoxTop - boxes[0].BoxHeight - boxes[1].BoxTop) < .001d,
                 "Zero paragraph spacing joins complete box frames without an extra gap.");
-            if (cell) TestAssert.True(Math.Abs(row!.Height - 84d) < .001d,
-                "Cell measurement reserves two36pt boxes and the12pt following line once.");
+            if (cell)
+            {
+                var placed = row!.Cells.Single();
+                var line = placed.TextLines.Single(text => text.Text.Trim() == "Following");
+                TestAssert.True(DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double bottom, out double top) &&
+                    Math.Abs(top - (boxes[1].BoxTop - boxes[1].BoxHeight)) < .001d && bottom >= placed.Y - .001d,
+                    "The following line starts below the complete boxes and fits the measured row.");
+            }
+        }
+    }
+
+    public static void DocxSplitCellsKeepStandaloneBoxesWithAdjacentParagraphs()
+    {
+        var box = new DocxInlineTextBox("1041400", "457200")
+        {
+            BodyElements = [new DocxParagraphElement(DocxTests.CreateDocxLayoutParagraph("Inside", 10d, 12d))]
+        };
+        var keepNext = DocxParagraphKeepRules.Empty with { KeepNext = true };
+        foreach (bool keepBefore in new[] { true, false })
+        {
+            var witnesses = Enumerable.Range(1, 10)
+                .Select(index => DocxTests.CreateDocxLayoutParagraph($"ROW {index}", 12d, 24d)).ToList();
+            var drawing = DocxTests.CreateDocxLayoutParagraph("", 12d, 24d, keepRules: keepBefore ? null : keepNext)
+                with { Runs = [], InlineTextBoxes = [box] };
+            const string label = "Kept with box";
+            var text = DocxTests.CreateDocxLayoutParagraph(label, 12d, 24d, keepRules: keepBefore ? keepNext : null);
+            witnesses.AddRange(keepBefore ? [text, drawing] : [drawing, text]);
+            var cell = new DocxTableCell(witnesses, null, null, null, null, [], DocxTableCellMargins.Empty);
+            var table = new DocxTable(null, [330d], [new DocxTableRow([cell], null)]);
+            var source = new DocxDocument(612d, 220d, 36d, 36d, 36d, 36d, DocxPageSettings.Empty, [], [], [], [new DocxTableElement(table)]);
+            var layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(source, new DocxTests.FamilyWidthTextMeasurer(), default);
+
+            var fragments = layout.Pages.Select(page => page.Items.OfType<DocxTableRowLayout>().Single().Cells.Single()).ToArray();
+            TestAssert.Equal(3, fragments.Length);
+            foreach (var early in fragments.Take(2))
+            {
+                TestAssert.Equal(0, early.InlineTextBoxes.Count);
+                TestAssert.True(early.TextLines.All(line => line.Text.Trim() != label),
+                    "The text in the keep group does not paint on a preceding page.");
+            }
+            var placed = fragments[2].InlineTextBoxes.Single();
+            var kept = fragments[2].TextLines.Single(line => line.Text.Trim() == label);
+            TestAssert.True(DocxInlineLineGeometry.TryGetOccupiedBounds(kept, out double bottom, out double top),
+                "The kept text has a measured line frame.");
+            TestAssert.True(keepBefore ? placed.BoxTop <= bottom + .001d : top <= placed.BoxTop - placed.BoxHeight + .001d,
+                "The source-owned text and box share a page without overlapping.");
         }
     }
 

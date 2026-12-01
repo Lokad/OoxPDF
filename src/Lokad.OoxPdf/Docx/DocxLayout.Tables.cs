@@ -10,6 +10,8 @@ namespace Lokad.OoxPdf.Docx;
 internal sealed partial class DocxLayoutEngine
 {
     private readonly record struct DocxCellSourceWindow(double Offset, double Height, int FirstLine, int LineCount, double LeadingInset);
+    private readonly record struct DocxCellAdmissionBand(double Top, double Bottom, int? Paragraph, int FirstLine, int LineCount,
+        bool IncludesStandaloneBox = false);
     private sealed record DocxCellOwnedRowFragment(double Height, IReadOnlyList<DocxCellSourceWindow> Cells)
     {
         public IReadOnlyList<DocxFootnoteHeadReservation> FootnoteReservations { get; init; } = [];
@@ -911,18 +913,20 @@ internal sealed partial class DocxLayoutEngine
                 // Unmatched collapsed/compound geometry keeps the prior fallback.
                 double naturalHeight = laidOutCells.Select((cell, index) => cell.UsedHeight + topInsets[index] + BottomInset(row.Cells[index], exposed: isTerminalSourceRow)).Max();
                 if (Math.Abs(naturalHeight - rowHeight) > .001d) return false;
-                var bounds = new List<(double Top, double Bottom, int FirstLine)>[laidOutCells.Count];
+                double emptyFrameHeight = maximumPageContentHeight - headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]) - finalBottomInset;
+                var bounds = new List<DocxCellAdmissionBand>[laidOutCells.Count];
                 for (int cellIndex = 0; cellIndex < laidOutCells.Count; cellIndex++)
                 {
                     var cell = laidOutCells[cellIndex];
                     if (!double.IsFinite(cell.UsedHeight) || cell.UsedHeight <= 0d) return false;
-                    var bands = new List<(double Top, double Bottom, int FirstLine)>(cell.TextLines.Count);
+                    var bands = new List<DocxCellAdmissionBand>(cell.TextLines.Count);
+                    bool hasStandaloneBoxes = false;
                     for (int lineIndex = 0; lineIndex < cell.TextLines.Count; lineIndex++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var line = cell.TextLines[lineIndex];
                         if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lower, out double upper)) return false;
-                        bands.Add((rowHeight - upper, rowHeight - lower, lineIndex));
+                        bands.Add(new(rowHeight - upper, rowHeight - lower, line.SourceParagraphIndex, lineIndex, 1));
                     }
                     if (cell.Boxes.Count != 0)
                     {
@@ -945,39 +949,46 @@ internal sealed partial class DocxLayoutEngine
                             if (lineIndices.TryGetValue((paragraph, box.SourceLineIndex), out int lineIndex))
                             {
                                 var line = bands[lineIndex];
-                                bands[lineIndex] = (Math.Min(line.Top, top), Math.Max(line.Bottom, top + box.BoxHeight), lineIndex);
+                                bands[lineIndex] = line with { Top = Math.Min(line.Top, top), Bottom = Math.Max(line.Bottom, top + box.BoxHeight) };
                             }
                             else
                             {
-                                // The drawing can consume source height even when the
-                                // paragraph emits no line. Keep-next chains still need
-                                // a boundary that accounts for their drawing-only owners.
                                 if (box.SourceLineIndex is not null ||
-                                    cell.Paragraphs[paragraph].EffectiveProperties.KeepRules.KeepNext == true ||
-                                    paragraph > 0 && cell.Paragraphs[paragraph - 1].EffectiveProperties.KeepRules.KeepNext == true)
+                                    row.IsHeader && (cell.Paragraphs[paragraph].EffectiveProperties.KeepRules.KeepNext == true ||
+                                        paragraph > 0 && cell.Paragraphs[paragraph - 1].EffectiveProperties.KeepRules.KeepNext == true))
                                     return false;
-                                bands.Add((top, top + box.BoxHeight, -1));
+                                bands.Add(new(top, top + box.BoxHeight, paragraph, 0, 0, IncludesStandaloneBox: true));
                             }
                         }
-                        if (bands.Count > cell.TextLines.Count)
+                        hasStandaloneBoxes = bands.Count > cell.TextLines.Count;
+                        if (hasStandaloneBoxes)
                             bands.Sort(static (a, b) => a.Top.CompareTo(b.Top));
                     }
                     if (bands.Count == 0) return false;
-                    double previousBottom = 0d;
                     int nextLine = 0;
+                    int previousParagraph = -1;
                     for (int bandIndex = 0; bandIndex < bands.Count; bandIndex++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var span = bands[bandIndex];
-                        if (!double.IsFinite(span.Top) || !double.IsFinite(span.Bottom)) return false;
-                        if (span.Top < previousBottom - .001d || span.Bottom > cell.UsedHeight + topInsets[cellIndex] + .001d) return false;
-                        if (span.FirstLine < 0)
-                            bands[bandIndex] = (span.Top, span.Bottom, nextLine);
-                        else
+                        if (!double.IsFinite(span.Top) || !double.IsFinite(span.Bottom) ||
+                            span.Bottom > cell.UsedHeight + topInsets[cellIndex] + .001d) return false;
+                        if (hasStandaloneBoxes && span.Paragraph is { } paragraph)
                         {
-                            if (span.FirstLine != nextLine) return false;
-                            nextLine++;
+                            if (paragraph < previousParagraph || paragraph >= cell.Paragraphs.Count) return false;
+                            previousParagraph = paragraph;
                         }
+                        if (span.LineCount == 0) bands[bandIndex] = span with { FirstLine = nextLine };
+                        else if (span.FirstLine != nextLine) return false;
+                        nextLine += span.LineCount;
+                    }
+                    if (hasStandaloneBoxes && !row.IsHeader)
+                        JoinDrawingKeepGroups(cell.Paragraphs, bands, emptyFrameHeight - topInsets[cellIndex]);
+                    double previousBottom = 0d;
+                    foreach (var span in bands)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (span.Top < previousBottom - .001d) return false;
                         previousBottom = span.Bottom;
                     }
                     bounds[cellIndex] = bands;
@@ -1020,23 +1031,24 @@ internal sealed partial class DocxLayoutEngine
                             cancellationToken.ThrowIfCancellationRequested();
                             end++;
                         }
-                        double emptyContentHeight = maximumPageContentHeight - topInsets[cellIndex] - finalBottomInset -
-                            headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]);
+                        double emptyContentHeight = emptyFrameHeight - topInsets[cellIndex];
                         int firstLine = bands[first].FirstLine;
                         int endLine = end == bands.Count ? cell.TextLines.Count : bands[end].FirstLine;
                         int keptEnd = ResolveKeepBoundary(cell.Paragraphs, cell.TextLines, firstLine, endLine, emptyContentHeight);
                         if (keptEnd != endLine)
                         {
                             if (row.IsHeader) return false;
-                            while (end > first && bands[end - 1].FirstLine >= keptEnd) end--;
+                            while (end > first &&
+                                (bands[end - 1].FirstLine >= keptEnd || bands[end - 1].FirstLine + bands[end - 1].LineCount > keptEnd))
+                                end--;
+                            endLine = end == bands.Count ? cell.TextLines.Count : bands[end].FirstLine;
                         }
                         if (end == first)
                         {
-                            int linesAfterBand = first + 1 == bands.Count ? cell.TextLines.Count : bands[first + 1].FirstLine;
                             double firstBandHeight = bands[first].Bottom - starts[cellIndex];
                             // A complete drawing can wait while another cell advances.
                             // A fragment with no progress in any cell still falls back.
-                            if (row.IsHeader || linesAfterBand != firstLine ||
+                            if (row.IsHeader || !bands[first].IncludesStandaloneBox ||
                                 firstBandHeight + continuationBottomInset > pageHeight + .001d) return false;
                             windows[cellIndex] = new(starts[cellIndex], 0d, firstLine, 0, 0d);
                             more = true;
@@ -1050,7 +1062,7 @@ internal sealed partial class DocxLayoutEngine
                         height = Math.Max(height, occupied);
                         // Source visibility excludes padding: a taller neighbor cannot expose
                         // the next object through the reserved bottom inset.
-                        windows[cellIndex] = new(starts[cellIndex], contentHeight, firstLine, keptEnd - firstLine,
+                        windows[cellIndex] = new(starts[cellIndex], contentHeight, firstLine, endLine - firstLine,
                             bands[first].Top - starts[cellIndex]);
                         starts[cellIndex] = cut;
                         nextBands[cellIndex] = end;
@@ -1063,6 +1075,35 @@ internal sealed partial class DocxLayoutEngine
                 }
                 fragments = result;
                 return result.Count > 1;
+            }
+
+            void JoinDrawingKeepGroups(IReadOnlyList<DocxParagraph> paragraphs, List<DocxCellAdmissionBand> bands, double capacity)
+            {
+                int write = 0;
+                for (int first = 0; first < bands.Count;)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var group = bands[first];
+                    int end = first + 1;
+                    int? paragraph = group.Paragraph;
+                    while (paragraph is { } owner && end < bands.Count && bands[end].Paragraph is { } next &&
+                        (next == owner || next == owner + 1 && paragraphs[owner].EffectiveProperties.KeepRules.KeepNext == true))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var band = bands[end++];
+                        group = group with { Bottom = Math.Max(group.Bottom, band.Bottom), LineCount = group.LineCount + band.LineCount,
+                            IncludesStandaloneBox = group.IncludesStandaloneBox || band.IncludesStandaloneBox };
+                        paragraph = next;
+                    }
+                    // Plain text uses its established keep and widow rules. A
+                    // fitting chain with a drawing also owns its complete frame.
+                    if (paragraph != group.Paragraph && group.IncludesStandaloneBox && group.Bottom - group.Top <= capacity + .001d)
+                        bands[write++] = group;
+                    else
+                        for (int index = first; index < end; index++) bands[write++] = bands[index];
+                    first = end;
+                }
+                bands.RemoveRange(write, bands.Count - write);
             }
 
             // A median pitch describes capacity, not the origin of every line.
