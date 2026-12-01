@@ -33,7 +33,9 @@ Crowded margins use compact previews and overflow summaries.
 
 Supported inline text, equations and pictures retain source order through body,
 table and supported static-story containers. Bookmarks, links and supported
-revision metadata preserve their owners. Inline bidirectional embeddings and
+revision metadata preserve their owners. Eligible header and footer paragraphs
+with automatic line spacing share the same-style contextual spacing rule.
+Inline bidirectional embeddings and
 overrides retain supported children in source order with an approximation warning,
 including when Word writes the wrapper inside an equation.
 External picture clicks can use the drawing frame or the selected picture's
@@ -134,6 +136,7 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
 - Uses authored slide dimensions and absolute shape/group transforms, supported
   slide/layout/master inheritance, themes, text, bullets, tables, pictures,
   fills, strokes, transparency and external/internal hyperlinks.
+  Direct run clicks take precedence over defaults authored in the same paragraph.
 - A picture without its own transform can use the frame from its matching
   indexed slide-layout placeholder. A slide shape with a local fill and no
   transform can paint in its inherited placeholder frame. Grouped shapes can
@@ -164,9 +167,10 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
 - Renders cached-data bar/column, line, area, pie/doughnut, scatter, bubble and radar
   charts, including supported axes, labels, legends and explicit styles. Scatter
   and bubble plots use ordinal X positions when X is omitted or authored as text.
-  Numeric chart-side caches supply the plotted values. Embedded workbooks provide source provenance and
-  row/column visibility; formulas are not recalculated and formula-only series
-  do not fall back to workbook values. Supported Value From Cells labels use
+  Numeric chart-side caches supply the plotted values. Embedded workbooks provide
+  source provenance and row/column visibility. An explicit chart title with an
+  empty cache can use the saved text of a single local cell. Formula-only series
+  require chart-side caches. Supported Value From Cells labels use
   their chart-side string caches, including under an ignorable namespace
   declaration. A field with a missing cache keeps its saved text.
 - Complete unique nonnegative series orders resolve within a plot. Missing,
