@@ -460,8 +460,9 @@ internal sealed partial class DocxRenderer
                 .Where(image => image.ContentType.Equals("image/svg+xml", StringComparison.OrdinalIgnoreCase))
                 .Select(image => image.Bytes).OfType<byte[]>(),
             resolver, (face, token) => LoadFontAsync(face, fontCache, token), diagnostics, cancellationToken).ConfigureAwait(false);
+        var withRepeatedPictures = DocxLayoutEngine.PlaceRepeatedHeaderPictures(first.Layout, context.WordCompatiblePrintScale, cancellationToken);
         return (first.Document, first.FontResources with { SvgTextFonts = svgFonts },
-            ReframeFloatingDrawings(first.Layout, context, cancellationToken));
+            ReframeFloatingDrawings(withRepeatedPictures, context, cancellationToken));
     }
 
     private static bool HasStaticPageCountDependency(DocxLayout layout, CancellationToken token)

@@ -508,10 +508,7 @@ internal sealed partial class DocxLayoutEngine
                 sourceBlocks.TryGetValue(blockIndex, out sourceBlock);
             }
             DocxDrawingTextFrame? textFrame = null;
-            bool cellWrapPicture = cellAnchor is not null && drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom &&
-                drawing.Image is { RotationDegrees: 0d } && OoxBoolean.IsTrue(drawing.LayoutInCellValue) &&
-                string.Equals(drawing.HorizontalRelativeFromValue, "character", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(drawing.EffectiveVerticalRelativeFromValue, "line", StringComparison.OrdinalIgnoreCase);
+            bool cellWrapPicture = cellAnchor is not null && IsCellWrapPicture(drawing);
             if (drawing.NeedsSourcePosition &&
                 (drawing.WrapKind == DocxFloatingWrapKind.None ||
                  drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom && (drawing.ParagraphOwner is null || cellWrapPicture)) &&
@@ -607,7 +604,7 @@ internal sealed partial class DocxLayoutEngine
                             cellCandidates.Add(measured.Cell.Cell, candidates = []);
                         candidates.Add(new(i, drawing, cellLine, band, measured));
                     }
-                    if (!sharesWidth || band.Bottom >= foreground.Y + foreground.Height || band.Top <= foreground.Y)
+                    if (!SharesCellForeground(exclusion, foreground))
                     {
                         layouts[i] = placed with { ApproximatesCellWrap = true };
                         continue;
@@ -646,6 +643,102 @@ internal sealed partial class DocxLayoutEngine
             }
         return layouts;
     }
+
+    private static bool IsCellWrapPicture(DocxFloatingDrawing drawing) =>
+        drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom && drawing.Image is { RotationDegrees: 0d } &&
+        OoxBoolean.IsTrue(drawing.LayoutInCellValue) &&
+        string.Equals(drawing.HorizontalRelativeFromValue, "character", StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(drawing.EffectiveVerticalRelativeFromValue, "line", StringComparison.OrdinalIgnoreCase);
+
+    internal static DocxLayout PlaceRepeatedHeaderPictures(DocxLayout layout, double scale, CancellationToken token)
+    {
+        Dictionary<DocxParagraphDrawingOwner, List<DocxFloatingDrawing>>? sources = null;
+        foreach (var original in layout.FloatingDrawings)
+        {
+            token.ThrowIfCancellationRequested();
+            var drawing = original.Drawing;
+            if (drawing.ParagraphOwner is not { } owner ||
+                drawing.Image is null || drawing.TextBoxBodyElements.Count != 0 ||
+                (drawing.WrapKind is not (null or DocxFloatingWrapKind.None) && !IsCellWrapPicture(drawing)))
+                continue;
+            sources ??= new();
+            if (!sources.TryGetValue(owner, out var drawings)) sources.Add(owner, drawings = []);
+            drawings.Add(drawing);
+        }
+        if (sources is null) return layout;
+
+        Dictionary<DocxFloatingDrawing, List<DocxFloatingDrawingLayout>>? repeats = null;
+        for (int pageIndex = 0; pageIndex < layout.Pages.Count; pageIndex++)
+        {
+            token.ThrowIfCancellationRequested();
+            var page = layout.Pages[pageIndex];
+            foreach (var item in page.Items)
+            {
+                token.ThrowIfCancellationRequested();
+                if (item is not DocxTableRowLayout { IsRepeatedHeader: true } row) continue;
+                Dictionary<DocxDrawingTextSource, DocxDrawingTextFrame>? textFrames = null;
+                Dictionary<DocxParagraphDrawingOwner, DocxTextLineLayout>? paragraphLines = null;
+                int? column = ResolveItemColumnIndex(page, row);
+                foreach (var (anchor, clip, _, cell, _) in EnumerateCellDrawingAnchors(row, null, token))
+                {
+                    if (!sources.TryGetValue(anchor.Owner, out var drawings)) continue;
+                    if (textFrames is null)
+                    {
+                        textFrames = new();
+                        paragraphLines = new();
+                        foreach (var (line, _) in DocxTableCellClipGeometry.EnumerateCellLines(row, null, token, includeDrawingFrames: true))
+                        {
+                            AddDrawingTextFrames(textFrames, page, pageIndex, line, token);
+                            if (line is { IsFirstParagraphLine: true, SourceParagraph: { } paragraph })
+                                foreach (var owner in paragraph.DrawingOwners)
+                                {
+                                    token.ThrowIfCancellationRequested();
+                                    paragraphLines.TryAdd(owner, line);
+                                }
+                        }
+                    }
+                    var bounds = new DocxLayoutSourceBlockBounds(pageIndex, pageIndex, column, anchor.Top, anchor.Bottom)
+                        { AnchorTextLine = paragraphLines!.GetValueOrDefault(anchor.Owner) };
+                    foreach (var drawing in drawings)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        DocxDrawingTextFrame? frame = drawing.TextSource is { } source && textFrames.TryGetValue(source, out var found)
+                            ? found : null;
+                        var copy = CreateFloatingDrawingLayout(drawing, page, pageIndex, pageIndex, pageIndex, column,
+                            bounds, story: null, pageCount: null, textMeasurer: null, WordDefaultTabStopPoints, scale,
+                            token, textFrame: frame);
+                        if (IsCellWrapPicture(drawing))
+                        {
+                            // Repeated rows already have their admitted height.
+                            // As for the source heading, keep a nonoverlapping band.
+                            bool clearsCell = frame is { } line && MeasureCellForeground(cell, token) is { } foreground &&
+                                TryMeasureCellPicture(copy, line, clip, scale, out var band) &&
+                                !SharesCellForeground(band, foreground);
+                            copy = clearsCell ? copy with { ApproximatesCellWrap = true } : OmitCellPicture(copy);
+                        }
+                        repeats ??= new(ReferenceEqualityComparer.Instance);
+                        if (!repeats.TryGetValue(drawing, out var copies)) repeats.Add(drawing, copies = []);
+                        copies.Add(copy);
+                    }
+                }
+            }
+        }
+        if (repeats is null) return layout;
+
+        // Keep document order as the tie-breaker for equal drawing z-orders.
+        var placements = new List<DocxFloatingDrawingLayout>(layout.FloatingDrawings.Count);
+        foreach (var original in layout.FloatingDrawings)
+        {
+            token.ThrowIfCancellationRequested();
+            placements.Add(original);
+            if (repeats.TryGetValue(original.Drawing, out var copies)) placements.AddRange(copies);
+        }
+        return layout with { FloatingDrawings = placements };
+    }
+
+    private static bool SharesCellForeground(PdfRectangle band, PdfRectangle foreground) =>
+        band.X < foreground.X + foreground.Width && band.X + band.Width > foreground.X &&
+        band.Y < foreground.Y + foreground.Height && band.Y + band.Height > foreground.Y;
 
     private static DocxFloatingDrawingLayout OmitCellPicture(DocxFloatingDrawingLayout drawing) => drawing with
     {
@@ -736,7 +829,7 @@ internal sealed partial class DocxLayoutEngine
         {
             token.ThrowIfCancellationRequested();
             var page = pages[pageIndex];
-            foreach (var (line, _) in DocxTableCellClipGeometry.EnumerateBodyLines(page, token))
+            foreach (var (line, _) in DocxTableCellClipGeometry.EnumerateBodyLines(page, token, includeDrawingFrames: true))
                 AddDrawingTextFrames(frames, page, pageIndex, line, token);
         }
         return frames;

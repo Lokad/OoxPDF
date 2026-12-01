@@ -1195,6 +1195,109 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxRepeatedHeadingPicturesUseEachAdmittedColumn()
+    {
+        const string uri = "https://example.invalid/repeated-heading-picture";
+        var source = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        const string relationshipsPart = "word/_rels/document.xml.rels";
+        var relationships = XElement.Parse(System.Text.Encoding.UTF8.GetString(source[relationshipsPart]));
+        relationships.Add(new XElement(relationships.Name.Namespace + "Relationship", new XAttribute("Id", "rIdLink"),
+            new XAttribute("Type", r.NamespaceName + "/hyperlink"), new XAttribute("Target", uri), new XAttribute("TargetMode", "External")));
+        source[relationshipsPart] = TestFixtures.Utf8(relationships.ToString(SaveOptions.DisableFormatting));
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (columns, scaled) in new[] { (false, false), (true, false), (false, true) })
+        {
+            var expected = Convert(columns, inline: true, scaled: scaled);
+            foreach (bool wrapped in new[] { false, true })
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var actual = Convert(columns, inline: false, wrapped, diagnostics.Add, scaled);
+                TestAssert.Equal(expected.Length, actual.Length);
+                TestAssert.True(actual.Length > 1, "The table must cross physical pages.");
+                TestAssert.True(diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
+                    "Every admitted heading positions its drawing.");
+                TestAssert.Equal(wrapped, diagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_CELL_PICTURE_WRAP"));
+                TestAssert.Equal(scaled, diagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_COMMENTS"));
+                for (int page = 0; page < actual.Length; page++)
+                {
+                    var links = actual[page].Annotations.Where(link => link.Uri == uri).OrderBy(link => link.X).ToArray();
+                    var control = expected[page].Annotations.Where(link => link.Uri == uri).OrderBy(link => link.X).ToArray();
+                    TestAssert.Equal(control.Length, links.Length);
+                    TestAssert.True(links.Length != 0, "Every admitted heading retains the linked rectangle.");
+                    if (!scaled)
+                        TestAssert.True(links.SequenceEqual(control), "The rects match the tab-positioned picture.");
+                    else
+                        TestAssert.True(links.All(link => link.Width is > 0d and < 20d), "Review scales the retained images.");
+                    var paints = actual[page].Images.Select(image => PaintedFrame(actual[page], image)).OrderBy(frame => frame[2]).ToArray();
+                    TestAssert.Equal(links.Length, paints.Length);
+                    for (int index = 0; index < links.Length; index++)
+                    {
+                        var link = links[index];
+                        TestAssert.True(new[] { link.Width, link.Height, link.X, link.Y }.Zip(paints[index],
+                            (rectangle, image) => Math.Abs(rectangle - image) < .003).All(near => near),
+                            "Each heading link follows the painted image.");
+                    }
+                }
+                if (columns)
+                    TestAssert.Equal(2, actual[0].Annotations.Count(link => link.Uri == uri));
+            }
+        }
+
+        PdfPage[] Convert(bool columns, bool inline, bool wrapped = false, Action<OoxPdfDiagnostic>? sink = null, bool scaled = false)
+        {
+            var parts = new Dictionary<string, byte[]>(source);
+            var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+            XElement body = document.Descendants(w + "body").Single();
+            XElement section = body.Element(w + "sectPr")!;
+            section.Element(w + "pgSz")!.SetAttributeValue(w + "h", 4400);
+            string[] edges = ["top", "bottom", "left", "right"];
+            foreach (string edge in edges) section.Element(w + "pgMar")!.SetAttributeValue(w + edge, 720);
+            if (columns) section.Add(new XElement(w + "cols", new XAttribute(w + "num", 2), new XAttribute(w + "space", 480)));
+            XElement anchor = body.Descendants(wp + "anchor").Single();
+            foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
+            anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 20 * 12700), new XAttribute("cy", 12 * 12700));
+            anchor.Element(wp + "positionH")!.ReplaceWith(Position("positionH", "character", 100 * 12700));
+            anchor.Element(wp + "positionV")!.ReplaceWith(Position("positionV", "line", 91440));
+            anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + (wrapped ? "wrapTopAndBottom" : "wrapNone")),
+                new XElement(wp + "docPr", new XAttribute("id", 1), new XAttribute("name", "Heading picture"),
+                    new XElement(a + "hlinkClick", new XAttribute(r + "id", "rIdLink"))));
+            XElement picture = inline ? new XElement(wp + "inline", anchor.Element(wp + "extent"), anchor.Element(wp + "docPr"),
+                anchor.Element(a + "graphic")) : new XElement(anchor);
+            var run = new XElement(w + "r", new XElement(w + "drawing", picture));
+            var heading = Paragraph("HEADING");
+            if (inline)
+            {
+                heading.Element(w + "pPr")!.Add(new XElement(w + "tabs", new XElement(w + "tab",
+                    new XAttribute(w + "val", "left"), new XAttribute(w + "pos", 2000))));
+                heading.Add(new XElement(w + "r", new XElement(w + "tab")), run);
+            }
+            else heading.Element(w + "pPr")!.AddAfterSelf(run);
+            var table = new XElement(w + "tbl",
+                new XElement(w + "tblPr", Width("tblW", 3000), new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed")),
+                    new XElement(w + "tblCellMar", edges.Select(edge => Width(edge, 0)))),
+                new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", 3000))),
+                new XElement(w + "tr", new XElement(w + "trPr", new XElement(w + "tblHeader")), new XElement(w + "tc", heading)),
+                new XElement(w + "tr", new XElement(w + "tc", Enumerable.Range(1, 15).Select(line => Paragraph($"BODY {line}")))));
+            body.ReplaceNodes(table, section);
+            if (scaled) AddPrintedCommentAfter(table, parts);
+            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+            return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver,
+                scaled ? OoxPdfDocxMarkupMode.AllMarkup : OoxPdfDocxMarkupMode.Final,
+                scaled ? OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup : OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout, sink);
+        }
+
+        XElement Position(string axis, string frame, int emu) =>
+            new(wp + axis, new XAttribute("relativeFrom", frame), new XElement(wp + "posOffset", emu));
+        XElement Width(string name, int twips) => new(w + name, new XAttribute(w + "w", twips), new XAttribute(w + "type", "dxa"));
+        XElement Paragraph(string text) => new(w + "p", new XElement(w + "pPr", new XElement(w + "spacing",
+            new XAttribute(w + "before", 0), new XAttribute(w + "after", 0), new XAttribute(w + "line", 480),
+            new XAttribute(w + "lineRule", "exact"))), new XElement(w + "r", new XElement(w + "t", text)));
+    }
+
     public static void DocxRectangularSideWrapResumesSourceAtBothBandEdges()
     {
         var parts = ReadParts(CreateDocument());

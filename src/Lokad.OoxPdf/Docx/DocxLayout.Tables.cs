@@ -2148,10 +2148,11 @@ internal sealed partial class DocxLayoutEngine
         double paragraphSpacingScale,
         DocxTableCellTextLinesMemo? cellMemo = null,
         double? admittedHeight = null,
-        DocxPageNumber? fieldPageNumber = null)
+        DocxPageNumber? fieldPageNumber = null,
+        bool isRepeatedHeader = false)
     {
         double rowHeight = admittedHeight ?? rowHeights[rowIndex];
-        currentItems.Add(CreateTableRowLayout(
+        var placed = CreateTableRowLayout(
             table,
             tableContext,
             row,
@@ -2174,7 +2175,8 @@ internal sealed partial class DocxLayoutEngine
             cellMemo: cellMemo,
             adjustAtLeastBodySpacing: true,
             fieldPageNumber: fieldPageNumber,
-            previousRow: currentItems.LastOrDefault() as DocxTableRowLayout));
+            previousRow: currentItems.LastOrDefault() as DocxTableRowLayout);
+        currentItems.Add(isRepeatedHeader ? placed with { IsRepeatedHeader = true } : placed);
         cursorY -= rowHeight;
     }
 
@@ -2317,7 +2319,8 @@ internal sealed partial class DocxLayoutEngine
             cancellationToken.ThrowIfCancellationRequested();
             AddTableRowLayout(table, frame.Context, headerRow, headerRowIndex, frame.RowHeights, frame.EffectiveColumns,
                 frame.Scale, textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, paragraphSpacingScale,
-                fieldPageNumber: ResolveTableHeaderPageNumber(headerRowIndex, null, headerSourcePages));
+                fieldPageNumber: ResolveTableHeaderPageNumber(headerRowIndex, null, headerSourcePages),
+                isRepeatedHeader: true);
         }
         return frame;
     }

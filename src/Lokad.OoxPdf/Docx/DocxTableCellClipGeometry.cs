@@ -76,19 +76,19 @@ internal static class DocxTableCellClipGeometry
     // frame. Missing measurements, merged ownership and clipped lines keep the
     // existing fallback; typography callers do not acquire this broader scope.
     internal static IEnumerable<(DocxTextLineLayout Line, DocxTableCellClipSnapshot? Clip)> EnumerateBodyLines(
-        DocxLayoutPage page, CancellationToken token)
+        DocxLayoutPage page, CancellationToken token, bool includeDrawingFrames = false)
     {
         foreach (var item in page.Items)
         {
             token.ThrowIfCancellationRequested();
             if (item is DocxTextLineLayout line) yield return (line, null);
             else if (item is DocxTableRowLayout row)
-                foreach (var owner in EnumerateCellLines(row, null, token)) yield return owner;
+                foreach (var owner in EnumerateCellLines(row, null, token, includeDrawingFrames)) yield return owner;
         }
     }
 
     internal static IEnumerable<(DocxTextLineLayout Line, DocxTableCellClipSnapshot? Clip)> EnumerateCellLines(
-        DocxTableRowLayout row, DocxTableCellClipSnapshot? parent, CancellationToken token)
+        DocxTableRowLayout row, DocxTableCellClipSnapshot? parent, CancellationToken token, bool includeDrawingFrames = false)
     {
         foreach (var cell in row.Cells)
         {
@@ -101,13 +101,28 @@ internal static class DocxTableCellClipGeometry
             {
                 token.ThrowIfCancellationRequested();
                 if (DocxInlineLineGeometry.IsNonPaintingSourceCarrier(line)) continue;
-                if (DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double bottom, out double top) &&
-                    ContainsVerticalRange(clip, bottom, top))
+                if ((DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double bottom, out double top) &&
+                     ContainsVerticalRange(clip, bottom, top)) ||
+                    (includeDrawingFrames && ContainsDrawingFrames(line, clip, token)))
                     yield return (line, clip);
             }
             foreach (var nested in cell.NestedRows)
-                foreach (var owner in EnumerateCellLines(nested, clip, token)) yield return owner;
+                foreach (var owner in EnumerateCellLines(nested, clip, token, includeDrawingFrames)) yield return owner;
         }
+    }
+
+    private static bool ContainsDrawingFrames(DocxTextLineLayout line, DocxTableCellClipSnapshot clip, CancellationToken token)
+    {
+        // A drawing's measured line reference can fit the cell even when
+        // the occupied typography strut has a different printed inset.
+        if (line.DrawingTextPositions.Count == 0 || line.LineHeight is not > 0d) return false;
+        foreach (var position in line.DrawingTextPositions)
+        {
+            token.ThrowIfCancellationRequested();
+            double top = line.BaselineY + position.BaselineInset;
+            if (!ContainsVerticalRange(clip, top - line.LineHeight.Value, top)) return false;
+        }
+        return true;
     }
 
     internal static bool ContainsSegment(DocxTableCellClipSnapshot? clip, DocxTextSegmentLayout segment)

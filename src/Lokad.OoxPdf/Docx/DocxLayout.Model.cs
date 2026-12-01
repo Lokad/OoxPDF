@@ -331,6 +331,7 @@ internal sealed record DocxTableRowLayout(
     // Set only by the complete, simple review-table projection. Positions are
     // already in printed coordinates; border widths still need this scale.
     public double ReviewBorderPrintScale { get; init; } = 1d;
+    public bool IsRepeatedHeader { get; init; }
     public IReadOnlyList<DocxFootnoteHeadReservation> FootnoteReservations { get; init; } = [];
     public IReadOnlyList<DocxBookmarkAnchor>? BookmarkAnchors { get; init; }
 }
