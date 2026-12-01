@@ -7369,6 +7369,7 @@
   ],
   "pptx-fallback-hyperlinks": [
       "=PptxVerticalClipRetainsExplicitHorizontalOverflowInkAndLinks",
+      "=PptxFixedSlideActionsTargetEmittedPages",
       "PptxChartTitleExternalHyperlinkEmitsUriAnnotation",
       "PptxChartTitleHyperlinkActionIsDiagnosed",
       "PptxChartTitleMissingRelationshipIsDiagnosed",
@@ -8576,6 +8577,7 @@
   ],
   "docx-math-editing-markers": [
     "DocxMathEditingMarkers",
+    "=PortableRenderingMathRunsIgnoreWordBoldAndItalic",
     "=DocxNativeStoredHiddenNaryArgumentsReassignLiteralRoles",
     "=DocxDisabledMathEffectsKeepControlAndArgumentPaint",
     "=DocxPairedScriptsKeepPaintWhenAlignmentIsDisabled",

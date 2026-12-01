@@ -104,6 +104,8 @@ Native equations support bounded common OMML: runs, bar, skewed and linear
 fractions, no-bar stacks, scripts, roots, delimiters, n-ary operators and
 supported arrays/matrices. Plain grouping boxes preserve their operands.
 Stored literal content in hidden n-ary limits uses Word's visible argument roles.
+Mathematical runs use OMML styling. Normal-text equation runs retain Word run
+bold and italic formatting.
 Standalone accents and bars are unsupported. Structural
 pieces can use PDF ActualText. Literal math operators keep their symbols and use
 ordinary spacing. Visible phantoms with transparent operator spacing and unchanged
@@ -141,8 +143,9 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   fills, strokes, transparency and external/internal hyperlinks.
   An explicit master color-map selection uses the slide's owning master map.
   Direct run clicks take precedence over defaults authored in the same paragraph.
-  Next Slide clicks target the next emitted PDF page. If no such page exists,
-  the converter reports an unsupported hyperlink action.
+  First, Previous, Next and Last Slide clicks target emitted PDF pages. A
+  missing previous or next page, Last Slide Viewed and End Show report an
+  unsupported hyperlink action.
 - A picture without its own transform can use the frame from its matching
   indexed slide-layout placeholder. A slide shape with a local fill and no
   transform can paint in its inherited placeholder frame. Grouped shapes can
