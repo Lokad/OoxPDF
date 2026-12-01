@@ -220,6 +220,7 @@ internal sealed class PdfDocumentWriter
         await writer.WriteObjectAsync(1, "<< /Type /Catalog /Pages 2 0 R >>\n").ConfigureAwait(false);
         await writer.WriteObjectAsync(2, BuildPagesObject()).ConfigureAwait(false);
 
+        int nextAnnotationObject = numbers.FirstAnnotationObject;
         for (int i = 0; i < pages.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -228,7 +229,8 @@ internal sealed class PdfDocumentWriter
             PdfPage page = pages[i];
 
             await writer.WriteObjectAsync(pageObjectNumber, FormattableString.Invariant(
-                $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {FormatNumber(page.Width)} {FormatNumber(page.Height)}] /Contents {contentObjectNumber} 0 R /Resources {BuildResources(page)}{BuildPageAnnotations(numbers.AnnotationObjectsByPage[i])} >>\n")).ConfigureAwait(false);
+                $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {FormatNumber(page.Width)} {FormatNumber(page.Height)}] /Contents {contentObjectNumber} 0 R /Resources {BuildResources(page)}{BuildPageAnnotations(nextAnnotationObject, page.Annotations.Count)} >>\n")).ConfigureAwait(false);
+            nextAnnotationObject += page.Annotations.Count;
             int contentLength = await staging.GetPageLengthAsync(pageEntries[i], cancellationToken).ConfigureAwait(false);
             await writer.WriteContentStreamHeaderAsync(contentObjectNumber, contentLength).ConfigureAwait(false);
             await CopyStagedContentAsync(writer, staging, pageEntries[i], contentLength, cancellationToken).ConfigureAwait(false);
@@ -287,15 +289,14 @@ internal sealed class PdfDocumentWriter
             await writer.WriteContentStreamTrailerAsync().ConfigureAwait(false);
         }
 
-        for (int pageIndex = 0; pageIndex < pages.Count; pageIndex++)
+        nextAnnotationObject = numbers.FirstAnnotationObject;
+        foreach (PdfPage page in pages)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            int[] annotationObjects = numbers.AnnotationObjectsByPage[pageIndex];
-            IReadOnlyList<PdfLinkAnnotation> annotations = pages[pageIndex].Annotations;
-            for (int annotationIndex = 0; annotationIndex < annotations.Count; annotationIndex++)
+            foreach (PdfLinkAnnotation annotation in page.Annotations)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await WriteLinkAnnotationObjectAsync(writer, annotations[annotationIndex], annotationObjects[annotationIndex], pages.Count).ConfigureAwait(false);
+                await WriteLinkAnnotationObjectAsync(writer, annotation, nextAnnotationObject++, pages.Count).ConfigureAwait(false);
             }
         }
 
@@ -341,22 +342,22 @@ internal sealed class PdfDocumentWriter
             return builder.ToString();
         }
 
-        string BuildPageAnnotations(IReadOnlyList<int> annotationObjects)
+        static string BuildPageAnnotations(int firstObject, int count)
         {
-            if (annotationObjects.Count == 0)
+            if (count == 0)
             {
                 return string.Empty;
             }
 
             var builder = new StringBuilder(" /Annots [");
-            for (int i = 0; i < annotationObjects.Count; i++)
+            for (int i = 0; i < count; i++)
             {
                 if (i > 0)
                 {
                     builder.Append(' ');
                 }
 
-                builder.Append(CultureInfo.InvariantCulture, $"{annotationObjects[i]} 0 R");
+                builder.Append(CultureInfo.InvariantCulture, $"{firstObject + i} 0 R");
             }
 
             builder.Append(']');
@@ -544,8 +545,7 @@ internal sealed class PdfDocumentWriter
 
     private static async ValueTask WriteImageObjectsAsync(PdfObjectWriter writer, PdfImageXObject image, ImageObjectNumbers objects)
     {
-        // R06: retained image resources accumulate across embedded images (soft masks
-        // ride the same path); charge encoded bytes as they serialize.
+        // Count encoded image and soft-mask payloads against the serialized-image limit.
         OoxConversionBudget.Current?.ChargePdfImageBytes(checked((long)image.Bytes.Length + (image.Alpha?.Length ?? 0)));
         string smask = objects.SoftMask is null ? string.Empty : FormattableString.Invariant($" /SMask {objects.SoftMask.Value} 0 R");
         string decode = image.InvertedCmyk ? " /Decode [1 0 1 0 1 0 1 0]" : string.Empty;
@@ -792,7 +792,7 @@ internal sealed class PdfDocumentWriter
         IReadOnlyDictionary<string, int> PatternObjects,
         IReadOnlyDictionary<string, int> ShadingPatternObjects,
         IReadOnlyDictionary<PdfTransparencyGroup, int> GroupObjects,
-        IReadOnlyList<int[]> AnnotationObjectsByPage,
+        int FirstAnnotationObject,
         int ObjectCount,
         int? InfoObjectNumber);
 
@@ -851,7 +851,8 @@ internal sealed class PdfDocumentWriter
 
 
     private static PdfDocumentNumbers AssignDocumentNumbers(PdfDocumentPlan plan, IReadOnlyList<PdfPage> pages, DateTimeOffset? creationDate, CancellationToken cancellationToken)
-    {        int fontObjectBase = 3 + pages.Count * 2;
+    {
+        int fontObjectBase = 3 + pages.Count * 2;
         int nextFontObject = fontObjectBase;
         var fontObjects = new Dictionary<string, FontObjectNumbers>(StringComparer.Ordinal);
         for (int i = 0; i < plan.Fonts.Count; i++)
@@ -921,18 +922,11 @@ internal sealed class PdfDocumentWriter
             groupObjects.Add(plan.Groups[i], groupObjectBase + i);
         }
         int annotationObjectBase = groupObjectBase + plan.Groups.Count;
-        var annotationObjectsByPage = new List<int[]>(pages.Count);
         int nextAnnotationObject = annotationObjectBase;
         foreach (PdfPage page in pages)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var annotationObjects = new int[page.Annotations.Count];
-            for (int i = 0; i < annotationObjects.Length; i++)
-            {
-                annotationObjects[i] = nextAnnotationObject++;
-            }
-
-            annotationObjectsByPage.Add(annotationObjects);
+            nextAnnotationObject += page.Annotations.Count;
         }
 
         int objectCount = nextAnnotationObject - 1;
@@ -943,7 +937,7 @@ internal sealed class PdfDocumentWriter
             objectCount = nextAnnotationObject - 1;
         }
 
-        return new PdfDocumentNumbers(fontObjects, fallbackFontObjects, imageObjects, shadingObjects, patternObjects, shadingPatternObjects, groupObjects, annotationObjectsByPage, objectCount, infoObjectNumber);
+        return new PdfDocumentNumbers(fontObjects, fallbackFontObjects, imageObjects, shadingObjects, patternObjects, shadingPatternObjects, groupObjects, annotationObjectBase, objectCount, infoObjectNumber);
     }
     private readonly record struct FontObjectNumbers(int Type0, int CidFont, int Descriptor, int FontFile, int ToUnicode, int? CidToGidMap);
 

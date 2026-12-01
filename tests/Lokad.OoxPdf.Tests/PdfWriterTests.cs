@@ -322,24 +322,26 @@ internal static partial class PdfWriterTests
 
     public static void WritesLinkAnnotations()
     {
-        var page = new PdfPage(
-            200,
-            200,
-            string.Empty,
-            [],
-            [],
-            [],
-            [],
-            [],
+        var first = new PdfPage(200, 200, annotations:
             [PdfLinkAnnotation.ToUri(10, 20, 30, 40, "https://example.invalid/a?b=(c)\\d")]);
+        var third = new PdfPage(200, 200, annotations:
+        [
+            PdfLinkAnnotation.ToDestination(15, 20, 30, 40, new PdfLinkDestination(0, null, 180, null)),
+            PdfLinkAnnotation.ToUri(20, 20, 30, 40, "https://example.invalid/another")
+        ]);
 
-        string pdf = WritePdfText([page]);
+        string pdf = WritePdfText([first, new PdfPage(200, 200), third]);
 
-        TestAssert.Contains("/Annots [5 0 R]", pdf);
-        TestAssert.Contains("/Type /Annot /Subtype /Link", pdf);
-        TestAssert.Contains("/Rect [10 20 40 60]", pdf);
-        TestAssert.Contains("/Border [0 0 0]", pdf);
-        TestAssert.Contains(@"/A << /S /URI /URI (https://example.invalid/a?b=\(c\)\\d) >>", pdf);
+        TestAssert.Contains("/Annots [9 0 R]", ReadObject(pdf, "3"));
+        TestAssert.DoesNotContain("/Annots", ReadObject(pdf, "5"));
+        TestAssert.Contains("/Annots [10 0 R 11 0 R]", ReadObject(pdf, "7"));
+        string link = ReadObject(pdf, "9");
+        TestAssert.Contains("/Type /Annot /Subtype /Link", link);
+        TestAssert.Contains("/Rect [10 20 40 60]", link);
+        TestAssert.Contains("/Border [0 0 0]", link);
+        TestAssert.Contains(@"/A << /S /URI /URI (https://example.invalid/a?b=\(c\)\\d) >>", link);
+        TestAssert.Contains("/Dest [3 0 R /XYZ null 180 null]", ReadObject(pdf, "10"));
+        TestAssert.Contains("/URI (https://example.invalid/another)", ReadObject(pdf, "11"));
     }
 
     public static void LinkAnnotationFactoriesEnforceSingleTarget()
