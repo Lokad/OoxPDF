@@ -339,7 +339,10 @@ internal static class DocxRepeatedTableHeaderTests
     public static void DocxSplitTableRowKeepsRowsOfOversizedChildTable() =>
         AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12);
 
-    private static void AssertTableRowKeepsCompleteMathAndFollowingProse(bool nested, int additionalChildRows = 0)
+    public static void DocxSplitTableRowKeepsRowsOfBorderedChildTable() =>
+        AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true);
+
+    private static void AssertTableRowKeepsCompleteMathAndFollowingProse(bool nested, int additionalChildRows = 0, bool childGrid = false)
     {
         var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
         foreach (var geometry in Modes)
@@ -367,6 +370,13 @@ internal static class DocxRepeatedTableHeaderTests
                     {
                         var properties = new XElement(table.Element(w + "tblPr")!);
                         properties.Element(w + "tblW")!.SetAttributeValue(w + "w", "4800");
+                        if (childGrid)
+                        {
+                            properties.Element(w + "tblBorders")?.Remove();
+                            properties.Add(new XElement(w + "tblBorders",
+                                new[] { "top", "left", "bottom", "right", "insideH", "insideV" }.Select(edge =>
+                                    new XElement(w + edge, new XAttribute(w + "val", "single"), new XAttribute(w + "sz", "12")))));
+                        }
                         int beforeCount = additionalChildRows / 3;
                         formula.ReplaceWith(new XElement(w + "tbl", properties,
                             new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", "4800"))),

@@ -1227,7 +1227,12 @@ internal sealed partial class DocxLayoutEngine
                     foreach (var childCell in childRow.Cells)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        double edge = childCell.VisualCell.Borders.Select(DocxTableBorderGeometry.ResolveVisibleWidth).DefaultIfEmpty().Max();
+                        var borders = childCell.VisualCell.Borders;
+                        // Solid borders share the cut between complete rows. The
+                        // painter resolves the exposed edges on each page.
+                        double edge = singleRow && borders.All(border => DocxTableBorderGeometry.Classify(border.Value)
+                            is DocxTableBorderKind.Single or DocxTableBorderKind.Suppressed)
+                            ? 0d : borders.Select(DocxTableBorderGeometry.ResolveVisibleWidth).DefaultIfEmpty().Max();
                         bottom = Math.Min(bottom, childCell.Y - edge);
                         top = Math.Max(top, childCell.Y + childCell.Height + edge);
                     }
