@@ -50,6 +50,8 @@ across row continuations and move with adjacent paragraphs in a keep group.
 Oversized boxes with measured child geometry can continue between complete
 lines, pictures and fitting child tables. A picture and its intersecting text
 share a continuation window. Each fitting child table stays together.
+An oversized stacked box can continue independently of the measured line
+above it when their measured frames are disjoint.
 Oversized or unmeasured children use the ordinary fragment fallback.
 
 Symbol runs retain printable BMP character codes and their declared font.
