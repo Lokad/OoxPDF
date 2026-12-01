@@ -629,23 +629,46 @@ internal static class DocxNativeMathTests
         }
     }
 
-    public static void DocxNativeStoredHiddenNaryArgumentsRetainCompleteSourceFallback()
+    public static void DocxNativeStoredHiddenNaryArgumentsReassignLiteralRoles()
     {
-        RequireMathFont();
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true),
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
         foreach (string mode in new[] { "display", "inline" })
-        foreach (string kind in new[] { "sum-lower", "product-upper", "sum-both" })
+        foreach (var (kind, operatorText, roleOrder) in new[]
+        {
+            ("sum-lower", "∑", "i=1n"), ("product-upper", "∏", "nx"), ("sum-both", "∑", "i=1nx")
+        })
         {
             var source = NamedFixture($"docx-omml-nary-hidden-{mode}-{kind}");
             var equation = source.Paragraphs.SelectMany(p => p.Equations).Single();
             var nary = (DocxMathNary)equation.Content.Children.Single();
-            TestAssert.True(nary.Subscript.Children.Count > 0 && nary.Superscript.Children.Count > 0 &&
-                !DocxMathLayout.TryGetRuns(equation, CancellationToken.None, out _), "Stored hidden arguments stay in typed source without claiming omission is correct.");
+            TestAssert.True(DocxMathLayout.TryGetRuns(equation, CancellationToken.None, out var runs),
+                "The complete reassigned formula participates in font discovery.");
+            foreach (var row in new[] { nary.Subscript, nary.Superscript, nary.Body })
+                TestAssert.Equal(1, runs.Count(run => ReferenceEquals(run.Run, row.Children.Single())));
+            TestAssert.True(ReferenceEquals(nary, DocxMathLayout.GetControlSources(equation, CancellationToken.None).Single()),
+                "The parsed operator remains the sole metric and paint owner.");
+
             var diagnostics = new List<OoxPdfDiagnostic>();
-            var pages = Renderer().RenderPagesAsync(source, diagnostics.Add, CancellationToken.None).ToBlockingEnumerable().ToArray();
-            TestAssert.True(pages.All(page => page.Fonts.All(font => !font.ResourceName.StartsWith("Eq", StringComparison.Ordinal))),
-                "A stored hidden argument cannot produce partial equation font resources.");
-            TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_UNSUPPORTED_EQUATION") && diagnostics.All(d => d.Id != "DOCX_APPROXIMATED_EQUATION"),
-                "Word's reassigned stored text needs its own profile; no partial native painting is published.");
+            var page = renderer.RenderPagesAsync(source, diagnostics.Add, CancellationToken.None).ToBlockingEnumerable().Single();
+            var glyphs = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true,
+                fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal)).ToArray();
+            TestAssert.Equal(6, glyphs.Length);
+            TestAssert.Equal(1, glyphs.Count(g => g.Text == operatorText));
+            var cluster = roleOrder.Select(symbol => glyphs.Single(g =>
+                g.Text.Normalize(NormalizationForm.FormKC) == symbol.ToString())).ToArray();
+            for (int i = 1; i < cluster.Length; i++)
+                TestAssert.True(cluster[i - 1].X < cluster[i].X && Math.Abs(cluster[i - 1].Y - cluster[i].Y) < .001d &&
+                    cluster[i - 1].Size == cluster[i].Size, "Reassigned content paints in the evidenced role order and size.");
+            var body = glyphs.Single(g => g.Text.Normalize(NormalizationForm.FormKC) == "x");
+            if (kind == "sum-lower")
+                TestAssert.True(cluster[0].Y > body.Y && cluster[0].Size < body.Size, "The lower text joins the surviving upper script.");
+            else if (kind == "product-upper")
+                TestAssert.True(glyphs.Single(g => g.Text.Normalize(NormalizationForm.FormKC) == "i").Y < body.Y,
+                    "The visible lower script keeps its original role.");
+            TestAssert.Contains("Following prose.", DocxPageFootnoteNumberingTests.DecodeText(page));
+            TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_EQUATION") &&
+                diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"), "All six glyphs paint through the native math path.");
         }
     }
 

@@ -18,8 +18,9 @@ internal static partial class DocxMathLayout
         { HasUnsupportedProperties: false, LimitLocationValue: null or "undOvr" or "subSup" } nary &&
         (nary.CharacterValue is "\u2211" or "\u220F" || IsSupportedIntegral(nary.CharacterValue)) &&
         NaryLimitLocation(equation, nary) is "undOvr" or "subSup" &&
-        (nary.SubscriptHiddenValue != true || IsEmptyLiteralArgument(nary.Subscript, token)) &&
-        (nary.SuperscriptHiddenValue != true || IsEmptyLiteralArgument(nary.Superscript, token)) &&
+        (nary.SubscriptHiddenValue != true || SupportsHiddenNaryArgument(nary.Subscript,
+            nary.SuperscriptHiddenValue == true ? nary.Body : nary.Superscript, token)) &&
+        (nary.SuperscriptHiddenValue != true || SupportsHiddenNaryArgument(nary.Superscript, nary.Body, token)) &&
         (nary.ControlText is null || DocxMathRowLayout.HasSupportedTextFormatting(nary.ControlText, allowBold: false)) ? nary : null;
 
     private static string? NaryLimitLocation(DocxEquation equation, DocxMathNary nary) =>
@@ -30,10 +31,59 @@ internal static partial class DocxMathLayout
     // Admission and document-default ownership use the same bounded family.
     private static bool IsSupportedIntegral(string? character) => character is "\u222B" or "\u222C" or "\u222D";
 
-    // Word reassigns stored nonempty hidden arguments into visible roles.
-    // Only a truly empty supported literal argument may be omitted here.
-    private static bool IsEmptyLiteralArgument(DocxMathRow row, CancellationToken token) =>
-        DocxMathRowLayout.TryGetRenderCodePoints(row, token, out var points, out _, allowArgumentSize: true) && points.Count == 0;
+    private static bool SupportsHiddenNaryArgument(DocxMathRow argument, DocxMathRow destination, CancellationToken token)
+    {
+        if (!DocxMathRowLayout.TryGetRenderCodePoints(argument, token, out var points, out _, allowArgumentSize: true))
+            return false;
+        return points.Count == 0 || HasStoredNaryText(argument, token) &&
+            IsReassignableNaryRow(argument) && IsReassignableNaryRow(destination);
+
+        bool IsReassignableNaryRow(DocxMathRow row)
+        {
+            if (!row.HasSupportedProperties || row.Bookmarks.Count != 0 || row.Hyperlink is not null) return false;
+            foreach (var child in row.Children)
+            {
+                token.ThrowIfCancellationRequested();
+                if (child is not DocxMathRun { Hyperlink: null } run || run.Text.Revision is not null ||
+                    run.Text.Revisions.Count != 0 || !DocxMathRowLayout.HasSupportedStyle(run)) return false;
+            }
+            return true;
+        }
+    }
+
+    private static bool HasStoredNaryText(DocxMathRow argument, CancellationToken token)
+    {
+        foreach (var child in argument.Children)
+        {
+            token.ThrowIfCancellationRequested();
+            if (child is DocxMathRun run && !string.IsNullOrWhiteSpace(run.Text.Text)) return true;
+        }
+        return false;
+    }
+
+    // Keep the parsed operator as the control owner. Word moves an occupied
+    // hidden lower slot before the upper script when it survives. Otherwise
+    // both hidden slots prefix the base in their original order.
+    private static (DocxMathRow Body, DocxMathRow? Lower, DocxMathRow? Upper) NaryLayoutRows(
+        DocxMathNary nary, CancellationToken token)
+    {
+        DocxMathRow body = nary.Body;
+        DocxMathRow? lower = nary.SubscriptHiddenValue == true ? null : nary.Subscript;
+        DocxMathRow? upper = nary.SuperscriptHiddenValue == true ? null : nary.Superscript;
+        DocxMathRow? storedLower = lower is null && HasStoredNaryText(nary.Subscript, token) ? nary.Subscript : null;
+        DocxMathRow? storedUpper = upper is null && HasStoredNaryText(nary.Superscript, token) ? nary.Superscript : null;
+        if (storedLower is not null && upper is not null)
+        {
+            upper = upper with { Children = [.. storedLower.Children, .. upper.Children] };
+            storedLower = null;
+        }
+        if (storedLower is not null || storedUpper is not null)
+            body = body with
+            {
+                Children = [.. (storedLower?.Children ?? []), .. (storedUpper?.Children ?? []), .. body.Children]
+            };
+        return (body, lower, upper);
+    }
 
     private static bool TryMeasureNary(DocxEquation equation, DocxMathNary nary,
         Func<DocxMathRun, PdfFontResource?> resolveFont, CancellationToken token,
@@ -58,14 +108,15 @@ internal static partial class DocxMathLayout
             if (constants.GetValue(field) < 0) { fallback = "InvalidMathNaryConstants"; return false; }
         if (!(equation.Display && NaryLimitLocation(equation, nary) == "undOvr") && !HasValidScriptConstants(constants, equation.Cramped))
         { fallback = "InvalidMathNaryScriptConstants"; return false; }
-        if (!TryMeasureBoxArgument(equation with { Content = nary.Body }, resolveFont, font, size, token,
+        var (bodyRow, lowerRow, upperRow) = NaryLayoutRows(nary, token);
+        if (!TryMeasureBoxArgument(equation with { Content = bodyRow }, resolveFont, font, size, token,
                 out var body, out fallback, resolveControlFont: resolveControlFont, resolveControlMetrics: resolveControlMetrics, assemblyStorage: assemblyStorage) || body is null)
         { fallback ??= "UnsupportedMathNaryBody"; return false; }
         DocxMathBox? lower = null, upper = null;
-        if (nary.SubscriptHiddenValue != true &&
-            (!TryMeasureScriptArgument(nary.Subscript, resolveFont, font, size, token, out lower, out fallback) || lower is null) ||
-            nary.SuperscriptHiddenValue != true &&
-            (!TryMeasureScriptArgument(nary.Superscript, resolveFont, font, size, token, out upper, out fallback) || upper is null))
+        if (lowerRow is not null &&
+            (!TryMeasureScriptArgument(lowerRow, resolveFont, font, size, token, out lower, out fallback) || lower is null) ||
+            upperRow is not null &&
+            (!TryMeasureScriptArgument(upperRow, resolveFont, font, size, token, out upper, out fallback) || upper is null))
         { fallback ??= "UnsupportedMathNaryLimit"; return false; }
         int point = char.ConvertToUtf32(nary.CharacterValue!, 0);
         ushort canonical = font.MapCodePoint(point);

@@ -320,12 +320,13 @@ internal static partial class DocxMathNaryTests
             var measured = TestAssert.NotNull(box);
             TestAssert.Equal("\u2211B" + (upperHidden ? "" : "C") + (lowerHidden ? "" : "B"),
                 string.Concat(measured.Glyphs.Select(g => char.ConvertFromUtf32(g.SourceCodePoint))));
-            foreach (var stored in new[] { nary with { SubscriptHiddenValue = true, Subscript = Row("B") },
+            foreach (var stored in new[] { nary with { SubscriptHiddenValue = true, Subscript = Row("B") with
+                { ArgumentProperties = new(1, false) } },
                 nary with { SuperscriptHiddenValue = true, Superscript = Row(" ") },
                 nary with { SubscriptHiddenValue = true, Subscript = new([nary]) } })
                 TestAssert.True(!DocxMathLayout.TryMeasure(equation with { Content = new([stored]) }, _ => resource,
                     CancellationToken.None, out var absent, out _) && absent is null,
-                    "Stored nonempty, whitespace or structured hidden content cannot be silently discarded.");
+                    "Stored sized, whitespace-only or structured hidden content retains the unsupported fallback.");
         }
     }
 

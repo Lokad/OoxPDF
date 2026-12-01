@@ -95,10 +95,11 @@ internal static partial class DocxMathLayout
         }
         else if (GetNary(equation, token) is { } nary)
         {
-            if (!AddBoxArgumentRows(nary.Body, allowMatrix: true)) { runs = []; return false; }
-            foreach (var (argument, hidden) in new[] { (nary.Subscript, nary.SubscriptHiddenValue), (nary.Superscript, nary.SuperscriptHiddenValue) })
+            var (body, lower, upper) = NaryLayoutRows(nary, token);
+            if (!AddBoxArgumentRows(body, allowMatrix: true)) { runs = []; return false; }
+            foreach (var argument in new[] { lower, upper })
             {
-                if (hidden == true) { continue; }
+                if (argument is null) { continue; }
                 if (!DocxMathArgumentMetrics.TryGetScriptLevel(argument, out int level)) { runs = []; return false; }
                 if (!AddRow(argument, level, true)) { runs = []; return false; }
             }
