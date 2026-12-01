@@ -80,7 +80,10 @@ jobs:
       - name: Qualification capability catalog gate
         run: |
           $capabilities = Get-Content tools/qualification-capabilities.json -Raw | ConvertFrom-Json -AsHashtable
-          & ./tools/RunDocxAffectedTests.ps1 -RunnerPath $env:OOXPDF_CI_TEST_RUNNER -OutputDirectory artifacts/ci-tests/capability-catalog -Capability @($capabilities.Keys) -ListOnly
+          $output = 'artifacts/ci-tests/capability-catalog'
+          & ./tools/RunDocxAffectedTests.ps1 -RunnerPath $env:OOXPDF_CI_TEST_RUNNER -OutputDirectory $output -Capability @($capabilities.Keys) -ListOnly | Out-Null
+          $methods = @(Get-Content -LiteralPath (Join-Path $output 'selected-methods.json') -Raw | ConvertFrom-Json)
+          Write-Output "Resolved $($capabilities.Count) capabilities to $($methods.Count) test methods."
       - name: Frozen visual family binding checks
         run: |
           pwsh -NoProfile -File tools/TestVisualFamilyBinding.ps1
