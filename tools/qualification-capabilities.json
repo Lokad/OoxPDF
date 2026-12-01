@@ -662,6 +662,7 @@
     "=SvgNestedStylesheetInstructionsDoNotSuppressLabels",
     "=SvgCommentOnlyStylesheetsPreserveVisibleLabels",
     "=SvgInlineStyleCommentsPreservePaintAndVisibility",
+    "=SvgPresentationCommentsPreservePaintAndVisibility",
     "=SvgInlineStyleSeparatorsKeepLiteralValuesTogether",
     "=SvgRootAdmissionPreservesAuthoredFallbackAndValidPaint",
     "SvgCurrentColorUsesEachPaintedElementsColor",

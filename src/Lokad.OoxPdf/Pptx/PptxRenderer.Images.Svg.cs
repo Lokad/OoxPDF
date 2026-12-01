@@ -1462,7 +1462,7 @@ internal sealed partial class PptxRenderer
                     return true;
                 }
 
-                value = (string?)source.Attribute("stop-color");
+                value = ReadSvgCssAttribute(source, "stop-color");
                 if (!IsSvgExplicitInherit(value))
                 {
                     return TryReadColor(value, out color, out colorOpacity);
@@ -1559,7 +1559,7 @@ internal sealed partial class PptxRenderer
 
         var declarations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         HashSet<string>? importantNames = null;
-        foreach (string declaration in EnumerateSvgStyleDeclarations(style))
+        foreach (string declaration in EnumerateSvgCssSegments(style, splitDeclarations: true))
         {
             int colon = declaration.IndexOf((char)58);
             if (colon <= 0)
@@ -1656,20 +1656,20 @@ internal sealed partial class PptxRenderer
         _ => false,
     };
 
-    private static IEnumerable<string> EnumerateSvgStyleDeclarations(string style)
+    private static IEnumerable<string> EnumerateSvgCssSegments(string css, bool splitDeclarations)
     {
-        StringBuilder? declaration = null;
+        StringBuilder? segment = null;
         int segmentStart = 0;
         int depth = 0;
         char quote = '\0';
         bool unquotedUrl = false;
         int i;
-        for (i = 0; i < style.Length; i++)
+        for (i = 0; i < css.Length; i++)
         {
-            char token = style[i];
+            char token = css[i];
             if (token == '\\')
             {
-                if (i + 1 < style.Length) i++;
+                if (i + 1 < css.Length) i++;
                 continue;
             }
             if (unquotedUrl)
@@ -1694,7 +1694,7 @@ internal sealed partial class PptxRenderer
             if (token is '(' or '[' or '{')
             {
                 depth++;
-                unquotedUrl = token == '(' && IsUnquotedSvgCssUrl(style, i);
+                unquotedUrl = token == '(' && IsUnquotedSvgCssUrl(css, i);
                 continue;
             }
             if (token is ')' or ']' or '}')
@@ -1702,26 +1702,26 @@ internal sealed partial class PptxRenderer
                 if (depth > 0) depth--;
                 continue;
             }
-            if (token == ';' && depth == 0)
+            if (splitDeclarations && token == ';' && depth == 0)
             {
-                yield return FinishDeclaration(i);
-                declaration = null;
+                yield return FinishSegment(i);
+                segment = null;
                 segmentStart = i + 1;
                 continue;
             }
-            if (token != '/' || i + 1 >= style.Length || style[i + 1] != '*') continue;
+            if (token != '/' || i + 1 >= css.Length || css[i + 1] != '*') continue;
 
-            ReadOnlySpan<char> tail = style.AsSpan(i);
+            ReadOnlySpan<char> tail = css.AsSpan(i);
             if (!TrySkipSvgCssComment(ref tail)) break;
             // Separate adjacent tokens across the removed comment.
-            (declaration ??= new StringBuilder()).Append(style.AsSpan(segmentStart, i - segmentStart)).Append(' ');
-            segmentStart = style.Length - tail.Length;
+            (segment ??= new StringBuilder()).Append(css.AsSpan(segmentStart, i - segmentStart)).Append(' ');
+            segmentStart = css.Length - tail.Length;
             i = segmentStart - 1;
         }
-        yield return FinishDeclaration(i);
+        yield return FinishSegment(i);
 
-        string FinishDeclaration(int end) => declaration is null ? style[segmentStart..end] :
-            declaration.Append(style.AsSpan(segmentStart, end - segmentStart)).ToString();
+        string FinishSegment(int end) => segment is null ? css[segmentStart..end] :
+            segment.Append(css.AsSpan(segmentStart, end - segmentStart)).ToString();
     }
 
     private static bool IsUnquotedSvgCssUrl(string style, int openParen)
@@ -2406,7 +2406,7 @@ internal sealed partial class PptxRenderer
         if (style.TryGetValue(name, out string? styleValue) && !string.IsNullOrWhiteSpace(styleValue))
         {
             if (IsMalformedSvgPaintValue(name, styleValue) &&
-                (string?)path.Attribute(name) is { } presentation &&
+                ReadSvgCssAttribute(path, name) is { } presentation &&
                 !string.IsNullOrWhiteSpace(presentation) &&
                 !IsMalformedSvgPaintValue(name, presentation))
             {
@@ -2414,8 +2414,16 @@ internal sealed partial class PptxRenderer
             }
             return styleValue;
         }
-        string? value = (string?)path.Attribute(name);
+        string? value = ReadSvgCssAttribute(path, name);
         return value is not null && IsInvalidSvgPresentationKeyword(name, value) ? null : value;
+    }
+
+    private static string? ReadSvgCssAttribute(XElement element, string name)
+    {
+        string? value = (string?)element.Attribute(name);
+        return value?.Contains("/*", StringComparison.Ordinal) == true
+            ? EnumerateSvgCssSegments(value, splitDeclarations: false).Single()
+            : value;
     }
 
     private static bool IsInvalidSvgOpacityKeyword(string name, string value)

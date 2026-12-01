@@ -1370,6 +1370,28 @@ internal static partial class SvgTextTests
             pdf => TestAssert.Equal(5, LabelPaths(pdf)));
     }
 
+    public static void SvgPresentationCommentsPreservePaintAndVisibility()
+    {
+        const string artwork = """
+            <defs><linearGradient id="ink/*literal*/">
+              <stop stop-color="#f30030"/>
+              <stop offset="1" stop-color="#554400" stop-opacity=".75"/>
+            </linearGradient></defs>
+            <rect width="40" height="30" fill="url('#ink/*literal*/')"/>
+            <text x="60" y="85" fill="rgb(17 34 51)">NORTH</text>
+            <text x="60" y="125" fill="#0000ff" display="none">SOUTH</text>
+            """;
+        string commented = artwork
+            .Replace("rgb(17 34 51)", "rgb(17 /* channels */ 34 51)", StringComparison.Ordinal)
+            .Replace("display=\"none\"", "display=\"/* hidden */none\"", StringComparison.Ordinal)
+            .Replace("stop-color=\"#f30030\"", "stop-color=\"/* dawn */#f30030\"", StringComparison.Ordinal)
+            .Replace("stop-opacity=\".75\"", "stop-opacity=\".75/* dusk */\"", StringComparison.Ordinal)
+            .Replace("fill=\"url(", "fill=\"/* gradient */url(", StringComparison.Ordinal);
+        string unquotedUrl = commented.Replace("'#ink/*literal*/'", "#ink/*literal*/", StringComparison.Ordinal);
+        AssertSvgPaintInBothFormats(Svg(artwork), [Svg(commented), Svg(unquotedUrl)],
+            AssertInlineStyleLabelOwners, "/ShadingType 2", "/S /Luminosity");
+    }
+
     private static void AssertInlineStyleLabelOwners(string pdf)
     {
         TestAssert.Equal(5, LabelPaths(pdf));
