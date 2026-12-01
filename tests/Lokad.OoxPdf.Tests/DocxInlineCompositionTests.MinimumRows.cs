@@ -93,4 +93,29 @@ internal static partial class DocxInlineCompositionTests
             return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
         }
     }
+
+    public static void DocxOmittedRowHeightRuleKeepsAdjacentCenteredRowInk()
+    {
+        const string fixture = "table-mixed-height-grid-minimum-line-spacing-center";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        PdfPage[] explicitMinimum = Render("atLeast");
+        PdfPage[] implicitMinimum = Render(null);
+
+        TestAssert.True(explicitMinimum.Select(page => page.Content).SequenceEqual(implicitMinimum.Select(page => page.Content)),
+            "The same minimum row height must preserve the neighboring automatic row's label placement on every page.");
+        string table = DocxPageFootnoteNumberingTests.DecodeText(implicitMinimum[0]);
+        TestAssert.Contains("R1C1P1", table);
+        TestAssert.Contains("R1C2P1", table);
+        TestAssert.Contains("R2C1P1", table);
+        TestAssert.Contains("R2C2P1", table);
+
+        PdfPage[] Render(string? heightRule)
+        {
+            var document = ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+                xml.Descendants(w + "trHeight").Single().SetAttributeValue(w + "hRule", heightRule));
+            return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+        }
+    }
 }

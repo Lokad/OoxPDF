@@ -25,11 +25,6 @@ internal sealed partial class DocxLayoutEngine
                 cell.Paragraphs.All(p => p.Runs.Count != 0) &&
                 cell.Paragraphs.Any(p => p.EffectiveProperties.LineSpacingPoints is > 0d &&
                     string.Equals(p.EffectiveProperties.Spacing.LineRuleValue, "atLeast", StringComparison.OrdinalIgnoreCase))));
-
-        static bool HasPositiveDeclaredRowHeight(DocxTableRow row) =>
-            row.HeightPoints is > 0d && double.IsFinite(row.HeightPoints.Value) &&
-            (string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase) ||
-                HasMinimumTableRowHeight(row.HeightPoints, row.HeightRuleValue));
     }
 
     private static bool IsEligibleAutomaticTopContentTable(

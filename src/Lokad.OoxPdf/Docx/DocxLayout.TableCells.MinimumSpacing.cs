@@ -172,6 +172,11 @@ internal sealed partial class DocxLayoutEngine
         height is double minimum && double.IsFinite(minimum) && minimum >= 0d &&
         (rule is null || string.Equals(rule, "atLeast", StringComparison.OrdinalIgnoreCase));
 
+    private static bool HasPositiveDeclaredRowHeight(DocxTableRow row) =>
+        row.HeightPoints is > 0d && double.IsFinite(row.HeightPoints.Value) &&
+        (string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase) ||
+            HasMinimumTableRowHeight(row.HeightPoints, row.HeightRuleValue));
+
     internal static bool HasAutomaticTableRowHeight(double? height, string? rule)
     {
         return (height is null && rule is null) ||
@@ -191,10 +196,7 @@ internal sealed partial class DocxLayoutEngine
             return false;
         return table.Rows.Any(row => HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue)) &&
             table.Rows.All(row => row.Cells.Count > 0 &&
-            (HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) ||
-                row.HeightPoints is > 0d &&
-                (string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(row.HeightRuleValue, "atLeast", StringComparison.OrdinalIgnoreCase))) &&
+            (HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) || HasPositiveDeclaredRowHeight(row)) &&
             row.Cells.All(cell => cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top &&
                 IsEligibleTableMinimumCell(table, row, cell, measurer) &&
                 cell.Paragraphs.All(p => p.Runs.Count != 0) &&
