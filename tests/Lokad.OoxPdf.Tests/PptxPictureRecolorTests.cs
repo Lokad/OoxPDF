@@ -9,12 +9,14 @@ internal static class PptxPictureRecolorTests
 {
     public static void PptxPictureRecolorKeepsPixelsAcrossPictureAndFillOwners()
     {
+        const string Duotone = "<a:duotone><a:srgbClr val=\"000000\"/><a:srgbClr val=\"FFFFFF\"/></a:duotone>";
+        const string NeutralLuminance = "<a:lum bright=\"0\" contrast=\"0\"/>";
         (string Effect, byte[] Rgb)[] treatments =
         [
             ("", [255, 0, 0, 0, 0, 255]),
             ("<a:grayscl/>", [54, 54, 54, 18, 18, 18]),
             ("<a:biLevel thresh=\"50000\"/>", [0, 0, 0, 0, 0, 0]),
-            ("<a:duotone><a:srgbClr val=\"000000\"/><a:srgbClr val=\"FFFFFF\"/></a:duotone>", [54, 54, 54, 18, 18, 18]),
+            (Duotone, [54, 54, 54, 18, 18, 18]),
             ("<a:lum bright=\"100000\"/>", [255, 255, 255, 255, 255, 255]),
             ("<a:grayscl/><a:alphaModFix amt=\"50000\"/>", [54, 54, 54, 18, 18, 18]),
             ("<a:biLevel thresh=\"50%\"/>", [0, 0, 0, 0, 0, 0]),
@@ -23,14 +25,22 @@ internal static class PptxPictureRecolorTests
             ("<a:grayscl/><a:alphaModFix amt=\"50%\"/>", [54, 54, 54, 18, 18, 18]),
             ("<a:duotone><a:prstClr val=\"red\"/><a:prstClr val=\"white\"/></a:duotone>", [255, 54, 54, 255, 18, 18]),
             ("<a:duotone><a:prstClr val=\"black\"/><a:prstClr val=\"white\"><a:shade val=\"50000\"/></a:prstClr></a:duotone>",
-                [40, 40, 40, 14, 14, 14])
+                [40, 40, 40, 14, 14, 14]),
+            (NeutralLuminance + Duotone, [54, 54, 54, 18, 18, 18]),
+            (Duotone + NeutralLuminance, [54, 54, 54, 18, 18, 18]),
+            ("<a:lum bright=\"100000\"/>" + Duotone, [255, 255, 255, 255, 255, 255]),
+            (NeutralLuminance + "<a:duotone><a:srgbClr val=\"000000\"/></a:duotone>", [255, 0, 0, 0, 0, 255])
         ];
         var nodes = new System.Text.StringBuilder();
+        const int Columns = 6;
+        int treatmentRows = (treatments.Length + Columns - 1) / Columns;
         foreach (bool fill in new[] { false, true })
         for (int i = 0; i < treatments.Length; i++)
         {
             int id = 2 + (fill ? treatments.Length : 0) + i;
-            string geometry = $"<a:xfrm><a:off x=\"{(10 + i % 6 * 110) * 12700}\" y=\"{(72 + (i / 6 + (fill ? 2 : 0)) * 88) * 12700}\"/><a:ext cx=\"914400\" cy=\"457200\"/></a:xfrm><a:prstGeom prst=\"rect\"/>";
+            int column = i % Columns;
+            int row = i / Columns + (fill ? treatmentRows : 0);
+            string geometry = $"<a:xfrm><a:off x=\"{(10 + column * 110) * 12700}\" y=\"{(72 + row * 72) * 12700}\"/><a:ext cx=\"914400\" cy=\"457200\"/></a:xfrm><a:prstGeom prst=\"rect\"/>";
             string blip = $"<a:blip r:embed=\"image\">{treatments[i].Effect}</a:blip><a:stretch><a:fillRect/></a:stretch>";
             nodes.Append(fill
                 ? $"<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Fill {i}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{geometry}<a:blipFill>{blip}</a:blipFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"

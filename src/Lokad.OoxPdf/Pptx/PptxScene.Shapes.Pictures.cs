@@ -97,6 +97,7 @@ internal sealed partial class PptxSceneBuilder
             return new(PptxSceneImageRecolorKind.BiLevel, Threshold: threshold);
         }
 
+        PptxSceneImageRecolor luminanceRecolor = default;
         XElement? luminance = blip.Element(DrawingNamespace + "lum");
         if (luminance is not null)
         {
@@ -108,7 +109,11 @@ internal sealed partial class PptxSceneBuilder
             double contrast = contrastValue is not null
                 ? Math.Clamp(OoxXml.ParsePercentage(contrastValue), -1d, 1d)
                 : 0d;
-            return new(PptxSceneImageRecolorKind.Luminance, brightness, contrast);
+            luminanceRecolor = new(PptxSceneImageRecolorKind.Luminance, brightness, contrast);
+            if (brightness != 0d || contrast != 0d)
+            {
+                return luminanceRecolor;
+            }
         }
 
         XElement? duotone = blip.Element(DrawingNamespace + "duotone");
@@ -123,7 +128,7 @@ internal sealed partial class PptxSceneBuilder
             }
         }
 
-        return default;
+        return luminanceRecolor;
     }
 
     private static PptxSceneRect ReadPercentageRectangle(XElement element) => new(
