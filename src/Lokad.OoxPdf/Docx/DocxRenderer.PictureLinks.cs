@@ -5,11 +5,10 @@ namespace Lokad.OoxPdf.Docx;
 internal sealed partial class DocxRenderer
 {
     // Carry the active paint viewport to links whose geometry depends on
-    // painting, including pictures in boxes, rotated inline pictures and
-    // complete pictures owned by a merged cell's restart.
+    // painting, including pictures in boxes and pictures owned by cell fragments.
     private readonly record struct PictureNavigation(
         PdfRectangle Viewport, HashSet<DocxInlineImage> InlinePictures, List<PdfLinkAnnotation> DrawingUris,
-        bool InsideTextBox = false, bool AllowsRotatedInlineUris = true, bool OwnsAdmittedMergeSource = false)
+        bool InsideTextBox = false, bool AllowsRotatedInlineUris = true, bool AllowsUnrotatedCellUris = false)
     {
         public PictureNavigation ClipTo(PdfRectangle clip) => this with
         {
@@ -24,7 +23,7 @@ internal sealed partial class DocxRenderer
                 InlinePictures.Add(image.Image);
 
             if ((InsideTextBox || AllowsRotatedInlineUris && usesRotatedLineFrame ||
-                    OwnsAdmittedMergeSource && image.Image.RotationDegrees == 0d) &&
+                    AllowsUnrotatedCellUris && image.Image.RotationDegrees == 0d) &&
                 frame is { } painted && ContainsInlinePictureFrame(image, painted, usesImageClip))
                 RecordUri(image.Image, painted);
         }
@@ -125,8 +124,8 @@ internal sealed partial class DocxRenderer
         IEnumerable<(DocxInlineImageLayout Image, PdfRectangle Clip)> CellImages(DocxTableRowLayout row, PdfRectangle parent)
         {
             token.ThrowIfCancellationRequested();
-            // Complete unmerged owners have one physical cell clip. Fragmented
-            // and merged ownership retains its staged navigation fallback.
+            // This traversal reconstructs frames for complete unmerged rows.
+            // Direct picture URIs for eligible fragments use the paint viewport.
             if (row.FragmentCount != 1) yield break;
             double xOffset = ResolveTextEmissionXOffset(context), yOffset = ResolveTextEmissionBaselineOffset(context);
             DocxTableRowLayout? geometryRow = null;

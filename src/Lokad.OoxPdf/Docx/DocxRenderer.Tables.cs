@@ -261,8 +261,9 @@ internal sealed partial class DocxRenderer
                 var cellNavigation = navigation.ClipTo(new PdfRectangle(clip.X, clip.Y, clip.Width, clip.Height)) with
                 {
                     AllowsRotatedInlineUris = navigation.AllowsRotatedInlineUris && ownsCompleteCell,
-                    // A fragmented or merged ancestor may replay an inner restart.
-                    OwnsAdmittedMergeSource = navigation.AllowsRotatedInlineUris && cellLayout.OwnsAdmittedMergeSource
+                    // A fragmented or merged ancestor may replay a nested row.
+                    AllowsUnrotatedCellUris = navigation.AllowsRotatedInlineUris &&
+                        (cellLayout.OwnsAdmittedMergeSource || row.FragmentCount > 1 && OwnsUnmergedPictureCell(cellLayout))
                 };
                 RenderParagraphBackgrounds(cellLayout.TextLines.Cast<DocxLayoutItem>().Concat(cellLayout.InlineImages), graphics, markupContext, cancellationToken);
                 foreach (DocxTextLineLayout line in cellLayout.TextLines)

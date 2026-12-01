@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
+using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -255,6 +257,62 @@ internal static class DocxRepeatedTableHeaderTests
                 count++;
             }
             TestAssert.True(count > 1, "Nested source content must repeat on a later physical page.");
+        }
+    }
+
+    public static void DocxSplitTableRowKeepsTheCompletePictureClickTarget()
+    {
+        const string uri = "https://example.invalid/public-picture";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var geometry in Modes)
+        {
+            var mode = geometry == OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                ? OoxPdfDocxMarkupMode.Final : OoxPdfDocxMarkupMode.AllMarkup;
+            var source = DocxInlineCompositionTests.ReadMutation("InlineBoxMath/inline-picture-link-properties-cell",
+                mode, false, false, (xml, w, _) =>
+                {
+                    var body = xml.Root!.Element(w + "body")!;
+                    var section = body.Element(w + "sectPr")!;
+                    var size = section.Element(w + "pgSz")!;
+                    size.SetAttributeValue(w + "w", "4800");
+                    size.SetAttributeValue(w + "h", "3320");
+                    foreach (string edge in new[] { "top", "bottom", "left", "right" })
+                        section.Element(w + "pgMar")!.SetAttributeValue(w + edge, "360");
+                    var drawing = body.Descendants(w + "drawing")
+                        .Single(node => node.Descendants(DrawingNamespace + "hlinkClick").Any());
+                    foreach (var extent in new[] { drawing.Descendants(WordprocessingDrawingNamespace + "extent").Single(),
+                        drawing.Descendants(DrawingNamespace + "ext").Single() })
+                    {
+                        extent.SetAttributeValue("cx", "952500");
+                        extent.SetAttributeValue("cy", "762000");
+                    }
+                    var table = new XElement(w + "tbl",
+                        new XElement(w + "tblPr", new XElement(w + "tblW", new XAttribute(w + "w", "4000"), new XAttribute(w + "type", "dxa")),
+                            new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed"))),
+                        new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", "4000"))),
+                        new XElement(w + "tr", new XElement(w + "trPr", new XElement(w + "tblHeader")),
+                            new XElement(w + "tc", Paragraph(new XElement(w + "t", "Repeated heading")))),
+                        new XElement(w + "tr", new XElement(w + "tc",
+                            Labels("Body alpha", "Body bravo", "Body charlie"), Paragraph(new XElement(drawing)),
+                            Labels("Body delta", "Body echo", "Body foxtrot", "Body golf"))));
+                    body.ReplaceNodes(Labels("Opening narrative", "Context ahead"), table, Labels("Ending narrative"), section);
+
+                    IEnumerable<XElement> Labels(params string[] labels) => labels.Select(label => Paragraph(new XElement(w + "t", label)));
+                    XElement Paragraph(XElement content) => new(w + "p",
+                        new XElement(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", "0"), new XAttribute(w + "after", "0"))),
+                        new XElement(w + "r", content));
+                });
+            var renderer = new DocxRenderer(resolver, mode, geometry);
+            var pages = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+            TestAssert.True(pages.Length > 1, "The linked picture belongs to a paginated table.");
+            var owner = pages.Skip(1).Single(page => page.Images.Count != 0);
+            string imagePaint = "/" + owner.Images.Single().ResourceName + " Do";
+            var paint = DocxNoteClippingTests.ReadPhysicalPaintFrames(owner).Single(frame => frame.Block == imagePaint);
+            TestAssert.Equal(1, pages.Sum(page => page.Annotations.Count(annotation => annotation.Uri == uri)));
+            var link = owner.Annotations.Single(annotation => annotation.Uri == uri);
+            TestAssert.True(Math.Abs(link.X - paint.Transform.M31) < .002d && Math.Abs(link.Y - paint.Transform.M32) < .002d &&
+                Math.Abs(link.Width - paint.Transform.M11) < .002d && Math.Abs(link.Height - paint.Transform.M22) < .002d,
+                "The annotation matches the emitted image on its continuation page.");
         }
     }
 

@@ -8499,6 +8499,7 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "docx-inline-picture-links": [
+    "=DocxSplitTableRowKeepsTheCompletePictureClickTarget",
     "DocxPictureLinks",
     "DocxInlinePictureLinks",
     "DocxOrderedPictureRotationKeepsMeasuredFramesAcrossContainers",
