@@ -841,6 +841,21 @@ internal static class DocxGlyphlessAnchorTests
         wrap.ReplaceAttributes(new XAttribute("wrapText", "largest"));
         TestAssert.Equal((36d, 712.8d), Origins(228)[1]);
 
+        Position("positionH", 36);
+        wrap.ReplaceAttributes(new XAttribute("wrapText", "right"), new XAttribute("distR", 8 * 12700));
+        XElement prose = opening.ElementsAfterSelf(w + "p").Single();
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        prose.Element(w + "r")!.AddFirst(new XElement(w + "drawing", new XElement(wp + "inline",
+            new XElement(wp + "extent", new XAttribute("cx", 24 * 12700), new XAttribute("cy", 12 * 12700)),
+            new XElement(wp + "docPr", new XAttribute("id", 2), new XAttribute("name", "Inline witness")),
+            new XElement(anchor.Element(a + "graphic")!))));
+        var fittingPicture = RenderPicture(200);
+        var blockedPicture = RenderPicture(530);
+        TestAssert.True(InlineFrame(fittingPicture).SequenceEqual(new[] { 24d, 12d, 244d, 712.8d }),
+            "An inline picture uses the same padded side frame as its prose.");
+        TestAssert.True(InlineFrame(blockedPicture).SequenceEqual(new[] { 24d, 12d, 36d, 664.8d }),
+            "An indivisible picture retains its full rectangle after clearing the side band.");
+
         XElement Spacing() => new(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0),
             new XAttribute(w + "after", 0), new XAttribute(w + "line", 480), new XAttribute(w + "lineRule", "exact")));
 
@@ -851,13 +866,21 @@ internal static class DocxGlyphlessAnchorTests
             position.ReplaceNodes(new XElement(wp + "posOffset", points * 12700));
         }
 
-        (double X, double Y)[] Origins(int pictureWidth)
+        double[] InlineFrame(PdfPage page) => page.Images.Select(image => PaintedFrame(page, image))
+            .Single(frame => frame[0] == 24d);
+
+        PdfPage RenderPicture(int pictureWidth)
         {
             anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", pictureWidth * 12700),
                 new XAttribute("cy", 48 * 12700));
             parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
-            var page = Render(TestFixtures.WriteTempPackage(".docx", parts), new PortableRenderingTests.PinnedResolver(),
+            return Render(TestFixtures.WriteTempPackage(".docx", parts), new PortableRenderingTests.PinnedResolver(),
                 OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).Single();
+        }
+
+        (double X, double Y)[] Origins(int pictureWidth)
+        {
+            var page = RenderPicture(pictureWidth);
             return Regex.Matches(page.Content, @"1 0 0 1 ([\d.]+) ([\d.]+) Tm")
                 .Select(match => (X: double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
                     Y: double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture)))
