@@ -54,7 +54,11 @@ together when linked by a keep or vertical merge. Oversized keeps start on a
 fresh page and continue between complete rows or merged spans. In a continuing
 child table, a terminal keep can carry the last child group with the following
 measured paragraph in the same outer cell when both fit. Oversized merge spans
-and keeps without a measured successor still limit fragmentation.
+can continue between complete child rows when the restart row contains all of
+the merged cell's content and its edges use supported solid borders. The
+restart paints the content once. Shading and borders follow the page fragments.
+Other oversized merge geometry and keeps without a measured successor still
+limit fragmentation.
 Fully visible unrotated pictures in complete child rows keep their click targets
 on the continuation page.
 

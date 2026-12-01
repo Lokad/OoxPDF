@@ -360,9 +360,13 @@ internal static class DocxRepeatedTableHeaderTests
     public static void DocxSplitTableRowKeepsTerminalChildRowWithFollowingParagraph() =>
         AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true, terminalChildKeep: true);
 
+    public static void DocxSplitTableRowContinuesOverheightChildMerge() =>
+        AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true,
+            containedKeep: true, overheightChildMerge: true);
+
     private static void AssertTableRowKeepsCompleteMathAndFollowingProse(bool nested, int additionalChildRows = 0,
         bool childGrid = false, bool childHeadings = false, bool containedKeep = false, int childRowKeeps = 0,
-        bool terminalChildKeep = false)
+        bool terminalChildKeep = false, bool overheightChildMerge = false)
     {
         var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
         foreach (var geometry in Modes)
@@ -412,7 +416,7 @@ internal static class DocxRepeatedTableHeaderTests
                             Enumerable.Range(beforeCount + 1, additionalChildRows - beforeCount).Select(ChildRow));
                         if (terminalChildKeep)
                             childTable.Elements(w + "tr").Last().Descendants(w + "pPr").Single().Add(new XElement(w + "keepNext"));
-                        if (childRowKeeps > 0)
+                        if (childRowKeeps > 0 || overheightChildMerge)
                         {
                             grid.Element(w + "gridCol")!.SetAttributeValue(w + "w", "3600");
                             grid.Add(new XElement(w + "gridCol", new XAttribute(w + "w", "1200")));
@@ -425,7 +429,7 @@ internal static class DocxRepeatedTableHeaderTests
                             {
                                 var props = new XElement(w + "tcPr", new XElement(w + "tcW",
                                     new XAttribute(w + "w", "1200"), new XAttribute(w + "type", "dxa")));
-                                if (index >= firstMerged && index <= lastMerged)
+                                if (index >= firstMerged && (index <= lastMerged || overheightChildMerge))
                                     props.Add(new XElement(w + "vMerge", index == firstMerged ? new XAttribute(w + "val", "restart") : null));
                                 rows[index].Add(new XElement(w + "tc", props, index == firstMerged ? Paragraph("Group total") : new XElement(w + "p")));
                             }
@@ -477,6 +481,14 @@ internal static class DocxRepeatedTableHeaderTests
                 TestAssert.Equal(1, text.Sum(page => page.AsSpan().Count("Nested caption")));
                 if (terminalChildKeep)
                     TestAssert.Contains("Report line 09", text.Single(page => page.Contains("Nested row 12", StringComparison.Ordinal)));
+                if (overheightChildMerge)
+                {
+                    TestAssert.Equal(1, text.Sum(page => page.AsSpan().Count("Group total")));
+                    int restart = Array.FindIndex(text, page => page.Contains("Group total", StringComparison.Ordinal));
+                    TestAssert.Contains("Nested row 04", text[restart]);
+                    TestAssert.True(text.Skip(restart + 1).Any(page => page.Contains("Nested row 12", StringComparison.Ordinal)),
+                        "The merged cell continues while its neighbor rows retain their text.");
+                }
                 if (childHeadings && childGrid)
                     TestAssert.Equal(1, text.Sum(page => page.AsSpan().Count("Nested details")));
                 if (containedKeep)

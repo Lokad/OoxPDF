@@ -25,6 +25,46 @@ internal sealed partial class DocxLayoutEngine
         (string.IsNullOrEmpty(cell.VerticalAlignmentValue) ||
             string.Equals(cell.VerticalAlignmentValue, "top", StringComparison.OrdinalIgnoreCase));
 
+    private static void ProjectNestedMergeFragments(DocxTableRowLayout[] rows, double fragmentBottom, CancellationToken token)
+    {
+        const double roundoff = .001d;
+        for (int index = 0; index < rows.Length; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var row = rows[index];
+            DocxTableCellLayout[]? cells = null;
+            for (int col = 0; col < row.Cells.Count; col++)
+            {
+                token.ThrowIfCancellationRequested();
+                var cell = row.Cells[col];
+                if (cell.Cell.IsVerticalMergeRestart && cell.Y < fragmentBottom - roundoff)
+                    cell = cell with { Y = fragmentBottom, Height = cell.Y + cell.Height - fragmentBottom };
+                else if (cell.VerticalMergeOwner is { CoveredBottom: { } covered } owner)
+                {
+                    double bottom = Math.Max(covered, fragmentBottom);
+                    // The leading continuation takes over the decoration in
+                    // this window. The measured restart still owns the content.
+                    if (index == 0)
+                        cell = cell with
+                        {
+                            Y = bottom,
+                            Height = cell.Y + cell.Height - bottom,
+                            VerticalMergeOwner = owner with { CoveredBottom = null, EndsAtRowBottom = false },
+                            TextLines = [],
+                            InlineImages = []
+                        };
+                    else if (bottom > covered + roundoff)
+                        cell = cell with { VerticalMergeOwner = owner with
+                            { CoveredBottom = bottom, EndsAtRowBottom = Math.Abs(cell.Y - bottom) <= roundoff } };
+                    else continue;
+                }
+                else continue;
+                (cells ??= row.Cells.ToArray())[col] = cell;
+            }
+            if (cells is not null) rows[index] = row with { Cells = cells };
+        }
+    }
+
     private readonly record struct PlacedMergeRow(IList<DocxLayoutItem> Items, int Index, int Page)
     {
         public DocxTableRowLayout Row => (DocxTableRowLayout)Items[Index];

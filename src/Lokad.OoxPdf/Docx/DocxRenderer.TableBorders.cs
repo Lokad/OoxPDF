@@ -703,7 +703,7 @@ internal sealed partial class DocxRenderer
                 var cell = row.Cells[i];
                 // The covered row at the bottom paints the shared edge at
                 // its physical boundary. The restart still owns its content.
-                currentBottomEdges[i] = OwnsHorizontalBottom(cell) && nextCoveredOwners?.Contains(cell.Cell) != true;
+                currentBottomEdges[i] = OwnsHorizontalBottom(cell) && nextCoveredOwners?.Contains(cell.VisualCell) != true;
             }
 
             double[] nextLefts = new double[nextRow.Cells.Count];

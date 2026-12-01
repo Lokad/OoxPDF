@@ -1039,15 +1039,30 @@ internal sealed partial class DocxLayoutEngine
                                 }
                                 if (joinedParagraph.HasValue) return false;
 
-                                // An oversized keep starts on a fresh page and uses
-                                // the available row cuts within the group. Merged
-                                // spans still require a complete paint frame.
+                                // An oversized group starts on a fresh page. Fitting
+                                // merges within the group still stay together.
                                 bool firstPart = true;
                                 while (groupStart < firstRow)
                                 {
+                                    int partStart = groupStart;
                                     if (!TryMeasureChildRows(cell.NestedRows, ref groupStart, cellBottom, cellTop,
-                                        out bottom, out top, splitTable: true, joinKeptRows: false) || top - bottom > childCapacity + .001d)
-                                        return false;
+                                    out bottom, out top, splitTable: true, joinKeptRows: false)) return false;
+                                    if (top - bottom > childCapacity + .001d)
+                                    {
+                                        // Keep each row's content whole and let the
+                                        // spanning cell's decoration follow the cut.
+                                        int partEnd = groupStart;
+                                        for (int cut = partStart; cut < partEnd;)
+                                        {
+                                            if (!TryMeasureChildRows(cell.NestedRows, ref cut, cellBottom, cellTop,
+                                                out bottom, out top, splitTable: true, joinKeptRows: false, sliceMerges: true) ||
+                                                top - bottom > childCapacity + .001d) return false;
+                                            bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0,
+                                                IncludesStandaloneBlock: true, StartsOnFreshPage: firstPart));
+                                            firstPart = false;
+                                        }
+                                        continue;
+                                    }
                                     bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0,
                                         IncludesStandaloneBlock: true, StartsOnFreshPage: firstPart));
                                     firstPart = false;
@@ -1244,7 +1259,7 @@ internal sealed partial class DocxLayoutEngine
 
             bool TryMeasureChildRows(IReadOnlyList<DocxTableRowLayout> rows, ref int nextRow,
                 double containerBottom, double containerTop, out double bottom, out double top,
-                bool splitTable = false, bool joinKeptRows = true, bool allowTrailingKeep = false)
+                bool splitTable = false, bool joinKeptRows = true, bool allowTrailingKeep = false, bool sliceMerges = false)
             {
                 int table = rows[nextRow].Table.TableIndex;
                 bottom = double.PositiveInfinity;
@@ -1264,14 +1279,30 @@ internal sealed partial class DocxLayoutEngine
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         if (splitTable && childCell.IsVerticalMergeContinuation &&
-                            (childCell.VerticalMergeOwner?.CoveredBottom is not { } coveredBottom || coveredBottom < mergeBottom - .001d)) return false;
-                        if (splitTable && childCell.Cell.IsVerticalMergeRestart) mergeBottom = Math.Min(mergeBottom, childCell.Y);
+                            (childCell.VerticalMergeOwner?.CoveredBottom is not { } coveredBottom ||
+                             !sliceMerges && coveredBottom < mergeBottom - .001d)) return false;
+                        bool restart = splitTable && childCell.Cell.IsVerticalMergeRestart;
                         var borders = childCell.VisualCell.Borders;
                         // Solid borders share the cut between complete rows. The
                         // painter resolves the exposed edges on each page.
-                        double edge = splitTable && borders.All(border => DocxTableBorderGeometry.Classify(border.Value)
-                            is DocxTableBorderKind.Single or DocxTableBorderKind.Suppressed)
-                            ? 0d : borders.Select(DocxTableBorderGeometry.ResolveVisibleWidth).DefaultIfEmpty().Max();
+                        bool sharedEdge = splitTable && borders.All(border => DocxTableBorderGeometry.Classify(border.Value)
+                            is DocxTableBorderKind.Single or DocxTableBorderKind.Suppressed);
+                        if (sliceMerges && (restart || childCell.IsVerticalMergeContinuation) && !sharedEdge) return false;
+                        if (sliceMerges && restart)
+                        {
+                            if (!IsStaticTopAlignedMergeSource(childCell.Cell) ||
+                                !HasContainedInlineFrames([], childCell.InlineImages, childRow.Y, rowTop, cancellationToken)) return false;
+                            foreach (var line in childCell.TextLines)
+                            {
+                                cancellationToken.ThrowIfCancellationRequested();
+                                if (DocxInlineLineGeometry.IsNonPaintingSourceCarrier(line)) continue;
+                                if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lower, out double upper) ||
+                                    lower < childRow.Y - .001d || upper > rowTop + .001d) return false;
+                            }
+                            continue;
+                        }
+                        if (restart) mergeBottom = Math.Min(mergeBottom, childCell.Y);
+                        double edge = sharedEdge ? 0d : borders.Select(DocxTableBorderGeometry.ResolveVisibleWidth).DefaultIfEmpty().Max();
                         bottom = Math.Min(bottom, childCell.Y - edge);
                         top = Math.Max(top, childCell.Y + childCell.Height + edge);
                     }
@@ -2933,12 +2964,14 @@ internal sealed partial class DocxLayoutEngine
                     VerticalOverlap(box.BoxTop - box.BoxHeight, box.BoxHeight, fragmentContentY, fragmentContentHeight) > .001d)
                     inlineTextBoxes.Add(box);
             }
-            IReadOnlyList<DocxTableRowLayout> nestedTableRows = cellNestedRows
+            var nestedTableRows = cellNestedRows
                 .Where(nestedRow => sourceWindow is null
                     ? VerticalOverlap(nestedRow.Y, nestedRow.Height, visualY, visualHeight) > 0.001d
                     : nestedRow.Y >= fragmentContentY - .001d &&
                         nestedRow.Y + nestedRow.Height <= fragmentContentY + fragmentContentHeight + .001d)
                 .ToArray();
+            if (sourceWindow is not null)
+                ProjectNestedMergeFragments(nestedTableRows, fragmentContentY, tableContext.CancellationToken);
             // Complete measured source content already admitted by its restart
             // row is consumed once. Continuations retain the visual cell for
             // shading/borders, without resetting that source at another origin.
@@ -2976,7 +3009,7 @@ internal sealed partial class DocxLayoutEngine
                 InlineTextBoxes = inlineTextBoxes,
                 DrawingAnchors = drawingAnchors,
                 OwnsAdmittedMergeSource = ownsMergeSource && admittedMergeSource,
-                OwnsCompleteNestedRows = sourceWindow is not null && nestedTableRows.Count != 0,
+                OwnsCompleteNestedRows = sourceWindow is not null && nestedTableRows.Length != 0,
                 WrapClearance = appliedWrap,
                 WrapSourceTopOffset = appliedWrap?.FromFragmentedRow == true
                     ? contentY + contentHeight - cursorY + fragmentBaselineCorrection : 0d

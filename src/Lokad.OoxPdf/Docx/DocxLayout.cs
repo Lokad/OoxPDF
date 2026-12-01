@@ -3146,6 +3146,9 @@ internal sealed partial class DocxLayoutEngine
         {
             X = cell.X + deltaX,
             Y = cell.Y + deltaY,
+            VerticalMergeOwner = deltaY != 0d && cell.VerticalMergeOwner is { CoveredBottom: { } bottom } owner
+                ? owner with { CoveredBottom = bottom + deltaY }
+                : cell.VerticalMergeOwner,
             TextLines = ShiftTextLines(cell.TextLines, deltaY, deltaX),
             DrawingAnchors = DocxPlacedDrawingAnchor.TranslateY(cell.DrawingAnchors, deltaY),
             InlineImages = ShiftInlineImages(cell.InlineImages, deltaY, deltaX, pageIndex),
