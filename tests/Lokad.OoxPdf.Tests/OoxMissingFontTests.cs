@@ -499,7 +499,8 @@ internal static class OoxMissingFontTests
     public static void BalloonPreviewTruncatesAtTextElementBoundary()
     {
         var resolver = new FixedBytesResolver(TestFontBuilder.CreateTestFont());
-        const string margins = """<w:pgMar w:top="1440" w:left="1440" w:bottom="1440" w:right="2880"/>""";
+        // The 27pt lane can hold the compact preview and has no room for another body row.
+        const string margins = """<w:pgMar w:top="1440" w:left="1440" w:bottom="13860" w:right="2880"/>""";
         const string suffix = "XYZ tail text";
         string boundary = new('i', 34);
         string fits = new('i', 33);
