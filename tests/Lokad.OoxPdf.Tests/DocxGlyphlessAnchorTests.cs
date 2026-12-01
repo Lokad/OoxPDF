@@ -919,6 +919,85 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxDisjointPicturesKeepEveryClearWrapInterval()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var xml = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement opening = xml.Descendants(w + "p").Single();
+        XElement first = opening.Descendants(wp + "anchor").Single();
+        XElement second = new(first);
+        opening.Add(new XElement(w + "r", new XElement(w + "drawing", second)));
+        foreach (string edge in new[] { "top", "right", "bottom", "left" })
+            xml.Descendants(w + "pgMar").Single().SetAttributeValue(w + edge, 720);
+        opening.AddFirst(Spacing());
+        opening.Add(Text("THE OPENING LABEL"));
+        var prose = new XElement(w + "p", Spacing(), Text("THE COVERED LABEL"), new XElement(w + "r", new XElement(w + "br")),
+            Text("THE SECOND LABEL"));
+        opening.AddAfterSelf(prose, new XElement(w + "p", Spacing(), Text("THE TRAILING LABEL")));
+        SetAnchor(first, 36, 159, 1);
+        SetAnchor(second, 416, 160, 2);
+
+        var middle = Origins(RenderPage());
+        TestAssert.True(middle.Contains((203d, 712.8d)) && middle.Contains((203d, 688.8d)) &&
+            middle.Contains((36d, 664.8d)),
+            "The two lines occupy the clear middle interval and the following paragraph keeps its baseline.");
+
+        SetAnchor(first, 186, 28, 1);
+        SetAnchor(second, 372, 40, 2);
+        prose.ReplaceNodes(Spacing(), Text("LEFT WINDOW ALPHA MIDDLE GREEN BETA RIGHT WINDOW DELTA"));
+        var threeIntervals = Origins(RenderPage());
+        TestAssert.True(new[] { 36d, 222d, 420d }.All(x => threeIntervals.Contains((x, 712.8d))),
+            "Prose uses all three intervals on one physical row.");
+
+        var inline = new XElement(w + "r", new XElement(w + "drawing", new XElement(wp + "inline",
+            new XElement(wp + "extent", new XAttribute("cx", 24 * 12700), new XAttribute("cy", 12 * 12700)),
+            new XElement(wp + "docPr", new XAttribute("id", 3), new XAttribute("name", "Inline witness")),
+            new XElement(first.Element(a + "graphic")!))));
+        prose.ReplaceNodes(Spacing(), Text("LEFT WINDOW ALPHA "), inline, Text("MIDDLE GREEN RIGHT WINDOW DELTA"));
+        PdfPage page = RenderPage();
+        var ordered = Origins(page);
+        TestAssert.True(ordered.Contains((246d, 712.8d)) && ordered.Contains((420d, 712.8d)) &&
+            ordered.Contains((36d, 688.8d)), "The inline picture and prose share the same row and leave the next row in place.");
+        TestAssert.True(page.Images.Select(image => PaintedFrame(page, image))
+            .Any(frame => frame.SequenceEqual(new[] { 24d, 12d, 222d, 712.8d })),
+            "The indivisible inline picture occupies the middle interval.");
+
+        void SetAnchor(XElement node, int x, int width, int id)
+        {
+            foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) node.SetAttributeValue(edge, 0);
+            foreach (var (axis, points) in new[] { ("positionH", x), ("positionV", 60) })
+            {
+                XElement position = node.Element(wp + axis)!;
+                position.SetAttributeValue("relativeFrom", "page");
+                position.ReplaceNodes(new XElement(wp + "posOffset", points * 12700));
+            }
+            node.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", width * 12700), new XAttribute("cy", 48 * 12700));
+            XElement wrap = node.Element(wp + "wrapSquare")!;
+            wrap.ReplaceAttributes(new XAttribute("wrapText", "bothSides"),
+                new XAttribute("distL", 8 * 12700), new XAttribute("distR", 8 * 12700));
+            XElement? docPr = node.Element(wp + "docPr");
+            if (docPr is null) wrap.AddAfterSelf(new XElement(wp + "docPr", new XAttribute("id", id), new XAttribute("name", "Wrap exclusion")));
+            else docPr.SetAttributeValue("id", id);
+        }
+
+        XElement Spacing() => new(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "line", 480),
+            new XAttribute(w + "lineRule", "exact"), new XAttribute(w + "before", 0), new XAttribute(w + "after", 0)));
+        XElement Text(string value) => new(w + "r", new XElement(w + "t",
+            new XAttribute(XNamespace.Xml + "space", "preserve"), value));
+        PdfPage RenderPage()
+        {
+            parts["word/document.xml"] = TestFixtures.Utf8(xml.ToString(SaveOptions.DisableFormatting));
+            return Render(TestFixtures.WriteTempPackage(".docx", parts), new PortableRenderingTests.PinnedResolver(),
+                OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).Single();
+        }
+        static (double X, double Y)[] Origins(PdfPage page) => Regex.Matches(page.Content, @"1 0 0 1 ([\d.]+) ([\d.]+) Tm")
+            .Select(match => (double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
+                double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture))).ToArray();
+    }
+
     public static void DocxRectangularWrapClearsIntersectingTableGrids()
     {
         var parts = ReadParts(CreateDocument());
