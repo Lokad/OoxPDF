@@ -367,7 +367,7 @@ internal sealed partial class DocxLayoutEngine
     private static bool HasNumericTrailingBodyAfterSpacing(DocxLayoutPage page) =>
         page.Items.MinBy(item => GetVerticalBounds(item).Y) is DocxTextLineLayout line &&
         (line is { SourceParagraph: { } paragraph } &&
-            paragraph.Spacing.AfterLinesValue is null && paragraph.Spacing.AfterAutoSpacingValue is null &&
+            HasDistanceBasedSpacing(paragraph.Spacing.AfterLinesValue, paragraph.Spacing.AfterAutoSpacingValue) &&
             double.IsFinite(paragraph.EffectiveProperties.SpacingAfterPoints) ||
             // Terminal tables already own an explicit implicit-paragraph item.
             // It carries no authored after-spacing; do not invent a source run.

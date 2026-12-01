@@ -415,9 +415,11 @@ internal sealed partial class DocxLayoutEngine
     internal static bool HasDistanceBasedParagraphSpacing(DocxParagraph paragraph) =>
         double.IsFinite(paragraph.SpacingBeforePoints) && double.IsFinite(paragraph.SpacingAfterPoints) &&
         paragraph.SpacingBeforePoints >= 0d && paragraph.SpacingAfterPoints >= 0d &&
-        paragraph.Spacing.BeforeLinesValue is null && paragraph.Spacing.AfterLinesValue is null &&
-        (paragraph.Spacing.BeforeAutoSpacingValue is null || OoxBoolean.IsOff(paragraph.Spacing.BeforeAutoSpacingValue)) &&
-        (paragraph.Spacing.AfterAutoSpacingValue is null || OoxBoolean.IsOff(paragraph.Spacing.AfterAutoSpacingValue));
+        HasDistanceBasedSpacing(paragraph.Spacing.BeforeLinesValue, paragraph.Spacing.BeforeAutoSpacingValue) &&
+        HasDistanceBasedSpacing(paragraph.Spacing.AfterLinesValue, paragraph.Spacing.AfterAutoSpacingValue);
+
+    private static bool HasDistanceBasedSpacing(string? lines, string? automatic) =>
+        lines is null && (automatic is null || OoxBoolean.IsOff(automatic));
 
     // Navigation ranges do not own paragraph spacing. Their run formatting is
     // measured normally; callers retain their content/clip/ownership contracts.
