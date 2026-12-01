@@ -12,9 +12,9 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxRenderer
 {
-    private const double FallbackBalloonBodyFontSize = 5d;
-    private const double FallbackBalloonBodyInset = 3d;
-    private const double FallbackBalloonLinePitch = FallbackBalloonBodyFontSize * PdfFallbackFont.SingleLineHeightEm;
+    private const double MarginBalloonBodyFontSize = 5d;
+    private const double MarginBalloonBodyInset = 3d;
+    private const double MarginBalloonLinePitch = MarginBalloonBodyFontSize * PdfFallbackFont.SingleLineHeightEm;
 
     private static bool ShouldRenderRevisionBalloon(DocxMarkupContext markupContext, IReadOnlyList<DocxRevisionInfo> revisions,
         bool isMainStory = true)
@@ -494,6 +494,7 @@ internal sealed partial class DocxRenderer
 
         DocxMarkupBalloonArea area = ResolveMarkupBalloonArea(page, markupContext);
         PdfFallbackFont? fallbackFont = labelEmbedded is null ? ResolveMarkupFallbackFace(fontResources)?.Font : null;
+        bool wrapMarginComments = !UsesWordCompatibleAllMarkupTextProfile(markupContext);
         DocxMarkupBalloonCandidate[] candidates = OrderMarkupBalloonCandidatesForPlacement(
                 GroupNearbyMarkupBalloonCandidates(
                     OrderMarkupBalloonCandidatesForPlacement(CoalesceCellRevisionRanges(
@@ -564,7 +565,7 @@ internal sealed partial class DocxRenderer
             nextTop = Math.Min(nextTop, bandTopLimit);
             var overflowCandidates = new List<DocxMarkupBalloonCandidate>();
             var placedBandCandidates = new List<DocxMarkupBalloonCandidate>();
-            foreach (var (candidate, height, preferredTop) in laneBand.Candidates)
+            foreach (var (candidate, height, preferredTop, commentRows) in laneBand.Candidates)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 double connectorAnchorY = ResolveMarkupBalloonAnchorY(candidate.AnchorY, page, markupContext, candidate.WordCompatibleAnchorDepthPoints);
@@ -597,7 +598,7 @@ internal sealed partial class DocxRenderer
                     candidate.Kind,
                     area.Side,
                     candidate.Title,
-                    candidate.Body,
+                    commentRows is null ? candidate.Body : candidate.MarginCommentText!,
                     candidate.WordCompatibleTitle,
                     candidate.WordCompatibleBody,
                     area.X,
@@ -626,6 +627,7 @@ internal sealed partial class DocxRenderer
                     WordCompatibleBodyResource = candidate.WordCompatibleBodyResource,
                     WordCompatibleBodyLineHeightEm = candidate.WordCompatibleBodyLineHeightEm,
                     WordCompatibleTerminalResource = candidate.WordCompatibleTerminalResource,
+                    MarginCommentRows = commentRows,
                         WordCompatibleBodyParts = candidate.WordCompatibleBodyParts,
                         WordCompatibleParagraphs = candidate.WordCompatibleParagraphs,
                         WordCompatibleMixedTerminal = candidate.WordCompatibleMixedTerminal
@@ -652,15 +654,35 @@ internal sealed partial class DocxRenderer
         IReadOnlyList<DocxMarkupBalloonLaneBand> BuildMarkupBalloonLaneBands()
         {
             var bands = new List<DocxMarkupBalloonLaneBand>();
-            var current = new List<(DocxMarkupBalloonCandidate Candidate, double Height, double PreferredTop)>();
+            var current = new List<(DocxMarkupBalloonCandidate Candidate, double Height, double PreferredTop, DocxUniformBalloonRow[]? CommentRows)>();
             double currentTopLimit = 0d;
             double currentBottom = 0d;
             double currentMinimumTop = 0d;
+            // Preserve room for the compact balloons before giving comments additional rows.
+            double expansionRoom = wrapMarginComments
+                ? page.Height - page.MarginTop - page.MarginBottom -
+                    candidates.Sum(candidate => ResolveMarginBalloonBaseHeight(candidate.Body)) -
+                    (candidates.Length - 1) * MarkupBalloonMinimumSpacingPoints
+                : 0d;
 
             foreach (DocxMarkupBalloonCandidate candidate in candidates)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 double height = ResolveMarkupBalloonHeight(candidate, markupContext, labelEmbedded, bodyEmbedded, fallbackFont, area.Width, cancellationToken);
+                DocxUniformBalloonRow[]? commentRows = null;
+                if (expansionRoom >= 0d && candidate.MarginCommentText is { } commentText &&
+                    (labelEmbedded is not null || fallbackFont is not null))
+                {
+                    string body = labelEmbedded is null ? commentText : SubstituteUncoveredGlyphs(labelEmbedded, commentText);
+                    var rows = WrapMarginBalloonBody(body, labelEmbedded, fallbackFont, area.Width, cancellationToken);
+                    double extraHeight = Math.Max(0, rows.Length - 1) * MarginBalloonLinePitch;
+                    if (extraHeight <= expansionRoom)
+                    {
+                        commentRows = rows;
+                        height += extraHeight;
+                        expansionRoom -= extraHeight;
+                    }
+                }
                 double preferredTop = ResolveMarkupBalloonPreferredTop(candidate, page, markupContext, labelEmbedded, bodyEmbedded);
                 double preferredBottom = preferredTop - height;
                 if (current.Count != 0 &&
@@ -684,7 +706,7 @@ internal sealed partial class DocxRenderer
                         (candidate.WordCompatiblePlacementBottomY ?? page.MarginBottom) + height);
                 }
 
-                current.Add((candidate, height, preferredTop));
+                current.Add((candidate, height, preferredTop, commentRows));
             }
 
             AddCurrentBand();
@@ -776,7 +798,8 @@ internal sealed partial class DocxRenderer
 
                         commentStories.TryGetValue(reference.Id ?? string.Empty, out DocxRelatedStoryLayout? storyLayout);
                         commentRepliesByParentId.TryGetValue(reference.Id ?? string.Empty, out DocxRelatedStoryLayout[]? replies);
-                        string commentBody = TrimBalloonText(BuildCommentBalloonPreview(storyLayout, replies ?? []), textWidth);
+                        string commentText = BuildCommentBalloonPreview(storyLayout, replies ?? []);
+                        string commentBody = TrimBalloonText(commentText, textWidth);
                         string wordCompatibleCommentBody = BuildWordCompatibleCommentBalloonPreview(storyLayout);
                         DocxCommentThreadBalloonMetrics commentMetrics = includeThreadMetrics
                             ? CountCommentThreadBalloonMetrics(storyLayout, replies ?? [])
@@ -832,6 +855,7 @@ internal sealed partial class DocxRenderer
                             BodySummaryPartCount: CountBalloonSummaryPart(commentBody),
                             WordCompatibleBodySummaryPartCount: CountBalloonSummaryPart(wordCompatibleCommentBody))
                         {
+                            MarginCommentText = wrapMarginComments ? commentText : null,
                             WordCompatibleBodyResource = ReferenceEquals(qualifiedBody?.Embedded.Font, bodyEmbedded?.Font)
                                 ? null : qualifiedBody,
                             WordCompatibleAnchorDepthPoints = commentFrame.Depth,
@@ -1210,15 +1234,18 @@ internal sealed partial class DocxRenderer
                 !string.IsNullOrWhiteSpace(candidate.WordCompatibleTitle) &&
                 !string.IsNullOrWhiteSpace(candidate.WordCompatibleBody))
             {
-                var rows = WrapFallbackBalloonBody(candidate.WordCompatibleBody, fallbackFont, balloonWidth, cancellationToken);
-                return WordCompatibleAllMarkupBalloonHeightPoints + Math.Max(0, rows.Length - 1) * FallbackBalloonLinePitch;
+                var rows = WrapMarginBalloonBody(candidate.WordCompatibleBody, null, fallbackFont, balloonWidth,
+                    cancellationToken, preserveAsciiSpaces: true);
+                return WordCompatibleAllMarkupBalloonHeightPoints + Math.Max(0, rows.Length - 1) * MarginBalloonLinePitch;
             }
 
             return WordCompatibleAllMarkupBalloonHeightPoints;
         }
 
-        return string.IsNullOrWhiteSpace(candidate.Body) ? 16d : 26d;
+        return ResolveMarginBalloonBaseHeight(candidate.Body);
     }
+
+    private static double ResolveMarginBalloonBaseHeight(string body) => string.IsNullOrWhiteSpace(body) ? 16d : 26d;
 
     private static double ResolveMarkupBalloonTopInset(DocxMarkupContext markupContext)
     {
@@ -1243,7 +1270,7 @@ internal sealed partial class DocxRenderer
         string title = allRevisions
             ? group.Count.ToString(CultureInfo.InvariantCulture) + " tracked changes"
             : group.Count.ToString(CultureInfo.InvariantCulture) + " markup items";
-        string[] bodyParts = BuildMarkupBalloonGroupBodyParts();
+        string[] bodyParts = BuildMarkupBalloonGroupBodyParts(useFullComments: false);
         string body = TrimBalloonText(string.Join("; ", bodyParts), textWidth);
         string[] wordCompatibleBodyParts = allRevisions
             ? bodyParts
@@ -1273,6 +1300,9 @@ internal sealed partial class DocxRenderer
                 : DocxMarkupBalloonKind.Markup,
             Title = TrimBalloonText(title, textWidth),
             Body = body,
+            MarginCommentText = group.Any(candidate => candidate.MarginCommentText is not null)
+                ? string.Join("; ", BuildMarkupBalloonGroupBodyParts(useFullComments: true))
+                : null,
             WordCompatibleTitle = wordCompatibleTitle,
             WordCompatibleBody = wordCompatibleBody,
             AnchorY = group.Max(candidate => candidate.AnchorY),
@@ -1295,7 +1325,7 @@ internal sealed partial class DocxRenderer
             WordCompatibleBodySummaryPartCount = allRevisions ? bodyParts.Length : wordCompatibleBodyParts.Length
         };
 
-        string[] BuildMarkupBalloonGroupBodyParts()
+        string[] BuildMarkupBalloonGroupBodyParts(bool useFullComments)
         {
             return group
                 .Select(BuildMarkupBalloonGroupBodyPart)
@@ -1306,7 +1336,7 @@ internal sealed partial class DocxRenderer
 
             string? BuildMarkupBalloonGroupBodyPart(DocxMarkupBalloonCandidate candidate)
             {
-                string? partBody = FirstNonEmpty(candidate.Body);
+                string? partBody = FirstNonEmpty(useFullComments ? candidate.MarginCommentText ?? candidate.Body : candidate.Body);
                 string? partTitle = FirstNonEmpty(candidate.Title);
                 if (partBody is null)
                 {
@@ -1580,20 +1610,23 @@ internal sealed partial class DocxRenderer
         if (labelResource is not null)
         {
             title = SubstituteUncoveredGlyphs(labelResource.Embedded, title);
-            body = SubstituteUncoveredGlyphs(labelResource.Embedded, body);
+            if (placement.MarginCommentRows is null)
+                body = SubstituteUncoveredGlyphs(labelResource.Embedded, body);
         }
 
         DrawBalloonText(graphics, labelResource, title, placement.X + 3d, placement.Y + placement.Height - 7d, 5.5d,
             placement.TitleRgb.Red, placement.TitleRgb.Green, placement.TitleRgb.Blue, fallbackFace, cancellationToken);
-        if (fallbackWordCompatibleText && fallbackFace is not null && labelResource is null && !string.IsNullOrWhiteSpace(body))
+        var rows = placement.MarginCommentRows;
+        if (rows is null && fallbackWordCompatibleText && fallbackFace is not null && labelResource is null && !string.IsNullOrWhiteSpace(body))
+            rows = WrapMarginBalloonBody(body, null, fallbackFace.Font, placement.Width, cancellationToken, preserveAsciiSpaces: true);
+        if (rows is not null)
         {
-            var rows = WrapFallbackBalloonBody(body, fallbackFace.Font, placement.Width, cancellationToken);
             for (int row = 0; row < rows.Length; row++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                double y = placement.Y + 4d + (rows.Length - 1 - row) * FallbackBalloonLinePitch;
-                DrawBalloonText(graphics, null, rows[row].Text, placement.X + FallbackBalloonBodyInset, y,
-                    FallbackBalloonBodyFontSize, placement.BodyRgb.Red, placement.BodyRgb.Green, placement.BodyRgb.Blue,
+                double y = placement.Y + 4d + (rows.Length - 1 - row) * MarginBalloonLinePitch;
+                DrawBalloonText(graphics, labelResource, rows[row].Text, placement.X + MarginBalloonBodyInset, y,
+                    MarginBalloonBodyFontSize, placement.BodyRgb.Red, placement.BodyRgb.Green, placement.BodyRgb.Blue,
                     fallbackFace, cancellationToken);
             }
         }
@@ -1604,11 +1637,12 @@ internal sealed partial class DocxRenderer
         }
     }
 
-    private static DocxUniformBalloonRow[] WrapFallbackBalloonBody(string body, PdfFallbackFont font, double balloonWidth, CancellationToken cancellationToken)
+    private static DocxUniformBalloonRow[] WrapMarginBalloonBody(string body, PdfEmbeddedFont? embedded, PdfFallbackFont? fallback,
+        double balloonWidth, CancellationToken cancellationToken, bool preserveAsciiSpaces = false)
     {
-        double width = Math.Max(0d, balloonWidth - 2d * FallbackBalloonBodyInset);
-        return WrapUniformBalloonWords(body, null, FallbackBalloonBodyFontSize, width, width,
-            cancellationToken, preserveAsciiSpaces: true, fallback: font);
+        double width = Math.Max(0d, balloonWidth - 2d * MarginBalloonBodyInset);
+        return WrapUniformBalloonWords(body, embedded, MarginBalloonBodyFontSize, width, width,
+            cancellationToken, preserveAsciiSpaces: preserveAsciiSpaces, fallback: fallback);
     }
 
     private static DocxMarkupBalloonRgb ResolveMarkupBalloonBodyFillRgb(

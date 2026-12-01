@@ -779,6 +779,36 @@ internal static partial class DocxCommentsTests
             "All-markup comment and revision balloon candidates should be anchored from static floating text-box lines before same-anchor grouping.");
     }
 
+    public static void DocxMarginCommentsWrapCompleteBodyInMeasuredBalloon()
+    {
+        string body = string.Join(" ", Enumerable.Range(1, 24).Select(number => $"W{number:D2}"));
+        var paragraph = DocxTests.CreateCommentMarkerParagraph("Review anchor", "1");
+        var story = new DocxRelatedStory(DocxRelatedStoryKind.Comment, "/word/comments.xml", "1",
+            [new DocxParagraphElement(DocxTests.CreateDocxLayoutParagraph(body, 10d, 12d))], null);
+        var document = DocxTests.CreateAllMarkupWrapProbeDocument([paragraph]) with
+        {
+            PageWidthPoints = 612d, PageHeightPoints = 792d,
+            RelatedStories = [story], MarkupMode = OoxPdfDocxMarkupMode.AllMarkup
+        };
+
+        foreach (var geometry in new[]
+                 { OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout, OoxPdfDocxMarkupGeometryMode.ReserveMarkupMargin })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), OoxPdfDocxMarkupMode.AllMarkup, geometry);
+            var balloon = renderer.InspectMarkupBalloons(document).Single();
+            var page = renderer.RenderPagesAsync(document, null, CancellationToken.None).ToBlockingEnumerable().Single();
+            var rows = ReadEmbeddedGlyphTextShows(page)
+                .Where(show => show.Size == 5d && show.X >= balloon.X && show.Text.Length != 0).ToArray();
+
+            TestAssert.True(rows.Length > 1, "The comment must continue onto measured lines.");
+            TestAssert.Equal(body, string.Join(" ", rows.Select(show => show.Text)));
+            TestAssert.True(rows.All(show =>
+                show.Y >= balloon.Y && show.Y < balloon.Y + balloon.Height &&
+                show.X + show.Font.MeasureTextPoints(show.Text, show.Size) <= balloon.X + balloon.Width),
+                "Each complete comment line must paint inside the measured balloon.");
+        }
+    }
+
     public static void DocxWordCompatibleAllMarkupOmitsInlineCommentMarkerLabels()
     {
         string input = DocxTests.WriteCommentMarkerProbeDocx();

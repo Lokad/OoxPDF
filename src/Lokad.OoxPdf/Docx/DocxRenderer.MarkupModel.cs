@@ -72,6 +72,7 @@ internal sealed partial class DocxRenderer
         }
 
         public DocxCellRevisionBalloonSource? WordCompatibleCellSource { get; init; }
+        public string? MarginCommentText { get; init; }
         public DocxCellRevisionBalloonSource? WordCompatibleCellLastSource { get; init; }
         public double? WordCompatibleAnchorDepthPoints { get; init; }
         // An explicit printed frame top can own placement independently of
@@ -91,7 +92,7 @@ internal sealed partial class DocxRenderer
 
     private sealed record DocxMarkupBalloonLaneBand(
         int Index,
-        IReadOnlyList<(DocxMarkupBalloonCandidate Candidate, double Height, double PreferredTop)> Candidates,
+        IReadOnlyList<(DocxMarkupBalloonCandidate Candidate, double Height, double PreferredTop, DocxUniformBalloonRow[]? CommentRows)> Candidates,
         double TopLimit,
         double MinimumTop,
         int CandidateCount);
@@ -132,6 +133,7 @@ internal sealed partial class DocxRenderer
         int LaneBandCandidateCount)
     {
         public DocxMarkupBalloonRgb? WordCompatibleStrokeRgb { get; init; }
+        public DocxUniformBalloonRow[]? MarginCommentRows { get; init; }
         public DocxRunFontResource? WordCompatibleBodyResource { get; init; }
         public double? WordCompatibleBodyLineHeightEm { get; init; }
         public DocxRunFontResource? WordCompatibleTerminalResource { get; init; }
