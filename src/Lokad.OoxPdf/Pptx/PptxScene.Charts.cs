@@ -242,22 +242,14 @@ internal sealed partial class PptxSceneBuilder
         return overrides;
     }
 
-    private static readonly XNamespace Chart2013Namespace = "http://schemas.microsoft.com/office/drawing/2012/chart";
-
-    private static XElement? ReadChartExtension(XElement owner, string uri, string elementName) =>
-        owner.Element(ChartNamespace + "extLst")?.Elements(ChartNamespace + "ext")
-            .Where(extension => string.Equals((string?)extension.Attribute("uri"), uri, StringComparison.OrdinalIgnoreCase))
-            .Elements(Chart2013Namespace + elementName).FirstOrDefault();
-
     private static bool? ReadShowDataLabelsRange(XElement owner) =>
-        ReadChartExtension(owner, "{CE6537A1-D6FC-4F65-9D91-7224C49458BB}", "showDataLabelsRange") is { } flag
+        OoxXml.ReadChartRangeLabelFlag(owner) is { } flag
             ? IsOoxmlBooleanElementEnabled(flag)
             : null;
 
     private static IReadOnlyDictionary<int, string>? ReadDataLabelsRangeCache(XElement series)
     {
-        XElement? cache = ReadChartExtension(series, "{02D57815-91ED-43CB-92C2-25804820EDAC}", "datalabelsRange")
-            ?.Element(Chart2013Namespace + "dlblRangeCache");
+        XElement? cache = OoxXml.ReadChartRangeLabelCache(series);
         if (cache is null) return null;
 
         var labels = new Dictionary<int, string>();

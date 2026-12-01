@@ -51,6 +51,44 @@ internal static class OoxXml
         return null;
     }
 
+    private static readonly XName ChartRangeLabelFlag = Chart2013Namespace + "showDataLabelsRange";
+    private static readonly XName ChartRangeLabels = Chart2013Namespace + "datalabelsRange";
+    private static readonly XName ChartRangeLabelCache = Chart2013Namespace + "dlblRangeCache";
+    private const string ChartRangeLabelFlagUri = "{CE6537A1-D6FC-4F65-9D91-7224C49458BB}";
+    private const string ChartRangeLabelsUri = "{02D57815-91ED-43CB-92C2-25804820EDAC}";
+
+    public static XElement? ReadChartRangeLabelFlag(XElement owner) =>
+        ReadChartRangeLabelExtension(owner, ChartRangeLabelFlag);
+
+    public static XElement? ReadChartRangeLabelCache(XElement owner) =>
+        ReadChartRangeLabelExtension(owner, ChartRangeLabels)?.Element(ChartRangeLabelCache);
+
+    private static XElement? ReadChartRangeLabelExtension(XElement owner, XName name) =>
+        owner.Element(ChartNamespace + "extLst")?.Elements(ChartNamespace + "ext")
+            .Elements(name).FirstOrDefault(IsOwnedChartRangeLabelExtension);
+
+    // Both the compatibility normalizer and the chart reader use these
+    // exact owners. Other members of the extension namespace remain ignorable.
+    public static bool IsOwnedChartRangeLabelExtension(XElement element)
+    {
+        if (element.Name == ChartRangeLabelCache)
+        {
+            if (element.Parent is not { } range || range.Name != ChartRangeLabels) return false;
+            element = range;
+        }
+
+        if (element.Parent is not { } extension || extension.Name != ChartNamespace + "ext" ||
+            extension.Parent is not { } extensions || extensions.Name != ChartNamespace + "extLst")
+            return false;
+
+        XName? owner = extensions.Parent?.Name;
+        string? uri = (string?)extension.Attribute("uri");
+        return element.Name == ChartRangeLabels && owner == ChartNamespace + "ser" &&
+                string.Equals(uri, ChartRangeLabelsUri, StringComparison.OrdinalIgnoreCase) ||
+            element.Name == ChartRangeLabelFlag && (owner == ChartNamespace + "dLbls" || owner == ChartNamespace + "dLbl") &&
+                string.Equals(uri, ChartRangeLabelFlagUri, StringComparison.OrdinalIgnoreCase);
+    }
+
     public static double ReadDrawingPictureOpacity(XElement? blip, out string? amount)
     {
         XName modifierName = DrawingNamespace + "alphaModFix";

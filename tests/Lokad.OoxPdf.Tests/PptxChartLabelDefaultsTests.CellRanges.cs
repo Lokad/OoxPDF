@@ -6,11 +6,12 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PptxChartLabelDefaultsTests
 {
-    private static readonly XNamespace CellRangeExtension = "http://schemas.microsoft.com/office/drawing/2012/chart";
+    private static readonly XNamespace CellRangeExtension = OoxNamespaces.Chart2013Namespace;
 
     public static void PptxCachedCellRangeLabelsUseTheirSeriesPointAndVisibility()
     {
         XDocument source = MarkerSource(["", ""]);
+        DeclareIgnorableCellRangeNamespace(source);
         XElement plot = source.Descendants(C + "lineChart").Single();
         XElement labels = plot.Element(C + "dLbls")!;
         labels.ReplaceNodes(Components.Select(component =>
@@ -55,11 +56,22 @@ internal static partial class PptxChartLabelDefaultsTests
         plotLabels.AddFirst(owner);
         PdfPage authored = RenderChartPage(source);
         TestAssert.Equal("Caption Point owner [CELLRANGE]", string.Concat(LabelText(authored)));
+        DeclareIgnorableCellRangeNamespace(source);
+        TestAssert.Equal(authored.Content, RenderChartPage(source).Content);
 
         field.Name = a + "r";
         field.RemoveAttributes();
         field.Element(a + "t")!.Value = "Point owner";
         TestAssert.Equal(RenderChartPage(source).Content, authored.Content);
+    }
+
+    private static void DeclareIgnorableCellRangeNamespace(XDocument source)
+    {
+        XElement root = source.Root!;
+        XNamespace compatibility = OoxNamespaces.MarkupCompatibilityNamespace;
+        root.SetAttributeValue(XNamespace.Xmlns + "mc", compatibility.NamespaceName);
+        root.SetAttributeValue(XNamespace.Xmlns + "c15", CellRangeExtension.NamespaceName);
+        root.SetAttributeValue(compatibility + "Ignorable", "c15");
     }
 
     private static XElement ShowCellRange(bool? show) =>

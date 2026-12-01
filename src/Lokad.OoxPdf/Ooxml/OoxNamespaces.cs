@@ -29,6 +29,7 @@ internal static class OoxNamespaces
     public static readonly XNamespace SpreadsheetNamespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     public static readonly XNamespace MarkupCompatibilityNamespace = "http://schemas.openxmlformats.org/markup-compatibility/2006";
     public static readonly XNamespace ChartStyle2010Namespace = "http://schemas.microsoft.com/office/drawing/2007/8/2/chart";
+    public static readonly XNamespace Chart2013Namespace = "http://schemas.microsoft.com/office/drawing/2012/chart";
 
     // Retain Strict origin after adapting common DOCX vocabulary. Other Strict
     // families remain unsupported and must not become silently blank conversions.

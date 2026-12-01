@@ -11,6 +11,44 @@ internal static partial class OoxMarkupCompatibilityTests
     private const string Word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     private const string Mc = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 
+    public static void IgnorableChartRangeLabelsKeepOnlyOwnedExtensions()
+    {
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        XNamespace c15 = OoxNamespaces.Chart2013Namespace;
+        XDocument document = Load($$"""
+            <c:chartSpace xmlns:c="{{c}}" xmlns:c15="{{c15}}" xmlns:mc="{{Mc}}"
+                          mc:Ignorable="c15" mc:MustUnderstand="c15">
+              <c:ser><c:extLst>
+                <c:ext uri="{02D57815-91ED-43CB-92C2-25804820EDAC}">
+                  <c15:datalabelsRange><c15:f>Sheet1!$D$1</c15:f><c15:dlblRangeCache>
+                    <c:pt idx="0"><c:v>East</c:v></c:pt>
+                  </c15:dlblRangeCache><c15:unknown/></c15:datalabelsRange>
+                </c:ext>
+                <c:ext uri="unrecognized"><c15:datalabelsRange><c15:dlblRangeCache/></c15:datalabelsRange></c:ext>
+                <c:ext uri="{CE6537A1-D6FC-4F65-9D91-7224C49458BB}"><c15:showDataLabelsRange val="1"/></c:ext>
+              </c:extLst></c:ser>
+              <c:dLbls><c:extLst><c:ext uri="{CE6537A1-D6FC-4f65-9D91-7224C49458BB}">
+                <c15:showDataLabelsRange val="0"/><c15:wrapper><c15:showDataLabelsRange val="1"/></c15:wrapper>
+              </c:ext></c:extLst></c:dLbls>
+              <mc:AlternateContent>
+                <mc:Choice Requires="c15"><c:v>unknown choice</c:v></mc:Choice>
+                <mc:Fallback><c:v>fallback</c:v></mc:Fallback>
+              </mc:AlternateContent>
+            </c:chartSpace>
+            """);
+
+        XElement series = document.Descendants(c + "ser").Single();
+        XElement labels = document.Descendants(c + "dLbls").Single();
+        TestAssert.Equal("East", OoxXml.ReadChartRangeLabelCache(series)?.Descendants(c + "v").Single().Value);
+        TestAssert.Equal("0", (string?)OoxXml.ReadChartRangeLabelFlag(labels)?.Attribute("val"));
+        TestAssert.True(document.Descendants().Where(element => element.Name.Namespace == c15)
+            .Select(element => element.Name.LocalName).SequenceEqual(["datalabelsRange", "dlblRangeCache", "showDataLabelsRange"]),
+            "The chart reader's supported range, cache and visibility flag survive at their owned paths.");
+        TestAssert.Equal("fallback", document.Root!.Element(c + "v")?.Value);
+        TestAssert.True(OoxMarkupCompatibility.HasUnrecognizedMustUnderstand(document),
+            "Owned range-label extensions do not opt into the complete chart extension namespace.");
+    }
+
     public static void IgnorableSvgBlipsKeepOnlyOwnedDrawingLeaves()
     {
         XNamespace a = OoxNamespaces.DrawingNamespace;

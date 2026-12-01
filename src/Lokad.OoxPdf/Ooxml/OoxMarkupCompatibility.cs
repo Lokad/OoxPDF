@@ -180,6 +180,7 @@ internal static class OoxMarkupCompatibility
     {
         processContent = false;
         if (UnderstoodNamespaces.Contains(element.Name.NamespaceName) || OoxXml.IsOwnedDrawingSvgBlip(element) ||
+            element.Name.Namespace == OoxNamespaces.Chart2013Namespace && OoxXml.IsOwnedChartRangeLabelExtension(element) ||
             // The direct gallery scalar is already supported independently of
             // the remaining c14 vocabulary and its AlternateContent fallback.
             element.Parent?.Name == OoxNamespaces.ChartNamespace + "chartSpace" &&
