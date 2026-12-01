@@ -737,6 +737,41 @@ internal static partial class PptxShapesTests
         TestAssert.DoesNotContain(" c" + Environment.NewLine + "S", pdf);
     }
 
+    public static void PptxCustomGeometryUsesAuthoredAdjustmentGuides()
+    {
+        const string guideLists = """
+            <a:avLst><a:gd name="rightEdge" fmla="val 21600"/></a:avLst>
+            <a:gdLst><a:gd name="bottomEdge" fmla="*/ rightEdge 1 2"/></a:gdLst>
+            """;
+        string literal = Render(string.Empty, "21600", "10800");
+        string adjusted = Render(guideLists, "rightEdge", "bottomEdge");
+        TestAssert.Contains("216 468 l\n216 396 l", literal);
+        TestAssert.Equal(literal, adjusted);
+
+        string smaller = Render(guideLists.Replace("val 21600", "val 10800", StringComparison.Ordinal), "rightEdge", "bottomEdge");
+        TestAssert.Contains("144 468 l\n144 432 l", smaller);
+
+        static string Render(string guides, string rightEdge, string bottomEdge)
+        {
+            using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries($$"""
+                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <p:cSld><p:spTree><p:sp><p:spPr>
+                    <a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm>
+                    <a:custGeom>{{guides}}<a:pathLst><a:path w="21600" h="10800">
+                      <a:moveTo><a:pt x="0" y="5400"/></a:moveTo>
+                      <a:lnTo><a:pt x="{{rightEdge}}" y="0"/></a:lnTo>
+                      <a:lnTo><a:pt x="{{rightEdge}}" y="{{bottomEdge}}"/></a:lnTo>
+                      <a:close/>
+                    </a:path></a:pathLst></a:custGeom>
+                    <a:solidFill><a:srgbClr val="008000"/></a:solidFill>
+                    <a:ln><a:noFill/></a:ln>
+                  </p:spPr></p:sp></p:spTree></p:cSld>
+                </p:sld>
+                """));
+            return PptxTests.RenderSingleSlideContent(input).ReplaceLineEndings("\n");
+        }
+    }
+
     public static void PptxSyntheticCustomGeometryCubicPathRendersCurve()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>
