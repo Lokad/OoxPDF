@@ -643,6 +643,34 @@ internal static class DocxGlyphlessAnchorTests
                 }
             }
 
+            if (owner == "cell")
+            {
+                AddPrintedCommentAfter(paragraph.Ancestors(w + "tbl").Single(), parts);
+                XElement floating = anchor.Parent!;
+                floating.Remove();
+                paragraph.Elements(w + "r").First().AddFirst(floating);
+                foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
+                Position("positionH", "character", 0);
+                Position("positionV", "line", 0);
+                var resolver = new PortableRenderingTests.PinnedResolver();
+                PdfPage overlay = PrintedCell();
+                double[] originalFrame = PaintedFrame(overlay);
+                TestAssert.True(originalFrame[0] is > 0d and < 40d, "The Review lane scales the cell picture.");
+                anchor.Element(wp + "wrapNone")!.Name = wp + "wrapTopAndBottom";
+                PdfPage wrapped = PrintedCell();
+                TestAssert.True(originalFrame.SequenceEqual(PaintedFrame(wrapped)), "The cell gap retains the page's print origin.");
+                double offset = DocxTests.ExtractTextBaselines(overlay.Content)[0] - DocxTests.ExtractTextBaselines(wrapped.Content)[0];
+                TestAssert.True(Math.Abs(offset - 16d * originalFrame[0] / 40d) < .003d,
+                    "The first cell line clears one scaled picture height.");
+
+                PdfPage PrintedCell()
+                {
+                    Publish(ownerPart, renderedPart);
+                    return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, OoxPdfDocxMarkupMode.AllMarkup,
+                        OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup).Single();
+                }
+            }
+
             XDocument Xml(string part) => XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts[part]));
             void Publish(string part, XElement root) => parts[part] = TestFixtures.Utf8(root.ToString(SaveOptions.DisableFormatting));
             void Position(string axis, string frame, int points)
