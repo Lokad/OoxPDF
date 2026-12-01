@@ -183,7 +183,8 @@ internal sealed partial class DocxReader
             });
         }
 
-        foreach (XElement shape in EnumerateRunOwnedDrawings(run, VmlNamespace + "shape", cancellationToken))
+        foreach (XElement shape in EnumerateRunOwnedDrawings(run, VmlNamespace + "shape", cancellationToken,
+            VmlNamespace + "rect"))
         {
             DocxInlineImage? image = ReadVmlInlineImage(shape, package, relationships, revision);
             if (image is null)
@@ -218,7 +219,7 @@ internal sealed partial class DocxReader
             foreach (XElement source in child.DescendantsAndSelf())
             {
                 token.ThrowIfCancellationRequested();
-                if ((source.Name == WordprocessingDrawingNamespace + "inline" || source.Name == VmlNamespace + "shape") &&
+                if ((source.Name == WordprocessingDrawingNamespace + "inline" || IsVmlImageOwner(source)) &&
                     !IsInDrawingExtension(source))
                     positions[source] = (textOffset, order++);
                 else if (source.Name == WordprocessingDrawingNamespace + "anchor" &&
@@ -317,11 +318,16 @@ internal sealed partial class DocxReader
 
     // A child textbox has its own runs and drawing frames. Descendant pictures
     // must not turn the enclosing textbox into an image or be read twice.
-    private static IEnumerable<XElement> EnumerateRunOwnedDrawings(XElement run, XName name, CancellationToken token)
+    private static IEnumerable<XElement> EnumerateRunOwnedDrawings(XElement run, XName name, CancellationToken token,
+        XName? otherName = null)
     {
-        foreach (XElement element in EnumerateDrawingPayload(run, name, token))
+        var candidates = otherName is null ? run.Descendants(name)
+            : run.Descendants().Where(element => element.Name == name || element.Name == otherName);
+        foreach (XElement element in candidates)
         {
-            if (ReferenceEquals(element.Ancestors(WordprocessingNamespace + "r").FirstOrDefault(), run))
+            token.ThrowIfCancellationRequested();
+            if (!IsInDrawingExtension(element) &&
+                ReferenceEquals(element.Ancestors(WordprocessingNamespace + "r").FirstOrDefault(), run))
                 yield return element;
         }
     }
@@ -402,6 +408,23 @@ internal sealed partial class DocxReader
         return fraction is >= -1d and <= 1d ? fraction : double.NaN;
     }
 
+    private static bool IsVmlImageOwner(XElement element)
+    {
+        if (element.Name == VmlNamespace + "shape") return true;
+        if (element.Name != VmlNamespace + "rect" || element.Parent is not { } pict ||
+            pict.Name != WordprocessingNamespace + "pict" || pict.Parent?.Name != WordprocessingNamespace + "r" ||
+            element.Elements().FirstOrDefault() is not { } image ||
+            image.Name != VmlNamespace + "imagedata" || image.HasElements || image.ElementsAfterSelf().Any())
+            return false;
+
+        // A direct rectangle can own the same raster image as a plain shape.
+        // Authored outline, fill and custom geometry require separate paint.
+        return !element.Attributes().Any(attribute => attribute.Name.Namespace == XNamespace.None &&
+            (attribute.Name.LocalName is "strokecolor" or "strokeweight" or "fillcolor" or "path" or "type" ||
+             attribute.Name.LocalName is "stroked" or "filled" && !OoxBoolean.IsOff(attribute.Value) &&
+                !string.Equals(attribute.Value, "f", StringComparison.OrdinalIgnoreCase)));
+    }
+
     private static bool TryReadVmlImageShape(
         XElement shape,
         IReadOnlyDictionary<string, OoxRelationship> relationships,
@@ -413,12 +436,14 @@ internal sealed partial class DocxReader
         relationship = null;
         widthPoints = 0d;
         heightPoints = 0d;
-        imageData = shape.Descendants(VmlNamespace + "imagedata").FirstOrDefault();
+        bool rectangle = shape.Name == VmlNamespace + "rect";
+        imageData = IsVmlImageOwner(shape) ? shape.Descendants(VmlNamespace + "imagedata").FirstOrDefault() : null;
         string? relationshipId = (string?)imageData?.Attribute(RelationshipsNamespace + "id");
         if (relationshipId is null ||
             !relationships.TryGetValue(relationshipId, out OoxRelationship? resolvedRelationship) ||
             resolvedRelationship.IsExternal ||
             resolvedRelationship.ResolvedTarget is null ||
+            rectangle && !resolvedRelationship.Type.EndsWith("/image", StringComparison.Ordinal) ||
             !TryReadVmlShapeSizePoints(shape, out widthPoints, out heightPoints))
         {
             return false;
@@ -434,6 +459,7 @@ internal sealed partial class DocxReader
         heightPoints = 0d;
         double? width = null;
         double? height = null;
+        bool rectangle = shape.Name == VmlNamespace + "rect";
         string? style = (string?)shape.Attribute("style");
         if (!string.IsNullOrWhiteSpace(style))
         {
@@ -447,6 +473,10 @@ internal sealed partial class DocxReader
 
                 string name = declaration[..separator].Trim();
                 string value = declaration[(separator + 1)..].Trim();
+                if (rectangle &&
+                    (name.Equals("position", StringComparison.OrdinalIgnoreCase) && value.Equals("absolute", StringComparison.OrdinalIgnoreCase) ||
+                     name.Equals("rotation", StringComparison.OrdinalIgnoreCase) || name.Equals("flip", StringComparison.OrdinalIgnoreCase)))
+                    return false;
                 if (name.Equals("width", StringComparison.OrdinalIgnoreCase) &&
                     TryParseVmlLengthPoints(value, out double parsedWidth))
                 {

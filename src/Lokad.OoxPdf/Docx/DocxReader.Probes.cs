@@ -463,14 +463,14 @@ internal sealed partial class DocxReader
 
     private static bool IsSupportedVmlImageElement(XElement element, IReadOnlyDictionary<string, OoxRelationship> relationships)
     {
-        if (element.Name == VmlNamespace + "shape")
+        if (IsVmlImageOwner(element))
         {
             return IsSupportedVmlImageShape(element, relationships);
         }
 
         if (element.Name == VmlNamespace + "imagedata")
         {
-            return element.Ancestors(VmlNamespace + "shape").Any(shape => IsSupportedVmlImageShape(shape, relationships));
+            return element.Ancestors().Any(shape => IsVmlImageOwner(shape) && IsSupportedVmlImageShape(shape, relationships));
         }
 
         return false;

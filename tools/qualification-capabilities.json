@@ -2888,6 +2888,7 @@
     "DocxNoteMathFieldsRetainUnsupportedAndCachedFallbacks"
   ],
   "docx-cached-picture-results": [
+    "DocxInlineVmlRectanglesPreserveStoredPictures",
     "=DocxStructuralMetadataWrappersObserveCancellationWithoutYieldingOwners",
     "=DocxNestedFieldResultsRetainPictureAndNeighboringEquationInk",
     "DocxComputedFieldBoxes",

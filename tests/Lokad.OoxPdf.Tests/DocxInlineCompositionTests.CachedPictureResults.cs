@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -55,6 +56,57 @@ internal static partial class DocxInlineCompositionTests
             }
             TestAssert.True(beforeDiagnostics.Select(d => d.Id).SequenceEqual(afterDiagnostics.Select(d => d.Id)),
                 "The wrapper adds no unsupported-field or equation-omission warning.");
+        }
+    }
+
+    public static void DocxInlineVmlRectanglesPreserveStoredPictures()
+    {
+        const string fixture = "CompositionProbes/cached-picture-result-vml-baseline";
+        const string warning = "DOCX_UNSUPPORTED_VML";
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(resolver, mode, CachedMathGeometry(mode));
+            var control = Render(asRectangle: false, null, out var baselineDiagnostics);
+            var rectangle = Render(asRectangle: true, null, out var rectangleDiagnostics);
+            TestAssert.Equal(1, control.Images.Count);
+            TestAssert.True(rectangle.Images.Count == 1, "A rectangle owner must place the same internal image as the shape.");
+            TestAssert.Equal(ReadPictureBounds(control).Single(), ReadPictureBounds(rectangle).Single());
+            TestAssert.Equal(control.Content, rectangle.Content);
+            TestAssert.True(baselineDiagnostics.SequenceEqual(rectangleDiagnostics), "The matching rectangle adds no fallback warning.");
+
+            var metadata = Render(asRectangle: true, shape =>
+            {
+                var style = shape.Attribute("style")!;
+                style.Value += ";position:relative";
+                XNamespace o = "urn:schemas-microsoft-com:office:office";
+                shape.Elements().Single().SetAttributeValue(o + "title", "Public image metadata");
+            }, out var metadataDiagnostics);
+            TestAssert.Equal(control.Content, metadata.Content);
+            TestAssert.True(baselineDiagnostics.SequenceEqual(metadataDiagnostics), "Inline positioning and image title do not change ownership.");
+
+            var outlined = Render(asRectangle: true, shape => shape.SetAttributeValue("strokecolor", "red"),
+                out var outlinedDiagnostics);
+            TestAssert.Equal(0, outlined.Images.Count);
+            TestAssert.True(outlinedDiagnostics.Any(diagnostic => diagnostic.Id == warning), "An authored outline retains its VML fallback.");
+            string text = DocxPageFootnoteNumberingTests.DecodeText(outlined);
+            TestAssert.Contains("Following prose.", text);
+            TestAssert.Contains("Review anchor.", text);
+
+            PdfPage Render(bool asRectangle, Action<XElement>? edit, out List<OoxPdfDiagnostic> diagnostics)
+            {
+                var collected = new List<OoxPdfDiagnostic>();
+                var source = ReadMutation(fixture, mode, false, false, (xml, _, _) =>
+                {
+                    if (!asRectangle) return;
+                    XNamespace v = "urn:schemas-microsoft-com:vml";
+                    var shape = xml.Descendants(v + "shape").Single();
+                    shape.Name = v + "rect";
+                    edit?.Invoke(shape);
+                }, diagnosticSink: collected.Add);
+                diagnostics = collected;
+                return renderer.RenderPagesAsync(source, collected.Add, default).ToBlockingEnumerable().Single();
+            }
         }
     }
 
