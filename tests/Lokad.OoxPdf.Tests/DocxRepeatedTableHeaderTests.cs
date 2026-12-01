@@ -95,7 +95,7 @@ internal static class DocxRepeatedTableHeaderTests
             var page = baseline.Pages[1];
             var nextRows = Rows(page);
             TestAssert.True(nextRows.Length >= 3 && nextRows[0].IsHeader && nextRows[1].IsHeader &&
-                !nextRows[2].IsHeader);
+                !nextRows[2].IsHeader, "The baseline continuation should repeat both headings above its body piece.");
             double groupHeight = nextRows.Take(3).Sum(row => row.Height);
             double pageTop = page.Height - page.MarginTop;
             bool isSplit = ReferenceEquals(table, split);
