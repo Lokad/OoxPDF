@@ -1542,6 +1542,7 @@
     "DocxFontSlotsKeepSourceOffsetsAndLinkRevisionOwnership"
   ],
   "docx-section-start-ownership": [
+    "=DocxLaterPagePictureKeepsEarlierNextColumnOwnership",
     "=DocxPageSeparatedSectionStartsBindSharedStoriesAndPhysicalDestinations",
     "=DocxIncomingNextPageKeepsPaperAndNumberingAfterContinuousSection",
     "=DocxParityStartsFollowInsertedEndnotePages",
@@ -19234,6 +19235,7 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "pptx-layout-oracle-portability": [
+    "=PptxPicturePlaceholderInheritsMatchingLayoutFrame",
     "=PptxNestedGroupFillOverridesShapeStyle",
     "=PptxSyntheticTextAndShapesUseSiblingOrder",
     "=PptxSyntheticUnknownGraphicFrameDoesNotDisableSiblingOrder",
