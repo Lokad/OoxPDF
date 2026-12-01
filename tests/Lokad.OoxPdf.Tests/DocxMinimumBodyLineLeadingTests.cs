@@ -7,6 +7,35 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxMinimumBodyLineLeadingTests
 {
+    public static void DocxDisabledAutomaticSpacingRetainsMinimumBaselinesAndNoteLinks()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(new TestFaceFontResolver(), mode, geometry);
+            foreach (string fixture in new[] { "CompositionProbes/minimum-local-leading-font12-control", "note-body-after-8" })
+            {
+                var plain = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false);
+                var expected = renderer.RenderPagesAsync(plain, null, default).ToBlockingEnumerable().ToArray();
+                if (fixture == "note-body-after-8")
+                    TestAssert.True(expected.Any(page => page.Annotations.Count != 0), "The control must include a note hit area.");
+
+                foreach (var (side, value) in new[] { ("before", "0"), ("after", "false"), ("after", "off") })
+                {
+                    var source = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+                        xml.Root!.Element(w + "body")!.Elements(w + "p").First()
+                            .Element(w + "pPr")!.Element(w + "spacing")!.SetAttributeValue(w + (side + "Autospacing"), value));
+                    var actual = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+                    TestAssert.True(expected.Select(page => page.Content).SequenceEqual(actual.Select(page => page.Content)),
+                        $"Explicitly disabling {side} spacing must preserve the baseline and paint in {fixture}/{mode}.");
+                    TestAssert.True(expected.SelectMany(page => page.Annotations).SequenceEqual(actual.SelectMany(page => page.Annotations)),
+                        $"Explicitly disabling {side} spacing must preserve the note hit area and destination in {fixture}/{mode}.");
+                }
+            }
+        }
+    }
+
     public static void DocxMinimumBodyLineLeadingKeepsCapacityAndParagraphTop()
     {
         var document = ReadFixture();

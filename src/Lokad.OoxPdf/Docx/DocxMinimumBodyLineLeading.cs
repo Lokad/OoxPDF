@@ -151,11 +151,8 @@ internal static class DocxMinimumBodyLineLeading
         IsTwipsToken(paragraph.Spacing.BeforeValue, 160) && IsTwipsToken(paragraph.Spacing.AfterValue, 160);
 
     private static bool HasExplicitPointSpacing(DocxParagraph paragraph, bool allowContextual) =>
-        paragraph.SpacingBeforePoints >= 0d && double.IsFinite(paragraph.SpacingBeforePoints) &&
-        paragraph.SpacingAfterPoints >= 0d && double.IsFinite(paragraph.SpacingAfterPoints) &&
+        DocxLayoutEngine.HasDistanceBasedParagraphSpacing(paragraph) &&
         (allowContextual || paragraph.Spacing.ContextualSpacing != true) &&
-        paragraph.Spacing.BeforeLinesValue is null && paragraph.Spacing.AfterLinesValue is null &&
-        paragraph.Spacing.BeforeAutoSpacingValue is null && paragraph.Spacing.AfterAutoSpacingValue is null &&
         IsTwipsToken(paragraph.Spacing.BeforeValue, int.MaxValue) && IsTwipsToken(paragraph.Spacing.AfterValue, int.MaxValue);
 
     private static bool IsTwipsToken(string? value, int maximum) => value is null ||

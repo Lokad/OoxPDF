@@ -412,7 +412,7 @@ internal sealed partial class DocxLayoutEngine
             NormalizeContextualSpacingStyleId(current.StyleId ?? current.ContextualSpacingDefaultStyleId),
             StringComparison.Ordinal));
 
-    private static bool HasAuthoredParagraphSpacing(DocxParagraph paragraph) =>
+    internal static bool HasDistanceBasedParagraphSpacing(DocxParagraph paragraph) =>
         double.IsFinite(paragraph.SpacingBeforePoints) && double.IsFinite(paragraph.SpacingAfterPoints) &&
         paragraph.SpacingBeforePoints >= 0d && paragraph.SpacingAfterPoints >= 0d &&
         paragraph.Spacing.BeforeLinesValue is null && paragraph.Spacing.AfterLinesValue is null &&
@@ -423,7 +423,7 @@ internal sealed partial class DocxLayoutEngine
     // measured normally; callers retain their content/clip/ownership contracts.
     internal static bool IsPlainContextualSpacingParagraph(DocxParagraph paragraph,
         bool allowSourceAffinedImages = false, bool measuredTextInsertions = false) =>
-        HasAuthoredParagraphSpacing(paragraph) &&
+        HasDistanceBasedParagraphSpacing(paragraph) &&
         // Source-affined pictures own spacing without requiring adjacent text.
         // Measured-content callers still prove the complete painted frames.
         (paragraph.Images.Count == 0 || allowSourceAffinedImages &&

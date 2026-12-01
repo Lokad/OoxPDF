@@ -76,10 +76,7 @@ internal sealed partial class DocxRenderer
                 line.LineHeightSource == DocxLineHeightSource.AtLeastLineSpacing && paragraph.InlineReferences.Count == 1) &&
                 line.BodyLineBoxHeightPoints is > 0d && line.BodyLineBoxBaselineInsetPoints is not null &&
                 (line.ParagraphAfterSpacing is > 0d || line.ParagraphBeforeSpacing is > 0d) &&
-                paragraph.SpacingBeforePoints >= 0d && paragraph.SpacingAfterPoints >= 0d &&
-                paragraph.Spacing.AfterAutoSpacingValue is null &&
-                paragraph.Spacing.AfterLinesValue is null && paragraph.Spacing.BeforeAutoSpacingValue is null &&
-                paragraph.Spacing.BeforeLinesValue is null && paragraph.Images.Count == 0 &&
+                DocxLayoutEngine.HasDistanceBasedParagraphSpacing(paragraph) && paragraph.Images.Count == 0 &&
                 paragraph.InlineTextBoxes.Count == 0 && paragraph.FieldReferences.Count == 0 &&
                 paragraph.CommentRanges.Count == 0 && paragraph.Revisions.Count == 0 && !DocxInlineContent.HasContentRevisionRanges(paragraph) &&
                 paragraph.ListLabel is null && paragraph.Hyperlinks.Count == 0 &&
@@ -104,9 +101,7 @@ internal sealed partial class DocxRenderer
                  previous.Spacing.ContextualSpacing == true && counts.GetValueOrDefault(paragraph) != 1 &&
                      (counts.GetValueOrDefault(previous) != 1 ||
                       previous.Runs.All(r => string.IsNullOrWhiteSpace(r.Text))) ||
-                 previous.SpacingBeforePoints < 0d || previous.SpacingAfterPoints < 0d ||
-                 previous.Spacing.BeforeAutoSpacingValue is not null || previous.Spacing.BeforeLinesValue is not null ||
-                 previous.Spacing.AfterAutoSpacingValue is not null || previous.Spacing.AfterLinesValue is not null ||
+                 !DocxLayoutEngine.HasDistanceBasedParagraphSpacing(previous) ||
                  previous.Images.Count != 0 || previous.InlineTextBoxes.Count != 0 || previous.FieldReferences.Count != 0 ||
                  previous.CommentRanges.Count != 0 || previous.Revisions.Count != 0 || DocxInlineContent.HasContentRevisionRanges(previous) ||
                  previous.ListLabel is not null || previous.Hyperlinks.Count != 0 ||

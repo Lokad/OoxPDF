@@ -1878,11 +1878,11 @@ internal sealed partial class DocxLayoutEngine
             if (reservePrintScale == 1d && pages.Count != 0 &&
                 !HasCurrentColumnContent() && elementIndex > 0 &&
                 document.BodyElements[elementIndex - 1] is DocxPageBreakElement explicitBreak &&
-                HasAuthoredParagraphSpacing(paragraph) && paragraph.Spacing.ContextualSpacing != true)
+                HasDistanceBasedParagraphSpacing(paragraph) && paragraph.Spacing.ContextualSpacing != true)
             {
                 DocxParagraph? predecessor = elementIndex > 1 &&
                     document.BodyElements[elementIndex - 2] is DocxParagraphElement preceding ? preceding.Paragraph : null;
-                if (predecessor is null || HasAuthoredParagraphSpacing(predecessor) && predecessor.Spacing.ContextualSpacing != true)
+                if (predecessor is null || HasDistanceBasedParagraphSpacing(predecessor) && predecessor.Spacing.ContextualSpacing != true)
                     spacingProfile = ResolveExplicitPageStartSpacing(spacingProfile, explicitBreak.SourceKind,
                         (predecessor?.SpacingAfterPoints ?? 0d) * paragraphSpacingScale);
             }

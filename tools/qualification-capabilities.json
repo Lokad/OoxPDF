@@ -7217,6 +7217,7 @@
       "DocxNativeStaticMathRetainsStoryFlow"
   ],
   "docx-local-minimum-leading": [
+      "=DocxDisabledAutomaticSpacingRetainsMinimumBaselinesAndNoteLinks",
       "DocxOrdinaryMinimumSpacing",
       "DocxPassiveStaticPicturesKeepIntrusiveUnownedAndUnmeasuredFallbacks",
       "DocxPassiveStaticTextKeepsIntrusiveUnsupportedAndUnmeasuredFallbacks",
