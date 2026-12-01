@@ -385,6 +385,57 @@ internal static class PptxCompositionTests
         TestAssert.Contains("144 0 0 144 72 324 cm", pdf);
     }
 
+    public static void PptxZeroChildExtentsKeepGroupedPictureAndLinkFrame()
+    {
+        PdfPage normalized = Render(1828800, 914400);
+        PdfPage zero = Render(0, 0);
+        string image = zero.Images.Single().ResourceName;
+        TestAssert.Contains("144 0 0 72 72 396 cm", zero.Content);
+        TestAssert.Contains("/" + image + " Do", zero.Content);
+        TestAssert.Equal(normalized.Content, zero.Content);
+        var link = zero.Annotations.Single();
+        TestAssert.Equal(normalized.Annotations.Single(), link);
+        TestAssert.Equal("https://example.invalid/grouped-picture", link.Uri);
+        TestAssert.True(Math.Abs(link.X - 108d) < .001d && Math.Abs(link.Y - 360d) < .001d &&
+            Math.Abs(link.Width - 72d) < .001d && Math.Abs(link.Height - 144d) < .001d,
+            "The linked picture retains the translated, rotated and mirrored frame.");
+
+        static PdfPage Render(int childWidth, int childHeight)
+        {
+            var parts = PptxTests.BasicSlidePackageEntries(FormattableString.Invariant($$"""
+                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <p:cSld><p:spTree><p:grpSp>
+                    <p:grpSpPr><a:xfrm rot="5400000" flipH="1">
+                      <a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/>
+                      <a:chOff x="152400" y="76200"/><a:chExt cx="{{childWidth}}" cy="{{childHeight}}"/>
+                    </a:xfrm></p:grpSpPr>
+                    <p:pic><p:nvPicPr><p:cNvPr id="3" name="Linked picture"><a:hlinkClick r:id="link"/></p:cNvPr>
+                      <p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+                      <p:blipFill><a:blip r:embed="photo"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+                      <p:spPr><a:xfrm><a:off x="152400" y="76200"/><a:ext cx="1828800" cy="914400"/></a:xfrm>
+                        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                      </p:spPr>
+                    </p:pic>
+                  </p:grpSp></p:spTree></p:cSld>
+                </p:sld>
+                """));
+            parts["[Content_Types].xml"] = parts["[Content_Types].xml"].Replace("</Types>",
+                "<Default Extension=\"png\" ContentType=\"image/png\"/></Types>", StringComparison.Ordinal);
+            parts["ppt/slides/_rels/slide1.xml.rels"] = """
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="photo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image.png"/>
+                  <Relationship Id="link" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/grouped-picture" TargetMode="External"/>
+                </Relationships>
+                """;
+            var binaryParts = parts.ToDictionary(part => part.Key, part => TestFixtures.Utf8(part.Value), StringComparer.Ordinal);
+            binaryParts.Add("ppt/media/image.png", TestFixtures.CreateRgbPng(2, 1, [255, 0, 0, 0, 0, 255]));
+            using var input = TestFixtures.CreateZipPackage(binaryParts);
+            return PptxTests.RenderSingleSlidePage(input);
+        }
+    }
+
     public static void PptxSyntheticGroupedTextAppliesTransform()
     {
         string arial = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "arial.ttf");

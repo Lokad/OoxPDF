@@ -23,8 +23,10 @@ internal sealed partial class PptxSceneBuilder
 
         long width = OoxXml.ParseOptionalLong(extents, "cx", 0L);
         long height = OoxXml.ParseOptionalLong(extents, "cy", 0L);
-        long childWidth = Math.Max(1, OoxXml.ParseOptionalLong(childExtents, "cx", 0L));
-        long childHeight = Math.Max(1, OoxXml.ParseOptionalLong(childExtents, "cy", 0L));
+        long childWidth = OoxXml.ParseOptionalLong(childExtents, "cx", -1L);
+        long childHeight = OoxXml.ParseOptionalLong(childExtents, "cy", -1L);
+        // A declared zero child size disables scaling and keeps the remaining transform.
+        bool unscaledChildSize = childWidth == 0L && childHeight == 0L;
         return new PptxSceneGroupTransform(
             OoxXml.ParseOptionalLong(offset, "x", 0L),
             OoxXml.ParseOptionalLong(offset, "y", 0L),
@@ -32,8 +34,8 @@ internal sealed partial class PptxSceneBuilder
             height,
             OoxXml.ParseOptionalLong(childOffset, "x", 0L),
             OoxXml.ParseOptionalLong(childOffset, "y", 0L),
-            width / (double)childWidth,
-            height / (double)childHeight,
+            unscaledChildSize ? 1d : width / (double)Math.Max(1L, childWidth),
+            unscaledChildSize ? 1d : height / (double)Math.Max(1L, childHeight),
             transform.Attribute("rot") is { } rotation ? long.Parse(rotation.Value, CultureInfo.InvariantCulture) / 60000d : 0d,
             OoxXml.ReadBool(transform, "flipH"),
             OoxXml.ReadBool(transform, "flipV"));
