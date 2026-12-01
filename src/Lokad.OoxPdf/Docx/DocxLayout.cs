@@ -119,10 +119,41 @@ internal sealed class DocxColumnWrapBands
 {
     public List<DocxVerticalWrapBand>? Vertical { get; set; }
     public List<DocxSideWrapBand>? Side { get; set; }
+
+    public double ResolveTableCursor(double top, double height, double left, double width, CancellationToken token)
+    {
+        double right = left + width;
+        // A table keeps its authored grid. Clear a band when that grid
+        // cannot occupy one continuous interval at its current position.
+        while (true)
+        {
+            if (Vertical is { } vertical) top = DocxVerticalWrapBand.ResolveCursor(vertical, top, height, token);
+            if (Side is not { } sides) return top;
+            double next = top;
+            foreach (var band in sides)
+            {
+                token.ThrowIfCancellationRequested();
+                if (band.IntersectsVertically(top, height) && band.BlocksRange(left, right))
+                    next = Math.Min(next, band.Bottom);
+            }
+            if (next == top) return top;
+            top = next;
+        }
+    }
 }
 
 internal readonly record struct DocxSideWrapBand(double Top, double Bottom, double Left, double Right,
-    DocxSideWrapSide Side);
+    DocxSideWrapSide Side)
+{
+    public bool IntersectsVertically(double top, double height) => top > Bottom && top - height < Top;
+
+    public bool BlocksRange(double left, double right) => Side switch
+    {
+        DocxSideWrapSide.Left => right > Left,
+        DocxSideWrapSide.Right => left < Right,
+        _ => left < Right && right > Left
+    };
+}
 internal enum DocxSideWrapSide { Left, Right, Both }
 internal readonly record struct DocxBodySideFrame(double X, double Width, double Top, double? ClearTop,
     (double X, double Width)? SecondInterval = null)
@@ -716,7 +747,7 @@ internal sealed partial class DocxLayoutEngine
                 foreach (var band in bands)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (top <= band.Bottom || top - height >= band.Top) continue;
+                    if (!band.IntersectsVertically(top, height)) continue;
                     if (band.Side == DocxSideWrapSide.Right) left = Math.Max(left, band.Right);
                     else if (band.Side == DocxSideWrapSide.Left) right = Math.Min(right, band.Left);
                     else
@@ -1705,7 +1736,9 @@ internal sealed partial class DocxLayoutEngine
 
                 LayoutTable(bodyTable, CurrentTableFrameBottom, continuationTableHeight, page.Height - page.MarginTop - page.MarginBottom,
                     textMeasurer, defaultTabStopPoints, CurrentPageNumber, ref currentItems, ref cursorY, ResolveCurrentTableFrame, AdvanceTableBoundary, hasTableBoundaryContent, HasPageContent, MarkTableBoundaryContent, cancellationToken, paragraphSpacingScale, headerSourcePages, new DocxTableCellTextLinesMemo(),
-                    resolveWrapCursor: floatingWrapBandsByPage is null ? null : ResolveBodyWrapCursor,
+                    resolveWrapCursor: floatingWrapBandsByPage is null ? null : (tableFrame, top, height) =>
+                        ResolveBodyWrapBands()?.ResolveTableCursor(top, height, tableFrame.TableX,
+                            tableFrame.Context.ResolvedTableWidth, cancellationToken) ?? top,
                     resolveNoteFragments: noteAdmission is null ? null : (row, fragments) => noteAdmission.TryPlan(row, fragments,
                         NoteFrameBottom, cursorY, page.Height - page.MarginTop, cancellationToken));
                 if (scaleBaselineOffsetTransitions &&
