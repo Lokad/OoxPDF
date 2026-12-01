@@ -841,9 +841,24 @@ internal static class DocxGlyphlessAnchorTests
         wrap.ReplaceAttributes(new XAttribute("wrapText", "largest"));
         TestAssert.Equal((36d, 712.8d), Origins(228)[1]);
 
+        XElement prose = opening.ElementsAfterSelf(w + "p").Single();
+        XElement run = prose.Element(w + "r")!;
+        var originalProse = run.Nodes().ToArray();
+        Position("positionH", 186);
+        wrap.ReplaceAttributes(new XAttribute("wrapText", "bothSides"),
+            new XAttribute("distL", 8 * 12700), new XAttribute("distR", 8 * 12700));
+        run.ReplaceNodes(new XElement(w + "t", "LEFT WINDOW ALPHA RIGHT WINDOW BETA"), new XElement(w + "br"),
+            new XElement(w + "t", "LEFT WINDOW GAMMA RIGHT WINDOW DELTA"), new XElement(w + "br"),
+            new XElement(w + "t", "THE TRAILING LABEL"));
+        var splitOrigins = AllOrigins(240);
+        TestAssert.True(splitOrigins.Contains((36d, 712.8d)) && splitOrigins.Contains((434d, 712.8d)) &&
+            splitOrigins.Contains((36d, 688.8d)) && splitOrigins.Contains((434d, 688.8d)) &&
+            splitOrigins.Select(origin => origin.Y).Distinct().SequenceEqual(new[] { 736.8d, 712.8d, 688.8d, 664.8d }),
+            "The two padded fragments share their physical row. Authored breaks and the trailing line retain their own rows.");
+        run.ReplaceNodes(originalProse);
+
         Position("positionH", 36);
         wrap.ReplaceAttributes(new XAttribute("wrapText", "right"), new XAttribute("distR", 8 * 12700));
-        XElement prose = opening.ElementsAfterSelf(w + "p").Single();
         XNamespace a = OoxNamespaces.DrawingNamespace;
         prose.Element(w + "r")!.AddFirst(new XElement(w + "drawing", new XElement(wp + "inline",
             new XElement(wp + "extent", new XAttribute("cx", 24 * 12700), new XAttribute("cy", 12 * 12700)),
@@ -878,13 +893,15 @@ internal static class DocxGlyphlessAnchorTests
                 OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).Single();
         }
 
-        (double X, double Y)[] Origins(int pictureWidth)
+        (double X, double Y)[] Origins(int pictureWidth) =>
+            AllOrigins(pictureWidth).DistinctBy(origin => origin.Y).ToArray();
+
+        IEnumerable<(double X, double Y)> AllOrigins(int pictureWidth)
         {
             var page = RenderPicture(pictureWidth);
             return Regex.Matches(page.Content, @"1 0 0 1 ([\d.]+) ([\d.]+) Tm")
                 .Select(match => (X: double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
-                    Y: double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture)))
-                .DistinctBy(origin => origin.Y).ToArray();
+                    Y: double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture)));
         }
     }
 
