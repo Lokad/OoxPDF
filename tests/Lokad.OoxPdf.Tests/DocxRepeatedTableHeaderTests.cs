@@ -372,6 +372,10 @@ internal static class DocxRepeatedTableHeaderTests
         AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true,
             containedKeep: true, overheightChildMerge: true, keepLeadingChild: true);
 
+    public static void DocxSplitTableRowKeepsBothEndsOfOverheightChildMerge() =>
+        AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true,
+            containedKeep: true, terminalChildKeep: true, overheightChildMerge: true, keepLeadingChild: true);
+
     private static void AssertTableRowKeepsCompleteMathAndFollowingProse(bool nested, int additionalChildRows = 0,
         bool childGrid = false, bool childHeadings = false, bool containedKeep = false, int childRowKeeps = 0,
         bool terminalChildKeep = false, bool overheightChildMerge = false, bool directParagraphKeeps = false,

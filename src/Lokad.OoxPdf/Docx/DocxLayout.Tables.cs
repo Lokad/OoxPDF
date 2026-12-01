@@ -1053,10 +1053,9 @@ internal sealed partial class DocxLayoutEngine
                                     AddChildBand(following: joinedParagraph);
                                     continue;
                                 }
-                                if (joinedParagraph.HasValue) return false;
-
                                 // An oversized group starts on a fresh page. Fitting
-                                // merges within the group still stay together.
+                                // merges within the group still stay together. The
+                                // last measured part owns the terminal keep.
                                 bool firstPart = true;
                                 while (groupStart < firstRow)
                                 {
@@ -1073,12 +1072,14 @@ internal sealed partial class DocxLayoutEngine
                                             if (!TryMeasureChildRows(cell.NestedRows, ref cut, cellBottom, cellTop,
                                                 out bottom, out top, splitTable: true, joinKeptRows: false, sliceMerges: true) ||
                                                 top - bottom > childCapacity + .001d) return false;
-                                            AddChildBand(startsOnFreshPage: firstPart);
+                                            AddChildBand(following: cut == firstRow ? joinedParagraph : null,
+                                                startsOnFreshPage: firstPart);
                                             firstPart = false;
                                         }
                                         continue;
                                     }
-                                    AddChildBand(startsOnFreshPage: firstPart);
+                                    AddChildBand(following: groupStart == firstRow ? joinedParagraph : null,
+                                        startsOnFreshPage: firstPart);
                                     firstPart = false;
                                 }
                             }
