@@ -11,6 +11,79 @@ internal static partial class OoxMarkupCompatibilityTests
     private const string Word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     private const string Mc = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 
+    public static void IgnorableSvgBlipsKeepOnlyOwnedDrawingLeaves()
+    {
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace svg = OoxNamespaces.DrawingSvgNamespace;
+        XNamespace r = OoxNamespaces.RelationshipsNamespace;
+        XDocument document = Load($$"""
+            <w:document xmlns:w="{{Word}}" xmlns:mc="{{Mc}}" xmlns:a="{{a}}" xmlns:svg="{{svg}}"
+                        xmlns:r="{{r}}" mc:Ignorable="svg" mc:MustUnderstand="svg">
+              <a:blip>
+                <a:extLst>
+                  <a:ext uri="first"><svg:svgBlip r:embed="vector"/><svg:unknown/></a:ext>
+                  <a:ext uri="second"><svg:svgBlip r:embed="later"/></a:ext>
+                  <svg:svgBlip r:embed="misplaced"/>
+                </a:extLst>
+              </a:blip>
+              <a:extLst><a:ext uri="unowned"><svg:svgBlip r:embed="unowned"/></a:ext></a:extLst>
+              <mc:AlternateContent>
+                <mc:Choice Requires="svg"><w:p>unrecognized choice</w:p></mc:Choice>
+                <mc:Fallback><w:p>established fallback</w:p></mc:Fallback>
+              </mc:AlternateContent>
+            </w:document>
+            """);
+
+        TestAssert.Equal("vector", OoxXml.ReadDrawingSvgRelationshipId(document.Descendants(a + "blip").Single(), default));
+        TestAssert.True(document.Descendants().Where(element => element.Name.Namespace == svg)
+            .Select(element => (string?)element.Attribute(r + "embed")).SequenceEqual(new[] { "vector", "later" }),
+            "The SVG exception retains only direct owned image leaves.");
+        TestAssert.Equal("established fallback", document.Descendants(XName.Get("p", Word)).Single().Value);
+        TestAssert.True(OoxMarkupCompatibility.HasUnrecognizedMustUnderstand(document),
+            "Reading the owned picture leaf does not opt into an entire extension namespace.");
+    }
+
+    public static void IgnorableStaticDocxSvgKeepsFooterVectorPaint()
+    {
+        const string fixture = "CompositionProbes/composed-static-svg-report";
+        var fonts = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(fonts, mode, mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var baseline = Render(false);
+            var declared = Render(true);
+            TestAssert.Equal(2, baseline.Pages.Length);
+            TestAssert.Equal(baseline.Pages.Length, declared.Pages.Length);
+            for (int page = 0; page < declared.Pages.Length; page++)
+            {
+                var control = baseline.Pages[page];
+                var actual = declared.Pages[page];
+                TestAssert.True(actual.Content.Contains("0 0.667 0.4 rg", StringComparison.Ordinal) &&
+                    actual.Content.Contains("0.133 0.333 0.8 rg", StringComparison.Ordinal),
+                    "Both authored SVG colors still paint in the footer.");
+                TestAssert.Equal(control.Content, actual.Content);
+                TestAssert.Equal(control.Images.Count, actual.Images.Count);
+                TestAssert.True(control.Annotations.SequenceEqual(actual.Annotations), "The inherited declaration preserves navigation.");
+            }
+            TestAssert.True(baseline.Diagnostics.SequenceEqual(declared.Diagnostics), "The inherited declaration leaves diagnostics unchanged.");
+
+            (Pdf.PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(bool declareIgnorable)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var source = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (xml, _, _) =>
+                {
+                    if (!declareIgnorable) return;
+                    var root = xml.Root!;
+                    root.SetAttributeValue(XNamespace.Xmlns + "svg", OoxNamespaces.DrawingSvgNamespace.NamespaceName);
+                    root.SetAttributeValue(OoxNamespaces.MarkupCompatibilityNamespace + "Ignorable", "svg");
+                }, partOverride: "word/footer1.xml", diagnosticSink: diagnostics.Add);
+                var pages = renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
+                return (pages, diagnostics);
+            }
+        }
+    }
+
     public static void IgnorableAttributesUseDeclarationScopeAndKeepKnownMetadata()
     {
         XNamespace e = "urn:first";

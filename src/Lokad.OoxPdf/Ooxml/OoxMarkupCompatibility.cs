@@ -179,7 +179,7 @@ internal static class OoxMarkupCompatibility
     private static bool IsIgnorableExtension(XElement element, out bool processContent, CancellationToken cancellationToken)
     {
         processContent = false;
-        if (UnderstoodNamespaces.Contains(element.Name.NamespaceName) ||
+        if (UnderstoodNamespaces.Contains(element.Name.NamespaceName) || OoxXml.IsOwnedDrawingSvgBlip(element) ||
             // The direct gallery scalar is already supported independently of
             // the remaining c14 vocabulary and its AlternateContent fallback.
             element.Parent?.Name == OoxNamespaces.ChartNamespace + "chartSpace" &&

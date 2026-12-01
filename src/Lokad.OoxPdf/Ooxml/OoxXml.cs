@@ -28,13 +28,23 @@ internal static class OoxXml
         return negative ? "-" + digits.ToString() : digits.ToString();
     }
 
+    private static readonly XName DrawingSvgBlipName = DrawingSvgNamespace + "svgBlip";
+
+    // The compatibility normalizer admits only the SVG leaf already consumed
+    // by the selected-blip reader below.
+    public static bool IsOwnedDrawingSvgBlip(XElement element) =>
+        element.Name == DrawingSvgBlipName &&
+        element.Parent is { } extension && extension.Name == DrawingNamespace + "ext" &&
+        extension.Parent is { } extensions && extensions.Name == DrawingNamespace + "extLst" &&
+        extensions.Parent?.Name == DrawingNamespace + "blip";
+
     public static string? ReadDrawingSvgRelationshipId(XElement? blip, CancellationToken cancellationToken)
     {
         // Only a direct extension of the selected drawing blip owns the SVG relationship.
         foreach (XElement extension in blip?.Element(DrawingNamespace + "extLst")?.Elements(DrawingNamespace + "ext") ?? [])
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (extension.Element(DrawingSvgNamespace + "svgBlip") is { } svgBlip)
+            if (extension.Element(DrawingSvgBlipName) is { } svgBlip)
                 return (string?)svgBlip.Attribute(RelationshipsNamespace + "embed");
         }
 

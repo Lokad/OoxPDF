@@ -390,6 +390,24 @@ internal static partial class PptxImagesTests
         TestAssert.DoesNotContain("/Subtype /Image", pdf);
     }
 
+    public static void PptxSyntheticSvgPicturePaintsWithInheritedIgnorableDeclaration()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        var parts = SvgPictureParts(SolidSvgPicture);
+        XElement slide = XElement.Parse(Encoding.UTF8.GetString(parts[slidePart]));
+        XNamespace compatibility = OoxNamespaces.MarkupCompatibilityNamespace;
+        slide.SetAttributeValue(XNamespace.Xmlns + "mc", compatibility.NamespaceName);
+        slide.SetAttributeValue(compatibility + "Ignorable", "asvg");
+        parts[slidePart] = TestFixtures.Utf8(slide.ToString(SaveOptions.DisableFormatting));
+
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        string pdf = RenderSyntheticSvgPicture(parts, diagnostics);
+        TestAssert.Contains(SolidSvgPicturePaint, pdf);
+        TestAssert.DoesNotContain("/Subtype /Image", pdf);
+        TestAssert.True(diagnostics.All(d => d.Id != "IMAGE_MISSING_RELATIONSHIP"),
+            "The inherited declaration preserves the embedded SVG relationship.");
+    }
+
     public static void PptxSyntheticSvgUnsupportedContentEmitsDiagnostic()
     {
         string svg = SolidSvgPicture.Replace("</svg>", """
@@ -426,9 +444,12 @@ internal static partial class PptxImagesTests
         TestAssert.Contains("0.012 0 0.988 rg", pdf);
     }
 
-    private static string RenderSyntheticSvgPicture(string svg, int? bottomCrop = null, List<OoxPdfDiagnostic>? diagnostics = null)
+    private static string RenderSyntheticSvgPicture(string svg, int? bottomCrop = null, List<OoxPdfDiagnostic>? diagnostics = null) =>
+        RenderSyntheticSvgPicture(SvgPictureParts(svg, bottomCrop), diagnostics);
+
+    private static string RenderSyntheticSvgPicture(Dictionary<string, byte[]> parts, List<OoxPdfDiagnostic>? diagnostics)
     {
-        using var input = TestFixtures.CreateZipPackage(SvgPictureParts(svg, bottomCrop));
+        using var input = TestFixtures.CreateZipPackage(parts);
         using var output = new MemoryStream();
         OoxPdfConverter.Convert(input, output, new OoxPdfOptions
         {
