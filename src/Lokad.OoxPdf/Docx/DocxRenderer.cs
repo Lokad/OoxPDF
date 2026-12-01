@@ -1248,9 +1248,8 @@ internal sealed partial class DocxRenderer
                 if (reportedIgnored && reportedCellWrap) break;
             }
         }
-        // RV06: comment balloons and range washes wear first-seen author colors;
-        // the slots ride the markup context so static emission helpers can resolve
-        // them per comment reference without signature changes.
+        // Balloons and range highlights share the same slots. The Word-compatible
+        // profile registers revision authors first, then visits comments in numeric ID order.
         DocxReviewAuthorPalette? reviewAuthors = UsesWordCompatibleAllMarkupTextProfile(markupContext)
             ? BuildWordReviewAuthorPalette(document, SelectCommentAuthorsForPalette(layout.RelatedStories), cancellationToken) : null;
         markupContext = markupContext with

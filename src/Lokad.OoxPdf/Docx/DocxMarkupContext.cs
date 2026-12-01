@@ -22,13 +22,12 @@ internal sealed record DocxMarkupContext(
     double WordCompatibleTextXOffset = 0d,
     double WordCompatibleTextYOffset = 0d)
 {
-    // RV06: first-seen comment-author palette slots by comment w:id, built once
-    // per conversion from the laid-out related stories. Empty until the renderer
-    // attaches document state; readers fall back to slot 0 (the review color).
+    // The Word-compatible palette registers source-revision authors before comments.
     public DocxReviewAuthorPalette? WordReviewAuthorPalette { get; init; }
     // Owned by one painting conversion, with entries only for actual empty-run
     // owners. Reuse classification across pages without rescanning long runs.
     public Dictionary<DocxParagraph, bool>? NonRenderingRevisionParagraphs { get; init; }
+    // Comment slots are keyed by w:id. Unregistered comments use slot zero.
     public IReadOnlyDictionary<string, int> CommentAuthorPaletteSlots { get; init; } = new Dictionary<string, int>();
     // RV06: resolved Segoe UI Bold face for balloon titles (Office sets titles in Segoe
     // UI Bold, bodies in the document face). Null keeps the label face everywhere.

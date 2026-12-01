@@ -70,8 +70,8 @@ internal sealed partial class DocxRenderer
     ];
 
     internal static IReadOnlyDictionary<string, int> BuildCommentAuthorPaletteSlots(
-        IEnumerable<(string? Id, string? Author)> commentsInFileOrder)
-        => BuildCommentAuthorPaletteSlotsCore(commentsInFileOrder, [], default).CommentSlots;
+        IEnumerable<(string? Id, string? Author)> comments)
+        => BuildCommentAuthorPaletteSlotsCore(comments, [], default).CommentSlots;
 
     internal static DocxReviewAuthorPalette BuildWordReviewAuthorPalette(
         DocxDocument document, IEnumerable<(string? Id, string? Author)> comments, CancellationToken token)
@@ -141,7 +141,7 @@ internal sealed partial class DocxRenderer
     }
 
     private static DocxReviewAuthorPalette BuildCommentAuthorPaletteSlotsCore(
-        IEnumerable<(string? Id, string? Author)> commentsInFileOrder,
+        IEnumerable<(string? Id, string? Author)> comments,
         IEnumerable<string?> sourceRevisionAuthors, CancellationToken token)
     {
         var slotsById = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -155,7 +155,7 @@ internal sealed partial class DocxRenderer
             string key = NormalizeReviewAuthorIdentity(author);
             if (!slotByAuthor.ContainsKey(key)) slotByAuthor.Add(key, slotByAuthor.Count);
         }
-        foreach ((string? id, string? author) in commentsInFileOrder
+        foreach ((string? id, string? author) in comments
             .OrderBy(comment => TryParseCommentAuthorPaletteId(comment.Id, out int numericId) ? numericId : int.MaxValue)
             .ThenBy(comment => comment.Id, StringComparer.Ordinal))
         {

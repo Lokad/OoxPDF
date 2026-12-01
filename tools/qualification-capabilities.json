@@ -7022,7 +7022,7 @@
   "docx-palette-ownership": [
     "DocxAllMarkupRendererDrawsRevisionBalloons",
     "DocxCommentAuthorPaletteCyclesAfterTwentyDistinctAuthors",
-    "DocxCommentAuthorPaletteFollowsFirstSeenCommentIdOrder",
+    "DocxCommentAuthorPaletteFollowsNumericCommentIdOrder",
     "DocxMarkupRevisionColorsUseDominantAuthorBucketIndependentOfOrder",
     "DocxMarkupRevisionColorsUseStableAuthorBuckets",
     "DocxReviewCommentAuthorsKeepTextOwnershipCaseAndCancellation",

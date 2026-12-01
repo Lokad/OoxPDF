@@ -1158,7 +1158,7 @@ internal static partial class DocxCommentsTests
             "Word-compatible lane background should hug balloon bodies at a 22.56pt design inset (Office A/B across four print scales); backgroundX=" + backgroundX.ToString(CultureInfo.InvariantCulture) + " balloonMinX=" + balloonMinX.ToString(CultureInfo.InvariantCulture) + " scale=" + printScale.ToString(CultureInfo.InvariantCulture) + ".");
     }
 
-    public static void DocxCommentAuthorPaletteFollowsFirstSeenCommentIdOrder()
+    public static void DocxCommentAuthorPaletteFollowsNumericCommentIdOrder()
     {
         IReadOnlyDictionary<string, int> slots = DocxRenderer.BuildCommentAuthorPaletteSlots(
         [

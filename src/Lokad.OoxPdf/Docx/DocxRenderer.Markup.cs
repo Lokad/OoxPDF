@@ -805,8 +805,7 @@ internal sealed partial class DocxRenderer
                             ? CountCommentThreadBalloonMetrics(storyLayout, replies ?? [])
                             : default;
                         DocxTextLineLayout anchorLine = ResolveCommentAnchorLine(line, anchorTextLines, paragraph, reference, markupContext);
-                        // RV06: Word-compatible comment balloons wear the first-seen
-                        // author color; other profiles keep the legacy cream palette.
+                        // Word-compatible balloons use the assigned author slot.
                         int commentAuthorSlot = ResolveCommentAuthorSlot(markupContext.CommentAuthorPaletteSlots, reference.Id);
                         bool wordCompatible = UsesWordCompatibleAllMarkupTextProfile(markupContext);
                         DocxMarkupBalloonRgb commentFillRgb = wordCompatible
@@ -1678,8 +1677,7 @@ internal sealed partial class DocxRenderer
         DocxMarkupBalloonPlacement placement,
         DocxMarkupContext markupContext)
     {
-        // RV06: Word-compatible comment balloons wear the first-seen author stroke
-        // carried by the candidate; revision balloons keep the review stroke.
+        // Comment placements carry their assigned author stroke.
         if (!placement.IsOverflowSummary && UsesWordCompatibleAllMarkupTextProfile(markupContext))
         {
             return placement.WordCompatibleStrokeRgb ?? (placement.Kind == DocxMarkupBalloonKind.Comment
