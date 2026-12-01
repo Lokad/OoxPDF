@@ -1010,12 +1010,12 @@ internal sealed partial class DocxLayoutEngine
                                 bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0, IncludesStandaloneBlock: true));
                                 continue;
                             }
-                            // An oversized table can advance between complete rows
-                            // when no child heading, merge or keep crosses the cut.
+                            // Nested headings keep their source position. The outer
+                            // table owns header repetition on continuation pages.
                             while (firstRow < nextRow)
                             {
                                 var childRow = cell.NestedRows[firstRow];
-                                if (childRow.IsHeader || childRow.Cells.Any(child => child.Cell.ParticipatesInVerticalMerge ||
+                                if (childRow.Cells.Any(child => child.Cell.ParticipatesInVerticalMerge ||
                                     child.Cell.Paragraphs.Any(p => p.EffectiveProperties.KeepRules.KeepNext == true)) ||
                                     !TryMeasureChildRows(cell.NestedRows, ref firstRow, cellBottom, cellTop,
                                         out bottom, out top, singleRow: true) || top - bottom > childCapacity + .001d) return false;

@@ -342,7 +342,14 @@ internal static class DocxRepeatedTableHeaderTests
     public static void DocxSplitTableRowKeepsRowsOfBorderedChildTable() =>
         AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true);
 
-    private static void AssertTableRowKeepsCompleteMathAndFollowingProse(bool nested, int additionalChildRows = 0, bool childGrid = false)
+    public static void DocxSplitTableRowKeepsRowsOfChildTableWithHeadings()
+    {
+        AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childHeadings: true);
+        AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true, childHeadings: true);
+    }
+
+    private static void AssertTableRowKeepsCompleteMathAndFollowingProse(bool nested, int additionalChildRows = 0,
+        bool childGrid = false, bool childHeadings = false)
     {
         var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
         foreach (var geometry in Modes)
@@ -377,10 +384,16 @@ internal static class DocxRepeatedTableHeaderTests
                                 new[] { "top", "left", "bottom", "right", "insideH", "insideV" }.Select(edge =>
                                     new XElement(w + edge, new XAttribute(w + "val", "single"), new XAttribute(w + "sz", "12")))));
                         }
+                        var caption = new XElement(w + "tr", new XElement(w + "tc", Paragraph("Nested caption")));
+                        if (childHeadings)
+                            caption.AddFirst(new XElement(w + "trPr", new XElement(w + "tblHeader")));
+                        XElement? details = childHeadings && childGrid ? new XElement(w + "tr",
+                            new XElement(w + "trPr", new XElement(w + "tblHeader")),
+                            new XElement(w + "tc", Paragraph("Nested details"))) : null;
                         int beforeCount = additionalChildRows / 3;
                         formula.ReplaceWith(new XElement(w + "tbl", properties,
                             new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", "4800"))),
-                            new XElement(w + "tr", new XElement(w + "tc", Paragraph("Nested caption"))),
+                            caption, details,
                             Enumerable.Range(1, beforeCount).Select(ChildRow),
                             new XElement(w + "tr", new XElement(w + "tc", new XElement(formula))),
                             Enumerable.Range(beforeCount + 1, additionalChildRows - beforeCount).Select(ChildRow)));
@@ -419,6 +432,8 @@ internal static class DocxRepeatedTableHeaderTests
             if (nested)
             {
                 TestAssert.Equal(1, text.Sum(page => page.AsSpan().Count("Nested caption")));
+                if (childHeadings && childGrid)
+                    TestAssert.Equal(1, text.Sum(page => page.AsSpan().Count("Nested details")));
                 if (additionalChildRows == 0)
                     TestAssert.Contains("Nested caption", text[Array.IndexOf(math, glyphs)]);
                 for (int line = 1; line <= additionalChildRows; line++)
