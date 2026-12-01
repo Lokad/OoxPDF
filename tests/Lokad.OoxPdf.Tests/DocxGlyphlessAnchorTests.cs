@@ -788,6 +788,26 @@ internal static class DocxGlyphlessAnchorTests
         TestAssert.Equal(pageAnchor.Length, lineAnchor.Length);
         TestAssert.Equal(pageAnchor[0].Content, lineAnchor[0].Content);
 
+        // A wrapping picture can overlap the very line that supplies its position.
+        verticalPosition.Element(wp + "posOffset")!.SetValue(0);
+        var ownLineOverlay = Render(Write("wrapNone", 0), resolver,
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var ownLineWrap = Render(Write("wrapTopAndBottom", 0), resolver,
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        horizontalPosition.SetAttributeValue("relativeFrom", "page");
+        horizontalPosition.Element(wp + "posOffset")!.SetValue(36 * 12700);
+        verticalPosition.SetAttributeValue("relativeFrom", "page");
+        verticalPosition.Element(wp + "posOffset")!.SetValue(36 * 12700);
+        var ownLineControl = Render(Write("wrapTopAndBottom", 0), resolver,
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        TestAssert.Equal(ownLineControl.Length, ownLineWrap.Length);
+        TestAssert.True(PaintedFrame(ownLineOverlay[0]).SequenceEqual(PaintedFrame(ownLineWrap[0])),
+            "Wrapping the source line keeps the picture's original viewport.");
+        TestAssert.True(ownLineOverlay[0].Content != ownLineWrap[0].Content,
+            "The source line clears the picture when wrapping is requested.");
+        for (int page = 0; page < ownLineControl.Length; page++)
+            TestAssert.Equal(ownLineControl[page].Content, ownLineWrap[page].Content);
+
         string Write(string wrapMode, int before)
         {
             wrap.Name = wp + wrapMode;
