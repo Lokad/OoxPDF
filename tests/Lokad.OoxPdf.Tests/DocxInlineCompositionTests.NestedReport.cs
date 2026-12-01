@@ -45,8 +45,20 @@ internal static partial class DocxInlineCompositionTests
                     ? Math.Abs(unsuppressedAdvance - 48d) < .001d : unsuppressedAdvance is > 30d and < 48d,
                     "Disabling contextual spacing preserves the authored after-spacing.");
             }
-            TestAssert.Equal(NestedLink(collapsed[0]), NestedLink(contextual[0]));
-            TestAssert.True(NestedLink(unsuppressed[0]).Destination != NestedLink(contextual[0]).Destination,
+            var collapsedLink = NestedLink(collapsed[0]);
+            var contextualLink = NestedLink(contextual[0]);
+            TestAssert.Equal(collapsedLink.Destination, contextualLink.Destination);
+            TestAssert.Equal((collapsedLink.X, collapsedLink.Width), (contextualLink.X, contextualLink.Width));
+            TestAssert.True(Math.Abs(collapsedLink.Y + collapsedLink.Height - (contextualLink.Y + contextualLink.Height)) < .001d,
+                "The formula selection keeps its upper edge.");
+            TestAssert.True(contextualLink.Y > Baseline(contextual[0], caption),
+                "The formula's hit area must end before the caption baseline.");
+            string linked = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(contextual[0], usePageCoordinates: true)
+                .Where(show => show.X >= contextualLink.X - .01d && show.X <= contextualLink.X + contextualLink.Width + .01d &&
+                    show.Y >= contextualLink.Y - .01d && show.Y <= contextualLink.Y + contextualLink.Height + .01d)
+                .Select(show => show.Text)).Normalize(NormalizationForm.FormKC);
+            TestAssert.Contains("ratetime", linked);
+            TestAssert.True(NestedLink(unsuppressed[0]).Destination != contextualLink.Destination,
                 "The internal annotation follows its shifted target when the spacing is retained.");
             foreach (var pages in new[] { collapsed, contextual, unsuppressed })
             {
