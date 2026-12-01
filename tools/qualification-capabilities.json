@@ -4081,6 +4081,7 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "pptx-preset-arc-guides": [
+    "=PptxCustomGeometryUsesAuthoredAdjustmentGuides",
     "PptxPresetArcClampsFiniteGuidesBeforeTracing",
     "PptxPresetArcNonfiniteGuidesUseDefaults",
     "PptxPresetArcEqualAndReversedGuidesKeepTheirSweep",
