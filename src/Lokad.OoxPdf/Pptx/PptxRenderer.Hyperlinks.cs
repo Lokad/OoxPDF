@@ -146,6 +146,13 @@ internal sealed partial class PptxRenderer
         string partName = sourcePartName ?? context.SceneSlide.PartName;
         if (string.IsNullOrEmpty(relationshipId))
         {
+            // Slide.Index follows the emitted page order after hidden slides are removed.
+            int nextPage = context.Slide.Index + 1;
+            if (action == "ppaction://hlinkshowjump?jump=nextslide" && nextPage < context.Document.Slides.Count)
+            {
+                return new PptxHyperlinkResolution(true, null, new PdfLinkDestination(nextPage, null, null, null), string.Empty, string.Empty);
+            }
+
             if (!string.IsNullOrEmpty(action))
                 EmitHyperlinkDiagnostic(context, partName, reportedIds, action,
                     "PPTX_UNSUPPORTED_HYPERLINK_ACTION", $"Hyperlink action '{action}' is not supported and was ignored.");

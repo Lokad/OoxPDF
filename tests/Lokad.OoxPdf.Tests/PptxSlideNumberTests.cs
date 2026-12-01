@@ -53,6 +53,43 @@ internal static class PptxSlideNumberTests
         }, unsupportedLast: true);
     }
 
+    public static void PptxNextSlideActionTargetsNextEmittedPage()
+    {
+        var (direct, directDiagnostics) = Render(nextSlideLinks: false);
+        var (relative, relativeDiagnostics) = Render(nextSlideLinks: true);
+        TestAssert.Equal(2, relative.Length);
+        TestAssert.Equal(0, directDiagnostics.Count);
+        TestAssert.Equal(direct[0].Content, relative[0].Content);
+        TestAssert.Equal(direct[1].Content, relative[1].Content);
+
+        PdfLinkAnnotation link = relative[0].Annotations.Single();
+        TestAssert.Equal(direct[0].Annotations.Single(), link);
+        TestAssert.True(link.Destination is { PageIndex: 1 }, "The jump must skip the hidden slide and land on the second PDF page.");
+        var label = PortableRenderingTests.ReadPaintedSourceLabel(relative[0], "Slide 10 end");
+        TestAssert.True(label.All(glyph => glyph.Ink.X >= link.X && glyph.Ink.Y >= link.Y &&
+            glyph.Ink.X + glyph.Ink.Width <= link.X + link.Width && glyph.Ink.Y + glyph.Ink.Height <= link.Y + link.Height),
+            "The relative jump must cover the visible source label.");
+        PortableRenderingTests.ReadPaintedSourceLabel(relative[1], "Slide 12 end");
+
+        TestAssert.Equal(0, relative[1].Annotations.Count);
+        var terminal = relativeDiagnostics.Single();
+        TestAssert.Equal("PPTX_UNSUPPORTED_HYPERLINK_ACTION", terminal.Id);
+        TestAssert.Equal(2, terminal.SlideIndex);
+        TestAssert.Equal("/ppt/slides/slide3.xml", terminal.PartName);
+
+        static (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(bool nextSlideLinks)
+        {
+            PdfPage[] pages = [];
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            WithDeck("10", true, (document, package) =>
+            {
+                pages = new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                    .RenderPagesAsync(document, package, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
+            }, nextSlideLinks: nextSlideLinks);
+            return (pages, diagnostics);
+        }
+    }
+
     public static void PptxSlideNumbersReserveWrappedTableRowsForDisplayedFields()
     {
         PdfPage[] fields = Render(_ => WrappingNumberTable(null));
@@ -145,7 +182,8 @@ internal static class PptxSlideNumberTests
     }
 
     private static void WithDeck(string first, bool hidden, Action<PptxDocument,OoxPackage> check,
-        bool unsupportedLast = false, bool absentList = false, bool reorder = false, Func<int, string>? tableForSlide = null)
+        bool unsupportedLast = false, bool absentList = false, bool reorder = false,
+        Func<int, string>? tableForSlide = null, bool nextSlideLinks = false)
     {
         const string p = "http://schemas.openxmlformats.org/presentationml/2006/main";
         const string a = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -156,8 +194,8 @@ internal static class PptxSlideNumberTests
             "<a:fld id=\"{00000000-0000-0000-0000-000000000001}\" type=\"slidenum\">" + numberStyle +
             "<a:t>99</a:t></a:fld>" + (slideLabel ? Run(" end") : "") + "</a:p>";
         string Run(string text) => "<a:r>" + numberStyle + "<a:t xml:space=\"preserve\">" + text + "</a:t></a:r>";
-        string Shape(bool linked = false, bool unsupported = false, bool slideLabel = false) =>
-            "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Number\">"+(linked ? "<a:hlinkClick r:id=\"jump\" action=\"ppaction://hlinksldjump\"/>" : "")+
+        string Shape(string? click = null, bool unsupported = false, bool slideLabel = false) =>
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Number\">"+click+
             "</p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"914400\" y=\"914400\"/><a:ext cx=\"1828800\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\""+
             (unsupported ? "wedgeRoundRectCallout" : "rect")+"\"/></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>"+Field(slideLabel)+"</p:txBody></p:sp>";
         string Table() => "<p:graphicFrame><p:xfrm><a:off x=\"914400\" y=\"2743200\"/><a:ext cx=\"1828800\" cy=\"914400\"/></p:xfrm><a:graphic><a:graphicData uri=\""+a.Replace("/main","/table")+"\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"1828800\"/></a:tblGrid><a:tr h=\"914400\"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/>"+Field()+"</a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>";
@@ -175,7 +213,10 @@ internal static class PptxSlideNumberTests
             ["ppt/slideMasters/slideMaster1.xml"]=Story("sldMaster",Shape())
         };
         for (int i=1;i<=3;i++) {
-            string slideContent = Shape(linked: i == 1, unsupported: unsupportedLast && i == 3, slideLabel: true) +
+            string? click = nextSlideLinks
+                ? """<a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=nextslide"/>"""
+                : i == 1 ? """<a:hlinkClick r:id="jump" action="ppaction://hlinksldjump"/>""" : null;
+            string slideContent = Shape(click, unsupported: unsupportedLast && i == 3, slideLabel: true) +
                 (tableForSlide?.Invoke(i) ?? Table());
             parts["ppt/slides/slide"+i+".xml"] = Story("sld", slideContent)
                 .Replace("<p:sld ", "<p:sld show=\"" + (hidden && i == 2 ? "0" : "1") + "\" ");
