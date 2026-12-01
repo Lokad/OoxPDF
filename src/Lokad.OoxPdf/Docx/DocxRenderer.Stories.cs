@@ -207,6 +207,7 @@ internal sealed partial class DocxRenderer
             foreach (var cell in current.Cells)
             {
                 token.ThrowIfCancellationRequested();
+                if (!ShouldRenderTableCellVisualFragment(cell)) continue;
                 foreach (var image in cell.InlineImages)
                 {
                     token.ThrowIfCancellationRequested();

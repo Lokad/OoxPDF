@@ -351,8 +351,11 @@ internal static class DocxRepeatedTableHeaderTests
     public static void DocxSplitTableRowKeepsParagraphsWithinCompleteChildRows() =>
         AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true, containedKeep: true);
 
+    public static void DocxSplitTableRowKeepsFittingChildRowGroupsTogether() =>
+        AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true, childRowGroup: true);
+
     private static void AssertTableRowKeepsCompleteMathAndFollowingProse(bool nested, int additionalChildRows = 0,
-        bool childGrid = false, bool childHeadings = false, bool containedKeep = false)
+        bool childGrid = false, bool childHeadings = false, bool containedKeep = false, bool childRowGroup = false)
     {
         var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
         foreach (var geometry in Modes)
@@ -394,12 +397,30 @@ internal static class DocxRepeatedTableHeaderTests
                             new XElement(w + "trPr", new XElement(w + "tblHeader")),
                             new XElement(w + "tc", Paragraph("Nested details"))) : null;
                         int beforeCount = additionalChildRows / 3;
-                        formula.ReplaceWith(new XElement(w + "tbl", properties,
-                            new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", "4800"))),
+                        var grid = new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", "4800")));
+                        var childTable = new XElement(w + "tbl", properties, grid,
                             caption, details,
                             Enumerable.Range(1, beforeCount).Select(ChildRow),
                             new XElement(w + "tr", new XElement(w + "tc", new XElement(formula))),
-                            Enumerable.Range(beforeCount + 1, additionalChildRows - beforeCount).Select(ChildRow)));
+                            Enumerable.Range(beforeCount + 1, additionalChildRows - beforeCount).Select(ChildRow));
+                        if (childRowGroup)
+                        {
+                            grid.Element(w + "gridCol")!.SetAttributeValue(w + "w", "3600");
+                            grid.Add(new XElement(w + "gridCol", new XAttribute(w + "w", "1200")));
+                            var rows = childTable.Elements(w + "tr").ToArray();
+                            int firstMerged = beforeCount;
+                            int lastMerged = firstMerged + 2;
+                            rows[lastMerged].Descendants(w + "pPr").Single().Add(new XElement(w + "keepNext"));
+                            for (int index = 0; index < rows.Length; index++)
+                            {
+                                var props = new XElement(w + "tcPr", new XElement(w + "tcW",
+                                    new XAttribute(w + "w", "1200"), new XAttribute(w + "type", "dxa")));
+                                if (index >= firstMerged && index <= lastMerged)
+                                    props.Add(new XElement(w + "vMerge", index == firstMerged ? new XAttribute(w + "val", "restart") : null));
+                                rows[index].Add(new XElement(w + "tc", props, index == firstMerged ? Paragraph("Group total") : new XElement(w + "p")));
+                            }
+                        }
+                        formula.ReplaceWith(childTable);
 
                         XElement ChildRow(int number)
                         {
@@ -450,6 +471,13 @@ internal static class DocxRepeatedTableHeaderTests
                 {
                     TestAssert.Equal(1, text.Sum(page => page.AsSpan().Count("Kept detail")));
                     TestAssert.Contains("Nested row 05", text.Single(page => page.Contains("Kept detail", StringComparison.Ordinal)));
+                }
+                if (childRowGroup)
+                {
+                    TestAssert.Equal(1, text.Sum(page => page.AsSpan().Count("Group total")));
+                    string group = text[Array.IndexOf(math, glyphs)];
+                    foreach (string label in new[] { "Group total", "Nested row 04", "Nested row 05", "Nested row 06" })
+                        TestAssert.Contains(label, group);
                 }
                 if (additionalChildRows == 0)
                     TestAssert.Contains("Nested caption", text[Array.IndexOf(math, glyphs)]);

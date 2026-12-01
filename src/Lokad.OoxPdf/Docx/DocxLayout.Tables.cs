@@ -1012,15 +1012,10 @@ internal sealed partial class DocxLayoutEngine
                             }
                             // Nested headings keep their source position. The outer
                             // table owns header repetition on continuation pages.
-                            // A complete child row satisfies keeps within its cells.
-                            // A trailing keep can extend beyond the row.
                             while (firstRow < nextRow)
                             {
-                                var childRow = cell.NestedRows[firstRow];
-                                if (childRow.Cells.Any(child => child.Cell.ParticipatesInVerticalMerge ||
-                                    child.Cell.Paragraphs is [.., { EffectiveProperties.KeepRules.KeepNext: true }]) ||
-                                    !TryMeasureChildRows(cell.NestedRows, ref firstRow, cellBottom, cellTop,
-                                        out bottom, out top, singleRow: true) || top - bottom > childCapacity + .001d) return false;
+                                if (!TryMeasureChildRows(cell.NestedRows, ref firstRow, cellBottom, cellTop,
+                                    out bottom, out top, splitTable: true) || top - bottom > childCapacity + .001d) return false;
                                 bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0, IncludesStandaloneBlock: true));
                             }
                         }
@@ -1212,11 +1207,13 @@ internal sealed partial class DocxLayoutEngine
             }
 
             bool TryMeasureChildRows(IReadOnlyList<DocxTableRowLayout> rows, ref int nextRow,
-                double containerBottom, double containerTop, out double bottom, out double top, bool singleRow = false)
+                double containerBottom, double containerTop, out double bottom, out double top, bool splitTable = false)
             {
                 int table = rows[nextRow].Table.TableIndex;
                 bottom = double.PositiveInfinity;
                 top = double.NegativeInfinity;
+                double mergeBottom = double.PositiveInfinity;
+                bool needsFollowingRow;
                 do
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -1229,17 +1226,25 @@ internal sealed partial class DocxLayoutEngine
                     foreach (var childCell in childRow.Cells)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
+                        if (splitTable && childCell.IsVerticalMergeContinuation &&
+                            (childCell.VerticalMergeOwner?.CoveredBottom is not { } coveredBottom || coveredBottom < mergeBottom - .001d)) return false;
+                        if (splitTable && childCell.Cell.IsVerticalMergeRestart) mergeBottom = Math.Min(mergeBottom, childCell.Y);
                         var borders = childCell.VisualCell.Borders;
                         // Solid borders share the cut between complete rows. The
                         // painter resolves the exposed edges on each page.
-                        double edge = singleRow && borders.All(border => DocxTableBorderGeometry.Classify(border.Value)
+                        double edge = splitTable && borders.All(border => DocxTableBorderGeometry.Classify(border.Value)
                             is DocxTableBorderKind.Single or DocxTableBorderKind.Suppressed)
                             ? 0d : borders.Select(DocxTableBorderGeometry.ResolveVisibleWidth).DefaultIfEmpty().Max();
                         bottom = Math.Min(bottom, childCell.Y - edge);
                         top = Math.Max(top, childCell.Y + childCell.Height + edge);
                     }
+                    // A merge must reach its measured bottom before a cut. A
+                    // trailing keep joins the following row in the same table.
+                    needsFollowingRow = splitTable && (mergeBottom < childRow.Y - .001d || childRow.Cells.Any(cell =>
+                        cell.Cell.Paragraphs is [.., { EffectiveProperties.KeepRules.KeepNext: true }]));
                 }
-                while (!singleRow && nextRow < rows.Count && rows[nextRow].Table.TableIndex == table);
+                while ((!splitTable || needsFollowingRow) && nextRow < rows.Count && rows[nextRow].Table.TableIndex == table);
+                if (needsFollowingRow) return false;
                 bottom = Math.Max(bottom, containerBottom);
                 top = Math.Min(top, containerTop);
                 return double.IsFinite(bottom) && double.IsFinite(top) && top > bottom;

@@ -19,6 +19,9 @@ internal static class DocxTableCellClipGeometry
                 {
                     token.ThrowIfCancellationRequested();
                     if (inspectCell is not null && !inspectCell(cell)) return false;
+                    // A covered continuation can retain the restart cell's layout,
+                    // but the spanning restart owns that paint.
+                    if (cell.VerticalMergeOwner?.CoveredBottom is not null) continue;
                     var clip = Resolve(row, cell, parent);
                     // A measured text carrier does not prove that its separate
                     // picture placements survive the source cell/ancestor clips.

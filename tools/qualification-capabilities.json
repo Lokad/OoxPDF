@@ -8786,6 +8786,7 @@
     "=DocxSplitTableRowKeepsRowsOfBorderedChildTable",
     "=DocxSplitTableRowKeepsRowsOfChildTableWithHeadings",
     "=DocxSplitTableRowKeepsParagraphsWithinCompleteChildRows",
+    "=DocxSplitTableRowKeepsFittingChildRowGroupsTogether",
     "DocxReviewTable",
     "DocxReviewWrappedTable",
     "PortableRenderingCellPageNotesKeepLabelsMathImagesAndDestinations",
