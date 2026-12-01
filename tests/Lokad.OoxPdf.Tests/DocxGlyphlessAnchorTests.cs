@@ -919,6 +919,89 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxBothSidesWrapKeepsOneHyperlinkOffTheFloatingPicture()
+    {
+        const string textUri = "https://example.invalid/text-span";
+        const string pictureUri = "https://example.invalid/wrapped-picture";
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        var relationships = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/_rels/document.xml.rels"]));
+        AddLink("rBody", textUri);
+        AddLink("rPicture", pictureUri);
+        parts["word/_rels/document.xml.rels"] = TestFixtures.Utf8(relationships.ToString(SaveOptions.DisableFormatting));
+
+        XElement opening = document.Descendants(w + "p").Single();
+        XElement anchor = opening.Descendants(wp + "anchor").Single();
+        foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
+        XElement wrap = anchor.Element(wp + "wrapSquare")!;
+        wrap.ReplaceAttributes(new XAttribute("wrapText", "bothSides"),
+            new XAttribute("distL", 8 * 12700), new XAttribute("distR", 8 * 12700));
+        wrap.AddAfterSelf(new XElement(wp + "docPr", new XAttribute("id", 1), new XAttribute("name", "Wrapped picture"),
+            new XElement(a + "hlinkClick", new XAttribute(r + "id", "rPicture"))));
+        anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 240 * 12700),
+            new XAttribute("cy", 48 * 12700));
+        Position("positionH", 186);
+        Position("positionV", 60);
+        foreach (string edge in new[] { "top", "right", "bottom", "left" })
+            document.Descendants(w + "pgMar").Single().SetAttributeValue(w + edge, 720);
+        opening.AddFirst(Spacing());
+        opening.Add(new XElement(w + "r", new XElement(w + "t", "THE OPENING LABEL")));
+        var start = new XElement(w + "r", new XElement(w + "t", new XAttribute(XNamespace.Xml + "space", "preserve"),
+            "LEFT WINDOW ALPHA "));
+        var link = new XElement(w + "hyperlink", new XAttribute(r + "id", "rBody"),
+            start, new XElement(w + "r", new XElement(w + "t", "RIGHT BETA")));
+        opening.AddAfterSelf(new XElement(w + "p", Spacing(), link));
+
+        AssertLinkGeometry(includesInlinePicture: false);
+        start.AddAfterSelf(new XElement(w + "r", new XElement(w + "drawing", new XElement(wp + "inline",
+            new XElement(wp + "extent", new XAttribute("cx", 20 * 12700), new XAttribute("cy", 12 * 12700)),
+            new XElement(wp + "docPr", new XAttribute("id", 2), new XAttribute("name", "Linked inline picture")),
+            new XElement(anchor.Element(a + "graphic")!)))));
+        AssertLinkGeometry(includesInlinePicture: true);
+
+        void AssertLinkGeometry(bool includesInlinePicture)
+        {
+            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+            string input = TestFixtures.WriteTempPackage(".docx", parts);
+            foreach (var (mode, geometry) in new[]
+            {
+                (OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout),
+                (OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
+            })
+            {
+                PdfPage page = Render(input, new PortableRenderingTests.PinnedResolver(), mode, geometry).Single();
+                var rectangles = page.Annotations.Where(annotation => annotation.Uri == textUri).OrderBy(annotation => annotation.X).ToArray();
+                TestAssert.Equal(2, rectangles.Length);
+                var picture = page.Annotations.Single(annotation => annotation.Uri == pictureUri);
+                TestAssert.True(rectangles[0].X + rectangles[0].Width < picture.X &&
+                    rectangles[1].X > picture.X + picture.Width,
+                    "The text link has one region in each interval and leaves the picture's URI region clear.");
+                if (includesInlinePicture)
+                    TestAssert.True(rectangles[1].X <= 434d && rectangles[1].X + rectangles[1].Width > 454d,
+                        "A picture owned by the same link extends the rectangle in its own interval.");
+            }
+        }
+
+        void Position(string axis, int points)
+        {
+            XElement position = anchor.Element(wp + axis)!;
+            position.SetAttributeValue("relativeFrom", "page");
+            position.ReplaceNodes(new XElement(wp + "posOffset", points * 12700));
+        }
+
+        void AddLink(string id, string uri) =>
+            relationships.Root!.Add(new XElement(relationships.Root.Name.Namespace + "Relationship",
+                new XAttribute("Id", id), new XAttribute("Type", r.NamespaceName + "/hyperlink"),
+                new XAttribute("Target", uri), new XAttribute("TargetMode", "External")));
+
+        XElement Spacing() => new(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0),
+            new XAttribute(w + "after", 0), new XAttribute(w + "line", 480), new XAttribute(w + "lineRule", "exact")));
+    }
+
     public static void DocxFloatingDrawingDistancesFollowTheirWrapOwner()
     {
         var parts = ReadParts(CreateDocument());
