@@ -312,20 +312,28 @@ internal static partial class DocxFootnotesTests
     public static void DocxScaledFootnoteAdmissionMatchesIndependentPageMembership()
     {
         if (!OperatingSystem.IsWindows()) TestAssert.Skip("The Office controls use installed Arial metrics.");
+        CheckScaledFootnotePageMembership(null);
+    }
+
+    internal static void CheckScaledFootnotePageMembership(IFontResolver? resolver, Action<PdfPage[]>? checkPublication = null)
+    {
+        string[] expectedLines = (from section in Enumerable.Range(1, 6)
+            from line in Enumerable.Range(1, 3)
+            select $"Section {section} line {line}.").ToArray();
         foreach (string container in new[] { "body", "cell" })
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
-            var document = DocxTests.ReadDocx(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases",
-                "CompositionProbes", "scaled-note-" + container + ".docx")), mode);
-            var pages = new DocxRenderer(null, mode, mode == OoxPdfDocxMarkupMode.Final
+            var document = DocxTests.ReadDocx(TestFixtures.PublicCasePath($"CompositionProbes/scaled-note-{container}.docx"), mode);
+            var pages = new DocxRenderer(resolver, mode, mode == OoxPdfDocxMarkupMode.Final
                 ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
                 .RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
             TestAssert.True(pages.Length == 1, $"{container} / {mode}: expected one page, got {pages.Length}.");
-            string text = string.Concat(pages.Select(DocxPageFootnoteNumberingTests.DecodeText));
-            for (int section = 1; section <= 6; section++)
-            for (int line = 1; line <= 3; line++)
-                TestAssert.True(text.Contains($"Section {section} line {line}.", StringComparison.Ordinal), "Body admission preserves all source lines.");
-            TestAssert.True(text.Contains("Public calculation note.", StringComparison.Ordinal), "Note content remains beside its reference page.");
+            string text = DocxPageFootnoteNumberingTests.DecodeText(pages[0]);
+            var lines = Regex.Matches(text, @"Section [1-6] line [1-3]\.").Select(match => match.Value);
+            TestAssert.True(expectedLines.SequenceEqual(lines), $"{container} / {mode}: expected all body lines once and in source order.");
+            TestAssert.True(Regex.Count(text, @"Public calculation note\.") == 1,
+                $"{container} / {mode}: expected the footnote once on its reference page.");
+            checkPublication?.Invoke(pages);
         }
     }
 
