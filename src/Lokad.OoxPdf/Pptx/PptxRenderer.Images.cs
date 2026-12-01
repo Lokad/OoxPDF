@@ -149,30 +149,23 @@ internal sealed partial class PptxRenderer
         double clipY = imageY;
         double clipWidth = imageWidth;
         double clipHeight = imageHeight;
-        if (!hasTransform &&
-            !TryIntersectWithSlideBounds(imageX, imageY, imageWidth, imageHeight, document, out clipX, out clipY, out clipWidth, out clipHeight))
+        bool paintImage = hasTransform ||
+            TryIntersectWithSlideBounds(imageX, imageY, imageWidth, imageHeight, document, out clipX, out clipY, out clipWidth, out clipHeight);
+        if (paintImage)
         {
-            graphics.RestoreState();
-            if (transparent)
+            // Source crop/fill controls image sampling. The authored mask belongs
+            // to the picture frame, in the same transformed coordinate system.
+            if (preset != "rect")
+                ClipToPresetShape(graphics, preset, x, y, width, height, geometry.PresetAdjustments);
+            graphics.ClipRectangleEvenOdd(clipX, clipY, clipWidth, clipHeight);
+            if (crop.IsEmpty)
             {
-                graphics.RestoreState();
+                graphics.DrawImage(name, imageX, imageY, imageWidth, imageHeight);
             }
-
-            return false;
-        }
-
-        // Source crop/fill controls image sampling. The authored mask belongs
-        // to the picture frame, in the same transformed coordinate system.
-        if (preset != "rect")
-            ClipToPresetShape(graphics, preset, x, y, width, height, geometry.PresetAdjustments);
-        graphics.ClipRectangleEvenOdd(clipX, clipY, clipWidth, clipHeight);
-        if (crop.IsEmpty)
-        {
-            graphics.DrawImage(name, imageX, imageY, imageWidth, imageHeight);
-        }
-        else
-        {
-            graphics.DrawImageCropped(name, imageX, imageY, imageWidth, imageHeight, crop.Left, crop.Top, crop.Right, crop.Bottom);
+            else
+            {
+                graphics.DrawImageCropped(name, imageX, imageY, imageWidth, imageHeight, crop.Left, crop.Top, crop.Right, crop.Bottom);
+            }
         }
 
         graphics.RestoreState();
@@ -187,10 +180,31 @@ internal sealed partial class PptxRenderer
             graphics.RestoreState();
         }
 
-        images.Add(new PdfImageResource(name, image));
+        if (paintImage)
+        {
+            images.Add(new PdfImageResource(name, image));
+        }
+        else if (preset != "rect" || !PictureRectangleOutlineIntersectsSlide(document, x, y, width, height, line))
+        {
+            return false;
+        }
 
         StrokePictureFrame(document, graphics, transformedBounds, x, y, width, height, line, hasTransform, preset, geometry.PresetAdjustments);
         return true;
+    }
+
+    private static bool PictureRectangleOutlineIntersectsSlide(
+        PptxDocument document, double x, double y, double width, double height, LineStyle line)
+    {
+        if (!line.HasLine || line.Alpha <= 0d)
+            return false;
+
+        // The picture stroke surrounds its object rectangle. An inset image
+        // can miss the slide even when that outer band intersects it.
+        double stroke = line.Width;
+        return TryIntersectWithSlideBounds(x - stroke, y - stroke, width + 2d * stroke, height + 2d * stroke, document,
+                   out _, out _, out _, out _) &&
+            !(x <= 0d && y <= 0d && x + width >= document.SlideWidthPoints && y + height >= document.SlideHeightPoints);
     }
 
     private static void RenderPictureOuterShadow(

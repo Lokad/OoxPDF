@@ -138,7 +138,10 @@ internal static partial class PptxImagesTests
     }
 
     private static MemoryStream CreateSyntheticPngPicturePackage(byte[] png) =>
-        TestFixtures.CreateZipPackage(new Dictionary<string, byte[]>
+        TestFixtures.CreateZipPackage(SyntheticPngPictureParts(png));
+
+    private static Dictionary<string, byte[]> SyntheticPngPictureParts(byte[] png) =>
+        new()
         {
             ["[Content_Types].xml"] = TestFixtures.Utf8("""
                 <?xml version="1.0" encoding="UTF-8"?>
@@ -169,7 +172,7 @@ internal static partial class PptxImagesTests
                 </p:sld>
                 """),
             ["ppt/media/image1.png"] = png
-        });
+        };
 
     public static void PptxSyntheticPngPictureOuterShadowUsesRasterSoftMask()
     {
@@ -283,6 +286,68 @@ internal static partial class PptxImagesTests
         TestAssert.True(picture.Line.HasLine, "Expected an authored picture outline.");
         TestAssert.Equal(2d, picture.Line.Width);
         TestAssert.True(picture.Line.WidthSpecified, "Expected the authored picture outline width to stay visible.");
+    }
+
+    public static void PptxRasterPictureKeepsVisibleOutlineWhenSamplingMissesSlide()
+    {
+        const int opaque = 100000;
+        PdfPage page = Render(-124, opaque);
+        TestAssert.Contains("1 0 0 RG", page.Content);
+        TestAssert.Contains("-126 394 148 76 re S", page.Content);
+        TestAssert.Equal(0, page.Images.Count);
+        var link = page.Annotations.Single();
+        TestAssert.Equal((0d, 396d, 20d, 72d), (link.X, link.Y, link.Width, link.Height));
+        TestAssert.Equal("https://example.test/outline", link.Uri);
+        PdfContentValidator.ValidatePage(page, 0, default);
+
+        foreach (PdfPage invisible in new[] { Render(-124, null), Render(-124, 0), Render(-160, opaque),
+            Render(-500, opaque, y: -40, width: 1300, height: 620, inset: 75000) })
+        {
+            TestAssert.DoesNotContain("1 0 0 RG", invisible.Content);
+            TestAssert.Equal(0, invisible.Images.Count);
+            TestAssert.Equal(0, invisible.Annotations.Count);
+        }
+
+        static PdfPage Render(int x, int? lineAlpha, int y = 72, int width = 144, int height = 72, int inset = 25000)
+        {
+            const string slidePart = "ppt/slides/slide1.xml";
+            const string relationsPart = "ppt/slides/_rels/slide1.xml.rels";
+            XNamespace p = OoxNamespaces.PresentationNamespace;
+            XNamespace a = OoxNamespaces.DrawingNamespace;
+            XNamespace r = OoxNamespaces.RelationshipsNamespace;
+            var parts = SyntheticPngPictureParts(TestFixtures.CreateRgbPng(2, 1, [255, 0, 0, 0, 0, 255]));
+            XElement slide = XElement.Parse(Encoding.UTF8.GetString(parts[slidePart]));
+            XElement picture = slide.Descendants(p + "pic").Single();
+            picture.AddFirst(new XElement(p + "nvPicPr",
+                new XElement(p + "cNvPr", new XAttribute("id", "3"), new XAttribute("name", "Picture"),
+                    new XElement(a + "hlinkClick", new XAttribute(r + "id", "rIdOutline"))),
+                new XElement(p + "cNvPicPr"), new XElement(p + "nvPr")));
+            picture.Element(p + "blipFill")!.Add(new XElement(a + "stretch",
+                new XElement(a + "fillRect", new XAttribute("r", inset))));
+            XElement properties = picture.Element(p + "spPr")!;
+            properties.Element(a + "xfrm")!.ReplaceNodes(
+                new XElement(a + "off", new XAttribute("x", x * 12700), new XAttribute("y", y * 12700)),
+                new XElement(a + "ext", new XAttribute("cx", width * 12700), new XAttribute("cy", height * 12700)));
+            if (lineAlpha is { } alpha)
+            {
+                properties.Add(new XElement(a + "ln", new XAttribute("w", 50800),
+                    new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "FF0000"),
+                        new XElement(a + "alpha", new XAttribute("val", alpha))))));
+            }
+            parts[slidePart] = TestFixtures.Utf8(slide.ToString(SaveOptions.DisableFormatting));
+
+            XElement relationships = XElement.Parse(Encoding.UTF8.GetString(parts[relationsPart]));
+            relationships.Add(new XElement(relationships.Name.Namespace + "Relationship",
+                new XAttribute("Id", "rIdOutline"), new XAttribute("Type", r.NamespaceName + "/hyperlink"),
+                new XAttribute("Target", "https://example.test/outline"), new XAttribute("TargetMode", "External")));
+            parts[relationsPart] = TestFixtures.Utf8(relationships.ToString(SaveOptions.DisableFormatting));
+
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            var document = new PptxReader().Read(package, default);
+            return new PptxRenderer(new TestFaceFontResolver())
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+        }
     }
 
     public static void PptxSyntheticPngPictureClipIntersectsSlideBounds()
