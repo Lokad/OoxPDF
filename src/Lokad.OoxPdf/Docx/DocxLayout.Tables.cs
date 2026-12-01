@@ -653,6 +653,7 @@ internal sealed partial class DocxLayoutEngine
             var laidOutCells = new List<(IReadOnlyList<DocxParagraph> Paragraphs, IReadOnlyList<DocxTextLineLayout> TextLines, double UsedHeight,
                 IReadOnlyList<DocxInlineTextBoxLayout> Boxes, double BaselineCorrection)>();
             var splitLineBaselines = new List<double>();
+            bool requiresMeasuredFragments = false;
             double fragmentBaselineScale = ResolveTableRowFragmentBaselineScale(row, paragraphSpacingScale, fragmentCount: 2);
             for (int cellIndex = 0; cellIndex < row.Cells.Count; cellIndex++)
             {
@@ -666,9 +667,7 @@ internal sealed partial class DocxLayoutEngine
                 ApplyTableCellWrap(frame.Context, cell, fragmented: true, ref measuredCell.Lines, ref measuredCell.PlacedImages,
                     ref measuredCell.DrawingAnchors, ref measuredCell.UsedHeight);
                 IReadOnlyList<DocxTextLineLayout> textLines = measuredCell.Lines;
-                // Keep only painted math boxes atomic until math-bearing row
-                // fragments have their own placement qualification.
-                if (textLines.Any(line => line.Math is not null || line.InlineMath.Count != 0)) { return false; }
+                requiresMeasuredFragments |= textLines.Any(line => line.Math is not null || line.InlineMath.Count != 0);
                 IReadOnlyList<DocxParagraph> cellParagraphs = DocxBlockTraversal.EnumerateDirectParagraphs(DocxTableCellContent.GetBodyElements(cell)).ToArray();
                 double correction = 0d;
                 if (fragmentBaselineScale < 1d)
@@ -680,15 +679,18 @@ internal sealed partial class DocxLayoutEngine
                 splitLineBaselines.AddRange(textLines.Select(line => line.BaselineY));
             }
 
+            if (!row.IsHeader && TryResolveOwnedRowFragments(firstFragmentHeight, out cellFragments))
+            {
+                return true;
+            }
+            // Measured fragments keep each complete equation in its line's own
+            // source window. A baseline cut alone cannot establish that the box fits.
+            if (requiresMeasuredFragments) return false;
+
             // RV06 pagination probe (edge-page-ex48-r550, Word 16.0): test the floored
             // capacity the execution packs, not the raw remainder. A boundary landing
             // below the last baseline but above the row bottom still keeps whole lines.
             splitPitch = ResolveTableRowSplitPitch(splitLineBaselines);
-            if (!row.IsHeader && TryResolveOwnedRowFragments(firstFragmentHeight, out cellFragments))
-            {
-                splitPitch = 0d;
-                return true;
-            }
             double flooredFirstFragmentHeight = FloorTableRowFragmentHeightToPitch(firstFragmentHeight, splitPitch);
             // One earlier boundary can leave two continuation lines. Recheck
             // every cell after choosing it; otherwise retain the whole-row fallback.

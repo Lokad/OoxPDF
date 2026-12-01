@@ -316,6 +316,60 @@ internal static class DocxRepeatedTableHeaderTests
         }
     }
 
+    public static void DocxSplitTableRowKeepsCompleteMathAndFollowingProse()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        foreach (var geometry in Modes)
+        foreach (string kind in new[] { "display", "inline" })
+        {
+            var mode = geometry == OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                ? OoxPdfDocxMarkupMode.Final : OoxPdfDocxMarkupMode.AllMarkup;
+            var source = DocxInlineCompositionTests.ReadMutation("docx-omml-table-" + kind + "-fraction",
+                mode, false, false, (xml, w, _) =>
+                {
+                    var body = xml.Root!.Element(w + "body")!;
+                    var section = body.Descendants(w + "sectPr").Last();
+                    var size = section.Element(w + "pgSz")!;
+                    size.SetAttributeValue(w + "w", "7200");
+                    size.SetAttributeValue(w + "h", "3640");
+                    foreach (string edge in new[] { "top", "bottom", "left", "right" })
+                        section.Element(w + "pgMar")!.SetAttributeValue(w + edge, "360");
+                    var table = body.Element(w + "tbl")!;
+                    var row = table.Element(w + "tr")!;
+                    var cell = row.Element(w + "tc")!;
+                    var formula = cell.Element(w + "p")!;
+                    formula.AddBeforeSelf(Enumerable.Range(1, 8).Select(i => Paragraph("Report line " + i.ToString("D2", CultureInfo.InvariantCulture))));
+                    formula.AddAfterSelf(Enumerable.Range(9, 8).Select(i => Paragraph("Report line " + i.ToString("D2", CultureInfo.InvariantCulture))));
+                    row.AddBeforeSelf(new XElement(w + "tr", new XElement(w + "trPr", new XElement(w + "tblHeader")),
+                        new XElement(w + "tc", Paragraph("Repeated heading"))));
+                    body.ReplaceNodes(Paragraph("Opening report"), table, Paragraph("Closing report"), section);
+
+                    XElement Paragraph(string text) => new(w + "p",
+                        new XElement(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", "0"), new XAttribute(w + "after", "0"))),
+                        new XElement(w + "r", new XElement(w + "t", text)));
+                });
+            var renderer = new DocxRenderer(resolver, mode, geometry);
+            var pages = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+            var text = pages.Select(page => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
+                usePageCoordinates: true).Where(show => show.Y >= 0d && show.Y <= page.Height).Select(show => show.Text))).ToArray();
+            TestAssert.True(pages.Length is 2 or 3, "The short table continues across the available pages.");
+            TestAssert.Contains("Report line 01", text[0]);
+            TestAssert.Contains("Repeated heading", text[1]);
+            TestAssert.Contains("Closing report", text[^1]);
+            for (int line = 1; line <= 16; line++)
+            {
+                string label = "Report line " + line.ToString("D2", CultureInfo.InvariantCulture);
+                TestAssert.Equal(1, text.Sum(page => page.AsSpan().Count(label)));
+            }
+            var math = pages.Select(page => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
+                usePageCoordinates: true, honorActualText: false,
+                fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
+                .Where(show => show.Y >= 0d && show.Y <= page.Height).Select(show => show.Text))).ToArray();
+            string glyphs = math.Single(line => line.Length != 0);
+            TestAssert.Equal("x+2y", glyphs.Normalize(System.Text.NormalizationForm.FormKC));
+        }
+    }
+
     private static readonly OoxPdfDocxMarkupGeometryMode[] Modes =
     [OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup];
 

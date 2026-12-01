@@ -8779,6 +8779,7 @@
     "PortableRenderingPrintedHyperlinkFramesCoverSourceOrigins"
   ],
   "docx-review-table-fragments": [
+    "=DocxSplitTableRowKeepsCompleteMathAndFollowingProse",
     "DocxReviewTable",
     "DocxReviewWrappedTable",
     "PortableRenderingCellPageNotesKeepLabelsMathImagesAndDestinations",
