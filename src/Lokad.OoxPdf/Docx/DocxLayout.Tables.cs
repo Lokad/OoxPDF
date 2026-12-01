@@ -9,9 +9,11 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxLayoutEngine
 {
-    private readonly record struct DocxCellSourceWindow(double Offset, double Height, int FirstLine, int LineCount, double LeadingInset);
+    private readonly record struct DocxCellSourceWindow(double Offset, double Height, int FirstLine, int LineCount, double LeadingInset,
+        int LeadingBoxIndex = -1, int TrailingBoxIndex = -1);
+    private sealed record DocxSplittableCellBox(int Index, IReadOnlyList<(double Top, double Bottom)> OccupiedLines);
     private readonly record struct DocxCellAdmissionBand(double Top, double Bottom, int? Paragraph, int FirstLine, int LineCount,
-        bool IncludesStandaloneBox = false);
+        bool IncludesStandaloneBox = false, DocxSplittableCellBox? SplittableBox = null);
     private sealed record DocxCellOwnedRowFragment(double Height, IReadOnlyList<DocxCellSourceWindow> Cells)
     {
         public IReadOnlyList<DocxFootnoteHeadReservation> FootnoteReservations { get; init; } = [];
@@ -941,9 +943,10 @@ internal sealed partial class DocxLayoutEngine
                             lineIndices[(paragraph, line.SourceLineIndex)] = lineIndex;
                             lineIndices[(paragraph, null)] = lineIndex;
                         }
-                        foreach (var box in cell.Boxes)
+                        for (int boxIndex = 0; boxIndex < cell.Boxes.Count; boxIndex++)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
+                            var box = cell.Boxes[boxIndex];
                             if (box.SourceParagraphIndex is not { } paragraph || (uint)paragraph >= (uint)cell.Paragraphs.Count) return false;
                             double top = rowHeight - box.BoxTop - cell.BaselineCorrection;
                             if (lineIndices.TryGetValue((paragraph, box.SourceLineIndex), out int lineIndex))
@@ -957,7 +960,10 @@ internal sealed partial class DocxLayoutEngine
                                     row.IsHeader && (cell.Paragraphs[paragraph].EffectiveProperties.KeepRules.KeepNext == true ||
                                         paragraph > 0 && cell.Paragraphs[paragraph - 1].EffectiveProperties.KeepRules.KeepNext == true))
                                     return false;
-                                bands.Add(new(top, top + box.BoxHeight, paragraph, 0, 0, IncludesStandaloneBox: true));
+                                var splittable = !row.IsHeader && box.BoxHeight + topInsets[cellIndex] + continuationBottomInset > pageHeight + .001d
+                                    ? MeasureOversizedBoxBreaks(box, boxIndex, rowHeight - cell.BaselineCorrection)
+                                    : null;
+                                bands.Add(new(top, top + box.BoxHeight, paragraph, 0, 0, IncludesStandaloneBox: true, SplittableBox: splittable));
                             }
                         }
                         hasStandaloneBoxes = bands.Count > cell.TextLines.Count;
@@ -996,6 +1002,7 @@ internal sealed partial class DocxLayoutEngine
                 var result = new List<DocxCellOwnedRowFragment>();
                 var starts = new double[laidOutCells.Count];
                 var nextBands = new int[laidOutCells.Count];
+                var continuingBoxTops = new double?[laidOutCells.Count];
                 double capacity = firstCapacity;
                 while (true)
                 {
@@ -1035,6 +1042,8 @@ internal sealed partial class DocxLayoutEngine
                         int firstLine = bands[first].FirstLine;
                         int endLine = end == bands.Count ? cell.TextLines.Count : bands[end].FirstLine;
                         int keptEnd = ResolveKeepBoundary(cell.Paragraphs, cell.TextLines, firstLine, endLine, emptyContentHeight);
+                        double ownedTop = continuingBoxTops[cellIndex] ?? bands[first].Top;
+                        double? insideBoxCut = null;
                         if (keptEnd != endLine)
                         {
                             if (row.IsHeader) return false;
@@ -1043,29 +1052,47 @@ internal sealed partial class DocxLayoutEngine
                                 end--;
                             endLine = end == bands.Count ? cell.TextLines.Count : bands[end].FirstLine;
                         }
-                        if (end == first)
+                        else if (end < bands.Count && bands[end].SplittableBox is { } box)
+                        {
+                            double limit = starts[cellIndex] + capacity - rowBottomPadding;
+                            double minimum = end == first ? ownedTop : bands[end].Top;
+                            foreach (var line in box.OccupiedLines)
+                            {
+                                cancellationToken.ThrowIfCancellationRequested();
+                                if (limit <= line.Top + .001d) break;
+                                if (limit >= line.Bottom - .001d) continue;
+                                limit = line.Top;
+                                break;
+                            }
+                            if (limit > minimum + .001d) insideBoxCut = limit;
+                        }
+                        if (end == first && insideBoxCut is null)
                         {
                             double firstBandHeight = bands[first].Bottom - starts[cellIndex];
                             // A complete drawing can wait while another cell advances.
                             // A fragment with no progress in any cell still falls back.
                             if (row.IsHeader || !bands[first].IncludesStandaloneBox ||
-                                firstBandHeight + continuationBottomInset > pageHeight + .001d) return false;
+                                bands[first].SplittableBox is null && firstBandHeight + continuationBottomInset > pageHeight + .001d)
+                                return false;
                             windows[cellIndex] = new(starts[cellIndex], 0d, firstLine, 0, 0d);
                             more = true;
                             continue;
                         }
                         bool complete = end == bands.Count;
-                        double cut = complete ? cell.UsedHeight + topInsets[cellIndex] : bands[end].Top - topInsets[cellIndex];
-                        double contentHeight = (complete ? cell.UsedHeight + topInsets[cellIndex] : bands[end - 1].Bottom) - starts[cellIndex];
+                        double cut = complete ? cell.UsedHeight + topInsets[cellIndex] : (insideBoxCut ?? bands[end].Top) - topInsets[cellIndex];
+                        double contentHeight = (complete ? cell.UsedHeight + topInsets[cellIndex] : insideBoxCut ?? bands[end - 1].Bottom) - starts[cellIndex];
                         double occupied = contentHeight + rowBottomPadding;
                         if (!double.IsFinite(occupied) || occupied <= 0d || occupied > capacity + .001d) return false;
                         height = Math.Max(height, occupied);
                         // Source visibility excludes padding: a taller neighbor cannot expose
                         // the next object through the reserved bottom inset.
+                        int leadingBoxIndex = continuingBoxTops[cellIndex] is null ? -1 : bands[first].SplittableBox!.Index;
+                        int trailingBoxIndex = insideBoxCut is null ? -1 : bands[end].SplittableBox!.Index;
                         windows[cellIndex] = new(starts[cellIndex], contentHeight, firstLine, endLine - firstLine,
-                            bands[first].Top - starts[cellIndex]);
+                            ownedTop - starts[cellIndex], leadingBoxIndex, trailingBoxIndex);
                         starts[cellIndex] = cut;
                         nextBands[cellIndex] = end;
+                        continuingBoxTops[cellIndex] = insideBoxCut;
                         more |= !complete;
                     }
                     if (height <= 0d) return false;
@@ -1077,6 +1104,27 @@ internal sealed partial class DocxLayoutEngine
                 return result.Count > 1;
             }
 
+            DocxSplittableCellBox? MeasureOversizedBoxBreaks(DocxInlineTextBoxLayout box, int index, double rowTop)
+            {
+                if (box.TextLines.Count == 0 || box.InlineImages.Count != 0 || box.TableRows.Count != 0) return null;
+                var occupied = new List<(double Top, double Bottom)>(box.TextLines.Count);
+                foreach (var line in box.TextLines)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lower, out double upper) ||
+                        upper > box.BoxTop + .001d || lower < box.BoxTop - box.BoxHeight - .001d) return null;
+                    double top = rowTop - upper, bottom = rowTop - lower;
+                    if (occupied.Count != 0 && top < occupied[^1].Bottom - .001d)
+                    {
+                        if (top < occupied[^1].Top - .001d) return null;
+                        occupied[^1] = (occupied[^1].Top, Math.Max(occupied[^1].Bottom, bottom));
+                    }
+                    else
+                        occupied.Add((top, bottom));
+                }
+                return new(index, occupied);
+            }
+
             void JoinDrawingKeepGroups(IReadOnlyList<DocxParagraph> paragraphs, List<DocxCellAdmissionBand> bands, double capacity)
             {
                 int write = 0;
@@ -1084,6 +1132,7 @@ internal sealed partial class DocxLayoutEngine
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var group = bands[first];
+                    bool hasOversizedBox = group.SplittableBox is not null;
                     int end = first + 1;
                     int? paragraph = group.Paragraph;
                     while (paragraph is { } owner && end < bands.Count && bands[end].Paragraph is { } next &&
@@ -1091,13 +1140,14 @@ internal sealed partial class DocxLayoutEngine
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var band = bands[end++];
+                        hasOversizedBox |= band.SplittableBox is not null;
                         group = group with { Bottom = Math.Max(group.Bottom, band.Bottom), LineCount = group.LineCount + band.LineCount,
                             IncludesStandaloneBox = group.IncludesStandaloneBox || band.IncludesStandaloneBox };
                         paragraph = next;
                     }
                     // Plain text uses its established keep and widow rules. A
                     // fitting chain with a drawing also owns its complete frame.
-                    if (paragraph != group.Paragraph && group.IncludesStandaloneBox && group.Bottom - group.Top <= capacity + .001d)
+                    if (paragraph != group.Paragraph && group.IncludesStandaloneBox && !hasOversizedBox && group.Bottom - group.Top <= capacity + .001d)
                         bands[write++] = group;
                     else
                         for (int index = first; index < end; index++) bands[write++] = bands[index];
@@ -2701,10 +2751,22 @@ internal sealed partial class DocxLayoutEngine
             // The leading inset preserves the frame's printed padding. A box
             // from the preceding source window may intersect that padding.
             double boxTopLimit = sourceWindow is { } sourceFrame ? cursorY - sourceFrame.LeadingInset : double.PositiveInfinity;
-            IReadOnlyList<DocxInlineTextBoxLayout> inlineTextBoxes = cellPlacedBoxes
-                .Where(box => box.BoxTop <= boxTopLimit + .001d &&
+            int leadingBoxIndex = sourceWindow?.LeadingBoxIndex ?? -1;
+            int trailingBoxIndex = sourceWindow?.TrailingBoxIndex ?? -1;
+            var inlineTextBoxes = new List<DocxInlineTextBoxLayout>(cellPlacedBoxes.Count);
+            for (int boxIndex = 0; boxIndex < cellPlacedBoxes.Count; boxIndex++)
+            {
+                var box = cellPlacedBoxes[boxIndex];
+                if (boxIndex == leadingBoxIndex || boxIndex == trailingBoxIndex)
+                {
+                    double sliceTop = boxIndex == leadingBoxIndex ? boxTopLimit : box.BoxTop;
+                    double sliceBottom = boxIndex == trailingBoxIndex ? fragmentContentY : box.BoxTop - box.BoxHeight;
+                    inlineTextBoxes.Add(SliceInlineTextBox(box, sliceTop, sliceBottom, tableContext.CancellationToken));
+                }
+                else if (box.BoxTop <= boxTopLimit + .001d &&
                     VerticalOverlap(box.BoxTop - box.BoxHeight, box.BoxHeight, fragmentContentY, fragmentContentHeight) > .001d)
-                .ToArray();
+                    inlineTextBoxes.Add(box);
+            }
             IReadOnlyList<DocxTableRowLayout> nestedTableRows = cellNestedRows
                 .Where(nestedRow => VerticalOverlap(nestedRow.Y, nestedRow.Height, visualY, visualHeight) > 0.001d)
                 .ToArray();
@@ -2722,7 +2784,7 @@ internal sealed partial class DocxLayoutEngine
             {
                 textLines = [];
                 inlineImages = [];
-                inlineTextBoxes = [];
+                inlineTextBoxes.Clear();
                 nestedTableRows = [];
             }
             cells.Add(new DocxTableCellLayout(
@@ -2775,5 +2837,18 @@ internal sealed partial class DocxLayoutEngine
             RevisionCount: CountTableRowSourceRevisions(row),
             Revisions: CollectTableRowSourceRevisions(row),
             Story: Story) { BookmarkAnchors = row.BookmarkAnchors };
+    }
+
+    private static DocxInlineTextBoxLayout SliceInlineTextBox(DocxInlineTextBoxLayout box, double top, double bottom, CancellationToken token)
+    {
+        var lines = new List<DocxTextLineLayout>();
+        foreach (var line in box.TextLines)
+        {
+            token.ThrowIfCancellationRequested();
+            if (DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lower, out double upper) &&
+                upper <= top + .001d && lower >= bottom - .001d)
+                lines.Add(line);
+        }
+        return box with { TextLines = lines, FragmentSlice = (box.BoxTop - top, box.BoxTop - bottom) };
     }
 }

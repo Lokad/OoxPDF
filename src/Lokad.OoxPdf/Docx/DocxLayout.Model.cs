@@ -301,6 +301,8 @@ internal sealed record DocxInlineTextBoxLayout(
     // Child text retains its own content-box clip.
     public double? OutlineViewportBottom { get; init; }
     public int? SourceLineIndex { get; init; }
+    // Both offsets are measured down from BoxTop in the placed frame.
+    public (double Start, double End)? FragmentSlice { get; init; }
 }
 
 internal sealed record DocxFootnoteHeadReservation(DocxInlineReference Reference, double SeparatorHeight);

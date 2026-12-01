@@ -469,21 +469,30 @@ internal sealed partial class DocxRenderer
                     Feature: "nested-inline-textbox", Fallback: "Ignored"));
                 break;
             }
+        bool hasStroke = TryResolveTextBoxStroke(box.TextBox.TextBoxStrokeWidthEmuValue, box.TextBox.TextBoxStrokeColorHex,
+            box.BoxWidth, box.BoxHeight, out double inlineStrokeWidth, out RgbColor inlineStrokeColor);
+        double strokeWidth = inlineStrokeWidth * box.PrintScale;
         if (box.TextLines.Count == 0 &&
             box.InlineImages.Count == 0 &&
-            box.TableRows.Count == 0)
+            box.TableRows.Count == 0 &&
+            !(hasStroke && box.FragmentSlice is not null))
         {
             return;
         }
 
         var (clipX, clipTop) = ResolveInlineTextBoxPaintOrigin(box, markupContext);
         graphics.SaveState();
+        if (box.FragmentSlice is { } slice)
+        {
+            double edge = hasStroke ? strokeWidth / 2d : 0d;
+            double top = clipTop - slice.Start + (slice.Start <= .001d ? edge : 0d);
+            double bottom = clipTop - slice.End - (slice.End >= box.BoxHeight - .001d ? edge : 0d);
+            graphics.ClipRectangle(clipX - edge, bottom, box.BoxWidth + 2d * edge, Math.Max(0d, top - bottom));
+        }
         // RV05 inline-box probe (Word COM reference edge-inlinebox): stroked inline
         // frames paint their outline under the text like floating boxes.
-        if (TryResolveTextBoxStroke(box.TextBox.TextBoxStrokeWidthEmuValue, box.TextBox.TextBoxStrokeColorHex,
-                box.BoxWidth, box.BoxHeight, out double inlineStrokeWidth, out RgbColor inlineStrokeColor))
+        if (hasStroke)
         {
-            double strokeWidth = inlineStrokeWidth * box.PrintScale;
             if (cellClip is not null)
             {
                 graphics.SaveState();
