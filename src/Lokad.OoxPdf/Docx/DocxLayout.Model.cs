@@ -368,6 +368,7 @@ internal sealed record DocxTableLayoutContext(
     public IReadOnlyList<bool> DeclaredTopRowContentClips { get; init; } = [];
     public IReadOnlyDictionary<DocxTableCell, double> AdmittedMergeSpanHeights { get; init; } =
         new Dictionary<DocxTableCell, double>(ReferenceEqualityComparer.Instance);
+    public IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? CellWrapClearances { get; init; }
 }
 
 internal sealed record DocxTableCellLayout(
@@ -390,6 +391,7 @@ internal sealed record DocxTableCellLayout(
     public IReadOnlyList<DocxInlineTextBoxLayout> InlineTextBoxes { get; init; } = [];
     public IReadOnlyList<DocxPlacedDrawingAnchor> DrawingAnchors { get; init; } = [];
     public bool OwnsAdmittedMergeSource { get; init; }
+    public DocxCellWrapClearance? WrapClearance { get; init; }
     public IReadOnlyList<DocxTableRowLayout> NestedRows => NestedTableRows ?? [];
 
     public DocxTableCell VisualCell =>

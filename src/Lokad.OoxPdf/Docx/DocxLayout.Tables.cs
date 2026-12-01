@@ -1092,7 +1092,8 @@ internal sealed partial class DocxLayoutEngine
         bool allowAutomaticMinimumGridPlacement = false,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         bool anchorAuthoredCellText = true,
-        IReadOnlyList<DocxPageNumber?>? headerSourcePages = null)
+        IReadOnlyList<DocxPageNumber?>? headerSourcePages = null,
+        IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances = null)
     {
         DocxResolvedTableGrid grid = ResolveTableGrid(table, x, availableWidth, paragraphSpacingScale, textMeasurer, defaultTabStopPoints, pageNumber, pageCount, commentMarkerLabels, mathEquations, cancellationToken, anchorAuthoredCellText, headerSourcePages);
         var sourceMeasurements = paragraphSpacingScale is > 0d and < 1d
@@ -1114,7 +1115,7 @@ internal sealed partial class DocxLayoutEngine
             table.CellSpacingPoints,
             table.LayoutValue,
             table.Revisions) { PageCount = pageCount, PageContentHeight = pageContentHeight, MathEquations = mathEquations, CancellationToken = cancellationToken,
-                SourceMeasurements = sourceMeasurements };
+                SourceMeasurements = sourceMeasurements, CellWrapClearances = cellWrapClearances };
         var rowHeights = new double[table.Rows.Count];
         var rowBottomMargins = new double[table.Rows.Count];
         var boundaryMinimumRowHeights = new double[table.Rows.Count];
@@ -1142,6 +1143,7 @@ internal sealed partial class DocxLayoutEngine
                     DocxTableCellContentHeight measured = MeasureTableCellContentHeight(cell, cellWidths[columnIndex], textMeasurer, defaultTabStopPoints, rowTopPadding, rowPageNumber, pageCount, paragraphSpacingScale, mathEquations, cancellationToken);
                     double full = measured.Resolve(adjustAlignedMinimumMargins && paragraphSpacingScale == 1d &&
                         IsEligibleTableMinimumCell(table, row, cell, textMeasurer));
+                    if (cellWrapClearances?.GetValueOrDefault(cell) is { } clearance) full += clearance.Amount;
                     if (cellContentHeights.Length != 0) cellContentHeights[columnIndex] = full;
                     double unexpanded = full;
                     if (textMeasurer is not null && mergeSpans.TryGetValue(cell, out var span))
@@ -2516,6 +2518,14 @@ internal sealed partial class DocxLayoutEngine
             var (cellTextLines, cellPlacedImages, cellPlacedBoxes, cellNestedRows, cellUsedHeight, drawingAnchors) = visualOwnership == DocxTableCellVisualOwnership.MissingVerticalMergeOwner
                 ? (Array.Empty<DocxTextLineLayout>(), Array.Empty<DocxInlineImageLayout>(), Array.Empty<DocxInlineTextBoxLayout>(), Array.Empty<DocxTableRowLayout>(), 0d, Array.Empty<DocxPlacedDrawingAnchor>())
                 : LayoutTableCellContent(contentCell, cellX, contentY, cellWidth, contentHeight, rowTopPadding, textMeasurer, defaultTabStopPoints, counterPageNumber, pageCount, paragraphSpacingScale, cellMemo, currentPageIndex, tableContext.MathEquations, tableContext.CancellationToken);
+            DocxCellWrapClearance? appliedWrap = null;
+            if (FragmentCount == 1 && visualOwnership == DocxTableCellVisualOwnership.OwnCell &&
+                tableContext.CellWrapClearances?.GetValueOrDefault(contentCell) is { } clearance &&
+                TryApplyCellWrap(clearance, ref cellTextLines, ref cellPlacedImages, ref drawingAnchors, tableContext.CancellationToken))
+            {
+                cellUsedHeight += clearance.Amount;
+                appliedWrap = clearance;
+            }
             if (adjustAtLeastBodySpacing && FragmentCount == 1 && paragraphSpacingScale == 1d)
                 (cellTextLines, cellPlacedImages) = AdjustTableMinimumLinePlacement(table, row, contentCell, cellTextLines, cellPlacedImages, textMeasurer,
                     contentHeight, rowTopPadding, cellUsedHeight, rowIndex == table.Rows.Count - 1,
@@ -2611,7 +2621,8 @@ internal sealed partial class DocxLayoutEngine
             {
                 InlineTextBoxes = inlineTextBoxes,
                 DrawingAnchors = drawingAnchors,
-                OwnsAdmittedMergeSource = ownsMergeSource && admittedMergeSource
+                OwnsAdmittedMergeSource = ownsMergeSource && admittedMergeSource,
+                WrapClearance = appliedWrap
             });
             cellX += cellWidth + (table.CellSpacingPoints ?? 0d) * paragraphSpacingScale;
             gridColumnIndex += Math.Max(1, cell.GridSpan);

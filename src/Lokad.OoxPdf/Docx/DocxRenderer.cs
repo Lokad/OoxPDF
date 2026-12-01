@@ -624,20 +624,72 @@ internal sealed partial class DocxRenderer
             footerDisplacementByPage[pageIndex] = page.BodyFooterDisplacement(footerTop);
         }
 
-        if (first.FloatingDrawings.Count != 0 &&
-            ResolveFloatingWrapBands(document, first, markupContext, headerDisplacementByPage, footerDisplacementByPage,
-                cancellationToken, out var affectedDrawings) is { } floatingBands)
+        if (first.FloatingDrawings.Count != 0)
         {
-            DocxLayout displaced = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
-                headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations, floatingBands);
-            if (WrapBandsMatchPlacedPages(displaced, markupContext, floatingBands, cancellationToken) &&
-                KeepAdmittedWrapFrames(first, displaced, affectedDrawings, cancellationToken) is { } admitted)
-                return admitted;
+            var floatingBands = ResolveFloatingWrapBands(document, first, markupContext, headerDisplacementByPage,
+                footerDisplacementByPage, cancellationToken, out var affectedDrawings);
+            var cellClearances = CollectCellWrapClearances(first.FloatingDrawings, cancellationToken);
+            if (floatingBands is not null || cellClearances is not null)
+            {
+                if (TryWrap(cellClearances) is { } admitted) return admitted;
+                // Cell reflow may change the page projections of body bands.
+                // In that case preserve any independently valid body wrap.
+                if (floatingBands is not null && cellClearances is not null && TryWrap(null) is { } bodyOnly)
+                    return bodyOnly;
+            }
+
+            DocxLayout? TryWrap(IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? clearances)
+            {
+                DocxLayout displaced = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
+                    headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations, floatingBands, clearances);
+                if (clearances is not null &&
+                    !CellWrapsMatchPlacedDrawings(first.FloatingDrawings, displaced.FloatingDrawings, clearances, cancellationToken))
+                    return null;
+                if (floatingBands is null) return displaced;
+                return WrapBandsMatchPlacedPages(displaced, markupContext, floatingBands, cancellationToken)
+                    ? KeepAdmittedWrapFrames(first, displaced, affectedDrawings, cancellationToken) : null;
+            }
         }
 
         return headerDisplacementByPage.Values.All(value => value == 0d) && footerDisplacementByPage.Values.All(value => value == 0d)
             ? first
             : engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer, headerDisplacementByPage, footerDisplacementByPage, fontResources.MathEquations);
+    }
+
+    private static IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? CollectCellWrapClearances(
+        IReadOnlyList<DocxFloatingDrawingLayout> drawings, CancellationToken token)
+    {
+        Dictionary<DocxTableCell, DocxCellWrapClearance>? result = null;
+        HashSet<DocxTableCell>? ambiguous = null;
+        foreach (var drawing in drawings)
+        {
+            token.ThrowIfCancellationRequested();
+            if (drawing.CellWrapClearance is not { } clearance || ambiguous?.Contains(clearance.Cell) == true) continue;
+            result ??= new(ReferenceEqualityComparer.Instance);
+            if (result.TryAdd(clearance.Cell, clearance)) continue;
+            result.Remove(clearance.Cell);
+            (ambiguous ??= new(ReferenceEqualityComparer.Instance)).Add(clearance.Cell);
+        }
+        return result is { Count: > 0 } ? result : null;
+    }
+
+    private static bool CellWrapsMatchPlacedDrawings(IReadOnlyList<DocxFloatingDrawingLayout> first,
+        IReadOnlyList<DocxFloatingDrawingLayout> displaced, IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance> clearances,
+        CancellationToken token)
+    {
+        if (first.Count != displaced.Count) return false;
+        for (int i = 0; i < first.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var original = first[i];
+            var candidate = displaced[i];
+            if (original.ApproximatesCellWrap && (candidate.PlacedX is null || candidate.PlacedTop is null)) return false;
+            if (original.CellWrapClearance is { } requested &&
+                ReferenceEquals(clearances.GetValueOrDefault(requested.Cell), requested) &&
+                (!ReferenceEquals(candidate.CellWrapClearance, requested) || candidate.PlacedX is null || candidate.PlacedTop is null))
+                return false;
+        }
+        return true;
     }
 
     private static IReadOnlyDictionary<int, DocxPageWrapBands>? ResolveFloatingWrapBands(DocxDocument document, DocxLayout layout,

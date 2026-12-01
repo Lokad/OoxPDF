@@ -550,11 +550,30 @@ internal sealed partial class DocxLayoutEngine
                     occupied = MeasureCellForeground(measured.Cell, cancellationToken);
                     cellContentBounds.Add(measured.Cell, occupied);
                 }
-                layouts[i] = cellLine.PageIndex == measured.Bounds.FirstPageIndex &&
-                    CanKeepCellPicture(placed, cellLine, measured.Clip, occupied, paragraphSpacingScale)
-                    ? placed with { ApproximatesCellWrap = true }
-                    : placed with { PlacedX = null, PlacedTop = null, SourcePositionLine = null,
-                        WrapExclusionX = null, WrapExclusionTop = null, WrapExclusionWidth = null, WrapExclusionHeight = null };
+                DocxCellWrapClearance? clearance = null;
+                if (occupied is { } foreground && cellLine.PageIndex == measured.Bounds.FirstPageIndex &&
+                    TryMeasureCellPicture(placed, cellLine, measured.Clip, paragraphSpacingScale, out var exclusion))
+                {
+                    var band = new DocxVerticalWrapBand(exclusion.Y + exclusion.Height, exclusion.Y);
+                    if (measured.Cell.WrapClearance is { } applied && ReferenceEquals(applied.Drawing, drawing) &&
+                        measured.Cell.TextLines.Count == applied.LineCount && measured.Cell.InlineImages.Count == applied.ImageCount &&
+                        CellLinesClearBand(measured.Cell, band, cancellationToken))
+                    {
+                        layouts[i] = placed with { CellWrapClearance = applied };
+                        continue;
+                    }
+                    if (exclusion.X >= foreground.X + foreground.Width || exclusion.X + exclusion.Width <= foreground.X ||
+                        band.Bottom >= foreground.Y + foreground.Height || band.Top <= foreground.Y)
+                    {
+                        layouts[i] = placed with { ApproximatesCellWrap = true };
+                        continue;
+                    }
+                    if (measured.Cell.WrapClearance is null)
+                        clearance = MeasureCellWrapClearance(measured, cellLine, drawing, band, cancellationToken);
+                }
+                layouts[i] = placed with { PlacedX = null, PlacedTop = null, SourcePositionLine = null,
+                    WrapExclusionX = null, WrapExclusionTop = null, WrapExclusionWidth = null, WrapExclusionHeight = null,
+                    CellWrapClearance = clearance };
             }
         }
 
@@ -565,12 +584,13 @@ internal sealed partial class DocxLayoutEngine
         int PageIndex, int? ColumnIndex, double CharacterX, double Top, double Bottom, DocxTextLineLayout Line);
 
     private sealed record DocxMeasuredCellAnchor(DocxLayoutSourceBlockBounds Bounds, DocxTableCellClipSnapshot Clip,
-        DocxTableCellLayout Cell);
+        DocxTableCellLayout Cell, DocxTableRowLayout Row);
 
-    private static bool CanKeepCellPicture(DocxFloatingDrawingLayout drawing, DocxDrawingTextFrame source,
-        DocxTableCellClipSnapshot clip, PdfRectangle? occupied, double scale)
+    private static bool TryMeasureCellPicture(DocxFloatingDrawingLayout drawing, DocxDrawingTextFrame source,
+        DocxTableCellClipSnapshot clip, double scale, out PdfRectangle exclusion)
     {
-        if (occupied is not { } contents || drawing.WrapExclusionX is not double x ||
+        exclusion = default;
+        if (drawing.WrapExclusionX is not double x ||
             drawing.WrapExclusionTop is not double top || drawing.WrapExclusionWidth is not double width ||
             drawing.WrapExclusionHeight is not double height || drawing.PlacedX is not double pictureX ||
             drawing.PlacedTop is not double pictureTop || drawing.ExtentWidthPoints is not > 0d ||
@@ -586,10 +606,9 @@ internal sealed partial class DocxLayoutEngine
         double right = Math.Max(pictureX + pictureWidth, ProjectX(x + width));
         double bottom = Math.Min(pictureBottom, ProjectY(top - height));
         top = Math.Max(pictureTop, ProjectY(top));
+        exclusion = new(left, bottom, right - left, top - bottom);
         return DocxTableCellClipGeometry.ContainsHorizontalRange(clip, pictureX, pictureWidth) &&
-            DocxTableCellClipGeometry.ContainsVerticalRange(clip, pictureBottom, pictureTop) &&
-            (left >= contents.X + contents.Width || right <= contents.X ||
-                bottom >= contents.Y + contents.Height || top <= contents.Y);
+            DocxTableCellClipGeometry.ContainsVerticalRange(clip, pictureBottom, pictureTop);
 
         double ProjectX(double position) => source.CharacterX + (position - source.CharacterX) * scale;
         double ProjectY(double position) => source.Top + (position - source.Top) * scale;
@@ -741,8 +760,8 @@ internal sealed partial class DocxLayoutEngine
                 if (item is not DocxTableRowLayout row) continue;
                 int? column = ResolveItemColumnIndex(page, row);
                 bool admitted = false;
-                foreach (var (anchor, clip, _, cell) in EnumerateCellDrawingAnchors(row, null, cancellationToken))
-                    admitted |= anchors.TryAdd(anchor.Owner, new(new(pageIndex, pageIndex, column, anchor.Top, anchor.Bottom), clip, cell));
+                foreach (var (anchor, clip, _, cell, ownerRow) in EnumerateCellDrawingAnchors(row, null, cancellationToken))
+                    admitted |= anchors.TryAdd(anchor.Owner, new(new(pageIndex, pageIndex, column, anchor.Top, anchor.Bottom), clip, cell, ownerRow));
                 if (!usePrintedLines || !admitted) continue;
 
                 // The row's finalized lines include its Review projection and
@@ -796,7 +815,7 @@ internal sealed partial class DocxLayoutEngine
                     {
                         cellAnchors = new();
                         foreach (var row in placedStory.TableRows)
-                        foreach (var (cellAnchor, clip, physicalY, _) in EnumerateCellDrawingAnchors(row, null, cancellationToken))
+                        foreach (var (cellAnchor, clip, physicalY, _, _) in EnumerateCellDrawingAnchors(row, null, cancellationToken))
                             cellAnchors.TryAdd(cellAnchor.Owner, (cellAnchor,
                                 physicalY ? DocxStaticAnchorY.Physical : DocxStaticAnchorY.Text,
                                 new(clip.X, clip.Y, clip.Width, clip.Height)));
@@ -846,7 +865,7 @@ internal sealed partial class DocxLayoutEngine
         }
     }
 
-    private static IEnumerable<(DocxPlacedDrawingAnchor Anchor, DocxTableCellClipSnapshot Clip, bool PhysicalY, DocxTableCellLayout Cell)> EnumerateCellDrawingAnchors(
+    private static IEnumerable<(DocxPlacedDrawingAnchor Anchor, DocxTableCellClipSnapshot Clip, bool PhysicalY, DocxTableCellLayout Cell, DocxTableRowLayout Row)> EnumerateCellDrawingAnchors(
         DocxTableRowLayout row, DocxTableCellClipSnapshot? parent, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -861,7 +880,7 @@ internal sealed partial class DocxLayoutEngine
                 cancellationToken.ThrowIfCancellationRequested();
                 if (double.IsFinite(anchor.Top) && double.IsFinite(anchor.Bottom) && anchor.Top >= anchor.Bottom &&
                     anchor.Top >= clip.Y - .000001d && anchor.Bottom <= clip.Y + clip.Height + .000001d)
-                    yield return (anchor, clip, row.StaticStoryUsesPhysicalY, cell);
+                    yield return (anchor, clip, row.StaticStoryUsesPhysicalY, cell, row);
             }
             foreach (var nested in cell.NestedRows)
                 foreach (var anchor in EnumerateCellDrawingAnchors(nested, clip, cancellationToken))

@@ -97,6 +97,7 @@ internal sealed record DocxFloatingDrawingLayout(
     public DocxTextLineLayout? AnchorTextLine { get; init; }
     public DocxTextLineLayout? SourcePositionLine { get; init; }
     public bool ApproximatesCellWrap { get; init; }
+    public DocxCellWrapClearance? CellWrapClearance { get; init; }
     // Paragraph-relative static drawings can come from either static text path.
     public DocxStaticAnchorY? StaticAnchorY { get; init; }
     public PdfRectangle? StaticCellClip { get; init; }
@@ -428,13 +429,14 @@ internal sealed partial class DocxLayoutEngine
 
     internal DocxLayout Create(DocxDocument document, IDocxTextMeasurer? textMeasurer, CancellationToken cancellationToken, IDocxTextMeasurer? unscaledTextMeasurer = null, IReadOnlyDictionary<int, double>? headerOverflowDisplacementByPage = null, IReadOnlyDictionary<int, double>? footerFrameBottomDisplacementByPage = null,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
-        IReadOnlyDictionary<int, DocxPageWrapBands>? floatingWrapBandsByPage = null)
+        IReadOnlyDictionary<int, DocxPageWrapBands>? floatingWrapBandsByPage = null,
+        IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         document = DocxFinalSectionParagraph.Materialize(document, cancellationToken, paragraphSpacingScale);
         DocxLayout first = CreateLayout(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
             headerOverflowDisplacementByPage, footerFrameBottomDisplacementByPage, mathEquations,
-            floatingWrapBandsByPage, null, out var notePageShifts);
+            floatingWrapBandsByPage, cellWrapClearances, null, out var notePageShifts);
         if (notePageShifts is null ||
             (!first.Pages.Any(page => page.PageSettings.DecimalPageNumberStart is not null ||
                 page.SectionProperties.BreakTypeValue is "oddPage" or "evenPage") &&
@@ -447,7 +449,7 @@ internal sealed partial class DocxLayoutEngine
         // widths or the added space can change how many pages fit.
         DocxLayout adjusted = CreateLayout(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
             headerOverflowDisplacementByPage, footerFrameBottomDisplacementByPage, mathEquations,
-            floatingWrapBandsByPage, notePageShifts,
+            floatingWrapBandsByPage, cellWrapClearances, notePageShifts,
             out var confirmedShifts);
         return confirmedShifts is not null && notePageShifts.AsSpan().SequenceEqual(confirmedShifts) ? adjusted : first;
 
@@ -459,7 +461,8 @@ internal sealed partial class DocxLayoutEngine
         IDocxTextMeasurer? unscaledTextMeasurer, IReadOnlyDictionary<int, double>? headerOverflowDisplacementByPage,
         IReadOnlyDictionary<int, double>? footerFrameBottomDisplacementByPage,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
-        IReadOnlyDictionary<int, DocxPageWrapBands>? floatingWrapBandsByPage, int[]? projectedNotePageShifts,
+        IReadOnlyDictionary<int, DocxPageWrapBands>? floatingWrapBandsByPage,
+        IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances, int[]? projectedNotePageShifts,
         out int[]? actualNotePageShifts)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -1772,7 +1775,7 @@ internal sealed partial class DocxLayoutEngine
                         alignedMinimumAvailableHeight: tableHasInternalPageBreak ? null : cursorY - CurrentTableFrameBottom(),
                         allowAutomaticMinimumGridPlacement: page.ColumnFrames.Count <= 1,
                         mathEquations: mathEquations,
-                        headerSourcePages: headerSourcePages);
+                        headerSourcePages: headerSourcePages, cellWrapClearances: cellWrapClearances);
                     // An admitted complete table fits at its original
                     // origin. Later rows must not recheck its full height against
                     // the remaining space after preceding rows have advanced.
