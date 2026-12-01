@@ -27,6 +27,8 @@ internal sealed record DocxLayoutPage(
 {
     public bool HasFixedTopMargin { get; init; }
     public bool HasFixedBottomMargin { get; init; }
+    // A physical wrap band consumes space after this source origin is measured.
+    internal (double? BaselineY, double SourceBaselineOffset)? BodyPrintOrigin { get; init; }
 
     public double BodyHeaderDisplacement(double headerBottom)
     {

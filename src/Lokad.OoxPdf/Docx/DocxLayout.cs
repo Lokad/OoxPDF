@@ -109,6 +109,11 @@ internal sealed record DocxWrapExclusionFrame(
     double Width,
     double Height);
 
+internal sealed record DocxPageWrapBands(
+    List<DocxVerticalWrapBand> Bands,
+    (double? BaselineY, double SourceBaselineOffset)? BodyPrintOrigin,
+    (double X, double Y, double StaticY)? PrintOffsets);
+
 internal readonly record struct DocxVerticalWrapBand(double Top, double Bottom)
 {
     public static double ResolveCursor(IReadOnlyList<DocxVerticalWrapBand> bands, double top, double height,
@@ -347,7 +352,7 @@ internal sealed partial class DocxLayoutEngine
 
     internal DocxLayout Create(DocxDocument document, IDocxTextMeasurer? textMeasurer, CancellationToken cancellationToken, IDocxTextMeasurer? unscaledTextMeasurer = null, IReadOnlyDictionary<int, double>? headerOverflowDisplacementByPage = null, IReadOnlyDictionary<int, double>? footerFrameBottomDisplacementByPage = null,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
-        IReadOnlyDictionary<int, List<DocxVerticalWrapBand>>? floatingWrapBandsByPage = null)
+        IReadOnlyDictionary<int, DocxPageWrapBands>? floatingWrapBandsByPage = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         document = DocxFinalSectionParagraph.Materialize(document, cancellationToken, paragraphSpacingScale);
@@ -378,7 +383,7 @@ internal sealed partial class DocxLayoutEngine
         IDocxTextMeasurer? unscaledTextMeasurer, IReadOnlyDictionary<int, double>? headerOverflowDisplacementByPage,
         IReadOnlyDictionary<int, double>? footerFrameBottomDisplacementByPage,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
-        IReadOnlyDictionary<int, List<DocxVerticalWrapBand>>? floatingWrapBandsByPage, int[]? projectedNotePageShifts,
+        IReadOnlyDictionary<int, DocxPageWrapBands>? floatingWrapBandsByPage, int[]? projectedNotePageShifts,
         out int[]? actualNotePageShifts)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -556,6 +561,8 @@ internal sealed partial class DocxLayoutEngine
             {
                 HasFixedTopMargin = page.HasFixedTopMargin,
                 HasFixedBottomMargin = page.HasFixedBottomMargin,
+                BodyPrintOrigin = isSectionParityFiller ? null :
+                    floatingWrapBandsByPage?.GetValueOrDefault(projectedPageNumber - 1)?.BodyPrintOrigin,
                 MarkupLaneDesignBodyEnd = page.MarkupLaneDesignBodyEnd,
                 SectionFirstPageNumber = pageSectionFirstPageNumber,
                 BodyFlowPageNumber = isSectionParityFiller ? 0 : ++bodyFlowPageCount,
@@ -671,7 +678,7 @@ internal sealed partial class DocxLayoutEngine
                 !floatingWrapBandsByPage.TryGetValue(ProjectCurrentPageNumber() - 1, out var bands))
                 return top;
 
-            return DocxVerticalWrapBand.ResolveCursor(bands, top, height, cancellationToken);
+            return DocxVerticalWrapBand.ResolveCursor(bands.Bands, top, height, cancellationToken);
         }
 
         double ResolvePagedDisplacement(IReadOnlyDictionary<int, double>? displacementByPage, int? pageIndex = null)

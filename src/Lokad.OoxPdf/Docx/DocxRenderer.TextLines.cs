@@ -35,6 +35,7 @@ internal sealed partial class DocxRenderer
 
     internal static (double? BaselineY, double SourceBaselineOffset) ResolveBodyPrintOrigin(DocxLayoutPage page)
     {
+        if (page.BodyPrintOrigin is { } origin) return origin;
         double? baseline = null;
         double sourceOffset = 0d;
         foreach (var line in EnumerateBodyTextLines(page))
