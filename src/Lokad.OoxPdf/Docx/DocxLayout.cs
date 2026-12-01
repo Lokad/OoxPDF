@@ -1811,6 +1811,7 @@ internal sealed partial class DocxLayoutEngine
                 }
 
                 LayoutTable(bodyTable, CurrentTableFrameBottom, continuationTableHeight, page.Height - page.MarginTop - page.MarginBottom,
+                    page.ColumnFrames.Count,
                     textMeasurer, defaultTabStopPoints, CurrentPageNumber, ref currentItems, ref cursorY, ResolveCurrentTableFrame, AdvanceTableBoundary, hasTableBoundaryContent, HasPageContent, MarkTableBoundaryContent, cancellationToken, paragraphSpacingScale, headerSourcePages, new DocxTableCellTextLinesMemo(),
                     resolveWrapCursor: floatingWrapBandsByPage is null ? null : (tableFrame, top, height) =>
                         ResolveBodyWrapBands()?.ResolveTableCursor(top, height, tableFrame.TableX,

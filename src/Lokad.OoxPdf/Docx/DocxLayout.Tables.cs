@@ -473,6 +473,7 @@ internal sealed partial class DocxLayoutEngine
         Func<double> getFrameBottom,
         double continuationContentHeight,
         double maximumPageContentHeight,
+        int sourceColumnCount,
         IDocxTextMeasurer? textMeasurer,
         double defaultTabStopPoints,
         Func<DocxPageNumber> getPageNumber,
@@ -580,9 +581,24 @@ internal sealed partial class DocxLayoutEngine
                 if (triedFreshPage || !hasFrameContent()) break;
                 // A fitting first paragraph may require a fresh page before the
                 // rest of its row can flow. Reconsider the same source there.
+                double fittingWidth = frame.Context.ResolvedTableWidth;
+                int remainingColumns = row.CantSplit && !row.IsHeader && rowHeight <= frame.PageContentHeight
+                    ? sourceColumnCount - 1 : 0;
                 advanceFrame();
                 triedFreshPage = true;
                 frame = resolveFrame();
+                // A responsive row can fit a fresh wide column but exceed an
+                // empty narrower one. Look for its full fit before reserving
+                // repeats or planning fragments against an incompatible grid.
+                // Follow the authored columns for at most one source cycle.
+                while (remainingColumns > 0 && frame.Context.ResolvedTableWidth < fittingWidth &&
+                    frame.RowHeights[rowIndex] > cursorY - getFrameBottom())
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    remainingColumns--;
+                    advanceFrame();
+                    frame = resolveFrame();
+                }
                 if (!row.IsHeader)
                 {
                     (frame, bool repeated) = AddRepeatedTableHeaderRows(table, rowIndex, frame, headerRows, headerSourcePages,
