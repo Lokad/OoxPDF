@@ -172,7 +172,6 @@ internal static class DocxMathBoxTests
             new DocxMathRun(Run("Ж"), "b", null),
             new DocxMathRun(Run("A"), "future", null),
             new DocxMathRun(Run("A"), "b", "double-struck"),
-            new DocxMathRun(Run("A") with { Bold = true }, "b", null),
             new DocxMathRun(Run("A") with { Underline = true }, "bi", null)
         })
         {

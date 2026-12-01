@@ -8,6 +8,33 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PortableRenderingTests
 {
+    public static void PortableRenderingMathRunsIgnoreWordBoldAndItalic()
+    {
+        const string fixture = "docx-omml-normal-text-style-calibri-bi";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var beforeDiagnostics = new List<OoxPdfDiagnostic>();
+        var afterDiagnostics = new List<OoxPdfDiagnostic>();
+        var baseline = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false,
+            diagnosticSink: beforeDiagnostics.Add);
+        var source = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (xml, w, m) =>
+        {
+            XElement variable = xml.Descendants(m + "r").Single(run => run.Element(m + "t")?.Value == "x");
+            variable.Element(w + "rPr")!.Add(new XElement(w + "b"), new XElement(w + "i"));
+        }, diagnosticSink: afterDiagnostics.Add);
+
+        var renderer = new DocxRenderer(new PinnedResolver(mathFont: true), mode,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        PdfPage before = renderer.RenderPagesAsync(baseline, beforeDiagnostics.Add, default).ToBlockingEnumerable().Single();
+        PdfPage after = renderer.RenderPagesAsync(source, afterDiagnostics.Add, default).ToBlockingEnumerable().Single();
+        TestAssert.Equal("sinx", ReadPortableEquationGlyphs(before).Replace(" ", "", StringComparison.Ordinal));
+        TestAssert.Equal("sinx", ReadPortableEquationGlyphs(after).Replace(" ", "", StringComparison.Ordinal));
+        TestAssert.Equal(before.Content, after.Content);
+        TestAssert.Contains("Following prose.", DocxPageFootnoteNumberingTests.DecodeText(after));
+        TestAssert.True(beforeDiagnostics.SequenceEqual(afterDiagnostics),
+            "Word bold and italic on a mathematical variable preserve the supported equation and its diagnostics.");
+        PdfContentValidator.ValidatePage(after, 0, default);
+    }
+
     public static void PortableRenderingPackedMathRunRevisionsKeepEquivalentPaint()
     {
         foreach (var (story, part) in new[] { ("body", "word/document.xml"), ("header", "word/header1.xml") })

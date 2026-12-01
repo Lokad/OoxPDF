@@ -178,7 +178,8 @@ internal static partial class DocxMathRowLayout
         !run.HasUnsupportedProperties && run.MathStyleValue is null or "i" or "p" or "b" or "bi" && run.ScriptValue is null or "roman" &&
         // Empty runs have no glyph formatting to render. Authored math structure
         // and any control formatting still determine whether the row is supported.
-        (run.Text.Text.Length == 0 || HasSupportedTextFormatting(run.Text, run.NormalText));
+        // OMML selects the mathematical alphabet. Normal text uses the Word run's face.
+        (run.Text.Text.Length == 0 || HasSupportedTextFormatting(run.Text, allowBold: true));
 
     internal static bool HasSupportedTextFormatting(DocxTextRun text, bool allowBold) =>
         (!text.Bold || allowBold) && !text.Underline && !text.Strike && !text.DoubleStrike && !text.Hidden &&
