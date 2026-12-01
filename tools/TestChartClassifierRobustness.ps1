@@ -14,14 +14,24 @@ $scratch = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
 $invocations = [Collections.Generic.List[object]]::new()
 
 $failures = @()
-function Invoke-Classifier([string] $Tool, [string] $Name, [object[]] $Ops, [string[]] $ExtraArgs = @()) {
+function Invoke-Classifier([string] $Tool, [string] $Name, [object[]] $Ops, [hashtable] $Options = @{}, [switch] $LaunchProcess) {
     $inPath = Join-Path $scratch ($Name + "-in.json")
     $outPath = Join-Path $scratch ($Name + "-out.json")
     ($Ops | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $inPath -Encoding UTF8
     if (-not (Test-Path -LiteralPath $inPath)) { throw ("Classifier input was not written for " + $Name) }
-    $toolArgs = @("-NoProfile", "-File", (Join-Path $repoRoot $Tool), "-InputPath", $inPath, "-Output", $outPath) + $ExtraArgs
-    & pwsh @toolArgs > (Join-Path $scratch ($Name + "-out.txt"))
-    if ($LASTEXITCODE -ne 0) { throw ("Classifier case " + $Name + " exited " + $LASTEXITCODE) }
+    $scriptPath = Join-Path $repoRoot $Tool
+    $logPath = Join-Path $scratch ($Name + "-out.txt")
+    if ($LaunchProcess) {
+        $arguments = @("-NoProfile", "-File", $scriptPath, "-InputPath", $inPath, "-Output", $outPath)
+        foreach ($option in $Options.GetEnumerator()) { $arguments += @("-$($option.Key)", $option.Value) }
+        & pwsh @arguments > $logPath
+        if ($LASTEXITCODE -ne 0) { throw ("Classifier case " + $Name + " exited " + $LASTEXITCODE) }
+    } else {
+        $parameters = @{ InputPath = $inPath; Output = $outPath }
+        foreach ($option in $Options.GetEnumerator()) { $parameters.Add($option.Key, $option.Value) }
+        # The classifiers report failures through terminating errors.
+        & $scriptPath @parameters *> $logPath
+    }
     $invocations.Add([pscustomobject]@{Id=$Name;Tool=$Tool;InputSha256=(Get-FileHash $inPath).Hash;OutputSha256=(Get-FileHash $outPath).Hash})
     return Get-Content -Raw -LiteralPath $outPath | ConvertFrom-Json
 }
@@ -84,7 +94,7 @@ $gfxList = @(
     (New-Graphic "Stroke" 100 100 300 100),
     (New-Graphic "Stroke" 100 100 100 300)
 )
-$gfxBase = Invoke-Classifier $gfxTool "gfx-base" $gfxList
+$gfxBase = Invoke-Classifier $gfxTool "gfx-base" $gfxList -LaunchProcess
 Assert-Kinds "gfx-base" $gfxBase @("MarkerCandidate", "HorizontalLine", "VerticalLine", "AxisPairPlotBoxCandidate")
 $gfxReorder = Invoke-Classifier $gfxTool "gfx-reorder" $gfxList[($gfxList.Count - 1)..0]
 $gfxDupe = Invoke-Classifier $gfxTool "gfx-dupe" ($gfxList + $gfxList[0])
@@ -105,17 +115,17 @@ foreach ($variant in @(
     $name = "gfx-swatch-" + $variant.Name
     $textPath = Join-Path $scratch "$name-text.json"
     ConvertTo-Json -InputObject $variant.Text | Set-Content -LiteralPath $textPath -Encoding UTF8
-    $classified = Invoke-Classifier $gfxTool $name $swatchOps @("-TextOperations", $textPath)
+    $classified = Invoke-Classifier $gfxTool $name $swatchOps -Options @{ TextOperations = $textPath }
     Assert-Kinds $name $classified ($swatchKinds + $variant.Keys)
 }
 $captionPath = Join-Path $scratch "gfx-swatch-caption-text.json"
-$twoSwatches = Invoke-Classifier $gfxTool "gfx-swatch-duplicate-paint" ($swatchOps + $swatch) @("-TextOperations", $captionPath)
+$twoSwatches = Invoke-Classifier $gfxTool "gfx-swatch-duplicate-paint" ($swatchOps + $swatch) -Options @{ TextOperations = $captionPath }
 Assert-Kinds "gfx-swatch-duplicate-paint" $twoSwatches ($swatchKinds + @("MarkerCandidate", "LegendSwatchCandidate"))
 
 $textOnlyPath = Join-Path $scratch "gfx-text-only-swatch-text.json"
 ConvertTo-Json -InputObject @((New-Text 158 150 "North"), (New-Text 158 150 "42")) |
     Set-Content -LiteralPath $textOnlyPath -Encoding UTF8
-$textOnlySwatch = Invoke-Classifier $gfxTool "gfx-text-only-swatch" $gfxList @("-TextOperations", $textOnlyPath)
+$textOnlySwatch = Invoke-Classifier $gfxTool "gfx-text-only-swatch" $gfxList -Options @{ TextOperations = $textOnlyPath }
 Assert-Kinds "gfx-text-only-swatch" $textOnlySwatch ($swatchKinds + "DataLabelLegendKeyFillCandidate")
 
 $textTool = "tools/ClassifyPdfChartText.ps1"
@@ -125,11 +135,11 @@ $textList = @(
     (New-Text 70 150 "10"),
     (New-Text 180 80 "Q1")
 )
-$textArgs = @("-ChartStructures", (Join-Path $scratch "gfx-base-out.json"))
-$textBase = Invoke-Classifier $textTool "text-base" $textList $textArgs
+$textOptions = @{ ChartStructures = Join-Path $scratch "gfx-base-out.json" }
+$textBase = Invoke-Classifier $textTool "text-base" $textList -Options $textOptions -LaunchProcess
 Assert-Kinds "text-base" $textBase @("DataLabelText", "ChartTitleText", "ValueAxisTickLabel", "CategoryAxisTickLabel")
-$textReorder = Invoke-Classifier $textTool "text-reorder" $textList[($textList.Count - 1)..0] $textArgs
-$textDupe = Invoke-Classifier $textTool "text-dupe" ($textList + $textList[0]) $textArgs
+$textReorder = Invoke-Classifier $textTool "text-reorder" $textList[($textList.Count - 1)..0] -Options $textOptions
+$textDupe = Invoke-Classifier $textTool "text-dupe" ($textList + $textList[0]) -Options $textOptions
 Compare-JsonFile "text-reorder" (Join-Path $scratch "text-reorder-out.json") (Join-Path $scratch "text-base-out.json")
 Assert-OneExtraBlock "text-dupe" $textBase $textDupe
 
@@ -156,8 +166,8 @@ $gfxJoined = Invoke-Classifier $gfxTool 'gfx-joined' $joinedGraphics
 Assert-Rows 'graphics composition' (@($gfxBase) + @($gfxTwo)) $gfxJoined
 Invoke-Classifier $gfxTool 'gfx-joined-reordered' $joinedGraphics[($joinedGraphics.Count-1)..0] | Out-Null
 Compare-JsonFile 'graphics page reordering' (Join-Path $scratch 'gfx-joined-out.json') (Join-Path $scratch 'gfx-joined-reordered-out.json')
-Invoke-Classifier $gfxTool 'gfx-explicit-one' $joinedGraphics @('-PageNumber','1') | Out-Null
-Invoke-Classifier $gfxTool 'gfx-explicit-two' $joinedGraphics @('-PageNumber','2') | Out-Null
+Invoke-Classifier $gfxTool 'gfx-explicit-one' $joinedGraphics -Options @{ PageNumber = 1 } | Out-Null
+Invoke-Classifier $gfxTool 'gfx-explicit-two' $joinedGraphics -Options @{ PageNumber = 2 } | Out-Null
 Compare-JsonFile 'graphics page-1 filter' (Join-Path $scratch 'gfx-base-out.json') (Join-Path $scratch 'gfx-explicit-one-out.json')
 Compare-JsonFile 'graphics page-2 filter' (Join-Path $scratch 'gfx-page-two-out.json') (Join-Path $scratch 'gfx-explicit-two-out.json')
 $identicalPageTwo = @(On-Page $gfxList 2)
@@ -165,16 +175,16 @@ $repeated = Invoke-Classifier $gfxTool 'gfx-repeated-geometry' (@($gfxList) + $i
 Assert-Rows 'identical geometry on different pages' (@($gfxBase) + @(On-Page $gfxBase 2)) $repeated
 
 $pageTwoText = @(On-Page $textList 2 400)
-$textTwo = Invoke-Classifier $textTool 'text-page-two' $pageTwoText @('-ChartStructures',(Join-Path $scratch 'gfx-page-two-out.json'))
+$textTwo = Invoke-Classifier $textTool 'text-page-two' $pageTwoText -Options @{ ChartStructures = Join-Path $scratch 'gfx-page-two-out.json' }
 $joinedText = @($textList) + $pageTwoText
-$joinedTextArgs = @('-ChartStructures',(Join-Path $scratch 'gfx-joined-out.json'))
-$textJoined = Invoke-Classifier $textTool 'text-joined' $joinedText $joinedTextArgs
+$joinedTextOptions = @{ ChartStructures = Join-Path $scratch 'gfx-joined-out.json' }
+$textJoined = Invoke-Classifier $textTool 'text-joined' $joinedText -Options $joinedTextOptions
 Assert-Rows 'text composition' (@($textBase) + @($textTwo)) $textJoined
-Invoke-Classifier $textTool 'text-joined-reordered' $joinedText[($joinedText.Count-1)..0] $joinedTextArgs | Out-Null
+Invoke-Classifier $textTool 'text-joined-reordered' $joinedText[($joinedText.Count-1)..0] -Options $joinedTextOptions | Out-Null
 Compare-JsonFile 'text page reordering' (Join-Path $scratch 'text-joined-out.json') (Join-Path $scratch 'text-joined-reordered-out.json')
-Invoke-Classifier $textTool 'text-explicit-two' $joinedText ($joinedTextArgs + @('-PageNumber','2')) | Out-Null
+Invoke-Classifier $textTool 'text-explicit-two' $joinedText -Options ($joinedTextOptions + @{ PageNumber = 2 }) | Out-Null
 Compare-JsonFile 'text page-2 filter' (Join-Path $scratch 'text-page-two-out.json') (Join-Path $scratch 'text-explicit-two-out.json')
-$withoutPlot = Invoke-Classifier $textTool 'text-without-own-plot' @(On-Page @($textList[0]) 3) $joinedTextArgs
+$withoutPlot = Invoke-Classifier $textTool 'text-without-own-plot' @(On-Page @($textList[0]) 3) -Options $joinedTextOptions
 Assert-Kinds 'text does not borrow another page plot' @($withoutPlot) @('ChartText')
 
 $crossingGraphics = Invoke-Classifier $gfxTool 'gfx-crossing-only' @(
@@ -185,7 +195,7 @@ if (@($crossingGraphics | Where-Object Kind -like '*PlotBoxCandidate').Kind -cne
     throw 'Crossing-axis control must produce only the crossing plot bounds.'
 }
 $crossingTick = Invoke-Classifier $textTool 'text-crossing-only' @((New-Text 70 150 '10')) `
-    @('-ChartStructures', (Join-Path $scratch 'gfx-crossing-only-out.json'))
+    -Options @{ ChartStructures = Join-Path $scratch 'gfx-crossing-only-out.json' }
 Assert-Kinds 'crossing-axis tick' @($crossingTick) @('ValueAxisTickLabel')
 if ($crossingTick.RegionIndex -ne 0) { throw 'The crossing-axis tick must belong to the graphics region.' }
 
@@ -197,7 +207,7 @@ ConvertTo-Json -InputObject @($left, $right, $swatch) | Set-Content -LiteralPath
 $mixedLabels = @(Invoke-Classifier $textTool 'text-mixed-regions' @(
     (New-Text 70 150 '10'), (New-Text 315 160 '20'), (New-Text 325 270 'Ambiguous'),
     (New-Text 337 160 'North'), (New-Text 460 150 '40%')
-) @('-ChartStructures', $mixedStructures) | Sort-Object MinX)
+) -Options @{ ChartStructures = $mixedStructures } | Sort-Object MinX)
 $mixedKinds = @($mixedLabels | ForEach-Object { "$($_.Kind):$($_.RegionIndex)" }) -join ','
 if ($mixedKinds -cne 'ValueAxisTickLabel:0,RightSideText:0,ChartText:,LegendText:1,DataLabelText:1') {
     throw "Mixed chart regions borrowed neighboring bounds or label cues: $mixedKinds"
@@ -211,7 +221,7 @@ $gridlines.Kind = 'VerticalGridlineGroupCandidate'
 $cartesianStructures = Join-Path $scratch 'cartesian-regions.json'
 ConvertTo-Json -InputObject @($left, $bar, $gridlines) | Set-Content -LiteralPath $cartesianStructures -Encoding UTF8
 $cartesianLabels = @(Invoke-Classifier $textTool 'text-cartesian-regions' @((New-Text 70 150 '10'), (New-Text 340 150 'West')) `
-    @('-ChartStructures', $cartesianStructures) | Sort-Object MinX)
+    -Options @{ ChartStructures = $cartesianStructures } | Sort-Object MinX)
 $cartesianKinds = @($cartesianLabels | ForEach-Object { "$($_.Kind):$($_.RegionIndex)" }) -join ','
 if ($cartesianKinds -cne 'ValueAxisTickLabel:0,CategoryAxisTickLabel:1') {
     throw "Cartesian chart regions borrowed a neighboring axis direction: $cartesianKinds"
