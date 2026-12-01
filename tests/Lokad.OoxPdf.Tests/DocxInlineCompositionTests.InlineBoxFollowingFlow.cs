@@ -130,35 +130,45 @@ internal static partial class DocxInlineCompositionTests
     public static void DocxOversizedCellTextBoxPreservesWholeChildLines()
     {
         string[] labels = Enumerable.Range(1, 15).Select(index => $"Child {index}").ToArray();
-        var box = new DocxInlineTextBox("1041400", "2286000")
+        var source = ReadMutation("InlineBoxMath/inline-box-boxed-text-valid", OoxPdfDocxMarkupMode.Final, false, false, (xml, w, _) =>
         {
-            BodyElements = labels.Select(label => (DocxBodyElement)new DocxParagraphElement(
-                DocxTests.CreateDocxLayoutParagraph(label, 10d, 12d))).ToArray()
-        };
-        var owner = DocxTests.CreateDocxLayoutParagraph("", 12d, 24d) with { Runs = [], InlineTextBoxes = [box] };
-        var cell = new DocxTableCell([owner], null, null, null, null, [], DocxTableCellMargins.Empty);
-        var table = new DocxTable(null, [330d], [new DocxTableRow([cell], null)]);
-        var source = new DocxDocument(612d, 220d, 36d, 36d, 36d, 36d, DocxPageSettings.Empty, [], [], [], [new DocxTableElement(table)]);
-        var layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
-            .Create(source, new DocxTests.FamilyWidthTextMeasurer(), default);
-
-        var pieces = layout.Pages.Select(page => page.Items.OfType<DocxTableRowLayout>().Single().Cells.Single()
-            .InlineTextBoxes.Single()).ToArray();
-        TestAssert.Equal(2, pieces.Length);
-        TestAssert.Equal(string.Join("|", labels), string.Join("|", pieces.SelectMany(piece => piece.TextLines).Select(line => line.Text.Trim())));
-        double consumed = 0d;
-        foreach (var piece in pieces)
+            var content = xml.Descendants(w + "txbxContent").Single();
+            var box = new XElement(content.Ancestors(w + "drawing").First());
+            box.Descendants(OoxNamespaces.DrawingNamespace + "ln").Remove();
+            foreach (var extent in box.Descendants().Where(node => node.Name.LocalName is "extent" or "ext"))
+                if (extent.Attribute("cy") is not null)
+                {
+                    extent.SetAttributeValue("cy", 180 * 12700);
+                    extent.SetAttributeValue("cx", 82 * 12700);
+                }
+            foreach (var properties in box.Descendants().Where(node => node.Name.LocalName == "bodyPr"))
+                foreach (string inset in new[] { "lIns", "rIns", "tIns", "bIns" }) properties.SetAttributeValue(inset, 0);
+            box.Descendants(w + "txbxContent").Single().ReplaceNodes(labels.Select(label =>
+                new XElement(w + "p",
+                    new XElement(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "line", 240),
+                        new XAttribute(w + "lineRule", "exact"), new XAttribute(w + "before", 0), new XAttribute(w + "after", 0))),
+                    new XElement(w + "r", new XElement(w + "rPr", new XElement(w + "sz", new XAttribute(w + "val", 20))),
+                        new XElement(w + "t", label)))));
+            string[] edges = ["top", "bottom", "left", "right"];
+            var table = new XElement(w + "tbl",
+                new XElement(w + "tblPr", new XElement(w + "tblCellMar", edges.Select(edge => new XElement(w + edge,
+                    new XAttribute(w + "w", 0), new XAttribute(w + "type", "dxa"))))),
+                new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", 3400))),
+                new XElement(w + "tr", new XElement(w + "tc", new XElement(w + "p", new XElement(w + "r", box)))));
+            xml.Descendants(w + "body").Single().ReplaceNodes(table, new XElement(w + "sectPr",
+                new XElement(w + "pgSz", new XAttribute(w + "w", 12240), new XAttribute(w + "h", 4400)),
+                new XElement(w + "pgMar", edges.Select(edge => new XAttribute(w + edge, 720)))));
+        });
+        var pages = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), OoxPdfDocxMarkupMode.Final,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+        TestAssert.Equal(2, pages.Length);
+        for (int page = 0; page < pages.Length; page++)
         {
-            var slice = piece.FragmentSlice ?? throw new InvalidOperationException("The box fragment has no source slice.");
-            TestAssert.True(Math.Abs(slice.Start - consumed) < .001d && slice.End > slice.Start,
-                "Each box fragment consumes the next continuous source interval.");
-            foreach (var line in piece.TextLines)
-                TestAssert.True(DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double bottom, out double top) &&
-                    top <= piece.BoxTop - slice.Start + .001d && bottom >= piece.BoxTop - slice.End - .001d,
-                    "Only complete child lines belong to a fragment.");
-            consumed = slice.End;
+            var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[page], usePageCoordinates: true);
+            var expected = page == 0 ? labels.Take(12) : labels.Skip(12);
+            TestAssert.Equal(string.Join("|", expected), string.Join("|", shows.Select(show => show.Text.Trim()).Where(text => text.Length != 0)));
         }
-        TestAssert.True(Math.Abs(consumed - pieces[0].BoxHeight) < .001d, "The slices retain the full original box extent.");
     }
 
     public static void DocxCellInlineBoxesUseAuthoredTabOrReserveStackedDepth()
