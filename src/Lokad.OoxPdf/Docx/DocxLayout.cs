@@ -1975,7 +1975,8 @@ internal sealed partial class DocxLayoutEngine
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             double lineWidth = Math.Max(1d, currentFrame.Width - inset - rightInset);
-                            double nextWidth = ContinuationWidth(currentFrame, currentFrame.IntervalCount > 1 ? 1 : 0);
+                            var widerContinuations = MeasureRemainingWidths(currentFrame);
+                            double nextWidth = widerContinuations is null ? ContinuationWidth(currentFrame, 0) : widerContinuations[0];
                             if (!TryGetNextOrderedInlineLine(bound, from, lineWidth, nextWidth, cancellationToken, out var next,
                                     physicalTextBaselineInset: baseInset * paragraphSpacingScale) ||
                                 currentFrame.ClearTop is not null && !FitsLineWidth(next.Advance, lineWidth))
@@ -1991,7 +1992,7 @@ internal sealed partial class DocxLayoutEngine
                                 cancellationToken.ThrowIfCancellationRequested();
                                 double available = ContinuationWidth(currentFrame, interval);
                                 double following = interval + 1 < currentFrame.IntervalCount
-                                    ? ContinuationWidth(currentFrame, interval + 1) : lineWidth;
+                                    ? widerContinuations![interval] : lineWidth;
                                 if (!TryGetNextOrderedInlineLine(bound, next.EndCursor, available, following, cancellationToken,
                                         out var fragment, physicalTextBaselineInset: baseInset * paragraphSpacingScale) ||
                                     fragment.IsDisplayGroup || !FitsLineWidth(fragment.Advance, available) ||
@@ -2025,6 +2026,22 @@ internal sealed partial class DocxLayoutEngine
 
                         double ContinuationWidth(DocxBodySideFrame frame, int interval) =>
                             Math.Max(1d, frame.GetInterval(interval).Width - nextInset - rightInset);
+
+                        double[]? MeasureRemainingWidths(DocxBodySideFrame frame)
+                        {
+                            if (frame.FollowingIntervals is null) return null;
+                            var widths = new double[frame.FollowingIntervals.Count];
+                            double widest = 0d;
+                            // A later slot can admit an indivisible object
+                            // even when one or more nearer slots cannot.
+                            for (int index = widths.Length - 1; index >= 0; index--)
+                            {
+                                cancellationToken.ThrowIfCancellationRequested();
+                                widest = Math.Max(widest, ContinuationWidth(frame, index + 1));
+                                widths[index] = widest;
+                            }
+                            return widths;
+                        }
 
                         bool TryClear()
                         {

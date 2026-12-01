@@ -965,6 +965,19 @@ internal static class DocxGlyphlessAnchorTests
             .Any(frame => frame.SequenceEqual(new[] { 24d, 12d, 222d, 712.8d })),
             "The indivisible inline picture occupies the middle interval.");
 
+        SetAnchor(first, 86, 30, 1);
+        SetAnchor(second, 168, 52, 2);
+        prose.ReplaceNodes(Spacing(), Text("ATOMIC\u00A0LABEL FINISH"));
+        TestAssert.True(Origins(RenderPage()).Contains((228d, 712.8d)),
+            "The nonbreaking words skip both narrower intervals and keep their original row.");
+        inline.Descendants(wp + "extent").Single().SetAttributeValue("cx", 96 * 12700);
+        prose.ReplaceNodes(Spacing(), inline, Text("ATOMIC\u00A0LABEL FINISH"));
+        page = RenderPage();
+        TestAssert.True(Origins(page).Contains((324d, 712.8d)) &&
+            page.Images.Select(image => PaintedFrame(page, image))
+                .Any(frame => frame.SequenceEqual(new[] { 96d, 12d, 228d, 712.8d })),
+            "The wide inline picture skips both narrow slots with its dimensions and following words intact.");
+
         void SetAnchor(XElement node, int x, int width, int id)
         {
             foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) node.SetAttributeValue(edge, 0);

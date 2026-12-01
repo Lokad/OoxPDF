@@ -174,7 +174,8 @@ internal sealed partial class DocxLayoutEngine
             bool yielded = false;
             foreach (DocxWrappedTextLine line in WrapWords(text, spans, segmentStart, segmentLength, Width,
                 fontSize, textMeasurer, tabStops, defaultTabStopPoints, allowOverwideTokenBreaks,
-                dynamicFieldPageNumber, cancellationToken, inlineImageWidths, sourceParagraph, firstLineHasContent && firstSegment))
+                dynamicFieldPageNumber, cancellationToken, inlineImageWidths, sourceParagraph,
+                firstLineHasContent && firstSegment, fragmentsPerRow))
             {
                 yielded = true;
                 if (fragments is not null)
@@ -231,7 +232,7 @@ internal sealed partial class DocxLayoutEngine
         DocxPageNumber? dynamicFieldPageNumber,
         CancellationToken cancellationToken,
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null, DocxParagraph? sourceParagraph = null,
-        bool firstLineHasContent = false)
+        bool firstLineHasContent = false, int fragmentsPerRow = 1)
     {
         // slice widths are memoized by text coordinates for this segment so
         // repeated measures of the same slice (whole-token checks, preferred/overwide
@@ -371,6 +372,28 @@ internal sealed partial class DocxLayoutEngine
             if (lineLength == 0 && !token.IsBreakableWhitespace)
             {
                 double lineWidth = maxWidth(lineIndex);
+                int remainingIntervals = fragmentsPerRow - 1 - lineIndex % fragmentsPerRow;
+                if (remainingIntervals > 0)
+                {
+                    double tokenWidth = MeasureWrapSlice(measureMemo, segmentHasHiddenBreaks, segmentHasDynamicFields,
+                        spans, token.Start, token.Length, fontSize, textMeasurer, tabStops, defaultTabStopPoints,
+                        preserveTerminalSoftHyphen: false, dynamicFieldPageNumber, spanStarts);
+                    if (!FitsLineWidth(tokenWidth, lineWidth))
+                    {
+                        int endOfRow = lineIndex + remainingIntervals;
+                        for (int interval = lineIndex + 1; interval <= endOfRow; interval++)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (!FitsLineWidth(tokenWidth, maxWidth(interval))) continue;
+                            // Empty slots reserve horizontal space without
+                            // consuming the source before its fitting interval.
+                            for (; lineIndex < interval; lineIndex++)
+                                yield return new DocxWrappedTextLine(string.Empty, [], false) { SourceTextStart = lineStart };
+                            lineWidth = maxWidth(lineIndex);
+                            break;
+                        }
+                    }
+                }
                 if (TryFindPreferredTokenBreak(text, spans, token, lineWidth, fontSize, textMeasurer, tabStops,
                         defaultTabStopPoints, dynamicFieldPageNumber, measureMemo, segmentHasHiddenBreaks,
                         segmentHasDynamicFields, cancellationToken, spanStarts, chainAverages, breakOpportunities,
