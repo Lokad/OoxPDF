@@ -911,15 +911,28 @@ internal sealed partial class DocxReader
     {
         var resolved = new Dictionary<string, DocxTableCellBorder>(StringComparer.OrdinalIgnoreCase);
         AddBorders(resolved, ResolveTableBordersForCell(styleTableBorders, rowIndex, cellIndex, rowCount, cellCount));
-        AddBorders(resolved, styleBorders);
+        AddCellBorderLayer(styleBorders);
         AddBorders(resolved, ResolveTableBordersForCell(tableBorders, rowIndex, cellIndex, rowCount, cellCount));
         AddBorders(resolved, ResolveTableBordersForCell(rowTableBorders, rowIndex, cellIndex, rowCount, cellCount));
-        AddBorders(resolved, directBorders);
+        AddCellBorderLayer(directBorders);
         return new[] { "top", "bottom", "left", "right" }
             .Where(resolved.ContainsKey)
             .Select(edge => resolved[edge])
-            .Concat(resolved.Values.Where(border => !IsCanonicalCellBorderEdge(border.Edge)))
+            .Concat(resolved.Where(pair => !IsCanonicalCellBorderEdge(pair.Key)).Select(pair => pair.Value))
             .ToArray();
+
+        void AddCellBorderLayer(IReadOnlyList<DocxTableCellBorder> borders)
+        {
+            foreach (DocxTableCellBorder border in borders)
+            {
+                string? physicalEdge = border.Edge.Equals("start", StringComparison.OrdinalIgnoreCase) ? "left"
+                    : border.Edge.Equals("end", StringComparison.OrdinalIgnoreCase) ? "right" : null;
+                // Preserve physical spelling priority within this layer and
+                // retain the winning declaration's authored token.
+                if (physicalEdge is null || DocxTableBorderGeometry.Find(borders, physicalEdge) is null)
+                    resolved[physicalEdge ?? border.Edge] = border;
+            }
+        }
     }
 
     private static IEnumerable<DocxTableCellBorder> ResolveTableBordersForCell(
