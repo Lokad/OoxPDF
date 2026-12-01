@@ -85,12 +85,12 @@ internal sealed partial class DocxLayoutEngine
             DocxLineMetrics.ResolveHheaAscenderPoints(paragraph, measurer as IDocxLineMetricsProvider),
             DocxLineMetrics.ResolveBodyTierAMaxPoints(paragraph, measurer));
 
-    private static DocxMeasuredInlineLine JoinOrderedInlineFragments(DocxMeasuredInlineLine first,
-        DocxMeasuredInlineLine second, double startAdvance)
+    private static DocxMeasuredInlineLine AppendOrderedInlineFragment(DocxMeasuredInlineLine first,
+        DocxMeasuredInlineLine second, double startAdvance, List<DocxMeasuredInlineFragment> fragments)
     {
-        int right = first.Fragments.Count;
-        DocxMeasuredInlineFragment[] fragments = [.. first.Fragments, .. second.Fragments];
-        if (right < fragments.Length)
+        int right = fragments.Count;
+        fragments.AddRange(second.Fragments);
+        if (right < fragments.Count)
             fragments[right] = fragments[right] with
             {
                 LeadingAdvance = fragments[right].LeadingAdvance + second.LeadingTabAdvance +

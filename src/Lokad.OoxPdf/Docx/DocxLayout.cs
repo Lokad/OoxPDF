@@ -156,9 +156,37 @@ internal readonly record struct DocxSideWrapBand(double Top, double Bottom, doub
 }
 internal enum DocxSideWrapSide { Left, Right, Both }
 internal readonly record struct DocxBodySideFrame(double X, double Width, double Top, double? ClearTop,
-    (double X, double Width)? SecondInterval = null)
+    IReadOnlyList<(double X, double Width)>? FollowingIntervals = null)
 {
-    public double? WrapGapCenterX => SecondInterval is { } second ? (X + Width + second.X) / 2d : null;
+    public int IntervalCount => 1 + (FollowingIntervals?.Count ?? 0);
+
+    public (double X, double Width) GetInterval(int index) =>
+        index == 0 ? (X, Width) : FollowingIntervals![index - 1];
+
+    public bool HasSameIntervals(DocxBodySideFrame other, bool matchOrigins)
+    {
+        if (IntervalCount != other.IntervalCount) return false;
+        for (int index = 0; index < IntervalCount; index++)
+        {
+            var candidate = GetInterval(index);
+            var previous = other.GetInterval(index);
+            if (candidate.Width != previous.Width || matchOrigins && candidate.X != previous.X) return false;
+        }
+        return true;
+    }
+
+    public double[] MeasureGapOffsets(double origin)
+    {
+        if (FollowingIntervals is null) return [];
+        var offsets = new double[FollowingIntervals.Count];
+        for (int index = 0; index < offsets.Length; index++)
+        {
+            var before = GetInterval(index);
+            var after = GetInterval(index + 1);
+            offsets[index] = (before.X + before.Width + after.X) / 2d - origin;
+        }
+        return offsets;
+    }
 }
 
 internal readonly record struct DocxVerticalWrapBand(double Top, double Bottom)
@@ -737,12 +765,12 @@ internal sealed partial class DocxLayoutEngine
         }
 
         DocxBodySideFrame ResolveBodySideFrame(IReadOnlyList<DocxSideWrapBand> bands, double top,
-            double height, double minimumWidth, double? secondMinimumWidth = null)
+            double height, double minimumWidth, double? continuationMinimumWidth = null)
         {
             while (true)
             {
                 double left = x, right = x + width;
-                double gapLeft = right, gapRight = left;
+                bool hasGaps = false;
                 double? clear = null;
                 foreach (var band in bands)
                 {
@@ -750,29 +778,49 @@ internal sealed partial class DocxLayoutEngine
                     if (!band.IntersectsVertically(top, height)) continue;
                     if (band.Side == DocxSideWrapSide.Right) left = Math.Max(left, band.Right);
                     else if (band.Side == DocxSideWrapSide.Left) right = Math.Min(right, band.Left);
-                    else
-                    {
-                        gapLeft = Math.Min(gapLeft, band.Left);
-                        gapRight = Math.Max(gapRight, band.Right);
-                    }
+                    else hasGaps = true;
                     clear = clear is double earlier ? Math.Max(earlier, band.Bottom) : band.Bottom;
                 }
-                if (gapLeft < gapRight)
+                if (!hasGaps)
                 {
-                    // The clear intervals outside the combined exclusion
-                    // remain usable even when two pictures overlap.
-                    double leftWidth = Math.Min(right, gapLeft) - left;
-                    double rightX = Math.Max(left, gapRight);
-                    double rightWidth = right - rightX;
-                    if (secondMinimumWidth is double minimum &&
-                        leftWidth >= minimumWidth && rightWidth >= minimum)
-                        return new(left, leftWidth, top, clear, (rightX, rightWidth));
-                    if (rightWidth > leftWidth) left = rightX;
-                    else right = Math.Min(right, gapLeft);
+                    if (right - left >= minimumWidth || clear is null)
+                        return new(left, right - left, top, clear);
                 }
-                if (right - left >= minimumWidth || clear is not double nextTop)
-                    return new(left, right - left, top, clear);
-                top = ResolveBodyWrapCursor(nextTop, height);
+                else
+                {
+                    (double X, double Width)? first = null;
+                    (double X, double Width) widest = (left, 0d);
+                    List<(double X, double Width)>? following = null;
+                    // The bands are already sorted by left edge. Subtract the
+                    // union of active gaps while retaining every clear interval.
+                    double start = left;
+                    foreach (var band in bands)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (band.Side != DocxSideWrapSide.Both || band.Right <= start ||
+                            !band.IntersectsVertically(top, height)) continue;
+                        if (band.Left >= right) break;
+                        RetainInterval(start, band.Left - start);
+                        start = Math.Max(start, band.Right);
+                        if (start >= right) break;
+                    }
+                    RetainInterval(start, right - start);
+                    if (first is { } interval)
+                        return following is null ? new(widest.X, widest.Width, top, clear) :
+                            new(interval.X, interval.Width, top, clear, following);
+
+                    void RetainInterval(double origin, double available)
+                    {
+                        if (available > widest.Width) widest = (origin, available);
+                        if (first is null)
+                        {
+                            if (available >= minimumWidth) first = (origin, available);
+                        }
+                        else if (continuationMinimumWidth is double minimum && available >= minimum)
+                            (following ??= []).Add((origin, available));
+                    }
+                }
+                top = ResolveBodyWrapCursor(clear!.Value, height);
             }
         }
 
@@ -1927,7 +1975,7 @@ internal sealed partial class DocxLayoutEngine
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             double lineWidth = Math.Max(1d, currentFrame.Width - inset - rightInset);
-                            double nextWidth = Math.Max(1d, (currentFrame.SecondInterval?.Width ?? currentFrame.Width) - nextInset - rightInset);
+                            double nextWidth = ContinuationWidth(currentFrame, currentFrame.IntervalCount > 1 ? 1 : 0);
                             if (!TryGetNextOrderedInlineLine(bound, from, lineWidth, nextWidth, cancellationToken, out var next,
                                     physicalTextBaselineInset: baseInset * paragraphSpacingScale) ||
                                 currentFrame.ClearTop is not null && !FitsLineWidth(next.Advance, lineWidth))
@@ -1936,21 +1984,29 @@ internal sealed partial class DocxLayoutEngine
                                 continue;
                             }
                             double? splitTextX = null;
-                            if (currentFrame.SecondInterval is { } second && !next.IsDisplayGroup &&
-                                !next.EndsAtExplicitBreak && !next.EndCursor.IsComplete(bound) &&
-                                TryGetNextOrderedInlineLine(bound, next.EndCursor, nextWidth, lineWidth, cancellationToken,
-                                    out var right, physicalTextBaselineInset: baseInset * paragraphSpacingScale) &&
-                                !right.IsDisplayGroup && FitsLineWidth(right.Advance, nextWidth) &&
-                                ConsumedSource(next.EndCursor, right.EndCursor))
+                            List<DocxMeasuredInlineFragment>? joined = null;
+                            for (int interval = 1; interval < currentFrame.IntervalCount && !next.IsDisplayGroup &&
+                                !next.EndsAtExplicitBreak && !next.EndCursor.IsComplete(bound); interval++)
                             {
+                                cancellationToken.ThrowIfCancellationRequested();
+                                double available = ContinuationWidth(currentFrame, interval);
+                                double following = interval + 1 < currentFrame.IntervalCount
+                                    ? ContinuationWidth(currentFrame, interval + 1) : lineWidth;
+                                if (!TryGetNextOrderedInlineLine(bound, next.EndCursor, available, following, cancellationToken,
+                                        out var fragment, physicalTextBaselineInset: baseInset * paragraphSpacingScale) ||
+                                    fragment.IsDisplayGroup || !FitsLineWidth(fragment.Advance, available) ||
+                                    !ConsumedSource(next.EndCursor, fragment.EndCursor))
+                                    continue;
+
                                 // The intervening advance is geometry. It never
                                 // enters the source cursor or the emitted text.
-                                double leftX = currentFrame.X + inset + ResolveOrderedInlineAlignment(next, effective.Alignment, lineWidth);
-                                double rightX = second.X + nextInset + ResolveOrderedInlineAlignment(right, effective.Alignment, nextWidth);
-                                next = JoinOrderedInlineFragments(next, right, rightX - leftX);
-                                splitTextX = leftX;
+                                splitTextX ??= currentFrame.X + inset + ResolveOrderedInlineAlignment(next, effective.Alignment, lineWidth);
+                                double fragmentX = currentFrame.GetInterval(interval).X + nextInset +
+                                    ResolveOrderedInlineAlignment(fragment, effective.Alignment, available);
+                                joined ??= [.. next.Fragments];
+                                next = AppendOrderedInlineFragment(next, fragment, fragmentX - splitTextX.Value, joined);
                             }
-                            if (currentFrame.SecondInterval is not null && !ConsumedSource(from, next.EndCursor))
+                            if (currentFrame.IntervalCount > 1 && !ConsumedSource(from, next.EndCursor))
                             {
                                 if (!TryClear()) return null;
                                 continue;
@@ -1962,11 +2018,13 @@ internal sealed partial class DocxLayoutEngine
                             var frame = ResolveBodySideFrame(sideBands, ResolveBodyWrapCursor(currentFrame.Top, slotHeight),
                                 slotHeight, inset + rightInset + 1d,
                                 bound.DisplayAlignment is null ? nextInset + rightInset + 1d : null);
-                            if (frame.X == currentFrame.X && frame.Width == currentFrame.Width &&
-                                frame.SecondInterval == currentFrame.SecondInterval)
+                            if (frame.HasSameIntervals(currentFrame, matchOrigins: true))
                                 return (shaped.Line, shaped.Profile, shaped.FontSize, frame, splitTextX);
                             currentFrame = frame;
                         }
+
+                        double ContinuationWidth(DocxBodySideFrame frame, int interval) =>
+                            Math.Max(1d, frame.GetInterval(interval).Width - nextInset - rightInset);
 
                         bool TryClear()
                         {
@@ -2100,7 +2158,7 @@ internal sealed partial class DocxLayoutEngine
                             // An object-only row uses its occupied top instead;
                             // undo this container's baseline shift in that map.
                             SourceBaselineOffset = DocxInlineLineGeometry.HasTextOrMath(placed.Line) ? 0d : -anchorInset,
-                            WrapGapCenterOffsetX = bodyLine.SplitTextX is not null ? lineFrame.WrapGapCenterX - textX : null,
+                            WrapGapOffsetsX = bodyLine.SplitTextX is not null ? lineFrame.MeasureGapOffsets(textX) : [],
                             ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, HasFollowingParagraphShading(document.BodyElements, elementIndex), lineFrame.X, lineFrame.Width, placed.Line.X,
                                 line.BaselineInset, line.OccupiedHeight, paragraphSpacingScale,
                                 line.EndCursor.IsComplete(atoms) ? spacingProfile.ParagraphAfterSpacing : 0d,
@@ -2140,8 +2198,8 @@ internal sealed partial class DocxLayoutEngine
                 double labelStartOffset = GetParagraphLabelStartOffset(paragraph, paragraphSpacingScale);
                 double rightInset = GetParagraphRightInset(paragraph, paragraphSpacingScale);
                 double paragraphWidth = Math.Max(1d, width - textStartOffset - rightInset);
-                double wrappedFrameWidth = width;
-                double? wrappedSecondWidth = null;
+                DocxBodySideFrame FullFrame() => new(x, width, 0d, null);
+                var wrappedFrame = FullFrame();
                 var paragraphTabs = ScaleTabStopPositions(effective.TabStops, paragraphSpacingScale);
                 double defaultParagraphTab = defaultTabStopPoints * paragraphSpacingScale;
                 DocxTextRun firstRun = paragraph.Runs[0];
@@ -2158,9 +2216,9 @@ internal sealed partial class DocxLayoutEngine
                 int nextDrawingPosition = 0;
                 bool HasMovedPageCounter(int index) => index == 0 && wrappedPage != CurrentPageNumber() &&
                     paragraph.Runs.Any(run => run.FieldKind == DocxFieldKind.Page);
-                bool NeedsRewrap(int index, double availableWidth, double? secondWidth = null) => canResumeText &&
-                    (availableWidth != wrappedFrameWidth || secondWidth != wrappedSecondWidth || HasMovedPageCounter(index));
-                void RewrapRemainingText(int index, double availableWidth, double? secondWidth = null)
+                bool NeedsRewrap(int index, DocxBodySideFrame frame) => canResumeText &&
+                    (!frame.HasSameIntervals(wrappedFrame, matchOrigins: false) || HasMovedPageCounter(index));
+                void RewrapRemainingText(int index, DocxBodySideFrame frame)
                 {
                     int sourceStart = lines[index].SourceTextStart;
                     if (HasMovedPageCounter(index))
@@ -2174,18 +2232,30 @@ internal sealed partial class DocxLayoutEngine
                             drawingPositions = ProjectDrawingTextPositions(paragraph, textSpans, cancellationToken);
                         sourceStart = 0;
                     }
-                    double firstWidth = Math.Max(1d, availableWidth - (index == 0 ? textStartOffset : continuationTextStartOffset) - rightInset);
-                    double nextWidth = Math.Max(1d, availableWidth - continuationTextStartOffset - rightInset);
+                    double firstWidth = Math.Max(1d, frame.Width - (index == 0 ? textStartOffset : continuationTextStartOffset) - rightInset);
+                    double nextWidth = Math.Max(1d, frame.Width - continuationTextStartOffset - rightInset);
+                    var followingWidths = frame.FollowingIntervals?.Select(interval =>
+                        interval.Width - continuationTextStartOffset - rightInset).ToArray();
                     var remaining = WrapTextLines(textSpans, firstWidth, nextWidth, paragraphFontSize, textMeasurer,
                         paragraphTabs, defaultParagraphTab,
                         ShouldAllowCharacterLevelWordWrap(paragraph), CurrentPageNumber(), cancellationToken,
-                        sourceStartOffset: sourceStart, secondIntervalWidth: secondWidth - continuationTextStartOffset - rightInset);
+                        sourceStartOffset: sourceStart, followingIntervalWidths: followingWidths);
                     lines = lines.Take(index).Concat(remaining).ToArray();
-                    wrappedFrameWidth = availableWidth;
-                    wrappedSecondWidth = secondWidth;
+                    wrappedFrame = frame;
                 }
                 double DrawableAdvance(DocxWrappedTextLine fragment) => MeasureDrawableTextSpansForLayout(
                     fragment.Spans, paragraphFontSize, textMeasurer, paragraphTabs, defaultParagraphTab, CurrentPageNumber());
+                bool FitsSideFrame(DocxWrappedTextLine line, DocxBodySideFrame frame, double inset, double continuationInset)
+                {
+                    if (DrawableAdvance(line) > frame.Width - inset) return false;
+                    for (int fragment = 0; fragment < line.FollowingFragments.Count; fragment++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (DrawableAdvance(line.FollowingFragments[fragment]) >
+                            frame.GetInterval(fragment + 1).Width - continuationInset) return false;
+                    }
+                    return true;
+                }
                 (DocxParagraphLineShape Shape, double X, double Width) ShapeFragment(DocxWrappedTextLine fragment,
                     double frameX, double frameWidth, bool first, bool final, double inlineWidth)
                 {
@@ -2222,7 +2292,8 @@ internal sealed partial class DocxLayoutEngine
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var sideBands = canResumeText ? ResolveBodyWrapBands()?.Side : null;
-                    if (sideBands is null && NeedsRewrap(lineIndex, width)) RewrapRemainingText(lineIndex, width);
+                    var lineFrame = FullFrame();
+                    if (sideBands is null && NeedsRewrap(lineIndex, lineFrame)) RewrapRemainingText(lineIndex, lineFrame);
                     DocxWrappedTextLine line = lines[lineIndex];
                     DocxParagraph metricParagraph = useLineMetrics ? GetBodyTextLineMetricParagraph(paragraph, line) ?? paragraph : paragraph;
                     double lineFontSize = ReferenceEquals(metricParagraph, paragraph) ? paragraphFontSize : GetParagraphFontSize(metricParagraph);
@@ -2260,9 +2331,6 @@ internal sealed partial class DocxLayoutEngine
                     double admissionAfter = lineIndex == lines.Length - 1 || reserveTail ? spacingProfile.ParagraphAfterSpacing : 0d;
                     double candidateTop = ResolveBodyWrapCursor(Math.Min(cursorY - firstLeading, sideRetryTop),
                         extraAbove + extraBelow + admissionAdvance);
-                    double lineFrameX = x, lineFrameWidth = width;
-                    (double X, double Width)? secondInterval = null;
-                    double? wrapGapCenterX = null;
                     if (sideBands is not null)
                     {
                         // Remeasuring a mixed-metric line can grow its slot. Keep
@@ -2270,19 +2338,16 @@ internal sealed partial class DocxLayoutEngine
                         // width change cannot oscillate across a band's edge.
                         sideSlotHeight = Math.Max(sideSlotHeight, extraAbove + extraBelow + lineAdvance);
                         double inset = (firstLine ? textStartOffset : continuationTextStartOffset) + rightInset;
-                        double secondInset = continuationTextStartOffset + rightInset;
-                        var frame = ResolveBodySideFrame(sideBands, candidateTop, sideSlotHeight, inset + 1d, secondInset + 1d);
+                        double continuationInset = continuationTextStartOffset + rightInset;
+                        var frame = ResolveBodySideFrame(sideBands, candidateTop, sideSlotHeight, inset + 1d, continuationInset + 1d);
                         sideRetryTop = frame.Top;
-                        if (NeedsRewrap(lineIndex, frame.Width, frame.SecondInterval?.Width))
+                        if (NeedsRewrap(lineIndex, frame))
                         {
-                            RewrapRemainingText(lineIndex, frame.Width, frame.SecondInterval?.Width);
+                            RewrapRemainingText(lineIndex, frame);
                             lineIndex--;
                             continue;
                         }
-                        if (frame.ClearTop is double clearTop &&
-                            (DrawableAdvance(line) > frame.Width - inset ||
-                                frame.SecondInterval is { } right && line.SecondFragment is { } second &&
-                                DrawableAdvance(second) > right.Width - secondInset))
+                        if (frame.ClearTop is double clearTop && !FitsSideFrame(line, frame, inset, continuationInset))
                         {
                             // An indivisible token gets the next available frame
                             // without consuming its source inside the exclusion.
@@ -2291,9 +2356,8 @@ internal sealed partial class DocxLayoutEngine
                             lineIndex--;
                             continue;
                         }
-                        (lineFrameX, lineFrameWidth, candidateTop) = (frame.X, frame.Width, frame.Top);
-                        secondInterval = frame.SecondInterval;
-                        wrapGapCenterX = frame.WrapGapCenterX;
+                        lineFrame = frame;
+                        candidateTop = frame.Top;
                     }
                     if (completeFootnoteAdmission is not null)
                         RegisterInFlightFootnotesForSourceBlock(elementIndex, line.RowSpans);
@@ -2303,7 +2367,7 @@ internal sealed partial class DocxLayoutEngine
                     {
                         AdvanceForOverflowingItem(extraAbove + extraBelow + admissionAdvance, elementIndex, () => CurrentParagraphFrameBottom(admissionAfter));
                         if (sideBands is not null || canResumeText && ResolveBodyWrapBands()?.Side is not null ||
-                            NeedsRewrap(lineIndex, width))
+                            NeedsRewrap(lineIndex, FullFrame()))
                         {
                             // The rejected line consumed no source. Measure it in
                             // the admitted frame before committing its metrics.
@@ -2312,7 +2376,7 @@ internal sealed partial class DocxLayoutEngine
                             lineIndex--;
                             continue;
                         }
-                        (lineFrameX, lineFrameWidth) = (x, width);
+                        lineFrame = FullFrame();
                     }
 
                     cursorY -= extraAbove;
@@ -2368,17 +2432,30 @@ internal sealed partial class DocxLayoutEngine
                     bool lastLine = lineIndex == lines.Length - 1;
                     double inlineWidth = (midLinePlan?.LineImageWidths[lineIndex] ?? 0d) +
                         (inlineMath?.LineIndex == lineIndex ? inlineMath.Width : 0d);
-                    var (lineShape, lineX, availableWidth) = ShapeFragment(line, lineFrameX, lineFrameWidth,
-                        firstLine, lastLine && line.SecondFragment is null, inlineWidth);
+                    var followingFragments = line.FollowingFragments;
+                    var (lineShape, lineX, availableWidth) = ShapeFragment(line, lineFrame.X, lineFrame.Width,
+                        firstLine, lastLine && followingFragments.Count == 0, inlineWidth);
                     paragraphWidth = availableWidth;
-                    if (secondInterval is { } rightFrame && line.SecondFragment is { } nextFragment)
+                    if (followingFragments.Count != 0)
                     {
-                        var rightShape = ShapeFragment(nextFragment, rightFrame.X, rightFrame.Width, false, lastLine, 0d).Shape;
+                        var text = new System.Text.StringBuilder(lineShape.Text);
+                        var segments = new List<DocxTextSegmentLayout>(lineShape.Segments);
+                        double endX = lineShape.X + lineShape.Width;
+                        for (int fragment = 0; fragment < followingFragments.Count; fragment++)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            var interval = lineFrame.GetInterval(fragment + 1);
+                            var shape = ShapeFragment(followingFragments[fragment], interval.X, interval.Width,
+                                false, lastLine && fragment == followingFragments.Count - 1, 0d).Shape;
+                            text.Append(shape.Text);
+                            segments.AddRange(shape.Segments);
+                            endX = shape.X + shape.Width;
+                        }
                         lineShape = lineShape with
                         {
-                            Text = lineShape.Text + rightShape.Text,
-                            Width = rightShape.X + rightShape.Width - lineShape.X,
-                            Segments = [.. lineShape.Segments, .. rightShape.Segments]
+                            Text = text.ToString(),
+                            Width = endX - lineShape.X,
+                            Segments = segments
                         };
                     }
                     IReadOnlyList<DocxTextSegmentLayout> emissionSegments = lineShape.Segments;
@@ -2440,7 +2517,7 @@ internal sealed partial class DocxLayoutEngine
                         LineHeight: lineAdvance,
                         AppliedBeforeSpacing: firstLine ? spacingProfile.AppliedBeforeSpacing : 0d,
                         IsFirstParagraphLine: firstLine,
-                        EndsWithIntraTokenBreak: (line.SecondFragment ?? line).EndsWithIntraTokenBreak,
+                        EndsWithIntraTokenBreak: (followingFragments.Count == 0 ? line : followingFragments[^1]).EndsWithIntraTokenBreak,
                         SingleLineHeight: lineProfile.SingleLineHeight,
                         ListLabelSingleLineHeight: lineProfile.ListLabelSingleLineHeight,
                         BodyWindowsLineHeight: lineProfile.BodyWindowsLineHeight,
@@ -2461,12 +2538,12 @@ internal sealed partial class DocxLayoutEngine
                         // bounds until separately probed.
                         FirstLineInsetPoints: firstLine ? (double?)baselineOffset : null)
                     {
-                        FrameOriginOffsetX = lineFrameX - lineShape.X,
-                        WrapGapCenterOffsetX = line.SecondFragment is null ? null : wrapGapCenterX - lineShape.X,
+                        FrameOriginOffsetX = lineFrame.X - lineShape.X,
+                        WrapGapOffsetsX = followingFragments.Count == 0 ? [] : lineFrame.MeasureGapOffsets(lineShape.X),
                         DrawingTextPositions = PlaceDrawingTextPositions(drawingPositions, ref nextDrawingPosition,
                             lineIndex + 1 < lines.Length ? lines[lineIndex + 1].SourceTextStart : int.MaxValue,
                             lineShape.X, lineShape.Width, baselineOffset, emissionSegments, cancellationToken),
-                        ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, HasFollowingParagraphShading(document.BodyElements, elementIndex), lineFrameX, lineFrameWidth, lineShape.X,
+                        ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, HasFollowingParagraphShading(document.BodyElements, elementIndex), lineFrame.X, lineFrame.Width, lineShape.X,
                             (usesPrintedNaturalPaint ? (rawBaselineOffset - sourceMinimumLeading) * paragraphSpacingScale
                                 : baselineOffset - sourceMinimumLeading) + extraAbove,
                             lineAdvance - sourceMinimumLeading * paragraphSpacingScale + extraAbove + extraBelow, paragraphSpacingScale,

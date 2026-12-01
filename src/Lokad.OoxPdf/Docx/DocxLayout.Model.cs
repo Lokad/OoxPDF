@@ -152,7 +152,7 @@ internal sealed record DocxTextLineLayout(
     public bool UsesUniformBodyTypographicBaseline { get; init; }
     public double? InlineObjectEndOffsetX { get; init; }
     // Both fragments share a baseline, but their links cannot bridge the picture.
-    public double? WrapGapCenterOffsetX { get; init; }
+    public double[] WrapGapOffsetsX { get; init; } = [];
     public IReadOnlyList<DocxInlineSourceExtent> InlineSourceExtents { get; init; } = [];
     public IReadOnlyList<DocxPlacedDrawingTextPosition> DrawingTextPositions { get; init; } = [];
     public DocxPreparedMathParagraph? Math { get; init; }
@@ -229,8 +229,9 @@ internal sealed record DocxWrappedTextLine(
 {
     public int? InlineObjectCharOffset { get; init; }
     public int SourceTextStart { get; init; }
-    public DocxWrappedTextLine? SecondFragment { get; init; }
-    public IEnumerable<DocxTextSpan> RowSpans => SecondFragment is { } next ? Spans.Concat(next.Spans) : Spans;
+    public IReadOnlyList<DocxWrappedTextLine> FollowingFragments { get; init; } = [];
+    public IEnumerable<DocxTextSpan> RowSpans => FollowingFragments.Count == 0 ? Spans :
+        Spans.Concat(FollowingFragments.SelectMany(fragment => fragment.Spans));
 }
 
 internal sealed record DocxInlineImageLayout(

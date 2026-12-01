@@ -740,7 +740,14 @@ internal sealed partial class DocxRenderer
         if (bandsByPage is not null)
             foreach (var frame in bandsByPage.Values)
                 foreach (var bands in frame.ColumnBands)
+                {
                     if (bands?.Vertical is { Count: > 1 } vertical) SortAndMergeWrapBands(vertical, cancellationToken);
+                    if (bands?.Side is { Count: > 1 } side)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        side.Sort(static (first, second) => first.Left.CompareTo(second.Left));
+                    }
+                }
         return bandsByPage;
     }
 
@@ -1630,8 +1637,14 @@ internal sealed partial class DocxRenderer
                     ? BodyHyperlinkRectHorizontalPadPoints * textEmissionFontScale
                     : HyperlinkRectHorizontalPadEm * line.FontSize;
                 var mergedLinkRects = new List<(DocxHyperlinkSpan Link, double MinX, double MaxX, double Top, double BaseBl, double BaseFs, PdfRectangle? Clip)>();
-                double gapCenterX = line.X + textEmissionXOffset + (line.WrapGapCenterOffsetX ?? double.PositiveInfinity);
-                bool SameWrapInterval(double first, double second) => (first < gapCenterX) == (second < gapCenterX);
+                double lineOrigin = line.X + textEmissionXOffset;
+                bool SameWrapInterval(double first, double second) =>
+                    WrapIntervalIndex(first) == WrapIntervalIndex(second);
+                int WrapIntervalIndex(double position)
+                {
+                    int index = Array.BinarySearch(line.WrapGapOffsetsX, position - lineOrigin);
+                    return index < 0 ? ~index : index + 1;
+                }
                 double paintedInlineBottom = double.PositiveInfinity;
                 double mathLineBottom = 0d, mathLineTop = 0d;
                 Action<DocxHyperlinkSpan, double, double, double, PdfRectangle?>? rootMathLink =

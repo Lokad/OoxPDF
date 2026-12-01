@@ -153,38 +153,43 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken = default,
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null,
         int sourceStartOffset = 0, DocxParagraph? sourceParagraph = null, bool firstLineHasContent = false,
-        double? secondIntervalWidth = null)
+        IReadOnlyList<double>? followingIntervalWidths = null)
     {
         string text = string.Concat(spans.Select(span => span.Text));
         int lineIndex = 0;
+        int fragmentsPerRow = 1 + (followingIntervalWidths?.Count ?? 0);
+        List<DocxWrappedTextLine>? fragments = fragmentsPerRow == 1 ? null : [];
         int segmentStart = sourceStartOffset;
         while (segmentStart <= text.Length)
         {
             int breakIndex = text.IndexOf('\n', segmentStart);
             int segmentLength = breakIndex < 0 ? text.Length - segmentStart : breakIndex - segmentStart;
             bool firstSegment = lineIndex == 0;
-            double Width(int fragmentIndex) =>
-                secondIntervalWidth is double second && (fragmentIndex & 1) != 0 ? second :
-                fragmentIndex == 0 && firstSegment ? firstLineMaxWidth : continuationLineMaxWidth;
+            double Width(int fragmentIndex)
+            {
+                int interval = fragmentIndex % fragmentsPerRow;
+                return interval > 0 ? followingIntervalWidths![interval - 1] :
+                    fragmentIndex == 0 && firstSegment ? firstLineMaxWidth : continuationLineMaxWidth;
+            }
             bool yielded = false;
-            DocxWrappedTextLine? firstFragment = null;
             foreach (DocxWrappedTextLine line in WrapWords(text, spans, segmentStart, segmentLength, Width,
                 fontSize, textMeasurer, tabStops, defaultTabStopPoints, allowOverwideTokenBreaks,
                 dynamicFieldPageNumber, cancellationToken, inlineImageWidths, sourceParagraph, firstLineHasContent && firstSegment))
             {
                 yielded = true;
-                if (secondIntervalWidth is not null && firstFragment is null)
+                if (fragments is not null)
                 {
-                    firstFragment = line;
-                    continue;
+                    fragments.Add(line);
+                    if (fragments.Count < fragmentsPerRow) continue;
                 }
-                yield return firstFragment is null ? line : firstFragment with { SecondFragment = line };
-                firstFragment = null;
+                yield return fragments is null ? line : PackWrappedRow(fragments);
+                fragments?.Clear();
                 lineIndex++;
             }
-            if (firstFragment is not null)
+            if (fragments is { Count: > 0 })
             {
-                yield return firstFragment;
+                yield return PackWrappedRow(fragments);
+                fragments.Clear();
                 lineIndex++;
             }
 
@@ -201,6 +206,10 @@ internal sealed partial class DocxLayoutEngine
 
             segmentStart = breakIndex + 1;
         }
+
+        static DocxWrappedTextLine PackWrappedRow(List<DocxWrappedTextLine> fragments) =>
+            fragments.Count == 1 ? fragments[0] :
+                fragments[0] with { FollowingFragments = fragments.Skip(1).ToArray() };
     }
 
     private static bool ShouldAllowCharacterLevelWordWrap(DocxParagraph paragraph)
