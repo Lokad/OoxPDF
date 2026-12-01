@@ -1380,12 +1380,20 @@ internal sealed partial class DocxLayoutEngine
                     }
                     // Plain text uses its established keep and widow rules. A
                     // fitting chain with a drawing also owns its complete frame.
+                    double groupHeight = group.Bottom - group.Top;
                     if ((paragraph != group.Paragraph || joinsChild) && group.IncludesStandaloneBlock && !hasOversizedBox &&
-                        group.Bottom - group.Top <= capacity + .001d)
+                        groupHeight <= capacity + .001d)
                         bands[write++] = group;
-                    else if (group.FollowingParagraph.HasValue) return false;
                     else
+                    {
+                        // When both sides are measured but cannot fit together
+                        // on an empty page, retain their original source bands.
+                        // The normal keep-lines and widow rules still apply.
+                        if (group.FollowingParagraph.HasValue && (hasOversizedBox || !double.IsFinite(capacity) ||
+                            capacity <= 0d || !double.IsFinite(groupHeight) || groupHeight <= capacity + .001d))
+                            return false;
                         for (int index = first; index < end; index++) bands[write++] = bands[index];
+                    }
                     first = end;
                 }
                 bands.RemoveRange(write, bands.Count - write);

@@ -8793,6 +8793,7 @@
     "=DocxSplitTableRowKeepsAdjacentParagraphsAroundChildTable",
     "=DocxSplitTableRowKeepsParagraphWithChildTableStart",
     "=DocxSplitTableRowKeepsBothEndsOfOverheightChildMerge",
+    "=DocxSplitTableRowContinuesWhenTerminalChildKeepCannotFit",
     "DocxReviewTable",
     "DocxReviewWrappedTable",
     "PortableRenderingCellPageNotesKeepLabelsMathImagesAndDestinations",

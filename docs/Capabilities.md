@@ -54,9 +54,10 @@ together when linked by a keep or vertical merge. Oversized keeps start on a
 fresh page and continue between complete rows or merged spans. In a continuing
 child table, a terminal keep can carry the last child group with the following
 measured paragraph in the same outer cell when both fit, including after the
-group continues across pages. Oversized merge spans
-can continue between complete child rows when the restart row contains all of
-the merged cell's content and its edges use supported solid borders. The
+group continues across pages. A measured pair that exceeds a fresh page
+continues in source order using the ordinary paragraph break rules. Oversized
+merge spans can continue between complete child rows when the restart row
+contains all of the merged cell's content and its edges use supported solid borders. The
 restart paints the content once. Shading and borders follow the page fragments.
 Consecutive paragraphs before or after a child table use the cell's normal
 keep rules. A preceding kept paragraph can share a page with the first
