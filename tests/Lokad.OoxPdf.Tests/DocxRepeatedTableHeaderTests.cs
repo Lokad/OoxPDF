@@ -368,9 +368,14 @@ internal static class DocxRepeatedTableHeaderTests
         AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true,
             containedKeep: true, overheightChildMerge: true, directParagraphKeeps: true);
 
+    public static void DocxSplitTableRowKeepsParagraphWithChildTableStart() =>
+        AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12, childGrid: true,
+            containedKeep: true, overheightChildMerge: true, keepLeadingChild: true);
+
     private static void AssertTableRowKeepsCompleteMathAndFollowingProse(bool nested, int additionalChildRows = 0,
         bool childGrid = false, bool childHeadings = false, bool containedKeep = false, int childRowKeeps = 0,
-        bool terminalChildKeep = false, bool overheightChildMerge = false, bool directParagraphKeeps = false)
+        bool terminalChildKeep = false, bool overheightChildMerge = false, bool directParagraphKeeps = false,
+        bool keepLeadingChild = false)
     {
         var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
         foreach (var geometry in Modes)
@@ -458,7 +463,8 @@ internal static class DocxRepeatedTableHeaderTests
 
                     XElement Paragraph(string text) => new(w + "p",
                         new XElement(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", "0"), new XAttribute(w + "after", "0")),
-                            directParagraphKeeps && text is ("Report line 06" or "Report line 14") ? new XElement(w + "keepNext") : null),
+                            (directParagraphKeeps && text is ("Report line 06" or "Report line 14") ||
+                                keepLeadingChild && text == "Report line 08") ? new XElement(w + "keepNext") : null),
                         new XElement(w + "r", new XElement(w + "t", text)));
                 });
             var renderer = new DocxRenderer(resolver, mode, geometry);
@@ -479,6 +485,13 @@ internal static class DocxRepeatedTableHeaderTests
             {
                 TestAssert.Contains("Report line 07", text.Single(page => page.Contains("Report line 06", StringComparison.Ordinal)));
                 TestAssert.Contains("Report line 15", text.Single(page => page.Contains("Report line 14", StringComparison.Ordinal)));
+            }
+            if (keepLeadingChild)
+            {
+                string owner = text.Single(page => page.Contains("Report line 08", StringComparison.Ordinal));
+                TestAssert.Contains("Nested caption", owner);
+                TestAssert.True(!owner.Contains("Report line 09", StringComparison.Ordinal),
+                    "The keep selects the child start before the next direct paragraph.");
             }
             var math = pages.Select(page => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
                 usePageCoordinates: true, honorActualText: false,

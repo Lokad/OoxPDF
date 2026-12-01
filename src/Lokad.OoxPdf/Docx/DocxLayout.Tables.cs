@@ -14,7 +14,7 @@ internal sealed partial class DocxLayoutEngine
     private sealed record DocxSplittableCellBox(int Index, IReadOnlyList<(double Top, double Bottom)> OccupiedChildren);
     private readonly record struct DocxCellAdmissionBand(double Top, double Bottom, int? Paragraph, int FirstLine, int LineCount,
         bool IncludesStandaloneBlock = false, DocxSplittableCellBox? SplittableBox = null, bool StartsOnFreshPage = false,
-        int? FollowingParagraph = null);
+        int? FollowingParagraph = null, int? PrecedingParagraph = null);
     private sealed record DocxCellOwnedRowFragment(double Height, IReadOnlyList<DocxCellSourceWindow> Cells)
     {
         public IReadOnlyList<DocxFootnoteHeadReservation> FootnoteReservations { get; init; } = [];
@@ -815,7 +815,7 @@ internal sealed partial class DocxLayoutEngine
             }
 
             int ResolveKeepBoundary(IReadOnlyList<DocxParagraph> paragraphs, IReadOnlyList<DocxTextLineLayout> lines,
-                int first, int end, double? maximumContentHeight = null)
+                int first, int end, double? maximumContentHeight = null, IReadOnlySet<int>? keepsToChildren = null)
             {
                 // Work backwards so moving a target also reconsiders its kept
                 // predecessor. Stop at a legal source boundary, not a partial
@@ -838,11 +838,12 @@ internal sealed partial class DocxLayoutEngine
                         else if (widow && after == 1)
                             end = group.Last().Index - 1;
                     }
-                    if (after == 0 && rules.KeepNext == true &&
+                    if (after == 0 && KeepsNextParagraph(paragraphs, index, keepsToChildren) &&
                         lines.Any(line => line.SourceParagraphIndex == index + 1) &&
                         lines.Select((line, position) => (Line: line, Position: position))
                             .Where(item => item.Line.SourceParagraphIndex == index + 1).All(item => item.Position >= end) &&
-                        (maximumContentHeight is null || RequiresAtomicNextGroup(paragraphs, lines, index, maximumContentHeight.Value)))
+                        (maximumContentHeight is null ||
+                            RequiresAtomicNextGroup(paragraphs, lines, index, maximumContentHeight.Value, keepsToChildren)))
                         end = Math.Max(first, group.First().Index);
                 }
                 return end;
@@ -854,15 +855,15 @@ internal sealed partial class DocxLayoutEngine
                 !CanRelaxMeasuredKeep(lines, maximumContentHeight ?? maximumPageContentHeight);
 
             bool RequiresAtomicNextGroup(IReadOnlyList<DocxParagraph> paragraphs, IReadOnlyList<DocxTextLineLayout> lines,
-                int paragraphIndex, double maximumContentHeight)
+                int paragraphIndex, double maximumContentHeight, IReadOnlySet<int>? keepsToChildren)
             {
                 // The original connected group has one admission decision. A
                 // consumed prefix must not turn an impossible group into a new
                 // atomic tail on every following page.
                 int first = paragraphIndex, last = paragraphIndex + 1;
-                while (first > 0 && paragraphs[first - 1].EffectiveProperties.KeepRules.KeepNext == true)
+                while (first > 0 && KeepsNextParagraph(paragraphs, first - 1, keepsToChildren))
                 { cancellationToken.ThrowIfCancellationRequested(); first--; }
-                while (last + 1 < paragraphs.Count && paragraphs[last].EffectiveProperties.KeepRules.KeepNext == true)
+                while (last + 1 < paragraphs.Count && KeepsNextParagraph(paragraphs, last, keepsToChildren))
                 { cancellationToken.ThrowIfCancellationRequested(); last++; }
                 foreach (var line in lines)
                 {
@@ -873,6 +874,9 @@ internal sealed partial class DocxLayoutEngine
                 return !CanRelaxMeasuredKeep(lines.Where(line => line.SourceParagraphIndex >= first &&
                     line.SourceParagraphIndex <= last), maximumContentHeight);
             }
+
+            static bool KeepsNextParagraph(IReadOnlyList<DocxParagraph> paragraphs, int index, IReadOnlySet<int>? keepsToChildren) =>
+                paragraphs[index].EffectiveProperties.KeepRules.KeepNext == true && keepsToChildren?.Contains(index) != true;
 
             bool CanRelaxMeasuredKeep(IEnumerable<DocxTextLineLayout> lines, double maximumContentHeight)
             {
@@ -919,6 +923,7 @@ internal sealed partial class DocxLayoutEngine
                 if (Math.Abs(naturalHeight - rowHeight) > .001d) return false;
                 double emptyFrameHeight = maximumPageContentHeight - headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]) - finalBottomInset;
                 var bounds = new List<DocxCellAdmissionBand>[laidOutCells.Count];
+                HashSet<int>?[]? keepsToChildren = null;
                 for (int cellIndex = 0; cellIndex < laidOutCells.Count; cellIndex++)
                 {
                     var cell = laidOutCells[cellIndex];
@@ -994,16 +999,8 @@ internal sealed partial class DocxLayoutEngine
                         // source window as a line or box. Notes and unresolved drawing
                         // owners require a separate placement decision.
                         var sourceBlocks = DocxTableCellContent.GetBodyElements(row.Cells[cellIndex]);
-                        for (int block = 0; block < sourceBlocks.Count; block++)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            // Line-based keep resolution only connects adjacent
-                            // paragraphs. A child table is a distinct source owner.
-                            if (sourceBlocks[block] is DocxParagraphElement
-                                { Paragraph.EffectiveProperties.KeepRules.KeepNext: true } &&
-                                (block + 1 == sourceBlocks.Count || sourceBlocks[block + 1] is not DocxParagraphElement))
-                                return false;
-                        }
+                        if (sourceBlocks is [.., DocxParagraphElement { Paragraph.EffectiveProperties.KeepRules.KeepNext: true }])
+                            return false;
                         if (!DocxTableCellClipGeometry.HasCompleteMeasuredRows(cell.NestedRows, cancellationToken,
                                 inspectCell: static child => child.InlineTextBoxes.Count == 0 && child.DrawingAnchors.Count == 0 &&
                                     child.Cell.Paragraphs.All(paragraph => paragraph.InlineReferences.Count == 0))) return false;
@@ -1019,7 +1016,18 @@ internal sealed partial class DocxLayoutEngine
                                 sourceBlock++;
                                 sourceParagraph++;
                             }
-                            if (sourceBlock >= sourceBlocks.Count || sourceBlocks[sourceBlock++] is not DocxTableElement) return false;
+                            if (sourceBlock >= sourceBlocks.Count || sourceBlocks[sourceBlock] is not DocxTableElement) return false;
+                            int? precedingParagraph = null;
+                            if (sourceBlock > 0 && sourceBlocks[sourceBlock - 1] is DocxParagraphElement
+                                { Paragraph.EffectiveProperties.KeepRules.KeepNext: true })
+                            {
+                                // The next direct paragraph is beyond this child
+                                // table. Its lines must not satisfy this keep.
+                                precedingParagraph = sourceParagraph - 1;
+                                keepsToChildren ??= new HashSet<int>?[laidOutCells.Count];
+                                (keepsToChildren[cellIndex] ??= []).Add(precedingParagraph.Value);
+                            }
+                            sourceBlock++;
                             int? followingParagraph = sourceBlock < sourceBlocks.Count && sourceBlocks[sourceBlock] is DocxParagraphElement
                                 ? sourceParagraph : null;
                             int firstRow = nextRow;
@@ -1028,7 +1036,7 @@ internal sealed partial class DocxLayoutEngine
                             double childCapacity = pageHeight - topInsets[cellIndex] - finalBottomInset;
                             if (top - bottom <= childCapacity + .001d)
                             {
-                                bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0, IncludesStandaloneBlock: true));
+                                AddChildBand();
                                 continue;
                             }
                             // Nested headings keep their source position. The outer
@@ -1042,8 +1050,7 @@ internal sealed partial class DocxLayoutEngine
                                     ? followingParagraph : null;
                                 if (top - bottom <= childCapacity + .001d)
                                 {
-                                    bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0,
-                                        IncludesStandaloneBlock: true, FollowingParagraph: joinedParagraph));
+                                    AddChildBand(following: joinedParagraph);
                                     continue;
                                 }
                                 if (joinedParagraph.HasValue) return false;
@@ -1066,16 +1073,22 @@ internal sealed partial class DocxLayoutEngine
                                             if (!TryMeasureChildRows(cell.NestedRows, ref cut, cellBottom, cellTop,
                                                 out bottom, out top, splitTable: true, joinKeptRows: false, sliceMerges: true) ||
                                                 top - bottom > childCapacity + .001d) return false;
-                                            bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0,
-                                                IncludesStandaloneBlock: true, StartsOnFreshPage: firstPart));
+                                            AddChildBand(startsOnFreshPage: firstPart);
                                             firstPart = false;
                                         }
                                         continue;
                                     }
-                                    bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0,
-                                        IncludesStandaloneBlock: true, StartsOnFreshPage: firstPart));
+                                    AddChildBand(startsOnFreshPage: firstPart);
                                     firstPart = false;
                                 }
+                            }
+
+                            void AddChildBand(int? following = null, bool startsOnFreshPage = false)
+                            {
+                                bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0,
+                                    IncludesStandaloneBlock: true, StartsOnFreshPage: startsOnFreshPage,
+                                    FollowingParagraph: following, PrecedingParagraph: precedingParagraph));
+                                precedingParagraph = null;
                             }
                         }
                     }
@@ -1100,7 +1113,8 @@ internal sealed partial class DocxLayoutEngine
                         nextLine += span.LineCount;
                     }
                     if (hasStandaloneBlocks && !row.IsHeader &&
-                        !TryJoinDrawingKeepGroups(cell.Paragraphs, bands, emptyFrameHeight - topInsets[cellIndex])) return false;
+                        !TryJoinDrawingKeepGroups(cell.Paragraphs, bands, emptyFrameHeight - topInsets[cellIndex],
+                            keepsToChildren?[cellIndex])) return false;
                     double previousBottom = 0d;
                     foreach (var span in bands)
                     {
@@ -1153,7 +1167,8 @@ internal sealed partial class DocxLayoutEngine
                         double emptyContentHeight = emptyFrameHeight - topInsets[cellIndex];
                         int firstLine = bands[first].FirstLine;
                         int endLine = end == bands.Count ? cell.TextLines.Count : bands[end].FirstLine;
-                        int keptEnd = ResolveKeepBoundary(cell.Paragraphs, cell.TextLines, firstLine, endLine, emptyContentHeight);
+                        int keptEnd = ResolveKeepBoundary(cell.Paragraphs, cell.TextLines, firstLine, endLine, emptyContentHeight,
+                            keepsToChildren?[cellIndex]);
                         double ownedTop = continuingBoxTops[cellIndex] ?? bands[first].Top;
                         double? insideBoxCut = null;
                         if (keptEnd != endLine)
@@ -1329,7 +1344,8 @@ internal sealed partial class DocxLayoutEngine
             static bool HasTrailingChildKeep(DocxTableRowLayout row) => row.Cells.Any(cell =>
                 cell.Cell.Paragraphs is [.., { EffectiveProperties.KeepRules.KeepNext: true }]);
 
-            bool TryJoinDrawingKeepGroups(IReadOnlyList<DocxParagraph> paragraphs, List<DocxCellAdmissionBand> bands, double capacity)
+            bool TryJoinDrawingKeepGroups(IReadOnlyList<DocxParagraph> paragraphs, List<DocxCellAdmissionBand> bands, double capacity,
+                IReadOnlySet<int>? keepsToChildren)
             {
                 int write = 0;
                 for (int first = 0; first < bands.Count;)
@@ -1342,7 +1358,7 @@ internal sealed partial class DocxLayoutEngine
                         (end >= bands.Count || bands[end].Paragraph != following)) return false;
                     int? paragraph = group.FollowingParagraph ?? group.Paragraph;
                     while (paragraph is { } owner && end < bands.Count && bands[end].Paragraph is { } next &&
-                        (next == owner || next == owner + 1 && paragraphs[owner].EffectiveProperties.KeepRules.KeepNext == true))
+                        (next == owner || next == owner + 1 && KeepsNextParagraph(paragraphs, owner, keepsToChildren)))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var band = bands[end++];
@@ -1351,9 +1367,20 @@ internal sealed partial class DocxLayoutEngine
                             IncludesStandaloneBlock = group.IncludesStandaloneBlock || band.IncludesStandaloneBlock };
                         paragraph = next;
                     }
+                    // A tall child's first measured group can keep its own
+                    // page boundary if it cannot share a fitted source window.
+                    bool joinsChild = paragraph is { } predecessor && end < bands.Count && !hasOversizedBox &&
+                        bands[end] is { PrecedingParagraph: { } source, FollowingParagraph: null, StartsOnFreshPage: false } child &&
+                        source == predecessor && child.Top >= group.Bottom - .001d && child.Bottom - group.Top <= capacity + .001d;
+                    if (joinsChild)
+                    {
+                        group = group with { Bottom = Math.Max(group.Bottom, bands[end].Bottom), IncludesStandaloneBlock = true };
+                        end++;
+                    }
                     // Plain text uses its established keep and widow rules. A
                     // fitting chain with a drawing also owns its complete frame.
-                    if (paragraph != group.Paragraph && group.IncludesStandaloneBlock && !hasOversizedBox && group.Bottom - group.Top <= capacity + .001d)
+                    if ((paragraph != group.Paragraph || joinsChild) && group.IncludesStandaloneBlock && !hasOversizedBox &&
+                        group.Bottom - group.Top <= capacity + .001d)
                         bands[write++] = group;
                     else if (group.FollowingParagraph.HasValue) return false;
                     else
