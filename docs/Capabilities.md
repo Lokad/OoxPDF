@@ -47,6 +47,9 @@ Other combinations of supported objects can still have layout limitations.
 Table-wide center and right alignment use the owning container for ordinary
 left-to-right tables. Direct properties override table styles. Mixed row
 alignment, joined table fragments and right-to-left table layout remain approximate.
+Within eligible automatic-height rows, tall child tables can continue between
+individually measured rows that fit the page. Child headings, vertical merges,
+keep chains and individually oversized child rows still limit fragmentation.
 
 In eligible automatic-height cells, fitting inline text boxes can stay intact
 across row continuations and move with adjacent paragraphs in a keep group.
