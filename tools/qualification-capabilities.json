@@ -8781,6 +8781,7 @@
   "docx-review-table-fragments": [
     "=DocxSplitTableRowKeepsCompleteMathAndFollowingProse",
     "=DocxSplitTableRowKeepsCompleteNestedTableAndFollowingProse",
+    "=DocxSplitTableRowKeepsRowsOfOversizedChildTable",
     "DocxReviewTable",
     "DocxReviewWrappedTable",
     "PortableRenderingCellPageNotesKeepLabelsMathImagesAndDestinations",

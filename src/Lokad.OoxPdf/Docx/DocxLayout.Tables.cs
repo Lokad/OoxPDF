@@ -1001,9 +1001,26 @@ internal sealed partial class DocxLayoutEngine
                         int nextRow = 0;
                         while (nextRow < cell.NestedRows.Count)
                         {
-                            if (!TryMeasureChildTable(cell.NestedRows, ref nextRow, cellBottom, cellTop,
+                            int firstRow = nextRow;
+                            if (!TryMeasureChildRows(cell.NestedRows, ref nextRow, cellBottom, cellTop,
                                 out double bottom, out double top)) return false;
-                            bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0, IncludesStandaloneBlock: true));
+                            double childCapacity = pageHeight - topInsets[cellIndex] - finalBottomInset;
+                            if (top - bottom <= childCapacity + .001d)
+                            {
+                                bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0, IncludesStandaloneBlock: true));
+                                continue;
+                            }
+                            // An oversized table can advance between complete rows
+                            // when no child heading, merge or keep crosses the cut.
+                            while (firstRow < nextRow)
+                            {
+                                var childRow = cell.NestedRows[firstRow];
+                                if (childRow.IsHeader || childRow.Cells.Any(child => child.Cell.ParticipatesInVerticalMerge ||
+                                    child.Cell.Paragraphs.Any(p => p.EffectiveProperties.KeepRules.KeepNext == true)) ||
+                                    !TryMeasureChildRows(cell.NestedRows, ref firstRow, cellBottom, cellTop,
+                                        out bottom, out top, singleRow: true) || top - bottom > childCapacity + .001d) return false;
+                                bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0, IncludesStandaloneBlock: true));
+                            }
                         }
                     }
                     bool hasStandaloneBlocks = bands.Count > cell.TextLines.Count;
@@ -1165,7 +1182,7 @@ internal sealed partial class DocxLayoutEngine
                 int nextRow = 0;
                 while (nextRow < box.TableRows.Count)
                 {
-                    if (!TryMeasureChildTable(box.TableRows, ref nextRow, box.BoxTop - box.BoxHeight, box.BoxTop,
+                    if (!TryMeasureChildRows(box.TableRows, ref nextRow, box.BoxTop - box.BoxHeight, box.BoxTop,
                         out double bottom, out double top)) return null;
                     occupied.Add((rowTop - top, rowTop - bottom));
                 }
@@ -1192,8 +1209,8 @@ internal sealed partial class DocxLayoutEngine
                     upper > lower && upper <= box.BoxTop + .001d && lower >= box.BoxTop - box.BoxHeight - .001d;
             }
 
-            bool TryMeasureChildTable(IReadOnlyList<DocxTableRowLayout> rows, ref int nextRow,
-                double containerBottom, double containerTop, out double bottom, out double top)
+            bool TryMeasureChildRows(IReadOnlyList<DocxTableRowLayout> rows, ref int nextRow,
+                double containerBottom, double containerTop, out double bottom, out double top, bool singleRow = false)
             {
                 int table = rows[nextRow].Table.TableIndex;
                 bottom = double.PositiveInfinity;
@@ -1215,7 +1232,7 @@ internal sealed partial class DocxLayoutEngine
                         top = Math.Max(top, childCell.Y + childCell.Height + edge);
                     }
                 }
-                while (nextRow < rows.Count && rows[nextRow].Table.TableIndex == table);
+                while (!singleRow && nextRow < rows.Count && rows[nextRow].Table.TableIndex == table);
                 bottom = Math.Max(bottom, containerBottom);
                 top = Math.Min(top, containerTop);
                 return double.IsFinite(bottom) && double.IsFinite(top) && top > bottom;
