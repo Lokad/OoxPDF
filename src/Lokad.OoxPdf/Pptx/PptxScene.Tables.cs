@@ -175,7 +175,8 @@ internal sealed partial class PptxSceneBuilder
     private static bool ParagraphHasVisibleTextContent(XElement paragraph)
     {
         return paragraph.Elements().Any(child =>
-            child.Name == DrawingNamespace + "r" ||
+            (child.Name == DrawingNamespace + "r" &&
+                !string.IsNullOrEmpty(child.Element(DrawingNamespace + "t")?.Value)) ||
             child.Name == DrawingNamespace + "fld" ||
             child.Name == DrawingNamespace + "br");
     }

@@ -955,6 +955,8 @@ internal static class PptxTablesTests
     {
         XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
         XElement emptyParagraph = new(a + "p", new XElement(a + "endParaRPr", new XAttribute("sz", "1200")));
+        XElement emptyRunParagraph = new(emptyParagraph);
+        emptyRunParagraph.AddFirst(new XElement(a + "r", new XElement(a + "t")));
         var empty = new XElement(a + "txBody", new XElement(a + "bodyPr"), emptyParagraph, emptyParagraph);
         var ordinary = new XElement(a + "txBody", new XElement(a + "bodyPr"),
             new XElement(a + "p", new XElement(a + "r", new XElement(a + "t", "Ordinary text"))), emptyParagraph);
@@ -968,20 +970,22 @@ internal static class PptxTablesTests
         foreach (XElement content in new[]
         {
             new XElement(a + "r", new XElement(a + "t", "Retained text")),
+            new XElement(a + "r", new XElement(a + "t", " ")),
             new XElement(a + "fld", new XAttribute("type", "slidenum"), new XElement(a + "t", "3")),
             new XElement(a + "br")
         })
+        foreach (XElement leading in new[] { emptyParagraph, emptyRunParagraph })
         {
             var effective = new XElement(a + "txBody", new XElement(a + "bodyPr"),
                 new XElement(a + "p", content), emptyParagraph);
             var source = new XElement(effective);
-            source.Element(a + "p")!.AddBeforeSelf(emptyParagraph);
+            source.Element(a + "p")!.AddBeforeSelf(leading);
 
             PptxSceneTableCell cell = ReadCell(source);
             TestAssert.True(XElement.DeepEquals(effective, cell.LayoutTextBody),
                 $"Layout should retain the {content.Name.LocalName} paragraph and its trailing paragraph.");
             TestAssert.True(ReferenceEquals(source, cell.TextBody) &&
-                XElement.DeepEquals(emptyParagraph, source.Elements(a + "p").First()),
+                XElement.DeepEquals(leading, source.Elements(a + "p").First()),
                 "Trimming the layout view must preserve the authored leading paragraph.");
         }
 
@@ -997,7 +1001,7 @@ internal static class PptxTablesTests
             TestAssert.Skip("Environmental precondition not met: (!File.Exists(cambria))");
         }
 
-        string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>
+        var parts = new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
             ["_rels/.rels"] = PptxTests.PackageRelationship(),
@@ -1026,17 +1030,30 @@ internal static class PptxTablesTests
                   </p:spTree></p:cSld>
                 </p:sld>
                 """
-        });
-        string output = Path.ChangeExtension(Path.GetTempFileName(), ".pdf");
+        };
+        byte[] baseline = Render();
 
-        OoxPdfConverter.Convert(input, output);
-
-        string pdf = File.ReadAllText(output, Encoding.ASCII);
+        string pdf = Encoding.ASCII.GetString(baseline);
         string[] baselines = Regex.Matches(pdf, @"1 0 0 1 [0-9.]+ (?<y>[0-9.]+) Tm")
             .Select(match => match.Groups["y"].Value)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         TestAssert.Equal(2, baselines.Length);
+
+        const string slide = "ppt/slides/slide1.xml";
+        const string endMark = "<a:endParaRPr ";
+        const string emptyRun = """<a:r><a:rPr sz="1200"/><a:t/></a:r>""";
+        parts[slide] = parts[slide].Replace(endMark, emptyRun + endMark, StringComparison.Ordinal);
+        TestAssert.True(baseline.AsSpan().SequenceEqual(Render()),
+            "An empty ordinary run in a leading blank paragraph must preserve the cell's visible text and geometry.");
+
+        byte[] Render()
+        {
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var output = new MemoryStream();
+            OoxPdfConverter.Convert(input, output, null);
+            return output.ToArray();
+        }
     }
 
     public static void PptxSyntheticTableCentersTextByContentHeight()
