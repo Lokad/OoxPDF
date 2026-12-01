@@ -728,13 +728,11 @@ internal sealed partial class DocxRenderer
             cancellationToken.ThrowIfCancellationRequested();
             var drawing = drawings[index];
             var source = drawing.Drawing;
-            string? side = source.WrapKind == DocxFloatingWrapKind.Square ? source.WrapTextValue?.ToLowerInvariant() : null;
-            if (source.WrapKind != DocxFloatingWrapKind.TopAndBottom && side is not ("left" or "right" or "largest" or "bothsides") ||
-                source.ParagraphOwner is not null ||
+            string? side = source.SquareWrapSide;
+            if (source.WrapKind != DocxFloatingWrapKind.TopAndBottom && side is null ||
+                !source.HasBodyParagraphOwner(document.BodyElements) ||
                 (source.EffectiveVerticalRelativeFromValue?.ToLowerInvariant() is not ("page" or "margin") &&
                  !(UsesSourceLine(drawing) && drawing.SourcePositionLine is not null)) ||
-                (source.LayoutBlockIndex ?? source.SourceBlockIndex) is not int block ||
-                (uint)block >= (uint)document.BodyElements.Count || document.BodyElements[block] is not DocxParagraphElement ||
                 drawing.AnchorPageIndex is not int pageIndex || drawing.WrapExclusionTop is not double top ||
                 drawing.WrapExclusionHeight is not double height || height <= 0d || drawing.WrapExclusionX is not double x ||
                 drawing.WrapExclusionWidth is not double width || width <= 0d)

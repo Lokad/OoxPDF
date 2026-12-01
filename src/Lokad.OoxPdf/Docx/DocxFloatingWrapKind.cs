@@ -16,6 +16,12 @@ internal enum DocxFloatingWrapKind
 
 internal static class DocxFloatingWrapKindExtensions
 {
+    public static string? ReadSquareWrapSide(string? value)
+    {
+        string? side = value?.ToLowerInvariant();
+        return side is "left" or "right" or "largest" or "bothsides" ? side : null;
+    }
+
     /// <summary>
     /// Stable spelling of a floating wrap kind. Kept as the historical OOXML element
     /// names so inspection snapshots stay comparable.

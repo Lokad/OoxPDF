@@ -378,7 +378,8 @@ internal sealed partial class DocxReader
             return true;
         }
 
-        if (!HasSupportedFloatingDrawingImage(anchor, relationships, token) &&
+        bool hasImage = HasSupportedFloatingDrawingImage(anchor, relationships, token);
+        if (!hasImage &&
             !EnumerateDrawingPayload(anchor, WordprocessingNamespace + "txbxContent", token).Any(content => content.HasElements))
         {
             return true;
@@ -386,9 +387,14 @@ internal sealed partial class DocxReader
 
         // The renderer checks whether this syntax obtained its placed
         // source frame. Other positioning and payload diagnostics stay here.
+        bool bodySquarePicture = hasImage &&
+            DocxFloatingWrapKindExtensions.ReadSquareWrapSide((string?)anchor.Element(WordprocessingDrawingNamespace + "wrapSquare")?.Attribute("wrapText")) is not null &&
+            DocxSourceXml.FindStoryRoot(anchor)?.Name == WordprocessingNamespace + "body" &&
+            anchor.Ancestors(WordprocessingNamespace + "p").Any() && !anchor.Ancestors(WordprocessingNamespace + "tc").Any() &&
+            !EnumerateDrawingPayload(anchor, WordprocessingNamespace + "txbxContent", token).Any(content => content.HasElements);
         bool allowSourcePosition = hasPageOwner &&
             (anchor.Element(WordprocessingDrawingNamespace + "wrapNone") is not null ||
-             anchor.Element(WordprocessingDrawingNamespace + "wrapTopAndBottom") is not null);
+             anchor.Element(WordprocessingDrawingNamespace + "wrapTopAndBottom") is not null || bodySquarePicture);
         XElement? horizontal = anchor.Element(WordprocessingDrawingNamespace + "positionH");
         XElement? vertical = anchor.Element(WordprocessingDrawingNamespace + "positionV");
         return !IsSupportedFloatingWrap(anchor) || ReadSimpleAnchorPosition(anchor) is null &&

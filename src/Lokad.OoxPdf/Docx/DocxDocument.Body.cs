@@ -54,6 +54,13 @@ internal sealed record DocxFloatingDrawing(
     public bool NeedsSourcePosition => SimplePositionPoints is null &&
         (string.Equals(HorizontalRelativeFromValue, "character", StringComparison.OrdinalIgnoreCase) ||
          string.Equals(VerticalRelativeFromValue, "line", StringComparison.OrdinalIgnoreCase));
+
+    public string? SquareWrapSide => WrapKind == DocxFloatingWrapKind.Square
+        ? DocxFloatingWrapKindExtensions.ReadSquareWrapSide(WrapTextValue) : null;
+
+    public bool HasBodyParagraphOwner(IReadOnlyList<DocxBodyElement> body) => ParagraphOwner is null &&
+        (LayoutBlockIndex ?? SourceBlockIndex) is int block && (uint)block < (uint)body.Count &&
+        body[block] is DocxParagraphElement;
 }
 
 internal sealed class DocxParagraphDrawingOwner { }

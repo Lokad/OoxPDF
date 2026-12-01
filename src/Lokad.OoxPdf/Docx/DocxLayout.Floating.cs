@@ -475,7 +475,7 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static IReadOnlyList<DocxFloatingDrawingLayout> CreateFloatingDrawingLayouts(
-        IReadOnlyList<DocxFloatingDrawing> drawings,
+        DocxDocument document,
         IReadOnlyList<DocxLayoutPage> pages,
         IDocxTextMeasurer? textMeasurer,
         double defaultTabStopPoints,
@@ -484,6 +484,7 @@ internal sealed partial class DocxLayoutEngine
         IDocxTextMeasurer? unscaledTextMeasurer,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations)
     {
+        var drawings = document.FloatingDrawings;
         var layouts = new DocxFloatingDrawingLayout[drawings.Count];
         IReadOnlyDictionary<int, DocxLayoutSourceBlockBounds>? sourceBlocks = null;
         Dictionary<DocxParagraphDrawingOwner, DocxMeasuredCellAnchor>? cellAnchors = null;
@@ -511,7 +512,9 @@ internal sealed partial class DocxLayoutEngine
             bool cellWrapPicture = cellAnchor is not null && IsCellWrapPicture(drawing);
             if (drawing.NeedsSourcePosition &&
                 (drawing.WrapKind == DocxFloatingWrapKind.None ||
-                 drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom && (drawing.ParagraphOwner is null || cellWrapPicture)) &&
+                 drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom && (drawing.ParagraphOwner is null || cellWrapPicture) ||
+                 drawing.SquareWrapSide is not null && drawing.Image is not null && drawing.TextBoxBodyElements.Count == 0 &&
+                     drawing.HasBodyParagraphOwner(document.BodyElements)) &&
                 drawing.TextSource is { } source)
             {
                 textFrames ??= IndexDrawingTextFrames(pages, cancellationToken);

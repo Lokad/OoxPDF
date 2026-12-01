@@ -952,6 +952,80 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxLineRelativeSquarePictureRetainsPaintAndNavigation()
+    {
+        const string uri = "https://example.invalid/line-relative-square";
+        const string witness = "THE WRAP LABEL";
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        var relationships = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["word/_rels/document.xml.rels"]));
+        relationships.Add(new XElement(relationships.Name.Namespace + "Relationship", new XAttribute("Id", "rIdSquarePictureLink"),
+            new XAttribute("Type", r.NamespaceName + "/hyperlink"), new XAttribute("Target", uri), new XAttribute("TargetMode", "External")));
+        parts["word/_rels/document.xml.rels"] = TestFixtures.Utf8(relationships.ToString(SaveOptions.DisableFormatting));
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement source = document.Descendants(w + "p").Single();
+        XElement anchor = source.Descendants(wp + "anchor").Single();
+        foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
+        anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 270 * 12700), new XAttribute("cy", 56 * 12700));
+        anchor.Element(wp + "positionH")!.ReplaceWith(Position("positionH", "page", 48));
+        XElement wrap = anchor.Element(wp + "wrapSquare")!;
+        wrap.AddAfterSelf(new XElement(wp + "docPr", new XAttribute("id", 1), new XAttribute("name", "Square picture"),
+            new XElement(a + "hlinkClick", new XAttribute(r + "id", "rIdSquarePictureLink"))));
+        foreach (string edge in new[] { "top", "right", "bottom", "left" })
+            document.Descendants(w + "pgMar").Single().SetAttributeValue(w + edge, 720);
+        source.AddFirst(Spacing());
+        source.Add(Text("OPENING LABEL"));
+        source.AddAfterSelf(new XElement(w + "p", Spacing(), Text(witness)),
+            new XElement(w + "p", new XElement(w + "pPr", new XElement(w + "pageBreakBefore")), Text("FOLLOWING PAGE")));
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            Compare(Paint("wrapNone", "line", 220), Paint("wrapSquare", "line", 220));
+            var actual = Paint("wrapSquare", "line", 24);
+            Compare(Paint("wrapSquare", "page", 60), actual);
+            var label = DocxCommentsTests.ReadEmbeddedGlyphTextShows(actual[0], usePageCoordinates: true)
+                .Single(show => show.Text == witness);
+            var picture = PaintedFrame(actual[0]);
+            TestAssert.True(label.X >= picture[2] + picture[0],
+                "The next body line must use the existing square-wrap interval.");
+
+            PdfPage[] Paint(string modeName, string relative, int offset)
+            {
+                anchor.Element(wp + "positionV")!.ReplaceWith(Position("positionV", relative, offset));
+                wrap.Name = wp + modeName;
+                wrap.SetAttributeValue("wrapText", modeName == "wrapSquare" ? "right" : null);
+                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var pages = Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry, diagnostics.Add);
+                TestAssert.True(diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
+                    "The measured body line must own the complete square-wrapped anchor.");
+                return pages;
+            }
+        }
+
+        void Compare(PdfPage[] expected, PdfPage[] actual)
+        {
+            TestAssert.Equal(2, expected.Length);
+            TestAssert.Equal(expected.Length, actual.Length);
+            TestAssert.True(PaintedFrame(expected[0]).SequenceEqual(PaintedFrame(actual[0])),
+                "The line-relative picture must paint on the same physical page and frame.");
+            TestAssert.Equal(expected[0].Annotations.Single(link => link.Uri == uri), actual[0].Annotations.Single(link => link.Uri == uri));
+            TestAssert.Equal(expected[0].Content, actual[0].Content);
+            TestAssert.Equal(expected[1].Content, actual[1].Content);
+            TestAssert.Equal(0, actual[1].Images.Count);
+            TestAssert.True(actual[1].Annotations.All(link => link.Uri != uri), "The URI belongs only to the painted page.");
+        }
+
+        XElement Position(string axis, string relative, int offset) => new(wp + axis,
+            new XAttribute("relativeFrom", relative), new XElement(wp + "posOffset", offset * 12700));
+        XElement Spacing() => new(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0),
+            new XAttribute(w + "after", 0), new XAttribute(w + "line", 480), new XAttribute(w + "lineRule", "exact")));
+        XElement Text(string content) => new(w + "r", new XElement(w + "t", content));
+    }
+
     public static void DocxBodyPictureBandsFollowCellRowPagination()
     {
         var parts = ReadParts(CreateDocument());
