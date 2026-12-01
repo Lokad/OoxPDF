@@ -3066,6 +3066,7 @@
     "DocxAuthoredTableMarginsKeepIndependentBorderedWordOrigins",
     "DocxAuthoredTableMarginPresenceKeepsUnsetAndStaticGridFallbacks",
     "=DocxOmittedRowHeightRuleKeepsVisibleSuccessorWithExplicitMinimum",
+    "=DocxOmittedRowHeightRuleKeepsAdjacentCenteredRowInk",
     "DocxInlineCompositionTableGridOriginsMatchIndependentWord",
     "DocxInlineCompositionSignedTableIndentsMatchIndependentWord",
     "DocxInlineCompositionSignedTableIndentsKeepContainerWidthAndOneGrid",
@@ -3755,6 +3756,7 @@
   ],
   "pptx-chart-wide-styles": [
     "=PptxChartSceneKeepsGalleryAndSeriesStyleSourcesDistinct",
+    "=PptxChartLocalColorMapPreservesCategoryLabelInk",
     "LegendOptionsUseParsedSceneDefaults",
     "PptxChartAxisTextStyleUsesSceneAuthoritativeMissingAxis",
     "PptxChartTextStyleCarriesTypefaceSourceThroughRendererStyle",
@@ -8567,6 +8569,7 @@
   ],
   "docx-math-editing-markers": [
     "DocxMathEditingMarkers",
+    "=DocxNativeStoredHiddenNaryArgumentsReassignLiteralRoles",
     "=DocxDisabledMathEffectsKeepControlAndArgumentPaint",
     "=DocxPairedScriptsKeepPaintWhenAlignmentIsDisabled",
     "=DocxMathSymbolsKeepFontFractionInkAndNavigation",

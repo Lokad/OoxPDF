@@ -103,6 +103,7 @@ font/glyph availability still controls whether the authored symbol can be painte
 Native equations support bounded common OMML: runs, bar, skewed and linear
 fractions, no-bar stacks, scripts, roots, delimiters, n-ary operators and
 supported arrays/matrices. Plain grouping boxes preserve their operands.
+Stored literal content in hidden n-ary limits uses Word's visible argument roles.
 Standalone accents and bars are unsupported. Structural
 pieces can use PDF ActualText. Literal math operators keep their symbols and use
 ordinary spacing. Visible phantoms with transparent operator spacing and unchanged
@@ -174,6 +175,7 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
 - Renders cached-data bar/column, line, area, pie/doughnut, scatter, bubble and radar
   charts, including supported axes, labels, legends and explicit styles. Scatter
   and bubble plots use ordinal X positions when X is omitted or authored as text.
+  A chart's source-format color map applies within that chart.
   Numeric chart-side caches supply the plotted values. Embedded workbooks provide
   source provenance and row/column visibility. An explicit chart title with an
   empty cache can use the saved text of a single local cell. Formula-only series
