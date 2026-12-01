@@ -412,7 +412,8 @@ internal sealed partial class DocxRenderer
             (DocxFieldText.GetDependencies(document.BodyElements, cancellationToken) & DocxCounterDependencies.PageCount) != 0 ||
             document.RelatedStories.Any(story => story.IsNormalStoryType &&
                 story.Kind is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote &&
-                (DocxFieldText.GetDependencies(story.BodyElements, cancellationToken) & DocxCounterDependencies.PageCount) != 0))
+                (DocxFieldText.GetDependencies(story.BodyElements, cancellationToken) & DocxCounterDependencies.PageCount) != 0) ||
+            HasStaticPageCountDependency(first.Layout, cancellationToken))
         {
             List<OoxPdfDiagnostic>? retryMessages = diagnostics is null ? null : [];
             // Decimal field glyphs are already in every subset. Reuse only the
@@ -461,6 +462,26 @@ internal sealed partial class DocxRenderer
             resolver, (face, token) => LoadFontAsync(face, fontCache, token), diagnostics, cancellationToken).ConfigureAwait(false);
         return (first.Document, first.FontResources with { SvgTextFonts = svgFonts },
             ReframeFloatingDrawings(first.Layout, context, cancellationToken));
+    }
+
+    private static bool HasStaticPageCountDependency(DocxLayout layout, CancellationToken token)
+    {
+        var checkedStories = new HashSet<IReadOnlyList<DocxBodyElement>>(ReferenceEqualityComparer.Instance);
+        for (int index = 0; index < layout.Pages.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var page = layout.Pages[index];
+            if (page.IsBlankParityPage) continue;
+            var settings = page.PageSettings;
+            string variant = DocxLayoutEngine.GetStaticStoryVariant(settings, page.GetPageNumber(index + 1), page.SectionFirstPageNumber);
+            var (header, footer, _, _) = DocxLayoutEngine.GetStaticFrameSources(settings, variant);
+            if (UsesCount(header) || UsesCount(footer)) return true;
+        }
+
+        return false;
+
+        bool UsesCount(IReadOnlyList<DocxBodyElement> story) => story.Count != 0 && checkedStories.Add(story) &&
+            (DocxFieldText.GetDependencies(story, token) & DocxCounterDependencies.PageCount) != 0;
     }
 
     private static async ValueTask<(DocxDocument Document, DocxFontResources FontResources, DocxLayout Layout)> PrepareNoteAdjustedLayoutAsync(

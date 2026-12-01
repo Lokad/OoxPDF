@@ -860,7 +860,7 @@ internal sealed partial class DocxLayoutEngine
             }
 
             // A new or reassigned page needs the actual owner's story edge.
-            int count = Math.Max(number, knownPageCount ?? previousStaticLayout.Pages.Count);
+            int count = knownPageCount ?? Math.Max(number, previousStaticLayout.Pages.Count);
             var story = LayoutContinuationStaticStory(frame, number, count, textMeasurer, defaultTabStopPoints,
                 paragraphSpacingScale, unscaledTextMeasurer, cancellationToken, header, mathEquations);
             if (story is null) return 0d;
@@ -2913,6 +2913,7 @@ internal sealed partial class DocxLayoutEngine
 
         DocxStaticStoryLayoutResult? GetContinuationHeader(DocxLayoutPage templatePage, int pageNumber, int pageCount)
         {
+            pageCount = knownPageCount ?? pageCount;
             OoxConversionBudget.Current?.AdmitDocxLayoutPages(pageNumber);
             cancellationToken.ThrowIfCancellationRequested();
             var headerKey = (templatePage.PageSettings, Math.Max(1d, templatePage.Width - templatePage.MarginLeft - templatePage.MarginRight), templatePage.GetPageNumber(pageNumber), pageCount, templatePage.SectionFirstPageNumber);
@@ -2965,6 +2966,7 @@ internal sealed partial class DocxLayoutEngine
         }
         (double Body, double Note, double? Physical, bool CompleteContent) ResolveFooterBounds(DocxLayoutPage templatePage, int pageNumber, int pageCount)
         {
+            pageCount = knownPageCount ?? pageCount;
             cancellationToken.ThrowIfCancellationRequested();
             OoxConversionBudget.Current?.AdmitDocxLayoutPages(pageNumber);
             cancellationToken.ThrowIfCancellationRequested();
@@ -3052,7 +3054,8 @@ internal sealed partial class DocxLayoutEngine
         }
         OoxConversionBudget.Current?.AdmitDocxLayoutPages(pagesWithRelatedStories.Length);
         cancellationToken.ThrowIfCancellationRequested();
-        var staticContent = AddStaticContent(pagesWithRelatedStories, textMeasurer, defaultTabStopPoints, paragraphSpacingScale, unscaledTextMeasurer, cancellationToken, mathEquations);
+        var staticContent = AddStaticContent(pagesWithRelatedStories, knownPageCount ?? pagesWithRelatedStories.Length,
+            textMeasurer, defaultTabStopPoints, paragraphSpacingScale, unscaledTextMeasurer, cancellationToken, mathEquations);
         DocxLayoutPage[] pagesWithStaticText = staticContent.Pages.ToArray();
         IReadOnlyDictionary<int, double> footerContentTopByPage = staticContent.FooterContentTopByPage;
         return new DocxLayout(

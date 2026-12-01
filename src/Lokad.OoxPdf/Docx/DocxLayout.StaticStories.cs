@@ -132,7 +132,7 @@ internal sealed partial class DocxLayoutEngine
 
     private static (IReadOnlyList<DocxLayoutPage> Pages, IReadOnlyList<DocxFloatingDrawingLayout> Drawings,
         IReadOnlyDictionary<int, double> HeaderContentBottomByPage, IReadOnlyDictionary<int, double> FooterContentTopByPage) AddStaticContent(
-        IReadOnlyList<DocxLayoutPage> pages,
+        IReadOnlyList<DocxLayoutPage> pages, int pageCount,
         IDocxTextMeasurer? textMeasurer,
         double defaultTabStopPoints,
         double paragraphSpacingScale,
@@ -175,7 +175,7 @@ internal sealed partial class DocxLayoutEngine
                     page.Height - ResolveHeaderDistance(page),
                     true,
                     pageNumber,
-                    pages.Count,
+                    pageCount,
                     storyMeasurer,
                     staticMetrics,
                     defaultTabStopPoints,
@@ -189,7 +189,7 @@ internal sealed partial class DocxLayoutEngine
                     ResolveFooterDistance(page),
                     false,
                     pageNumber,
-                    pages.Count,
+                    pageCount,
                     storyMeasurer,
                     staticMetrics,
                     defaultTabStopPoints,
@@ -231,7 +231,7 @@ internal sealed partial class DocxLayoutEngine
 
         void AddDrawings(DocxLayoutPage page, int pageIndex, bool isHeader, DocxSelectedStaticDrawings selected,
             DocxStaticStoryLayoutResult? placedStory) => drawings.AddRange(CreateStaticFloatingDrawingLayouts(
-                selected, DocxStoryId.HeaderOrFooter(isHeader, selected.VariantType), page, pageIndex, pages.Count,
+                selected, DocxStoryId.HeaderOrFooter(isHeader, selected.VariantType), page, pageIndex, pageCount,
                 textMeasurer, defaultTabStopPoints, paragraphSpacingScale, cancellationToken, placedStory, unscaledTextMeasurer, mathEquations));
     }
 

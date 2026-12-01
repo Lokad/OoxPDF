@@ -2837,6 +2837,7 @@
     "DocxRecordedZeroDisplacementBeatsFallback",
     "DocxNewBodyPagesUseTheirSelectedStaticStories",
     "DocxRepaginatedBodyPagesKeepTheirSectionStaticClearance",
+    "DocxPageCountReflowsStaticStoriesBeforeBodyAdmission",
     "DocxStaticHeaderAutoAdvanceFollowsSingleLineFactor",
     "DocxStaticFooterAutoAdvanceBottomAnchorsBlock",
     "DocxStaticFooterFollowerLinesUseBodyRuleOffsets",

@@ -1528,6 +1528,55 @@ internal static partial class DocxHeaderFooterTests
         }
     }
 
+    public static void DocxPageCountReflowsStaticStoriesBeforeBodyAdmission()
+    {
+        foreach (bool header in new[] { true, false })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), OoxPdfDocxMarkupMode.Final,
+                OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+            PdfPage[] expected = Render(computed: false);
+            PdfPage[] actual = Render(computed: true);
+            TestAssert.Equal(10, expected.Length);
+            TestAssert.Equal(expected.Length, actual.Length);
+            TestAssert.True(ReadStaticStoryLines(expected[0]).Any(line => line.Text == "10"),
+                "Two digits should wrap onto their own static line.");
+            for (int index = 0; index < expected.Length; index++)
+                TestAssert.True(ReadStaticStoryLines(expected[index]).SequenceEqual(ReadStaticStoryLines(actual[index])),
+                    $"Static count, body labels and their origins should agree on page {index + 1}.");
+
+            PdfPage[] Render(bool computed)
+            {
+                var countLine = ExactLine("TOTAL PAGES ", 24).Paragraph;
+                var count = countLine.Runs[0] with
+                {
+                    Text = computed ? "{NUMPAGES}" : "10",
+                    FieldKind = computed ? DocxFieldKind.NumPages : null
+                };
+                var stories = new Dictionary<string, IReadOnlyList<DocxBodyElement>>
+                {
+                    ["default"] = [ExactLine("STATIC", 24), new DocxParagraphElement(countLine with { Runs = [countLine.Runs[0], count] })]
+                };
+                var settings = DocxPageSettings.Empty with
+                {
+                    HeaderDistancePoints = 8d,
+                    FooterDistancePoints = 8d,
+                    HeaderBodyElementsByType = header ? stories : DocxPageSettings.Empty.HeaderBodyElementsByType,
+                    FooterBodyElementsByType = header ? DocxPageSettings.Empty.FooterBodyElementsByType : stories
+                };
+                var body = new List<DocxBodyElement>();
+                for (int index = 0; index < 9; index++)
+                {
+                    if (index > 0) body.Add(new DocxPageBreakElement(DocxBreakSourceKind.RunBreak, "page", null));
+                    if (index < 8) body.Add(ExactLine($"PAGE LABEL {index + 1}", 24));
+                }
+                foreach (var label in new[] { "ALPHA", "BRAVO", "CHARLIE", "DELTA", "ECHO", "FOXTROT" })
+                    body.Add(ExactLine(label, 24));
+                var document = new DocxDocument(170d, 220d, 36d, 36d, 36d, 36d, settings, [], [], [], body);
+                return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+            }
+        }
+    }
+
     private static DocxParagraphElement ExactLine(string text, int pitch)
     {
         var paragraph = DocxTests.CreateDocxLayoutParagraph(text, 12d, pitch) with
