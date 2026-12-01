@@ -43,15 +43,29 @@ function New-PathRect($Kind, $MinX, $MinY, $MaxX, $MaxY, $Dx = 0, $Dy = 0, $Oper
 }
 
 $failures = @()
-function Invoke-Case([string] $Name, [object[]] $Reference, [object[]] $Candidate, [int] $ExpectedExit, [int] $ExpectedMissing, [string] $ExtraArgs = "", [switch] $ByIndex, [string] $ExpectedError) {
+function Invoke-Case([string] $Name, [object[]] $Reference, [object[]] $Candidate, [int] $ExpectedExit, [int] $ExpectedMissing,
+    [hashtable] $Options = @{}, [switch] $ByIndex, [string] $ExpectedError, [switch] $LaunchProcess) {
     $refPath = Write-Ops ($Name + "-ref") $Reference
     $candPath = Write-Ops ($Name + "-cand") $Candidate
     $outPath = Join-Path $scratch ($Name + "-out.txt")
     $tool = Join-Path $repoRoot "tools/ComparePdfGraphicsOperations.ps1"
-    $toolArgs = @("-NoProfile", "-File", $tool, "-Reference", $refPath, "-Candidate", $candPath) + @($ExtraArgs -split " " | Where-Object { $_ -ne "" })
-    if (!$ByIndex) { $toolArgs += '-MatchByBounds' }
-    & pwsh @toolArgs *> $outPath
-    $code = $LASTEXITCODE
+    if ($LaunchProcess) {
+        # Keep command-line success and refusal checks with the default comparison options.
+        if ($Options.Count -or $ByIndex) { throw 'Subprocess cases use default comparison options with bounds matching.' }
+        & pwsh -NoProfile -File $tool -Reference $refPath -Candidate $candPath -MatchByBounds *> $outPath
+        $code = $LASTEXITCODE
+    } else {
+        $parameters = @{ Reference = $refPath; Candidate = $candPath; MatchByBounds = !$ByIndex }
+        foreach ($option in $Options.GetEnumerator()) { $parameters.Add($option.Key, $option.Value) }
+        $global:LASTEXITCODE = $null
+        try {
+            & $tool @parameters *> $outPath
+            $code = $LASTEXITCODE
+        } catch {
+            $_ | Out-String >> $outPath
+            $code = 1
+        }
+    }
     $missing = @(Get-Content -LiteralPath $outPath | Where-Object { $_ -match "^\s*\d+\s+missing\b" }).Count
     $errorOk = !$ExpectedError -or (Get-Content -Raw -LiteralPath $outPath) -match $ExpectedError
     $checks.Add([pscustomobject]@{Id=$Name;ExpectedExit=$ExpectedExit;ActualExit=$code;ExpectedMissing=$ExpectedMissing;ActualMissing=$missing;ErrorVerified=$errorOk})
@@ -67,7 +81,7 @@ function Invoke-Case([string] $Name, [object[]] $Reference, [object[]] $Candidat
 $a = New-Rect "Fill" 10 10 30 30
 $b = New-Rect "Fill" 50 50 70 70
 $c = New-Rect "Fill" 90 90 110 110
-Invoke-Case "identical" @($a, $b, $c) @($a, $b, $c) 0 0
+Invoke-Case "identical" @($a, $b, $c) @($a, $b, $c) 0 0 -LaunchProcess
 Invoke-Case "reordered" @($a, $b, $c) @($c, $b, $a) 0 0
 Invoke-Case "deleted" @($a, $b, $c) @($a, $c) 1 1
 Invoke-Case "duplicated" @($a, $b) @($a, $b, (New-Rect "Fill" 50 50 70 70)) 1 1
@@ -79,11 +93,11 @@ Invoke-Case "clip-identical" @($k1, $k2) @($k1, $k2) 0 0
 Invoke-Case "clip-reordered" @($k1, $k2) @($k2, $k1) 0 0
 Invoke-Case "clip-deleted" @($k1, $k2) @($k1) 1 1
 Invoke-Case "operator-ignored" @($a) @((New-Rect "Fill" 10 10 30 30 "f")) 0 0
-Invoke-Case "operator-mismatch" @($a) @((New-Rect "Fill" 10 10 30 30 "f")) 1 0 "-MatchOperator"
+Invoke-Case "operator-mismatch" @($a) @((New-Rect "Fill" 10 10 30 30 "f")) 1 0 -Options @{ MatchOperator = $true }
 $pa = New-PathRect "Fill" 10 10 30 30
 Invoke-Case "path-identical" @($pa) @((New-PathRect "Fill" 10 10 30 30)) 0 0
 Invoke-Case "path-translated" @($pa) @((New-PathRect "Fill" 10 10 30 30 10 0)) 1 0
-Invoke-Case "path-translated-coords" @($pa) @((New-PathRect "Fill" 10 10 30 30 10 0)) 1 0 "-MatchPathCommandCoordinates"
+Invoke-Case "path-translated-coords" @($pa) @((New-PathRect "Fill" 10 10 30 30 10 0)) 1 0 -Options @{ MatchPathCommandCoordinates = $true }
 Invoke-Case "path-scaled" @($pa) @((New-PathRect "Fill" 10 10 50 50)) 1 0
 $pc = New-PathRect "Clip" 10 10 30 30 0 0 "W*"
 Invoke-Case "clip-translated" @($pc) @((New-PathRect "Clip" 10 10 30 30 10 0 "W*")) 1 0
@@ -95,8 +109,8 @@ Invoke-Case 'moved-page-index' @($a) @($page2) 1 0 -ByIndex
 Invoke-Case 'page-local-reordering' @($a,$page2) @($page2,$a) 0 0
 $page2Other = $b.PSObject.Copy(); $page2Other.PageNumber = 2
 Invoke-Case 'pages-with-swapped-geometry' @($a,$page2Other) @($b,$page2) 1 0
-Invoke-Case 'explicit-page-unchanged' @($a,$page2Other) @($a,$page2) 0 0 '-PageNumber 1'
-Invoke-Case 'explicit-page-missing' @($a) @($page2) 1 1 '-PageNumber 1'
+Invoke-Case 'explicit-page-unchanged' @($a,$page2Other) @($a,$page2) 0 0 -Options @{ PageNumber = 1 }
+Invoke-Case 'explicit-page-missing' @($a) @($page2) 1 1 -Options @{ PageNumber = 1 }
 
 $zero = New-Rect 'Fill' 0 0 0 0
 Invoke-Case 'valid-zero-bounds' @($zero) @($zero) 0 0
@@ -111,17 +125,18 @@ foreach ($value in @($null,'','NaN','Infinity','-Infinity')) {
 }
 foreach ($value in @(0,-1,1.5,2147483648)) {
     $invalid = $zero.PSObject.Copy(); $invalid.PageNumber = $value
-    Invoke-Case ('invalid-page-'+$value) @($zero) @($invalid) 1 0 -ExpectedError 'positive integer PageNumber'
+    Invoke-Case ('invalid-page-'+$value) @($zero) @($invalid) 1 0 -ExpectedError 'positive integer PageNumber' -LaunchProcess:($value -eq 0)
 }
 $hashed = $a.PSObject.Copy(); $hashed | Add-Member TextHash 'ABC'
 $differentHash = $hashed.PSObject.Copy(); $differentHash.TextHash = 'DEF'
-Invoke-Case 'hash-identical' @($hashed) @($hashed) 0 0 '-MatchTextHash'
-Invoke-Case 'hash-different' @($hashed) @($differentHash) 1 0 '-MatchTextHash'
-Invoke-Case 'hash-missing-candidate' @($hashed) @($a) 1 0 '-MatchTextHash' -ExpectedError 'TextHash is required'
-Invoke-Case 'hash-missing-reference' @($a) @($hashed) 1 0 '-MatchTextHash' -ExpectedError 'TextHash is required'
-Invoke-Case 'hash-missing-both' @($a) @($a) 1 0 '-MatchTextHash' -ExpectedError 'TextHash is required'
+$textHashOptions = @{ MatchTextHash = $true }
+Invoke-Case 'hash-identical' @($hashed) @($hashed) 0 0 -Options $textHashOptions
+Invoke-Case 'hash-different' @($hashed) @($differentHash) 1 0 -Options $textHashOptions
+Invoke-Case 'hash-missing-candidate' @($hashed) @($a) 1 0 -Options $textHashOptions -ExpectedError 'TextHash is required'
+Invoke-Case 'hash-missing-reference' @($a) @($hashed) 1 0 -Options $textHashOptions -ExpectedError 'TextHash is required'
+Invoke-Case 'hash-missing-both' @($a) @($a) 1 0 -Options $textHashOptions -ExpectedError 'TextHash is required'
 $emptyHash = $hashed.PSObject.Copy(); $emptyHash.TextHash = ' '
-Invoke-Case 'hash-empty' @($hashed) @($emptyHash) 1 0 '-MatchTextHash' -ExpectedError 'TextHash is required'
+Invoke-Case 'hash-empty' @($hashed) @($emptyHash) 1 0 -Options $textHashOptions -ExpectedError 'TextHash is required'
 Invoke-Case 'optional-hash-disabled' @($hashed) @($a) 0 0
 
 $sourceOp = New-Rect 'Fill' 15 15 20 20 'W'
@@ -129,10 +144,12 @@ $sourceOp | Add-Member SourceOperator 'f'
 $emptySourceOp = $a.PSObject.Copy()
 $emptySourceOp | Add-Member SourceOperator ''
 $graphics = @($sourceOp, $emptySourceOp, $k1, $page2)
-Invoke-Case 'kind-and-operator-selection' $graphics @($sourceOp, $a) 0 0 '-Kinds Fill,Stroke -Operators f,f* -PageNumber 1 -MatchOperator'
+Invoke-Case 'kind-and-operator-selection' $graphics @($sourceOp, $a) 0 0 -Options @{
+    Kinds = @('Fill', 'Stroke'); Operators = @('f', 'f*'); PageNumber = 1; MatchOperator = $true
+}
 $invalidOtherPage = $page2.PSObject.Copy()
 $invalidOtherPage.MinX = $null
-Invoke-Case 'validate-before-page-selection' @($a) @($a, $invalidOtherPage) 1 0 '-PageNumber 1' -ExpectedError 'finite MinX'
+Invoke-Case 'validate-before-page-selection' @($a) @($a, $invalidOtherPage) 1 0 -Options @{ PageNumber = 1 } -ExpectedError 'finite MinX'
 
 $rollupInput = Write-Ops 'graphics-rollup' $graphics
 $rollup = & (Join-Path $PSScriptRoot 'SummarizePdfGraphicsOperations.ps1') -InputJson $rollupInput `
