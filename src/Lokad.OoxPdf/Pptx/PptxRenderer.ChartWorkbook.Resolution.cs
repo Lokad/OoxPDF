@@ -17,6 +17,37 @@ internal sealed partial class PptxRenderer
 
         internal const int MaxChartRangeAreas = 256;
 
+        internal string? ReadLocalSingleCellText(string reference)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // Explicit titles use a single cell in this workbook. The general
+            // range resolver also accepts workbook qualifiers and unions.
+            int separator = reference.LastIndexOf('!');
+            if (separator <= 0 ||
+                reference.AsSpan().IndexOfAny('[', ']') >= 0 ||
+                !TryParseCellReference(reference[(separator + 1)..], out int column, out int row,
+                    MaxSpreadsheetColumn, MaxSpreadsheetRow, 3))
+            {
+                return null;
+            }
+
+            string qualifier = reference[..separator].Trim();
+            if (qualifier.Length == 0)
+            {
+                return null;
+            }
+
+            string sheet = NormalizeSheetName(qualifier);
+            bool localSheet = qualifier[0] == '\''
+                ? qualifier.Equals("'" + sheet.Replace("'", "''", StringComparison.Ordinal) + "'", StringComparison.Ordinal)
+                : qualifier.AsSpan().IndexOfAny("'!,:") < 0;
+            return localSheet && sheets.TryGetValue(sheet, out ChartWorksheetData? worksheet) &&
+                worksheet.Cells.TryGetValue(ToCellReference(column, row), out ChartWorkbookCell cell) &&
+                cell.HasValue && !string.IsNullOrWhiteSpace(cell.Text)
+                ? cell.Text
+                : null;
+        }
+
         internal long EstimateRangeConstruction(PptxSceneChart chart, CancellationToken token)
         {
             long cells = 0;

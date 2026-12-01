@@ -15,6 +15,13 @@ internal sealed partial class PptxSceneBuilder
         XElement? title = chart?.Element(ChartNamespace + "title");
         XElement? titleText = title?.Element(ChartNamespace + "tx");
         PptxSceneChartTitle parsed = ReadChartTitleElement(title, theme, colorMap);
+        if (titleText?.Element(ChartNamespace + "strRef") is { } reference)
+        {
+            return parsed.Text is null
+                ? parsed with { ReferencedCellFormula = (string?)reference.Element(ChartNamespace + "f") }
+                : parsed;
+        }
+
         // An explicit title without tx can use the sole named series. Office applies
         // autoTitleDeleted only when the title element itself is absent.
         bool needsTitleText = title is not null && titleText is null;

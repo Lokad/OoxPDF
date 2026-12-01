@@ -139,7 +139,20 @@ internal sealed partial class PptxRenderer
         List<PdfLinkAnnotation> linkAnnotations,
         HashSet<string> reportedHyperlinkIds)
     {
-        if (sceneChart.Title.InferredSeriesNameFormula is { } formula &&
+        if (sceneChart.Title.ReferencedCellFormula is { } titleFormula &&
+            chartWorkbook?.ReadLocalSingleCellText(titleFormula) is { } referencedTitle)
+        {
+            sceneChart = sceneChart with
+            {
+                Title = sceneChart.Title with
+                {
+                    Text = referencedTitle,
+                    TextRuns = [new PptxSceneChartTextRun(referencedTitle, default)],
+                    ReferencedCellFormula = null
+                }
+            };
+        }
+        else if (sceneChart.Title.InferredSeriesNameFormula is { } formula &&
             ReadWorkbookChartSeriesName(chartWorkbook, formula) is { } title)
         {
             sceneChart = sceneChart with { Title = sceneChart.Title.WithInferredText(title) };

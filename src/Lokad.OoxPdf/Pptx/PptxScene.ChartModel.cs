@@ -792,6 +792,7 @@ internal sealed record PptxSceneChartTitle(
 {
     // Resolution uses the frame's admitted workbook. The scene keeps what it read.
     public string? InferredSeriesNameFormula { get; init; }
+    public string? ReferencedCellFormula { get; init; }
     public bool HasMultipleTextLines => TextRuns.Count != 0 && TextRuns[^1].LineIndex > 0;
 
     public PptxSceneChartTitle WithInferredText(string text) => this with

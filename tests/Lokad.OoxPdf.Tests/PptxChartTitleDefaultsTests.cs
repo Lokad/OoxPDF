@@ -12,22 +12,25 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PptxChartTitleDefaultsTests
 {
+    private const string AutomaticTitleFixture = "ChartTitles/automatic-title-default.pptx";
+
     public static void PptxInferredTitleUsesWorkbookWhenSeriesNameCacheIsAbsent()
     {
         XNamespace c = OoxNamespaces.ChartNamespace;
         XNamespace a = OoxNamespaces.DrawingNamespace;
-        byte[] source = File.ReadAllBytes(TestFixtures.PublicCasePath("ChartTitles/automatic-title-default.pptx"));
-        byte[] cached = Render();
+        byte[] source = File.ReadAllBytes(TestFixtures.PublicCasePath(AutomaticTitleFixture));
+        byte[] cached = RenderAutomaticTitleFixture(source);
         TestAssert.True(HasTitle(cached), "The Office fixture must paint an automatic chart title.");
-        TestAssert.True(cached.AsSpan().SequenceEqual(Render(chart => SeriesReference(chart).Element(c + "strCache")!.Remove())),
+        byte[] uncached = RenderAutomaticTitleFixture(source, chart => SeriesReference(chart).Element(c + "strCache")!.Remove());
+        TestAssert.True(cached.AsSpan().SequenceEqual(uncached),
             "The same series name in the workbook must retain the chart title, plot layout, and complete PDF.");
 
-        byte[] suppressed = Render(chart =>
+        byte[] suppressed = RenderAutomaticTitleFixture(source, chart =>
         {
             SeriesReference(chart).Element(c + "strCache")!.Remove();
             chart.Element(c + "autoTitleDeleted")!.SetAttributeValue("val", 1);
         });
-        byte[] missing = Render(chart =>
+        byte[] missing = RenderAutomaticTitleFixture(source, chart =>
         {
             SeriesReference(chart).Element(c + "strCache")!.Remove();
             SeriesReference(chart).Element(c + "f")!.Value = "Sheet1!$Z$99";
@@ -35,8 +38,8 @@ internal static partial class PptxChartTitleDefaultsTests
         TestAssert.True(!HasTitle(suppressed) && suppressed.AsSpan().SequenceEqual(missing),
             "A suppressed title or missing workbook name must not create a title from a generic series label.");
 
-        byte[] explicitTitle = Render(AddTitle);
-        byte[] explicitUncachedTitle = Render(chart =>
+        byte[] explicitTitle = RenderAutomaticTitleFixture(source, AddTitle);
+        byte[] explicitUncachedTitle = RenderAutomaticTitleFixture(source, chart =>
         {
             SeriesReference(chart).Element(c + "strCache")!.Remove();
             AddTitle(chart);
@@ -51,37 +54,82 @@ internal static partial class PptxChartTitleDefaultsTests
             new XElement(c + "tx", new XElement(c + "rich", new XElement(a + "bodyPr"),
                 new XElement(a + "lstStyle"), new XElement(a + "p",
                     new XElement(a + "r", new XElement(a + "t", "Reviewed forecast")))))));
+    }
 
-        byte[] Render(Action<XElement>? edit = null)
+    public static void PptxExplicitChartTitleUsesSavedLocalCellWhenCacheIsAbsent()
+    {
+        const string savedCell = "Sheet1!$C$1";
+        const string savedText = "Series 2";
+        byte[] source = File.ReadAllBytes(TestFixtures.PublicCasePath(AutomaticTitleFixture));
+        byte[] cached = RenderTitle(savedCell, savedText);
+        TestAssert.True(HasTitle(cached), "The styled explicit title must paint with its own font.");
+        TestAssert.True(cached.AsSpan().SequenceEqual(RenderTitle(savedCell)),
+            "The same saved local text must preserve explicit title styling, layout, and complete PDF.");
+        TestAssert.True(cached.AsSpan().SequenceEqual(RenderTitle("'Sheet1'!$C$1", " ")),
+            "An unusable cache must allow the quoted local worksheet to supply its saved title.");
+
+        const string authoredText = "Published forecast";
+        byte[] authoredCache = RenderTitle(savedCell, authoredText);
+        TestAssert.True(HasTitle(authoredCache) && !authoredCache.AsSpan().SequenceEqual(cached) &&
+            authoredCache.AsSpan().SequenceEqual(RenderTitle("Sheet1!$Z$99", authoredText)),
+            "A distinct cached title must retain authority independent of the workbook value.");
+
+        foreach (string? formula in new[]
         {
-            using var input = new MemoryStream();
-            input.Write(source);
-            input.Position = 0;
-            if (edit is not null)
-            {
-                using var package = new ZipArchive(input, ZipArchiveMode.Update, leaveOpen: true);
-                const string chartPart = "ppt/charts/chart1.xml";
-                ZipArchiveEntry entry = package.GetEntry(chartPart)!;
-                XDocument xml;
-                using (Stream stream = entry.Open())
-                    xml = XDocument.Load(stream);
-                edit(xml.Root!.Element(c + "chart")!);
-                entry.Delete();
-                using Stream replacement = package.CreateEntry(chartPart).Open();
-                xml.Save(replacement, SaveOptions.DisableFormatting);
-            }
-            input.Position = 0;
-            using var output = new MemoryStream();
-            OoxPdfConverter.Convert(input, output, new OoxPdfOptions
-            {
-                InputKind = OoxPdfInputKind.Pptx,
-                FontResolver = new TestFaceFontResolver()
-            });
-            return output.ToArray();
+            null, "Sheet1!$A$1", "Sheet1!$Z$99", "[Other.xlsx]Sheet1!$C$1",
+            "Sheet1!$C$1:$D$1", "Sheet1!$C$1,Sheet1!$C$1", "NotAReference"
+        })
+        {
+            TestAssert.True(!HasTitle(RenderTitle(formula)),
+                $"An unresolved explicit title must not use the unrelated series name: {formula ?? "<missing>"}");
         }
 
-        static bool HasTitle(byte[] pdf) => Regex.IsMatch(Encoding.ASCII.GetString(pdf), @"/CT[0-9]+ [0-9.]+ Tf");
+        byte[] RenderTitle(string? formula, string? cache = null) => RenderAutomaticTitleFixture(source, chart =>
+        {
+            XNamespace c = OoxNamespaces.ChartNamespace;
+            XNamespace a = OoxNamespaces.DrawingNamespace;
+            chart.AddFirst(new XElement(c + "title",
+                new XElement(c + "tx", new XElement(c + "strRef",
+                    formula is null ? null : new XElement(c + "f", formula),
+                    cache is null ? null : new XElement(c + "strCache",
+                        new XElement(c + "ptCount", new XAttribute("val", 1)),
+                        new XElement(c + "pt", new XAttribute("idx", 0), new XElement(c + "v", cache))))),
+                new XElement(c + "overlay", new XAttribute("val", 0)),
+                new XElement(c + "txPr", new XElement(a + "bodyPr"), new XElement(a + "lstStyle"),
+                    new XElement(a + "p", new XElement(a + "pPr", new XElement(a + "defRPr",
+                        new XAttribute("sz", 1500)))))));
+        });
     }
+
+    private static byte[] RenderAutomaticTitleFixture(byte[] source, Action<XElement>? edit = null)
+    {
+        using var input = new MemoryStream();
+        input.Write(source);
+        input.Position = 0;
+        if (edit is not null)
+        {
+            using var package = new ZipArchive(input, ZipArchiveMode.Update, leaveOpen: true);
+            const string chartPart = "ppt/charts/chart1.xml";
+            ZipArchiveEntry entry = package.GetEntry(chartPart)!;
+            XDocument xml;
+            using (Stream stream = entry.Open())
+                xml = XDocument.Load(stream);
+            edit(xml.Root!.Element(OoxNamespaces.ChartNamespace + "chart")!);
+            entry.Delete();
+            using Stream replacement = package.CreateEntry(chartPart).Open();
+            xml.Save(replacement, SaveOptions.DisableFormatting);
+        }
+        input.Position = 0;
+        using var output = new MemoryStream();
+        OoxPdfConverter.Convert(input, output, new OoxPdfOptions
+        {
+            InputKind = OoxPdfInputKind.Pptx,
+            FontResolver = new TestFaceFontResolver()
+        });
+        return output.ToArray();
+    }
+
+    private static bool HasTitle(byte[] pdf) => Regex.IsMatch(Encoding.ASCII.GetString(pdf), @"/CT[0-9]+ [0-9.]+ Tf");
 
     public static void PptxInferredTitleDefaultsMatchIndependentOfficeSizes()
     {
