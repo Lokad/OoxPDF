@@ -10,72 +10,90 @@ internal static class PptxPlaceholderMatcher
 
     internal static IReadOnlyList<XElement> FindInheritedPlaceholderShapes(XElement shape, IReadOnlyList<XDocument> placeholderSources)
     {
-        XElement? placeholder = shape
-            .Element(PresentationNamespace + "nvSpPr")
-            ?.Element(PresentationNamespace + "nvPr")
-            ?.Element(PresentationNamespace + "ph");
+        XElement? placeholder = ReadPlaceholder(shape.Element(PresentationNamespace + "nvSpPr"));
         if (placeholder is null)
         {
             return [];
         }
 
         var matches = new List<XElement>();
-        string? type = (string?)placeholder.Attribute("type");
-        string? index = (string?)placeholder.Attribute("idx");
-        bool hasNumericIndex = uint.TryParse(index.AsSpan().Trim(), NumberStyles.None,
-            CultureInfo.InvariantCulture, out uint numericIndex);
         foreach (XDocument source in placeholderSources)
         {
-            if (PptxSceneBuilder.GetShapeTree(source) is { } tree && FindMatchingPlaceholderShape(tree) is { } match)
+            if (PptxSceneBuilder.GetShapeTree(source) is { } tree &&
+                FindMatchingPlaceholderShape(tree, placeholder, requireIndex: false) is { } match)
                 matches.Add(match);
         }
 
         return matches;
+    }
 
-        XElement? FindMatchingPlaceholderShape(XElement tree)
+    internal static XElement? FindPictureLayoutPlaceholder(XElement picture, IReadOnlyList<XDocument> placeholderSources)
+    {
+        XElement? placeholder = ReadPlaceholder(picture.Element(PresentationNamespace + "nvPicPr"));
+        if (placeholder is null)
         {
-            XElement? indexMatch = null;
-            XElement? typeMatch = null;
-            string normalizedType = NormalizePlaceholderType(type);
-            foreach (XElement candidate in EnumerateShapes(tree))
+            return null;
+        }
+
+        foreach (XDocument source in placeholderSources)
+        {
+            if (source.Root?.Name == PresentationNamespace + "sldLayout" && PptxSceneBuilder.GetShapeTree(source) is { } tree)
+                return FindMatchingPlaceholderShape(tree, placeholder, requireIndex: true);
+        }
+
+        return null;
+    }
+
+    private static XElement? FindMatchingPlaceholderShape(XElement tree, XElement placeholder, bool requireIndex)
+    {
+        string? type = (string?)placeholder.Attribute("type");
+        string? index = (string?)placeholder.Attribute("idx");
+        bool hasNumericIndex = uint.TryParse(index.AsSpan().Trim(), NumberStyles.None,
+            CultureInfo.InvariantCulture, out uint numericIndex);
+        // A picture without its own frame needs a layout owner with a valid index.
+        // Keep the text placeholder matcher's existing type and malformed-index recovery.
+        if (requireIndex && (!hasNumericIndex || numericIndex == uint.MaxValue))
+        {
+            return null;
+        }
+
+        XElement? indexMatch = null;
+        XElement? typeMatch = null;
+        string normalizedType = NormalizePlaceholderType(type);
+        foreach (XElement candidate in EnumerateShapes(tree))
+        {
+            XElement? candidatePlaceholder = ReadPlaceholder(candidate.Element(PresentationNamespace + "nvSpPr"));
+            if (candidatePlaceholder is null)
             {
-                XElement? candidatePlaceholder = candidate
-                    .Element(PresentationNamespace + "nvSpPr")
-                    ?.Element(PresentationNamespace + "nvPr")
-                    ?.Element(PresentationNamespace + "ph");
-                if (candidatePlaceholder is null)
-                {
-                    continue;
-                }
-
-                string? candidateType = (string?)candidatePlaceholder.Attribute("type");
-                string? candidateIndex = (string?)candidatePlaceholder.Attribute("idx");
-                // Keep absent/malformed recovery unchanged. Valid unsigned
-                // indices compare by value; their authored spelling survives.
-                bool sameIndex = index is not null && (candidateIndex == index ||
-                    hasNumericIndex && uint.TryParse(candidateIndex.AsSpan().Trim(), NumberStyles.None,
-                        CultureInfo.InvariantCulture, out uint candidateNumericIndex) && candidateNumericIndex == numericIndex);
-                bool exactType = type is not null && candidateType == type;
-                bool sameType = NormalizePlaceholderType(candidateType) == normalizedType;
-                if (sameIndex && exactType)
-                {
-                    return candidate;
-                }
-
-                if (sameIndex)
-                {
-                    indexMatch ??= candidate;
-                }
-
-                if (sameType)
-                {
-                    typeMatch ??= candidate;
-                }
+                continue;
             }
 
-            return indexMatch ?? typeMatch;
+            string? candidateType = (string?)candidatePlaceholder.Attribute("type");
+            string? candidateIndex = (string?)candidatePlaceholder.Attribute("idx");
+            bool sameIndex = index is not null && (candidateIndex == index ||
+                hasNumericIndex && uint.TryParse(candidateIndex.AsSpan().Trim(), NumberStyles.None,
+                    CultureInfo.InvariantCulture, out uint candidateNumericIndex) && candidateNumericIndex == numericIndex);
+            if (sameIndex && type is not null && candidateType == type)
+            {
+                return candidate;
+            }
+
+            if (sameIndex)
+            {
+                indexMatch ??= candidate;
+            }
+
+            if (!requireIndex && NormalizePlaceholderType(candidateType) == normalizedType)
+            {
+                typeMatch ??= candidate;
+            }
         }
+
+        return indexMatch ?? typeMatch;
     }
+
+    private static XElement? ReadPlaceholder(XElement? nonVisualProperties) =>
+        nonVisualProperties?.Element(PresentationNamespace + "nvPr")?.Element(PresentationNamespace + "ph");
 
     // Template placeholders can provide defaults even when their own paint is
     // suppressed. Walk drawing groups without entering unrelated markup.

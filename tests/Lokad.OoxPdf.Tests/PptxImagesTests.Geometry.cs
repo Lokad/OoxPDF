@@ -14,6 +14,89 @@ internal static partial class PptxImagesTests
     private static string PictureGeometryCase(string name) => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
         "..", "..", "..", "Cases", "PictureGeometry", name + ".pptx"));
 
+    public static void PptxPicturePlaceholderInheritsMatchingLayoutFrame()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        const string layoutPart = "ppt/slideLayouts/slideLayout7.xml";
+        const string relationshipsPart = "ppt/slides/_rels/slide1.xml.rels";
+        const string uri = "https://example.invalid/picture-frame";
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace r = OoxNamespaces.RelationshipsNamespace;
+        var source = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        using (var archive = ZipFile.OpenRead(TestFixtures.PublicCasePath("pptx-ladder-08-shape-picture-zorder.pptx")))
+        {
+            foreach (ZipArchiveEntry entry in archive.Entries)
+            {
+                using var input = entry.Open();
+                using var payload = new MemoryStream();
+                input.CopyTo(payload);
+                source.Add(entry.FullName, payload.ToArray());
+            }
+        }
+
+        PdfPage direct = Render(null, 914400);
+        PdfPage inherited = Render("42", null);
+        TestAssert.Equal(direct.Content, inherited.Content);
+        AssertPictureFrame(direct, 72);
+        AssertPictureFrame(inherited, 72);
+        AssertPictureFrame(Render("42", 1143000), 90);
+        PdfPage unmatched = Render("43", null);
+        TestAssert.Equal(0, unmatched.Images.Count);
+        TestAssert.Equal(0, unmatched.Annotations.Count);
+
+        PdfPage Render(string? placeholderIndex, int? localX)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            XDocument slide = ReadXml(slidePart);
+            XElement picture = slide.Descendants(p + "pic").Single();
+            XElement nonVisual = picture.Element(p + "nvPicPr")!;
+            nonVisual.Element(p + "cNvPr")!.Add(new XElement(a + "hlinkClick", new XAttribute(r + "id", "frameLink")));
+            XElement transform = picture.Element(p + "spPr")!.Element(a + "xfrm")!;
+            if (placeholderIndex is not null)
+            {
+                nonVisual.Element(p + "nvPr")!.Add(Placeholder(placeholderIndex));
+                XDocument layout = ReadXml(layoutPart);
+                layout.Descendants(p + "spTree").Single().Add(new XElement(p + "sp",
+                    new XElement(p + "nvSpPr", new XElement(p + "cNvPr", new XAttribute("id", 99), new XAttribute("name", "Picture placeholder")),
+                        new XElement(p + "cNvSpPr"), new XElement(p + "nvPr", Placeholder("42"))),
+                    new XElement(p + "spPr", new XElement(transform))));
+                parts[layoutPart] = TestFixtures.Utf8(layout.ToString());
+            }
+            if (localX is { } x)
+                transform.Element(a + "off")!.SetAttributeValue("x", x);
+            else
+                transform.Remove();
+            parts[slidePart] = TestFixtures.Utf8(slide.ToString());
+
+            XDocument relationships = ReadXml(relationshipsPart);
+            XElement root = relationships.Root!;
+            root.Add(new XElement(root.Name.Namespace + "Relationship", new XAttribute("Id", "frameLink"),
+                new XAttribute("Type", r.NamespaceName + "/hyperlink"), new XAttribute("Target", uri),
+                new XAttribute("TargetMode", "External")));
+            parts[relationshipsPart] = TestFixtures.Utf8(relationships.ToString());
+            using var package = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(package);
+        }
+
+        XDocument ReadXml(string name)
+        {
+            using var stream = new MemoryStream(source[name]);
+            return XDocument.Load(stream);
+        }
+
+        XElement Placeholder(string index) => new(p + "ph", new XAttribute("type", "pic"), new XAttribute("idx", index));
+
+        static void AssertPictureFrame(PdfPage page, int left)
+        {
+            string image = page.Images.Single().ResourceName;
+            TestAssert.Contains(FormattableString.Invariant($"144 0 0 72 {left} 396 cm /{image} Do"), NormalizeGeometryContent(page.Content));
+            PdfLinkAnnotation link = page.Annotations.Single();
+            TestAssert.Equal(uri, link.Uri);
+            TestAssert.Equal(new PdfRectangle(left, 396, 144, 72), new PdfRectangle(link.X, link.Y, link.Width, link.Height));
+        }
+    }
+
     public static void PptxPictureGeometrySceneRetainsPresetAndAdjustmentOwners()
     {
         string path = PictureGeometryCase("picture-geometry-controls");

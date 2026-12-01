@@ -291,7 +291,7 @@ internal sealed partial class PptxSceneBuilder
                 IsPlaceholder(child),
                 kind == PptxSceneNodeKind.UnknownGraphicFrame && IsSmartArtGraphicData(GetGraphicData(child)),
                 ReadHyperlinkClick(nonVisualProperties),
-                ReadBounds(child),
+                ReadBounds(child, placeholderSources),
                 kind is PptxSceneNodeKind.Shape or PptxSceneNodeKind.Connector ? ReadShape(child, theme, colorMap, package, relationships) : null,
                 ReadTextBody(child, placeholderSources, defaultTextStyle),
                 kind == PptxSceneNodeKind.Picture ? ReadPicture(child, theme, colorMap, package, relationships, cancellationToken) : null,
@@ -408,7 +408,7 @@ internal sealed partial class PptxSceneBuilder
             ?.Element(PresentationNamespace + "ph") is not null;
     }
 
-    private static PptxSceneBounds? ReadBounds(XElement element)
+    private static PptxSceneBounds? ReadBounds(XElement element, IReadOnlyList<XDocument> placeholderSources)
     {
         XElement? transform = element
             .Element(PresentationNamespace + "spPr")?
@@ -416,6 +416,11 @@ internal sealed partial class PptxSceneBuilder
             element.Element(PresentationNamespace + "grpSpPr")?
                 .Element(DrawingNamespace + "xfrm") ??
             element.Element(PresentationNamespace + "xfrm");
+        if (transform is null && element.Name == PresentationNamespace + "pic")
+        {
+            XElement? layoutPlaceholder = PptxPlaceholderMatcher.FindPictureLayoutPlaceholder(element, placeholderSources);
+            transform = layoutPlaceholder?.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "xfrm");
+        }
         if (transform is null)
         {
             return null;
