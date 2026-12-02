@@ -120,13 +120,9 @@ internal sealed partial class DocxLayoutEngine
     private static bool IsEligibleTableMinimumCell(
         DocxTable table, DocxTableRow row, DocxTableCell cell, IDocxTextMeasurer? measurer)
     {
-        // Explicit automatic height ignores its authored value, as does row measurement.
-        if (row.HeightPoints is { } height &&
-            !string.Equals(row.HeightRuleValue, "auto", StringComparison.OrdinalIgnoreCase) &&
-            (!(height > 0d) || !double.IsFinite(height) ||
-            row.HeightRuleValue is not null &&
-            !string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(row.HeightRuleValue, "atLeast", StringComparison.OrdinalIgnoreCase)))
+        if (row.HeightPoints is not null &&
+            !HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) &&
+            !HasPositiveDeclaredRowHeight(row))
             return false;
         if (row.IsHeader ||
             table.Revisions.Count != 0 || row.Revisions.Count != 0 || cell.Revisions.Count != 0 ||
@@ -172,19 +168,22 @@ internal sealed partial class DocxLayoutEngine
     }
 
     internal static bool HasMinimumTableRowHeight(double? height, string? rule) =>
-        height is double minimum && double.IsFinite(minimum) && minimum >= 0d &&
-        (rule is null || string.Equals(rule, "atLeast", StringComparison.OrdinalIgnoreCase));
+        height is double minimum && double.IsFinite(minimum) && minimum > 0d &&
+        IsMinimumTableRowHeightRule(rule);
+
+    private static bool IsMinimumTableRowHeightRule(string? rule) =>
+        rule is null || string.Equals(rule, "atLeast", StringComparison.OrdinalIgnoreCase);
 
     private static bool HasPositiveDeclaredRowHeight(DocxTableRow row) =>
         row.HeightPoints is > 0d && double.IsFinite(row.HeightPoints.Value) &&
         (string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase) ||
             HasMinimumTableRowHeight(row.HeightPoints, row.HeightRuleValue));
 
-    internal static bool HasAutomaticTableRowHeight(double? height, string? rule)
-    {
-        return (height is null && rule is null) ||
-            string.Equals(rule, "auto", StringComparison.OrdinalIgnoreCase);
-    }
+    // A zero minimum leaves the row free to size and split at its content boundaries.
+    internal static bool HasAutomaticTableRowHeight(double? height, string? rule) =>
+        (height is null && rule is null) ||
+        (height == 0d && IsMinimumTableRowHeightRule(rule)) ||
+        string.Equals(rule, "auto", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsEligibleAutomaticMinimumTable(
         DocxTable table, IDocxTextMeasurer? measurer, double fixedScale, bool allowGrid)

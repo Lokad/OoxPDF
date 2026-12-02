@@ -2532,16 +2532,14 @@ internal sealed partial class DocxLayoutEngine
             return exact;
         }
 
-        double declaredHeight = string.Equals(row.HeightRuleValue, "auto", StringComparison.OrdinalIgnoreCase)
-            ? 0d
-            : row.HeightPoints ?? 0d;
-        // Declared minima and exact heights share the source-to-print scale;
-        // measured child frames already carry their physical dimensions.
-        if (HasMinimumTableRowHeight(row.HeightPoints, row.HeightRuleValue))
-            declaredHeight *= fixedScale;
-        if (row.HeightPoints is not null &&
-            !string.Equals(row.HeightRuleValue, "auto", StringComparison.OrdinalIgnoreCase))
+        double declaredHeight = 0d;
+        if (row.HeightPoints is { } sourceHeight &&
+            !HasAutomaticTableRowHeight(sourceHeight, row.HeightRuleValue))
         {
+            // A declared minimum uses the source-to-print scale. Measured
+            // child frames already carry their physical dimensions.
+            declaredHeight = HasMinimumTableRowHeight(sourceHeight, row.HeightRuleValue)
+                ? sourceHeight * fixedScale : sourceHeight;
             declaredHeight += ResolveTableRowTopPadding(row, fixedScale) + declaredBottomMarginAdvance;
         }
 

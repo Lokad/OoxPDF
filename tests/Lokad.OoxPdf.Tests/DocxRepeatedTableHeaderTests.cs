@@ -354,10 +354,10 @@ internal static class DocxRepeatedTableHeaderTests
     public static void DocxSplitTableRowKeepsPictureClickTargetInCompleteChildRows()
     {
         AssertSplitTableRowKeepsPictureClickTarget(childRowCount: 1);
-        AssertSplitTableRowKeepsPictureClickTarget(childRowCount: 13);
+        AssertSplitTableRowKeepsPictureClickTarget(childRowCount: 13, checkZeroMinimum: true);
     }
 
-    private static void AssertSplitTableRowKeepsPictureClickTarget(int childRowCount)
+    private static void AssertSplitTableRowKeepsPictureClickTarget(int childRowCount, bool checkZeroMinimum = false)
     {
         const string uri = "https://example.invalid/public-picture";
         var resolver = new PortableRenderingTests.PinnedResolver();
@@ -365,8 +365,9 @@ internal static class DocxRepeatedTableHeaderTests
         {
             var mode = geometry == OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
                 ? OoxPdfDocxMarkupMode.Final : OoxPdfDocxMarkupMode.AllMarkup;
-            var source = DocxInlineCompositionTests.ReadMutation("InlineBoxMath/inline-picture-link-properties-cell",
-                mode, false, false, (xml, w, _) =>
+            DocxDocument Read(bool zeroMinimum = false) =>
+                DocxInlineCompositionTests.ReadMutation("InlineBoxMath/inline-picture-link-properties-cell",
+                    mode, false, false, (xml, w, _) =>
                 {
                     var body = xml.Root!.Element(w + "body")!;
                     var section = body.Element(w + "sectPr")!;
@@ -390,9 +391,12 @@ internal static class DocxRepeatedTableHeaderTests
                     var table = TableWithRows([
                         new XElement(w + "tr", new XElement(w + "trPr", new XElement(w + "tblHeader")),
                             new XElement(w + "tc", Paragraph(new XElement(w + "t", "Repeated heading")))),
-                        new XElement(w + "tr", new XElement(w + "tc",
-                            Labels("Body alpha", "Body bravo", "Body charlie"), content,
-                            Labels("Body delta", "Body echo", "Body foxtrot", "Body golf")))]);
+                        new XElement(w + "tr",
+                            zeroMinimum ? new XElement(w + "trPr", new XElement(w + "trHeight",
+                                new XAttribute(w + "val", "0"), new XAttribute(w + "hRule", "atLeast"))) : null,
+                            new XElement(w + "tc",
+                                Labels("Body alpha", "Body bravo", "Body charlie"), content,
+                                Labels("Body delta", "Body echo", "Body foxtrot", "Body golf")))]);
                     body.ReplaceNodes(Labels("Opening narrative", "Context ahead"), table, Labels("Ending narrative"), section);
 
                     XElement TableWithRows(IEnumerable<XElement> rows) => new(w + "tbl",
@@ -405,7 +409,7 @@ internal static class DocxRepeatedTableHeaderTests
                         new XElement(w + "r", content));
                 });
             var renderer = new DocxRenderer(resolver, mode, geometry);
-            var pages = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+            var pages = renderer.RenderPagesAsync(Read(), null, default).ToBlockingEnumerable().ToArray();
             TestAssert.True(pages.Length > 1, "The linked picture belongs to a paginated table.");
             var owner = pages.Skip(1).Single(page => page.Images.Count != 0);
             string imagePaint = "/" + owner.Images.Single().ResourceName + " Do";
@@ -415,6 +419,15 @@ internal static class DocxRepeatedTableHeaderTests
             TestAssert.True(Math.Abs(link.X - paint.Transform.M31) < .002d && Math.Abs(link.Y - paint.Transform.M32) < .002d &&
                 Math.Abs(link.Width - paint.Transform.M11) < .002d && Math.Abs(link.Height - paint.Transform.M22) < .002d,
                 "The annotation matches the emitted image on its continuation page.");
+            if (checkZeroMinimum)
+            {
+                var minimum = renderer.RenderPagesAsync(Read(zeroMinimum: true), null, default).ToBlockingEnumerable().ToArray();
+                TestAssert.Equal(pages.Length, minimum.Length);
+                for (int index = 0; index < pages.Length; index++)
+                    TestAssert.True(pages[index].Content == minimum[index].Content &&
+                        pages[index].Annotations.SequenceEqual(minimum[index].Annotations),
+                        "A zero row minimum preserves page content and the complete picture link.");
+            }
         }
     }
 
