@@ -469,17 +469,37 @@ internal static class DocxMarkupTests
         foreach (int wordCount in new[] { 68, 72, 76, 80, 84 })
         {
             DocxDocument automatic = WithRules(DocxParagraphKeepRules.Empty);
-            DocxTableRowSnapshot[] fragments = renderer.InspectLayout(automatic).Pages.SelectMany(page => page.TableRows).ToArray();
+            DocxLayoutSnapshot automaticLayout = renderer.InspectLayout(automatic);
+            DocxTableRowSnapshot[] fragments = automaticLayout.Pages.SelectMany(page => page.TableRows).ToArray();
             if (fragments.Length != 2 || fragments[1].TextLineCount != 1) continue;
             checkedSingleContinuation = true;
             DocxTableRowSnapshot[] explicitOff = renderer.InspectLayout(WithRules(DocxParagraphKeepRules.Empty with
                 { WidowControl = false })).Pages.SelectMany(page => page.TableRows).ToArray();
             TestAssert.Equal(2, explicitOff.Length);
             TestAssert.Equal(1, explicitOff[1].TextLineCount);
+
+            var automaticPages = renderer.RenderPagesAsync(automatic, null, default).ToBlockingEnumerable().ToArray();
+            TestAssert.Equal(wordCount, automaticPages.Sum(page =>
+                Regex.Matches(DocxPageFootnoteNumberingTests.DecodeText(page), "AAA").Count));
+            foreach (bool keepLines in new[] { false, true })
+            {
+                DocxDocument authored = WithRules(DocxParagraphKeepRules.Empty with { KeepLines = keepLines });
+                DocxLayoutSnapshot authoredLayout = renderer.InspectLayout(authored);
+                var authoredPages = renderer.RenderPagesAsync(authored, null, default).ToBlockingEnumerable().ToArray();
+                TestAssert.Equal(automaticLayout.Pages.Count, authoredLayout.Pages.Count);
+                TestAssert.Equal(automaticPages.Length, authoredPages.Length);
+                for (int page = 0; page < automaticPages.Length; page++)
+                {
+                    TestAssert.True(automaticLayout.Pages[page].TableRows.Select(row => (row.FragmentIndex, row.TextLineCount))
+                        .SequenceEqual(authoredLayout.Pages[page].TableRows.Select(row => (row.FragmentIndex, row.TextLineCount))),
+                        "Cell keepLines must preserve each fragment's physical page and complete lines.");
+                    TestAssert.Equal(automaticPages[page].Content, authoredPages[page].Content);
+                }
+            }
+
             foreach (DocxParagraphKeepRules rules in new[]
             {
                 DocxParagraphKeepRules.Empty with { WidowControl = true },
-                DocxParagraphKeepRules.Empty with { KeepLines = true },
                 DocxParagraphKeepRules.Empty with { KeepNext = true }
             })
             {
@@ -494,7 +514,7 @@ internal static class DocxMarkupTests
                 else
                 {
                     TestAssert.True(protectedRows.Length == 1 && protectedRows[0].FragmentCount == 1,
-                        "Explicit keep policies retain their atomic row fallback.");
+                        "Explicit keepNext retains its atomic row fallback.");
                     // This 26-line atomic row exceeds a complete printed body.
                     // Its existing overflow fallback does not give the following
                     // paragraph additional capacity below that body boundary.

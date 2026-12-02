@@ -3533,6 +3533,7 @@
   ],
   "docx-oversized-kept-cell-content": [
       "DocxUnfitCellKeepNextGroups",
+      "=DocxReviewTablePaginationHonorsExplicitKeepAndWidowRules",
       "DocxCellKeepGroupsRespectEmptyContentAfterHeadersAndPadding",
       "DocxFittingKeptCellParagraphs",
       "=DocxFittingCellKeepLinesPreservesSourceBoundaries",
