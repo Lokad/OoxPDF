@@ -101,6 +101,7 @@ internal sealed record DocxMathDelimiter(IReadOnlyList<DocxMathRow> Arguments) :
 internal sealed record DocxMathNary(DocxMathRow Body, DocxMathRow Subscript, DocxMathRow Superscript) : DocxMathNode, IDocxMathControl
 {
     public string? CharacterValue { get; init; }
+    public string Character => CharacterValue ?? "\u222B";
     public string? LimitLocationValue { get; init; }
     public bool? GrowValue { get; init; }
     public bool? SubscriptHiddenValue { get; init; }

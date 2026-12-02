@@ -2,9 +2,11 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Fonts;
+using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -14,6 +16,41 @@ internal static partial class DocxInlineCompositionTests
     {
         if (!OperatingSystem.IsWindows()) TestAssert.Skip("Independent display-integral origins require installed Windows fonts.");
         CheckDisplayIntegrals(null);
+    }
+
+    public static void DocxMathNaryOmittedCharacterPreservesAdjacentIntegral()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var (authored, authoredDiagnostics) = Render();
+            var (omitted, omittedDiagnostics) = Render((character, _) => character.Remove());
+            AssertMathContentControlPages([authored], [omitted]);
+            TestAssert.True(authoredDiagnostics.SequenceEqual(omittedDiagnostics) &&
+                omittedDiagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_EQUATION") &&
+                omittedDiagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"),
+                "Omitting the integral character preserves the complete row and its diagnostic disposition.");
+            TestAssert.Equal(13, PortableRenderingTests.ReadPaintedSourceLabel(omitted,
+                "a\u2211xni=1\u222Bx10=b", mathOnly: true).Count);
+
+            foreach (string? value in new string?[] { null, string.Empty })
+            {
+                var (empty, diagnostics) = Render((character, math) => character.SetAttributeValue(math + "val", value));
+                TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_UNSUPPORTED_EQUATION") &&
+                    empty.Fonts.All(font => !font.ResourceName.StartsWith("Eq", StringComparison.Ordinal)),
+                    "A present empty character retains the existing fallback for the equation.");
+                PortableRenderingTests.ReadPaintedSourceLabels(empty, ["Before formula:", "after formula.", "Following prose."]);
+            }
+
+            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(Action<XElement, XNamespace>? change = null)
+            {
+                var document = ReadMutation("docx-omml-nary-row-inline-adjacent-integral", mode, false, false,
+                    change is null ? null : (xml, _, math) => change(xml.Descendants(math + "nary").Last()
+                        .Element(math + "naryPr")!.Element(math + "chr")!, math));
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                return (renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single(), diagnostics);
+            }
+        }
     }
 
     public static void DocxInlineCompositionMultipleIntegralsKeepIndependentWordPlacementsAndFlow()

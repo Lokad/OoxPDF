@@ -45,7 +45,7 @@ internal static partial class DocxMathLayout
     {
         DocxMathRadical => [0x221A],
         DocxMathFraction { TypeValue: "skw" } => [0x2044],
-        DocxMathNary { CharacterValue: { Length: > 0 } character } => [Rune.GetRuneAt(character, 0).Value],
+        DocxMathNary { Character: { Length: > 0 } character } => [Rune.GetRuneAt(character, 0).Value],
         DocxMathDelimiter delimiter => (delimiter.BeginCharacter + delimiter.EndCharacter +
             (delimiter.Arguments.Count > 1 ? delimiter.SeparatorCharacter : string.Empty)).EnumerateRunes()
             .Select(rune => rune.Value).Distinct().ToArray(),

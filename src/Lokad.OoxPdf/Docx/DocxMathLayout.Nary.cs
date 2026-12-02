@@ -16,7 +16,7 @@ internal static partial class DocxMathLayout
     private static DocxMathNary? GetSupportedNary(DocxMathNode? node, DocxEquation equation, CancellationToken token) =>
         node is DocxMathNary
         { HasUnsupportedProperties: false, LimitLocationValue: null or "undOvr" or "subSup" } nary &&
-        (nary.CharacterValue is "\u2211" or "\u220F" || IsSupportedIntegral(nary.CharacterValue)) &&
+        (nary.Character is "\u2211" or "\u220F" || IsSupportedIntegral(nary.Character)) &&
         NaryLimitLocation(equation, nary) is "undOvr" or "subSup" &&
         (nary.SubscriptHiddenValue != true || SupportsHiddenNaryArgument(nary.Subscript,
             nary.SuperscriptHiddenValue == true ? nary.Body : nary.Superscript, token)) &&
@@ -24,7 +24,7 @@ internal static partial class DocxMathLayout
         (nary.ControlText is null || DocxMathRowLayout.HasSupportedTextFormatting(nary.ControlText, allowBold: false)) ? nary : null;
 
     private static string? NaryLimitLocation(DocxEquation equation, DocxMathNary nary) =>
-        nary.LimitLocationValue ?? (IsSupportedIntegral(nary.CharacterValue)
+        nary.LimitLocationValue ?? (IsSupportedIntegral(nary.Character)
             ? equation.LimitSettings.UnsupportedIntegral ? null : equation.LimitSettings.IntegralValue ?? "subSup"
             : equation.LimitSettings.UnsupportedNary ? null : equation.LimitSettings.NaryValue ?? "undOvr");
 
@@ -118,7 +118,7 @@ internal static partial class DocxMathLayout
             upperRow is not null &&
             (!TryMeasureScriptArgument(upperRow, resolveFont, font, size, token, out upper, out fallback) || upper is null))
         { fallback ??= "UnsupportedMathNaryLimit"; return false; }
-        int point = char.ConvertToUtf32(nary.CharacterValue!, 0);
+        int point = char.ConvertToUtf32(nary.Character, 0);
         ushort canonical = font.MapCodePoint(point);
         double glyphSize = OfficePdfTextEmissionProfile.FontSize(size), scale = glyphSize / font.UnitsPerEm;
         // Office also applies the font's subformula minimum to display
