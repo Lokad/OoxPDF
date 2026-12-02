@@ -1776,18 +1776,41 @@ internal static partial class PortableRenderingTests
 
     public static void PortableRenderingPptxPreservesCompositeChartAndText()
     {
-        var package = OoxPackage.Open(Case("pptx-ladder-11-composite-chart-port.pptx"), default);
-        var document = new PptxReader().Read(package, default);
-        var diagnostics = new List<OoxPdfDiagnostic>();
-        var pages = new PptxRenderer(new PinnedResolver()).RenderPagesAsync(document, package, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
-        TestAssert.Equal(1, pages.Length);
-        string text = DocxPageFootnoteNumberingTests.DecodeText(pages.Single());
-        TestAssert.Contains("Sales Overview", text);
-        TestAssert.Contains("Category 1", text);
-        TestAssert.Contains("Category 4", text);
-        TestAssert.Contains("Series 3", text);
-        TestAssert.True(pages[0].Content.Contains(" rg", StringComparison.Ordinal), "The composite chart must also paint graphics.");
-        CheckWrittenPages(pages);
+        string fixture = Case("pptx-ladder-11-composite-chart-port.pptx");
+        using (var original = OoxPackage.Open(fixture, default))
+            Check(new PptxReader().Read(original, default), original, "0123456");
+
+        var parts = PptxInheritanceFixture.ReadParts(fixture);
+        foreach (var (format, expectedTicks) in new[] { ("0;0;", "123456"), (";;;", "") })
+        {
+            PptxInheritanceFixture.Edit(parts, "ppt/charts/chart1.xml", chart =>
+            {
+                XElement numberFormat = chart.Descendants(OoxNamespaces.ChartNamespace + "valAx").Single()
+                    .Element(OoxNamespaces.ChartNamespace + "numFmt")!;
+                numberFormat.SetAttributeValue("formatCode", format);
+                numberFormat.SetAttributeValue("sourceLinked", "0");
+            });
+            PptxInheritanceFixture.WithDeck(parts, (document, package) => Check(document, package, expectedTicks));
+        }
+
+        static void Check(PptxDocument document, OoxPackage package, string expectedTicks)
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage page = new PptxRenderer(new PinnedResolver())
+                .RenderPagesAsync(document, package, diagnostics.Add, default).ToBlockingEnumerable().Single();
+            TestAssert.Equal(0, diagnostics.Count);
+            string ticks = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, false, honorActualText: false,
+                fontResourceFilter: IsValueAxis).Select(show => show.Text).Order(StringComparer.Ordinal));
+            TestAssert.Equal(expectedTicks, ticks);
+            string otherText = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, false, honorActualText: false,
+                fontResourceFilter: resource => !IsValueAxis(resource)).Select(show => show.Text));
+            TestAssert.Equal("Sales OverviewCategory 1Category 2Category 3Category 4Series 1Series 2Series 3", otherText);
+            // Twelve plotted columns and three legend swatches remain painted.
+            TestAssert.Equal(15, Regex.Matches(page.Content, @"(?m) rg\r?\n[^\r\n]+ re f\r?$").Count);
+            CheckWrittenPages([page]);
+        }
+
+        static bool IsValueAxis(string resource) => resource.StartsWith("CVA", StringComparison.Ordinal);
     }
 
     public static void PortablePptxInspectionUsesTheRenderingFontSource()

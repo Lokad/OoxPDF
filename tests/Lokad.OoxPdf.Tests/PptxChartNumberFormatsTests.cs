@@ -90,12 +90,19 @@ internal static partial class PptxChartNumberFormatsTests
         TestAssert.Equal("12.3", FormatChartNumber(12.345d, "0.0;-0.0"));
         TestAssert.Equal("-1,235", FormatChartNumber(-1234.6d, "#,##0;-#,##0"));
         TestAssert.Equal("(1,235)", FormatChartNumber(-1234.6d, "#,##0;(#,##0)"));
+        TestAssert.Equal("", FormatChartNumber(-12.345d, "0.00;;"));
     }
 
     public static void PptxChartNumberZeroSectionSelectsThirdPattern()
     {
         TestAssert.Equal("0.0", FormatChartNumber(0d, "0.0;-0.0;0.0"));
         TestAssert.Equal("0.0", FormatChartNumber(0d, "0.0;-0.0"));
+        TestAssert.Equal("", FormatChartNumber(0d, "0.00;;"));
+        TestAssert.Equal("12.35", FormatChartNumber(12.3451d, "0.00;;"));
+        TestAssert.Equal("", FormatChartNumber(7d, ";;;"));
+        TestAssert.Equal("", FormatChartNumber(3d, "[>=5]000;"));
+        TestAssert.Equal("007", FormatChartNumber(7d, "[>=5]000;"));
+        TestAssert.Equal("zero", FormatChartNumber(0d, "0;0;\"zero\""));
     }
 
     public static void PptxChartNumberCommonFormatsKeepExistingBehavior()

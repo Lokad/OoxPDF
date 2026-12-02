@@ -44,7 +44,7 @@ internal sealed partial class PptxRenderer
         // Sections select by condition (first match or unconditional else), else by sign; a fourth text section never applies to numbers (S04).
         string[] sections = SplitChartNumberFormatSections(formatCode);
         int sectionIndex = SelectSectionIndex(sections, value);
-        if (sectionIndex < 0)
+        if (sectionIndex < 0 || sections[sectionIndex].Length == 0)
         {
             return string.Empty;
         }

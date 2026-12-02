@@ -215,6 +215,7 @@ Decimal starts at zero work under the ordinary section rules. The special
   require chart-side caches. Supported Value From Cells labels use
   their chart-side string caches, including under an ignorable namespace
   declaration. A field with a missing cache keeps its saved text.
+  Empty numeric format sections suppress the corresponding chart labels.
 - Complete unique nonnegative series orders resolve within a plot. Missing,
   negative, duplicate or malformed orders retain XML sibling order, preserving
   series identities, explicit styles and data.
