@@ -566,10 +566,9 @@ internal sealed partial class DocxReader
             ((string?)outline?.Attribute("w"), ResolveTextBoxOutlineColorHex(outline));
     }
 
-    // Resolved outline color hex (RRGGBB) for frame stroking.
-    // Solid srgb colors resolve verbatim; presets resolve through the shared table.
-    // Scheme/system colors and transforms stay out (null keeps legacy borderless
-    // rendering) until separately probed.
+    // Resolved opaque outline color hex (RRGGBB) for frame stroking.
+    // Keep the existing sRGB and preset precedence; additional direct color
+    // forms use the shared resolver only without transforms.
     private static string? ResolveTextBoxOutlineColorHex(XElement? outline)
     {
         XElement? solidFill = outline?.Element(DrawingNamespace + "solidFill");
@@ -579,18 +578,19 @@ internal sealed partial class DocxReader
         }
 
         string? srgb = (string?)solidFill.Element(DrawingNamespace + "srgbClr")?.Attribute("val");
-        if (RgbColor.TryParse(srgb, out RgbColor parsed))
+        if (!RgbColor.TryParse(srgb, out RgbColor color) &&
+            !PptxPresetColors.TryResolve((string?)solidFill.Element(DrawingNamespace + "prstClr")?.Attribute("val"), out color))
         {
-            return string.Format(CultureInfo.InvariantCulture, "{0:X2}{1:X2}{2:X2}", parsed.Red, parsed.Green, parsed.Blue);
+            XElement? declaration = solidFill.Elements().FirstOrDefault();
+            if (declaration is null || declaration.Name.Namespace != DrawingNamespace ||
+                declaration.Name.LocalName is not ("scrgbClr" or "hslClr") ||
+                declaration.HasElements || declaration.ElementsAfterSelf().Any() ||
+                !PptxColorResolver.TryReadColorDeclarationWithAlpha(declaration, PptxTheme.Empty, PptxColorMap.Default,
+                    out color, out double alpha) || alpha != 1d)
+                return null;
         }
 
-        string? preset = (string?)solidFill.Element(DrawingNamespace + "prstClr")?.Attribute("val");
-        if (PptxPresetColors.TryResolve(preset, out RgbColor presetColor))
-        {
-            return string.Format(CultureInfo.InvariantCulture, "{0:X2}{1:X2}{2:X2}", presetColor.Red, presetColor.Green, presetColor.Blue);
-        }
-
-        return null;
+        return string.Format(CultureInfo.InvariantCulture, "{0:X2}{1:X2}{2:X2}", color.Red, color.Green, color.Blue);
     }
 
     private static IReadOnlyList<DocxBodyElement> ReadTextBoxBodyElements(

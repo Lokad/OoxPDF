@@ -12,17 +12,32 @@ internal static partial class DocxInlineCompositionTests
 {
     public static void DocxPresetBoxOutlinesMatchNumericPaintInFinalAndReview()
     {
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
             var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
                 : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
-            PdfPage numeric = Render(("srgbClr", "00008B"));
-            PdfPage preset = Render(("prstClr", "dkBlue"));
+            PdfPage numeric = Render(new XElement(a + "srgbClr", new XAttribute("val", "00008B")));
+            PdfPage preset = Render(new XElement(a + "prstClr", new XAttribute("val", "dkBlue")));
             TestAssert.Equal(2, numeric.Content.AsSpan().Count("0 0 0.545 RG"));
             TestAssert.Equal(numeric.Content, preset.Content);
             AssertSourceLabelsPaint(preset, mode, ["BOX TABLE NORTH", "BOX TABLE SOUTH", "INNER BOX LABEL"], "preset outline");
 
-            PdfPage Render((string Element, string Value) stroke)
+            PdfPage green = Render(new XElement(a + "srgbClr", new XAttribute("val", "00FF00")));
+            var linearGreen = new XElement(a + "scrgbClr",
+                new XAttribute("r", "0"), new XAttribute("g", "100000"), new XAttribute("b", "0"));
+            var hslGreen = new XElement(a + "hslClr",
+                new XAttribute("hue", "7200000"), new XAttribute("sat", "100000"), new XAttribute("lum", "50000"));
+            TestAssert.Equal(2, green.Content.AsSpan().Count("0 1 0 RG"));
+            TestAssert.Equal(green.Content, Render(linearGreen).Content);
+            TestAssert.Equal(green.Content, Render(hslGreen).Content);
+
+            var transformed = new XElement(linearGreen);
+            transformed.Add(new XElement(a + "alpha", new XAttribute("val", "0")));
+            PdfPage unsupported = Render(new XElement(a + "schemeClr", new XAttribute("val", "accent1")));
+            TestAssert.Equal(unsupported.Content, Render(transformed).Content);
+
+            PdfPage Render(XElement stroke)
             {
                 var source = ReadFloatingOutlineSource("floating-cell-inline-box", mode, explicitInsets: true, omitOutline: false, stroke);
                 return new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry)
@@ -265,7 +280,7 @@ internal static partial class DocxInlineCompositionTests
     }
 
     private static DocxDocument ReadFloatingOutlineSource(string fixture, OoxPdfDocxMarkupMode mode,
-        bool explicitInsets, bool omitOutline, (string Element, string Value)? stroke = null) =>
+        bool explicitInsets, bool omitOutline, XElement? stroke = null) =>
         ReadMutation("TableGridOrigins/Containers/" + fixture, mode, false, false, (xml, _, _) =>
         {
             XNamespace wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
@@ -278,17 +293,14 @@ internal static partial class DocxInlineCompositionTests
                     body.SetAttributeValue(name, points * 12700);
             }
             if (omitOutline) shape.Element(wps + "spPr")!.Element(a + "ln")!.Remove();
-            if (stroke is { } color)
+            if (stroke is not null)
             {
                 var outlines = xml.Descendants(wps + "wsp")
-                    .Select(box => box.Element(wps + "spPr")!.Element(a + "ln")!.Element(a + "solidFill")!.Elements().Single())
+                    .Select(box => box.Element(wps + "spPr")!.Element(a + "ln")!.Element(a + "solidFill")!)
                     .ToArray();
                 TestAssert.Equal(2, outlines.Length);
-                foreach (var declaration in outlines)
-                {
-                    declaration.Name = a + color.Element;
-                    declaration.SetAttributeValue("val", color.Value);
-                }
+                foreach (var fill in outlines)
+                    fill.ReplaceNodes(new XElement(stroke));
             }
         });
 
