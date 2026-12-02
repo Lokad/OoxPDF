@@ -35,23 +35,26 @@ internal static partial class PptxImagesTests
             }
         }
 
-        PdfPage direct = Render(null, 914400);
+        PdfPage direct = Render(null, 914400, "0", hasSlidePlaceholder: false);
         PdfPage inherited = Render("42", null);
         TestAssert.Equal(direct.Content, inherited.Content);
         AssertPictureFrame(direct, 72);
         AssertPictureFrame(inherited, 72);
-        foreach (var (slideIndex, layoutIndex) in new[] { ("+42", "42"), ("42", "+42") })
+        foreach (var (slideIndex, layoutIndex) in new (string?, string?)[]
+                 { ("+42", "42"), ("42", "+42"), ("0", "0"), (null, "0"), ("0", null), (null, null) })
         {
             PdfPage equivalent = Render(slideIndex, null, layoutIndex);
             TestAssert.Equal(inherited.Content, equivalent.Content);
             AssertPictureFrame(equivalent, 72);
         }
         AssertPictureFrame(Render("42", 1143000), 90);
-        PdfPage unmatched = Render("43", null);
-        TestAssert.Equal(0, unmatched.Images.Count);
-        TestAssert.Equal(0, unmatched.Annotations.Count);
+        AssertNoPicture(Render("43", null));
+        AssertNoPicture(Render("invalid", null, "0"));
+        AssertNoPicture(Render("0", null, "invalid"));
+        AssertNoPicture(Render("4294967295", null, "4294967295"));
+        AssertNoPicture(Render(null, null, "0", hasSlidePlaceholder: false));
 
-        PdfPage Render(string? placeholderIndex, int? localX, string layoutIndex = "42")
+        PdfPage Render(string? placeholderIndex, int? localX, string? layoutIndex = "42", bool hasSlidePlaceholder = true)
         {
             var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
             XDocument slide = ReadXml(slidePart);
@@ -59,16 +62,14 @@ internal static partial class PptxImagesTests
             XElement nonVisual = picture.Element(p + "nvPicPr")!;
             nonVisual.Element(p + "cNvPr")!.Add(new XElement(a + "hlinkClick", new XAttribute(r + "id", "frameLink")));
             XElement transform = picture.Element(p + "spPr")!.Element(a + "xfrm")!;
-            if (placeholderIndex is not null)
-            {
+            if (hasSlidePlaceholder)
                 nonVisual.Element(p + "nvPr")!.Add(Placeholder(placeholderIndex));
-                XDocument layout = ReadXml(layoutPart);
-                layout.Descendants(p + "spTree").Single().Add(new XElement(p + "sp",
-                    new XElement(p + "nvSpPr", new XElement(p + "cNvPr", new XAttribute("id", 99), new XAttribute("name", "Picture placeholder")),
-                        new XElement(p + "cNvSpPr"), new XElement(p + "nvPr", Placeholder(layoutIndex))),
-                    new XElement(p + "spPr", new XElement(transform))));
-                parts[layoutPart] = TestFixtures.Utf8(layout.ToString());
-            }
+            XDocument layout = ReadXml(layoutPart);
+            layout.Descendants(p + "spTree").Single().Add(new XElement(p + "sp",
+                new XElement(p + "nvSpPr", new XElement(p + "cNvPr", new XAttribute("id", 99), new XAttribute("name", "Picture placeholder")),
+                    new XElement(p + "cNvSpPr"), new XElement(p + "nvPr", Placeholder(layoutIndex))),
+                new XElement(p + "spPr", new XElement(transform))));
+            parts[layoutPart] = TestFixtures.Utf8(layout.ToString());
             if (localX is { } x)
                 transform.Element(a + "off")!.SetAttributeValue("x", x);
             else
@@ -91,7 +92,14 @@ internal static partial class PptxImagesTests
             return XDocument.Load(stream);
         }
 
-        XElement Placeholder(string index) => new(p + "ph", new XAttribute("type", "pic"), new XAttribute("idx", index));
+        XElement Placeholder(string? index) => new(p + "ph", new XAttribute("type", "pic"),
+            index is null ? null : new XAttribute("idx", index));
+
+        static void AssertNoPicture(PdfPage page)
+        {
+            TestAssert.Equal(0, page.Images.Count);
+            TestAssert.Equal(0, page.Annotations.Count);
+        }
 
         static void AssertPictureFrame(PdfPage page, int left)
         {

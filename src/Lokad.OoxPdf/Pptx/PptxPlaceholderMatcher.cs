@@ -47,7 +47,9 @@ internal static class PptxPlaceholderMatcher
     private static XElement? FindMatchingPlaceholderShape(XElement tree, XElement placeholder, bool requireIndex)
     {
         string? type = (string?)placeholder.Attribute("type");
-        string? index = (string?)placeholder.Attribute("idx");
+        // Picture frame lookup uses the schema default when a placeholder omits idx.
+        string? defaultIndex = requireIndex ? "0" : null;
+        string? index = (string?)placeholder.Attribute("idx") ?? defaultIndex;
         bool hasNumericIndex = TryReadIndex(index, out uint numericIndex);
         // A picture without its own frame needs a layout owner with a valid index.
         // Keep the text placeholder matcher's existing type and malformed-index recovery.
@@ -68,7 +70,7 @@ internal static class PptxPlaceholderMatcher
             }
 
             string? candidateType = (string?)candidatePlaceholder.Attribute("type");
-            string? candidateIndex = (string?)candidatePlaceholder.Attribute("idx");
+            string? candidateIndex = (string?)candidatePlaceholder.Attribute("idx") ?? defaultIndex;
             bool sameIndex = index is not null && (candidateIndex == index ||
                 hasNumericIndex && TryReadIndex(candidateIndex, out uint candidateNumericIndex) &&
                 candidateNumericIndex == numericIndex);
