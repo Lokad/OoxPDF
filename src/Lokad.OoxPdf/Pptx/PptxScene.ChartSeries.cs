@@ -69,7 +69,8 @@ internal sealed partial class PptxSceneBuilder
                 // A string reference declares text even without its optional cache.
                 UsesOrdinalXValues = plotKind is PptxSceneChartPlotKind.Scatter or PptxSceneChartPlotKind.Bubble &&
                     (xValues is null || xValues.Element(ChartNamespace + "strLit") is not null ||
-                     xValues.Element(ChartNamespace + "strRef") is not null)
+                     xValues.Element(ChartNamespace + "strRef") is not null ||
+                     xValues.Element(ChartNamespace + "multiLvlStrRef") is not null)
             });
         }
 

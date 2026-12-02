@@ -96,6 +96,29 @@ internal static partial class PptxScatterIntervalTests
                 "Series composition must keep the shared source geometry.");
     }
 
+    public static void PptxBubbleTextCacheEncodingKeepsOrdinalCenters()
+    {
+        BubbleCase sample = BubbleCases().Single(c => c.Id == "bubble-query-base");
+        PdfPage flat = Render(multilevel: false);
+        PdfPage layered = Render(multilevel: true);
+        TestAssert.Equal(sample.ExpectedCircles, BubbleCircles(flat).Count(circle => circle.Radius > 8d));
+        TestAssert.Equal(flat.Content, layered.Content);
+
+        PdfPage Render(bool multilevel) => RenderBubble(sample, xml =>
+        {
+            var xValues = xml.Descendants(CurveC + "xVal").Single();
+            var reference = xValues.Element(CurveC + "numRef")!;
+            var numericCache = reference.Element(CurveC + "numCache")!;
+            var cache = new XElement(CurveC + (multilevel ? "multiLvlStrCache" : "strCache"),
+                numericCache.Element(CurveC + "ptCount"));
+            var points = numericCache.Elements(CurveC + "pt");
+            if (multilevel) cache.Add(new XElement(CurveC + "lvl", points));
+            else cache.Add(points);
+            reference.ReplaceWith(new XElement(CurveC + (multilevel ? "multiLvlStrRef" : "strRef"),
+                reference.Element(CurveC + "f"), cache));
+        });
+    }
+
     public static void PptxBubbleMeasuredGeometryAcceptsEquivalentFalseFlags()
     {
         BubbleCase sample = BubbleCases().Single(c => c.Id == "bubble-query-base");

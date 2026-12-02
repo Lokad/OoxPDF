@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Ooxml;
@@ -266,7 +267,19 @@ internal static partial class DocxMathParser
             "bdr" => value is "none" or "nil",
             _ => false
         };
-        return neutral && property.Attributes().All(a => a.IsNamespaceDeclaration || a.Name == WordprocessingNamespace + "val");
+        return neutral && property.Attributes().All(attribute =>
+            attribute.IsNamespaceDeclaration || attribute.Name == WordprocessingNamespace + "val" ||
+            property.Name == WordprocessingNamespace + "bdr" && IsInactiveBorderDetail(attribute));
+
+        // The size, spacing and color describe a border that nil and none
+        // explicitly suppress. Unknown or invalid details still need fallback.
+        static bool IsInactiveBorderDetail(XAttribute attribute) =>
+            attribute.Name.Namespace == WordprocessingNamespace && (attribute.Name.LocalName switch
+            {
+                "sz" or "space" => uint.TryParse(attribute.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _),
+                "color" => attribute.Value == "auto" || attribute.Value.Length == 6 && attribute.Value.All(Uri.IsHexDigit),
+                _ => false
+            });
     }
     // A single control has the same grammar inside an admitted revision wrapper.
     // Role rows and orphan matrix rows still require their actual source parent.

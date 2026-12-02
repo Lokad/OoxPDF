@@ -81,14 +81,39 @@ internal static class PptxScatterSmoothingTests
         XDocument chart = XDocument.Parse(Chart("lineMarker", "0"));
         XNamespace c = chart.Root!.Name.Namespace;
         XElement series = chart.Descendants(c + "ser").Single();
+        XElement marker = series.Element(c + "marker")!;
+        marker.Element(c + "symbol")!.SetAttributeValue("val", "square");
+        marker.Add(new XElement(c + "size", new XAttribute("val", 6)));
+        var sibling = new XElement(series);
+        sibling.Element(c + "idx")!.SetAttributeValue("val", 1);
+        sibling.Element(c + "order")!.SetAttributeValue("val", 1);
+        sibling.Element(c + "marker")!.Element(c + "size")!.SetAttributeValue("val", 8);
+        sibling.Element(c + "xVal")!.Descendants(c + "v").First().Value = "0.5";
+        series.AddAfterSelf(sibling);
+
         XElement xValues = series.Element(c + "xVal")!;
-        // Slot 1 has no Y value. The last point must keep position 3.
-        series.Element(c + "yVal")!.Descendants(c + "pt").ElementAt(1).Remove();
+        XElement yPoints = series.Element(c + "yVal")!.Element(c + "numLit")!;
+        // Slot 1 has no Y value. Five points still occupy their original slots.
+        yPoints.Elements(c + "pt").ElementAt(1).Remove();
+        for (int index = 3; index <= 5; index++)
+        {
+            xValues.Element(c + "numLit")!.Add(new XElement(c + "pt", new XAttribute("idx", index), new XElement(c + "v", index + 1)));
+            yPoints.Add(new XElement(c + "pt", new XAttribute("idx", index), new XElement(c + "v", index)));
+        }
+        chart.Descendants(c + "max").First().SetAttributeValue("val", 7);
         string expected = Render(chart.ToString());
-        xValues.ReplaceNodes(new XElement(c + "strRef", new XElement(c + "f", "Sheet1!$A$2:$A$4"), new XElement(c + "strCache",
-            new XElement(c + "ptCount", new XAttribute("val", 3)),
-            new[] { "2023", "2024", "2025e" }.Select((text, index) =>
-                new XElement(c + "pt", new XAttribute("idx", index), new XElement(c + "v", text))))));
+        TestAssert.Equal(5, Regex.Matches(expected, @"(?m)^[-\d.]+ [-\d.]+ 6 6 re f\r?$").Count);
+        TestAssert.Equal(3, Regex.Matches(expected, @"(?m)^[-\d.]+ [-\d.]+ 8 8 re f\r?$").Count);
+
+        var formula = new XElement(c + "f", "Sheet1!$A$2:$A$7");
+        string[] labels = ["2023", "2024", "2025e", "2026e", "2027e", "2028e"];
+        var pointCount = new XElement(c + "ptCount", new XAttribute("val", labels.Length));
+        var points = labels.Select((text, index) =>
+            new XElement(c + "pt", new XAttribute("idx", index), new XElement(c + "v", text))).ToArray();
+        xValues.ReplaceNodes(new XElement(c + "strRef", formula, new XElement(c + "strCache", pointCount, points)));
+        TestAssert.Equal(expected, Render(chart.ToString()));
+        xValues.ReplaceNodes(new XElement(c + "multiLvlStrRef", formula,
+            new XElement(c + "multiLvlStrCache", pointCount, new XElement(c + "lvl", points))));
         TestAssert.Equal(expected, Render(chart.ToString()));
         xValues.Remove();
         TestAssert.Equal(expected, Render(chart.ToString()));

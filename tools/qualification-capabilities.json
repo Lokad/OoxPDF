@@ -578,6 +578,7 @@
   ],
   "pptx-workbook-source-semantics": [
     "=PptxScatterTextAndMissingXUseTheNumericYSlots",
+    "=PptxBubbleTextCacheEncodingKeepsOrdinalCenters",
     "=PptxColumnScatterKeepsPlotAndLegendOwners",
     "PptxWorkbook",
     "HiddenColumnRunBeyondGridIsClamped",
@@ -3701,7 +3702,8 @@
   "docx-math-content-controls": [
     "DocxMathContentControls",
     "DocxMathCustomXml",
-    "=DocxMathExplicitNoHighlightPreservesComposedFooterFractions"
+    "=DocxMathExplicitNoHighlightPreservesComposedFooterFractions",
+    "=DocxMathInactiveControlBorderPreservesComposedFooterFractions"
   ],
   "font-canonical-names": [
     "FontCanonical",
