@@ -658,10 +658,17 @@ internal sealed partial class DocxReader
         XElement? pageMargins = sectionProperties?.Element(WordprocessingNamespace + "pgMar");
         XElement? titlePage = sectionProperties?.Element(WordprocessingNamespace + "titlePg");
         XElement? pageNumbering = sectionProperties?.Element(WordprocessingNamespace + "pgNumType");
-        int? decimalPageNumberStart = pageNumbering is not null &&
-            (string?)pageNumbering.Attribute(WordprocessingNamespace + "fmt") is null or "decimal" &&
-            pageNumbering.Attribute(WordprocessingNamespace + "chapStyle") is null &&
-            int.TryParse((string?)pageNumbering.Attribute(WordprocessingNamespace + "start"),
+        DocxCounterFormat? numberingFormat = pageNumbering?.Attribute(WordprocessingNamespace + "chapStyle") is null
+            ? ((string?)pageNumbering?.Attribute(WordprocessingNamespace + "fmt")) switch
+            {
+                null or "decimal" => DocxCounterFormat.Decimal,
+                "upperRoman" => DocxCounterFormat.RomanUpper,
+                "lowerRoman" => DocxCounterFormat.RomanLower,
+                _ => null
+            }
+            : null;
+        int? pageNumberStart = numberingFormat is not null &&
+            int.TryParse((string?)pageNumbering?.Attribute(WordprocessingNamespace + "start"),
                 NumberStyles.Integer, CultureInfo.InvariantCulture, out int start) && start >= 0 ? start : null;
         // Office A/B (w53 even-pages probe, Word-COM rendered): Word honors the
         // section-level flag; settings.xml stays as a fallback for packages that carry
@@ -684,7 +691,8 @@ internal sealed partial class DocxReader
             GutterDistancePoints = ReadTwipsAttribute(pageMargins, WordprocessingNamespace + "gutter"),
             GutterDistanceValue = (string?)pageMargins?.Attribute(WordprocessingNamespace + "gutter"),
             GutterOnRight = ReadOnOff(sectionProperties?.Element(WordprocessingNamespace + "rtlGutter")) == true,
-            DecimalPageNumberStart = decimalPageNumberStart,
+            PageNumberStart = pageNumberStart,
+            PageNumberFormat = numberingFormat ?? DocxCounterFormat.Decimal,
             FootnoteReferenceSettings = ReadNoteReferenceSettings(sectionProperties?.Element(WordprocessingNamespace + "footnotePr")),
             EndnoteReferenceSettings = ReadNoteReferenceSettings(sectionProperties?.Element(WordprocessingNamespace + "endnotePr"))
         };

@@ -10,7 +10,7 @@ internal enum DocxCounterFormat { Decimal, RomanUpper, RomanLower }
 
 // PAGE uses the section's numbering. Layout geometry and navigation use the
 // one-based physical ordinal, even when the two values differ.
-internal readonly record struct DocxPageNumber(int Physical, long Offset = 0)
+internal readonly record struct DocxPageNumber(int Physical, long Offset = 0, DocxCounterFormat Format = DocxCounterFormat.Decimal)
 {
     public long Displayed => (long)Physical + Offset;
     public static implicit operator DocxPageNumber(int physical) => new(physical);
@@ -81,7 +81,8 @@ internal static class DocxFieldText
         resolved = text;
         if (run.FieldKind is not { } kind || Value(kind, pageNumber, pageCount) is not { } value ||
             Placeholder(kind) is not { } placeholder) return false;
-        resolved = text.Replace(placeholder, FormatValue(value, run.CounterFormat), StringComparison.Ordinal);
+        var format = run.CounterFormat ?? (kind == DocxFieldKind.Page ? pageNumber?.Format : null) ?? DocxCounterFormat.Decimal;
+        resolved = text.Replace(placeholder, FormatValue(value, format), StringComparison.Ordinal);
         return true;
     }
 
@@ -95,10 +96,17 @@ internal static class DocxFieldText
         _ => value.ToString(CultureInfo.InvariantCulture)
     };
 
-    public static string FontCoverageText(DocxTextRun run) => run.CounterFormat switch
+    public static string FontCoverageText(DocxTextRun run, string sectionNumberGlyphs)
     {
-        DocxCounterFormat.RomanUpper => run.Text + "CDILMVX",
-        DocxCounterFormat.RomanLower => run.Text + "cdilmvx",
-        _ => run.Text
+        string additionalGlyphs = run.CounterFormat is { } format ? FormatGlyphs(format) :
+            run.FieldKind == DocxFieldKind.Page ? sectionNumberGlyphs : string.Empty;
+        return run.Text + additionalGlyphs;
+    }
+
+    internal static string FormatGlyphs(DocxCounterFormat format) => format switch
+    {
+        DocxCounterFormat.RomanUpper => "CDILMVX",
+        DocxCounterFormat.RomanLower => "cdilmvx",
+        _ => string.Empty
     };
 }

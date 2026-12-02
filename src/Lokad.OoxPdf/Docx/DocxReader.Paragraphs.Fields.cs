@@ -27,7 +27,7 @@ internal sealed partial class DocxReader
         IReadOnlyDictionary<XElement, ComplexFieldProjection> Projections, bool HasUnsupported);
     private sealed record DocxComplexFieldScanState(XElement Begin, StringBuilder Instruction,
         bool UsesOriginalInstruction, bool HasSeparate, bool HasCachedResult);
-    private sealed record ComplexFieldProjection(bool Unclosed, DocxCounterFormat Format = DocxCounterFormat.Decimal);
+    private sealed record ComplexFieldProjection(bool Unclosed, DocxCounterFormat? Format = null);
 
     private static bool HasUnsupportedComplexFields(XDocument document, OoxPdfDocxMarkupMode markupMode, CancellationToken token)
     {
@@ -118,16 +118,17 @@ internal sealed partial class DocxReader
         return copy;
     }
 
-    private static DocxCounterFormat ResolveCounterFormat(string? instruction, DocxFieldKind kind)
+    private static DocxCounterFormat? ResolveCounterFormat(string? instruction, DocxFieldKind kind)
     {
         // Recognize one Roman switch and the optional MERGEFORMAT. Other
         // switch sets retain the existing field result and formatting policy.
         ReadOnlySpan<char> code = instruction.AsSpan();
         int switchIndex = code.IndexOf('\\');
-        if (switchIndex < 0 || !UsesDefaultDynamicFieldFormatting(code[..switchIndex], kind))
+        if (switchIndex < 0) return null;
+        if (!UsesDefaultDynamicFieldFormatting(code[..switchIndex], kind))
             return DocxCounterFormat.Decimal;
 
-        var format = DocxCounterFormat.Decimal;
+        DocxCounterFormat? format = null;
         bool mergeFormat = false;
         ReadOnlySpan<char> switches = code[switchIndex..];
         while (!switches.IsEmpty)
@@ -143,14 +144,15 @@ internal sealed partial class DocxReader
                 continue;
             }
 
-            if (format != DocxCounterFormat.Decimal) return DocxCounterFormat.Decimal;
+            if (format is not null) return DocxCounterFormat.Decimal;
             format = token switch
             {
                 "ROMAN" => DocxCounterFormat.RomanUpper,
                 "roman" => DocxCounterFormat.RomanLower,
-                _ => DocxCounterFormat.Decimal
+                _ when token.Equals("Arabic", StringComparison.OrdinalIgnoreCase) => DocxCounterFormat.Decimal,
+                _ => null
             };
-            if (format == DocxCounterFormat.Decimal) return format;
+            if (format is null) return DocxCounterFormat.Decimal;
         }
         return format;
     }
@@ -259,7 +261,7 @@ internal sealed partial class DocxReader
                 if (kind.IsDynamic())
                 {
                     var format = ResolveCounterFormat(instruction, kind);
-                    if (format != DocxCounterFormat.Decimal)
+                    if (format is not null)
                         projections.Add(field.Begin, new ComplexFieldProjection(Unclosed: false, Format: format));
                 }
                 return !field.HasSeparate && !kind.IsDynamic();

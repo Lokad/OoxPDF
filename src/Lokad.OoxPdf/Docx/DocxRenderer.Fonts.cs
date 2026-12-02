@@ -103,7 +103,7 @@ internal sealed partial class DocxRenderer
             remapped.Add(run with { Resolution = null });
         }
 
-        return remapped is null ? plan : new DocxFontPlan(remapped);
+        return remapped is null ? plan : plan with { Runs = remapped };
     }
 
     // Reports an unembeddable (CFF/OpenType-CFF) face once per conversion.
@@ -327,7 +327,7 @@ internal sealed partial class DocxRenderer
                 continue;
             }
 
-            IReadOnlyList<int> glyphs = CollectRunGlyphs(group.Select(item => item.Run), font, cancellationToken);
+            IReadOnlyList<int> glyphs = CollectRunGlyphs(group.Select(item => item.Run), font, plan.SectionNumberGlyphs, cancellationToken);
             if (glyphs.Count == 0)
             {
                 continue;
@@ -376,7 +376,7 @@ internal sealed partial class DocxRenderer
             return null;
         }
 
-        IReadOnlyList<int> glyphs = CollectRunGlyphs(fallbackRuns, font, cancellationToken);
+        IReadOnlyList<int> glyphs = CollectRunGlyphs(fallbackRuns, font, plan.SectionNumberGlyphs, cancellationToken);
         if (glyphs.Count == 0)
         {
             return null;
@@ -432,7 +432,7 @@ internal sealed partial class DocxRenderer
 
             // Primary-covered runs need no fallback candidates; skipping their
             // program loads leaves split outcomes unchanged (G04).
-            string coverageText = DocxFieldText.FontCoverageText(resolved.Run);
+            string coverageText = DocxFieldText.FontCoverageText(resolved.Run, plan.SectionNumberGlyphs);
             if (FontCoverageFallback.IsFullyCovered(coverageText, primaryFont, cancellationToken))
             {
                 continue;
@@ -564,14 +564,15 @@ internal sealed partial class DocxRenderer
     // RV01: question mark joins the subset when a covered run carries codepoints
     // the face cannot map, so emission-time substitution stays extractable. A face
     // mapping question mark itself to .notdef is pathological and left as-is.
-    private static IReadOnlyList<int> CollectRunGlyphs(IEnumerable<DocxResolvedRunTypeface> runs, OpenTypeFont? coverageFont, CancellationToken cancellationToken)
+    private static IReadOnlyList<int> CollectRunGlyphs(IEnumerable<DocxResolvedRunTypeface> runs, OpenTypeFont? coverageFont,
+        string sectionNumberGlyphs, CancellationToken cancellationToken)
     {
         var glyphs = new HashSet<int>();
         bool needsQuestionMark = false;
         foreach (DocxResolvedRunTypeface run in runs)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            foreach (Rune rune in DocxFieldText.FontCoverageText(run.Run).EnumerateRunes())
+            foreach (Rune rune in DocxFieldText.FontCoverageText(run.Run, sectionNumberGlyphs).EnumerateRunes())
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 glyphs.Add(rune.Value);

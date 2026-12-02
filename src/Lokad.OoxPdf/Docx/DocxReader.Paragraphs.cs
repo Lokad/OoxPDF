@@ -990,7 +990,7 @@ internal sealed partial class DocxReader
         }
 
         void AddFieldPlaceholderRun(XElement run, string text, int sourceRunIndex, DocxRevisionInfo? revision,
-            DocxFieldKind placeholderKind, DocxCounterFormat counterFormat)
+            DocxFieldKind placeholderKind, DocxCounterFormat? counterFormat)
         {
             XElement? runProperties = run.Element(WordprocessingNamespace + "rPr");
             string? characterStyleId = ReadCharacterStyleId(run);
@@ -1477,7 +1477,7 @@ internal sealed partial class DocxReader
                     complexFieldStack.Count,
                     projection?.Unclosed == true || OoxBoolean.IsTrue((string?)fieldChar.Attribute(WordprocessingNamespace + "fldLock")),
                     UsesOriginalFieldInstruction(markupMode, revision?.Kind == DocxRevisionKind.Deletion),
-                    projection?.Format ?? DocxCounterFormat.Decimal));
+                    projection?.Format));
                 return;
             }
 

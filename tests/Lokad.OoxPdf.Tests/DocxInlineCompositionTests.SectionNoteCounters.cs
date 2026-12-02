@@ -80,11 +80,11 @@ internal static partial class DocxInlineCompositionTests
                 CounterParagraph("Public footer ", includePageCount: true));
             var body = source.BodyElements.Take(source.BodyElements.Count - 1).ToArray();
             var boundary = (DocxSectionBreakElement)body[^1];
-            body[^1] = boundary with { PageSettings = boundary.PageSettings with { DecimalPageNumberStart = 25 } };
+            body[^1] = boundary with { PageSettings = boundary.PageSettings with { PageNumberStart = 25 } };
             source = source with { BodyElements = [.. body, new DocxParagraphElement(CounterParagraph("Public following section "))] };
             foreach (int? restart in new int?[] { 40, null })
             {
-                var document = source with { PageSettings = source.PageSettings with { DecimalPageNumberStart = restart } };
+                var document = source with { PageSettings = source.PageSettings with { PageNumberStart = restart } };
                 var pages = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
                 var text = pages.Select(SectionCounterPageText).ToArray();
                 int following = Array.FindIndex(text, page => page.Contains("Publicfollowingsection", StringComparison.Ordinal));
@@ -200,7 +200,7 @@ internal static partial class DocxInlineCompositionTests
                 foreach (var (type, start) in new[] { (DocxSectionBreakType.OddPage, 41), (DocxSectionBreakType.EvenPage, 40) })
                 {
                     int? restart = restartNumbering ? start : null;
-                    var incoming = settings with { DecimalPageNumberStart = restart };
+                    var incoming = settings with { PageNumberStart = restart };
                     var document = source with { PageSettings = incoming,
                         FinalSectionBreak = source.FinalSectionBreak! with { TypeValue = type, PageSettings = incoming } };
                     var pages = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();

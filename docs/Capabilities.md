@@ -121,23 +121,28 @@ fonts and coverage matter.
 Floating charts, SmartArt, OLE, macros, external images and general Word field
 execution are unsupported. Supported counters are computed; other fields retain
 usable stored results rather than executing arbitrary instructions.
-Decimal `PAGE` fields follow section restarts, including a start at zero.
+A simple bookmark-only `HYPERLINK` field can link its stored result to an
+internal target. Other hyperlink field instructions use the stored-result fallback.
+`PAGE` follows section restarts and decimal or Roman section formatting.
+Roman numerals support values from 1 through 3999.
 `NUMPAGES` reports the number of physical pages.
 Explicit `\* ROMAN` and `\* roman` switches format supported live `PAGE`
-and `NUMPAGES` values from 1 through 3999.
+and `NUMPAGES` values from 1 through 3999. `\* Arabic` selects decimal.
 Computed fields preserve footnote and endnote references while replacing the
 stored text. An attached custom mark consisting of one Unicode character
 stays visible and can link to its note when the renderer identifies its
 source run and resolves a font with that character. Explicit Word symbols
 retain their selected font.
-PAGE respects positive decimal starts and restarts across ordinary next-page
+PAGE respects supported starts and restarts across ordinary next-page
 sections and next-column sections that open a physical page. Supported odd- and
 even-page starts also honor restarts whose number matches the requested parity,
 including some footnote and endnote continuations. Header and footer parity
 follows the displayed number. NUMPAGES and PDF link destinations use physical
 page numbering. Blank fillers inserted for section parity count toward NUMPAGES.
 Continuous-section and shared-page next-column restarts, conflicting parity,
-nondecimal section numbering and zero-numbered title pages remain outside this support.
+chapter-prefixed numbering and other section formats remain outside this support.
+Decimal starts at zero work under the ordinary section rules. The special
+`NUMPAGES` adjustment for zero-numbered title pages remains unsupported.
 
 ## PPTX
 

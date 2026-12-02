@@ -52,6 +52,7 @@ internal sealed partial class DocxLayoutEngine
     private static bool SharesStaticStoryMeasurement(DocxLayoutPage page, DocxLayoutPage measured, int pageNumber, bool header)
     {
         if (measured.IsBlankParityPage || page.PageNumberOffset != measured.PageNumberOffset ||
+            page.PageSettings.PageNumberFormat != measured.PageSettings.PageNumberFormat ||
             page.Width != measured.Width || page.Height != measured.Height ||
             page.MarginLeft != measured.MarginLeft || page.MarginRight != measured.MarginRight ||
             page.MarginTop != measured.MarginTop || page.MarginBottom != measured.MarginBottom ||

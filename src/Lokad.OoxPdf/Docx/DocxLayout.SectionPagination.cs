@@ -64,7 +64,7 @@ internal sealed partial class DocxLayoutEngine
     {
         if (!HasStaticSectionContent(current) && !HasStaticSectionContent(next)) return true;
         // A restart can change both a static PAGE field and the selected even story.
-        if (next.DecimalPageNumberStart is not null) return false;
+        if (next.PageNumberStart is not null) return false;
 
         var existing = GetStaticFrameSources(current, GetStaticStoryVariant(current, pageNumber, currentSectionFirstPage));
         var incoming = GetStaticFrameSources(next, GetStaticStoryVariant(next, pageNumber, pageNumber.Physical));

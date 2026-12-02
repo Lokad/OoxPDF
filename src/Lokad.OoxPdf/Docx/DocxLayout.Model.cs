@@ -46,7 +46,7 @@ internal sealed record DocxLayoutPage(
     public bool IsSectionParityFiller { get; init; }
     public bool IsBlankParityPage => IsSectionParityFiller && Items.Count == 0 && PlacedRelatedStories.Count == 0;
     public int PageNumberOffset { get; init; }
-    public DocxPageNumber GetPageNumber(int physicalPageNumber) => new(physicalPageNumber, PageNumberOffset);
+    public DocxPageNumber GetPageNumber(int physicalPageNumber) => new(physicalPageNumber, PageNumberOffset, PageSettings.PageNumberFormat);
     public IReadOnlyList<DocxInlineTextBoxLayout> StaticInlineTextBoxes { get; init; } = [];
     // The scaled review lane keeps this authored edge when the body mirrors.
     public double? MarkupLaneDesignBodyEnd { get; init; }

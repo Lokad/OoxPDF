@@ -167,6 +167,43 @@ internal static class DocxSectionNavigationTests
         });
     }
 
+    public static void DocxRomanSectionNumbersKeepInheritedFooterAndPhysicalPageOwners()
+    {
+        foreach (var mode in Modes)
+        WithMutation("two-title", (parts, xml) =>
+        {
+            var body = xml.Root!.Element(W + "body")!;
+            var paragraphs = body.Elements(W + "p").ToArray();
+            var first = paragraphs[0].Element(W + "pPr")!.Element(W + "sectPr")!;
+            var second = body.Element(W + "sectPr")!;
+            first.SetElementValue(W + "type", null);
+            second.Element(W + "type")!.SetAttributeValue(W + "val", "nextPage");
+            foreach (var section in new[] { first, second })
+            {
+                section.Element(W + "titlePg")?.Remove();
+                section.Elements(W + "footerReference").Remove();
+            }
+            first.Add(new XElement(W + "pgNumType", new XAttribute(W + "fmt", "lowerRoman"), new XAttribute(W + "start", 3)));
+            second.Add(new XElement(W + "pgNumType", new XAttribute(W + "fmt", "upperRoman"), new XAttribute(W + "start", 7)));
+            first.AddFirst(new XElement(W + "footerReference", new XAttribute(W + "type", "default"),
+                new XAttribute(R + "id", "roman-footer")));
+            AddStoryPart(parts, "roman-footer", "footer", new XElement(W + "ftr",
+                new XElement(W + "p", RunText("FOLIO "), Field("PAGE"), RunText(" OF "), Field("NUMPAGES"))));
+            foreach (var paragraph in paragraphs)
+                paragraph.Add(RunText(" PAGE "), Field("PAGE"), RunText(" OVERRIDE "), Field(@"PAGE \* Arabic"), RunText(" END"));
+            LinkToSection(paragraphs[0], paragraphs[1], "RomanPhysicalTarget");
+        }, path =>
+        {
+            PdfPage[] pages = Render(path, mode);
+            TestAssert.Equal(2, pages.Length);
+            TestAssert.Contains("PAGE iii OVERRIDE 3 END", Text(pages[0]));
+            TestAssert.Contains("PAGE VII OVERRIDE 7 END", Text(pages[1]));
+            TestAssert.Contains("FOLIO iii OF 2", Text(pages[0]));
+            TestAssert.Contains("FOLIO VII OF 2", Text(pages[1]));
+            TestAssert.Equal(1, pages[0].Annotations.Single().Destination?.PageIndex);
+        });
+    }
+
     public static void DocxZeroPageNumbersKeepSectionAndPhysicalPageOwners()
     {
         foreach (var mode in Modes)

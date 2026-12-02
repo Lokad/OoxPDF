@@ -462,7 +462,7 @@ internal sealed partial class DocxLayoutEngine
             previousStaticLayout, mathEquations,
             floatingWrapBandsByPage, cellWrapClearances, null, out var notePageShifts);
         if (notePageShifts is null ||
-            (!first.Pages.Any(page => page.PageSettings.DecimalPageNumberStart is not null ||
+            (!first.Pages.Any(page => page.PageSettings.PageNumberStart is not null ||
                 page.SectionProperties.BreakTypeValue is "oddPage" or "evenPage") &&
                 !HasPageField(document.BodyElements) &&
                 !document.RelatedStories.Any(story => story.IsNormalStoryType && HasPageField(story.BodyElements))))
@@ -526,12 +526,12 @@ internal sealed partial class DocxLayoutEngine
             cancellationToken.ThrowIfCancellationRequested();
         }
         DocxEffectiveSectionSettings activeSectionSettings = FindSectionSettingsAtOrAfter(document.BodyElements, 0, sectionSettingsByElementIndex) ?? finalSectionSettings;
-        int pageNumberOffset = (activeSectionSettings.PageSettings.DecimalPageNumberStart ?? 1) - 1;
+        int pageNumberOffset = (activeSectionSettings.PageSettings.PageNumberStart ?? 1) - 1;
         int CurrentNotePageShift() => projectedNotePageShifts is not null && bodyFlowPageCount < projectedNotePageShifts.Length
             ? projectedNotePageShifts[bodyFlowPageCount] : 0;
         int ProjectCurrentPageNumber() => pages.Count + 1 + CurrentNotePageShift();
-        DocxPageNumber CurrentPageNumber() => new(pages.Count + 1, (long)CurrentNotePageShift() + pageNumberOffset);
         DocxPageGeometry page = ResolveSectionGeometry(document, activeSectionSettings, reserveMarkupMargin, retuneReserveToPrintScale, reservePrintScale, pageNumber: 1);
+        DocxPageNumber CurrentPageNumber() => new(pages.Count + 1, (long)CurrentNotePageShift() + pageNumberOffset, page.PageSettings.PageNumberFormat);
         int activeColumnIndex = 0;
         double x = ResolveActiveColumnFrame(page, activeColumnIndex).X;
         double width = ResolveActiveColumnFrame(page, activeColumnIndex).Width;
@@ -1237,7 +1237,8 @@ internal sealed partial class DocxLayoutEngine
                     // The body reference is now placed. Measure counters and all
                     // inline content together before slicing the note; keep this
                     // page-bound result out of the shared width-only memo.
-                    var referencePage = new DocxPageNumber(pages.Count, (long)projectedTemplatePageNumber - pages.Count + pageNumberOffset);
+                    var referencePage = new DocxPageNumber(pages.Count, (long)projectedTemplatePageNumber - pages.Count + pageNumberOffset,
+                        pages[^1].PageSettings.PageNumberFormat);
                     DocxRelatedStoryLayout boundLayout = BindRelatedStoryPage(storyLayout, FootnoteStoryLayoutWidth(page), referencePage);
                     if (!ReferenceEquals(boundLayout, storyLayout))
                     {
@@ -1509,7 +1510,7 @@ internal sealed partial class DocxLayoutEngine
         void ApplySectionAfterBreak(DocxEffectiveSectionSettings section, bool applyPageNumberStart)
         {
             sectionFirstPageNumber = ProjectCurrentPageNumber();
-            if (applyPageNumberStart && section.PageSettings.DecimalPageNumberStart is { } start)
+            if (applyPageNumberStart && section.PageSettings.PageNumberStart is { } start)
                 pageNumberOffset = start - sectionFirstPageNumber;
             activeSectionSettings = section;
             ResolveActiveSectionPage();

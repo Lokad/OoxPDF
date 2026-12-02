@@ -19,7 +19,7 @@ internal sealed record DocxResolvedRunTypeface(
     DocxTypefaceResolutionSource Source,
     FontFaceResolution? Resolution);
 
-internal sealed record DocxFontPlan(IReadOnlyList<DocxResolvedRunTypeface> Runs)
+internal sealed record DocxFontPlan(IReadOnlyList<DocxResolvedRunTypeface> Runs, string SectionNumberGlyphs = "")
 {
     public static DocxFontPlan Create(DocxDocument document, IFontResolver fontResolver, CancellationToken cancellationToken, bool includeReviewSources = false)
     {
@@ -94,13 +94,34 @@ internal sealed record DocxFontPlan(IReadOnlyList<DocxResolvedRunTypeface> Runs)
             return new DocxResolvedRunTypeface(run, families, requested, fallback.FamilyName, DocxTypefaceResolutionSource.ResolverFallback, fallback);
         }
 
+        bool needsSectionNumberGlyphs = false;
         for (int i = 0; i < runs.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            resolvedRuns[i] = ResolveRunTypeface(runs[i], document.FontCatalog);
+            var run = runs[i];
+            needsSectionNumberGlyphs |= run.FieldKind == DocxFieldKind.Page && run.CounterFormat is null;
+            resolvedRuns[i] = ResolveRunTypeface(run, document.FontCatalog);
         }
 
-        return new DocxFontPlan(resolvedRuns);
+        string sectionNumberGlyphs = needsSectionNumberGlyphs
+            ? ReadSectionNumberGlyphs(document, cancellationToken) : string.Empty;
+        return new DocxFontPlan(resolvedRuns, sectionNumberGlyphs);
+    }
+
+    private static string ReadSectionNumberGlyphs(DocxDocument document, CancellationToken token)
+    {
+        bool upper = document.PageSettings.PageNumberFormat == DocxCounterFormat.RomanUpper;
+        bool lower = document.PageSettings.PageNumberFormat == DocxCounterFormat.RomanLower;
+        foreach (var element in document.BodyElements)
+        {
+            token.ThrowIfCancellationRequested();
+            if (element is not DocxSectionBreakElement section) continue;
+            upper |= section.PageSettings.PageNumberFormat == DocxCounterFormat.RomanUpper;
+            lower |= section.PageSettings.PageNumberFormat == DocxCounterFormat.RomanLower;
+            if (upper && lower) break;
+        }
+        return (upper ? DocxFieldText.FormatGlyphs(DocxCounterFormat.RomanUpper) : string.Empty) +
+            (lower ? DocxFieldText.FormatGlyphs(DocxCounterFormat.RomanLower) : string.Empty);
     }
 
     private static bool EqualsCandidate(string? candidate, string family)
@@ -184,7 +205,8 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
             cancellationToken.ThrowIfCancellationRequested();
             if ((run.Resolution ?? fallbackResolution) is not { } resolution) continue;
             OpenTypeFont? font = await result.PrepareFontAsync(resolution).ConfigureAwait(false);
-            if (font is not null && !FontCoverageFallback.IsFullyCovered(DocxFieldText.FontCoverageText(run.Run), font, cancellationToken))
+            if (font is not null && !FontCoverageFallback.IsFullyCovered(
+                DocxFieldText.FontCoverageText(run.Run, plan.SectionNumberGlyphs), font, cancellationToken))
                 _ = await result.PrepareCandidateFontsAsync(run.Run, run, resolution, font).ConfigureAwait(false);
         }
         if (fallbackResolution is not null)
