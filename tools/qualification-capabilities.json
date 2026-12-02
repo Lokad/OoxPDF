@@ -10200,6 +10200,7 @@
     "PortableRenderingMathOnlyGroupsPreserveDisplayMeasurementAndAlignment"
   ],
   "pptx-picture-geometry": [
+    "=PptxPictureSolidBackingPaintsBeneathTransparentImage",
     "PptxPictureGeometry",
     "PptxSyntheticPngPicture",
     "PptxSyntheticTransformedPngPictureUsesSlideClip",

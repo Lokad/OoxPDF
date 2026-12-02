@@ -485,6 +485,9 @@ internal sealed partial class PptxSceneBuilder
             ReadPresetAdjustments(shapeProperties),
             shapeProperties?.Element(DrawingNamespace + "custGeom") is not null)
         {
+            BackingFill = shapeProperties?.Element(DrawingNamespace + "solidFill") is { } solid &&
+                PptxColorResolver.TryReadSolidColorWithAlpha(solid, theme, colorMap, out RgbColor color, out double alpha)
+                ? new PptxSceneFillStyle(true, color, alpha) : default,
             SvgFallbackRelationshipId = svgRelationshipId,
             SvgFallback = svgRelationshipId != relationshipId
                 ? ReadImageResource(package, ResolveRelationshipTarget(svgRelationshipId, relationships)) : null

@@ -110,6 +110,20 @@ internal sealed partial class PptxRenderer
         double y = document.SlideHeightPoints - yTop - height;
         bool hasTransform = Math.Abs(transformedBounds.RotationDegrees) > 0.001d || transformedBounds.FlipHorizontal || transformedBounds.FlipVertical;
         RenderPictureOuterShadow(document, graphics, transformedBounds, x, y, width, height, hasTransform, outerShadow, images, ref index, preset, geometry.PresetAdjustments, cancellationToken);
+        if (geometry.BackingFill is { HasFill: true, Alpha: > 0d } backing)
+        {
+            // The shape paint sits beneath the blip and has its own opacity.
+            graphics.SaveState();
+            ClipSlideBoundsEvenOdd(document, graphics);
+            if (hasTransform)
+                ApplyShapeTransform(graphics, x, y, width, height, transformedBounds);
+            if (backing.Alpha < 0.999d)
+                graphics.SetAlpha(backing.Alpha, 1d);
+            graphics.SetFillRgb(backing.Color.Red, backing.Color.Green, backing.Color.Blue);
+            DrawPresetFill(graphics, preset, x, y, width, height, geometry.PresetAdjustments);
+            graphics.RestoreState();
+        }
+
         if (imageResource.ContentType.Equals("image/svg+xml", StringComparison.OrdinalIgnoreCase))
         {
             if (recolor.Kind != PptxSceneImageRecolorKind.None && alpha > 0d)

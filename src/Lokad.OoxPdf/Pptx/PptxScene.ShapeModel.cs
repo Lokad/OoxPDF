@@ -376,6 +376,7 @@ internal sealed record PptxScenePicture(
     IReadOnlyDictionary<string, double> PresetAdjustments,
     bool HasCustomGeometry)
 {
+    public PptxSceneFillStyle BackingFill { get; init; }
     public string? SvgFallbackRelationshipId { get; init; }
     public PptxSceneImageResource? SvgFallback { get; init; }
 }

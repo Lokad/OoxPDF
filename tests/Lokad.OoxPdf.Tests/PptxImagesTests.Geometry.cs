@@ -116,6 +116,80 @@ internal static partial class PptxImagesTests
         }
     }
 
+    public static void PptxPictureSolidBackingPaintsBeneathTransparentImage()
+    {
+        const string fillPaint = "0.133 0.667 0.267 rg 144 252 144 144 re f*";
+        const string imagePaint = "144 0 0 144 144 252 cm /Im1 Do";
+        const string slidePart = "ppt/slides/slide1.xml";
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        string source = TestFixtures.PublicCasePath("pptx-ladder-07-image-alpha.pptx");
+        var template = PptxInheritanceFixture.ReadParts(source,
+            "98352E06FB01A461126D858D080F5C1761D9A9BB9FFB8F25D371A2FEB5C6F940");
+
+        PdfPage control = Render((picture, properties) => picture.AddBeforeSelf(new XElement(p + "sp",
+            new XElement(p + "nvSpPr", new XElement(p + "cNvPr", new XAttribute("id", 100), new XAttribute("name", "Backing")),
+                new XElement(p + "cNvSpPr"), new XElement(p + "nvPr")),
+            new XElement(p + "spPr", properties.Elements(), Backing()))));
+        PdfPage backed = Render((_, properties) => properties.Add(Backing()));
+        TestAssert.True(string.Equals(control.Content, backed.Content, StringComparison.Ordinal),
+            "The backing and an equivalent independent underlay must paint the same picture.");
+        foreach (PdfPage page in new[] { control, backed })
+        {
+            string content = NormalizeGeometryContent(page.Content);
+            int fill = content.IndexOf(fillPaint, StringComparison.Ordinal);
+            TestAssert.True(fill >= 0 && fill < content.IndexOf(imagePaint, StringComparison.Ordinal),
+                "The solid backing must occupy the picture frame underneath the original image.");
+            var image = page.Images.Single().Image;
+            TestAssert.Equal(2, image.Width);
+            TestAssert.Equal(2, image.Height);
+            byte[] rgb = TestFixtures.InflateZlib(image.Bytes);
+            TestAssert.True(rgb.AsSpan(0, 3).SequenceEqual(new byte[] { 255, 0, 0 }) &&
+                rgb.AsSpan(6, 3).SequenceEqual(new byte[] { 0, 0, 255 }),
+                "The opaque red and blue pixels keep their original colors.");
+            TestAssert.True(TestFixtures.InflateZlib(TestAssert.NotNull(image.Alpha)).SequenceEqual(new byte[] { 255, 0, 255, 0 }),
+                "The two transparent picture pixels reveal the backing beneath them.");
+            PdfContentValidator.ValidatePage(page, 0, default);
+        }
+
+        using var unmodified = File.OpenRead(source);
+        PdfPage absent = PptxTests.RenderSingleSlidePage(unmodified);
+        TestAssert.Equal(absent.Content, Render((_, properties) => properties.Add(new XElement(a + "noFill"))).Content);
+        TestAssert.Equal(absent.Content, Render((_, properties) => properties.Add(Backing(0))).Content);
+
+        PdfPage rotated = Render((picture, properties) =>
+        {
+            properties.Element(a + "prstGeom")!.SetAttributeValue("prst", "ellipse");
+            properties.Element(a + "xfrm")!.SetAttributeValue("rot", 1800000);
+            properties.Add(Backing(50000));
+            picture.Element(p + "blipFill")!.Element(a + "blip")!.Add(new XElement(a + "alphaModFix", new XAttribute("amt", 25000)));
+        });
+        string rotationPaint = NormalizeGeometryContent(rotated.Content);
+        string backingState = rotated.ExtGStates.Single(state => state.FillAlpha == .5d).ResourceName;
+        string imageState = rotated.ExtGStates.Single(state => state.FillAlpha == .25d).ResourceName;
+        const string ellipseStart = "288 324 m";
+        TestAssert.Contains($"/{backingState} gs 0.133 0.667 0.267 rg {ellipseStart}", rotationPaint);
+        TestAssert.Contains($"/{imageState} gs q {ellipseStart}", rotationPaint);
+        TestAssert.Equal(2, rotationPaint.AsSpan().Count("0.866025 -0.5 0.5 0.866025"));
+        PdfContentValidator.ValidatePage(rotated, 0, default);
+
+        XElement Backing(int? alpha = null) => new(a + "solidFill",
+            new XElement(a + "srgbClr", new XAttribute("val", "22AA44"),
+                alpha is { } amount ? new XElement(a + "alpha", new XAttribute("val", amount)) : null));
+
+        PdfPage Render(Action<XElement, XElement> edit)
+        {
+            var parts = new Dictionary<string, byte[]>(template, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, slidePart, slide =>
+            {
+                var picture = slide.Descendants(p + "pic").Single();
+                edit(picture, picture.Element(p + "spPr")!);
+            });
+            using var stream = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(stream);
+        }
+    }
+
     public static void PptxPictureGeometryHeartFillUsesItsCurvedBounds()
     {
         var diagnostics = new List<OoxPdfDiagnostic>();
