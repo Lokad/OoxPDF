@@ -41,6 +41,8 @@ including when Word writes the wrapper inside an equation.
 An authored complex-script theme can supply the font for its script slot.
 External picture clicks can use the drawing frame or the selected picture's
 nonvisual properties. Click regions follow the supported painted frame.
+Stretched DrawingML pictures map their source crop into the authored fill
+rectangle and clip paint to the picture frame.
 Simple inline VML shapes and rectangles can display a stored picture. Grouped
 VML rectangles and authored outlines on rectangles use the unsupported fallback.
 An explicitly unpainted text box outline contributes no inset.

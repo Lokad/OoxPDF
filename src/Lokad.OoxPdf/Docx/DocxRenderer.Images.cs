@@ -33,7 +33,7 @@ internal sealed partial class DocxRenderer
         // An empty picture still owns its authored layout frame.
         var (x, y, width, height) = frame;
         if (width == 0d || height == 0d || image.IsCroppedOut) return false;
-        DocxPictureCrop crop = image.Crop;
+        DocxPictureRectangle crop = image.Crop;
         bool hasFlip = image.FlipHorizontal || image.FlipVertical;
         bool rotates = rotatedFrame.HasValue;
         PdfRectangle paintFrame = rotatedFrame ?? frame;
@@ -54,23 +54,40 @@ internal sealed partial class DocxRenderer
             double offset = (paintWidth - paintHeight) / 2d;
             axisAlignedFrame = new PdfRectangle(paintX + offset, paintY - offset, paintHeight, paintWidth);
         }
-        if (crop.IsEmpty && !hasFlip && !rotates)
+        PdfRectangle destination = paintFrame;
+        PdfRectangle clipFrame = paintFrame;
+        if (!image.Fill.IsEmpty)
+        {
+            if (TryResolvePictureFill(paintFrame, image.Fill, out var fill))
+            {
+                destination = fill;
+                clipFrame = IntersectPaintViewports(paintFrame, fill);
+                if (clipFrame.Width <= 0d || clipFrame.Height <= 0d) return false;
+            }
+            else
+            {
+                diagnosticSink?.Invoke(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_IMAGE_FILL", OoxPdfSeverity.Warning,
+                    "The picture fill rectangle is unusable; the whole picture frame is used.", image.PartName,
+                    PageIndex: pageIndex, Feature: "picture fill rectangle", Fallback: "FullPictureFrame"));
+            }
+        }
+        if (crop.IsEmpty && destination == paintFrame && !hasFlip && !rotates)
         {
             return RenderImageCore(image, x, y, width, height, graphics, pageImages, diagnosticSink,
                 pageIndex, cancellationToken, imageCache, ref imageIndex, svgTextFonts);
         }
-        double sourceWidth = paintWidth / (1d - crop.Left - crop.Right);
-        double sourceHeight = paintHeight / (1d - crop.Top - crop.Bottom);
-        double sourceX = paintX - crop.Left * sourceWidth;
-        double sourceY = paintY - crop.Bottom * sourceHeight;
+        double sourceWidth = destination.Width / (1d - crop.Left - crop.Right);
+        double sourceHeight = destination.Height / (1d - crop.Top - crop.Bottom);
+        double sourceX = destination.X - crop.Left * sourceWidth;
+        double sourceY = destination.Y - crop.Bottom * sourceHeight;
         if (!crop.IsUsable || !double.IsFinite(sourceWidth) || !double.IsFinite(sourceHeight) ||
             !double.IsFinite(sourceX) || !double.IsFinite(sourceY))
         {
             diagnosticSink?.Invoke(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_IMAGE_CROP", OoxPdfSeverity.Warning,
                 "The picture source rectangle is unusable; the uncropped image is retained.", image.PartName,
                 PageIndex: pageIndex, Feature: "image crop", Fallback: "UncroppedImage"));
-            sourceX = paintX; sourceY = paintY; sourceWidth = paintWidth; sourceHeight = paintHeight;
-            if (!hasFlip && !rotates)
+            (sourceX, sourceY, sourceWidth, sourceHeight) = destination;
+            if (destination == paintFrame && !hasFlip && !rotates)
             {
                 return RenderImageCore(image, x, y, width, height, graphics, pageImages, diagnosticSink,
                     pageIndex, cancellationToken, imageCache, ref imageIndex, svgTextFonts);
@@ -82,7 +99,11 @@ internal sealed partial class DocxRenderer
             double radians = rotates ? -(image.RotationDegrees % 360d) * Math.PI / 180d : 0d;
             double cos = Math.Cos(radians), sin = Math.Sin(radians);
             double centerX = paintX + paintWidth / 2d, centerY = paintY + paintHeight / 2d;
-            if (!rotates) graphics.ClipRectangle(paintX, paintY, paintWidth, paintHeight);
+            if (!rotates)
+            {
+                PdfRectangle clip = hasFlip ? paintFrame : clipFrame;
+                graphics.ClipRectangle(clip.X, clip.Y, clip.Width, clip.Height);
+            }
             if (rotates && lineFrame is { IsUsable: true } line)
             {
                 // Paragraph clipping stays in page space; the picture viewport rotates.
@@ -95,11 +116,24 @@ internal sealed partial class DocxRenderer
                 double a = cos * sx, b = rotates ? sin * sx : 0d, c = rotates ? -sin * sy : 0d, d = cos * sy;
                 graphics.Transform(a, b, c, d, centerX - a * centerX - c * centerY, centerY - b * centerX - d * centerY);
             }
-            if (rotates) graphics.ClipRectangle(paintX, paintY, paintWidth, paintHeight);
+            if (rotates || hasFlip && clipFrame != paintFrame)
+                graphics.ClipRectangle(clipFrame.X, clipFrame.Y, clipFrame.Width, clipFrame.Height);
             return RenderImageCore(image, sourceX, sourceY, sourceWidth, sourceHeight, graphics, pageImages,
                 diagnosticSink, pageIndex, cancellationToken, imageCache, ref imageIndex, svgTextFonts);
         }
         finally { graphics.RestoreState(); }
+    }
+
+    private static bool TryResolvePictureFill(PdfRectangle frame, DocxPictureRectangle fill, out PdfRectangle destination)
+    {
+        destination = default;
+        if (!fill.IsUsable) return false;
+        var (x, y, width, height) = frame;
+        destination = new PdfRectangle(x + width * fill.Left, y + height * fill.Bottom,
+            width * (1d - fill.Left - fill.Right), height * (1d - fill.Top - fill.Bottom));
+        return double.IsFinite(destination.X) && double.IsFinite(destination.Y) &&
+            destination.Width > 0d && destination.Height > 0d &&
+            double.IsFinite(destination.X + destination.Width) && double.IsFinite(destination.Y + destination.Height);
     }
 
     private static PdfRectangle? ResolveRotatedPictureFrame(DocxInlineImage image, PdfRectangle frame)

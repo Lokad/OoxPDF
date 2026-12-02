@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Lokad.OoxPdf;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
@@ -310,6 +311,78 @@ internal static class DocxImagesTests
             }
             finally { File.Delete(input); }
         }
+    }
+
+    public static void DocxPictureFillClipsTheSampledImageAndKeepsComposedCellContent()
+    {
+        const string fixture = "CompositionProbes/cached-picture-result-baseline";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        XNamespace drawing = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var baseline = Render(fillLeft: null, cropLeft: null);
+        var inset = Render(fillLeft: "50000", cropLeft: null);
+        var control = Render(fillLeft: null, cropLeft: "-100000");
+        Match expected = ImageMapping(control.Page);
+        TestAssert.Equal(expected.Value, ImageMapping(inset.Page).Value);
+        TestAssert.Equal("18", expected.Groups["width"].Value);
+        string insetClip = $"{expected.Groups["x"].Value} {expected.Groups["y"].Value} 18 18 re";
+
+        foreach (bool flip in new[] { false, true })
+        {
+            var mixed = Render(fillLeft: "50%", cropLeft: "25000", flip);
+            Match mapping = ImageMapping(mixed.Page);
+            TestAssert.Equal("24", mapping.Groups["width"].Value);
+            double sourceX = double.Parse(mapping.Groups["x"].Value, CultureInfo.InvariantCulture);
+            double viewportX = double.Parse(expected.Groups["x"].Value, CultureInfo.InvariantCulture);
+            TestAssert.True(Math.Abs(viewportX - sourceX - 6d) < .001d,
+                "A quarter-width source crop expands its sample left of the inset destination.");
+            int clipIndex = mixed.Page.Content.IndexOf(insetClip, StringComparison.Ordinal);
+            TestAssert.True(clipIndex >= 0, "The inset destination clips the expanded sample.");
+            if (flip)
+            {
+                int transformIndex = mixed.Page.Content.IndexOf("-1 0 0 1 ", StringComparison.Ordinal);
+                TestAssert.True(transformIndex >= 0 && transformIndex < clipIndex,
+                    "The fill clip follows the picture transform.");
+            }
+        }
+
+        var malformed = Render(fillLeft: "invalid", cropLeft: null);
+        TestAssert.Equal(baseline.Page.Content, malformed.Page.Content);
+        TestAssert.Equal(1, malformed.Diagnostics.Count(diagnostic => diagnostic.Id == "DOCX_UNSUPPORTED_IMAGE_FILL"));
+        TestAssert.True(baseline.Diagnostics.SequenceEqual(inset.Diagnostics) && baseline.Diagnostics.SequenceEqual(control.Diagnostics),
+            "Equivalent valid paint mappings preserve source diagnostics.");
+        TestAssert.True(TextPaint(baseline.Page).SequenceEqual(TextPaint(inset.Page)),
+            "The composed cell keeps its equations and surrounding prose at their previous positions.");
+        TestAssert.Contains("ratetimeratetime", DocxPageFootnoteNumberingTests.DecodeText(inset.Page));
+        PdfContentValidator.ValidatePage(inset.Page, 0, default);
+
+        (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string? fillLeft, string? cropLeft, bool flip = false)
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var source = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (xml, _, _) =>
+            {
+                XElement fill = xml.Descendants(drawing + "fillRect").Single();
+                if (fillLeft is not null) fill.SetAttributeValue("l", fillLeft);
+                if (cropLeft is not null)
+                    fill.Parent!.AddBeforeSelf(new XElement(drawing + "srcRect", new XAttribute("l", cropLeft)));
+                if (flip) xml.Descendants(drawing + "xfrm").Single().SetAttributeValue("flipH", "1");
+            }, diagnosticSink: diagnostics.Add);
+            return (renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single(), diagnostics);
+        }
+
+        static Match ImageMapping(PdfPage page)
+        {
+            TestAssert.Equal(1, page.Images.Count);
+            Match mapping = Regex.Match(page.Content,
+                @"(?m)^(?<width>[-\d.]+) 0 0 [-\d.]+ (?<x>[-\d.]+) (?<y>[-\d.]+) cm\r?\n/Im\d+ Do");
+            TestAssert.True(mapping.Success, "Expected one native image paint matrix.");
+            return mapping;
+        }
+
+        static IEnumerable<(string Text, double X, double Y, double Size)> TextPaint(PdfPage page) =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                .Select(show => (show.Text, show.X, show.Y, show.Size));
     }
 
     public static void DocxPictureFlipRetainsMetadataAndPreviewOwnership()

@@ -837,7 +837,8 @@ internal sealed record DocxInlineImage(double WidthPoints, double HeightPoints, 
     public string? ClickTarget { get; init; }
     // Owning w:r properties for review decoration; an image-only run has no text.
     public DocxTextRun? SourceRunStyle { get; init; }
-    public DocxPictureCrop Crop { get; init; }
+    public DocxPictureRectangle Crop { get; init; }
+    public DocxPictureRectangle Fill { get; init; }
     public bool IsCroppedOut { get; init; }
     public double Opacity { get; init; } = 1d;
     public bool FlipHorizontal { get; init; }
@@ -855,7 +856,7 @@ internal sealed record DocxInlineImage(double WidthPoints, double HeightPoints, 
     public int SourceOrderInRun { get; init; }
 }
 
-internal readonly record struct DocxPictureCrop(double Left, double Top, double Right, double Bottom)
+internal readonly record struct DocxPictureRectangle(double Left, double Top, double Right, double Bottom)
 {
     public bool IsEmpty => Left == 0d && Top == 0d && Right == 0d && Bottom == 0d;
     public bool IsUsable => double.IsFinite(Left) && double.IsFinite(Top) &&

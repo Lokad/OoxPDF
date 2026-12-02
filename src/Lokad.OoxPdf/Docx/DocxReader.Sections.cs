@@ -249,9 +249,12 @@ internal sealed partial class DocxReader
         OoxPart? imagePart = useVector ? vectorPart : previewPart;
         double width = OoxUnits.EmuToPoints(OoxXml.ParseRequiredLong(extent, "cx", "DOCX"));
         double height = OoxUnits.EmuToPoints(OoxXml.ParseRequiredLong(extent, "cy", "DOCX"));
-        XElement? sourceRectangle = previewBlip?.Parent?.Element(DrawingNamespace + "srcRect");
-        var crop = new DocxPictureCrop(ReadCropFraction("l"), ReadCropFraction("t"),
-            ReadCropFraction("r"), ReadCropFraction("b"));
+        XElement? blipFill = previewBlip?.Parent;
+        DocxPictureRectangle crop = ReadPictureRectangle(blipFill?.Element(DrawingNamespace + "srcRect"));
+        DocxPictureRectangle fillRect = blipFill is not null && blipFill.Name == PictureNamespace + "blipFill" &&
+            blipFill.Element(DrawingNamespace + "tile") is null
+                ? ReadPictureRectangle(blipFill.Element(DrawingNamespace + "stretch")?.Element(DrawingNamespace + "fillRect"))
+                : default;
         XElement? pictureTransform = EnumerateDrawingOwnedElements(drawing, PictureNamespace + "spPr", cancellationToken)
             .FirstOrDefault()?.Element(DrawingNamespace + "xfrm");
         XElement? pictureExtent = pictureTransform?.Element(DrawingNamespace + "ext");
@@ -282,7 +285,7 @@ internal sealed partial class DocxReader
         DocxInlineImage Create(OoxPart? part) => new(width, height, part?.ContentType ?? string.Empty, part?.Bytes,
             part?.Name ?? (relationships.TryGetValue(previewId, out var relationship) ? relationship.ResolvedTarget : null))
         {
-            Revisions = RevisionList(revision), Crop = crop, ClickTarget = clickTarget, Opacity = opacity,
+            Revisions = RevisionList(revision), Crop = crop, Fill = fillRect, ClickTarget = clickTarget, Opacity = opacity,
             FlipHorizontal = OoxXml.ParseOptionalBool(pictureTransform, "flipH"),
             FlipVertical = OoxXml.ParseOptionalBool(pictureTransform, "flipV"),
             RotationDegrees = double.IsFinite(rotation) ? rotation % 360d : rotation,
@@ -290,9 +293,13 @@ internal sealed partial class DocxReader
                 OoxXml.ReadOptionalDouble(pictureExtent, "cx", double.NaN) / 12700d,
                 OoxXml.ReadOptionalDouble(pictureExtent, "cy", double.NaN) / 12700d)
         };
-        double ReadCropFraction(string attribute)
+        static DocxPictureRectangle ReadPictureRectangle(XElement? rectangle) => new(
+            ReadRelativeFraction(rectangle, "l"), ReadRelativeFraction(rectangle, "t"),
+            ReadRelativeFraction(rectangle, "r"), ReadRelativeFraction(rectangle, "b"));
+
+        static double ReadRelativeFraction(XElement? rectangle, string attribute)
         {
-            string? raw = ((string?)sourceRectangle?.Attribute(attribute))?.Trim();
+            string? raw = ((string?)rectangle?.Attribute(attribute))?.Trim();
             if (raw is null) return 0d;
             bool percent = raw.EndsWith('%');
             return double.TryParse(percent ? raw[..^1] : raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
@@ -373,7 +380,7 @@ internal sealed partial class DocxReader
         }
 
         OoxPart? imagePart = package.GetPart(relationship.ResolvedTarget);
-        var crop = new DocxPictureCrop(ReadVmlCropFraction(imageData, "cropleft"), ReadVmlCropFraction(imageData, "croptop"),
+        var crop = new DocxPictureRectangle(ReadVmlCropFraction(imageData, "cropleft"), ReadVmlCropFraction(imageData, "croptop"),
             ReadVmlCropFraction(imageData, "cropright"), ReadVmlCropFraction(imageData, "cropbottom"));
         double horizontalCrop = crop.Left + crop.Right, verticalCrop = crop.Top + crop.Bottom;
         return new DocxInlineImage(

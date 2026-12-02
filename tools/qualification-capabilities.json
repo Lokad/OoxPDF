@@ -2357,6 +2357,7 @@
   ],
   "docx-picture-placement": [
     "=DocxVmlCropUsesTheSharedPictureViewport",
+    "=DocxPictureFillClipsTheSampledImageAndKeepsComposedCellContent",
     "=DocxPictureOpacityFollowsAuthoredBlipThroughSvgAndPreview",
     "=DocxDrawingSelectsLastPlacementWithinEachDrawing",
     "=DocxComputedFieldPicturesFollowCachedRevisions",
