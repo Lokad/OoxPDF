@@ -22,6 +22,8 @@ internal static partial class DocxInlineCompositionTests
 
         TestAssert.True(AutomaticLabels(ReadWithDeletion(original, "custom")).SequenceEqual(["iv", "09", "10"]),
             "An explicit custom reference does not consume an automatic counter in the selected Original source.");
+        TestAssert.True(AutomaticLabels(ReadWithDeletion(original, "custom", wrapParagraph: true))
+            .SequenceEqual(["iv", "09", "10"]), "A rich-text block retains its selected paragraph as the same section owner.");
         TestAssert.True(AutomaticLabels(ReadWithDeletion(original, "automatic")).SequenceEqual(["105", "106", "107", "108"]),
             "A deleted automatic reference retains the section-numbering fallback.");
         TestAssert.True(AutomaticLabels(ReadWithDeletion(original, "mixed")).SequenceEqual(["105", "106", "107"]),
@@ -29,7 +31,7 @@ internal static partial class DocxInlineCompositionTests
         TestAssert.True(AutomaticLabels(ReadWithDeletion(OoxPdfDocxMarkupMode.AllMarkup, "prose"))
             .SequenceEqual(["105", "106", "107"]), "Visible revision markup retains its existing section-numbering fallback.");
 
-        DocxDocument ReadWithDeletion(OoxPdfDocxMarkupMode mode, string kind) =>
+        DocxDocument ReadWithDeletion(OoxPdfDocxMarkupMode mode, string kind, bool wrapParagraph = false) =>
             ReadMutation(fixture, mode, false, false, (xml, w, _) =>
             {
                 string text = kind == "prose" ? "Delta public body before note " : "*";
@@ -45,6 +47,15 @@ internal static partial class DocxInlineCompositionTests
                 run.AddBeforeSelf(deletion);
                 run.Remove();
                 deletion.Add(run);
+                if (wrapParagraph)
+                {
+                    var paragraph = deletion.Parent!;
+                    var content = new XElement(w + "sdtContent");
+                    paragraph.ReplaceWith(new XElement(w + "sdt",
+                        new XElement(w + "sdtPr", new XElement(w + "id", new XAttribute(w + "val", "445")),
+                            new XElement(w + "richText")), content));
+                    content.Add(paragraph);
+                }
             });
 
         static IEnumerable<string> AutomaticLabels(DocxDocument source) =>

@@ -1373,10 +1373,11 @@ internal sealed partial class DocxReader
                 cancellationToken.ThrowIfCancellationRequested();
                 if (fieldPictureChildren?.Contains(child) == true) RecordComplexFieldResult();
                 DocxComplexFieldState? field = CurrentComplexField();
-                if (field is null && resolvedRun.Hidden != true &&
+                if (resolvedRun.Hidden != true &&
                     child.Name == WordprocessingNamespace + "drawing" &&
                     child.Element(WordprocessingDrawingNamespace + "anchor") is { } anchor &&
-                    ReferencesDrawingSourcePosition(anchor))
+                    ReferencesDrawingSourcePosition(anchor) &&
+                    (field is null || complexFieldStack.All(item => item is { InResult: true, HasLockedResult: true })))
                 {
                     if (anchor.Annotation<DocxDrawingTextSource>() is not { } source)
                     {
@@ -1482,7 +1483,8 @@ internal sealed partial class DocxReader
                     runs.Count,
                     runs.Sum(run => run.Text.Length),
                     complexFieldStack.Count,
-                    projection?.Unclosed == true || OoxBoolean.IsTrue((string?)fieldChar.Attribute(WordprocessingNamespace + "fldLock")),
+                    OoxBoolean.IsTrue((string?)fieldChar.Attribute(WordprocessingNamespace + "fldLock")),
+                    projection?.Unclosed == true,
                     UsesOriginalFieldInstruction(markupMode, revision?.Kind == DocxRevisionKind.Deletion),
                     projection?.Format));
                 return;

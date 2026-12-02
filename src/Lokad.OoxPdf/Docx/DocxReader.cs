@@ -29,13 +29,14 @@ internal sealed partial class DocxReader
     private sealed class DocxComplexFieldState
     {
         public DocxComplexFieldState(int sourceRunIndex, int textRunIndex, int textLengthStart, int nestingDepth,
-            bool preserveStoredResult, bool usesOriginalInstruction, DocxCounterFormat? counterFormat)
+            bool locked, bool unclosed, bool usesOriginalInstruction, DocxCounterFormat? counterFormat)
         {
             SourceRunIndex = sourceRunIndex;
             TextRunIndex = textRunIndex;
             TextLengthStart = textLengthStart;
             NestingDepth = nestingDepth;
-            PreserveStoredResult = preserveStoredResult;
+            PreserveStoredResult = locked || unclosed;
+            HasLockedResult = locked && !unclosed;
             UsesOriginalInstruction = usesOriginalInstruction;
             CounterFormat = counterFormat;
         }
@@ -47,6 +48,7 @@ internal sealed partial class DocxReader
         public int TextLengthStart { get; private set; }
         public int NestingDepth { get; }
         public bool PreserveStoredResult { get; }
+        public bool HasLockedResult { get; }
         public bool UsesOriginalInstruction { get; }
         public DocxCounterFormat? CounterFormat { get; }
         public bool HasSeparate { get; set; }

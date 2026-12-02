@@ -61,12 +61,16 @@ internal sealed partial class DocxReader
         {
             return result;
         }
+        HashSet<XElement>? revisedParagraphs = null;
         foreach (XElement element in body.Descendants())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (element.Name == sectionChangeName ||
-                DocxSourceXml.IsRevisionContainer(element) && !IsSelectedCounterNeutralDeletion(element))
+            if (element.Name == sectionChangeName) return result;
+            if (!DocxSourceXml.IsRevisionContainer(element)) continue;
+            if (element.Parent is not { } paragraph || paragraph.Name != word + "p" ||
+                !IsSelectedCounterNeutralDeletion(element))
                 return result;
+            (revisedParagraphs ??= []).Add(paragraph);
         }
 
         var sections = new List<(XElement? First, XElement Properties)>();
@@ -80,6 +84,7 @@ internal sealed partial class DocxReader
             if (child.Name == importedContentName || child.Name == sectionName && child != terminal)
                 return result;
 
+            revisedParagraphs?.Remove(child);
             if (child.Name != sectionName) first ??= child;
             XElement? properties = child == terminal ? child : child.Element(word + "pPr")?.Element(sectionName);
             if (properties is not null)
@@ -88,8 +93,9 @@ internal sealed partial class DocxReader
                 first = null;
             }
         }
-        // A section inside table or otherwise unplaced content has no body owner.
-        if (!document.Descendants(sectionName).SequenceEqual(sections.Select(s => s.Properties)))
+        // A revised paragraph or section needs an actual body block owner.
+        if (revisedParagraphs is { Count: > 0 } ||
+            !document.Descendants(sectionName).SequenceEqual(sections.Select(s => s.Properties)))
         {
             return result;
         }
@@ -112,8 +118,7 @@ internal sealed partial class DocxReader
             // These selected Original runs retain their section and cannot
             // consume an automatic note label. Marker paint and navigation
             // still require their own source and target validation.
-            if (markupMode != OoxPdfDocxMarkupMode.Original || revision.Name != word + "del" ||
-                revision.Parent is not { } paragraph || paragraph.Name != word + "p" || !ReferenceEquals(paragraph.Parent, body))
+            if (markupMode != OoxPdfDocxMarkupMode.Original || revision.Name != word + "del")
                 return false;
             foreach (XElement run in revision.Elements())
             {
