@@ -47,9 +47,12 @@ internal sealed partial class PptxRenderer
     private static bool TryCreatePresetPolygonPoints(string preset, double x, double y, double width, double height,
         IReadOnlyDictionary<string, double>? adjustments, out (double X, double Y)[] points)
     {
-        points = preset == "rightArrow"
-            ? CreateRightArrowPoints(x, y, width, height, adjustments)
-            : ResolvePresetPolygonFactory(preset)?.Invoke(x, y, width, height) ?? [];
+        points = preset switch
+        {
+            "rightArrow" => CreateRightArrowPoints(x, y, width, height, adjustments),
+            "chevron" => CreateChevronPoints(x, y, width, height, adjustments),
+            _ => ResolvePresetPolygonFactory(preset)?.Invoke(x, y, width, height) ?? []
+        };
         return points.Length != 0;
     }
 
@@ -70,7 +73,6 @@ internal sealed partial class PptxRenderer
             "star6" => CreateStar6Points,
             "star8" => CreateStar8Points,
             "plus" => CreatePlusPoints,
-            "chevron" => CreateChevronPoints,
             "homePlate" => CreateHomePlatePoints,
             "parallelogram" => CreateParallelogramPoints,
             "trapezoid" => CreateTrapezoidPoints,
@@ -275,9 +277,10 @@ internal sealed partial class PptxRenderer
         ];
     }
 
-    private static (double X, double Y)[] CreateChevronPoints(double x, double y, double width, double height)
+    private static (double X, double Y)[] CreateChevronPoints(double x, double y, double width, double height,
+        IReadOnlyDictionary<string, double>? adjustments)
     {
-        double inset = Math.Min(width / 2d, height / 2d);
+        double inset = ReadHorizontalPresetInset(width, height, adjustments, "adj");
         return
         [
             (x, y + height),
@@ -359,13 +362,9 @@ internal sealed partial class PptxRenderer
     private static (double X, double Y)[] CreateRightArrowPoints(double x, double y, double width, double height,
         IReadOnlyDictionary<string, double>? adjustments)
     {
-        // ECMA-376 Part 1 preset rightArrow guides. The head's adjustment is
-        // proportional to the short side, capped at the full shape width.
-        double halfShaft = height * (Math.Clamp(ReadAdjustment("adj1"), 0d, 100000d) / 200000d);
-        double shortSide = Math.Min(width, height);
-        double headDepth = shortSide > 0d
-            ? Math.Min(width, shortSide * (Math.Max(0d, ReadAdjustment("adj2")) / 100000d))
-            : 0d;
+        double shaftAdjustment = Math.Clamp(ReadPolygonAdjustment(adjustments, "adj1"), 0d, 100000d);
+        double halfShaft = height * (shaftAdjustment / 200000d);
+        double headDepth = ReadHorizontalPresetInset(width, height, adjustments, "adj2");
         double shaftBottom = y + (height / 2d - halfShaft);
         double shaftTop = y + (height / 2d + halfShaft);
         double arrowShoulderX = x + (width - headDepth);
@@ -379,12 +378,22 @@ internal sealed partial class PptxRenderer
             (arrowShoulderX, shaftTop),
             (x, shaftTop)
         ];
+    }
 
-        double ReadAdjustment(string name)
-        {
-            double value = ReadPresetGeometryGuide(adjustments, name, 50000d);
-            return double.IsFinite(value) ? value : 50000d;
-        }
+    private static double ReadHorizontalPresetInset(double width, double height,
+        IReadOnlyDictionary<string, double>? adjustments, string guide)
+    {
+        // ECMA-376 defines both insets in short-side units, with the full width as the limit.
+        double shortSide = Math.Min(width, height);
+        double adjustment = Math.Max(0d, ReadPolygonAdjustment(adjustments, guide));
+        return shortSide > 0d ? Math.Min(width, shortSide * (adjustment / 100000d)) : 0d;
+    }
+
+    private static double ReadPolygonAdjustment(IReadOnlyDictionary<string, double>? adjustments, string guide)
+    {
+        const double defaultAdjustment = 50000d;
+        double value = ReadPresetGeometryGuide(adjustments, guide, defaultAdjustment);
+        return double.IsFinite(value) ? value : defaultAdjustment;
     }
 
     private static (double X, double Y)[] CreateLeftArrowPoints(double x, double y, double width, double height)

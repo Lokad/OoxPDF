@@ -277,6 +277,7 @@
   "pptx-resolved-shape-style": [
     "=PptxShapeThemeLinearGradientKeepsAuthoredPaint",
     "=PptxRightArrowAdjustmentsSharePaintOutline",
+    "=PptxChevronAdjustmentsSharePaintOutline",
     "PptxSyntheticShapesProduceDrawingOperators",
     "PptxSyntheticFilledStrokedShapeRepeatsSlideClipBeforeFill",
     "PptxThemeOutlineMatchesAnEquivalentLocalOutline",
