@@ -199,6 +199,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   use the shape bounds fallback.
 - Heart-shaped picture fills use the DrawingML silhouette and stretch or crop
   the image within its curved bounds.
+- Solid opaque cylinders preserve the authored rim depth, lighter top face
+  and curved outline.
 - Shapes resolve supported linear gradients from theme fill styles. Authored
   local fills take precedence.
 - Right-arrow fills, outlines, clips and shadows use the authored shaft and

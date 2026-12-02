@@ -281,6 +281,7 @@
     "=PptxAuthoredShapeAdjustmentsKeepPaintContours",
     "=PptxPentagonHorizontalGuidesSharePaintContour",
     "=PptxAuthoredBlockArcsUseAngularContours",
+    "=PptxAuthoredCylindersPaintTopFacesAndRimOutlines",
     "=PptxAuthoredCurvedPresetsKeepPaintContours",
     "PptxSyntheticShapesProduceDrawingOperators",
     "PptxSyntheticFilledStrokedShapeRepeatsSlideClipBeforeFill",

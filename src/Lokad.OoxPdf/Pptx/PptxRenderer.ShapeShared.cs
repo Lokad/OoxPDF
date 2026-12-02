@@ -38,7 +38,7 @@ internal sealed partial class PptxRenderer
         CenteredTransformMatrix(bounds.RotationDegrees, x + width / 2d, y + height / 2d, bounds.FlipHorizontal, bounds.FlipVertical);
 
     private static bool TryAppendCurvedPresetPath(PdfGraphicsBuilder graphics, string preset,
-        double x, double y, double width, double height, IReadOnlyDictionary<string, double>? adjustments)
+        double x, double y, double width, double height, IReadOnlyDictionary<string, double>? adjustments, bool forStroke = false)
     {
         switch (preset)
         {
@@ -54,6 +54,12 @@ internal sealed partial class PptxRenderer
             case "blockArc":
                 AppendBlockArcPath(graphics, x, y, width, height, adjustments);
                 return true;
+            case "can":
+                double rimRadius = ReadCylinderRimRadius(width, height, adjustments);
+                if (rimRadius <= 0d)
+                    return false;
+                AppendCylinderPath(graphics, x, y, width, height, rimRadius, forStroke ? CylinderPath.Stroke : CylinderPath.Exterior);
+                return true;
             case "donut":
                 double shortSide = Math.Min(width, height);
                 double inset = ReadShortSidePresetInset(shortSide, shortSide / 2d, adjustments, "adj", shortSide / 4d);
@@ -64,6 +70,49 @@ internal sealed partial class PptxRenderer
             default:
                 return false;
         }
+    }
+
+    private enum CylinderPath { Exterior, Body, Stroke }
+
+    private static double ReadCylinderRimRadius(double width, double height, IReadOnlyDictionary<string, double>? adjustments)
+    {
+        // The ECMA-376 guide sets the full rim depth from the short side.
+        double adjustment = Math.Max(0d, ReadFinitePolygonAdjustment(adjustments, "adj") ?? 25000d);
+        return Math.Min(height / 4d, Math.Min(width, height) * (adjustment / 200000d));
+    }
+
+    private static void AppendCylinderPath(PdfGraphicsBuilder graphics, double x, double y, double width, double height,
+        double rimRadius, CylinderPath path)
+    {
+        double centerX = x + width / 2d;
+        double rimY = y + height - rimRadius;
+        double baseY = y + rimRadius;
+        double radiusX = width / 2d;
+        double rimStart = path == CylinderPath.Stroke ? 0d : Math.PI;
+        double rimSweep = path switch
+        {
+            CylinderPath.Body => -Math.PI,
+            CylinderPath.Stroke => Math.Tau,
+            _ => Math.PI
+        };
+        AppendBoundedEllipseParameterArc(graphics, centerX, rimY, radiusX, rimRadius, rimStart, rimSweep, moveToStart: true);
+        graphics.LineTo(x + width, baseY);
+        AppendBoundedEllipseParameterArc(graphics, centerX, baseY, radiusX, rimRadius, 0d, Math.PI, moveToStart: false);
+        if (path == CylinderPath.Stroke)
+            graphics.LineTo(x, rimY);
+        else
+            graphics.ClosePath();
+    }
+
+    private static void DrawCylinderFaces(PdfGraphicsBuilder graphics, double x, double y, double width, double height,
+        double rimRadius, RgbColor fill)
+    {
+        AppendCylinderPath(graphics, x, y, width, height, rimRadius, CylinderPath.Body);
+        graphics.FillCurrentPathEvenOdd();
+        graphics.SetFillRgb(Lighten(fill.Red), Lighten(fill.Green), Lighten(fill.Blue));
+        graphics.FillEllipseEvenOdd(x, y + height - 2d * rimRadius, width, 2d * rimRadius);
+
+        static byte Lighten(byte channel) => (byte)Math.Round(channel + (255d - channel) * 0.4d);
     }
 
     private static void AppendHeartPath(PdfGraphicsBuilder graphics, double x, double y, double width, double height)

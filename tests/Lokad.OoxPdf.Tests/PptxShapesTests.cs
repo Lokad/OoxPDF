@@ -1712,6 +1712,38 @@ internal static partial class PptxShapesTests
         }
     }
 
+    public static void PptxAuthoredCylindersPaintTopFacesAndRimOutlines()
+    {
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-shape-adjust-port-c.pptx"),
+            "38AEC27340B554197156AEF0A0026D6175B078F8B75AC02244D8E50D7B8CC4C4");
+        using var input = TestFixtures.CreateZipPackage(source);
+        PdfPage page = PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
+        string content = Regex.Replace(page.Content, @"\s+", " ");
+        const string cubic = @"(?: [-0-9.]+){6} c";
+        const string controls = @"(?: [-0-9.]+){4}";
+        // The PowerPoint cylinders have full top-face depths of 12.6 and 35.7pt.
+        foreach (var (left, middle, right, center, front, bottom) in new[]
+        {
+            ("95", "157.5", "220", "168.7", "162.4", "76.3"),
+            ("270", "332.5", "395", "157.15", "139.3", "87.85"),
+        })
+        {
+            string rimCenter = Regex.Escape(center);
+            string rimFront = Regex.Escape(front);
+            string baseCenter = Regex.Escape(bottom);
+            string middleX = Regex.Escape(middle);
+            string body = $@"0\.8 0\.949 1 rg {left} {rimCenter} m{controls} {middleX} {rimFront} c{cubic} " +
+                $@"{right} {baseCenter} l{cubic}{{2}} h f\*";
+            string lid = $@"0\.878 0\.969 1 rg {right} {rimCenter} m{controls} {middleX} 175 c{cubic}" +
+                $@"{controls} {middleX} {rimFront} c{cubic} h f\*";
+            string stroke = $@"{right} {rimCenter} m{controls} {middleX} {rimFront} c{cubic}{{3}} " +
+                $@"{right} {baseCenter} l{cubic}{{2}} {left} {rimCenter} l S";
+            TestAssert.True(Regex.IsMatch(content, body + " " + lid), "The body and lighter top face paint separate regions.");
+            TestAssert.True(Regex.IsMatch(content, stroke), "The outline includes the front rim, both sides, and the rounded base.");
+        }
+        PdfContentValidator.ValidatePage(page, 0, default);
+    }
+
     public static void PptxAuthoredCurvedPresetsKeepPaintContours()
     {
         var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-shape-adjust-port-d.pptx"),
