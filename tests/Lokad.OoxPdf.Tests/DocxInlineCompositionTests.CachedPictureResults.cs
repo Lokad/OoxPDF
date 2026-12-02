@@ -336,28 +336,79 @@ internal static partial class DocxInlineCompositionTests
             PdfPage[] Render(XElement? field, out List<OoxPdfDiagnostic> diagnostics) =>
                 RenderEndCellMarker(renderer, mode, 168, true, withBookmark: false, out diagnostics, (marker, word) =>
                 {
-                    var width = new XElement(word + "tblW", new XAttribute(word + "w", 1440),
-                        new XAttribute(word + "type", "dxa"));
-                    var table = new XElement(word + "tbl", new XElement(word + "tblPr", width),
-                        new XElement(word + "tblGrid", new XElement(word + "gridCol", new XAttribute(word + "w", 1440))),
-                        new XElement(word + "tr", new XElement(word + "tc",
-                            new XElement(word + "tcPr", new XElement(word + "tcW", width.Attributes())),
-                            CreateEndCellTextParagraph(word, cellText, after: 0))));
-                    marker.AddBeforeSelf(table);
+                    marker.AddBeforeSelf(CreateEndCellNestedTable(word, cellText));
                     if (field is not null) marker.Add(new XElement(field));
                 });
         }
     }
 
+    public static void DocxClosedEmptyComplexFieldKeepsTerminalCellMarksOnFirstPage()
+    {
+        const string cellText = "Cell content.";
+        const string following = "Following prose.";
+        XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        var paragraph = ReadAuthoredPageFieldDonor().Descendants(w + "p")
+            .Single(p => p.Descendants(w + "t").Any(text => text.Value.Contains("Complex empty:", StringComparison.Ordinal)));
+        var closed = paragraph.Elements(w + "r")
+            .Where(run => run.Element(w + "fldChar") is not null || run.Element(w + "instrText") is not null).ToArray();
+        TestAssert.Equal(4, closed.Length);
+        TestAssert.Equal("1", (string?)closed[0].Element(w + "fldChar")!.Attribute(w + "fldLock"));
+        TestAssert.Equal("separate", (string?)closed[2].Element(w + "fldChar")!.Attribute(w + "fldCharType"));
+        var instructionOnly = new[] { closed[0], closed[1], closed[3] };
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (bool nested in new[] { false, true })
+        {
+            var renderer = new DocxRenderer(resolver, mode, CachedMathGeometry(mode));
+            var baseline = Render([], out var baselineDiagnostics);
+            var edited = Render(closed, out var editedDiagnostics);
+            AssertMathContentControlPages(baseline, edited);
+            TestAssert.True(baselineDiagnostics.SequenceEqual(editedDiagnostics),
+                "The empty locked result preserves the original diagnostics.");
+            var page = edited.Single();
+            PortableRenderingTests.ReadPaintedSourceLabels(page, [cellText, following]);
+            TestAssert.Contains("/" + page.Images.Single().ResourceName + " Do", page.Content);
+            TestAssert.True(ReadPaint(baseline.Single(), mathOnly: true).SequenceEqual(ReadPaint(page, mathOnly: true)),
+                "Both fractions retain their first-page positions.");
+            TestAssert.True(Render(instructionOnly, out _).Length > 1,
+                "A closed instruction without a result separator retains its ordinary marker geometry.");
+
+            PdfPage[] Render(XElement[] field, out List<OoxPdfDiagnostic> diagnostics) =>
+                RenderEndCellMarker(renderer, mode, 168, true, withBookmark: false, out diagnostics, (marker, word) =>
+                {
+                    marker.AddBeforeSelf(nested ? CreateEndCellNestedTable(word, cellText)
+                        : CreateEndCellTextParagraph(word, cellText, after: 0));
+                    marker.Add(field.Select(run => new XElement(run)));
+                });
+        }
+    }
+
+    private static XElement CreateEndCellNestedTable(XNamespace word, string text)
+    {
+        var width = new XElement(word + "tblW", new XAttribute(word + "w", 1440),
+            new XAttribute(word + "type", "dxa"));
+        return new XElement(word + "tbl", new XElement(word + "tblPr", width),
+            new XElement(word + "tblGrid", new XElement(word + "gridCol", new XAttribute(word + "w", 1440))),
+            new XElement(word + "tr", new XElement(word + "tc",
+                new XElement(word + "tcPr", new XElement(word + "tcW", width.Attributes())),
+                CreateEndCellTextParagraph(word, text, after: 0))));
+    }
+
     private static XElement ReadAuthoredEmptyPageField()
     {
         XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-        using var donor = ZipFile.OpenRead(NestedMathCasePath("locked-page-field-edges.docx"));
-        using var part = donor.GetEntry("word/document.xml")!.Open();
-        var empty = XDocument.Load(part).Descendants(w + "fldSimple")
+        var empty = ReadAuthoredPageFieldDonor().Descendants(w + "fldSimple")
             .Single(field => (string?)field.Attribute(w + "instr") == " PAGE " && !field.HasElements);
         TestAssert.Equal("1", (string?)empty.Attribute(w + "fldLock"));
         return empty;
+    }
+
+    private static XDocument ReadAuthoredPageFieldDonor()
+    {
+        using var donor = ZipFile.OpenRead(NestedMathCasePath("locked-page-field-edges.docx"));
+        using var part = donor.GetEntry("word/document.xml")!.Open();
+        return XDocument.Load(part);
     }
 
     public static void DocxBookmarkedHiddenTerminalCellMarkFollowsItsOwnCellContent()

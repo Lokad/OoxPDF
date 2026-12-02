@@ -72,10 +72,7 @@ internal static class DocxTableCellContent
         foreach (var field in p.FieldReferences)
         {
             token.ThrowIfCancellationRequested();
-            // A simple PAGE or NUMPAGES field has no placeholder only when locked.
-            // Without a cached result or text runs, the field has no paint.
-            if (field is not { SourceKind: DocxFieldSourceKind.Simple, Placeholder: null, HasCachedResult: false, TextRunCount: 0 } ||
-                !field.Kind.IsDynamic()) return false;
+            if (!field.HasEmptyLockedCounterResult) return false;
         }
         foreach (var run in p.Runs)
         {

@@ -1107,6 +1107,7 @@
     "=DocxHiddenTerminalCellMarkKeepsVisiblePrefixAndFollowingProse",
     "=DocxEmptyLockedFieldKeepsHiddenTerminalCellMarkOnFirstPage",
     "=DocxEmptyLockedFieldKeepsNestedTableTerminalMarkOnFirstPage",
+    "=DocxClosedEmptyComplexFieldKeepsTerminalCellMarksOnFirstPage",
     "=DocxBookmarkedHiddenTerminalCellMarkFollowsItsOwnCellContent",
     "=DocxNestedCellContextualSpacingIgnoresSourceAffinedPicture",
     "=DocxPercentageTableWidthSpellingsKeepFormulasOnPaper",

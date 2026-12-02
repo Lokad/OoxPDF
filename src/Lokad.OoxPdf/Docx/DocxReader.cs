@@ -49,6 +49,7 @@ internal sealed partial class DocxReader
         public int NestingDepth { get; }
         public bool PreserveStoredResult { get; }
         public bool HasLockedResult { get; }
+        public bool BeganInPreviousFragment { get; private set; }
         public bool UsesOriginalInstruction { get; }
         public DocxCounterFormat? CounterFormat { get; }
         public bool HasSeparate { get; set; }
@@ -67,6 +68,7 @@ internal sealed partial class DocxReader
 
         public void ContinueInNextFragment()
         {
+            BeganInPreviousFragment = true;
             BookmarkResult = null;
             RefBookmarkBegin = null;
             if (PublishedReference is not null) return;

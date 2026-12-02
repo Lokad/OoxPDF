@@ -292,6 +292,7 @@ internal sealed record DocxFieldReference(
 {
     public bool HasSeparate { get; init; }
     public bool HasCachedResult { get; init; }
+    public bool HasEmptyLockedCounterResult { get; init; }
     public bool RendersCachedResult { get; init; }
     public bool UsesPlaceholder { get; init; }
     public bool CounterReplacedByOuterField { get; init; }

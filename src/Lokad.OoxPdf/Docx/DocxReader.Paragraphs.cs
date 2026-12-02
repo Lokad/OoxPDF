@@ -949,7 +949,9 @@ internal sealed partial class DocxReader
                 hasCachedResult,
                 rendersCachedResult: hasCachedResult, usesPlaceholder: false, hasSeparate: false, nestingDepth: 0, instructionRunCount: 0, resultRunCount: 0,
                 fieldReferences: fieldReferences,
-                runs: runs);
+                runs: runs,
+                // A dynamic simple field reaches the stored-result branch only when locked.
+                hasClosedLockedResult: true);
             // Stored results own their parsed children. Empty/annotation-only
             // results keep field metadata without claiming neighboring ink.
             return hasSource;
@@ -1550,7 +1552,9 @@ internal sealed partial class DocxReader
                 EmitPendingFieldPlaceholder(field, currentSourceRunIndex, position.Offset, position.Order);
                 complexFieldStack.RemoveAt(complexFieldStack.Count - 1);
                 AddComplexBookmarkResult(field, fieldChar, currentSourceRunIndex);
-                AddComplexFieldReference(field, null, null);
+                AddComplexFieldReference(field, null, null, hasClosedLockedResult:
+                    field.HasLockedResult && field.HasSeparate && field.NestingDepth == 0 &&
+                    !field.BeganInPreviousFragment && field.ResultRunCount == 0);
             }
         }
 
@@ -1616,7 +1620,8 @@ internal sealed partial class DocxReader
             PublishInlineRunItems(firstRun, images.Count);
         }
 
-        void AddComplexFieldReference(DocxComplexFieldState field, string? instruction, string? placeholder)
+        void AddComplexFieldReference(DocxComplexFieldState field, string? instruction, string? placeholder,
+            bool hasClosedLockedResult = false)
         {
             instruction ??= field.Instruction.ToString();
             if (field.PublishedReference is { } owner)
@@ -1659,7 +1664,8 @@ internal sealed partial class DocxReader
                 field.ResultRunCount,
                 fieldReferences: fieldReferences,
                 runs: runs,
-                counterReplacedByOuterField: field.CounterReplacedByOuterField);
+                counterReplacedByOuterField: field.CounterReplacedByOuterField,
+                hasClosedLockedResult: hasClosedLockedResult);
         }
 
         void AddComplexFieldInstruction(
@@ -1990,7 +1996,8 @@ internal sealed partial class DocxReader
         int resultRunCount,
         List<DocxFieldReference> fieldReferences,
         List<DocxTextRun> runs,
-        bool counterReplacedByOuterField = false)
+        bool counterReplacedByOuterField = false,
+        bool hasClosedLockedResult = false)
     {
         fieldReferences.Add(new DocxFieldReference(
             kind,
@@ -2004,6 +2011,8 @@ internal sealed partial class DocxReader
         {
             HasSeparate = hasSeparate,
             HasCachedResult = hasCachedResult,
+            HasEmptyLockedCounterResult = hasClosedLockedResult && kind.IsDynamic() &&
+                placeholder is null && !hasCachedResult && runs.Count == fieldTextRunIndex,
             RendersCachedResult = rendersCachedResult,
             UsesPlaceholder = usesPlaceholder,
             CounterReplacedByOuterField = counterReplacedByOuterField,
