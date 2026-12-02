@@ -164,7 +164,8 @@ internal sealed record PptxSceneChartPlot
         BarDirectionKind = PptxSceneBuilder.ParseChartBarDirection(barDirection);
         ScatterStyleKind = PptxSceneBuilder.ParseChartScatterStyle(scatterStyle);
         ScatterStyle = scatterStyle;
-        (BubbleScale, BubbleScaleValue) = PptxSceneBuilder.ReadChartElementDoubleWithValue(source, "bubbleScale");
+        (BubbleScale, BubbleScaleValue) = PptxSceneBuilder.ReadChartWholePercentWithValue(source, "bubbleScale", 0, 300,
+            allowPercentLiteral: plotKind == PptxSceneChartPlotKind.Bubble);
         BubbleSizeRepresents = PptxSceneBuilder.ReadChartElementValue(source, "sizeRepresents");
         ShowNegativeBubblesValue = PptxSceneBuilder.ReadChartElementValue(source, "showNegBubbles");
         RadarStyleKind = PptxSceneBuilder.ParseChartRadarStyle(radarStyle);

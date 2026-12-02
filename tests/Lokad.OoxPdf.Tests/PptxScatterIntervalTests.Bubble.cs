@@ -152,15 +152,31 @@ internal static partial class PptxScatterIntervalTests
         var plot = chart.Plots.Single();
         TestAssert.Equal(100d, plot.BubbleScale);
         TestAssert.Equal("100", plot.BubbleScaleValue);
-        plot.Source.Element(CurveC + "bubbleScale")!.SetAttributeValue("val", "0");
+        XElement scale = plot.Source.Element(CurveC + "bubbleScale")!;
+        scale.SetAttributeValue("val", "0");
         TestAssert.Equal(100d, plot.BubbleScale);
         TestAssert.Equal("100", plot.BubbleScaleValue);
-        foreach (string rejected in new[] { "-1", "301", "0.5", "NaN", "Infinity" })
+
+        foreach (var (raw, expected) in new (string, double?)[]
+            { ("100%", 100), ("0%", 0), ("0300%", 300), ("301%", null), ("+100%", null), ("1.5%", null) })
         {
-            PdfPage page = RenderBubble(sample, xml => xml.Descendants(CurveC + "bubbleScale").Single().SetAttributeValue("val", rejected));
+            scale.SetAttributeValue("val", raw);
+            var parsed = PptxTests.BuildSingleChartScene(scale.Document!.ToString())!.Plots.Single();
+            TestAssert.Equal(expected, parsed.BubbleScale);
+            TestAssert.Equal(raw, parsed.BubbleScaleValue);
+        }
+
+        TestAssert.Equal(RenderBubble(sample).Content, RenderWithScale("100%").Content);
+        TestAssert.Equal(RenderWithScale("150").Content, RenderWithScale("150%").Content);
+        foreach (string rejected in new[] { "-1", "301", "0.5", "NaN", "Infinity", "301%" })
+        {
+            PdfPage page = RenderWithScale(rejected);
             TestAssert.True(BubbleText(page, "CSD").Contains("79"), "Rejected source options keep supported neighboring content.");
             TestAssert.Equal(4, BubbleCircles(page).Count(c => c.Radius > 8d));
         }
+
+        PdfPage RenderWithScale(string value) => RenderBubble(sample, xml =>
+            xml.Descendants(CurveC + "bubbleScale").Single().SetAttributeValue("val", value));
     }
 
     public static void PptxBubbleFixedBoundsAndReversalSharePreparedPlacement()

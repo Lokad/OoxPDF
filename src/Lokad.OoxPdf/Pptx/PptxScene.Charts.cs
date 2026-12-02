@@ -135,9 +135,9 @@ internal sealed partial class PptxSceneBuilder
                 scatterStyle,
                 radarStyle,
                 ReadOptionalChartBoolean(plot, "varyColors"),
-                ReadChartWholePercent(plot, "gapWidth", 0, 500, allowPercentLiteral: plotKind == PptxSceneChartPlotKind.Bar),
-                ReadChartWholePercent(plot, "overlap", -100, 100, allowPercentLiteral: plotKind == PptxSceneChartPlotKind.Bar),
-                ReadChartWholePercent(plot, "holeSize", 1, 90, allowPercentLiteral: plotKind == PptxSceneChartPlotKind.Doughnut),
+                ReadChartWholePercentWithValue(plot, "gapWidth", 0, 500, allowPercentLiteral: plotKind == PptxSceneChartPlotKind.Bar).Value,
+                ReadChartWholePercentWithValue(plot, "overlap", -100, 100, allowPercentLiteral: plotKind == PptxSceneChartPlotKind.Bar).Value,
+                ReadChartWholePercentWithValue(plot, "holeSize", 1, 90, allowPercentLiteral: plotKind == PptxSceneChartPlotKind.Doughnut).Value,
                 ReadChartElementDoubleWithValue(plot, "firstSliceAng").Value,
                 ReadChartDataLabels(plot, theme, colorMap),
                 plot));
@@ -146,16 +146,18 @@ internal sealed partial class PptxSceneBuilder
         return plots;
     }
 
-    private static double? ReadChartWholePercent(XElement plot, string name, int minimum, int maximum, bool allowPercentLiteral)
+    internal static (double? Value, string RawValue) ReadChartWholePercentWithValue(
+        XElement plot, string name, int minimum, int maximum, bool allowPercentLiteral)
     {
         var (value, rawValue) = ReadChartElementDoubleWithValue(plot, name);
         if (value is not null || !allowPercentLiteral || !rawValue.EndsWith('%') || rawValue[0] == '+')
-            return value;
+            return (value, rawValue);
 
         // These attributes store whole percent points in either spelling.
         NumberStyles style = minimum < 0 ? NumberStyles.AllowLeadingSign : NumberStyles.None;
-        return int.TryParse(rawValue.AsSpan(0, rawValue.Length - 1), style, CultureInfo.InvariantCulture, out int percent) &&
+        double? parsed = int.TryParse(rawValue.AsSpan(0, rawValue.Length - 1), style, CultureInfo.InvariantCulture, out int percent) &&
             percent >= minimum && percent <= maximum ? percent : null;
+        return (parsed, rawValue);
     }
 
     internal static PptxSceneChartDataLabels ReadChartDataLabels(XElement plot, PptxTheme theme, PptxColorMap colorMap)
