@@ -15,10 +15,12 @@ internal static partial class DocxInlineCompositionTests
             OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
         PdfPage expected = Render(simple: false);
         PdfPage actual = Render(simple: true);
+        PdfPage physical = Render(simple: true, usePhysicalUnits: true);
         TestAssert.Contains("Text box before", DocxPageFootnoteNumberingTests.DecodeText(actual));
         TestAssert.Equal(expected.Content, actual.Content);
+        TestAssert.Equal(expected.Content, physical.Content);
 
-        PdfPage Render(bool simple)
+        PdfPage Render(bool simple, bool usePhysicalUnits = false)
         {
             DocxDocument document = ReadMutation("docx-markup-comment-text-box", mode, bookmark: false, split: false,
                 change: (source, w, _) =>
@@ -35,8 +37,8 @@ internal static partial class DocxInlineCompositionTests
                     owner.AddFirst(new XElement(w + "r", new XElement(w + "t", "Review anchor.")));
                     anchor.SetAttributeValue("simplePos", simple ? "1" : "0");
                     XElement point = anchor.Element(wp + "simplePos")!;
-                    point.SetAttributeValue("x", 140 * 12700);
-                    point.SetAttributeValue("y", 110 * 12700);
+                    point.SetAttributeValue("x", usePhysicalUnits ? "140pt" : 140 * 12700);
+                    point.SetAttributeValue("y", usePhysicalUnits ? "110pt" : 110 * 12700);
                     SetOffset("positionH", "page", 140);
                     SetOffset("positionV", simple ? "paragraph" : "page", simple ? 700 : 110);
 

@@ -302,22 +302,25 @@ internal static partial class DocxFootnotesTests
         const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
         var ordinary = Render("page", simple: false);
         var active = Render("column", simple: true);
+        var physical = Render("column", simple: true, usePhysicalX: true);
         AssertOwners(ordinary, secondPage: 0, lastPage: 1);
         AssertOwners(active, secondPage: 0, lastPage: 1);
+        AssertOwners(physical, secondPage: 0, lastPage: 1);
         AssertSamePages(ordinary, active);
+        AssertSamePages(ordinary, physical);
 
         var disabled = Render("column", simple: false);
-        var incomplete = Render("column", simple: true, complete: false);
+        var incomplete = Render("column", simple: true, complete: false, usePhysicalX: true);
         AssertOwners(disabled, secondPage: 1, lastPage: 2);
         AssertOwners(incomplete, secondPage: 1, lastPage: 2);
         AssertSamePages(disabled, incomplete);
 
-        PdfPage[] Render(string relativeFrom, bool simple, bool complete = true) =>
+        PdfPage[] Render(string relativeFrom, bool simple, bool complete = true, bool usePhysicalX = false) =>
             RenderNextColumnWithLaterPicture(mode, withPicture: true, editAnchor: anchor =>
             {
                 XNamespace wp = anchor.Name.Namespace;
                 anchor.SetAttributeValue("simplePos", simple ? "1" : "0");
-                anchor.AddFirst(new XElement(wp + "simplePos", new XAttribute("x", 220 * 12700),
+                anchor.AddFirst(new XElement(wp + "simplePos", new XAttribute("x", usePhysicalX ? "220pt" : 220 * 12700),
                     complete ? new XAttribute("y", 240 * 12700) : null));
                 anchor.Element(wp + "positionH")!.SetAttributeValue("relativeFrom", relativeFrom);
             });

@@ -550,8 +550,8 @@ internal sealed partial class DocxReader
     {
         if (!OoxBoolean.IsTrue((string?)anchor.Attribute("simplePos"))) return null;
         XElement? point = anchor.Element(WordprocessingDrawingNamespace + "simplePos");
-        return long.TryParse((string?)point?.Attribute("x"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long x) &&
-            long.TryParse((string?)point?.Attribute("y"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long y)
+        return OoxUnits.ReadCoordinateEmus((string?)point?.Attribute("x")) is { } x &&
+            OoxUnits.ReadCoordinateEmus((string?)point?.Attribute("y")) is { } y
             ? (OoxUnits.EmuToPoints(x), OoxUnits.EmuToPoints(y)) : null;
     }
 
