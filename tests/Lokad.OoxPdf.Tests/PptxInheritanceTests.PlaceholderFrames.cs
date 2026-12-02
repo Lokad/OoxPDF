@@ -109,7 +109,7 @@ internal static partial class PptxInheritanceTests
             PdfPage canonical = RenderIndex(index);
             TestAssert.Equal(8, PortableRenderingTests.ReadPaintedSourceLabel(canonical, "CROSSING").Count);
             TestAssert.Contains("1 0 0 rg", canonical.Content);
-            foreach (string lexical in new[] { "0" + index, "  " + index + "  ", "0000" + index })
+            foreach (string lexical in new[] { "0" + index, "  " + index + "  ", "0000" + index, "+" + index })
             {
                 PdfPage page = RenderIndex(lexical);
                 TestAssert.Equal(canonical.Content, page.Content);
@@ -121,7 +121,7 @@ internal static partial class PptxInheritanceTests
             PdfPage fallback = RenderIndex("1");
             TestAssert.True(fallback.Content != canonical.Content, "Distinct peer IDs retain independent frames and styles.");
             TestAssert.Contains("0 0 1 rg", fallback.Content);
-            foreach (string? lexical in new string?[] { null, "3", "bad", "-2", "+2", "4294967296" })
+            foreach (string? lexical in new string?[] { null, "3", "bad", "-2", "4294967296" })
                 TestAssert.Equal(fallback.Content, RenderIndex(lexical).Content);
         }
 
