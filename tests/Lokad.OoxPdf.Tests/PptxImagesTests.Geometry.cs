@@ -247,6 +247,59 @@ internal static partial class PptxImagesTests
         }
     }
 
+    public static void PptxPictureGeometrySourceOutsetsPreserveTheIntrinsicImageClip()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var png = TestFixtures.CreateRgbPng(2, 2, [255, 0, 0, 0, 0, 255, 0, 255, 0, 255, 255, 0]);
+        var signed = new XElement(a + "srcRect", new XAttribute("l", "-25%"), new XAttribute("r", "25000"),
+            new XAttribute("t", "25000"), new XAttribute("b", "-25000"));
+        var clipped = new XElement(a + "srcRect", new XAttribute("r", "25000"), new XAttribute("t", "25000"));
+        var inset = new XElement(a + "fillRect", new XAttribute("l", "25000"), new XAttribute("b", "25000"));
+        foreach (bool shapeFill in new[] { false, true })
+        {
+            PdfPage actual = Render(SyntheticPngPictureParts(png), signed, inset: null, shapeFill: shapeFill);
+            PdfPage control = Render(SyntheticPngPictureParts(png), clipped, inset, shapeFill: shapeFill);
+            TestAssert.Equal(control.Content, actual.Content);
+            TestAssert.Equal(1, actual.Images.Count);
+            TestAssert.Contains("108 414 108 54", NormalizeGeometryContent(actual.Content));
+        }
+
+        const string svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect x='-50' width='150' height='100' fill='#112233'/></svg>";
+        PdfPage vector = Render(SvgPictureParts(svg), new XElement(a + "srcRect", new XAttribute("l", "-25000")), inset: null);
+        PdfPage vectorControl = Render(SvgPictureParts(svg.Replace("<svg ", "<svg overflow='hidden' ", StringComparison.Ordinal)),
+            crop: null, inset: new XElement(a + "fillRect", new XAttribute("l", "20000")));
+        TestAssert.Equal(0, vector.Images.Count);
+        TestAssert.Equal(vectorControl.Content, vector.Content);
+        TestAssert.Contains("100.8 396 115.2 72 re W n", NormalizeGeometryContent(vector.Content));
+
+        PdfPage tiled = Render(SyntheticPngPictureParts(png), signed, inset: null, tile: true);
+        PdfPage tiledControl = Render(SyntheticPngPictureParts(png), clipped, inset: null, tile: true);
+        TestAssert.Equal(tiledControl.Content, tiled.Content);
+
+        PdfPage Render(Dictionary<string, byte[]> parts, XElement? crop, XElement? inset, bool shapeFill = false, bool tile = false)
+        {
+            using var xml = new MemoryStream(parts[slidePart]);
+            XDocument slide = XDocument.Load(xml);
+            XElement picture = slide.Descendants(p + "pic").Single();
+            XElement fill = picture.Element(p + "blipFill")!;
+            fill.Element(a + "srcRect")?.Remove();
+            fill.Element(a + "stretch")?.Remove();
+            fill.Element(a + "tile")?.Remove();
+            fill.Add(crop, tile ? new XElement(a + "tile") : new XElement(a + "stretch", inset));
+            if (shapeFill)
+            {
+                picture.Name = p + "sp";
+                picture.Element(p + "spPr")!.Add(new XElement(a + "blipFill", fill.Elements()));
+                fill.Remove();
+            }
+            parts[slidePart] = TestFixtures.Utf8(slide.ToString(SaveOptions.DisableFormatting));
+            using var package = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(package);
+        }
+    }
+
     public static void PptxPictureGeometryKeepsUnknownAndCustomFallbacks()
     {
         XNamespace p = "http://schemas.openxmlformats.org/presentationml/2006/main";

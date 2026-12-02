@@ -95,6 +95,8 @@ internal sealed partial class PptxRenderer
         }
 
 
+        bool clipSourceViewport = !crop.IsEmpty;
+        (crop, fillRect) = FitSourceIntersection(crop, fillRect);
         var (imageX, imageY, imageWidth, imageHeight) = ResolvePresetPictureDestination(
             fillRect, picturePreset, x, y, width, height);
         double sourceLeft = Math.Clamp(crop.Left, 0d, 0.999d);
@@ -142,7 +144,7 @@ internal sealed partial class PptxRenderer
         string? overflow = !hasViewportClip
             ? ReadSvgPresentationAttribute(root, ReadSvgStyleDeclarations(root), "overflow")?.Trim()
             : null;
-        bool clipViewport = !crop.IsEmpty || picturePlacement.HasValue ||
+        bool clipViewport = clipSourceViewport || picturePlacement.HasValue ||
             string.Equals(overflow, "hidden", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(overflow, "scroll", StringComparison.OrdinalIgnoreCase);
         if (clipViewport)

@@ -149,6 +149,7 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   unsupported hyperlink action.
 - Signed stretch offsets move raster and SVG picture fills within their
   authored masks. Source cropping and the picture frame retain their own bounds.
+  For stretched pictures, source outsets leave space beyond the image unpainted.
 - A picture without its own transform can use the frame from its matching
   indexed slide-layout placeholder. A slide shape with a local fill and no
   transform can paint in its inherited placeholder frame. Grouped shapes can

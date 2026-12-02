@@ -69,10 +69,10 @@ internal sealed partial class PptxSceneBuilder
     {
         XElement? crop = blipFill?.Element(DrawingNamespace + "srcRect");
         XElement? fill = blipFill?.Element(DrawingNamespace + "stretch")?.Element(DrawingNamespace + "fillRect");
+        bool hasTile = blipFill?.Element(DrawingNamespace + "tile") is not null;
         double alpha = OoxXml.ReadDrawingPictureOpacity(blip, out string? alphaValue);
-        return (crop is null ? default : ReadPercentageRectangle(crop, allowOutset: false),
-            fill is null ? default : ReadPercentageRectangle(fill, allowOutset: true),
-            alpha, alphaValue, blipFill?.Element(DrawingNamespace + "tile") is not null);
+        return (crop is null ? default : ReadPercentageRectangle(crop, allowOutset: !hasTile),
+            fill is null ? default : ReadPercentageRectangle(fill, allowOutset: true), alpha, alphaValue, hasTile);
     }
 
     internal static PptxSceneImageRecolor ReadImageRecolor(XElement? blip, PptxTheme theme, PptxColorMap colorMap)

@@ -58,7 +58,7 @@ internal sealed partial class PptxRenderer
                 picture.Resource?.ContentType.Equals("image/svg+xml", StringComparison.OrdinalIgnoreCase) == true) return picture;
             if (picture.Resource is { } preferred)
             {
-                var crop = ToCropRect(picture.Crop);
+                var (crop, _) = FitSourceIntersection(ToCropRect(picture.Crop), ToFillRect(picture.Fill));
                 if (PrepareRasterPicture(preferred, picture.Recolor, cache, diagnostics, slideNumber, token,
                     ref crop, selectingPreview: true) is not null)
                     return picture;

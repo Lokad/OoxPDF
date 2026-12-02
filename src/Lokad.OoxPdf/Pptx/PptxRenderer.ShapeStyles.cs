@@ -19,9 +19,10 @@ internal sealed partial class PptxRenderer
 
     private static ShapePictureFill? ToShapePictureFill(PptxSceneShapePictureFill fill)
     {
-        return fill.HasPicture
-            ? new ShapePictureFill(fill.TargetPartName, fill.Resource, ToCropRect(fill.Crop), ToFillRect(fill.Fill), fill.Alpha, fill.Recolor)
-            : null;
+        if (!fill.HasPicture)
+            return null;
+        var (crop, destination) = FitSourceIntersection(ToCropRect(fill.Crop), ToFillRect(fill.Fill));
+        return new ShapePictureFill(fill.TargetPartName, fill.Resource, crop, destination, fill.Alpha, fill.Recolor);
     }
 
     private static Glow? ToGlow(PptxSceneGlow glow)

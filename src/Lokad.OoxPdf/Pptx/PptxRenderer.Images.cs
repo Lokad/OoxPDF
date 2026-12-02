@@ -120,6 +120,7 @@ internal sealed partial class PptxRenderer
             return rendered || line.HasLine;
         }
 
+        (crop, fillRect) = FitSourceIntersection(crop, fillRect);
         PdfImageXObject? image = PrepareRasterPicture(imageResource, recolor, imageCache,
             diagnosticSink, slideIndex, cancellationToken, ref crop);
         if (image is null)
@@ -363,6 +364,28 @@ internal sealed partial class PptxRenderer
     private static FillRect ToFillRect(PptxSceneRect rect)
     {
         return new FillRect(rect.Left, rect.Top, rect.Right, rect.Bottom);
+    }
+
+    private static (CropRect Crop, FillRect Fill) FitSourceIntersection(CropRect crop, FillRect fill)
+    {
+        if (crop.Left >= 0d && crop.Top >= 0d && crop.Right >= 0d && crop.Bottom >= 0d)
+            return (crop, fill);
+
+        // Keep the source-to-destination mapping and leave the part outside
+        // the intrinsic image unpainted.
+        var (left, right) = FitAxis(crop.Left, crop.Right, fill.Left, fill.Right);
+        var (top, bottom) = FitAxis(crop.Top, crop.Bottom, fill.Top, fill.Bottom);
+        return (new(Math.Max(0d, crop.Left), Math.Max(0d, crop.Top), Math.Max(0d, crop.Right), Math.Max(0d, crop.Bottom)),
+            new(left, top, right, bottom));
+
+        static (double Start, double End) FitAxis(double cropStart, double cropEnd, double fillStart, double fillEnd)
+        {
+            double fillSpan = 1d - fillStart - fillEnd;
+            if ((cropStart >= 0d && cropEnd >= 0d) || fillSpan <= 0d)
+                return (fillStart, fillEnd);
+            double scale = fillSpan / (1d - cropStart - cropEnd);
+            return (fillStart + Math.Max(0d, -cropStart) * scale, fillEnd + Math.Max(0d, -cropEnd) * scale);
+        }
     }
 
     private static RasterPicture GetOrCreateImage(
