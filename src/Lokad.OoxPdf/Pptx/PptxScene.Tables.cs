@@ -27,7 +27,7 @@ internal sealed partial class PptxSceneBuilder
         return table
             ?.Element(DrawingNamespace + "tblGrid")
             ?.Elements(DrawingNamespace + "gridCol")
-            .Select(column => Math.Max(1d, OoxXml.ParseOptionalLong(column, "w", 1)))
+            .Select(column => Math.Max(1d, OoxXml.ParseOptionalLong(column, "w", 1, allowPhysicalCoordinate: true)))
             .ToArray() ?? [];
     }
 
@@ -35,7 +35,7 @@ internal sealed partial class PptxSceneBuilder
     {
         return table
             ?.Elements(DrawingNamespace + "tr")
-            .Select(row => Math.Max(1d, OoxXml.ParseOptionalLong(row, "h", 1)))
+            .Select(row => Math.Max(1d, OoxXml.ParseOptionalLong(row, "h", 1, allowPhysicalCoordinate: true)))
             .ToArray() ?? [];
     }
 

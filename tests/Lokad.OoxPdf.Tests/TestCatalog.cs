@@ -292,7 +292,8 @@ internal static class TestCatalog
         nameof(PortableRenderingTests.PortableRenderingComposedAutoAxesUseTheirOwningScale) or
         nameof(PortableRenderingTests.PortableRenderingComposedOppositeAxesKeepIndependentBands) or
         nameof(PortableRenderingTests.PptxPhysicalTransformOffsetsKeepGroupPictureAndCaption) or
-        nameof(PortableRenderingTests.PptxPhysicalTextInsetsKeepShapeAndTableLabels) => "rendering-portable",
+        nameof(PortableRenderingTests.PptxPhysicalTextInsetsKeepShapeAndTableLabels) or
+        nameof(PortableRenderingTests.PptxPhysicalTableGridDimensionsKeepColumnsRowsAndLabels) => "rendering-portable",
         _ => "docx-composition-portable"
     };
 

@@ -62,6 +62,21 @@ internal static partial class PortableRenderingTests
         }
     }
 
+    public static void PptxPhysicalTableGridDimensionsKeepColumnsRowsAndLabels()
+    {
+        const string fixture = "pptx-ladder-10-cell-margins.pptx";
+        PdfPage integer = RenderPptxTextFixture(fixture);
+        PdfPage physical = RenderPptxTextFixture(fixture, slide =>
+        {
+            slide.Descendants(DrawingNamespace + "gridCol").First().SetAttributeValue("w", "288pt");
+            slide.Descendants(DrawingNamespace + "tr").Single().SetAttributeValue("h", "96pt");
+        });
+
+        TestAssert.Equal(integer.Content, physical.Content);
+        ReadPaintedSourceLabels(physical, ["Default", "Inset"]);
+        PdfContentValidator.ValidatePage(physical, 0, default);
+    }
+
     public static void PptxInvalidParagraphLevelsKeepShapeAndCellContent()
     {
         foreach (bool table in new[] { false, true })
