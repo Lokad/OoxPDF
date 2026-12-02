@@ -265,8 +265,10 @@ internal static partial class DocxMathParser
             "outline" or "shadow" or "emboss" or "imprint" or "strike" or "dstrike" or "rtl" or "cs" => OoxBoolean.IsOff(value),
             "effect" or "em" or "u" or "highlight" => value == "none",
             "bdr" => value is "none" or "nil",
-            "position" => int.TryParse(value, System.Globalization.NumberStyles.Integer,
-                System.Globalization.CultureInfo.InvariantCulture, out int offset) && offset == 0,
+            // A nonzero authored measure can round to zero during decimal parsing.
+            "position" => (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int offset) && offset == 0) ||
+                (value.AsSpan().IndexOfAnyInRange('1', '9') < 0 &&
+                    OoxUnits.ReadUniversalMeasurePoints(value, allowNegativeMeasure: true) == 0m),
             _ => false
         };
         return neutral && property.Attributes().All(attribute =>

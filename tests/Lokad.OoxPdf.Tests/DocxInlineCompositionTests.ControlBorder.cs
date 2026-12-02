@@ -13,7 +13,7 @@ internal static partial class DocxInlineCompositionTests
     {
         const string part = "word/footer1.xml";
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
-        var neutralProperties = new[] { Border("nil", "24", "5", "7E2544"), Position("0") };
+        var neutralProperties = new[] { Border("nil", "24", "5", "7E2544"), Position("0"), Position("0pt"), Position("-0mm") };
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
             var renderer = MathContentControlRenderer(mode);
@@ -47,8 +47,13 @@ internal static partial class DocxInlineCompositionTests
             (Position("+0"), true),
             (Position("3"), false),
             (Position("-3"), false),
+            (Position("0.5pt"), false),
+            (Position("-0.5mm"), false),
+            (Position("0.000000000000000000000000000000001pt"), false),
             (Position("bad"), false),
-            (Position("0", extra: true), false)
+            (Position("0.0.0pt"), false),
+            (Position("0", extra: true), false),
+            (Position("-0mm", extra: true), false)
         })
         {
             var sourcePart = Read(OoxPdfDocxMarkupMode.Final, property).EquationParts.Single(source => source.PartName == "/" + part);
