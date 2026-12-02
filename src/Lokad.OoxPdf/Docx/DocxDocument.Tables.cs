@@ -179,6 +179,7 @@ internal sealed record DocxTableCell(
 
     public IReadOnlyList<DocxBodyElement> BodyElements { get; init; } = [];
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
+    public bool HideEndCellMark { get; init; }
     public bool UsesFixedRowLayout { get; init; }
     // Keep the authored flag available to inspection. It affects layout only with autofit.
     public bool NoWrapAffectsLayout => NoWrap && !UsesFixedRowLayout;

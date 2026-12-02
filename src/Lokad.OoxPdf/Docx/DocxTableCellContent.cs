@@ -2,6 +2,23 @@ namespace Lokad.OoxPdf.Docx;
 
 internal static class DocxTableCellContent
 {
+    public static DocxParagraph? GetHiddenEndCellMark(DocxTableCell cell, IReadOnlyList<DocxBodyElement> elements,
+        CancellationToken token)
+    {
+        if (!cell.HideEndCellMark || cell.HasVerticalMerge || cell.GridSpan != 1 || !cell.HasHorizontalTextDirection ||
+            cell.Revisions.Count != 0 || elements.Count != 1 ||
+            elements[0] is not DocxParagraphElement { Paragraph: var paragraph } ||
+            paragraph.PageBreakBefore || paragraph.LineSpacingPoints is not null ||
+            paragraph.BookmarkAnchors.Count != 0 || paragraph.DrawingOwners.Count != 0 ||
+            paragraph.DrawingTextPositions.Count != 0 || paragraph.HiddenDrawingEquationSourceCount != 0 ||
+            paragraph.SplitComments is not null || paragraph.PropertyRevision is not null ||
+            paragraph.ConsumedParagraphMarks.Count != 0 || paragraph.DeletedText.Length != 0)
+            return null;
+
+        token.ThrowIfCancellationRequested();
+        return IsUnpaintedParagraphMark(paragraph, token) ? paragraph : null;
+    }
+
     // An empty terminal paragraph after a nested table is a cell-end source
     // owner, not another occupied line. Ordinary characters, references and
     // painted/revised content retain their paragraph frame. Bookmarks remain
@@ -9,9 +26,13 @@ internal static class DocxTableCellContent
     public static bool IsTerminalNestedTableMark(IReadOnlyList<DocxBodyElement> elements,
         int index, CancellationToken token)
     {
-        if (index != elements.Count - 1 || index < 1 || elements[index - 1] is not DocxTableElement ||
-            elements[index] is not DocxParagraphElement { Paragraph: var p } ||
-            p.ListLabel is not null || p.Images.Count != 0 || p.Equations.Count != 0 ||
+        return index == elements.Count - 1 && index >= 1 && elements[index - 1] is DocxTableElement &&
+            elements[index] is DocxParagraphElement { Paragraph: var paragraph } && IsUnpaintedParagraphMark(paragraph, token);
+    }
+
+    private static bool IsUnpaintedParagraphMark(DocxParagraph p, CancellationToken token)
+    {
+        if (p.ListLabel is not null || p.Images.Count != 0 || p.Equations.Count != 0 ||
             p.InlineTextBoxes.Count != 0 || p.InlineReferences.Count != 0 || p.FieldReferences.Count != 0 ||
             p.Hyperlinks.Count != 0 || p.CommentRanges.Count != 0 || p.Shading is not null ||
             p.Revisions.Count != 0 || DocxInlineContent.HasContentRevisionRanges(p) || p.HasDeletedParagraphMark)

@@ -82,6 +82,13 @@ internal sealed partial class DocxLayoutEngine
                 ? FullHeight - MinimumPictureOverlap : FullHeight;
     }
 
+    // The marker contributes no line, while paragraph spacing and cell
+    // padding are independent of its font metrics.
+    private static DocxParagraphSpacingProfile? ResolveHiddenEndCellMarkSpacing(
+        DocxTableCell cell, IReadOnlyList<DocxBodyElement> elements, double scale, CancellationToken token) =>
+        DocxTableCellContent.GetHiddenEndCellMark(cell, elements, token) is { } mark
+            ? ResolveParagraphSpacingProfile(null, mark, 0d, scale) : null;
+
     private static DocxTableCellContentHeight MeasureTableCellContentHeight(
         DocxTableCell cell,
         double cellWidth,
@@ -104,6 +111,12 @@ internal sealed partial class DocxLayoutEngine
             MathEquations: mathEquations,
             CancellationToken: cancellationToken);
         IReadOnlyList<DocxBodyElement> bodyElements = DocxTableCellContent.GetBodyElements(cell);
+        double paddingTop = rowTopPadding ?? ResolveTableCellVerticalPadding(cell.Margins.TopPoints, paragraphSpacingScale);
+        double paddingBottom = ResolveTableCellVerticalPadding(cell.Margins.BottomPoints, paragraphSpacingScale);
+        if (ResolveHiddenEndCellMarkSpacing(cell, bodyElements, paragraphSpacingScale, cancellationToken) is { } markSpacing)
+            return new(paddingTop + paddingBottom + markSpacing.AppliedBeforeSpacing + markSpacing.ParagraphAfterSpacing, 0d)
+            { TrailingAfterSpacing = Math.Max(0d, markSpacing.ParagraphAfterSpacing) };
+
         if (bodyElements.Count == 0 ||
             (textMeasurer is null && !bodyElements.Any(element => element is DocxTableElement
                 or DocxParagraphElement { Paragraph.Images.Count: > 0 }
@@ -116,8 +129,6 @@ internal sealed partial class DocxLayoutEngine
 
         double paddingLeft = ResolveTableCellHorizontalEdgeInset(cell, "left", cell.Margins.LeftPoints, paragraphSpacingScale);
         double paddingRight = ResolveTableCellHorizontalEdgeInset(cell, "right", cell.Margins.RightPoints, paragraphSpacingScale);
-        double paddingTop = rowTopPadding ?? ResolveTableCellVerticalPadding(cell.Margins.TopPoints, paragraphSpacingScale);
-        double paddingBottom = ResolveTableCellVerticalPadding(cell.Margins.BottomPoints, paragraphSpacingScale);
         double textWidth = Math.Max(1d, cellWidth - paddingLeft - paddingRight);
         double contentHeight = paddingTop + paddingBottom;
         double stackedBoxDepth = 0d;
@@ -380,12 +391,14 @@ internal sealed partial class DocxLayoutEngine
             MathEquations: mathEquations,
             CancellationToken: cancellationToken);
         IReadOnlyList<DocxBodyElement> bodyElements = DocxTableCellContent.GetBodyElements(cell);
-        IReadOnlyList<DocxParagraph> paragraphs = DocxBlockTraversal.EnumerateDirectParagraphs(bodyElements).ToArray();
         if (bodyElements.Count == 0)
         {
             return ([], [], [], [], 0d, []);
         }
+        if (ResolveHiddenEndCellMarkSpacing(cell, bodyElements, paragraphSpacingScale, cancellationToken) is { } markSpacing)
+            return ([], [], [], [], markSpacing.AppliedBeforeSpacing + markSpacing.ParagraphAfterSpacing, []);
 
+        IReadOnlyList<DocxParagraph> paragraphs = DocxBlockTraversal.EnumerateDirectParagraphs(bodyElements).ToArray();
         double paddingLeft = ResolveTableCellHorizontalEdgeInset(cell, "left", cell.Margins.LeftPoints, paragraphSpacingScale);
         double paddingRight = ResolveTableCellHorizontalEdgeInset(cell, "right", cell.Margins.RightPoints, paragraphSpacingScale);
         double paddingTop = rowTopPadding + ResolveTableCellTopBorderContentInset(cell, paragraphSpacingScale);

@@ -110,6 +110,82 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxHiddenEndCellMarkKeepsFollowingProseOnTheSamePage()
+    {
+        const string fixture = "CompositionProbes/cached-picture-result-vml-baseline";
+        const string following = "Following prose.";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode, CachedMathGeometry(mode));
+
+        PdfPage[] ordinary = Render(168, null, out var ordinaryDiagnostics);
+        PdfPage[] explicitOff = Render(168, false, out var offDiagnostics);
+        PdfPage[] smallMark = Render(2, null, out var smallDiagnostics);
+        PdfPage[] hiddenMark = Render(168, true, out var hiddenDiagnostics);
+
+        TestAssert.Equal(2, ordinary.Length);
+        TestAssert.True(explicitOff.Select(page => page.Content).SequenceEqual(ordinary.Select(page => page.Content)),
+            "An explicit off value retains the large marker's row and page geometry.");
+        TestAssert.True(!DocxPageFootnoteNumberingTests.DecodeText(ordinary[0]).Contains(following, StringComparison.Ordinal),
+            "The ordinary 84-point marker moves the following prose to page two.");
+        TestAssert.Contains(following, DocxPageFootnoteNumberingTests.DecodeText(ordinary[1]));
+        TestAssert.Equal(1, smallMark.Length);
+        TestAssert.True(hiddenMark.Length == 1, "A hidden end marker must leave the following prose on the first physical page.");
+        TestAssert.Contains(following, DocxPageFootnoteNumberingTests.DecodeText(hiddenMark[0]));
+        TestAssert.Equal(smallMark[0].Content, hiddenMark[0].Content);
+
+        var pictureBounds = ReadPictureBounds(ordinary[0]).Single().Bounds;
+        var ordinaryMath = ReadMathPaint(ordinary[0]);
+        TestAssert.Equal("ratetimeratetime", string.Concat(ordinaryMath.Select(show => show.Text)).Normalize(NormalizationForm.FormKC));
+        foreach (var page in new[] { explicitOff[0], smallMark[0], hiddenMark[0] })
+        {
+            TestAssert.Contains("/" + page.Images.Single().ResourceName + " Do", page.Content);
+            TestAssert.Equal(pictureBounds, ReadPictureBounds(page).Single().Bounds);
+            TestAssert.True(ReadMathPaint(page).SequenceEqual(ordinaryMath), "Both fractions keep their glyph positions on the first page.");
+        }
+        TestAssert.True(offDiagnostics.SequenceEqual(ordinaryDiagnostics) && smallDiagnostics.SequenceEqual(ordinaryDiagnostics) &&
+            hiddenDiagnostics.SequenceEqual(ordinaryDiagnostics), "Changing only the marker does not change rendering diagnostics.");
+
+        static (string Text, double X, double Y)[] ReadMathPaint(PdfPage page)
+        {
+            var mathFonts = page.Fonts.Where(font => font.ResourceName.StartsWith("Eq", StringComparison.Ordinal))
+                .Select(font => font.Font).ToHashSet();
+            return DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                .Where(show => mathFonts.Contains(show.Font)).Select(show => (show.Text, show.X, show.Y)).ToArray();
+        }
+
+        PdfPage[] Render(int markerSizeHalfPoints, bool? hideMark, out List<OoxPdfDiagnostic> diagnostics)
+        {
+            var collected = new List<OoxPdfDiagnostic>();
+            var document = ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+            {
+                var body = xml.Root!.Element(w + "body")!;
+                var table = body.Element(w + "tbl")!;
+                var grid = table.Element(w + "tblGrid")!;
+                grid.Element(w + "gridCol")!.SetAttributeValue(w + "w", 7920);
+                grid.Add(new XElement(w + "gridCol", new XAttribute(w + "w", 1440)));
+                var row = table.Element(w + "tr")!;
+                row.Element(w + "tc")!.Element(w + "tcPr")!.Element(w + "tcW")!.SetAttributeValue(w + "w", 7920);
+                var cellProperties = new XElement(w + "tcPr",
+                    new XElement(w + "tcW", new XAttribute(w + "w", 1440), new XAttribute(w + "type", "dxa")));
+                if (hideMark == true) cellProperties.Add(new XElement(w + "hideMark"));
+                if (hideMark == false) cellProperties.Add(new XElement(w + "hideMark", new XAttribute(w + "val", "off")));
+                row.Add(new XElement(w + "tc", cellProperties,
+                    new XElement(w + "p", new XElement(w + "pPr",
+                        new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0)),
+                        new XElement(w + "rPr",
+                            new XElement(w + "rFonts", new XAttribute(w + "ascii", "Arial"), new XAttribute(w + "hAnsi", "Arial")),
+                            new XElement(w + "sz", new XAttribute(w + "val", markerSizeHalfPoints)))))));
+                var section = body.Element(w + "sectPr")!;
+                section.Element(w + "pgSz")!.SetAttributeValue(w + "h", 3480);
+                var margins = section.Element(w + "pgMar")!;
+                margins.SetAttributeValue(w + "top", 720);
+                margins.SetAttributeValue(w + "bottom", 720);
+            }, diagnosticSink: collected.Add);
+            diagnostics = collected;
+            return renderer.RenderPagesAsync(document, collected.Add, default).ToBlockingEnumerable().ToArray();
+        }
+    }
+
     public static void DocxCachedPictureResultsKeepNestedComputedAndEmptyOwners()
     {
         foreach (bool vml in new[] { false, true })

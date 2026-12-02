@@ -291,6 +291,8 @@ internal sealed partial class DocxReader
                     {
                         BodyElements = cellBodyElements,
                         Revisions = cellRevisions,
+                        HideEndCellMark = cellProperties?.Element(WordprocessingNamespace + "hMerge") is null &&
+                            ReadOnOff(cellProperties?.Element(WordprocessingNamespace + "hideMark")) == true,
                         UsesFixedRowLayout = usesFixedRowLayout,
                         HasUnmatchedVerticalMerge = unmatchedMerge
                     });

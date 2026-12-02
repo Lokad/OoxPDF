@@ -1088,6 +1088,7 @@
       "PptxSyntheticChartVisibleSecondaryAxisReservesInnerPlotStrips"
   ],
   "docx-shared-cell-content-portable": [
+    "=DocxHiddenEndCellMarkKeepsFollowingProseOnTheSamePage",
     "=DocxNestedCellContextualSpacingIgnoresSourceAffinedPicture",
     "=DocxPercentageTableWidthSpellingsKeepFormulasOnPaper",
     "=DocxPhysicalPreferredWidthsMatchTwipControls",
