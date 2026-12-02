@@ -199,8 +199,9 @@ Decimal starts at zero work under the ordinary section rules. The special
 - Shapes resolve supported linear gradients from theme fill styles. Authored
   local fills take precedence.
 - Right-arrow fills, outlines, clips and shadows use the authored shaft and
-  head adjustments. Chevron and triangle contours use their authored inset
-  and apex position, respectively.
+  head adjustments. Chevron, cross and trapezoid contours use their authored
+  insets, and triangle contours use their authored apex position. Ordinary
+  ring shapes retain their authored inner hole for vector paint.
 - Horizontal table rows can grow to fit text. A merged cell's measured height
   applies across its full row span. Following rows keep their declared heights
   in tightly framed tables. Default side borders follow the measured rows.

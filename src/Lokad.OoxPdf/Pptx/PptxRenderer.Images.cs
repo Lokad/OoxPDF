@@ -678,7 +678,7 @@ internal sealed partial class PptxRenderer
 
     private static bool CanRenderPictureFillPreset(string preset)
     {
-        return preset is "rect" or "ellipse" or "roundRect" or "heart" or "rightArrow" or "chevron" or "triangle" ||
+        return preset is "rect" or "ellipse" or "roundRect" or "heart" or "rightArrow" or "chevron" or "triangle" or "plus" or "trapezoid" ||
             ResolvePresetPolygonFactory(preset) is not null;
     }
 
@@ -755,9 +755,8 @@ internal sealed partial class PptxRenderer
         if (preset == "ellipse") graphics.StrokeEllipse(x, y, width, height);
         else if (preset == "roundRect")
             graphics.StrokeRoundedRectangle(x, y, width, height, ReadRoundRectangleRadius(adjustments, width, height));
-        else if (preset == "heart")
+        else if (TryAppendCurvedPresetPath(graphics, preset, x, y, width, height, adjustments))
         {
-            AppendHeartPath(graphics, x, y, width, height);
             graphics.StrokeCurrentPath();
         }
         else if (TryCreatePresetPolygonPoints(preset, x, y, width, height, adjustments, out (double X, double Y)[] points))
@@ -788,9 +787,8 @@ internal sealed partial class PptxRenderer
         {
             graphics.ClipRoundedRectangle(x, y, width, height, ReadRoundRectangleRadius(presetAdjustments, width, height));
         }
-        else if (preset == "heart")
+        else if (TryAppendCurvedPresetPath(graphics, preset, x, y, width, height, presetAdjustments))
         {
-            AppendHeartPath(graphics, x, y, width, height);
             graphics.ClipCurrentPath(evenOdd: true);
         }
         else if (TryCreatePresetPolygonPoints(preset, x, y, width, height, presetAdjustments, out (double X, double Y)[] polygonPoints))

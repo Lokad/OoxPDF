@@ -52,6 +52,8 @@ internal sealed partial class PptxRenderer
             "rightArrow" => CreateRightArrowPoints(x, y, width, height, adjustments),
             "chevron" => CreateChevronPoints(x, y, width, height, adjustments),
             "triangle" => CreateTrianglePoints(x, y, width, height, adjustments),
+            "plus" => CreatePlusPoints(x, y, width, height, adjustments),
+            "trapezoid" => CreateTrapezoidPoints(x, y, width, height, adjustments),
             _ => ResolvePresetPolygonFactory(preset)?.Invoke(x, y, width, height) ?? []
         };
         return points.Length != 0;
@@ -72,10 +74,8 @@ internal sealed partial class PptxRenderer
             "star5" => CreateStar5Points,
             "star6" => CreateStar6Points,
             "star8" => CreateStar8Points,
-            "plus" => CreatePlusPoints,
             "homePlate" => CreateHomePlatePoints,
             "parallelogram" => CreateParallelogramPoints,
-            "trapezoid" => CreateTrapezoidPoints,
             "downArrow" => CreateDownArrowPoints,
             "upArrow" => CreateUpArrowPoints,
             "leftArrow" => CreateLeftArrowPoints,
@@ -257,9 +257,11 @@ internal sealed partial class PptxRenderer
         return Math.Round(value, 2, MidpointRounding.AwayFromZero);
     }
 
-    private static (double X, double Y)[] CreatePlusPoints(double x, double y, double width, double height)
+    private static (double X, double Y)[] CreatePlusPoints(double x, double y, double width, double height,
+        IReadOnlyDictionary<string, double>? adjustments)
     {
-        double armWidth = Math.Min(width, height) / 4d;
+        double shortSide = Math.Min(width, height);
+        double armWidth = ReadShortSidePresetInset(shortSide, shortSide / 2d, adjustments, "adj", shortSide / 4d);
         double rightArmX = x + width - armWidth;
         double topArmY = y + height - armWidth;
         return
@@ -282,7 +284,7 @@ internal sealed partial class PptxRenderer
     private static (double X, double Y)[] CreateChevronPoints(double x, double y, double width, double height,
         IReadOnlyDictionary<string, double>? adjustments)
     {
-        double inset = ReadHorizontalPresetInset(width, height, adjustments, "adj");
+        double inset = ReadShortSidePresetInset(Math.Min(width, height), width, adjustments, "adj");
         return
         [
             (x, y + height),
@@ -319,9 +321,11 @@ internal sealed partial class PptxRenderer
         ];
     }
 
-    private static (double X, double Y)[] CreateTrapezoidPoints(double x, double y, double width, double height)
+    private static (double X, double Y)[] CreateTrapezoidPoints(double x, double y, double width, double height,
+        IReadOnlyDictionary<string, double>? adjustments)
     {
-        double inset = Math.Min(width / 2d, height / 4d);
+        double inset = ReadShortSidePresetInset(Math.Min(width, height), width / 2d, adjustments, "adj",
+            Math.Min(width / 2d, height / 4d));
         return
         [
             (x + inset, y + height),
@@ -366,7 +370,7 @@ internal sealed partial class PptxRenderer
     {
         double shaftAdjustment = ReadClampedPolygonAdjustment(adjustments, "adj1", 100000d);
         double halfShaft = height * (shaftAdjustment / 200000d);
-        double headDepth = ReadHorizontalPresetInset(width, height, adjustments, "adj2");
+        double headDepth = ReadShortSidePresetInset(Math.Min(width, height), width, adjustments, "adj2");
         double shaftBottom = y + (height / 2d - halfShaft);
         double shaftTop = y + (height / 2d + halfShaft);
         double arrowShoulderX = x + (width - headDepth);
@@ -382,21 +386,23 @@ internal sealed partial class PptxRenderer
         ];
     }
 
-    private static double ReadHorizontalPresetInset(double width, double height,
-        IReadOnlyDictionary<string, double>? adjustments, string guide)
+    private static double ReadShortSidePresetInset(double shortSide, double limit,
+        IReadOnlyDictionary<string, double>? adjustments, string guide, double? defaultInset = null)
     {
-        // ECMA-376 defines both insets in short-side units, with the full width as the limit.
-        double shortSide = Math.Min(width, height);
-        double adjustment = ReadClampedPolygonAdjustment(adjustments, guide);
-        return shortSide > 0d ? Math.Min(width, shortSide * (adjustment / 100000d)) : 0d;
+        if (ReadFinitePolygonAdjustment(adjustments, guide) is not { } adjustment)
+            return defaultInset ?? Math.Max(0d, shortSide / 2d);
+
+        return shortSide > 0d ? Math.Min(limit, shortSide * (Math.Max(0d, adjustment) / 100000d)) : 0d;
     }
 
     private static double ReadClampedPolygonAdjustment(IReadOnlyDictionary<string, double>? adjustments, string guide,
-        double maximum = double.PositiveInfinity)
+        double maximum) =>
+        Math.Clamp(ReadFinitePolygonAdjustment(adjustments, guide) ?? 50000d, 0d, maximum);
+
+    private static double? ReadFinitePolygonAdjustment(IReadOnlyDictionary<string, double>? adjustments, string guide)
     {
-        const double defaultAdjustment = 50000d;
-        double value = ReadPresetGeometryGuide(adjustments, guide, defaultAdjustment);
-        return Math.Clamp(double.IsFinite(value) ? value : defaultAdjustment, 0d, maximum);
+        double value = ReadPresetGeometryGuide(adjustments, guide, double.NaN);
+        return double.IsFinite(value) ? value : null;
     }
 
     private static (double X, double Y)[] CreateLeftArrowPoints(double x, double y, double width, double height)

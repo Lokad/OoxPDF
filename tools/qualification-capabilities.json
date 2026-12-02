@@ -278,7 +278,7 @@
     "=PptxShapeThemeLinearGradientKeepsAuthoredPaint",
     "=PptxRightArrowAdjustmentsSharePaintOutline",
     "=PptxChevronAdjustmentsSharePaintOutline",
-    "=PptxTriangleAdjustmentsKeepAuthoredPaintContours",
+    "=PptxAuthoredShapeAdjustmentsKeepPaintContours",
     "PptxSyntheticShapesProduceDrawingOperators",
     "PptxSyntheticFilledStrokedShapeRepeatsSlideClipBeforeFill",
     "PptxThemeOutlineMatchesAnEquivalentLocalOutline",

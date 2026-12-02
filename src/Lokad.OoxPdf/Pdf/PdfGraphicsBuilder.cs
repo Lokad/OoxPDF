@@ -667,7 +667,7 @@ internal sealed class PdfGraphicsBuilder
         actualTextOpen = false;
     }
 
-    private void AppendEllipsePath(double x, double y, double width, double height)
+    internal void AppendEllipsePath(double x, double y, double width, double height)
     {
         const double kappa = 0.5522847498307936d;
         double rx = width / 2d;

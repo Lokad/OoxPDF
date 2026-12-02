@@ -1599,18 +1599,36 @@ internal static partial class PptxShapesTests
         }
     }
 
-    public static void PptxTriangleAdjustmentsKeepAuthoredPaintContours()
+    public static void PptxAuthoredShapeAdjustmentsKeepPaintContours()
     {
         var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-shape-adjust-port-b.pptx"),
             "05D06ABE069A7698B68B7AAE5802DC60AB4B3077AD3BB22AD374E4B2E2911E50");
         using var input = TestFixtures.CreateZipPackage(source);
         PdfPage page = PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
         string content = Regex.Replace(page.Content, @"\s+", " ");
-        // Both independently observed contours use the same PDF y-up frame as the fixture.
-        foreach (string contour in new[] { "624 320 m 732 224 l 612 224 l h", "900 320 m 912 224 l 792 224 l h" })
+        // The PowerPoint contours are expressed in the fixture's y-up PDF frame.
+        string[] contours =
+        [
+            "624 320 m 732 224 l 612 224 l h",
+            "900 320 m 912 224 l 792 224 l h",
+            "792 481.6 m 806.4 481.6 l 806.4 496 l 897.6 496 l 897.6 481.6 l 912 481.6 l " +
+                "912 414.4 l 897.6 414.4 l 897.6 400 l 806.4 400 l 806.4 414.4 l 792 414.4 l h",
+            "72 276.8 m 115.2 276.8 l 115.2 320 l 148.8 320 l 148.8 276.8 l 192 276.8 l " +
+                "192 267.2 l 148.8 267.2 l 148.8 224 l 115.2 224 l 115.2 267.2 l 72 267.2 l h",
+            "266.4 320 m 357.6 320 l 372 224 l 252 224 l h",
+            "475.2 320 m 508.8 320 l 552 224 l 432 224 l h"
+        ];
+        foreach (string contour in contours)
         {
             TestAssert.Contains(contour + " f*", content);
             TestAssert.Contains(contour + " S", content);
+        }
+        const string closedEllipse = @"(?:(?:[-0-9.]+ ){6}c ){4}h";
+        foreach (var (outerRight, innerRight) in new[] { ("552", "542.4"), ("732", "688.8") })
+        {
+            string ring = $@"{outerRight} 448 m {closedEllipse} {Regex.Escape(innerRight)} 448 m {closedEllipse}";
+            TestAssert.True(Regex.IsMatch(content, ring + @" f\*"), "Ring fills preserve both ellipse subpaths.");
+            TestAssert.True(Regex.IsMatch(content, ring + " S"), "Both ring boundaries receive the outline.");
         }
         PdfContentValidator.ValidatePage(page, 0, default);
     }

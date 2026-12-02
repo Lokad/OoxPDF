@@ -37,6 +37,26 @@ internal sealed partial class PptxRenderer
         double x, double y, double width, double height, ShapeBounds bounds) =>
         CenteredTransformMatrix(bounds.RotationDegrees, x + width / 2d, y + height / 2d, bounds.FlipHorizontal, bounds.FlipVertical);
 
+    private static bool TryAppendCurvedPresetPath(PdfGraphicsBuilder graphics, string preset,
+        double x, double y, double width, double height, IReadOnlyDictionary<string, double>? adjustments)
+    {
+        switch (preset)
+        {
+            case "heart":
+                AppendHeartPath(graphics, x, y, width, height);
+                return true;
+            case "donut":
+                double shortSide = Math.Min(width, height);
+                double inset = ReadShortSidePresetInset(shortSide, shortSide / 2d, adjustments, "adj", shortSide / 4d);
+                graphics.AppendEllipsePath(x, y, width, height);
+                if (width > 2d * inset && height > 2d * inset)
+                    graphics.AppendEllipsePath(x + inset, y + inset, width - 2d * inset, height - 2d * inset);
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private static void AppendHeartPath(PdfGraphicsBuilder graphics, double x, double y, double width, double height)
     {
         // ECMA-376 Part 1, Annex D preset geometry, expressed in PDF's y-up coordinates.
