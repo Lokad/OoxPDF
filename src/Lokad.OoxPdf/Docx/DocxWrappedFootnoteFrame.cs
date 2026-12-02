@@ -17,17 +17,14 @@ internal static class DocxWrappedFootnoteFrame
 {
     internal readonly record struct KerningPolicy(DocxBodyKerningKind Kind, bool PairsMatchThresholds, bool PairsDisabled);
 
-    internal static bool TryGetMinimum(DocxTextRun run, out ushort minimum)
-        => DocxKerningThreshold.TryGetMinimum(run, out minimum);
-
     internal static KerningPolicy ClassifyKerning(DocxDocument document)
     {
-        ushort? firstMet = null;
+        double? firstMet = null;
         bool nominal = false, differingMet = false, matches = true, disabled = true;
         foreach (var run in document.Paragraphs.SelectMany(p => p.Runs)
             .Where(r => r.Text.Length != 0 && r.VerticalAlignment == DocxRunVerticalAlignment.Baseline))
         {
-            if (!TryGetMinimum(run, out ushort minimum)) return new(DocxBodyKerningKind.Invalid, false, false);
+            if (!DocxKerningThreshold.TryGetMinimum(run, out double minimum)) return new(DocxBodyKerningKind.Invalid, false, false);
             // This classifier describes the existing regular-12pt frame;
             // source-size eligibility remains below, independent of pair state.
             bool met = DocxKerningThreshold.IsMet(minimum, 12d);

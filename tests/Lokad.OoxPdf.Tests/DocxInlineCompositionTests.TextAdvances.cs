@@ -84,4 +84,20 @@ internal static partial class DocxInlineCompositionTests
         TestAssert.Equal(new DocxTextAdvances(false, true), DocxTextAdvances.Resolve(run with {
             PairKerningEnabled = false, KerningMinimumHalfPointsValue = "16" }));
     }
+
+    public static void DocxInlineCompositionSourceAdvancesKeepPhysicalKerningThresholds()
+    {
+        var source = new DocxTextRun("AB", 12d, null, false, false, false, null, "Calibri") { SourceRunIndex = 0 };
+        foreach (var (threshold, enabled) in new[] { ("0pt", false), ("1pc", true), ("12.125pt", false), ("13pt", false) })
+        {
+            var run = source with { KerningMinimumHalfPointsValue = threshold };
+            TestAssert.Equal(new DocxTextAdvances(enabled, true), DocxTextAdvances.Resolve(run));
+            TestAssert.Equal(threshold, run.KerningMinimumHalfPointsValue);
+        }
+        var fractional = source with { FontSize = 12.125d, KerningMinimumHalfPointsValue = "12.125pt" };
+        TestAssert.Equal(new DocxTextAdvances(true, true), DocxTextAdvances.Resolve(fractional));
+        foreach (string value in new[] { "-1pt", "+12pt", "16383.5001pt" })
+            TestAssert.Equal(new DocxTextAdvances(true, false), DocxTextAdvances.Resolve(source with { KerningMinimumHalfPointsValue = value }));
+        TestAssert.Equal(new DocxTextAdvances(false, true), DocxTextAdvances.Resolve(source with { KerningMinimumHalfPointsValue = "16383.5pt" }));
+    }
 }

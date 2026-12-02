@@ -19,7 +19,7 @@ internal static class DocxWrappedCalibriKerning
             for (int i = 0; i < runs.Length; i++)
             {
                 var run = runs[i];
-                if (!DocxWrappedFootnoteFrame.TryGetMinimum(run, out ushort minimum)) return false;
+                if (!DocxKerningThreshold.TryGetMinimum(run, out double minimum)) return false;
                 if (run.Text.Length == 0 || run.FontSize != 12d || run.VerticalAlignment != DocxRunVerticalAlignment.Baseline) continue;
                 bool enabled = DocxKerningThreshold.IsMet(minimum, run.FontSize);
                 if (run.PairKerningEnabled == enabled) continue;

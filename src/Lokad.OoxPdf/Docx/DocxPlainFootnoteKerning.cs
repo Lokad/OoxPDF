@@ -20,15 +20,15 @@ internal static class DocxPlainFootnoteKerning
         var baselineRuns = source.Paragraphs.SelectMany(p => p.Runs)
             .Where(r => r.Text.Length != 0 && r.VerticalAlignment == DocxRunVerticalAlignment.Baseline).ToArray();
         bool nominalElevenPointFrame = elevenPointBody && baselineRuns.All(r =>
-            DocxKerningThreshold.TryGetMinimum(r, out ushort minimum) && !DocxKerningThreshold.IsMet(minimum, 11d));
+            DocxKerningThreshold.TryGetMinimum(r, out double minimum) && !DocxKerningThreshold.IsMet(minimum, 11d));
         // Independent pair controls admit ordinary Times and complete Calibri/
         // Arial note flow. Other met or mixed-threshold frames keep fallback.
         bool metElevenPointFrame = elevenPointBody && baselineRuns.Length > 0 &&
             (ordinary ? string.Equals(baselineRuns[0].FontFamily, "Times New Roman", StringComparison.OrdinalIgnoreCase) :
                 new[] { "Calibri", "Arial" }.Contains(baselineRuns[0].FontFamily, StringComparer.OrdinalIgnoreCase)) &&
-            DocxKerningThreshold.TryGetMinimum(baselineRuns[0], out ushort firstMinimum) &&
+            DocxKerningThreshold.TryGetMinimum(baselineRuns[0], out double firstMinimum) &&
             DocxKerningThreshold.IsMet(firstMinimum, 11d) && baselineRuns.All(r =>
-                DocxKerningThreshold.TryGetMinimum(r, out ushort minimum) && minimum == firstMinimum);
+                DocxKerningThreshold.TryGetMinimum(r, out double minimum) && minimum == firstMinimum);
         var replacements = new Dictionary<DocxParagraph, DocxParagraph>(ReferenceEqualityComparer.Instance);
         foreach (DocxParagraph p in source.Paragraphs.Concat(source.RelatedStories.SelectMany(s => s.Paragraphs)))
         {
@@ -49,7 +49,7 @@ internal static class DocxPlainFootnoteKerning
             for (int i = 0; i < runs.Length; i++)
             {
                 var run = runs[i];
-                if (!DocxKerningThreshold.TryGetMinimum(run, out ushort minimum)) return false;
+                if (!DocxKerningThreshold.TryGetMinimum(run, out double minimum)) return false;
                 // Independent Word controls keep automatic superscript note
                 // numbers unkerned, including positive marker thresholds.
                 if ((nominalElevenPointFrame || metElevenPointFrame) && run.FontSize == 11d && elevenPointParagraphs?.Contains(p) == true &&

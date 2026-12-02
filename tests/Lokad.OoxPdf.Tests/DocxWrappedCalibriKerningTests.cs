@@ -8,12 +8,12 @@ internal static class DocxWrappedCalibriKerningTests
 {
     public static void DocxWrappedCalibriKerningQualifiesNominalRawThresholdsBeforeNumbering()
     {
-        foreach (string? threshold in new string?[] { null, "0", "24", "26", "bad", "32768" })
+        foreach (string? threshold in new string?[] { null, "0", "24", "26", "0pt", "12pt", "13pt", "12.125pt", "bad", "32768" })
         {
             var source = ReadCalibri(threshold);
             var first = DocxPageFootnoteNumberingTests.CreateLayout(source);
             TestAssert.True(!DocxPageFootnoteNumbering.TryCreateDocument(source, first, out _, out _, allowWrappedBody: true), "Raw Calibri wrapped numbering retains fallback before the policy retry.");
-            bool admitted = threshold is null or "0" or "26";
+            bool admitted = threshold is null or "0" or "26" or "0pt" or "13pt" or "12.125pt";
             bool actual = DocxWrappedCalibriKerning.TryCreateDocument(source, first, out var adjusted, out var owners);
             TestAssert.Equal(admitted, actual);
             if (!actual) { TestAssert.True(ReferenceEquals(source, adjusted), "Met and malformed thresholds retain exact source.");continue; }
@@ -79,7 +79,7 @@ internal static class DocxWrappedCalibriKerningTests
                 DocxWrappedCalibriPolicy.SourceThresholds, DocxFootnoteOwnerScope.AllSourceReferences), "The shared complete-owner scope admits source pair normalization.");
             foreach (var run in adjusted.Paragraphs.SelectMany(p => p.Runs).Where(r => r.Text.Length != 0 && r.VerticalAlignment == DocxRunVerticalAlignment.Baseline))
             {
-                TestAssert.True(DocxKerningThreshold.TryGetMinimum(run, out ushort minimum), "Raw thresholds remain parseable.");
+                TestAssert.True(DocxKerningThreshold.TryGetMinimum(run, out var minimum), "Raw thresholds remain parseable.");
                 TestAssert.Equal(minimum is > 0 and <= 24, run.PairKerningEnabled);
             }
             var current = DocxPageFootnoteNumberingTests.CreateLayout(adjusted);
