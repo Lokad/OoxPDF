@@ -73,7 +73,7 @@ internal sealed partial class DocxRenderer
         }
         if (crop.IsEmpty && destination == paintFrame && !hasFlip && !rotates)
         {
-            return RenderImageCore(image, x, y, width, height, graphics, pageImages, diagnosticSink,
+            return RenderImageCore(image, x, y, width, height, paintFrame, null, graphics, pageImages, diagnosticSink,
                 pageIndex, cancellationToken, imageCache, ref imageIndex, svgTextFonts);
         }
         double sourceWidth = destination.Width / (1d - crop.Left - crop.Right);
@@ -89,7 +89,7 @@ internal sealed partial class DocxRenderer
             (sourceX, sourceY, sourceWidth, sourceHeight) = destination;
             if (destination == paintFrame && !hasFlip && !rotates)
             {
-                return RenderImageCore(image, x, y, width, height, graphics, pageImages, diagnosticSink,
+                return RenderImageCore(image, x, y, width, height, paintFrame, null, graphics, pageImages, diagnosticSink,
                     pageIndex, cancellationToken, imageCache, ref imageIndex, svgTextFonts);
             }
         }
@@ -99,11 +99,8 @@ internal sealed partial class DocxRenderer
             double radians = rotates ? -(image.RotationDegrees % 360d) * Math.PI / 180d : 0d;
             double cos = Math.Cos(radians), sin = Math.Sin(radians);
             double centerX = paintX + paintWidth / 2d, centerY = paintY + paintHeight / 2d;
-            if (!rotates)
-            {
-                PdfRectangle clip = hasFlip ? paintFrame : clipFrame;
-                graphics.ClipRectangle(clip.X, clip.Y, clip.Width, clip.Height);
-            }
+            if (!rotates && hasFlip)
+                graphics.ClipRectangle(paintX, paintY, paintWidth, paintHeight);
             if (rotates && lineFrame is { IsUsable: true } line)
             {
                 // Paragraph clipping stays in page space; the picture viewport rotates.
@@ -116,9 +113,8 @@ internal sealed partial class DocxRenderer
                 double a = cos * sx, b = rotates ? sin * sx : 0d, c = rotates ? -sin * sy : 0d, d = cos * sy;
                 graphics.Transform(a, b, c, d, centerX - a * centerX - c * centerY, centerY - b * centerX - d * centerY);
             }
-            if (rotates || hasFlip && clipFrame != paintFrame)
-                graphics.ClipRectangle(clipFrame.X, clipFrame.Y, clipFrame.Width, clipFrame.Height);
-            return RenderImageCore(image, sourceX, sourceY, sourceWidth, sourceHeight, graphics, pageImages,
+            PdfRectangle? imageClip = rotates || !hasFlip || clipFrame != paintFrame ? clipFrame : null;
+            return RenderImageCore(image, sourceX, sourceY, sourceWidth, sourceHeight, paintFrame, imageClip, graphics, pageImages,
                 diagnosticSink, pageIndex, cancellationToken, imageCache, ref imageIndex, svgTextFonts);
         }
         finally { graphics.RestoreState(); }
@@ -150,10 +146,25 @@ internal sealed partial class DocxRenderer
     }
 
     private static bool RenderImageCore(DocxInlineImage image, double x, double y, double width, double height,
+        PdfRectangle paintFrame, PdfRectangle? imageClip,
         PdfGraphicsBuilder graphics, List<PdfImageResource> pageImages, Action<OoxPdfDiagnostic>? diagnosticSink,
         int pageIndex, CancellationToken cancellationToken, Dictionary<string, PdfImageXObject?> imageCache, ref int imageIndex,
         IReadOnlyDictionary<FontRequest, PptxRenderer.SvgTextFont?>? svgTextFonts)
     {
+        PdfGraphicsBuilder.ContentMark? beforeBacking = null;
+        if (image.BackingFill is { } backing)
+        {
+            beforeBacking = graphics.MarkContent();
+            graphics.SaveState();
+            if (backing.Alpha < 1d) graphics.SetAlpha(backing.Alpha, 1d);
+            graphics.SetFillRgb(backing.Color.Red, backing.Color.Green, backing.Color.Blue);
+            graphics.FillRectangle(paintFrame.X, paintFrame.Y, paintFrame.Width, paintFrame.Height);
+            graphics.RestoreState();
+        }
+        // The frame fill and the blip share placement. Only the blip is
+        // clipped to the sampled destination within that frame.
+        if (imageClip is { } clip) graphics.ClipRectangle(clip.X, clip.Y, clip.Width, clip.Height);
+
         if (image.Bytes is { } bytes && image.ContentType.Equals("image/svg+xml", StringComparison.OrdinalIgnoreCase))
         {
             Action<OoxPdfDiagnostic>? svgSink = diagnosticSink is null ? null : diagnostic =>
@@ -162,14 +173,21 @@ internal sealed partial class DocxRenderer
                     : diagnostic);
             if (PptxRenderer.TryRenderSvgImage(graphics, x, y, width, height, bytes, svgSink, pageIndex, image.PartName,
                 cancellationToken, svgTextFonts, image.Opacity)) return true;
-            if (image.RasterFallback is not { } preview) return false;
+            if (image.RasterFallback is not { } preview) return RetainFailedImageFallback();
             image = preview;
         }
         PdfImageXObject? resource = CreateImage(image, imageCache, diagnosticSink, pageIndex, cancellationToken);
-        if (resource is null) return false;
+        if (resource is null) return RetainFailedImageFallback();
         string name = "Im" + imageIndex++;
         graphics.DrawImage(name, x, y, width, height, image.Opacity);
         pageImages.Add(new PdfImageResource(name, resource));
         return true;
+
+        bool RetainFailedImageFallback()
+        {
+            // A missing or unreadable image still owns its existing empty frame.
+            if (beforeBacking is { } mark) graphics.TruncateContent(mark);
+            return false;
+        }
     }
 }

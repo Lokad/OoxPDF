@@ -46,7 +46,8 @@ definition’s list format and keeps the referring list’s overrides.
 External picture clicks can use the drawing frame or the selected picture's
 nonvisual properties. Click regions follow the supported painted frame.
 Stretched DrawingML pictures map their source crop into the authored fill
-rectangle and clip paint to the picture frame.
+rectangle and clip paint to the picture frame. Rectangular drawings accept a
+solid RGB backing with opacity independent of the image.
 Simple inline VML shapes and rectangles can display a stored picture. Grouped
 VML rectangles and authored outlines on rectangles use the unsupported fallback.
 An explicitly unpainted text box outline contributes no inset.

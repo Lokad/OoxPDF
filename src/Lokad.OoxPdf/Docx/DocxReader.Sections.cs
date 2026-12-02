@@ -4,6 +4,7 @@ using System.Text;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Ooxml;
+using Lokad.OoxPdf.Pptx;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
 namespace Lokad.OoxPdf.Docx;
@@ -250,6 +251,8 @@ internal sealed partial class DocxReader
         double width = OoxUnits.EmuToPoints(OoxXml.ParseRequiredLong(extent, "cx", "DOCX"));
         double height = OoxUnits.EmuToPoints(OoxXml.ParseRequiredLong(extent, "cy", "DOCX"));
         XElement? blipFill = previewBlip?.Parent;
+        XElement? picture = blipFill is { Parent: { } owner } &&
+            blipFill.Name == PictureNamespace + "blipFill" && owner.Name == PictureNamespace + "pic" ? owner : null;
         DocxPictureRectangle crop = ReadPictureRectangle(blipFill?.Element(DrawingNamespace + "srcRect"));
         DocxPictureRectangle fillRect = blipFill is not null && blipFill.Name == PictureNamespace + "blipFill" &&
             blipFill.Element(DrawingNamespace + "tile") is null
@@ -261,8 +264,7 @@ internal sealed partial class DocxReader
         XElement? click = drawing.Element(WordprocessingDrawingNamespace + "docPr")?.Element(DrawingNamespace + "hlinkClick");
         // The existing frame click takes precedence. The selected blip binds
         // a picture-level click to the picture that will actually paint.
-        if (click is null && previewBlip?.Parent is { Parent: { } picture } fill &&
-            fill.Name == PictureNamespace + "blipFill" && picture.Name == PictureNamespace + "pic")
+        if (click is null && picture is not null)
         {
             click = picture.Element(PictureNamespace + "nvPicPr")?.Element(PictureNamespace + "cNvPr")
                 ?.Element(DrawingNamespace + "hlinkClick");
@@ -278,6 +280,7 @@ internal sealed partial class DocxReader
             OoxXml.ReadOptionalDouble(pictureTransform, "rot", double.NaN) / 60000d;
         return Create(imagePart) with
         {
+            BackingFill = ReadRectangularPictureBacking(picture?.Element(PictureNamespace + "spPr")),
             RasterFallback = useVector && previewPart is not null && !ReferenceEquals(previewPart, vectorPart) &&
                 !previewPart.ContentType.Equals("image/svg+xml", StringComparison.OrdinalIgnoreCase) ? Create(previewPart) : null
         };
@@ -307,6 +310,18 @@ internal sealed partial class DocxReader
         }
         OoxPart? ResolvePart(string? id) => id is not null && relationships.TryGetValue(id, out OoxRelationship? relationship) &&
             !relationship.IsExternal && relationship.ResolvedTarget is { } target ? package.GetPart(target) : null;
+    }
+
+    private static (RgbColor Color, double Alpha)? ReadRectangularPictureBacking(XElement? shape)
+    {
+        if (shape is null || shape.Element(DrawingNamespace + "custGeom") is not null ||
+            shape.Element(DrawingNamespace + "prstGeom") is { } geometry && (string?)geometry.Attribute("prst") != "rect" ||
+            shape.Element(DrawingNamespace + "noFill") is not null ||
+            shape.Element(DrawingNamespace + "solidFill")?.Element(DrawingNamespace + "srgbClr") is not { } rgb)
+            return null;
+
+        return PptxColorResolver.TryReadColorDeclarationWithAlpha(rgb, PptxTheme.Empty, PptxColorMap.Default,
+            out RgbColor color, out double alpha) && alpha > 0d ? (color, alpha) : null;
     }
 
     private static XElement? FindDrawingOwnedBlip(XElement drawing, CancellationToken token) =>

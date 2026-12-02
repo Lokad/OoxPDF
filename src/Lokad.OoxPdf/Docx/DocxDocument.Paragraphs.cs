@@ -1,3 +1,5 @@
+using Lokad.OoxPdf.Pptx;
+
 namespace Lokad.OoxPdf.Docx;
 
 internal sealed record DocxParagraph(
@@ -866,6 +868,7 @@ internal sealed record DocxInlineImage(double WidthPoints, double HeightPoints, 
     public DocxPictureRectangle Fill { get; init; }
     public bool IsCroppedOut { get; init; }
     public double Opacity { get; init; } = 1d;
+    public (RgbColor Color, double Alpha)? BackingFill { get; init; }
     public bool FlipHorizontal { get; init; }
     public bool FlipVertical { get; init; }
     public double RotationDegrees { get; init; }
