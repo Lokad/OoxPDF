@@ -255,7 +255,10 @@ internal sealed partial class PptxRenderer
         var (flowX, flowYTop, flowWidth, flowHeight) = ResolveTextFlowRectangle(x, yTop, width, height,
             document.SlideHeightPoints - rotationCenterY, orientationRotation, ReadPresetTextRectInsets(shape, width, height));
 
-        double textRotationDegrees = (bodyProperties.RotationDegrees ?? DefaultShapeTextRotationDegrees(bounds.Value)) + orientationRotation;
+        double transformRotation = bodyProperties.Upright
+            ? 0d
+            : bodyProperties.RotationDegrees ?? DefaultShapeTextRotationDegrees(bounds.Value);
+        double textRotationDegrees = transformRotation + orientationRotation;
 
         // Vertical text wraps and centers against the top/bottom insets: the flow column
         // spans the shape height, so Office measures it with the vertical insets (six Office

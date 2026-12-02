@@ -354,6 +354,7 @@
     "ConvertPptxObservesCancellationAfterWorkBegins"
   ],
   "pptx-placeholder-frames": [
+    "=PptxUprightBodyTextKeepsItsPaintAngleAcrossPlaceholderOwners",
     "PptxPlaceholderFramesKeepInkAndLinksAcrossEmptyOwners",
     "PptxPlaceholderIndicesKeepNumericOwnersAndExplicitFallbacks",
     "PptxSyntheticSlidePlaceholderTextUsesInheritedBounds",

@@ -9,6 +9,38 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PptxInheritanceTests
 {
+    public static void PptxUprightBodyTextKeepsItsPaintAngleAcrossPlaceholderOwners()
+    {
+        const string label = "UPRIGHT";
+        const string rotation = "rot='5400000'";
+        string frame = PlaceholderFrame(160, width: 120, height: 100);
+        string layout = PlaceholderShape("1", frame);
+        string slide = PlaceholderShape("1", frame, label, link: true, fill: "FF0000");
+        string uprightLayout = AddBodyProperties(layout, "upright='true'");
+
+        PdfPage control = RenderPlaceholderFrames("", layout, slide);
+        PdfPage direct = RenderPlaceholderFrames("", layout, AddBodyProperties(slide, rotation + " upright='1'"));
+        PdfPage inherited = RenderPlaceholderFrames("", uprightLayout, AddBodyProperties(slide, rotation));
+        PdfPage rotated = RenderPlaceholderFrames("", uprightLayout, AddBodyProperties(slide, rotation + " upright='0'"));
+        TestAssert.Equal(control.Content, direct.Content);
+        TestAssert.Equal(control.Content, inherited.Content);
+
+        var straightInk = PortableRenderingTests.ReadPaintedSourceLabel(control, label);
+        var rotatedInk = PortableRenderingTests.ReadPaintedSourceLabel(rotated, label);
+        TestAssert.Equal(label.Length, straightInk.Count);
+        TestAssert.Equal(label.Length, rotatedInk.Count);
+        TestAssert.True(Math.Abs(straightInk[^1].Origin.X - straightInk[0].Origin.X) > 10 &&
+            Math.Abs(straightInk[^1].Origin.Y - straightInk[0].Origin.Y) < .001 &&
+            Math.Abs(rotatedInk[^1].Origin.X - rotatedInk[0].Origin.X) < .001 &&
+            Math.Abs(rotatedInk[^1].Origin.Y - rotatedInk[0].Origin.Y) > 10,
+            "The explicit false value overrides the inherited flag and retains the ordinary text rotation.");
+        foreach (PdfPage page in new[] { direct, inherited, rotated })
+            TestAssert.Equal(control.Annotations.Single(), page.Annotations.Single());
+
+        static string AddBodyProperties(string shape, string attributes) =>
+            shape.Replace("<a:bodyPr ", "<a:bodyPr " + attributes + " ", StringComparison.Ordinal);
+    }
+
     public static void PptxPlaceholderFramesKeepInkAndLinksAcrossEmptyOwners()
     {
         foreach (bool grouped in new[] { false, true })

@@ -38,6 +38,7 @@ internal sealed partial class PptxRenderer
         (string? horizontalOverflow, _) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "horzOverflow");
         (string? compatibleLineSpacing, PptxTextBodyPropertySource compatibleLineSpacingSource) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "compatLnSpc");
         (string? rotation, PptxTextBodyPropertySource rotationSource) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "rot");
+        (string? upright, _) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "upright");
         return new PptxTextBodyProperties(
             insets,
             insetSources,
@@ -82,6 +83,7 @@ internal sealed partial class PptxRenderer
             AutofitMode = ParseTextAutofitMode(autofitMode),
             RightToLeftColumns = OoxBoolean.IsTrue(rightToLeftColumns),
             UseParagraphSpacing = OoxBoolean.IsTrue(useParagraphSpacing),
+            Upright = OoxBoolean.IsTrue(upright),
             ClipsHorizontalOverflow = string.Equals(horizontalOverflow, "clip", StringComparison.OrdinalIgnoreCase) ? true :
                 string.Equals(horizontalOverflow, "overflow", StringComparison.OrdinalIgnoreCase) ? false : null
         };
