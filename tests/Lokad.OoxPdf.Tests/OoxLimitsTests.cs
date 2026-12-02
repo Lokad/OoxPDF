@@ -571,50 +571,19 @@ internal static partial class OoxLimitsTests
 
     public static void IntakeNonSeekableValidPackageOpens()
     {
-        using MemoryStream package = TestFixtures.CreateZipPackage(new Dictionary<string, string>
-        {
-            ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
-            ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
-            ["word/document.xml"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                  <w:body><w:p><w:r><w:t>Hi</w:t></w:r></w:p>
-                  <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body>
-                </w:document>
-                """,
-        });
-        byte[] bytes = package.ToArray();
-        using var forwardOnly = new NonSeekableReadStream(bytes);
-        OoxPackage opened = OoxPackage.Open(forwardOnly, CancellationToken.None);
+        using var forwardOnly = new NonSeekableReadStream(MinimalPackageBytes());
+        using OoxPackage opened = OoxPackage.Open(forwardOnly, CancellationToken.None);
         TestAssert.NotNull(opened.GetPart("/word/document.xml"));
     }
 
     public static void IntakeCancelledNonSeekableObservesCancellation()
     {
-        using MemoryStream package = TestFixtures.CreateZipPackage(new Dictionary<string, string>
-        {
-            ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
-            ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
-            ["word/document.xml"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                  <w:body><w:p><w:r><w:t>Hi</w:t></w:r></w:p>
-                  <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body>
-                </w:document>
-                """,
-        });
-        byte[] bytes = package.ToArray();
         using var cts = new CancellationTokenSource();
-        using var cancelling = new CancellingReadStream(bytes, cts);
-        try
+        using var cancelling = new CancellingReadStream(MinimalPackageBytes(), cts);
+        TestAssert.Throws<OperationCanceledException>(() =>
         {
-            OoxPackage.Open(cancelling, cts.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
-        throw new InvalidOperationException("Expected cancelled intake to observe cancellation.");
+            using OoxPackage opened = OoxPackage.Open(cancelling, cts.Token);
+        });
     }
 
     public static void IntakeBoundedCopyEnforcesSmallQuota()
@@ -683,7 +652,7 @@ internal static partial class OoxLimitsTests
         // inside ZipArchive, which requires Length.
         byte[] bytes = MinimalPackageBytes();
         using var stream = new LengthThrowingReadStream(bytes);
-        OoxPackage opened = OoxPackage.Open(stream, CancellationToken.None);
+        using OoxPackage opened = OoxPackage.Open(stream, CancellationToken.None);
         TestAssert.NotNull(opened.GetPart("/word/document.xml"));
     }
 
