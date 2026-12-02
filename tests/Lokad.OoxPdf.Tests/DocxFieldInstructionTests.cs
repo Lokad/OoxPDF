@@ -408,6 +408,77 @@ internal static class DocxFieldInstructionTests
 
     public static void DocxComplexBookmarkFieldPreservesCellLinkAndAdjacentMath() => CheckBookmarkFieldEncoding(complex: true);
 
+    public static void DocxSimpleRefHyperlinkSwitchPreservesCachedCellResultAndDestination()
+    {
+        const string fixture = "CompositionProbes/math-fields-simple-cell";
+        const string north = "CacheNorth";
+        const string south = "CacheSouth";
+        const string ordinaryCode = " REF CacheNorth ";
+        const string linkCode = @" REF CacheNorth \h ";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+
+        var ordinary = Render(ordinaryCode);
+        var explicitLink = Render(ordinaryCode, existingAnchor: north);
+        var linkedField = Render(linkCode);
+        var expected = explicitLink.Page.Annotations.Single();
+        TestAssert.True(expected.Destination is { PageIndex: 0 }, "The direct control links to the North paragraph start.");
+        TestAssert.Equal(expected, linkedField.Page.Annotations.Single());
+
+        TestAssert.Equal(0, ordinary.Page.Annotations.Count);
+        var unknown = Render(@" REF CacheNorth \h \x ");
+        var missing = Render(@" REF MissingBookmark \h ");
+        var nested = Render(linkCode, nestedInField: true);
+        foreach (var fallback in new[] { unknown, missing, nested })
+        {
+            TestAssert.Equal(0, fallback.Page.Annotations.Count);
+            AssertSamePaint(fallback);
+        }
+
+        var outer = Render(ordinaryCode, existingAnchor: south);
+        var insideOuterLink = Render(linkCode, existingAnchor: south);
+        TestAssert.True(expected != outer.Page.Annotations.Single(), "The outer hyperlink owns a different bookmark.");
+        TestAssert.Equal(outer.Page.Annotations.Single(), insideOuterLink.Page.Annotations.Single());
+
+        string visible = DocxPageFootnoteNumberingTests.DecodeText(ordinary.Page).Normalize(NormalizationForm.FormKC);
+        TestAssert.Equal(2, visible.Split("North", StringSplitOptions.None).Length - 1);
+        TestAssert.Equal(2, visible.Split("South", StringSplitOptions.None).Length - 1);
+        string math = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(ordinary.Page,
+            usePageCoordinates: true, honorActualText: false,
+            fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal)).Select(show => show.Text))
+            .Normalize(NormalizationForm.FormKC);
+        TestAssert.Equal("ratetimeratetime", math);
+        AssertSamePaint(explicitLink);
+        AssertSamePaint(linkedField);
+        AssertSamePaint(outer);
+        AssertSamePaint(insideOuterLink);
+
+        void AssertSamePaint((PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) actual)
+        {
+            TestAssert.Equal(ordinary.Page.Content, actual.Page.Content);
+            TestAssert.True(ordinary.Diagnostics.SequenceEqual(actual.Diagnostics),
+                "Bookmark navigation preserves the diagnostic disposition of the saved text and nearby equations.");
+        }
+
+        (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string instruction, string? existingAnchor = null,
+            bool nestedInField = false)
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var document = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (source, word, _) =>
+            {
+                var field = source.Descendants(word + "fldSimple")
+                    .Single(item => (string?)item.Attribute(word + "instr") == ordinaryCode);
+                field.SetAttributeValue(word + "instr", instruction);
+                if (existingAnchor is not null)
+                    field.ReplaceWith(new XElement(word + "hyperlink", new XAttribute(word + "anchor", existingAnchor), field));
+                if (nestedInField)
+                    field.ReplaceWith(new XElement(word + "fldSimple", new XAttribute(word + "instr", ordinaryCode), field));
+            }, diagnosticSink: diagnostics.Add);
+            return (renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single(), diagnostics);
+        }
+    }
+
     public static void DocxPackedComplexBookmarkFieldOwnsOnlyCompleteCellLabelRun()
     {
         const string fixture = "CompositionProbes/math-authored-row-linked-prose-cell";

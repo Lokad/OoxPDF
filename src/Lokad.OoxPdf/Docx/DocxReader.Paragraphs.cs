@@ -922,7 +922,8 @@ internal sealed partial class DocxReader
             }
 
             bool hasSource;
-            if (hasCachedResult && ReadSimpleHyperlinkFieldBookmark(field, instruction, cancellationToken) is { } bookmark)
+            if (hasCachedResult && ReadSimpleHyperlinkFieldBookmark(field, instruction,
+                insideComplexField: CurrentComplexField() is not null, cancellationToken) is { } bookmark)
             {
                 hasSource = AddHyperlinkContainer(field, revision, AddInlineContainerChild, GetInlineItemCount,
                     ref sourceRunIndex, runs, hyperlinkSpans, relationships, bookmark);
@@ -1979,33 +1980,63 @@ internal sealed partial class DocxReader
         });
     }
 
-    private static string? ReadSimpleHyperlinkFieldBookmark(XElement field, string? instruction, CancellationToken token)
+    private static string? ReadSimpleHyperlinkFieldBookmark(XElement field, string? instruction, bool insideComplexField, CancellationToken token)
     {
-        if (ReadHyperlinkFieldBookmark(instruction) is not { } bookmark) return null;
+        string? bookmark = ReadHyperlinkFieldBookmark(instruction);
+        bool isRef = bookmark is null;
+        if (isRef)
+        {
+            if (insideComplexField || ReadRefFieldBookmark(instruction) is not { } target) return null;
+            foreach (XElement parent in field.Ancestors().TakeWhile(parent => parent.Name != WordprocessingNamespace + "p"))
+            {
+                token.ThrowIfCancellationRequested();
+                if (parent.Name == WordprocessingNamespace + "hyperlink" || parent.Name == WordprocessingNamespace + "fldSimple")
+                    return null;
+            }
+            bookmark = target;
+        }
+
         // Existing links and nested field results keep their own source owners.
         foreach (XElement child in field.Descendants())
         {
             token.ThrowIfCancellationRequested();
             if (child.Name == WordprocessingNamespace + "hyperlink" || child.Name == WordprocessingNamespace + "fldSimple" ||
-                child.Name == WordprocessingNamespace + "fldChar") return null;
+                child.Name == WordprocessingNamespace + "fldChar" ||
+                isRef && (child.Name.Namespace == MathNamespace || IsCachedFieldDrawing(child) || ResolveInlineReferenceKind(child) is not null))
+                return null;
         }
         return bookmark;
     }
 
     private static string? ReadHyperlinkFieldBookmark(string? instruction)
     {
-        const string opcode = "HYPERLINK";
-        ReadOnlySpan<char> code = instruction.AsSpan().Trim();
-        if (code.Length <= opcode.Length || !code.StartsWith(opcode, StringComparison.OrdinalIgnoreCase) ||
-            !char.IsWhiteSpace(code[opcode.Length])) return null;
-
-        ReadOnlySpan<char> argument = code[opcode.Length..].TrimStart();
+        ReadOnlySpan<char> argument = ReadSpacedFieldArgument(instruction, "HYPERLINK");
         // A bookmark-only instruction may spell out its empty file operand.
         if (argument.Length > 2 && argument.StartsWith("\"\"", StringComparison.Ordinal) && char.IsWhiteSpace(argument[2]))
             argument = argument[2..].TrimStart();
         if (argument.Length <= 2 || !argument.StartsWith("\\l", StringComparison.OrdinalIgnoreCase) ||
             !char.IsWhiteSpace(argument[2])) return null;
-        ReadOnlySpan<char> bookmark = argument[2..].Trim();
+        return ReadFieldBookmarkOperand(argument[2..].Trim());
+    }
+
+    private static string? ReadRefFieldBookmark(string? instruction)
+    {
+        ReadOnlySpan<char> operandAndSwitch = ReadSpacedFieldArgument(instruction, "REF");
+        if (operandAndSwitch.Length <= 2 || !operandAndSwitch.EndsWith(@"\h", StringComparison.OrdinalIgnoreCase) ||
+            !char.IsWhiteSpace(operandAndSwitch[^3])) return null;
+
+        return ReadFieldBookmarkOperand(operandAndSwitch[..^2].TrimEnd());
+    }
+
+    private static ReadOnlySpan<char> ReadSpacedFieldArgument(string? instruction, ReadOnlySpan<char> opcode)
+    {
+        ReadOnlySpan<char> code = instruction.AsSpan().Trim();
+        return code.Length > opcode.Length && code.StartsWith(opcode, StringComparison.OrdinalIgnoreCase) &&
+            char.IsWhiteSpace(code[opcode.Length]) ? code[opcode.Length..].TrimStart() : default;
+    }
+
+    private static string? ReadFieldBookmarkOperand(ReadOnlySpan<char> bookmark)
+    {
         if (bookmark.Length > 1 && bookmark[0] == '"' && bookmark[^1] == '"')
         {
             bookmark = bookmark[1..^1];

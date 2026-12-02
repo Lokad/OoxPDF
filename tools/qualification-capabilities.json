@@ -3200,6 +3200,7 @@
   ],
   "docx-field-instruction-boundaries": [
     "=DocxSimpleBookmarkFieldPreservesCellLinkAndAdjacentMath",
+    "=DocxSimpleRefHyperlinkSwitchPreservesCachedCellResultAndDestination",
     "=DocxComplexBookmarkFieldPreservesCellLinkAndAdjacentMath",
     "=DocxPackedComplexBookmarkFieldOwnsOnlyCompleteCellLabelRun",
     "DocxFieldInstruction",
