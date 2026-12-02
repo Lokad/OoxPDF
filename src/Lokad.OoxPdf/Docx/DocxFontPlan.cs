@@ -50,7 +50,9 @@ internal sealed record DocxFontPlan(IReadOnlyList<DocxResolvedRunTypeface> Runs,
                     .ToArray();
             }
     
-            IReadOnlyList<string> families = DistinctFamilies(candidates.Primary, candidates.Alternate, candidates.Theme);
+            IReadOnlyList<string> families = candidates.PreferTheme
+                ? DistinctFamilies(candidates.Theme, candidates.Primary, candidates.Alternate)
+                : DistinctFamilies(candidates.Primary, candidates.Alternate, candidates.Theme);
             if (families.Count == 0)
             {
                 FontFaceResolution resolution = DocxFontFallbackRules.ResolveDefaultDocumentTypeface(fontResolver, effective.Bold, effective.Italic);
@@ -72,6 +74,10 @@ internal sealed record DocxFontPlan(IReadOnlyList<DocxResolvedRunTypeface> Runs,
                 {
                     DocxTypefaceResolutionSource SourceForCandidate(DocxTypefaceCandidates candidates, string family)
                     {
+                        if (candidates.PreferTheme && EqualsCandidate(candidates.Theme, family))
+                        {
+                            return DocxTypefaceResolutionSource.Theme;
+                        }
                         if (EqualsCandidate(candidates.Primary, family))
                         {
                             return DocxTypefaceResolutionSource.Primary;
@@ -89,7 +95,8 @@ internal sealed record DocxFontPlan(IReadOnlyList<DocxResolvedRunTypeface> Runs,
                 }
             }
     
-            string requested = families[0];
+            // A missing theme changes the ordering of exact candidates only.
+            string requested = candidates.Primary ?? candidates.Alternate ?? families[0];
             FontFaceResolution fallback = fontResolver.Resolve(new FontRequest(requested, effective.Bold, effective.Italic));
             return new DocxResolvedRunTypeface(run, families, requested, fallback.FamilyName, DocxTypefaceResolutionSource.ResolverFallback, fallback);
         }

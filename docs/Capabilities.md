@@ -39,6 +39,8 @@ Inline bidirectional embeddings and
 overrides retain supported children in source order with an approximation warning,
 including when Word writes the wrapper inside an equation.
 An authored complex-script theme can supply the font for its script slot.
+Across style levels, later face and theme declarations take precedence in the
+same font slot. Unavailable theme faces retain the existing font fallback.
 External picture clicks can use the drawing frame or the selected picture's
 nonvisual properties. Click regions follow the supported painted frame.
 Stretched DrawingML pictures map their source crop into the authored fill

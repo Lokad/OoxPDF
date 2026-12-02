@@ -181,6 +181,7 @@ internal static class TestCatalog
         .. FromType("docx-core", typeof(DocxHyperlinksTests)),
         .. FromType(name => name is nameof(DocxFontRenderingTests.DocxRendererUsesThemeTypefaceForThemeOnlyDefaultRun)
             or nameof(DocxFontRenderingTests.DocxRendererUsesFontCatalogAlternateBeforeResolverFallback)
+            or nameof(DocxFontRenderingTests.DocxRendererKeepsLaterThemeOverLiteralInSameFontSlot)
             ? "docx-composition-portable" : "docx-core", typeof(DocxFontRenderingTests)),
         .. FromType("docx-core", typeof(DocxFontCacheTests)),
         .. FromType("docx-core", typeof(DocxFieldsTests)),

@@ -3,7 +3,8 @@ namespace Lokad.OoxPdf.Docx;
 internal sealed record DocxTypefaceCandidates(
     string? Primary,
     string? Alternate,
-    string? Theme);
+    string? Theme,
+    bool PreferTheme = false);
 
 internal static class DocxFontResolver
 {
@@ -14,9 +15,10 @@ internal static class DocxFontResolver
         if (effective.ForceComplexScript && effective.Fonts.ComplexScript is null &&
             ResolveThemeTypeface(effective.Fonts.ComplexScriptTheme, catalog.ThemeFonts) is { } scriptTheme)
             return new DocxTypefaceCandidates(null, null, scriptTheme);
-        (string? primary, string? themeToken) = SelectSlot(effective.Fonts, effective.FontFamily, slot);
+        var (primary, themeToken, preferTheme) = SelectSlot(effective.Fonts, effective.FontFamily, slot);
         string? alternate = ResolveAlternate(primary, catalog);
-        return new DocxTypefaceCandidates(primary, alternate, ResolveThemeTypeface(themeToken, catalog.ThemeFonts));
+        string? theme = ResolveThemeTypeface(themeToken, catalog.ThemeFonts);
+        return new DocxTypefaceCandidates(primary, alternate, theme, preferTheme && !string.IsNullOrWhiteSpace(theme));
     }
 
     public static bool SameTypefaceSelection(DocxRunFonts fonts, string? fontFamily, DocxFontSlot left, DocxFontSlot right)
@@ -27,10 +29,11 @@ internal static class DocxFontResolver
         var a = SelectSlot(fonts, fontFamily, left);
         var b = SelectSlot(fonts, fontFamily, right);
         return string.Equals(a.Family, b.Family, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(a.Theme, b.Theme, StringComparison.Ordinal);
+            string.Equals(a.Theme, b.Theme, StringComparison.Ordinal) &&
+            a.PreferTheme == b.PreferTheme;
     }
 
-    private static (string? Family, string? Theme) SelectSlot(DocxRunFonts fonts, string? fontFamily, DocxFontSlot slot)
+    private static (string? Family, string? Theme, bool PreferTheme) SelectSlot(DocxRunFonts fonts, string? fontFamily, DocxFontSlot slot)
     {
         string? primary = slot switch {
             DocxFontSlot.ComplexScript => FirstNonEmpty(fonts.ComplexScript, fontFamily, fonts.Ascii, fonts.HighAnsi),
@@ -44,7 +47,7 @@ internal static class DocxFontResolver
             DocxFontSlot.HighAnsi => FirstNonEmpty(fonts.HighAnsiTheme, fonts.AsciiTheme),
             _ => FirstNonEmpty(fonts.AsciiTheme, fonts.HighAnsiTheme)
         };
-        return (primary, themeToken);
+        return (primary, themeToken, fonts.PrefersTheme(slot));
     }
 
     private static string? ResolveAlternate(string? primary, DocxFontCatalog catalog)

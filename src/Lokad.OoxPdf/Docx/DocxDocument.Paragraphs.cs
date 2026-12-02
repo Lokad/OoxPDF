@@ -819,6 +819,10 @@ internal sealed record DocxRunFonts(
 {
     public static DocxRunFonts Empty { get; } = new(null, null, null, null, null, null, null, null);
 
+    private int PreferredThemeSlots { get; init; }
+
+    internal bool PrefersTheme(DocxFontSlot slot) => (PreferredThemeSlots & SlotBit(slot)) != 0;
+
     public DocxRunFonts Merge(DocxRunFonts other)
     {
         return new DocxRunFonts(
@@ -829,8 +833,27 @@ internal sealed record DocxRunFonts(
             other.AsciiTheme ?? AsciiTheme,
             other.HighAnsiTheme ?? HighAnsiTheme,
             other.EastAsiaTheme ?? EastAsiaTheme,
-            other.ComplexScriptTheme ?? ComplexScriptTheme);
+            other.ComplexScriptTheme ?? ComplexScriptTheme)
+        {
+            PreferredThemeSlots = MergePreference(DocxFontSlot.Ascii, Ascii, other.Ascii, other.AsciiTheme) |
+                MergePreference(DocxFontSlot.HighAnsi, HighAnsi, other.HighAnsi, other.HighAnsiTheme) |
+                MergePreference(DocxFontSlot.EastAsia, EastAsia, other.EastAsia, other.EastAsiaTheme) |
+                MergePreference(DocxFontSlot.ComplexScript, ComplexScript, other.ComplexScript, other.ComplexScriptTheme)
+        };
+
+        // A later declaration owns the same slot. Retain the older value for
+        // the existing fallback if that owner's typeface cannot be resolved.
+        int MergePreference(DocxFontSlot slot, string? inheritedLiteral, string? literal, string? theme)
+        {
+            int bit = SlotBit(slot);
+            if (literal is null && theme is null) return PreferredThemeSlots & bit;
+            return other.PrefersTheme(slot) ||
+                (literal is null && !string.IsNullOrWhiteSpace(inheritedLiteral) && !string.IsNullOrWhiteSpace(theme))
+                ? bit : 0;
+        }
     }
+
+    private static int SlotBit(DocxFontSlot slot) => 1 << (int)slot;
 }
 
 // Missing bytes retain the authored frame; painting reports the unresolved asset.

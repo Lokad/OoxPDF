@@ -301,7 +301,79 @@ internal static class DocxFontRenderingTests
                 """));
     }
 
+    public static void DocxRendererKeepsLaterThemeOverLiteralInSameFontSlot()
+    {
+        const string text = "Theme owner";
+        const string alias = "Declared alternate";
+        const string missing = "Unavailable literal";
+        const string minor = """w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi" """;
+        const string major = """w:asciiTheme="majorHAnsi" w:hAnsiTheme="majorHAnsi" """;
+        const string unknown = """w:asciiTheme="unknown" w:hAnsiTheme="unknown" """;
+
+        Check("LowerLiteral", minor, SelectedFace);
+        Check("DerivedTheme", null, SelectedFace);
+        Check("LowerTheme", Literal(FallbackFace), FallbackFace);
+        Check("LowerTheme", Literal(missing), SelectedFace);
+        Check("LowerTheme", Literal(FallbackFace) + " " + minor, FallbackFace);
+        Check("LowerAlias", unknown, SelectedFace);
+        Check("LowerAlias", major, SelectedFace);
+        Check("LowerLiteral", major, FallbackFace, majorFamily: "");
+        Check("LowerMissing", major, FallbackFace, missing);
+
+        var slots = (DocxRunFonts.Empty with { Ascii = FallbackFace, HighAnsi = FallbackFace, HighAnsiTheme = "minorHAnsi" })
+            .Merge(DocxRunFonts.Empty with { AsciiTheme = "minorHAnsi" });
+        TestAssert.True(!DocxFontResolver.SameTypefaceSelection(slots, FallbackFace, DocxFontSlot.Ascii, DocxFontSlot.HighAnsi),
+            "The later ASCII theme must not alter or share the high-ANSI choice.");
+
+        void Check(string style, string? fonts, string family, string? lastResortRequest = null,
+            string majorFamily = "Unavailable theme")
+        {
+            string directFonts = fonts is null ? "" : $"<w:rFonts {fonts}/>";
+            AssertFontPaint($"""<w:r><w:rPr><w:rStyle w:val="{style}"/>{directFonts}</w:rPr><w:t>{text}</w:t></w:r>""",
+                text, family, lastResortRequest,
+                ("styles", "styles.xml", "wordprocessingml.styles",
+                    $$"""
+                    <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                      {{Style("LowerLiteral", Literal(FallbackFace))}}
+                      {{Style("DerivedTheme", minor, "LowerLiteral")}}
+                      {{Style("LowerTheme", minor)}}
+                      {{Style("LowerAlias", Literal(alias))}}
+                      {{Style("LowerMissing", Literal(missing))}}
+                    </w:styles>
+                    """),
+                ("theme", "theme/theme1.xml", "theme",
+                    $$"""
+                    <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Theme">
+                      <a:themeElements>
+                        <a:fontScheme name="Theme Fonts">
+                          <a:majorFont><a:latin typeface="{{majorFamily}}"/></a:majorFont>
+                          <a:minorFont><a:latin typeface="{{SelectedFace}}"/></a:minorFont>
+                        </a:fontScheme>
+                      </a:themeElements>
+                    </a:theme>
+                    """),
+                ("fontTable", "fontTable.xml", "wordprocessingml.fontTable",
+                    $$"""
+                    <w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                      <w:font w:name="{{alias}}"><w:altName w:val="{{SelectedFace}}"/></w:font>
+                    </w:fonts>
+                    """));
+        }
+
+        static string Literal(string name) => $"""w:ascii="{name}" w:hAnsi="{name}" """;
+
+        static string Style(string name, string fonts, string? basedOn = null)
+        {
+            string inheritance = basedOn is null ? "" : $"""<w:basedOn w:val="{basedOn}"/>""";
+            return $"""<w:style w:type="character" w:styleId="{name}">{inheritance}<w:rPr><w:rFonts {fonts}/></w:rPr></w:style>""";
+        }
+    }
+
     private static void AssertSelectedFontPaint(string run, string text,
+        params (string Relationship, string Target, string ContentType, string Xml)[] parts) =>
+        AssertFontPaint(run, text, SelectedFace, null, parts);
+
+    private static void AssertFontPaint(string run, string text, string family, string? lastResortRequest,
         params (string Relationship, string Target, string ContentType, string Xml)[] parts)
     {
         var entries = new Dictionary<string, string>
@@ -336,11 +408,17 @@ internal static class DocxFontRenderingTests
             [SelectedFace] = TestFontBuilder.CreateFontWithFamilyNames((0x0409, SelectedFace)),
             [FallbackFace] = TestFontBuilder.CreateFontWithFamilyNames((0x0409, FallbackFace))
         }, FallbackFace);
+        if (lastResortRequest is not null)
+        {
+            var resolution = DocxFontPlan.Create(document, resolver, CancellationToken.None).Runs.Single(item => item.Run.Text == text);
+            TestAssert.Equal(DocxTypefaceResolutionSource.ResolverFallback, resolution.Source);
+            TestAssert.Equal(lastResortRequest, resolution.RequestedFamily);
+        }
         var page = new DocxRenderer(resolver, OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
             .RenderPagesAsync(document, null, CancellationToken.None).ToBlockingEnumerable().Single();
         var rows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false)
             .Where(show => show.Text.Length != 0).GroupBy(show => show.Y).ToArray();
-        (string Text, string Family)[] expected = [(text, SelectedFace), ("Independent face", SelectedFace), ("Fallback control", FallbackFace)];
+        (string Text, string Family)[] expected = [(text, family), ("Independent face", SelectedFace), ("Fallback control", FallbackFace)];
         TestAssert.Equal(expected.Length, rows.Length);
         for (int i = 0; i < rows.Length; i++)
         {
