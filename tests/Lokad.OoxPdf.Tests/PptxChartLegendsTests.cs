@@ -832,6 +832,50 @@ internal static partial class PptxChartLegendsTests
         TestAssert.Equal("0.4", layout.HeightValue);
     }
 
+    public static void PptxManualPlotUsesSchemaDefaultsForPresentElements()
+    {
+        const string chartPart = "ppt/charts/chart1.xml";
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-11-chart-plot-layout-target-outer-narrow-probe.pptx"),
+            "CF56866C33157F1FD304ECE70E5380C8A47CF4EF5E56A82A65BFF46E1E54E669");
+        var defaulted = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+        PptxInheritanceFixture.Edit(defaulted, chartPart, xml =>
+        {
+            XElement plot = xml.Descendants(c + "plotArea").Single();
+            var explicitLayout = PptxSceneBuilder.ReadChartManualLayout(plot);
+            XElement manual = plot.Element(c + "layout")!.Element(c + "manualLayout")!;
+            foreach (string name in new[] { "layoutTarget", "xMode", "yMode", "wMode", "hMode" })
+                manual.Element(c + name)!.Attribute("val")!.Remove();
+
+            TestAssert.Equal(explicitLayout with { XMode = "", YMode = "", WidthMode = "", HeightMode = "" },
+                PptxSceneBuilder.ReadChartManualLayout(plot));
+
+            XElement control = new(plot);
+            XElement controlLayout = control.Element(c + "layout")!.Element(c + "manualLayout")!;
+            controlLayout.Element(c + "layoutTarget")!.SetAttributeValue("val", "");
+            controlLayout.Element(c + "xMode")!.Remove();
+            controlLayout.Element(c + "yMode")!.SetAttributeValue("val", "");
+            controlLayout.Element(c + "wMode")!.SetAttributeValue("val", "future");
+            controlLayout.Element(c + "hMode")!.SetAttributeValue("val", "edge");
+            var negativeLayout = PptxSceneBuilder.ReadChartManualLayout(control);
+            TestAssert.Equal(PptxSceneChartManualLayoutTarget.Unknown, negativeLayout.LayoutTargetKind);
+            TestAssert.Equal(PptxSceneChartManualLayoutMode.Unknown, negativeLayout.XModeKind);
+            TestAssert.Equal(PptxSceneChartManualLayoutMode.Unknown, negativeLayout.YModeKind);
+            TestAssert.Equal(PptxSceneChartManualLayoutMode.Unknown, negativeLayout.WidthModeKind);
+            TestAssert.Equal("future", negativeLayout.WidthMode);
+            TestAssert.Equal(PptxSceneChartManualLayoutMode.Edge, negativeLayout.HeightModeKind);
+        });
+
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        using var explicitInput = TestFixtures.CreateZipPackage(source);
+        using var defaultedInput = TestFixtures.CreateZipPackage(defaulted);
+        PdfPage expected = PptxTests.RenderSingleSlidePage(explicitInput, fonts);
+        PdfPage actual = PptxTests.RenderSingleSlidePage(defaultedInput, fonts);
+        TestAssert.Equal(expected.Content, actual.Content);
+        TestAssert.Equal(5, PptxChartSpacingTests.ReadBarRectangles(actual.Content).Count());
+        PortableRenderingTests.ReadPaintedSourceLabels(actual, ["Engineering", "Sales", "Marketing", "Support", "HR", "Headcount"]);
+    }
+
     public static void PptxSceneAbsentChartManualLayoutHasUnknownDefaults()
     {
         const string chartXml = """

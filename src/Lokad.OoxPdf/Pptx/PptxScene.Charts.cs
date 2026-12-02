@@ -465,10 +465,11 @@ internal sealed partial class PptxSceneBuilder
         (double? y, string yValue) = ReadChartManualLayoutFactorWithValue(manualLayout, "y");
         (double? width, string widthValue) = ReadChartManualLayoutFactorWithValue(manualLayout, "w");
         (double? height, string heightValue) = ReadChartManualLayoutFactorWithValue(manualLayout, "h");
-        string xMode = ReadChartElementValue(manualLayout, "xMode");
-        string yMode = ReadChartElementValue(manualLayout, "yMode");
-        string widthMode = ReadChartElementValue(manualLayout, "wMode");
-        string heightMode = ReadChartElementValue(manualLayout, "hMode");
+        (string layoutTarget, _) = ReadLayoutToken(manualLayout, "layoutTarget", "outer");
+        (string xMode, string xModeValue) = ReadLayoutToken(manualLayout, "xMode", "factor");
+        (string yMode, string yModeValue) = ReadLayoutToken(manualLayout, "yMode", "factor");
+        (string widthMode, string widthModeValue) = ReadLayoutToken(manualLayout, "wMode", "factor");
+        (string heightMode, string heightModeValue) = ReadLayoutToken(manualLayout, "hMode", "factor");
         return new PptxSceneChartManualLayout(
             true,
             x,
@@ -479,15 +480,22 @@ internal sealed partial class PptxSceneBuilder
             widthValue,
             height,
             heightValue,
-            ParseChartManualLayoutTarget(ReadChartElementValue(manualLayout, "layoutTarget")),
+            ParseChartManualLayoutTarget(layoutTarget),
             ParseChartManualLayoutMode(xMode),
-            xMode,
+            xModeValue,
             ParseChartManualLayoutMode(yMode),
-            yMode,
+            yModeValue,
             ParseChartManualLayoutMode(widthMode),
-            widthMode,
+            widthModeValue,
             ParseChartManualLayoutMode(heightMode),
-            heightMode);
+            heightModeValue);
+
+        static (string Effective, string Raw) ReadLayoutToken(XElement layout, string name, string defaultValue)
+        {
+            XElement? element = layout.Element(ChartNamespace + name);
+            string? value = ReadOptionalChartValueAttribute(element);
+            return (value ?? (element is null ? string.Empty : defaultValue), value ?? string.Empty);
+        }
     }
 
     private static (double? Value, string RawValue) ReadChartManualLayoutFactorWithValue(XElement manualLayout, string elementName)
