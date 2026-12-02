@@ -8,9 +8,13 @@ internal static class DocxHorizontalMergeTests
 {
     public static void DocxLegacyHorizontalMergeKeepsCompleteGridSpanOwnership()
     {
+        CheckLegacyHorizontalMerge(OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        CheckLegacyHorizontalMerge(OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+    }
+
+    private static void CheckLegacyHorizontalMerge(OoxPdfDocxMarkupMode mode, OoxPdfDocxMarkupGeometryMode geometry)
+    {
         const string fixture = "AdjacentTables/autofit-merged-long";
-        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
-        const OoxPdfDocxMarkupGeometryMode geometry = OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout;
         var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
         var baseline = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false);
         var ordinary = ReadLegacy();
@@ -23,7 +27,18 @@ internal static class DocxHorizontalMergeTests
         PdfPage Paint(DocxDocument source) => renderer.RenderPagesAsync(source, null, default)
             .ToBlockingEnumerable().Single();
         TestAssert.True(Widths(baseline).SequenceEqual(Widths(ordinary)), "Both encodings must measure the same grid.");
-        TestAssert.Equal(Paint(baseline).Content, Paint(ordinary).Content);
+        string baselinePaint = Paint(baseline).Content;
+        TestAssert.Equal(baselinePaint, Paint(ordinary).Content);
+
+        var zero = ReadLegacy((head, _, word) =>
+            head.Parent!.Element(word + "trPr")!.AddFirst(GridAfter(word, "0")));
+        TestAssert.Equal(2, zero.Tables.Single().Rows[0].Cells.Single().GridSpan);
+        TestAssert.Equal(baselinePaint, Paint(zero).Content);
+        foreach (string? value in new[] { "1", "invalid", null })
+            AssertRetainsBothCells(ReadLegacy((head, _, word) =>
+                head.Parent!.Element(word + "trPr")!.AddFirst(GridAfter(word, value))));
+        AssertRetainsBothCells(ReadLegacy((head, _, word) =>
+            head.Parent!.Element(word + "trPr")!.AddFirst(GridAfter(word, "0"), GridAfter(word, "0"))));
 
         const string continuationLabel = "Visible continuation";
         var withContent = ReadLegacy((_, cell, word) => cell.Element(word + "p")!.Add(
@@ -47,6 +62,9 @@ internal static class DocxHorizontalMergeTests
         {
             TestAssert.Equal(2, source.Tables.Single().Rows[0].Cells.Count);
         }
+
+        static XElement GridAfter(XNamespace word, string? value) =>
+            new(word + "gridAfter", value is null ? null : new XAttribute(word + "val", value));
 
         DocxDocument ReadLegacy(Action<XElement, XElement, XNamespace>? change = null) =>
             DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (source, word, _) =>

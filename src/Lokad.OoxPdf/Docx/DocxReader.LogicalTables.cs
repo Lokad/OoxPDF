@@ -218,12 +218,31 @@ internal sealed partial class DocxReader
         if (hasHorizontalMerge && firstColumn == 0 && endColumn == authoredGridColumns &&
             authoredGridColumns <= MaxTableGridSpan && bookmarkEndBoundaries is null &&
             row.Revision is null && row.LeadingColumnBookmarks is not { Length: > 0 } &&
-            (properties?.Elements().All(child => RevisionKind(child) is null && child.Name != WordprocessingNamespace + "gridAfter") ?? true) &&
+            HasCompatibleHorizontalMergeRowProperties(properties) &&
             row.Element.Elements().All(child => child.Name == WordprocessingNamespace + "trPr" || child.Name == WordprocessingNamespace + "tc"))
         {
             cells = NormalizeLegacyHorizontalMerges(cells, token);
         }
         return new(firstColumn, endColumn, cells, bookmarkEndBoundaries);
+    }
+
+    private static bool HasCompatibleHorizontalMergeRowProperties(XElement? properties)
+    {
+        XName gridAfter = WordprocessingNamespace + "gridAfter";
+        XName value = WordprocessingNamespace + "val";
+        bool hasGridAfter = false;
+        foreach (XElement child in properties?.Elements() ?? [])
+        {
+            if (RevisionKind(child) is not null) return false;
+            if (child.Name != gridAfter) continue;
+            // An omitted trailing grid count and one valid zero both leave the full row intact.
+            if (hasGridAfter || child.HasElements || !string.IsNullOrWhiteSpace(child.Value) ||
+                ReadNonNegativeIntAttribute(child, value) != 0 ||
+                child.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != value))
+                return false;
+            hasGridAfter = true;
+        }
+        return true;
     }
 
     private static List<(DocxRevisionScopedElement Scope, int Span)> NormalizeLegacyHorizontalMerges(
