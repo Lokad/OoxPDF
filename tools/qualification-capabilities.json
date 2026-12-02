@@ -2871,6 +2871,8 @@
     "DocxWordCompatibleAllMarkupSkipsVoidPropertyChangeBalloons"
   ],
   "docx-empty-field-results": [
+    "=DocxDynamicFieldRomanSwitchesUpdateFooterTableCounters",
+    "=DocxFieldInstructionSplitRomanSwitchKeepsPublishedOwner",
     "=DocxComplexCounterReferencesFollowDeletedParagraphMarks",
     "=DocxComplexCountersKeepCachedTextAtFlowBoundaries",
     "=DocxComplexCountersOwnStoredResultsAcrossAuthoredParagraphs",

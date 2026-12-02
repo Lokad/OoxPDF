@@ -1,9 +1,12 @@
 using System.Globalization;
+using Lokad.OoxPdf.Ooxml;
 
 namespace Lokad.OoxPdf.Docx;
 
 [Flags]
 internal enum DocxCounterDependencies { None = 0, PageNumber = 1, PageCount = 2 }
+
+internal enum DocxCounterFormat { Decimal, RomanUpper, RomanLower }
 
 // PAGE uses the section's numbering. Layout geometry and navigation use the
 // one-based physical ordinal, even when the two values differ.
@@ -78,10 +81,24 @@ internal static class DocxFieldText
         resolved = text;
         if (run.FieldKind is not { } kind || Value(kind, pageNumber, pageCount) is not { } value ||
             Placeholder(kind) is not { } placeholder) return false;
-        resolved = text.Replace(placeholder, value.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        resolved = text.Replace(placeholder, FormatValue(value, run.CounterFormat), StringComparison.Ordinal);
         return true;
     }
 
     public static string Resolve(DocxTextRun run, string text, DocxPageNumber? pageNumber, int? pageCount) =>
         TryResolve(run, text, pageNumber, pageCount, out string resolved) ? resolved : text;
+
+    private static string FormatValue(long value, DocxCounterFormat format) => (value, format) switch
+    {
+        (>= 1 and <= 3999, DocxCounterFormat.RomanUpper) => OoxNumbering.ToRomanUpper((int)value),
+        (>= 1 and <= 3999, DocxCounterFormat.RomanLower) => OoxNumbering.ToRomanUpper((int)value).ToLowerInvariant(),
+        _ => value.ToString(CultureInfo.InvariantCulture)
+    };
+
+    public static string FontCoverageText(DocxTextRun run) => run.CounterFormat switch
+    {
+        DocxCounterFormat.RomanUpper => run.Text + "CDILMVX",
+        DocxCounterFormat.RomanLower => run.Text + "cdilmvx",
+        _ => run.Text
+    };
 }

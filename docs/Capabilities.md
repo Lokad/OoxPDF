@@ -123,6 +123,8 @@ execution are unsupported. Supported counters are computed; other fields retain
 usable stored results rather than executing arbitrary instructions.
 Decimal `PAGE` fields follow section restarts, including a start at zero.
 `NUMPAGES` reports the number of physical pages.
+Explicit `\* ROMAN` and `\* roman` switches format supported live `PAGE`
+and `NUMPAGES` values from 1 through 3999.
 Computed fields preserve footnote and endnote references while replacing the
 stored text. An attached custom mark consisting of one Unicode character
 stays visible and can link to its note when the renderer identifies its
@@ -135,7 +137,7 @@ including some footnote and endnote continuations. Header and footer parity
 follows the displayed number. NUMPAGES and PDF link destinations use physical
 page numbering. Blank fillers inserted for section parity count toward NUMPAGES.
 Continuous-section and shared-page next-column restarts, conflicting parity,
-nondecimal numbering and zero-numbered title pages remain outside this support.
+nondecimal section numbering and zero-numbered title pages remain outside this support.
 
 ## PPTX
 

@@ -432,7 +432,8 @@ internal sealed partial class DocxRenderer
 
             // Primary-covered runs need no fallback candidates; skipping their
             // program loads leaves split outcomes unchanged (G04).
-            if (FontCoverageFallback.IsFullyCovered(resolved.Run.Text, primaryFont, cancellationToken))
+            string coverageText = DocxFieldText.FontCoverageText(resolved.Run);
+            if (FontCoverageFallback.IsFullyCovered(coverageText, primaryFont, cancellationToken))
             {
                 continue;
             }
@@ -463,7 +464,7 @@ internal sealed partial class DocxRenderer
                 continue;
             }
 
-            IReadOnlyList<FontCoverageSpan> spans = FontCoverageFallback.SplitByCoverage(resolved.Run.Text, fonts, cancellationToken);
+            IReadOnlyList<FontCoverageSpan> spans = FontCoverageFallback.SplitByCoverage(coverageText, fonts, cancellationToken);
             bool needsFallback = false;
             foreach (FontCoverageSpan span in spans)
             {
@@ -498,7 +499,7 @@ internal sealed partial class DocxRenderer
                     fallbackResolutions[key] = spanResolution;
                 }
 
-                foreach (Rune rune in resolved.Run.Text.Substring(span.Start, span.Length).EnumerateRunes())
+                foreach (Rune rune in coverageText.Substring(span.Start, span.Length).EnumerateRunes())
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     codepoints.Add(rune.Value);
@@ -570,7 +571,7 @@ internal sealed partial class DocxRenderer
         foreach (DocxResolvedRunTypeface run in runs)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            foreach (Rune rune in run.Run.Text.EnumerateRunes())
+            foreach (Rune rune in DocxFieldText.FontCoverageText(run.Run).EnumerateRunes())
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 glyphs.Add(rune.Value);

@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Text;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Ooxml;
@@ -939,10 +938,9 @@ internal sealed partial class DocxLayoutEngine
             return spans;
         }
 
-        string proxy = pageNumber.Value.Physical.ToString(CultureInfo.InvariantCulture);
         return spans
             .Select(span => span.StyleRun.FieldKind == DocxFieldKind.NumPages
-                ? span with { Text = span.Text.Replace("{NUMPAGES}", proxy, StringComparison.Ordinal) }
+                ? span with { Text = DocxFieldText.Resolve(span.StyleRun, span.Text, pageNumber, pageNumber.Value.Physical) }
                 : span)
             .ToArray();
     }

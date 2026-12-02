@@ -184,7 +184,7 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
             cancellationToken.ThrowIfCancellationRequested();
             if ((run.Resolution ?? fallbackResolution) is not { } resolution) continue;
             OpenTypeFont? font = await result.PrepareFontAsync(resolution).ConfigureAwait(false);
-            if (font is not null && !FontCoverageFallback.IsFullyCovered(run.Run.Text, font, cancellationToken))
+            if (font is not null && !FontCoverageFallback.IsFullyCovered(DocxFieldText.FontCoverageText(run.Run), font, cancellationToken))
                 _ = await result.PrepareCandidateFontsAsync(run.Run, run, resolution, font).ConfigureAwait(false);
         }
         if (fallbackResolution is not null)

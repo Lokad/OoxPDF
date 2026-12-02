@@ -23,10 +23,11 @@ internal sealed partial class DocxReader
 
     private sealed record ComputedSimpleFieldFragment(XElement Source, bool OwnsCounter);
 
-    private sealed record ComplexFieldFlow(OoxPdfDocxMarkupMode Mode, IReadOnlySet<XElement> Unclosed, bool HasUnsupported);
+    private sealed record ComplexFieldFlow(OoxPdfDocxMarkupMode Mode,
+        IReadOnlyDictionary<XElement, ComplexFieldProjection> Projections, bool HasUnsupported);
     private sealed record DocxComplexFieldScanState(XElement Begin, StringBuilder Instruction,
         bool UsesOriginalInstruction, bool HasSeparate, bool HasCachedResult);
-    private sealed class UnclosedFieldBegin;
+    private sealed record ComplexFieldProjection(bool Unclosed, DocxCounterFormat Format = DocxCounterFormat.Decimal);
 
     private static bool HasUnsupportedComplexFields(XDocument document, OoxPdfDocxMarkupMode markupMode, CancellationToken token)
     {
@@ -55,7 +56,7 @@ internal sealed partial class DocxReader
             if (cached.Mode == markupMode) return cached;
 
         var fields = new List<DocxComplexFieldScanState>();
-        var unclosed = new HashSet<XElement>();
+        var projections = new Dictionary<XElement, ComplexFieldProjection>();
         bool unsupported = false;
         foreach (var block in EnumerateRevisionScopedChildren(owner.Elements(), markupMode, token, ParagraphFlowBlocks))
         {
@@ -65,7 +66,7 @@ internal sealed partial class DocxReader
                 FinishFlow();
         }
         FinishFlow();
-        var result = new ComplexFieldFlow(markupMode, unclosed, unsupported);
+        var result = new ComplexFieldFlow(markupMode, projections, unsupported);
         owner.AddAnnotation(result);
         return result;
 
@@ -74,7 +75,7 @@ internal sealed partial class DocxReader
             foreach (var field in fields)
             {
                 token.ThrowIfCancellationRequested();
-                unclosed.Add(field.Begin);
+                projections.Add(field.Begin, new ComplexFieldProjection(Unclosed: true));
                 if ((!field.HasSeparate || !field.HasCachedResult) && ResolveFieldPlaceholder(field.Instruction.ToString()) is null)
                     unsupported = true;
             }
@@ -91,13 +92,13 @@ internal sealed partial class DocxReader
                     foreach (XElement part in child.Elements())
                     {
                         token.ThrowIfCancellationRequested();
-                        unsupported |= ProcessComplexFieldRunChild(part, fields, markupMode);
+                        unsupported |= ProcessComplexFieldRunChild(part, fields, projections, markupMode);
                     }
                 }
                 else if (fields.Count != 0 && IsFieldResultContent(child))
                 {
                     // Equations live beside runs and share the active result.
-                    ProcessComplexFieldRunChild(child, fields, markupMode);
+                    ProcessComplexFieldRunChild(child, fields, projections, markupMode);
                 }
                 else if (IsVisibleRunContainer(child, markupMode) && !HasSimpleFieldPlaceholder(child))
                 {
@@ -107,20 +108,57 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static XElement CopyFieldAwareFragment(XElement source, IReadOnlySet<XElement>? unclosed)
+    private static XElement CopyFieldAwareFragment(XElement source, IReadOnlyDictionary<XElement, ComplexFieldProjection>? projections)
     {
         var copy = new XElement(source);
-        if (unclosed is not { Count: > 0 }) return copy;
+        if (projections is not { Count: > 0 }) return copy;
         foreach (var (original, marker) in source.DescendantsAndSelf(WordprocessingNamespace + "fldChar")
                      .Zip(copy.DescendantsAndSelf(WordprocessingNamespace + "fldChar")))
-            if (unclosed.Contains(original)) marker.AddAnnotation(new UnclosedFieldBegin());
+            if (projections.TryGetValue(original, out var projection)) marker.AddAnnotation(projection);
         return copy;
     }
 
-    private static bool UsesDefaultDynamicFieldFormatting(string? instruction, DocxFieldKind kind) => kind switch
+    private static DocxCounterFormat ResolveCounterFormat(string? instruction, DocxFieldKind kind)
     {
-        DocxFieldKind.Page => instruction.AsSpan().Trim().Equals("PAGE", StringComparison.OrdinalIgnoreCase),
-        DocxFieldKind.NumPages => instruction.AsSpan().Trim().Equals("NUMPAGES", StringComparison.OrdinalIgnoreCase),
+        // Recognize one Roman switch and the optional MERGEFORMAT. Other
+        // switch sets retain the existing field result and formatting policy.
+        ReadOnlySpan<char> code = instruction.AsSpan();
+        int switchIndex = code.IndexOf('\\');
+        if (switchIndex < 0 || !UsesDefaultDynamicFieldFormatting(code[..switchIndex], kind))
+            return DocxCounterFormat.Decimal;
+
+        var format = DocxCounterFormat.Decimal;
+        bool mergeFormat = false;
+        ReadOnlySpan<char> switches = code[switchIndex..];
+        while (!switches.IsEmpty)
+        {
+            if (!switches.StartsWith("\\*", StringComparison.Ordinal)) return DocxCounterFormat.Decimal;
+            switches = switches[2..];
+            int next = switches.IndexOf('\\');
+            ReadOnlySpan<char> token = (next < 0 ? switches : switches[..next]).Trim();
+            switches = next < 0 ? default : switches[next..];
+            if (token.Equals("MERGEFORMAT", StringComparison.OrdinalIgnoreCase) && !mergeFormat)
+            {
+                mergeFormat = true;
+                continue;
+            }
+
+            if (format != DocxCounterFormat.Decimal) return DocxCounterFormat.Decimal;
+            format = token switch
+            {
+                "ROMAN" => DocxCounterFormat.RomanUpper,
+                "roman" => DocxCounterFormat.RomanLower,
+                _ => DocxCounterFormat.Decimal
+            };
+            if (format == DocxCounterFormat.Decimal) return format;
+        }
+        return format;
+    }
+
+    private static bool UsesDefaultDynamicFieldFormatting(ReadOnlySpan<char> instruction, DocxFieldKind kind) => kind switch
+    {
+        DocxFieldKind.Page => instruction.Trim().Equals("PAGE", StringComparison.OrdinalIgnoreCase),
+        DocxFieldKind.NumPages => instruction.Trim().Equals("NUMPAGES", StringComparison.OrdinalIgnoreCase),
         _ => false
     };
 
@@ -179,6 +217,7 @@ internal sealed partial class DocxReader
     private static bool ProcessComplexFieldRunChild(
         XElement child,
         List<DocxComplexFieldScanState> fields,
+        Dictionary<XElement, ComplexFieldProjection> projections,
         OoxPdfDocxMarkupMode markupMode)
     {
         if (child.Name == WordprocessingNamespace + "fldChar")
@@ -215,7 +254,15 @@ internal sealed partial class DocxReader
                 // A closed result may be intentionally empty. An instruction
                 // without a result boundary is still unsupported.
                 fields.RemoveAt(fields.Count - 1);
-                return !field.HasSeparate && ResolveFieldPlaceholder(field.Instruction.ToString()) is null;
+                string instruction = field.Instruction.ToString();
+                DocxFieldKind kind = ResolveFieldKind(instruction);
+                if (kind.IsDynamic())
+                {
+                    var format = ResolveCounterFormat(instruction, kind);
+                    if (format != DocxCounterFormat.Decimal)
+                        projections.Add(field.Begin, new ComplexFieldProjection(Unclosed: false, Format: format));
+                }
+                return !field.HasSeparate && !kind.IsDynamic();
             }
 
             return true;

@@ -555,9 +555,9 @@ internal sealed partial class DocxReader
         var parts = new List<ParagraphBreakPart>();
         var currentChildren = new List<XElement>();
         var authoredStory = DocxSourceXml.FindStoryRoot(paragraph) is { } story ? new DocxSourceXml.StoryOrigin(story) : null;
-        var unclosed = paragraph.Descendants(WordprocessingNamespace + "fldChar").Any() &&
+        var fieldProjections = paragraph.Descendants(WordprocessingNamespace + "fldChar").Any() &&
             DocxSourceXml.FindFieldFlowOwner(paragraph) is { } owner
-            ? ReadComplexFieldFlow(owner, markupMode, cancellationToken).Unclosed : null;
+            ? ReadComplexFieldFlow(owner, markupMode, cancellationToken).Projections : null;
         XElement? paragraphProperties = paragraph.Element(WordprocessingNamespace + "pPr");
         bool startsAfterBreak = false;
         bool hasParagraphPart = false;
@@ -602,17 +602,17 @@ internal sealed partial class DocxReader
             if (IsVisibleRunContainer(child, markupMode) && HasVisibleRunBreak(child, isBreak, markupMode))
             {
                 SplitRunBreakContainer(child, currentChildren, AddParagraphPart, parts, ref startsAfterBreak,
-                    markupMode, isBreak, isHiddenBreak, unclosed);
+                    markupMode, isBreak, isHiddenBreak, fieldProjections);
                 continue;
             }
 
             if (child.Name != WordprocessingNamespace + "r")
             {
-                currentChildren.Add(CopyFieldAwareFragment(child, unclosed));
+                currentChildren.Add(CopyFieldAwareFragment(child, fieldProjections));
                 continue;
             }
 
-            SplitRunAtBreaks(child, currentChildren, AddParagraphPart, parts, ref startsAfterBreak, isBreak, isHiddenBreak, unclosed);
+            SplitRunAtBreaks(child, currentChildren, AddParagraphPart, parts, ref startsAfterBreak, isBreak, isHiddenBreak, fieldProjections);
         }
 
         AddParagraphPart(endsBeforeBreak: false);
@@ -709,7 +709,7 @@ internal sealed partial class DocxReader
         List<ParagraphBreakPart> parts,
         ref bool startsAfterBreak,
         OoxPdfDocxMarkupMode markupMode, Func<XElement, bool> isBreak, Func<XElement, bool> isHiddenBreak,
-        IReadOnlySet<XElement>? unclosed)
+        IReadOnlyDictionary<XElement, ComplexFieldProjection>? fieldProjections)
     {
         var containerChildren = new List<XElement>();
         XElement? computedField = HasSimpleFieldPlaceholder(sourceContainer) ? sourceContainer : null;
@@ -750,18 +750,18 @@ internal sealed partial class DocxReader
                 if (IsVisibleRunContainer(containerChild, markupMode) && HasVisibleRunBreak(containerChild, isBreak, markupMode))
                 {
                     SplitRunBreakContainer(containerChild, containerChildren, FlushThisContainerAndParagraph, parts, ref startsAfterBreak,
-                        markupMode, isBreak, isHiddenBreak, unclosed);
+                        markupMode, isBreak, isHiddenBreak, fieldProjections);
                 }
                 else
                 {
-                    containerChildren.Add(CopyFieldAwareFragment(containerChild, unclosed));
+                    containerChildren.Add(CopyFieldAwareFragment(containerChild, fieldProjections));
                 }
 
                 continue;
             }
 
             SplitRunAtBreaks(containerChild, containerChildren, FlushThisContainerAndParagraph, parts, ref startsAfterBreak,
-                isBreak, isHiddenBreak, unclosed);
+                isBreak, isHiddenBreak, fieldProjections);
         }
 
         AddContainerPart();
@@ -805,7 +805,7 @@ internal sealed partial class DocxReader
 
     private static void SplitRunAtBreaks(XElement run, List<XElement> ownerChildren,
         Action<bool> flushOwnerAndParagraph, List<ParagraphBreakPart> parts, ref bool startsAfterBreak,
-        Func<XElement, bool> isBreak, Func<XElement, bool> isHiddenBreak, IReadOnlySet<XElement>? unclosed)
+        Func<XElement, bool> isBreak, Func<XElement, bool> isHiddenBreak, IReadOnlyDictionary<XElement, ComplexFieldProjection>? fieldProjections)
     {
         XElement? properties = run.Element(WordprocessingNamespace + "rPr");
         var content = new List<XElement>();
@@ -815,8 +815,8 @@ internal sealed partial class DocxReader
             if (content.Count != 0)
             {
                 // Adding attached children clones them, keeping the source run intact.
-                ownerChildren.Add(new XElement(run.Name, properties, unclosed is { Count: > 0 }
-                    ? content.Select(child => CopyFieldAwareFragment(child, unclosed)) : content));
+                ownerChildren.Add(new XElement(run.Name, properties, fieldProjections is { Count: > 0 }
+                    ? content.Select(child => CopyFieldAwareFragment(child, fieldProjections)) : content));
                 content.Clear();
             }
         }

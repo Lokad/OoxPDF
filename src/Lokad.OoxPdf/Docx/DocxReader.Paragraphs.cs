@@ -724,7 +724,8 @@ internal sealed partial class DocxReader
                             cancellationToken, [WordprocessingNamespace + "r"], revision, inlineContent: true)
                             .FirstOrDefault()?.Element;
                     }
-                    AddFieldPlaceholderRun(formattingRun ?? new XElement(WordprocessingNamespace + "r"), placeholder, fieldSourceRunIndex, revision, kind);
+                    AddFieldPlaceholderRun(formattingRun ?? new XElement(WordprocessingNamespace + "r"), placeholder,
+                        fieldSourceRunIndex, revision, kind, ResolveCounterFormat(instruction, kind));
                 }
                 // The computed result replaces its cached runs and owns one
                 // source position, including when there is no stored result.
@@ -981,7 +982,8 @@ internal sealed partial class DocxReader
                 complexScript, index, 0, null, null);
         }
 
-        void AddFieldPlaceholderRun(XElement run, string text, int sourceRunIndex, DocxRevisionInfo? revision, DocxFieldKind? placeholderKind = null)
+        void AddFieldPlaceholderRun(XElement run, string text, int sourceRunIndex, DocxRevisionInfo? revision,
+            DocxFieldKind placeholderKind, DocxCounterFormat counterFormat)
         {
             XElement? runProperties = run.Element(WordprocessingNamespace + "rPr");
             string? characterStyleId = ReadCharacterStyleId(run);
@@ -996,9 +998,10 @@ internal sealed partial class DocxReader
                 paragraphStyleId, characterStyleId, styles, tableCellStyle?.Run, resolvedRun);
             AddRevisions(paragraphRevisions, runRevisions);
             CaptureUnmarkedListTextStyle(text, resolvedRun, runStyleResolution, sourceRunIndex, revision);
-            AddResolvedTextRuns(runs, DocxTextRun.ResolveDisplayText(text, resolvedRun.AllCaps == true),
-                ApplyMarkupRevisionStyle(resolvedRun, revision, markupMode), runStyleResolution, sourceRunIndex,
-                sourceTextOffsetInRun: 0, revision, MergeRevisionLists(revision, runRevisions), placeholderKind);
+            runs.Add(CreateResolvedTextRun(DocxTextRun.ResolveDisplayText(text, resolvedRun.AllCaps == true),
+                ApplyMarkupRevisionStyle(resolvedRun, revision, markupMode), runStyleResolution, complexScript: false,
+                sourceRunIndex, sourceTextOffsetInRun: 0, revision, MergeRevisionLists(revision, runRevisions), placeholderKind)
+                with { CounterFormat = counterFormat });
         }
 
         void AddParagraphRun(XElement run, DocxRevisionInfo? revision)
@@ -1457,16 +1460,17 @@ internal sealed partial class DocxReader
             string? fieldCharType = (string?)fieldChar.Attribute(WordprocessingNamespace + "fldCharType");
             if (string.Equals(fieldCharType, "begin", StringComparison.OrdinalIgnoreCase))
             {
-                bool unclosed = fieldChar.Annotation<UnclosedFieldBegin>() is not null ||
-                    DocxSourceXml.FindFieldFlowOwner(fieldChar) is { } owner &&
-                    ReadComplexFieldFlow(owner, markupMode, cancellationToken).Unclosed.Contains(fieldChar);
+                var projection = fieldChar.Annotation<ComplexFieldProjection>();
+                if (projection is null && DocxSourceXml.FindFieldFlowOwner(fieldChar) is { } owner)
+                    projection = ReadComplexFieldFlow(owner, markupMode, cancellationToken).Projections.GetValueOrDefault(fieldChar);
                 complexFieldStack.Add(new DocxComplexFieldState(
                     currentSourceRunIndex,
                     runs.Count,
                     runs.Sum(run => run.Text.Length),
                     complexFieldStack.Count,
-                    unclosed || OoxBoolean.IsTrue((string?)fieldChar.Attribute(WordprocessingNamespace + "fldLock")),
-                    UsesOriginalFieldInstruction(markupMode, revision?.Kind == DocxRevisionKind.Deletion)));
+                    projection?.Unclosed == true || OoxBoolean.IsTrue((string?)fieldChar.Attribute(WordprocessingNamespace + "fldLock")),
+                    UsesOriginalFieldInstruction(markupMode, revision?.Kind == DocxRevisionKind.Deletion),
+                    projection?.Format ?? DocxCounterFormat.Decimal));
                 return;
             }
 
@@ -1610,7 +1614,7 @@ internal sealed partial class DocxReader
                     field.PendingPlaceholder ??= CreateResolvedTextRun(fieldPlaceholder, resolvedRun,
                         runStyleResolution, false, currentSourceRunIndex, sourceTextOffset, revision, revisions,
                         ResolveFieldKind(field.Instruction.ToString()))
-                        with { SourceDrawingIndexInRun = sourceDrawingIndex };
+                        with { SourceDrawingIndexInRun = sourceDrawingIndex, CounterFormat = field.CounterFormat };
                     if (ResolveFieldPlaceholder(field.Instruction.ToString(), field.PreserveStoredResult,
                         requireOpcodeTerminator: true) is not null)
                         EmitPendingFieldPlaceholder(field, currentSourceRunIndex, sourceTextOffset, sourceDrawingIndex);

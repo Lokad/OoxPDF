@@ -421,6 +421,32 @@ internal static class DocxFieldInstructionTests
         TestAssert.True(closed.FieldReferences.Single().UsesPlaceholder, "The closed field retains its dynamic identity.");
     }
 
+    public static void DocxFieldInstructionSplitRomanSwitchKeepsPublishedOwner()
+    {
+        foreach (var mode in Modes)
+        foreach ((string switchText, bool locked, string expected) in new[]
+        {
+            (@"\* roman", false, "iv"),
+            (@"\* ROMAN", false, "IV"),
+            (@"\* ROMAN \* roman", false, "4"),
+            (@"\* ROMAN \* Ordinal", false, "4"),
+            (@"\* ROMAN", true, "stored")
+        })
+        {
+            var field = Field([" PAGE ", @"\* MERGEFORMAT ", switchText + " "], "stored").ToArray();
+            if (locked) field[0].Element(W + "fldChar")!.SetAttributeValue(W + "fldLock", "true");
+            var source = Read([Run("Before "), .. field,
+                new XElement(W + "r", new XElement(W + "br", new XAttribute(W + "type", "page"))), Run("After")], mode);
+            var paragraph = source.Paragraphs.First();
+            var run = paragraph.Runs.Single(item => item.Text == (locked ? "stored" : "{PAGE}"));
+            TestAssert.Equal(expected, DocxFieldText.Resolve(run, run.Text, new DocxPageNumber(1, 3), null));
+            var reference = paragraph.FieldReferences.Single();
+            TestAssert.Equal(!locked, reference.UsesPlaceholder);
+            TestAssert.Equal(locked, reference.RendersCachedResult);
+            TestAssert.Equal("After", string.Concat(source.Paragraphs.Last().Runs.Select(item => item.Text)));
+        }
+    }
+
     private static IEnumerable<XElement> Field(string[] instruction, string? cached, bool separate = true, bool end = true)
     {
         yield return new XElement(W + "r", new XElement(W + "fldChar", new XAttribute(W + "fldCharType", "begin")));
