@@ -72,9 +72,10 @@ to the whole grid.
 An authored row height without a rule is a minimum height.
 In an ordinary unmerged cell, direct `w:hideMark` suppresses the empty
 final line and preserves preceding text and spacing, cell padding, and row
-heights. An empty locked page counter contributes no line height in a
-supported hidden end marker or a terminal mark after a nested table. A
-bookmark follows the cell's insertion point, including in a split row.
+heights. Empty locked page counters and nonpainting clear paragraph shading
+preserve the empty-marker layout in a supported hidden end marker or terminal
+mark after a nested table. A bookmark follows the cell's insertion point,
+including in a split row.
 On a continuation, a fitting unsplittable body row can take precedence over a
 repeated heading when there is room for the row alone.
 In unequal columns, a fitting unsplittable row can skip a narrower column when
@@ -164,8 +165,11 @@ even-page starts also honor restarts whose number matches the requested parity,
 including some footnote and endnote continuations. Header and footer parity
 follows the displayed number. NUMPAGES and PDF link destinations use physical
 page numbering. Blank fillers inserted for section parity count toward NUMPAGES.
-Continuous-section and shared-page next-column restarts, conflicting parity,
-chapter-prefixed numbering and other section formats remain outside this support.
+With default document note numbering, explicit continuous section note
+numbering allows the same next-column placement as an omitted restart.
+PAGE restarts in continuous sections or shared-page next-column sections,
+conflicting parity, chapter-prefixed numbering and other section formats
+remain outside this support.
 Decimal starts at zero work under the ordinary section rules. The special
 `NUMPAGES` adjustment for zero-numbered title pages remains unsupported.
 
@@ -244,6 +248,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   their chart-side string caches, including under an ignorable namespace
   declaration. A field with a missing cache keeps its saved text.
   Empty numeric format sections suppress the corresponding chart labels.
+  Hard breaks in generated horizontal bar labels use the same placement as
+  their rich-text counterparts.
 - Complete unique nonnegative series orders resolve within a plot. Missing,
   negative, duplicate or malformed orders retain XML sibling order, preserving
   series identities, explicit styles and data.
