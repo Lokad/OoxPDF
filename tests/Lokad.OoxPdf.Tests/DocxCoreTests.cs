@@ -169,14 +169,36 @@ internal static class DocxCoreTests
 
     public static void DocxReaderParsesRunCharacterSpacing()
     {
-        DocxParagraph paragraph = ReadSpacingProbe("""
-            <w:p>
-              <w:r><w:rPr><w:spacing w:val="40"/></w:rPr><w:t>Wide</w:t></w:r>
-              <w:r><w:rPr><w:spacing w:val="-20"/></w:rPr><w:t>Tight</w:t></w:r>
-            </w:p>
-            """).Paragraphs.Single();
-        TestAssert.Equal(2d, paragraph.Runs[0].CharacterSpacingPoints);
-        TestAssert.Equal(-1d, paragraph.Runs[1].CharacterSpacingPoints);
+        foreach (var (wide, tight) in new[] { ("40", "-20"), ("2pt", "-1pt") })
+        {
+            DocxParagraph paragraph = ReadSpacingProbe($$"""
+                <w:p>
+                  <w:r><w:rPr><w:spacing w:val="{{wide}}"/></w:rPr><w:t>Wide</w:t></w:r>
+                  <w:r><w:rPr><w:spacing w:val="{{tight}}"/></w:rPr><w:t>Tight</w:t></w:r>
+                </w:p>
+                """).Paragraphs.Single();
+            TestAssert.Equal(2d, paragraph.Runs[0].CharacterSpacingPoints);
+            TestAssert.Equal(-1d, paragraph.Runs[1].CharacterSpacingPoints);
+        }
+    }
+
+    public static void DocxReaderKeepsPhysicalRunSizesByScriptSlot()
+    {
+        var paragraphs = ReadSpacingProbe("""
+            <w:p><w:r><w:rPr><w:sz w:val="13.125pt"/><w:szCs w:val="1.125pc"/><w:spacing w:val="0.125pt"/></w:rPr>
+              <w:t>A&#x05D0;B</w:t></w:r></w:p>
+            <w:p><w:r><w:rPr><w:sz w:val="26"/><w:szCs w:val="-15pt"/><w:spacing w:val="+0.125pt"/></w:rPr>
+              <w:t>&#x05D0;</w:t></w:r></w:p>
+            """).Paragraphs;
+        var runs = paragraphs[0].Runs;
+        TestAssert.Equal(3, runs.Count);
+        TestAssert.Equal(13.125d, runs[0].FontSize);
+        TestAssert.Equal(13.5d, runs[1].FontSize);
+        TestAssert.Equal(13.125d, runs[2].FontSize);
+        TestAssert.Equal(0.125d, runs[0].CharacterSpacingPoints);
+        var fallback = paragraphs[1].Runs.Single();
+        TestAssert.Equal(13d, fallback.FontSize);
+        TestAssert.Equal(0d, fallback.CharacterSpacingPoints);
     }
 
     public static void DocxRendererEmitsRunCharacterSpacingAsPositionedGlyphs()
@@ -185,6 +207,8 @@ internal static class DocxCoreTests
             OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
         var unspaced = Paint("0");
         var spaced = Paint("40");
+        TestAssert.Equal(spaced, Paint("2pt"));
+        TestAssert.Equal(Paint("-20"), Paint("-1pt"));
         TestAssert.Equal(unspaced.First, spaced.First);
         TestAssert.Equal(unspaced.Second.Y, spaced.Second.Y);
         TestAssert.True(Math.Abs(spaced.Second.X - unspaced.Second.X - 2d) < .002d,

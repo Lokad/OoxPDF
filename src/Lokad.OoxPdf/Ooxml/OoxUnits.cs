@@ -28,16 +28,7 @@ internal static class OoxUnits
 
     public static long? ReadUniversalTwipsMeasure(ReadOnlySpan<char> measure, bool allowNegativeMeasure = false)
     {
-        if (measure.Length < 3)
-            return null;
-
-        // The universal-measure alternative is a decimal with a unit suffix.
-        // Only signed fields allow a minus.
-        ReadOnlySpan<char> number = measure[..^2];
-        if (allowNegativeMeasure && number[0] == '-')
-            number = number[1..];
-        if (number.IsEmpty || !char.IsAsciiDigit(number[0]) || !char.IsAsciiDigit(number[^1]))
-            return null;
+        if (!HasUniversalMeasureSyntax(measure, allowNegativeMeasure)) return null;
 
         try
         {
@@ -50,6 +41,27 @@ internal static class OoxUnits
         }
     }
 
+    public static decimal? ReadUniversalMeasurePoints(ReadOnlySpan<char> measure, bool allowNegativeMeasure = false)
+    {
+        if (!HasUniversalMeasureSyntax(measure, allowNegativeMeasure) ||
+            ReadPointsPerUnit(measure[^2..]) is not { } factor ||
+            !TryReadMeasureNumber(measure[..^2], out decimal number))
+            return null;
+
+        try { return number * factor; }
+        catch (OverflowException) { return null; }
+    }
+
+    private static bool HasUniversalMeasureSyntax(ReadOnlySpan<char> measure, bool allowNegativeMeasure)
+    {
+        if (measure.Length < 3) return false;
+        // The universal-measure alternative is a decimal with a unit suffix.
+        // Only signed fields allow a minus.
+        ReadOnlySpan<char> number = measure[..^2];
+        if (allowNegativeMeasure && number[0] == '-') number = number[1..];
+        return !number.IsEmpty && char.IsAsciiDigit(number[0]) && char.IsAsciiDigit(number[^1]);
+    }
+
     // A bare number is already in the field's units. A recognized suffix must
     // carry a valid physical measure before it can be converted to those units.
     public static long? ReadPhysicalMeasure(ReadOnlySpan<char> measure, decimal unitsPerPoint)
@@ -57,23 +69,23 @@ internal static class OoxUnits
         if (measure.Length < 3)
             return null;
 
-        decimal? pointsPerUnit = measure[^2..] switch
-        {
-            "pt" => 1m,
-            "in" => 72m,
-            "cm" => 72m / 2.54m,
-            "mm" => 72m / 25.4m,
-            "pc" or "pi" => 12m,
-            _ => null
-        };
-        return pointsPerUnit is { } factor
+        return ReadPointsPerUnit(measure[^2..]) is { } factor
             ? ReadScaledMeasure(measure[..^2], factor * unitsPerPoint) : null;
     }
 
+    private static decimal? ReadPointsPerUnit(ReadOnlySpan<char> unit) => unit switch
+    {
+        "pt" => 1m,
+        "in" => 72m,
+        "cm" => 72m / 2.54m,
+        "mm" => 72m / 25.4m,
+        "pc" or "pi" => 12m,
+        _ => null
+    };
+
     public static long ReadScaledMeasure(ReadOnlySpan<char> number, decimal factor)
     {
-        if (!decimal.TryParse(number, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-            CultureInfo.InvariantCulture, out decimal value))
+        if (!TryReadMeasureNumber(number, out decimal value))
             throw new InvalidDataException("Malformed OOXML measure.");
 
         try
@@ -85,4 +97,8 @@ internal static class OoxUnits
             throw new InvalidDataException("OOXML measure is outside the supported range.", ex);
         }
     }
+
+    private static bool TryReadMeasureNumber(ReadOnlySpan<char> number, out decimal value) =>
+        decimal.TryParse(number, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture, out value);
 }

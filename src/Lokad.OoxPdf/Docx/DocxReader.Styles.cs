@@ -417,11 +417,7 @@ internal sealed partial class DocxReader
 
     private static DocxResolvedRunProperties ReadRunProperties(XElement? properties)
     {
-        double? fontSize = properties?
-            .Element(WordprocessingNamespace + "sz")
-            ?.Attribute(WordprocessingNamespace + "val") is { } size
-            ? int.Parse(size.Value, CultureInfo.InvariantCulture) / 2d
-            : null;
+        double? fontSize = ReadRunSize(properties?.Element(WordprocessingNamespace + "sz"));
         string? color = (string?)properties?
             .Element(WordprocessingNamespace + "color")
             ?.Attribute(WordprocessingNamespace + "val");
@@ -464,12 +460,21 @@ internal sealed partial class DocxReader
             : null;
         return new DocxResolvedRunProperties(fontSize, color, fontFamily, bold, italic, complexScriptBold, complexScriptItalic, underline, underlineValue, ReadRunFonts(properties), characterSpacingPoints, allCaps, verticalAlignmentValue, strike, strikeValue, doubleStrike, doubleStrikeValue, highlightValue, shadingFill, shadingValue, shadingColor, smallCaps, smallCapsValue, hidden, hiddenValue, underlineColor)
         {
-            ComplexScriptFontSize = int.TryParse((string?)properties?.Element(WordprocessingNamespace + "szCs")
-                ?.Attribute(WordprocessingNamespace + "val"), NumberStyles.Integer, CultureInfo.InvariantCulture,
-                out int complexHalfPoints) && complexHalfPoints > 0 ? complexHalfPoints / 2d : null,
+            ComplexScriptFontSize = ReadRunSize(properties?.Element(WordprocessingNamespace + "szCs"), complexScript: true),
             KerningMinimumHalfPointsValue = properties?.Element(WordprocessingNamespace + "kern") is { } kern
                 ? (string?)kern.Attribute(WordprocessingNamespace + "val") ?? string.Empty : null
         };
+    }
+
+    private static double? ReadRunSize(XElement? element, bool complexScript = false)
+    {
+        if (element?.Attribute(WordprocessingNamespace + "val") is not { } value) return null;
+        if (OoxUnits.ReadUniversalMeasurePoints(value.Value) is decimal points && points <= int.MaxValue / 2m)
+            return !complexScript || points > 0m ? (double)points : null;
+
+        if (!complexScript) return int.Parse(value.Value, CultureInfo.InvariantCulture) / 2d;
+        return int.TryParse(value.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int halfPoints) && halfPoints > 0
+            ? halfPoints / 2d : null;
     }
 
     private static DocxRunFonts ReadRunFonts(XElement? properties)
@@ -520,9 +525,14 @@ internal sealed partial class DocxReader
 
     private static double? ReadSignedTwipsElement(XElement? element)
     {
-        return int.TryParse((string?)element?.Attribute(WordprocessingNamespace + "val"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int twips)
-            ? OoxUnits.TwipsToPoints(twips)
-            : null;
+        string? value = (string?)element?.Attribute(WordprocessingNamespace + "val");
+        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int twips))
+            return OoxUnits.TwipsToPoints(twips);
+
+        const decimal twipsPerPoint = (decimal)OoxUnits.TwipsPerPoint;
+        return OoxUnits.ReadUniversalMeasurePoints(value.AsSpan(), allowNegativeMeasure: true) is decimal points &&
+            points >= int.MinValue / twipsPerPoint && points <= int.MaxValue / twipsPerPoint
+            ? (double)points : null;
     }
 
     private static double? ReadLogicalStartTwips(XElement? indent)
