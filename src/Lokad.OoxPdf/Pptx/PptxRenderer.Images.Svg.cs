@@ -136,7 +136,7 @@ internal sealed partial class PptxRenderer
                 PrintedSvgNumber(e), PrintedSvgNumber(f));
         }
 
-        if (picturePreset != "rect")
+        if (picturePreset != "rect" || fillRect.HasOutset)
             ClipToPresetShape(graphics, picturePreset, x, y, width, height, pictureAdjustments);
 
         string? overflow = !hasViewportClip

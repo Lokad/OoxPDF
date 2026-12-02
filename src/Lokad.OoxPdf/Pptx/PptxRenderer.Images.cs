@@ -149,8 +149,17 @@ internal sealed partial class PptxRenderer
         double clipY = imageY;
         double clipWidth = imageWidth;
         double clipHeight = imageHeight;
-        bool paintImage = hasTransform ||
-            TryIntersectWithSlideBounds(imageX, imageY, imageWidth, imageHeight, document, out clipX, out clipY, out clipWidth, out clipHeight);
+        if (preset == "rect" && fillRect.HasOutset)
+        {
+            // Rectangles normally use the destination itself as the picture clip.
+            // An outset changes the sampling matrix, while the frame stays fixed.
+            clipX = Math.Max(imageX, x);
+            clipY = Math.Max(imageY, y);
+            clipWidth = Math.Min(imageX + imageWidth, x + width) - clipX;
+            clipHeight = Math.Min(imageY + imageHeight, y + height) - clipY;
+        }
+        bool paintImage = clipWidth > 0d && clipHeight > 0d && (hasTransform ||
+            TryIntersectWithSlideBounds(clipX, clipY, clipWidth, clipHeight, document, out clipX, out clipY, out clipWidth, out clipHeight));
         if (paintImage)
         {
             // Source crop/fill controls image sampling. The authored mask belongs
@@ -668,7 +677,7 @@ internal sealed partial class PptxRenderer
             graphics.SetAlpha(fill.Alpha, 1d);
         }
 
-        bool clippedToShape = customMask is not null || preset != "rect";
+        bool clippedToShape = customMask is not null || preset != "rect" || fill.Fill.HasOutset;
         if (clippedToShape)
         {
             graphics.SaveState();

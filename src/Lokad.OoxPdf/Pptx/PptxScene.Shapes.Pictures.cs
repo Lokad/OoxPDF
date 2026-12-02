@@ -70,8 +70,8 @@ internal sealed partial class PptxSceneBuilder
         XElement? crop = blipFill?.Element(DrawingNamespace + "srcRect");
         XElement? fill = blipFill?.Element(DrawingNamespace + "stretch")?.Element(DrawingNamespace + "fillRect");
         double alpha = OoxXml.ReadDrawingPictureOpacity(blip, out string? alphaValue);
-        return (crop is null ? default : ReadPercentageRectangle(crop),
-            fill is null ? default : ReadPercentageRectangle(fill),
+        return (crop is null ? default : ReadPercentageRectangle(crop, allowOutset: false),
+            fill is null ? default : ReadPercentageRectangle(fill, allowOutset: true),
             alpha, alphaValue, blipFill?.Element(DrawingNamespace + "tile") is not null);
     }
 
@@ -131,16 +131,16 @@ internal sealed partial class PptxSceneBuilder
         return luminanceRecolor;
     }
 
-    private static PptxSceneRect ReadPercentageRectangle(XElement element) => new(
-        ParsePercentage((string?)element.Attribute("l")),
-        ParsePercentage((string?)element.Attribute("t")),
-        ParsePercentage((string?)element.Attribute("r")),
-        ParsePercentage((string?)element.Attribute("b")));
-
-    private static double ParsePercentage(string? value)
+    private static PptxSceneRect ReadPercentageRectangle(XElement element, bool allowOutset)
     {
-        return value is not null
-            ? Math.Clamp(OoxXml.ParsePercentage(value), 0d, 0.999d)
-            : 0d;
+        return new(ReadEdge("l"), ReadEdge("t"), ReadEdge("r"), ReadEdge("b"));
+
+        double ReadEdge(string name)
+        {
+            double ratio = element.Attribute(name) is { } value
+                ? Math.Min(OoxXml.ParsePercentage(value.Value), 0.999d)
+                : 0d;
+            return allowOutset ? ratio : Math.Max(0d, ratio);
+        }
     }
 }

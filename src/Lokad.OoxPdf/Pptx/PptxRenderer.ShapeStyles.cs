@@ -501,6 +501,8 @@ internal sealed partial class PptxRenderer
 
     private readonly record struct FillRect(double Left, double Top, double Right, double Bottom)
     {
+        public bool HasOutset => Left < 0d || Top < 0d || Right < 0d || Bottom < 0d;
+
         public (double X, double Y, double Width, double Height) ResolveDestination(double x, double y, double width, double height) =>
             (x + Left * width,
              y + Bottom * height,

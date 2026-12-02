@@ -177,6 +177,12 @@ internal static partial class PptxImagesTests
             TestAssert.Contains("432 284.235 432 324 c h W n", content);
         }
         TestAssert.Equal(0, pages[2].Images.Count); // native SVG paint, not the raster branch
+        PdfImageResource cropped = pages[3].Images.Single();
+        TestAssert.Equal(2, cropped.Image.Width);
+        TestAssert.Equal(2, cropped.Image.Height);
+        // The signed stretch changes the sampling matrix inside the authored mask.
+        TestAssert.Contains($"172.8 252 288 122.4 re W* n q 288 0 0 122.4 172.8 252 cm /{cropped.ResourceName} Do",
+            NormalizeGeometryContent(pages[3].Content));
         foreach (var page in pages)
         {
             var states = new Stack<bool>(); bool masked = false, sawMask = false, sawFollowing = false;
@@ -193,6 +199,51 @@ internal static partial class PptxImagesTests
                 }
             }
             TestAssert.True(sawFollowing && states.Count == 0 && !masked, "The following object paints after a complete mask-state restore.");
+        }
+    }
+
+    public static void PptxRectangularPictureOutsetsStayInsideAuthoredFrames()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var png = TestFixtures.CreateRgbPng(2, 1, [255, 0, 0, 0, 0, 255]);
+
+        AssertRaster(Render(SyntheticPngPictureParts(png), "-25000"), "W*");
+        AssertRaster(Render(SyntheticPngPictureParts(png), "-25000", shapeFill: true), "W");
+        PdfPage svg = Render(SvgPictureParts(SolidSvgPicture), "-25%");
+        string svgContent = NormalizeGeometryContent(svg.Content);
+        TestAssert.Equal(0, svg.Images.Count);
+        TestAssert.Contains("72 396 144 72 re W n 0.067 0.133 0.2 rg 72 468 m 252 468 l 252 396 l", svgContent);
+        TestAssert.Equal(0, Render(SyntheticPngPictureParts(png), "-25000", offSlide: true).Images.Count);
+
+        PdfPage Render(Dictionary<string, byte[]> parts, string right, bool shapeFill = false, bool offSlide = false)
+        {
+            using var xml = new MemoryStream(parts[slidePart]);
+            XDocument slide = XDocument.Load(xml);
+            XElement picture = slide.Descendants(p + "pic").Single();
+            XElement pictureFill = picture.Element(p + "blipFill")!;
+            var stretch = new XElement(a + "stretch", new XElement(a + "fillRect", new XAttribute("r", right)));
+            pictureFill.Add(stretch);
+            XElement shapeProperties = picture.Element(p + "spPr")!;
+            if (shapeFill)
+            {
+                picture.Name = p + "sp";
+                shapeProperties.Add(new XElement(a + "blipFill", pictureFill.Elements()));
+                pictureFill.Remove();
+            }
+            if (offSlide)
+                shapeProperties.Element(a + "xfrm")!.Element(a + "off")!.SetAttributeValue("x", -1828800);
+            parts[slidePart] = TestFixtures.Utf8(slide.ToString(SaveOptions.DisableFormatting));
+            using var package = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(package);
+        }
+
+        static void AssertRaster(PdfPage page, string clipRule)
+        {
+            string image = page.Images.Single().ResourceName;
+            TestAssert.Contains($"72 396 144 72 re {clipRule} n q 180 0 0 72 72 396 cm /{image} Do",
+                NormalizeGeometryContent(page.Content));
         }
     }
 
