@@ -248,8 +248,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   their chart-side string caches, including under an ignorable namespace
   declaration. A field with a missing cache keeps its saved text.
   Empty numeric format sections suppress the corresponding chart labels.
-  Hard breaks in generated horizontal bar labels use the same placement as
-  their rich-text counterparts.
+  Generated horizontal bar, scatter, bubble and area labels retain hard
+  breaks in the shared rich-text path.
 - Complete unique nonnegative series orders resolve within a plot. Missing,
   negative, duplicate or malformed orders retain XML sibling order, preserving
   series identities, explicit styles and data.
