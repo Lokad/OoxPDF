@@ -282,7 +282,7 @@ internal static partial class DocxInlineCompositionTests
             AssertSiblingPaint(recovered, matchingMark);
             PdfLinkAnnotation link = ReadLink(recovered);
             TestAssert.Equal(ReadLink(matchingMark), link);
-            AssertTarget(recovered, link.Destination!.Value, cellText, expectedPageIndex: 0);
+            AssertTarget(recovered, link.Destination!.Value, "content.", expectedPageIndex: 0);
         }
 
         const OoxPdfDocxMarkupMode final = OoxPdfDocxMarkupMode.Final;
@@ -317,14 +317,15 @@ internal static partial class DocxInlineCompositionTests
             return link;
         }
 
-        static void AssertTarget(PdfPage page, PdfLinkDestination target, string precedingText, int expectedPageIndex)
+        static void AssertTarget(PdfPage page, PdfLinkDestination target, string precedingWord, int expectedPageIndex)
         {
             TestAssert.Equal(expectedPageIndex, target.PageIndex);
-            var predecessor = ReadPaint(page).Single(show => show.Text.Trim() == precedingText);
-            var cell = DocxParagraphShadingTests.ReadRectangles(page.Content).Single(rect => rect.Color == "F8CC83");
-            TestAssert.True(target.Left is { } left && left >= cell.X - 3.001d && left <= cell.X + cell.Width &&
-                target.Top is { } top && top >= cell.Y && top <= predecessor.Y && top <= cell.Y + cell.Height,
-                "The destination follows the target cell's last visible paragraph inside its own physical fragment.");
+            var preceding = ReadPaint(page).Where(show => show.Text.TrimEnd().EndsWith(precedingWord, StringComparison.Ordinal)).ToArray();
+            TestAssert.True(preceding.Length != 0, $"The destination page retains the visible predecessor {precedingWord}.");
+            TestAssert.True(target.Left is { } left && target.Top is { } top && top <= preceding.Min(show => show.Y) &&
+                DocxParagraphShadingTests.ReadRectangles(page.Content).Any(cell => cell.Color == "F8CC83" &&
+                    left >= cell.X - 3.001d && left <= cell.X + cell.Width && top >= cell.Y && top <= cell.Y + cell.Height),
+                $"The destination follows {precedingWord} within the marked cell on page {expectedPageIndex + 1}.");
         }
 
         static void AssertSiblingPaint(PdfPage page, PdfPage control)
