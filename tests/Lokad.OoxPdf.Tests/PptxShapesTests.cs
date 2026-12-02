@@ -1719,7 +1719,7 @@ internal static partial class PptxShapesTests
         using var input = TestFixtures.CreateZipPackage(source);
         PdfPage page = PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
         string content = Regex.Replace(page.Content, @"\s+", " ");
-        const string cubic = @"(?: [-0-9.]+){6} c";
+        const string cubic = @"(?:(?: [-0-9.]+){6} c)";
         const string controls = @"(?: [-0-9.]+){4}";
         // The PowerPoint cylinders have full top-face depths of 12.6 and 35.7pt.
         foreach (var (left, middle, right, center, front, bottom) in new[]
