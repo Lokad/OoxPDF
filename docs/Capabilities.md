@@ -232,7 +232,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   clip negative segments while retaining their data labels. The converter
   reports `PPTX_CHART_PERCENT_STACK_CLIPPED` for these omissions. Chart and
   axis titles with valid paired manual coordinates size to their text. A
-  manual width outside the range from 0 to 1 falls back to default placement.
+  manual extent or an explicitly-modeled position outside its allowed range
+  falls back to default placement.
   Titles report `PPTX_CHART_TITLE_TEXT_CLIPPED` when visible embedded glyphs extend
   beyond their vertical clip. When clipped title text requests an ellipsis,
   the warning reports the unavailable marker.

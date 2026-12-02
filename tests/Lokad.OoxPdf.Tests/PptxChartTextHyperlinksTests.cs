@@ -405,45 +405,65 @@ internal static partial class PptxChartTextHyperlinksTests
             RenderChartTitlePage("", AxisTitleRelationships, AxisTitleChart("l", north + boundary + sales, layout), resolver).Pages.Single();
     }
 
-    public static void PptxOutOfRangeAxisTitleWidthRetainsAutomaticInk()
+    public static void PptxOutOfRangeAxisTitleLayoutRetainsAutomaticInk()
     {
         var template = PptxInheritanceFixture.ReadParts(
             TestFixtures.PublicCasePath("pptx-ladder-11-chart-default-axis-titles-probe.pptx"),
             "22B11FC593FA6FAE8DC2D33A0CA4112C45420716BF4AE7BD9142498D1C27BF41");
         var resolver = new PortableRenderingTests.PinnedResolver();
-        var (automatic, automaticDiagnostics) = Render(width: null);
+        var (automatic, automaticDiagnostics) = Render();
         var expected = PortableRenderingTests.ReadPaintedSourceLabel(automatic, "Category Axis", fontPrefix: "CAT");
         PortableRenderingTests.ReadPaintedSourceLabel(automatic, "Value Axis", fontPrefix: "CAT");
         TestAssert.Equal(0, automaticDiagnostics.Count);
 
-        foreach (string width in new[] { "-0.25", "1.25" })
+        (string Field, string Value)[] invalidCases =
+        [
+            ("w", "-0.25"), ("w", "1.25"),
+            ("h", "-0.25"), ("h", "1.25"),
+            ("x", "-0.25"), ("x", "1.25"),
+            ("y", "-1.25"), ("y", "1.25")
+        ];
+        foreach (var (field, value) in invalidCases)
         {
-            var (page, diagnostics) = Render(width);
+            var (page, diagnostics) = Render(field, value);
             TestAssert.Equal(automatic.Content, page.Content);
             TestAssert.Equal(0, diagnostics.Count);
         }
 
-        var (manual, manualDiagnostics) = Render("0.625");
-        var manualInk = PortableRenderingTests.ReadPaintedSourceLabel(manual, "Category Axis", fontPrefix: "CAT");
-        TestAssert.True(Vector2.Distance(expected[0].Origin, manualInk[0].Origin) > 1f,
-            "An in-range width preserves the authored manual position.");
-        TestAssert.Equal(0, manualDiagnostics.Count);
+        VerifyManualPosition(Render("x", "0.125"));
+        VerifyManualPosition(Render("x", "-0.25", xMode: "factor"));
+        VerifyManualPosition(Render("x", "-0.25", xMode: null));
+        VerifyManualPosition(Render("x", "-0.25", xMode: "unknown"));
 
-        (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string? width)
+        void VerifyManualPosition((PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) result)
+        {
+            var ink = PortableRenderingTests.ReadPaintedSourceLabel(result.Page, "Category Axis", fontPrefix: "CAT");
+            TestAssert.True(Vector2.Distance(expected[0].Origin, ink[0].Origin) > 1f,
+                "The retained manual layout still moves the title.");
+            TestAssert.Equal(0, result.Diagnostics.Count);
+        }
+
+        (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string? field = null, string? value = null,
+            string? xMode = "edge")
         {
             var parts = new Dictionary<string, byte[]>(template, StringComparer.Ordinal);
-            if (width is not null)
+            if (field is not null)
             {
                 PptxInheritanceFixture.Edit(parts, "ppt/charts/chart1.xml", xml =>
                 {
                     XNamespace c = OoxNamespaces.ChartNamespace;
                     XElement title = xml.Descendants(c + "catAx").Single().Element(c + "title")!;
-                    title.Element(c + "tx")!.AddAfterSelf(new XElement(c + "layout",
-                        new XElement(c + "manualLayout",
-                            new XElement(c + "wMode", new XAttribute("val", "edge")),
-                            new XElement(c + "x", new XAttribute("val", "0.125")),
-                            new XElement(c + "y", new XAttribute("val", "0.125")),
-                            new XElement(c + "w", new XAttribute("val", width)))));
+                    var layout = new XElement(c + "manualLayout",
+                        xMode is null ? null : new XElement(c + "xMode", new XAttribute("val", xMode)),
+                        new XElement(c + "yMode", new XAttribute("val", "factor")),
+                        new XElement(c + "wMode", new XAttribute("val", "edge")),
+                        new XElement(c + "hMode", new XAttribute("val", "edge")),
+                        new XElement(c + "x", new XAttribute("val", "0.125")),
+                        new XElement(c + "y", new XAttribute("val", "0.125")),
+                        new XElement(c + "w", new XAttribute("val", "0.625")),
+                        new XElement(c + "h", new XAttribute("val", "0.625")));
+                    layout.Element(c + field)!.SetAttributeValue("val", value);
+                    title.Element(c + "tx")!.AddAfterSelf(new XElement(c + "layout", layout));
                 });
             }
 

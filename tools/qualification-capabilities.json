@@ -7311,7 +7311,7 @@
       "DocxMinimumBodyFlowRichAndCombiningSourcesKeepFallback"
   ],
   "pptx-chart-titles": [
-      "=PptxOutOfRangeAxisTitleWidthRetainsAutomaticInk",
+      "=PptxOutOfRangeAxisTitleLayoutRetainsAutomaticInk",
       "=PptxDefaultAxisTitlesReportMissingGlyphsAcrossPlacementPaths",
       "=PptxChartAxisTitleExternalHyperlinkEmitsUriAnnotation",
       "=PptxDefaultAxisTitlesKeepAuthoredLinesInTheirBands",

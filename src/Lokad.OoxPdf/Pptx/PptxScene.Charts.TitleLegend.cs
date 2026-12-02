@@ -51,8 +51,9 @@ internal sealed partial class PptxSceneBuilder
         if (string.IsNullOrWhiteSpace(text)) text = null;
         var runs = ReadChartTextRuns(textElement, theme, colorMap, inheritParagraphFormatting: true);
         PptxSceneChartManualLayout layout = ReadChartManualLayout(title);
-        // Office uses default placement when an authored manual width is outside [0, 1].
-        if (layout.Width is double width && double.IsFinite(width) && (width < 0d || width > 1d))
+        // Office uses default placement when a manual extent or position is out of range.
+        if (OutsideRange(layout.Width, 0d) || OutsideRange(layout.Height, 0d) ||
+            OutsidePositionRange(layout.X, layout.XModeKind) || OutsidePositionRange(layout.Y, layout.YModeKind))
             layout = default;
         return new PptxSceneChartTitle(
             text,
@@ -69,6 +70,16 @@ internal sealed partial class PptxSceneBuilder
             ReferencedCellFormula = text is null
                 ? (string?)textElement?.Element(ChartNamespace + "strRef")?.Element(ChartNamespace + "f")
                 : null
+        };
+
+        static bool OutsideRange(double? value, double minimum) =>
+            value is double number && double.IsFinite(number) && (number < minimum || number > 1d);
+
+        static bool OutsidePositionRange(double? value, PptxSceneChartManualLayoutMode mode) => mode switch
+        {
+            PptxSceneChartManualLayoutMode.Edge => OutsideRange(value, 0d),
+            PptxSceneChartManualLayoutMode.Factor => OutsideRange(value, -1d),
+            _ => false
         };
     }
 
