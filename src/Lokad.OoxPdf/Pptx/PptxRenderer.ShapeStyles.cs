@@ -44,9 +44,12 @@ internal sealed partial class PptxRenderer
         return style.Kind is PptxSceneLineEndKind.Arrow or PptxSceneLineEndKind.Triangle;
     }
 
-    private static bool TryCreatePresetPolygonPoints(string preset, double x, double y, double width, double height, out (double X, double Y)[] points)
+    private static bool TryCreatePresetPolygonPoints(string preset, double x, double y, double width, double height,
+        IReadOnlyDictionary<string, double>? adjustments, out (double X, double Y)[] points)
     {
-        points = ResolvePresetPolygonFactory(preset)?.Invoke(x, y, width, height) ?? [];
+        points = preset == "rightArrow"
+            ? CreateRightArrowPoints(x, y, width, height, adjustments)
+            : ResolvePresetPolygonFactory(preset)?.Invoke(x, y, width, height) ?? [];
         return points.Length != 0;
     }
 
@@ -74,7 +77,6 @@ internal sealed partial class PptxRenderer
             "downArrow" => CreateDownArrowPoints,
             "upArrow" => CreateUpArrowPoints,
             "leftArrow" => CreateLeftArrowPoints,
-            "rightArrow" => CreateRightArrowPoints,
             "leftRightArrow" => CreateLeftRightArrowPoints,
             "upDownArrow" => CreateUpDownArrowPoints,
             "wedgeRectCallout" => CreateWedgeRectCalloutPoints,
@@ -354,19 +356,35 @@ internal sealed partial class PptxRenderer
         ];
     }
 
-    private static (double X, double Y)[] CreateRightArrowPoints(double x, double y, double width, double height)
+    private static (double X, double Y)[] CreateRightArrowPoints(double x, double y, double width, double height,
+        IReadOnlyDictionary<string, double>? adjustments)
     {
-        double arrowShoulderX = x + Math.Max(0d, width - height / 2d);
+        // ECMA-376 Part 1 preset rightArrow guides. The head's adjustment is
+        // proportional to the short side, capped at the full shape width.
+        double halfShaft = height * (Math.Clamp(ReadAdjustment("adj1"), 0d, 100000d) / 200000d);
+        double shortSide = Math.Min(width, height);
+        double headDepth = shortSide > 0d
+            ? Math.Min(width, shortSide * (Math.Max(0d, ReadAdjustment("adj2")) / 100000d))
+            : 0d;
+        double shaftBottom = y + (height / 2d - halfShaft);
+        double shaftTop = y + (height / 2d + halfShaft);
+        double arrowShoulderX = x + (width - headDepth);
         return
         [
-            (x, y + height * 0.25d),
-            (arrowShoulderX, y + height * 0.25d),
+            (x, shaftBottom),
+            (arrowShoulderX, shaftBottom),
             (arrowShoulderX, y),
             (x + width, y + height * 0.5d),
             (arrowShoulderX, y + height),
-            (arrowShoulderX, y + height * 0.75d),
-            (x, y + height * 0.75d)
+            (arrowShoulderX, shaftTop),
+            (x, shaftTop)
         ];
+
+        double ReadAdjustment(string name)
+        {
+            double value = ReadPresetGeometryGuide(adjustments, name, 50000d);
+            return double.IsFinite(value) ? value : 50000d;
+        }
     }
 
     private static (double X, double Y)[] CreateLeftArrowPoints(double x, double y, double width, double height)

@@ -1570,6 +1570,41 @@ internal static partial class PptxShapesTests
         TestAssert.True(diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_TRANSPARENCY"), "Uniform gradient alpha should not emit an unsupported-transparency diagnostic.");
     }
 
+    public static void PptxRightArrowAdjustmentsSharePaintOutline()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (fixture, sha256, shoulder, shaftBottom, shaftTop) in new[]
+        {
+            ("arrow-thin", "DF95A3D71C89235644C7B7101F299D1AD4B399C830B30F6E3435341926C17FFA", 417.6d, 295.2d, 352.8d),
+            ("arrow-wide-head", "67BD434D9A3BF2D01CBA116126D5B538E4752349EB4D46C625B408EECBAF1683", 331.2d, 309.6d, 338.4d)
+        })
+        {
+            using var input = File.OpenRead(TestFixtures.PublicCasePath($"pptx-ladder-06-shape-{fixture}-port.pptx"));
+            TestAssert.Equal(sha256, Convert.ToHexString(SHA256.HashData(input)));
+            input.Position = 0;
+            PdfPage page = PptxTests.RenderSingleSlidePage(input, resolver);
+            string content = Regex.Replace(page.Content, @"\s+", " ");
+            string outline = Contour(0d);
+            TestAssert.Contains(outline + " W n", content);
+            TestAssert.Contains("/" + page.Shadings.Single().ResourceName + " sh", content);
+            TestAssert.Contains(outline + " S", content);
+            TestAssert.Contains(Contour(-23000d / 12700d) + " f*", content);
+            TestAssert.True(page.ExtGStates.Any(state => state.FillAlpha == .35d), "The translated contour paints the authored outer shadow.");
+            PdfContentValidator.ValidatePage(page, 0, default);
+
+            // PowerPoint's observed contour vertices are expressed in PDF's y-up coordinates.
+            string Contour(double offsetY)
+            {
+                string x = PdfDocumentWriter.FormatNumber(shoulder);
+                string bottom = Shift(shaftBottom);
+                string top = Shift(shaftTop);
+                return $"144 {bottom} m {x} {bottom} l {x} {Shift(180d)} l 504 {Shift(324d)} l {x} {Shift(468d)} l {x} {top} l 144 {top} l h";
+
+                string Shift(double y) => PdfDocumentWriter.FormatNumber(y + offsetY);
+            }
+        }
+    }
+
     public static void PptxShapeThemeLinearGradientKeepsAuthoredPaint()
     {
         const string slidePart = "ppt/slides/slide1.xml";

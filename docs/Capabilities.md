@@ -198,6 +198,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   the image within its curved bounds.
 - Shapes resolve supported linear gradients from theme fill styles. Authored
   local fills take precedence.
+- Right-arrow fills, outlines, clips and shadows use the authored shaft and
+  head adjustments.
 - Horizontal table rows can grow to fit text. A merged cell's measured height
   applies across its full row span. Following rows keep their declared heights
   in tightly framed tables. Default side borders follow the measured rows.

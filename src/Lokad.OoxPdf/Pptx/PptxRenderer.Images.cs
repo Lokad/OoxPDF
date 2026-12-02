@@ -267,7 +267,7 @@ internal sealed partial class PptxRenderer
         {
             double radius = preset == "roundRect" ? ReadRoundRectangleRadius(adjustments, width, height) : 0d;
             DrawRasterOuterShadow(graphics, x, y, width, height, shadow, images, ref imageIndex,
-                preset, radius, cancellationToken);
+                preset, radius, adjustments, cancellationToken);
         }
         else
         {
@@ -678,7 +678,7 @@ internal sealed partial class PptxRenderer
 
     private static bool CanRenderPictureFillPreset(string preset)
     {
-        return preset is "rect" or "ellipse" or "roundRect" or "heart" ||
+        return preset is "rect" or "ellipse" or "roundRect" or "heart" or "rightArrow" ||
             ResolvePresetPolygonFactory(preset) is not null;
     }
 
@@ -760,7 +760,7 @@ internal sealed partial class PptxRenderer
             AppendHeartPath(graphics, x, y, width, height);
             graphics.StrokeCurrentPath();
         }
-        else if (TryCreatePresetPolygonPoints(preset, x, y, width, height, out (double X, double Y)[] points))
+        else if (TryCreatePresetPolygonPoints(preset, x, y, width, height, adjustments, out (double X, double Y)[] points))
             graphics.StrokePolygon(points);
         else
         {
@@ -793,7 +793,7 @@ internal sealed partial class PptxRenderer
             AppendHeartPath(graphics, x, y, width, height);
             graphics.ClipCurrentPath(evenOdd: true);
         }
-        else if (TryCreatePresetPolygonPoints(preset, x, y, width, height, out (double X, double Y)[] polygonPoints))
+        else if (TryCreatePresetPolygonPoints(preset, x, y, width, height, presetAdjustments, out (double X, double Y)[] polygonPoints))
         {
             graphics.ClipPolygon(polygonPoints);
         }

@@ -50,6 +50,7 @@ internal sealed partial class PptxRenderer
         ref int imageIndex,
         string preset = "rect",
         double cornerRadius = 0d,
+        IReadOnlyDictionary<string, double>? presetAdjustments = null,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -67,7 +68,7 @@ internal sealed partial class PptxRenderer
         // The existing preset walker supplies a bounded closed polygon, shared
         // with picture masks and vector shadows. PDF Y points upward; image rows
         // run downward, so samples map back into that same geometry.
-        TryCreatePresetPolygonPoints(preset, 0d, 0d, width, height, out var polygon);
+        TryCreatePresetPolygonPoints(preset, 0d, 0d, width, height, presetAdjustments, out var polygon);
 
         DrawRasterShapeEffect(graphics, bounds, shadow.Color, shadow.Alpha, images, ref imageIndex, SampleShadow, cancellationToken);
 
@@ -153,7 +154,7 @@ internal sealed partial class PptxRenderer
             AppendHeartPath(graphics, x, y, width, height);
             graphics.FillCurrentPathEvenOdd();
         }
-        else if (TryCreatePresetPolygonPoints(preset, x, y, width, height, out (double X, double Y)[] polygonPoints))
+        else if (TryCreatePresetPolygonPoints(preset, x, y, width, height, presetAdjustments, out (double X, double Y)[] polygonPoints))
         {
             graphics.FillPolygonEvenOdd(polygonPoints);
         }
