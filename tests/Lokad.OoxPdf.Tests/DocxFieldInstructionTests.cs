@@ -408,7 +408,7 @@ internal static class DocxFieldInstructionTests
 
     public static void DocxComplexBookmarkFieldPreservesCellLinkAndAdjacentMath() => CheckBookmarkFieldEncoding(complex: true);
 
-    public static void DocxSimpleRefHyperlinkSwitchPreservesCachedCellResultAndDestination()
+    public static void DocxRefHyperlinkSwitchPreservesCachedCellResultAndDestination()
     {
         const string fixture = "CompositionProbes/math-fields-simple-cell";
         const string north = "CacheNorth";
@@ -421,38 +421,48 @@ internal static class DocxFieldInstructionTests
 
         var ordinary = Render(ordinaryCode);
         var explicitLink = Render(ordinaryCode, existingAnchor: north);
-        var linkedField = Render(linkCode);
+        var outer = Render(ordinaryCode, existingAnchor: south);
         var expected = explicitLink.Page.Annotations.Single();
         TestAssert.True(expected.Destination is { PageIndex: 0 }, "The direct control links to the North paragraph start.");
-        TestAssert.Equal(expected, linkedField.Page.Annotations.Single());
-
+        TestAssert.True(expected != outer.Page.Annotations.Single(), "The outer hyperlink owns a different bookmark.");
         TestAssert.Equal(0, ordinary.Page.Annotations.Count);
-        var unknown = Render(@" REF CacheNorth \h \x ");
-        var missing = Render(@" REF MissingBookmark \h ");
-        var nested = Render(linkCode, nestedInField: true);
-        foreach (var fallback in new[] { unknown, missing, nested })
+        foreach (bool complex in new[] { false, true })
         {
-            TestAssert.Equal(0, fallback.Page.Annotations.Count);
-            AssertSamePaint(fallback);
+            var linkedField = Render(linkCode, complex: complex);
+            TestAssert.Equal(expected, linkedField.Page.Annotations.Single());
+            AssertSamePaint(linkedField);
+
+            var insideOuterLink = Render(linkCode, existingAnchor: south, complex: complex);
+            TestAssert.Equal(outer.Page.Annotations.Single(), insideOuterLink.Page.Annotations.Single());
+            AssertSamePaint(insideOuterLink);
+
+            foreach (var fallback in new[]
+            {
+                Render(@" REF CacheNorth \h \x ", complex: complex),
+                Render(@" REF MissingBookmark \h ", complex: complex),
+                Render(linkCode, nestedInField: true, complex: complex),
+            })
+            {
+                TestAssert.Equal(0, fallback.Page.Annotations.Count);
+                AssertSamePaint(fallback);
+            }
         }
 
-        var outer = Render(ordinaryCode, existingAnchor: south);
-        var insideOuterLink = Render(linkCode, existingAnchor: south);
-        TestAssert.True(expected != outer.Page.Annotations.Single(), "The outer hyperlink owns a different bookmark.");
-        TestAssert.Equal(outer.Page.Annotations.Single(), insideOuterLink.Page.Annotations.Single());
+        var nonTextResult = Render(linkCode, complex: true, nonTextResult: true);
+        TestAssert.Equal(0, nonTextResult.Page.Annotations.Count);
+        TestAssert.Equal("ratetimeratetime", ReadMath(nonTextResult.Page));
 
         string visible = DocxPageFootnoteNumberingTests.DecodeText(ordinary.Page).Normalize(NormalizationForm.FormKC);
         TestAssert.Equal(2, visible.Split("North", StringSplitOptions.None).Length - 1);
         TestAssert.Equal(2, visible.Split("South", StringSplitOptions.None).Length - 1);
-        string math = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(ordinary.Page,
-            usePageCoordinates: true, honorActualText: false,
-            fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal)).Select(show => show.Text))
-            .Normalize(NormalizationForm.FormKC);
-        TestAssert.Equal("ratetimeratetime", math);
+        TestAssert.Equal("ratetimeratetime", ReadMath(ordinary.Page));
         AssertSamePaint(explicitLink);
-        AssertSamePaint(linkedField);
         AssertSamePaint(outer);
-        AssertSamePaint(insideOuterLink);
+
+        static string ReadMath(PdfPage page) => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
+                usePageCoordinates: true, honorActualText: false,
+                fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal)).Select(show => show.Text))
+            .Normalize(NormalizationForm.FormKC);
 
         void AssertSamePaint((PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) actual)
         {
@@ -462,18 +472,33 @@ internal static class DocxFieldInstructionTests
         }
 
         (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string instruction, string? existingAnchor = null,
-            bool nestedInField = false)
+            bool nestedInField = false, bool complex = false, bool nonTextResult = false)
         {
             var diagnostics = new List<OoxPdfDiagnostic>();
-            var document = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (source, word, _) =>
+            var document = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (source, word, math) =>
             {
                 var field = source.Descendants(word + "fldSimple")
                     .Single(item => (string?)item.Attribute(word + "instr") == ordinaryCode);
                 field.SetAttributeValue(word + "instr", instruction);
+                XElement[] nodes = [field];
+                if (complex)
+                {
+                    var markers = Field([instruction], cached: null).ToArray();
+                    var result = field.Elements().Select(run => new XElement(run)).ToList();
+                    if (nonTextResult)
+                    {
+                        var equation = field.ElementsAfterSelf(math + "oMath").First();
+                        equation.Remove();
+                        result.Add(equation);
+                    }
+                    nodes = [.. markers[..^1], .. result, markers[^1]];
+                }
                 if (existingAnchor is not null)
-                    field.ReplaceWith(new XElement(word + "hyperlink", new XAttribute(word + "anchor", existingAnchor), field));
-                if (nestedInField)
-                    field.ReplaceWith(new XElement(word + "fldSimple", new XAttribute(word + "instr", ordinaryCode), field));
+                    field.ReplaceWith(new XElement(word + "hyperlink", new XAttribute(word + "anchor", existingAnchor), nodes));
+                else if (nestedInField)
+                    field.ReplaceWith(new XElement(word + "fldSimple", new XAttribute(word + "instr", ordinaryCode), nodes));
+                else if (complex)
+                    field.ReplaceWith(nodes);
             }, diagnosticSink: diagnostics.Add);
             return (renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single(), diagnostics);
         }

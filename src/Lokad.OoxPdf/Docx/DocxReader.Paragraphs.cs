@@ -174,6 +174,7 @@ internal sealed partial class DocxReader
             }
             else if (child.Name == WordprocessingNamespace + "hyperlink")
             {
+                ExcludeComplexRefBookmark();
                 return AddHyperlinkContainer(child, revision, AddInlineContainerChild, GetInlineItemCount, ref sourceRunIndex, runs, hyperlinkSpans, relationships);
             }
             else if (child.Name == commentStartName || child.Name == commentEndName)
@@ -555,6 +556,7 @@ internal sealed partial class DocxReader
 
         void AddEquation(XElement container, DocxRevisionInfo? revision, bool removeDeletedText = false)
         {
+            ExcludeComplexRefBookmark();
             EnsureInlineContent();
             bool display = container.Name == MathNamespace + "oMathPara";
             string? alignment = display
@@ -696,6 +698,7 @@ internal sealed partial class DocxReader
 
         bool AddSimpleField(XElement field, DocxRevisionInfo? revision)
         {
+            ExcludeComplexRefBookmark();
             string? instruction = (string?)field.Attribute(WordprocessingNamespace + "instr");
             DocxFieldKind kind = ResolveFieldKind(instruction);
             string? placeholder = ResolveSimpleFieldPlaceholder(field, kind);
@@ -1085,6 +1088,9 @@ internal sealed partial class DocxReader
                 return;
             }
 
+            if (runDrawings.Pictures.Count != 0 || runDrawings.TextBoxes.Count != 0)
+                ExcludeComplexRefBookmark();
+
             // Nontext children delimit the text before and after their
             // source position, even when they share one formatted run.
             if (run.Elements().Any(child => IsInlineReferenceElement(child) || child.Annotation<AutomaticNoteStoryMarker>() is not null ||
@@ -1249,6 +1255,7 @@ internal sealed partial class DocxReader
 
         void AddVmlTextBoxContent(XElement content, DocxRevisionInfo? revision)
         {
+            ExcludeComplexRefBookmark();
             // The fallback shares placement with its anchor, but fields belong to the box story.
             var outerFields = complexFieldStack;
             complexFieldStack = [];
@@ -1372,8 +1379,11 @@ internal sealed partial class DocxReader
             foreach (XElement child in run.Elements())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (fieldPictureChildren?.Contains(child) == true) RecordComplexFieldResult();
+                bool fieldPicture = fieldPictureChildren?.Contains(child) == true;
+                if (fieldPicture) RecordComplexFieldResult();
                 DocxComplexFieldState? field = CurrentComplexField();
+                if (field?.RefBookmarkBegin is not null && (fieldPicture || IsNonTextFieldLinkResult(child)))
+                    field.RefBookmarkBegin = null;
                 if (resolvedRun.Hidden != true &&
                     child.Name == WordprocessingNamespace + "drawing" &&
                     child.Element(WordprocessingDrawingNamespace + "anchor") is { } anchor &&
@@ -1478,6 +1488,9 @@ internal sealed partial class DocxReader
             string? fieldCharType = (string?)fieldChar.Attribute(WordprocessingNamespace + "fldCharType");
             if (string.Equals(fieldCharType, "begin", StringComparison.OrdinalIgnoreCase))
             {
+                // Nested fields keep their own results, including when they
+                // complete before the enclosing REF's instruction boundary.
+                ExcludeComplexRefBookmark();
                 var projection = FindComplexFieldProjection(fieldChar);
                 complexFieldStack.Add(new DocxComplexFieldState(
                     currentSourceRunIndex,
@@ -1487,7 +1500,10 @@ internal sealed partial class DocxReader
                     OoxBoolean.IsTrue((string?)fieldChar.Attribute(WordprocessingNamespace + "fldLock")),
                     projection?.Unclosed == true,
                     UsesOriginalFieldInstruction(markupMode, revision?.Kind == DocxRevisionKind.Deletion),
-                    projection?.Format));
+                    projection?.Format)
+                {
+                    RefBookmarkBegin = complexFieldStack.Count == 0 ? fieldChar : null
+                });
                 return;
             }
 
@@ -1497,15 +1513,24 @@ internal sealed partial class DocxReader
                 if (field is not null)
                 {
                     EmitPendingFieldPlaceholder(field, currentSourceRunIndex, position.Offset, position.Order);
-                    if (!field.HasSeparate && field.NestingDepth == 0 && !field.PlaceholderEmitted &&
-                        ReadHyperlinkFieldBookmark(field.Instruction.ToString()) is { } bookmark)
+                    field.BookmarkResult = null;
+                    if (!field.HasSeparate && field.NestingDepth == 0 && !field.PlaceholderEmitted)
                     {
-                        bool startsAtRunBoundary = fieldChar.ElementsBeforeSelf()
-                            .All(child => child.Name == WordprocessingNamespace + "rPr");
-                        field.BookmarkResult = (bookmark, currentSourceRunIndex, startsAtRunBoundary,
-                            runs.Count, hyperlinkSpans.Count, fieldReferences.Count);
+                        string instruction = field.Instruction.ToString();
+                        string? hyperlink = ReadHyperlinkFieldBookmark(instruction);
+                        string? bookmark = hyperlink;
+                        if (bookmark is null && field.RefBookmarkBegin is { } begin &&
+                            ReadRefFieldBookmark(instruction) is { } target &&
+                            HasIndependentComplexBookmarkOwner(begin, fieldChar, cancellationToken))
+                            bookmark = target;
+                        if (bookmark is not null)
+                        {
+                            bool startsAtRunBoundary = fieldChar.ElementsBeforeSelf()
+                                .All(child => child.Name == WordprocessingNamespace + "rPr");
+                            field.BookmarkResult = (bookmark, currentSourceRunIndex, startsAtRunBoundary,
+                                runs.Count, hyperlinkSpans.Count, fieldReferences.Count, IsRef: hyperlink is null);
+                        }
                     }
-                    else field.BookmarkResult = null;
                     field.HasSeparate = true;
                     field.InResult = true;
                     field.EnsureTextSpan(runs.Count, runs.Sum(run => run.Text.Length));
@@ -1544,8 +1569,16 @@ internal sealed partial class DocxReader
                 first == result.SeparatorRun && !result.StartsAtRunBoundary ||
                 last == endRun && endMarker.ElementsAfterSelf().Any())
                 return;
+            if (result.IsRef && (field.RefBookmarkBegin is not { } begin ||
+                !HasIndependentComplexBookmarkOwner(begin, endMarker, cancellationToken)))
+                return;
             AddHyperlinkSpan(endMarker, first, last - first + 1, result.FirstTextRun, field.ResultRunCount,
                 null, null, hyperlinkSpans, relationships, bookmark: result.Bookmark);
+        }
+
+        void ExcludeComplexRefBookmark()
+        {
+            if (complexFieldStack.Count != 0) complexFieldStack[0].RefBookmarkBegin = null;
         }
 
         void FinalizeOpenComplexFields(bool continueInNextFragment)
@@ -1986,13 +2019,8 @@ internal sealed partial class DocxReader
         bool isRef = bookmark is null;
         if (isRef)
         {
-            if (insideComplexField || ReadRefFieldBookmark(instruction) is not { } target) return null;
-            foreach (XElement parent in field.Ancestors().TakeWhile(parent => parent.Name != WordprocessingNamespace + "p"))
-            {
-                token.ThrowIfCancellationRequested();
-                if (parent.Name == WordprocessingNamespace + "hyperlink" || parent.Name == WordprocessingNamespace + "fldSimple")
-                    return null;
-            }
+            if (insideComplexField || ReadRefFieldBookmark(instruction) is not { } target ||
+                HasEnclosingFieldLinkOwner(field, token)) return null;
             bookmark = target;
         }
 
@@ -2002,11 +2030,31 @@ internal sealed partial class DocxReader
             token.ThrowIfCancellationRequested();
             if (child.Name == WordprocessingNamespace + "hyperlink" || child.Name == WordprocessingNamespace + "fldSimple" ||
                 child.Name == WordprocessingNamespace + "fldChar" ||
-                isRef && (child.Name.Namespace == MathNamespace || IsCachedFieldDrawing(child) || ResolveInlineReferenceKind(child) is not null))
+                isRef && IsNonTextFieldLinkResult(child))
                 return null;
         }
         return bookmark;
     }
+
+    private static bool HasEnclosingFieldLinkOwner(XElement element, CancellationToken token)
+    {
+        foreach (XElement parent in element.Ancestors().TakeWhile(parent => parent.Name != WordprocessingNamespace + "p"))
+        {
+            token.ThrowIfCancellationRequested();
+            if (parent.Name == WordprocessingNamespace + "hyperlink" || parent.Name == WordprocessingNamespace + "fldSimple")
+                return true;
+        }
+        return false;
+    }
+
+    // The enclosing explicit link may publish after these field boundaries.
+    private static bool HasIndependentComplexBookmarkOwner(XElement begin, XElement boundary, CancellationToken token) =>
+        begin.Ancestors(WordprocessingNamespace + "p").FirstOrDefault() is { } paragraph &&
+        ReferenceEquals(paragraph, boundary.Ancestors(WordprocessingNamespace + "p").FirstOrDefault()) &&
+        !HasEnclosingFieldLinkOwner(begin, token) && !HasEnclosingFieldLinkOwner(boundary, token);
+
+    private static bool IsNonTextFieldLinkResult(XElement child) =>
+        child.Name.Namespace == MathNamespace || IsCachedFieldDrawing(child) || ResolveInlineReferenceKind(child) is not null;
 
     private static string? ReadHyperlinkFieldBookmark(string? instruction)
     {

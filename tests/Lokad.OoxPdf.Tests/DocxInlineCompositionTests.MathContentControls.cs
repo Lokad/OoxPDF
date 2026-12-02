@@ -1,5 +1,8 @@
+using System.Text;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -10,6 +13,60 @@ internal static partial class DocxInlineCompositionTests
 
     public static void DocxMathCustomXmlPreservesBodyAndCellPaintAcrossViews()
         => AssertMathSourceContainerPaint("customXml");
+
+    public static void DocxMathExplicitNoHighlightPreservesComposedFooterFractions()
+    {
+        const string fixture = "Composition/composed-static-cell-report";
+        const string part = "word/footer1.xml";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var renderer = MathContentControlRenderer(mode);
+
+        var ordinary = Render(Read(null), out var ordinaryDiagnostics);
+        var noHighlight = Render(Read("none"), out var noHighlightDiagnostics);
+        TestAssert.True(ordinary.Length > 0, "The composed report must produce a visible footer.");
+        foreach (var page in ordinary)
+            TestAssert.Contains("ratetimeratetime", FooterMath(page));
+        AssertMathContentControlPages(ordinary, noHighlight);
+        TestAssert.True(ordinaryDiagnostics.SequenceEqual(noHighlightDiagnostics),
+            "An explicit no-highlight setting preserves the existing diagnostic disposition.");
+
+        var highlighted = Render(Read("yellow"), out var highlightedDiagnostics);
+        TestAssert.True(highlightedDiagnostics.Any(diagnostic =>
+            diagnostic.Id == "DOCX_UNSUPPORTED_EQUATION" && diagnostic.PartName == "/" + part),
+            "A visible background highlight retains the existing fallback.");
+        TestAssert.Equal(ordinary.Length, highlighted.Length);
+        foreach (var page in highlighted)
+            TestAssert.Equal(1, FooterMath(page).Split("ratetime", StringSplitOptions.None).Length - 1);
+        Read("unrecognized");
+
+        DocxDocument Read(string? highlight)
+        {
+            var document = ReadMutation(fixture, mode, false, false, highlight is null ? null : (xml, word, math) =>
+            {
+                var properties = xml.Descendants(math + "num").First().Element(math + "r")!.Element(word + "rPr")!;
+                properties.Add(new XElement(word + "highlight", new XAttribute(word + "val", highlight!)));
+            }, partOverride: part);
+            var sourcePart = document.EquationParts.Single(source => source.PartName == "/" + part);
+            var runs = DocxBlockTraversal.EnumerateBodyParagraphs(sourcePart.BodyElements).SelectMany(p => p.Equations)
+                .SelectMany(equation => equation.Content.Children.OfType<DocxMathFraction>())
+                .Select(fraction => fraction.Numerator.Children.OfType<DocxMathRun>().Single()).ToArray();
+            TestAssert.Equal(2, runs.Length);
+            var selected = highlight is null ? runs[0] : runs.Single(run => run.Text.HighlightValue == highlight);
+            TestAssert.Equal(highlight, selected.Text.HighlightValue);
+            TestAssert.Equal(highlight is null or "none", DocxMathRowLayout.HasSupportedStyle(selected));
+            return document;
+        }
+
+        PdfPage[] Render(DocxDocument source, out List<OoxPdfDiagnostic> diagnostics)
+        {
+            diagnostics = [];
+            return renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
+        }
+
+        static string FooterMath(PdfPage page) => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
+            usePageCoordinates: true, honorActualText: false, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
+            .Where(show => show.Y < page.Height / 5d).Select(show => show.Text)).Normalize(NormalizationForm.FormKC);
+    }
 
     private static void AssertMathSourceContainerPaint(string carrier)
     {

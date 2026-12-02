@@ -3200,7 +3200,7 @@
   ],
   "docx-field-instruction-boundaries": [
     "=DocxSimpleBookmarkFieldPreservesCellLinkAndAdjacentMath",
-    "=DocxSimpleRefHyperlinkSwitchPreservesCachedCellResultAndDestination",
+    "=DocxRefHyperlinkSwitchPreservesCachedCellResultAndDestination",
     "=DocxComplexBookmarkFieldPreservesCellLinkAndAdjacentMath",
     "=DocxPackedComplexBookmarkFieldOwnsOnlyCompleteCellLabelRun",
     "DocxFieldInstruction",
@@ -3699,7 +3699,8 @@
   ],
   "docx-math-content-controls": [
     "DocxMathContentControls",
-    "DocxMathCustomXml"
+    "DocxMathCustomXml",
+    "=DocxMathExplicitNoHighlightPreservesComposedFooterFractions"
   ],
   "font-canonical-names": [
     "FontCanonical",
