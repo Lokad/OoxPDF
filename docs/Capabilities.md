@@ -189,6 +189,9 @@ Decimal starts at zero work under the ordinary section rules. The special
 - Shape text honors explicitly enabled spacing before the first paragraph and
   after the last paragraph when aligning the text box. `upright` suppresses
   transform rotation while preserving the authored writing direction.
+  For horizontal writing, a literal custom text rectangle inside the shape
+  controls flow and explicit clipping. Guide-based and extended rectangles
+  use the shape bounds fallback.
 - Heart-shaped picture fills use the DrawingML silhouette and stretch or crop
   the image within its curved bounds.
 - Horizontal table rows can grow to fit text. A merged cell's measured height

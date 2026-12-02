@@ -119,6 +119,30 @@ internal sealed partial class PptxRenderer
         return (null, PptxTextBodyPropertySource.DefaultValue);
     }
 
+    private static TextInsets? ReadCustomTextRectInsets(XElement shape, ShapeBounds localBounds, double width, double height)
+    {
+        XElement? rectangle = shape.Element(PresentationNamespace + "spPr")
+            ?.Element(DrawingNamespace + "custGeom")
+            ?.Element(DrawingNamespace + "rect");
+        // Literal edges use shape EMUs. Path viewports and guide formulas have separate coordinates.
+        if (rectangle is null ||
+            !ReadEdge(rectangle, "l", out long left) || !ReadEdge(rectangle, "t", out long top) ||
+            !ReadEdge(rectangle, "r", out long right) || !ReadEdge(rectangle, "b", out long bottom) ||
+            left < 0 || top < 0 || right <= left || bottom <= top ||
+            right > localBounds.Width || bottom > localBounds.Height)
+        {
+            return null;
+        }
+
+        double scaleX = width / localBounds.Width;
+        double scaleY = height / localBounds.Height;
+        return new TextInsets(left * scaleX, (localBounds.Width - right) * scaleX,
+            top * scaleY, (localBounds.Height - bottom) * scaleY);
+
+        static bool ReadEdge(XElement rectangle, string name, out long value) =>
+            long.TryParse((string?)rectangle.Attribute(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+    }
+
     private static TextInsets ReadPresetTextRectInsets(XElement shape, double width, double height)
     {
         XElement? shapeProperties = shape.Element(PresentationNamespace + "spPr");

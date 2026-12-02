@@ -1536,6 +1536,60 @@ internal static class PptxTextLayoutTests
             "Expected overflow-enabled companion frame to keep its second line.");
     }
 
+    public static void PptxCustomTextRectangleOwnsVerticalClip()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        const string clip = "72 216 216 36 re W* n";
+        XNamespace p = "http://schemas.openxmlformats.org/presentationml/2006/main";
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        var parts = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-03-text-anchor-overflow.pptx"),
+            "08B06557C34FA2DD9F5BEA15DF1BBA2389276617E1D5CA64F865BE0FBDBC5A7A");
+        var renderer = new PptxRenderer(new PortableRenderingTests.PinnedResolver());
+        PdfPage original = Render();
+        PptxInheritanceFixture.Edit(parts, slidePart, xml =>
+        {
+            XElement shapeProperties = xml.Descendants(p + "sp")
+                .Single(shape => (string?)shape.Element(p + "nvSpPr")?.Element(p + "cNvPr")?.Attribute("name") == "Clip Overflow")
+                .Element(p + "spPr")!;
+            shapeProperties.Element(a + "xfrm")!.Element(a + "ext")!.SetAttributeValue("cy", 914400);
+            shapeProperties.Element(a + "prstGeom")!.ReplaceWith(XElement.Parse("""
+                <a:custGeom xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <a:rect l="0" t="0" r="2743200" b="457200"/>
+                  <a:pathLst><a:path w="2743200" h="914400">
+                    <a:moveTo><a:pt x="0" y="0"/></a:moveTo>
+                    <a:lnTo><a:pt x="2743200" y="0"/></a:lnTo>
+                    <a:lnTo><a:pt x="2743200" y="914400"/></a:lnTo>
+                    <a:lnTo><a:pt x="0" y="914400"/></a:lnTo>
+                    <a:close/>
+                  </a:path></a:pathLst>
+                </a:custGeom>
+                """));
+        });
+        PdfPage custom = Render();
+        TestAssert.Contains(clip, original.Content);
+        TestAssert.Contains(clip, custom.Content);
+        TestAssert.Equal(DocxTests.CountPdfTextShows(original.Content), DocxTests.CountPdfTextShows(custom.Content));
+        foreach (string label in new[] { "Clip one", "Flow one", "Flow two" })
+        {
+            TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(original, label)
+                .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(custom, label)),
+                "The equivalent text frame retains the visible ink of " + label);
+        }
+
+        PptxInheritanceFixture.Edit(parts, slidePart, xml =>
+            xml.Descendants(a + "custGeom").Single().Element(a + "rect")!.SetAttributeValue("b", 0));
+        PdfPage degenerate = Render();
+        PortableRenderingTests.ReadPaintedSourceLabel(degenerate, "Clip two");
+
+        PdfPage Render()
+        {
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            PptxDocument document = new PptxReader().Read(package, default);
+            return renderer.RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+        }
+    }
+
     public static void PptxSyntheticTextBoxAllowsVerticalOverflowByDefault()
     {
         const string label = "Overflow";

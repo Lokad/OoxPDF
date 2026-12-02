@@ -239,7 +239,8 @@ internal sealed partial class PptxRenderer
             return null;
         }
 
-        bounds = ReadAncestorGroupTransform(shape).Apply(bounds.Value);
+        ShapeBounds localBounds = bounds.Value;
+        bounds = ReadAncestorGroupTransform(shape).Apply(localBounds);
         double x = OoxUnits.EmuToPoints(bounds.Value.X);
         double yTop = OoxUnits.EmuToPoints(bounds.Value.Y);
         double width = OoxUnits.EmuToPoints(bounds.Value.Width);
@@ -252,8 +253,12 @@ internal sealed partial class PptxRenderer
         double rotationCenterX = x + width / 2d;
         double rotationCenterY = document.SlideHeightPoints - yTop - height / 2d;
         double orientationRotation = TextOrientationRotationDegrees(orientation);
+        TextInsets? customInsets = orientationRotation == 0d
+            ? ReadCustomTextRectInsets(shape, localBounds, width, height)
+            : null;
         var (flowX, flowYTop, flowWidth, flowHeight) = ResolveTextFlowRectangle(x, yTop, width, height,
-            document.SlideHeightPoints - rotationCenterY, orientationRotation, ReadPresetTextRectInsets(shape, width, height));
+            document.SlideHeightPoints - rotationCenterY, orientationRotation,
+            customInsets ?? ReadPresetTextRectInsets(shape, width, height));
 
         double transformRotation = bodyProperties.Upright
             ? 0d
@@ -294,9 +299,11 @@ internal sealed partial class PptxRenderer
             }
             else
             {
-                double clipTextHeight = Math.Max(1d, height - insets.Top - insets.Bottom);
+                // An authored custom rectangle supplies the text frame itself.
+                double clipTop = customInsets.HasValue ? flowYTop : yTop;
+                double clipTextHeight = customInsets.HasValue ? textHeight : Math.Max(1d, height - insets.Top - insets.Bottom);
                 (textClipY, textClipHeight) = IntersectVerticalTextClipWithSlide(
-                    document.SlideHeightPoints - yTop - insets.Top - clipTextHeight,
+                    document.SlideHeightPoints - clipTop - insets.Top - clipTextHeight,
                     clipTextHeight,
                     document.SlideHeightPoints);
             }
@@ -567,18 +574,18 @@ internal sealed partial class PptxRenderer
 
     private static (double X, double YTop, double Width, double Height) ResolveTextFlowRectangle(
         double x, double yTop, double width, double height, double centerYFromTop, double orientationRotation,
-        TextInsets presetInsets = default)
+        TextInsets shapeInsets = default)
     {
         if (orientationRotation != 0d)
         {
             return (x + width / 2d - height / 2d, centerYFromTop - width / 2d, height, width);
         }
 
-        return presetInsets.IsEmpty
+        return shapeInsets.IsEmpty
             ? (x, yTop, width, height)
-            : (x + presetInsets.Left, yTop + presetInsets.Top,
-                Math.Max(1d, width - presetInsets.Left - presetInsets.Right),
-                Math.Max(1d, height - presetInsets.Top - presetInsets.Bottom));
+            : (x + shapeInsets.Left, yTop + shapeInsets.Top,
+                Math.Max(1d, width - shapeInsets.Left - shapeInsets.Right),
+                Math.Max(1d, height - shapeInsets.Top - shapeInsets.Bottom));
     }
 
     private static (double Y, double Height) IntersectVerticalTextClipWithSlide(double y, double height, double slideHeight)
