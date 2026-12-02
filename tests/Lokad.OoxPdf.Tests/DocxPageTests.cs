@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Lokad.OoxPdf;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
@@ -12,6 +14,75 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxPageTests
 {
+    public static void DocxTransitionalPhysicalSectionMeasuresPreservePaintAndPagination()
+    {
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        var fonts = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        foreach (var (fixture, elements) in new (string, (string Element, string[] Attributes)[])[]
+        {
+            ("Composition/composed-static-cell-report.docx",
+                [("pgSz", ["w", "h"]), ("pgMar", ["top", "bottom", "left", "right", "header", "footer", "gutter"])]),
+            ("ColumnAdmission/wide-narrow-pages.docx", [("cols", ["space"]), ("col", ["w", "space"])])
+        })
+        {
+            string path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", fixture));
+            using var physical = new MemoryStream();
+            using (var original = File.OpenRead(path))
+                original.CopyTo(physical);
+
+            using (var package = new ZipArchive(physical, ZipArchiveMode.Update, leaveOpen: true))
+            {
+                var part = package.GetEntry("word/document.xml")!;
+                XDocument xml;
+                using (var contents = part.Open())
+                    xml = XDocument.Load(contents);
+                foreach (var (element, attributes) in elements)
+                foreach (var property in xml.Descendants(w + element))
+                foreach (var name in attributes)
+                {
+                    if (property.Attribute(w + name) is not { } attribute)
+                        continue;
+                    decimal twips = decimal.Parse(attribute.Value, CultureInfo.InvariantCulture);
+                    attribute.Value = name == "header"
+                        ? (twips / 1440m).ToString(CultureInfo.InvariantCulture) + "in"
+                        : (twips / 20m).ToString(CultureInfo.InvariantCulture) + "pt";
+                }
+                part.Delete();
+                using var replacement = package.CreateEntry("word/document.xml").Open();
+                xml.Save(replacement);
+            }
+
+            foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+            {
+                using var numeric = File.OpenRead(path);
+                physical.Position = 0;
+                var expected = ConvertDocument(numeric, mode);
+                var actual = ConvertDocument(physical, mode);
+                TestAssert.True(expected.Pdf.AsSpan().SequenceEqual(actual.Pdf),
+                    $"{fixture} in {mode} must preserve the whole PDF when only the page or column units change.");
+                TestAssert.True(expected.Diagnostics.SequenceEqual(actual.Diagnostics),
+                    $"{fixture} in {mode} must retain the diagnostics of the numeric control.");
+            }
+        }
+
+        (byte[] Pdf, List<OoxPdfDiagnostic> Diagnostics) ConvertDocument(Stream input, OoxPdfDocxMarkupMode mode)
+        {
+            using var output = new MemoryStream();
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            OoxPdfConverter.Convert(input, output, new OoxPdfOptions
+            {
+                InputKind = OoxPdfInputKind.Docx,
+                FontResolver = fonts,
+                DocxMarkupMode = mode,
+                DocxMarkupGeometryMode = mode == OoxPdfDocxMarkupMode.Final
+                    ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                    : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup,
+                DiagnosticSink = diagnostics.Add
+            });
+            return (output.ToArray(), diagnostics);
+        }
+    }
+
     public static void DocxCurrentSectionsKeepGeometryWhenRevisionSnapshotsFollow()
     {
         const string current = "<w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:left=\"1440\" w:right=\"1440\" w:top=\"1440\" w:bottom=\"1440\"/>";

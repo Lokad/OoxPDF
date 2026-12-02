@@ -581,13 +581,6 @@ internal sealed partial class DocxReader
         return parsed;
     }
 
-    private static double ReadMargin(XElement? margins, XName name, double defaultValue)
-    {
-        return margins?.Attribute(name) is { } margin
-            ? OoxUnits.TwipsToPoints(long.Parse(margin.Value, CultureInfo.InvariantCulture))
-            : defaultValue;
-    }
-
     private sealed record DocxStyleSet(
         DocxResolvedRunProperties RunDefaults,
         DocxResolvedParagraphProperties ParagraphDefaults,

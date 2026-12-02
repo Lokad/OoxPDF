@@ -147,14 +147,14 @@ internal sealed partial class DocxReader
             double bottom = 72d;
             if (pageSize is not null)
             {
-                width = OoxUnits.TwipsToPoints(OoxXml.ParseRequiredLong(pageSize, WordprocessingNamespace + "w", "DOCX"));
-                height = OoxUnits.TwipsToPoints(OoxXml.ParseRequiredLong(pageSize, WordprocessingNamespace + "h", "DOCX"));
+                width = ReadSectionDimension(pageSize, WordprocessingNamespace + "w");
+                height = ReadSectionDimension(pageSize, WordprocessingNamespace + "h");
                 (width, height) = DocxPageSettings.NormalizeDimensions(width, height, (string?)pageSize.Attribute(WordprocessingNamespace + "orient"));
 
-                left = ReadMargin(pageMargins, WordprocessingNamespace + "left", left);
-                right = ReadMargin(pageMargins, WordprocessingNamespace + "right", right);
-                top = ReadMargin(pageMargins, WordprocessingNamespace + "top", top);
-                bottom = ReadMargin(pageMargins, WordprocessingNamespace + "bottom", bottom);
+                left = ReadSectionMargin(pageMargins, WordprocessingNamespace + "left", left);
+                right = ReadSectionMargin(pageMargins, WordprocessingNamespace + "right", right);
+                top = ReadSectionMargin(pageMargins, WordprocessingNamespace + "top", top, allowNegativeMeasure: true);
+                bottom = ReadSectionMargin(pageMargins, WordprocessingNamespace + "bottom", bottom, allowNegativeMeasure: true);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -684,12 +684,12 @@ internal sealed partial class DocxReader
             (string?)pageMargins?.Attribute(WordprocessingNamespace + "right"),
             (string?)pageMargins?.Attribute(WordprocessingNamespace + "bottom"),
             (string?)pageMargins?.Attribute(WordprocessingNamespace + "left"),
-            ReadTwipsAttribute(pageMargins, WordprocessingNamespace + "header"),
-            ReadTwipsAttribute(pageMargins, WordprocessingNamespace + "footer"),
+            ReadSectionDistance(pageMargins, WordprocessingNamespace + "header"),
+            ReadSectionDistance(pageMargins, WordprocessingNamespace + "footer"),
             ReadOnOff(titlePage),
             ReadOnOff(evenAndOddHeaders))
         {
-            GutterDistancePoints = ReadTwipsAttribute(pageMargins, WordprocessingNamespace + "gutter"),
+            GutterDistancePoints = ReadSectionDistance(pageMargins, WordprocessingNamespace + "gutter"),
             GutterDistanceValue = (string?)pageMargins?.Attribute(WordprocessingNamespace + "gutter"),
             GutterOnRight = ReadOnOff(sectionProperties?.Element(WordprocessingNamespace + "rtlGutter")) == true,
             PageNumberStart = pageNumberStart,

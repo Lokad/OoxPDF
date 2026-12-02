@@ -58,6 +58,31 @@ internal sealed partial class DocxReader
             .ToArray() ?? [];
     }
 
+    private static double ReadSectionDimension(XElement pageSize, XName name)
+    {
+        long twips = OoxUnits.ReadSectionTwipsMeasure((string?)pageSize.Attribute(name))
+            ?? OoxXml.ParseRequiredLong(pageSize, name, "DOCX");
+        return OoxUnits.TwipsToPoints(twips);
+    }
+
+    private static double ReadSectionMargin(XElement? margins, XName name, double defaultValue,
+        bool allowNegativeMeasure = false)
+    {
+        if (margins?.Attribute(name) is not { } margin)
+            return defaultValue;
+
+        long twips = OoxUnits.ReadSectionTwipsMeasure(margin.Value, allowNegativeMeasure)
+            ?? long.Parse(margin.Value, CultureInfo.InvariantCulture);
+        return OoxUnits.TwipsToPoints(twips);
+    }
+
+    private static double? ReadSectionDistance(XElement? margins, XName name)
+    {
+        return OoxUnits.ReadSectionTwipsMeasure((string?)margins?.Attribute(name)) is { } twips
+            ? OoxUnits.TwipsToPoints(twips)
+            : ReadTwipsAttribute(margins, name);
+    }
+
     private static IReadOnlyList<DocxBodyElement> ReadRelatedStoryBodyElements(
         IEnumerable<XElement> elements,
         DocxStyleSet styles,

@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Text;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Ooxml;
@@ -258,7 +257,8 @@ internal sealed partial class DocxLayoutEngine
         (width, height) = DocxPageSettings.NormalizeDimensions(width, height, effectiveSettings.OrientationValue);
 
         var (marginLeft, marginRight, gutter) = ResolveAuthoredHorizontalMargins(document, effectiveSettings);
-        double signedTop = ReadOptionalTwipsValue(effectiveSettings.MarginTopValue) ?? document.MarginTopPoints;
+        double signedTop = ReadOptionalTwipsValue(effectiveSettings.MarginTopValue, allowNegativeMeasure: true)
+            ?? document.MarginTopPoints;
         double marginTop = Math.Abs(signedTop);
         // Keep the authored right edge for the fixed review lane. Word mirrors
         // the body and inside gutter, while balloons remain at this odd-page edge.
@@ -303,7 +303,8 @@ internal sealed partial class DocxLayoutEngine
             // the opposite body edge.
             marginLeft = oddAuthoredMarginRight;
         }
-        double signedBottom = ReadOptionalTwipsValue(effectiveSettings.MarginBottomValue) ?? document.MarginBottomPoints;
+        double signedBottom = ReadOptionalTwipsValue(effectiveSettings.MarginBottomValue, allowNegativeMeasure: true)
+            ?? document.MarginBottomPoints;
 
         return new DocxPageGeometry(
             width,
@@ -414,9 +415,9 @@ internal sealed partial class DocxLayoutEngine
         return page.ColumnFrames[index];
     }
 
-    private static double? ReadOptionalTwipsValue(string? value)
+    private static double? ReadOptionalTwipsValue(string? value, bool allowNegativeMeasure = false)
     {
-        return long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long twips)
+        return OoxUnits.ReadSectionTwipsMeasure(value, allowNegativeMeasure) is { } twips
             ? OoxUnits.TwipsToPoints(twips)
             : null;
     }

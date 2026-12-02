@@ -18,6 +18,34 @@ internal static class OoxUnits
         return twips / TwipsPerPoint;
     }
 
+    public static long? ReadSectionTwipsMeasure(string? value, bool allowNegativeMeasure = false)
+    {
+        if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long twips))
+            return twips;
+
+        ReadOnlySpan<char> measure = value.AsSpan();
+        if (measure.Length < 3)
+            return null;
+
+        // The universal-measure alternative is a decimal with a unit suffix.
+        // Only signed fields allow a minus here; retain legacy integer parsing above.
+        ReadOnlySpan<char> number = measure[..^2];
+        if (allowNegativeMeasure && number[0] == '-')
+            number = number[1..];
+        if (number.IsEmpty || !char.IsAsciiDigit(number[0]) || !char.IsAsciiDigit(number[^1]))
+            return null;
+
+        try
+        {
+            return ReadPhysicalMeasure(measure, (decimal)TwipsPerPoint);
+        }
+        catch (InvalidDataException)
+        {
+            // The caller owns the missing/malformed policy for this section field.
+            return null;
+        }
+    }
+
     // A bare number is already in the field's units. A recognized suffix must
     // carry a valid physical measure before it can be converted to those units.
     public static long? ReadPhysicalMeasure(ReadOnlySpan<char> measure, decimal unitsPerPoint)
