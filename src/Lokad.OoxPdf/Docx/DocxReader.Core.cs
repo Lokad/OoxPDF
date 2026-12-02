@@ -234,7 +234,7 @@ internal sealed partial class DocxReader
                 "compatibilityMode", StringComparison.Ordinal)) == true;
 
         return new DocxDocumentSettings(
-            ReadTwipsAttribute(defaultTabStop, WordprocessingNamespace + "val", TwipsAttributeSyntax.UnsignedMeasure),
+            ReadTwipsAttribute(defaultTabStop, WordprocessingNamespace + "val"),
             new DocxRevisionViewSettings(
                 OoxBoolean.ParseOptionalAttribute(revisionView, WordprocessingNamespace + "markup"),
                 OoxBoolean.ParseOptionalAttribute(revisionView, WordprocessingNamespace + "comments"),
@@ -684,12 +684,12 @@ internal sealed partial class DocxReader
             (string?)pageMargins?.Attribute(WordprocessingNamespace + "right"),
             (string?)pageMargins?.Attribute(WordprocessingNamespace + "bottom"),
             (string?)pageMargins?.Attribute(WordprocessingNamespace + "left"),
-            ReadTwipsAttribute(pageMargins, WordprocessingNamespace + "header", TwipsAttributeSyntax.UnsignedMeasure),
-            ReadTwipsAttribute(pageMargins, WordprocessingNamespace + "footer", TwipsAttributeSyntax.UnsignedMeasure),
+            ReadTwipsAttribute(pageMargins, WordprocessingNamespace + "header"),
+            ReadTwipsAttribute(pageMargins, WordprocessingNamespace + "footer"),
             ReadOnOff(titlePage),
             ReadOnOff(evenAndOddHeaders))
         {
-            GutterDistancePoints = ReadTwipsAttribute(pageMargins, WordprocessingNamespace + "gutter", TwipsAttributeSyntax.UnsignedMeasure),
+            GutterDistancePoints = ReadTwipsAttribute(pageMargins, WordprocessingNamespace + "gutter"),
             GutterDistanceValue = (string?)pageMargins?.Attribute(WordprocessingNamespace + "gutter"),
             GutterOnRight = ReadOnOff(sectionProperties?.Element(WordprocessingNamespace + "rtlGutter")) == true,
             PageNumberStart = pageNumberStart,

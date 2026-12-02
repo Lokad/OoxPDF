@@ -141,6 +141,50 @@ internal static class DocxTableMathTests
         }
     }
 
+    public static void DocxPhysicalTableGridMarginsIndentAndRowHeightMatchTwips()
+    {
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(fonts, mode, mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var numeric = Read(false);
+            var physical = Read(true);
+            var table = physical.Tables.Single();
+            TestAssert.Equal(156d, table.ColumnWidthsPoints[0]);
+            TestAssert.Equal(-18d, table.IndentPoints);
+            TestAssert.Equal("-18pt", table.IndentValue);
+            TestAssert.Equal(12d, table.Rows[0].Cells[0].Margins.LeftPoints);
+            TestAssert.Equal(28d, table.Rows[0].HeightPoints);
+            TestAssert.Equal("28pt", table.Rows[0].HeightValue);
+            var expected = renderer.RenderPagesAsync(numeric, null, default).ToBlockingEnumerable().Single();
+            var actual = renderer.RenderPagesAsync(physical, null, default).ToBlockingEnumerable().Single();
+            TestAssert.Equal(expected.Content, actual.Content);
+
+            DocxDocument Read(bool useUnits) => DocxInlineCompositionTests.ReadMutation(
+                "docx-tables", mode, false, false, (xml, w, _) =>
+                {
+                    var source = xml.Descendants(w + "tbl").Single();
+                    source.Descendants(w + "gridCol").First()
+                        .SetAttributeValue(w + "w", useUnits ? "156pt" : "3120");
+                    source.Element(w + "tblPr")!.Add(new XElement(w + "tblInd",
+                        new XAttribute(w + "type", "dxa"), new XAttribute(w + "w", useUnits ? "-18pt" : "-360")));
+                    var row = source.Element(w + "tr")!;
+                    var rowProperties = row.Element(w + "trPr");
+                    if (rowProperties is null)
+                    {
+                        rowProperties = new XElement(w + "trPr");
+                        row.AddFirst(rowProperties);
+                    }
+                    rowProperties.Add(new XElement(w + "trHeight", new XAttribute(w + "hRule", "exact"),
+                        new XAttribute(w + "val", useUnits ? "28pt" : "560")));
+                    row.Element(w + "tc")!.Element(w + "tcPr")!.Add(new XElement(w + "tcMar",
+                        new XElement(w + "left", new XAttribute(w + "w", useUnits ? "12pt" : "240"))));
+                });
+        }
+    }
+
     private static void AssertFormulaPaint(PdfPage page)
     {
         var glyphs = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true,

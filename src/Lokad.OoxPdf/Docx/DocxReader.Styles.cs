@@ -282,8 +282,8 @@ internal sealed partial class DocxReader
         string? alignmentValue = ReadAlignmentValue(properties);
         DocxTextAlignment? alignment = ReadAlignment(alignmentValue);
         XElement? spacing = properties?.Element(WordprocessingNamespace + "spacing");
-        double? before = ReadTwipsAttribute(spacing, WordprocessingNamespace + "before", TwipsAttributeSyntax.UnsignedMeasure);
-        double? after = ReadTwipsAttribute(spacing, WordprocessingNamespace + "after", TwipsAttributeSyntax.UnsignedMeasure);
+        double? before = ReadTwipsAttribute(spacing, WordprocessingNamespace + "before");
+        double? after = ReadTwipsAttribute(spacing, WordprocessingNamespace + "after");
         string? lineRule = (string?)spacing?.Attribute(WordprocessingNamespace + "lineRule");
         (long Value, bool IsPhysical)? lineSpacing = null;
         if (spacing?.Attribute(WordprocessingNamespace + "line") is { } line)
@@ -373,7 +373,7 @@ internal sealed partial class DocxReader
             .Element(WordprocessingNamespace + "tabs")
             ?.Elements(WordprocessingNamespace + "tab")
             .Select(tab => new DocxTabStop(
-                ReadTwipsAttribute(tab, WordprocessingNamespace + "pos", TwipsAttributeSyntax.SignedMeasure),
+                ReadTwipsAttribute(tab, WordprocessingNamespace + "pos", allowNegativeMeasure: true),
                 (string?)tab.Attribute(WordprocessingNamespace + "pos"),
                 (string?)tab.Attribute(WordprocessingNamespace + "val"),
                 (string?)tab.Attribute(WordprocessingNamespace + "leader")))
@@ -386,8 +386,8 @@ internal sealed partial class DocxReader
         return new DocxParagraphIndent(
             ReadLogicalStartTwips(indent),
             ReadLogicalEndTwips(indent),
-            ReadTwipsAttribute(indent, WordprocessingNamespace + "firstLine", TwipsAttributeSyntax.UnsignedMeasure),
-            ReadTwipsAttribute(indent, WordprocessingNamespace + "hanging", TwipsAttributeSyntax.UnsignedMeasure),
+            ReadTwipsAttribute(indent, WordprocessingNamespace + "firstLine"),
+            ReadTwipsAttribute(indent, WordprocessingNamespace + "hanging"),
             ReadLogicalStartValue(indent),
             ReadLogicalEndValue(indent),
             (string?)indent?.Attribute(WordprocessingNamespace + "firstLine"),
@@ -499,15 +499,8 @@ internal sealed partial class DocxReader
         return OoxBoolean.ParseElement(element, false, valueAttributeName: WordprocessingNamespace + "val");
     }
 
-    private enum TwipsAttributeSyntax
-    {
-        IntegerOnly,
-        UnsignedMeasure,
-        SignedMeasure
-    }
-
     private static double? ReadTwipsAttribute(XElement? element, XName name,
-        TwipsAttributeSyntax syntax = TwipsAttributeSyntax.IntegerOnly)
+        bool allowNegativeMeasure = false, string? malformedMessage = null)
     {
         if (element?.Attribute(name) is not { } value)
         {
@@ -516,13 +509,12 @@ internal sealed partial class DocxReader
 
         try
         {
-            long? physical = syntax == TwipsAttributeSyntax.IntegerOnly ? null :
-                OoxUnits.ReadUniversalTwipsMeasure(value.Value, allowNegativeMeasure: syntax == TwipsAttributeSyntax.SignedMeasure);
+            long? physical = OoxUnits.ReadUniversalTwipsMeasure(value.Value, allowNegativeMeasure);
             return OoxUnits.TwipsToPoints(physical ?? long.Parse(value.Value, CultureInfo.InvariantCulture));
         }
         catch (Exception ex) when (ex is FormatException or OverflowException)
         {
-            throw new InvalidDataException("Malformed DOCX twips attribute [" + name.LocalName + "].", ex);
+            throw new InvalidDataException(malformedMessage ?? "Malformed DOCX twips attribute [" + name.LocalName + "].", ex);
         }
     }
 
@@ -535,14 +527,14 @@ internal sealed partial class DocxReader
 
     private static double? ReadLogicalStartTwips(XElement? indent)
     {
-        return ReadTwipsAttribute(indent, WordprocessingNamespace + "start", TwipsAttributeSyntax.SignedMeasure) ??
-            ReadTwipsAttribute(indent, WordprocessingNamespace + "left", TwipsAttributeSyntax.SignedMeasure);
+        return ReadTwipsAttribute(indent, WordprocessingNamespace + "start", allowNegativeMeasure: true) ??
+            ReadTwipsAttribute(indent, WordprocessingNamespace + "left", allowNegativeMeasure: true);
     }
 
     private static double? ReadLogicalEndTwips(XElement? indent)
     {
-        return ReadTwipsAttribute(indent, WordprocessingNamespace + "end", TwipsAttributeSyntax.SignedMeasure) ??
-            ReadTwipsAttribute(indent, WordprocessingNamespace + "right", TwipsAttributeSyntax.SignedMeasure);
+        return ReadTwipsAttribute(indent, WordprocessingNamespace + "end", allowNegativeMeasure: true) ??
+            ReadTwipsAttribute(indent, WordprocessingNamespace + "right", allowNegativeMeasure: true);
     }
 
     private static string? ReadLogicalStartValue(XElement? indent)

@@ -89,7 +89,8 @@ internal sealed partial class DocxReader
         }
         bool hasAuthoredIndent = tableIndent is not null || tableStyle.Table.IndentValue is not null;
         bool anchorsStyleGrid = isCustomStyle && !hasAuthoredIndent;
-        double? resolvedTableIndentPoints = tableIndent is not null ? ReadDxaWidth(tableIndent) : tableStyle.Table.IndentPoints;
+        double? resolvedTableIndentPoints = tableIndent is not null
+            ? ReadDxaWidth(tableIndent, allowNegativeMeasure: true) : tableStyle.Table.IndentPoints;
         bool hasExplicitGrid = parts.Any(part => part.Grid.Length != 0);
         IReadOnlyList<double> columns = parts[0].Grid;
         int[][]? gridMappings = null;
@@ -103,7 +104,8 @@ internal sealed partial class DocxReader
                 (grids[index], joinedRows[index]) = CompleteJoinedTableGrid(parts[index].Grid, parts[index].Rows,
                     markupMode, cancellationToken, recordContainingCellBookmarkEnd);
             }
-            var offsets = parts.Select(part => (ReadDxaWidth(part.Properties?.Element(WordprocessingNamespace + "tblInd"))
+            var offsets = parts.Select(part => (ReadDxaWidth(part.Properties?.Element(WordprocessingNamespace + "tblInd"),
+                    allowNegativeMeasure: true)
                 ?? tableStyle.Table.IndentPoints ?? 0d) - (resolvedTableIndentPoints ?? 0d)).ToArray();
             var joined = JoinTableGrids(grids, offsets, cancellationToken);
             columns = joined.Columns;
@@ -374,7 +376,8 @@ internal sealed partial class DocxReader
                         bookmarks = [.. leadingBookmarks, .. rowBookmarks];
                     rows.Add(new DocxTableRow(
                         cells,
-                        ReadTableRowHeight(rowHeight),
+                        ReadTwipsAttribute(rowHeight, WordprocessingNamespace + "val",
+                            malformedMessage: "Malformed DOCX table row height."),
                         inHeaderGroup,
                         rowStyle.RepeatHeader?.Value,
                         (string?)rowHeight?.Attribute(WordprocessingNamespace + "val"),
@@ -519,7 +522,7 @@ internal sealed partial class DocxReader
         return (points, value, type);
     }
 
-    private static double? ReadDxaWidth(XElement? width)
+    private static double? ReadDxaWidth(XElement? width, bool allowNegativeMeasure = false)
     {
         string? type = (string?)width?.Attribute(WordprocessingNamespace + "type");
         if (type is not null && !type.Equals("dxa", StringComparison.OrdinalIgnoreCase))
@@ -527,7 +530,7 @@ internal sealed partial class DocxReader
             return null;
         }
 
-        return ReadTwipsAttribute(width, WordprocessingNamespace + "w");
+        return ReadTwipsAttribute(width, WordprocessingNamespace + "w", allowNegativeMeasure);
     }
 
     internal const int MaxTableGridSpan = 1024;
@@ -820,10 +823,10 @@ internal sealed partial class DocxReader
         XElement? right = margins?.Element(WordprocessingNamespace + "end")
             ?? margins?.Element(WordprocessingNamespace + "right");
         return new DocxTableCellMargins(
-            ReadCellMarginPoints(top),
-            ReadCellMarginPoints(right),
-            ReadCellMarginPoints(bottom),
-            ReadCellMarginPoints(left),
+            ReadDxaWidth(top),
+            ReadDxaWidth(right),
+            ReadDxaWidth(bottom),
+            ReadDxaWidth(left),
             (string?)top?.Attribute(WordprocessingNamespace + "w"),
             (string?)right?.Attribute(WordprocessingNamespace + "w"),
             (string?)bottom?.Attribute(WordprocessingNamespace + "w"),
@@ -837,18 +840,6 @@ internal sealed partial class DocxReader
             margins.BottomValue is not null ||
             margins.LeftValue is not null;
     }
-
-    private static double? ReadCellMarginPoints(XElement? margin)
-    {
-        string? type = (string?)margin?.Attribute(WordprocessingNamespace + "type");
-        if (type is not null && !type.Equals("dxa", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        return ReadTwipsAttribute(margin, WordprocessingNamespace + "w");
-    }
-
 
     private static IReadOnlyList<DocxTableCellBorder> ReadTableCellBorders(XElement? cellProperties)
     {
@@ -1045,22 +1036,5 @@ internal sealed partial class DocxReader
             edge.Equals("bottom", StringComparison.OrdinalIgnoreCase) ||
             edge.Equals("left", StringComparison.OrdinalIgnoreCase) ||
             edge.Equals("right", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static double? ReadTableRowHeight(XElement? height)
-    {
-        if (height?.Attribute(WordprocessingNamespace + "val") is not { } value)
-        {
-            return null;
-        }
-
-        try
-        {
-            return OoxUnits.TwipsToPoints(long.Parse(value.Value, CultureInfo.InvariantCulture));
-        }
-        catch (Exception ex) when (ex is FormatException or OverflowException)
-        {
-            throw new InvalidDataException("Malformed DOCX table row height.", ex);
-        }
     }
 }

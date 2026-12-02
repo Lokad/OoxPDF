@@ -189,7 +189,7 @@ internal sealed partial class DocxReader
         return new DocxTableStyleProperties(
             ReadTableLayoutValue(tableProperties),
             ReadPreferredWidth(tableWidth),
-            ReadDxaWidth(tableIndent),
+            ReadDxaWidth(tableIndent, allowNegativeMeasure: true),
             (string?)tableIndent?.Attribute(WordprocessingNamespace + "w"),
             (string?)tableIndent?.Attribute(WordprocessingNamespace + "type"),
             ReadDxaWidth(tableCellSpacing),

@@ -549,9 +549,9 @@ internal sealed partial class DocxReader
         return new DocxNumberingIndent(
             ReadLogicalStartTwips(indent),
             ReadLogicalEndTwips(indent),
-            ReadTwipsAttribute(indent, WordprocessingNamespace + "firstLine", TwipsAttributeSyntax.UnsignedMeasure),
-            ReadTwipsAttribute(indent, WordprocessingNamespace + "hanging", TwipsAttributeSyntax.UnsignedMeasure),
-            ReadTwipsAttribute(numberingTab, WordprocessingNamespace + "pos", TwipsAttributeSyntax.SignedMeasure),
+            ReadTwipsAttribute(indent, WordprocessingNamespace + "firstLine"),
+            ReadTwipsAttribute(indent, WordprocessingNamespace + "hanging"),
+            ReadTwipsAttribute(numberingTab, WordprocessingNamespace + "pos", allowNegativeMeasure: true),
             ReadLogicalStartValue(indent),
             ReadLogicalEndValue(indent),
             (string?)indent?.Attribute(WordprocessingNamespace + "firstLine"),
