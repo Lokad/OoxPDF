@@ -26,13 +26,19 @@ internal static class OoxUnits
         return ReadUniversalTwipsMeasure(value.AsSpan(), allowNegativeMeasure);
     }
 
-    public static long? ReadUniversalTwipsMeasure(ReadOnlySpan<char> measure, bool allowNegativeMeasure = false)
+    public static long? ReadUniversalTwipsMeasure(ReadOnlySpan<char> measure, bool allowNegativeMeasure = false) =>
+        ReadUniversalMeasure(measure, (decimal)TwipsPerPoint, allowNegativeMeasure);
+
+    public static long? ReadUniversalCoordinateEmus(ReadOnlySpan<char> measure) =>
+        ReadUniversalMeasure(measure, (decimal)EmusPerInch / (decimal)PointsPerInch, allowNegativeMeasure: true);
+
+    private static long? ReadUniversalMeasure(ReadOnlySpan<char> measure, decimal unitsPerPoint, bool allowNegativeMeasure)
     {
         if (!HasUniversalMeasureSyntax(measure, allowNegativeMeasure)) return null;
 
         try
         {
-            return ReadPhysicalMeasure(measure, (decimal)TwipsPerPoint);
+            return ReadPhysicalMeasure(measure, unitsPerPoint);
         }
         catch (InvalidDataException)
         {

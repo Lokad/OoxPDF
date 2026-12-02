@@ -28,12 +28,12 @@ internal sealed partial class PptxSceneBuilder
         // A declared zero child size disables scaling and keeps the remaining transform.
         bool unscaledChildSize = childWidth == 0L && childHeight == 0L;
         return new PptxSceneGroupTransform(
-            OoxXml.ParseOptionalLong(offset, "x", 0L),
-            OoxXml.ParseOptionalLong(offset, "y", 0L),
+            OoxXml.ParseOptionalLong(offset, "x", 0L, allowPhysicalCoordinate: true),
+            OoxXml.ParseOptionalLong(offset, "y", 0L, allowPhysicalCoordinate: true),
             width,
             height,
-            OoxXml.ParseOptionalLong(childOffset, "x", 0L),
-            OoxXml.ParseOptionalLong(childOffset, "y", 0L),
+            OoxXml.ParseOptionalLong(childOffset, "x", 0L, allowPhysicalCoordinate: true),
+            OoxXml.ParseOptionalLong(childOffset, "y", 0L, allowPhysicalCoordinate: true),
             unscaledChildSize ? 1d : width / (double)Math.Max(1L, childWidth),
             unscaledChildSize ? 1d : height / (double)Math.Max(1L, childHeight),
             transform.Attribute("rot") is { } rotation ? long.Parse(rotation.Value, CultureInfo.InvariantCulture) / 60000d : 0d,

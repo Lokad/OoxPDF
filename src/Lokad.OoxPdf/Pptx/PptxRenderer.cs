@@ -193,8 +193,8 @@ internal sealed partial class PptxRenderer
         bool flipVertical = OoxXml.ParseOptionalBool(transform, "flipV");
 
         return new ShapeBounds(
-            OoxXml.ParseRequiredLong(offset, "x", "PPTX shape"),
-            OoxXml.ParseRequiredLong(offset, "y", "PPTX shape"),
+            OoxXml.ParseRequiredLong(offset, "x", "PPTX shape", allowPhysicalCoordinate: true),
+            OoxXml.ParseRequiredLong(offset, "y", "PPTX shape", allowPhysicalCoordinate: true),
             OoxXml.ParseRequiredLong(extents, "cx", "PPTX shape"),
             OoxXml.ParseRequiredLong(extents, "cy", "PPTX shape"),
             rotationDegrees,

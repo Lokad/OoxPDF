@@ -439,8 +439,8 @@ internal sealed partial class PptxSceneBuilder
         }
 
         return new PptxSceneBounds(
-            OoxXml.ParseOptionalLong(offset, "x", 0L),
-            OoxXml.ParseOptionalLong(offset, "y", 0L),
+            OoxXml.ParseOptionalLong(offset, "x", 0L, allowPhysicalCoordinate: true),
+            OoxXml.ParseOptionalLong(offset, "y", 0L, allowPhysicalCoordinate: true),
             OoxXml.ParseOptionalLong(extents, "cx", 0L),
             OoxXml.ParseOptionalLong(extents, "cy", 0L),
             transform.Attribute("rot") is { } rotation ? long.Parse(rotation.Value, CultureInfo.InvariantCulture) / 60000d : 0d,

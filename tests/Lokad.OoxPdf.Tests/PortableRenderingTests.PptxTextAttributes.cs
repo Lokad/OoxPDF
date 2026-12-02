@@ -10,6 +10,64 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PortableRenderingTests
 {
+    public static void PptxPhysicalTransformOffsetsKeepGroupPictureAndCaption()
+    {
+        const string name = "pptx-ladder-08-grouped-picture-caption.pptx";
+        const string caption = "Public caption";
+        using FileStream source = File.OpenRead(Case(name));
+        PdfPage integer = Render(source);
+        source.Position = 0;
+        using var physical = new MemoryStream();
+        source.CopyTo(physical);
+        using (var archive = new ZipArchive(physical, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            const string slidePath = "ppt/slides/slide1.xml";
+            ZipArchiveEntry entry = archive.GetEntry(slidePath)!;
+            XDocument slide;
+            using (Stream part = entry.Open())
+                slide = XDocument.Load(part);
+            XElement group = slide.Descendants(PresentationNamespace + "grpSp").Single();
+            XElement groupTransform = group.Element(PresentationNamespace + "grpSpPr")!.Element(DrawingNamespace + "xfrm")!;
+            SetOffset(groupTransform.Element(DrawingNamespace + "off")!, "210pt", "1.75in");
+            SetOffset(groupTransform.Element(DrawingNamespace + "chOff")!, "124pt", "96pt");
+            SetOffset(ChildOffset("pic"), "5.08cm", "8pc");
+            SetOffset(ChildOffset("sp"), "124pt", "14pi");
+
+            entry.Delete();
+            using Stream output = archive.CreateEntry(slidePath).Open();
+            slide.Save(output);
+
+            XElement ChildOffset(string localName) => group.Elements(PresentationNamespace + localName).Single()
+                .Element(PresentationNamespace + "spPr")!.Element(DrawingNamespace + "xfrm")!
+                .Element(DrawingNamespace + "off")!;
+        }
+
+        physical.Position = 0;
+        PdfPage measured = Render(physical);
+        TestAssert.Equal(integer.Content, measured.Content);
+        ReadPaintedSourceLabel(measured, caption);
+        TestAssert.Contains("/" + measured.Images.Single().ResourceName + " Do", measured.Content);
+        PdfContentValidator.ValidatePage(measured, 0, default);
+        TestAssert.Equal(-1588L, OoxUnits.ReadUniversalCoordinateEmus("-0.125pt"));
+
+        static void SetOffset(XElement offset, string x, string y)
+        {
+            offset.SetAttributeValue("x", x);
+            offset.SetAttributeValue("y", y);
+        }
+
+        static PdfPage Render(Stream input)
+        {
+            using var package = OoxPackage.Open(input, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage page = new PptxRenderer(new PinnedResolver())
+                .RenderPagesAsync(new PptxReader().Read(package, default), package, diagnostics.Add, default)
+                .ToBlockingEnumerable().Single();
+            TestAssert.Equal(0, diagnostics.Count);
+            return page;
+        }
+    }
+
     public static void PptxInvalidParagraphLevelsKeepShapeAndCellContent()
     {
         foreach (bool table in new[] { false, true })

@@ -145,7 +145,7 @@ internal static class OoxXml
                 ? thousandths / 100000d : defaultValue;
     }
 
-    public static long ParseRequiredLong(XElement element, XName name, string feature)
+    public static long ParseRequiredLong(XElement element, XName name, string feature, bool allowPhysicalCoordinate = false)
     {
         string? value = (string?)element.Attribute(name);
         if (value is null)
@@ -155,7 +155,7 @@ internal static class OoxXml
 
         try
         {
-            return long.Parse(value, CultureInfo.InvariantCulture);
+            return ParseLongValue(value, allowPhysicalCoordinate);
         }
         catch (Exception ex) when (ex is FormatException or OverflowException)
         {
@@ -163,7 +163,7 @@ internal static class OoxXml
         }
     }
 
-    public static long ParseOptionalLong(XElement element, string name, long defaultValue)
+    public static long ParseOptionalLong(XElement element, string name, long defaultValue, bool allowPhysicalCoordinate = false)
     {
         if (element.Attribute(name) is not { } attribute)
         {
@@ -172,13 +172,17 @@ internal static class OoxXml
 
         try
         {
-            return long.Parse(attribute.Value, CultureInfo.InvariantCulture);
+            return ParseLongValue(attribute.Value, allowPhysicalCoordinate);
         }
         catch (Exception ex) when (ex is FormatException or OverflowException)
         {
             throw new InvalidDataException("Malformed attribute [" + name + "].", ex);
         }
     }
+
+    private static long ParseLongValue(string value, bool allowPhysicalCoordinate) =>
+        (allowPhysicalCoordinate ? OoxUnits.ReadUniversalCoordinateEmus(value.AsSpan().Trim()) : null)
+        ?? long.Parse(value, CultureInfo.InvariantCulture);
 
     public static long ReadOptionalLong(XElement? element, string name, long defaultValue)
     {
