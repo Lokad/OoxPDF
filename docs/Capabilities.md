@@ -70,10 +70,11 @@ preferred width uses automatic sizing.
 Standalone tables also apply the first row's indent and fixed-layout exceptions
 to the whole grid.
 An authored row height without a rule is a minimum height.
-Direct `w:hideMark` suppresses an empty end marker's line in an ordinary
-unmerged cell. A preceding paragraph keeps its text and paragraph spacing.
-Cell padding and row height declarations still apply. A bookmark on the
-marker follows the cell's placed insertion point, including in a split row.
+In an ordinary unmerged cell, direct `w:hideMark` suppresses the empty
+final line and preserves preceding text and spacing, cell padding, and row
+heights. An empty locked page counter contributes no line height in a
+supported hidden end marker or a terminal mark after a nested table. A
+bookmark follows the cell's insertion point, including in a split row.
 On a continuation, a fitting unsplittable body row can take precedence over a
 repeated heading when there is room for the row alone.
 In unequal columns, a fitting unsplittable row can skip a narrower column when
