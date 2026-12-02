@@ -217,7 +217,8 @@ internal sealed partial class PptxRenderer
         return tabList
             .Elements(DrawingNamespace + "tab")
             .Where(tab => tab.Attribute("pos") is not null)
-            .Select(tab => new PptxTabStop(OoxUnits.EmuToPoints(long.Parse(tab.Attribute("pos")!.Value, CultureInfo.InvariantCulture)),
+            .Select(tab => new PptxTabStop(OoxUnits.EmuToPoints(
+                    OoxXml.ParseRequiredLong(tab, "pos", "PPTX tab stop", allowPhysicalCoordinate: true)),
                 (string?)tab.Attribute("algn") == "r"))
             .OrderBy(tab => tab.Position)
             .ToArray();
@@ -227,7 +228,7 @@ internal sealed partial class PptxRenderer
     {
         string? value = (string?)(paragraphProperties?.Attribute("defTabSz") ?? defaultParagraphProperties?.Attribute("defTabSz"));
         const int defaultTabStopEmus = 914400;
-        int size = int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int authored) && authored > 0
+        long size = OoxUnits.ReadCoordinateEmus(value) is { } authored && authored is > 0 and <= int.MaxValue
             ? authored : defaultTabStopEmus;
         return OoxUnits.EmuToPoints(size);
     }

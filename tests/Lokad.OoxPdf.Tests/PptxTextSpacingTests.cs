@@ -24,6 +24,8 @@ internal static class PptxTextSpacingTests
     {
         var page = RenderTabProbe(ExplicitTabStop + TabProbeRun(TabbedText));
         AssertTabPosition(page, 216d);
+        string physicalStop = ExplicitTabStop.Replace("1828800", "144pt", StringComparison.Ordinal);
+        TestAssert.Equal(page.Content, RenderTabProbe(physicalStop + TabProbeRun(TabbedText)).Content);
 
         // A matrix at the tab stop can belong to another glyph.
         var decoy = RenderTabProbe(TabProbeRun("A"), leftEmu: 2743200);
@@ -46,9 +48,16 @@ internal static class PptxTextSpacingTests
         AssertTabPosition(RenderTabProbe("<a:pPr/>" + TabProbeRun(TabbedText), listStyle: inherited), 96d);
         AssertTabPosition(RenderTabProbe("""<a:pPr defTabSz="508000"/>""" + TabProbeRun(TabbedText), listStyle: inherited), 112d);
         AssertTabPosition(RenderTabProbe("""<a:pPr defTabSz="0"/>""" + TabProbeRun(TabbedText)), 144d);
+        string physicalInherited = inherited.Replace("304800", "24pt", StringComparison.Ordinal);
+        AssertTabPosition(RenderTabProbe("<a:pPr/>" + TabProbeRun(TabbedText), listStyle: physicalInherited), 96d);
 
         const string withExplicit = """<a:pPr defTabSz="304800"><a:tabLst><a:tab pos="381000" algn="l"/></a:tabLst></a:pPr>""";
-        var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(RenderTabProbe(withExplicit + TabProbeRun("A\tB\tC")), "ABC");
+        string tabbed = TabProbeRun("A\tB\tC");
+        var page = RenderTabProbe(withExplicit + tabbed);
+        string physical = withExplicit.Replace("304800", "24pt", StringComparison.Ordinal)
+            .Replace("381000", "30pt", StringComparison.Ordinal);
+        TestAssert.Equal(page.Content, RenderTabProbe(physical + tabbed).Content);
+        var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, "ABC");
         TestAssert.Equal(3, glyphs.Count);
         TestAssert.True(Math.Abs(glyphs[1].Origin.X - 102d) < .002d && Math.Abs(glyphs[2].Origin.X - 120d) < .002d,
             "The explicit first stop takes precedence and subsequent tabs use the authored grid.");
