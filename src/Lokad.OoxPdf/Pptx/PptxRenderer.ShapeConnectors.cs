@@ -95,10 +95,7 @@ internal sealed partial class PptxRenderer
         double uy = dy / length;
         double nx = -uy;
         double ny = ux;
-        // Office fills stealth-tailed straight bodies at line width with separate
-        // 6pt marker polygons (compact ops: 1pt body rect plus marker quad, not a 6pt
-        // body); union bboxes misled once here, compare subpaths instead.
-        double half = lineWidth / 2d;
+        // The shaft uses the line width. The markers have their own dimensions.
         double headInset = headEnd.Kind == PptxSceneLineEndKind.Stealth
             ? GetStraightStealthLineEndLength(lineWidth, headEnd) * OfficeStraightStealthLineEndNotchFactor
             : 0d;
@@ -109,9 +106,10 @@ internal sealed partial class PptxRenderer
         double startY = y1 + uy * headInset;
         double endX = x2 - ux * tailInset;
         double endY = y2 - uy * tailInset;
-
         if (Distance(startX, startY, endX, endY) > 0.001d)
         {
+            // Match the marker winding in the nonzero fill. Crossed insets reverse the shaft.
+            double half = (headInset + tailInset <= length ? -0.5d : 0.5d) * lineWidth;
             graphics.AppendPolygonPath(
             [
                 (startX + nx * half, startY + ny * half),

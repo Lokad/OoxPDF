@@ -92,10 +92,22 @@ internal static class PptxCompositionTests
         OoxPdfConverter.Convert(input, output);
 
         string pdf = File.ReadAllText(output, Encoding.ASCII);
-        // Office fills stealth-tailed straight bodies (1pt and 2pt fill 6pt wide); stroked lines stay legacy for transformed shapes.
         TestAssert.DoesNotContain(" l S", pdf);
-        TestAssert.Contains("0.184 0.522 0.416 rg", pdf);
-
+        // Both contours follow the same winding in the single nonzero fill.
+        TestAssert.Contains("""
+            0.184 0.522 0.416 rg
+            94.488 421.39 m
+            279.465 421.39 l
+            279.465 422.39 l
+            94.488 422.39 l
+            h
+            283.465 421.89 m
+            277.465 424.89 l
+            279.465 421.89 l
+            277.465 418.89 l
+            h
+            f
+            """.ReplaceLineEndings("\n"), pdf.ReplaceLineEndings("\n"));
     }
 
     public static void PptxGarbageGradientVectorDiagnosesAndKeepsSiblings()
