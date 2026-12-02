@@ -176,6 +176,18 @@ internal sealed partial class PptxRenderer
                         series[seriesIndex].FormatCode, effectiveOptions, categoryLabelIndex, seriesNames);
                     if (!string.IsNullOrEmpty(label))
                     {
+                        // Hard breaks in automatic labels use the same baselines
+                        // and placement as authored rich rows.
+                        if (effectiveOptions.CustomTextRuns.Count == 0 && label.AsSpan().IndexOfAny('\r', '\n') >= 0)
+                        {
+                            effectiveOptions = effectiveOptions with
+                            {
+                                CustomTextRuns = label.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n')
+                                    .Select((line, index) => new ChartTextRunOverride(line, default, LineIndex: index))
+                                    .Where(run => run.Text.Length != 0).ToArray()
+                            };
+                        }
+
                         ChartSeriesFill? keyFill = effectiveOptions.ShowLegendKey
                             ? ResolveBarPointFill(theme, colorMap, chartPalette, seriesIndex, category, denseValueSeries.Count, varyColors, seriesFills, legendPointFills, values.Count,
                                 value - (stacked ? 0d : categoryPlacement?.CrossingValue ?? 0d), barOptions.InvertsNegativePoint(seriesIndex, category)) : null;

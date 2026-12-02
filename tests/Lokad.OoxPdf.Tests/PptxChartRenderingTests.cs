@@ -1533,6 +1533,63 @@ internal static class PptxChartRenderingTests
         TestAssert.True(collector.Diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_CHART"), "Scatter charts with chart-wide manual data-label layout should not emit unsupported chart diagnostics.");
     }
 
+    public static void PptxHorizontalBarDataLabelSeparatorPreservesExplicitLines()
+    {
+        const string chartPart = "ppt/charts/chart1.xml";
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-11-chart-bar-clustered-port.pptx"),
+            "9659FE5E168A7DF196D879D79C2E126D6624360BD40A9ECD75B898D7BCAEEF55");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        PdfPage automatic = Render("\n", rich: false);
+        PdfPage richControl = Render("\n", rich: true);
+        PdfPage space = Render(" ", rich: false);
+
+        TestAssert.Equal(richControl.Content, automatic.Content);
+        string[] components = ["Engineering", "45", "Sales", "32"];
+        var multiline = PortableRenderingTests.ReadPaintedSourceLabels(automatic, components, fontPrefix: "CBD");
+        var singleLine = PortableRenderingTests.ReadPaintedSourceLabels(space, components, fontPrefix: "CBD");
+        for (int i = 0; i < components.Length; i += 2)
+        {
+            TestAssert.True(multiline[i][0].Origin.Y - multiline[i + 1][0].Origin.Y > 1d,
+                "The category and value use separate baselines in both horizontal positions.");
+            TestAssert.True(Math.Abs(singleLine[i][0].Origin.Y - singleLine[i + 1][0].Origin.Y) < .001d,
+                "An explicit space keeps both components on one baseline.");
+        }
+        PdfContentValidator.ValidatePage(automatic, 0, default);
+
+        PdfPage Render(string separator, bool rich)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, chartPart, chart =>
+            {
+                XElement series = chart.Descendants(c + "barChart").Single().Element(c + "ser")!;
+                series.Element(c + "cat")!.AddBeforeSelf(new XElement(c + "dLbls",
+                    Point(0, "inBase", "Engineering", "45"),
+                    Point(1, "ctr", "Sales", "32"),
+                    ComponentFlags(visible: false)));
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, resolver);
+
+            XElement Point(int index, string position, string category, string value) =>
+                new(c + "dLbl", new XElement(c + "idx", new XAttribute("val", index)),
+                    rich ? new XElement(c + "tx", new XElement(c + "rich", new XElement(a + "bodyPr"), new XElement(a + "lstStyle"),
+                        new XElement(a + "p", new XElement(a + "r", new XElement(a + "t", category)), new XElement(a + "br"),
+                            new XElement(a + "r", new XElement(a + "t", value))))) : null,
+                    new XElement(c + "txPr", new XElement(a + "bodyPr"), new XElement(a + "lstStyle"),
+                        new XElement(a + "p", new XElement(a + "pPr", new XElement(a + "defRPr", new XAttribute("sz", 1200),
+                            new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "000000"))),
+                            new XElement(a + "latin", new XAttribute("typeface", "Calibri")))))),
+                    new XElement(c + "dLblPos", new XAttribute("val", position)),
+                    ComponentFlags(visible: true), new XElement(c + "separator", separator));
+        }
+
+        IEnumerable<XElement> ComponentFlags(bool visible) =>
+            new[] { "showLegendKey", "showVal", "showCatName", "showSerName", "showPercent", "showBubbleSize" }
+                .Select(name => new XElement(c + name, new XAttribute("val", visible && (name is "showVal" or "showCatName") ? 1 : 0)));
+    }
+
     public static void PptxSyntheticBarChartRendersLegendKeyOnlyDataLabels()
     {
         AssertLegendKeyOnlyDataLabels("""
