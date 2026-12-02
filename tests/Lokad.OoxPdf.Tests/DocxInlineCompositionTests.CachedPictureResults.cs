@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -263,6 +264,51 @@ internal static partial class DocxInlineCompositionTests
                 spacing.SetAttributeValue(w + "after", markerAfter);
                 marker.AddBeforeSelf(CreateEndCellTextParagraph(w, cellText, prefixAfter));
             });
+    }
+
+    public static void DocxEmptyLockedFieldKeepsHiddenTerminalCellMarkOnFirstPage()
+    {
+        const string cellText = "Cell content.";
+        const string following = "Following prose.";
+        const string cachedText = "Saved.";
+        XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        using var donor = ZipFile.OpenRead(NestedMathCasePath("locked-page-field-edges.docx"));
+        using var part = donor.GetEntry("word/document.xml")!.Open();
+        var empty = XDocument.Load(part).Descendants(w + "fldSimple")
+            .Single(field => (string?)field.Attribute(w + "instr") == " PAGE " && !field.HasElements);
+        TestAssert.Equal("1", (string?)empty.Attribute(w + "fldLock"));
+        var live = new XElement(empty);
+        live.SetAttributeValue(w + "fldLock", null);
+        var cached = new XElement(empty);
+        cached.Add(new XElement(w + "r", new XElement(w + "t", cachedText)));
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(resolver, mode, CachedMathGeometry(mode));
+            var authored = Render(null, out var authoredDiagnostics);
+            var edited = Render(empty, out var editedDiagnostics);
+            AssertMathContentControlPages(authored, edited);
+            TestAssert.True(authoredDiagnostics.SequenceEqual(editedDiagnostics),
+                "A locked empty field leaves the original rendering diagnostics in place.");
+            var page = edited.Single();
+            PortableRenderingTests.ReadPaintedSourceLabels(page, [cellText, following]);
+            TestAssert.Contains("/" + page.Images.Single().ResourceName + " Do", page.Content);
+            TestAssert.Equal(ReadPictureBounds(authored.Single()).Single().Bounds, ReadPictureBounds(page).Single().Bounds);
+            TestAssert.Equal("ratetimeratetime", string.Concat(ReadPaint(page, mathOnly: true)
+                .Select(show => show.Text)).Normalize(NormalizationForm.FormKC));
+
+            TestAssert.True(Render(live, out _).Any(p => ReadPaint(p).Any(show => show.Text is "1" or "2" or "3")),
+                "An unlocked field keeps its live page value.");
+            TestAssert.Contains(cachedText, string.Concat(Render(cached, out _).Select(DocxPageFootnoteNumberingTests.DecodeText)));
+
+            PdfPage[] Render(XElement? field, out List<OoxPdfDiagnostic> diagnostics) =>
+                RenderEndCellMarker(renderer, mode, 168, true, withBookmark: false, out diagnostics, (marker, word) =>
+                {
+                    marker.AddBeforeSelf(CreateEndCellTextParagraph(word, cellText, after: 0));
+                    if (field is not null) marker.Add(new XElement(field));
+                });
+        }
     }
 
     public static void DocxBookmarkedHiddenTerminalCellMarkFollowsItsOwnCellContent()
