@@ -1658,6 +1658,60 @@ internal static partial class PptxShapesTests
         PdfContentValidator.ValidatePage(page, 0, default);
     }
 
+    public static void PptxAuthoredBlockArcsUseAngularContours()
+    {
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-shape-adjust-port-c.pptx"),
+            "38AEC27340B554197156AEF0A0026D6175B078F8B75AC02244D8E50D7B8CC4C4");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        const string point = @" [-0-9.]+ [-0-9.]+";
+        const string move = @"[-0-9.]+ [-0-9.]+ m";
+        string curve = $@"(?:{point}){{3}} c";
+        string content = Render();
+        var paths = Regex.Matches(content, $@"(?<path>{move}{curve}{point} l{curve} h) f\*");
+        TestAssert.Equal(2, paths.Count);
+        // The PowerPoint outlines preserve both tiny sweeps and the radial joins.
+        double[][] outerAndInner = [[180d, 432.348d, 153.749d, 432.355d], [354.998d, 432.095d, 328.745d, 432.129d]];
+        for (int i = 0; i < paths.Count; i++)
+        {
+            string path = paths[i].Groups["path"].Value;
+            double[] values = Regex.Matches(path, @"[-0-9.]+").Select(number =>
+                double.Parse(number.Value, CultureInfo.InvariantCulture)).ToArray();
+            double[] endpoints = [values[0], values[1], values[8], values[9]];
+            for (int coordinate = 0; coordinate < endpoints.Length; coordinate++)
+                TestAssert.True(Math.Abs(endpoints[coordinate] - outerAndInner[i][coordinate]) < 0.006d,
+                    "The arc endpoint must retain its authored ray and radius.");
+            TestAssert.Contains(path + " S", content);
+        }
+
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        PptxInheritanceFixture.Edit(source, "ppt/slides/slide1.xml", slide =>
+        {
+            var arcs = slide.Descendants(a + "prstGeom").Where(geometry => (string?)geometry.Attribute("prst") == "blockArc").ToArray();
+            WriteGuides(arcs[0], 2220000, 2220000, 25000);
+            WriteGuides(arcs[1], 5400000, 16200000, 50000);
+
+            void WriteGuides(XElement arc, int start, int end, int thickness)
+            {
+                var values = new[] { start, end, thickness };
+                foreach (var (guide, index) in arc.Descendants(a + "gd").Select((guide, index) => (guide, index)))
+                    guide.SetAttributeValue("fmla", "val " + values[index].ToString(CultureInfo.InvariantCulture));
+            }
+        });
+        string boundary = Render();
+        TestAssert.True(Regex.IsMatch(boundary, $@"{move}(?:{curve}){{4}}{point} l(?:{curve}){{4}} h f\*"),
+            "Equal guides make one full turn around both ellipses.");
+        TestAssert.True(Regex.IsMatch(boundary, $@"282\.5 380 m(?:{curve}){{2}} 282\.5 432\.5 l h f\*"),
+            "A collapsed inner radius closes the sector at the center.");
+
+        string Render()
+        {
+            using var input = TestFixtures.CreateZipPackage(source);
+            PdfPage page = PptxTests.RenderSingleSlidePage(input, resolver);
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return Regex.Replace(page.Content, @"\s+", " ");
+        }
+    }
+
     public static void PptxAuthoredCurvedPresetsKeepPaintContours()
     {
         var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-shape-adjust-port-d.pptx"),

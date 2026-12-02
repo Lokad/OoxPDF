@@ -280,6 +280,7 @@
     "=PptxChevronAdjustmentsSharePaintOutline",
     "=PptxAuthoredShapeAdjustmentsKeepPaintContours",
     "=PptxPentagonHorizontalGuidesSharePaintContour",
+    "=PptxAuthoredBlockArcsUseAngularContours",
     "=PptxAuthoredCurvedPresetsKeepPaintContours",
     "PptxSyntheticShapesProduceDrawingOperators",
     "PptxSyntheticFilledStrokedShapeRepeatsSlideClipBeforeFill",

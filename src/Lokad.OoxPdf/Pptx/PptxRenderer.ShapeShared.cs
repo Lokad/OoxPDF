@@ -51,6 +51,9 @@ internal sealed partial class PptxRenderer
             case "leftBrace":
                 AppendLeftBracePath(graphics, x, y, width, height, adjustments);
                 return true;
+            case "blockArc":
+                AppendBlockArcPath(graphics, x, y, width, height, adjustments);
+                return true;
             case "donut":
                 double shortSide = Math.Min(width, height);
                 double inset = ReadShortSidePresetInset(shortSide, shortSide / 2d, adjustments, "adj", shortSide / 4d);
@@ -93,12 +96,8 @@ internal sealed partial class PptxRenderer
         double radiusX = width * scale;
         double radiusY = halfHeight * scale;
         double halfSweep = Math.Atan2(1d, thickness + scale - 1d);
-        double start = halfSweep - Math.PI;
-        double firstSweep = -Math.Min(quarterTurn, 2d * halfSweep);
-        AppendEllipseParameterArcSegment(graphics, innerCenter, middleY, radiusX, radiusY, start, firstSweep, moveToStart: false);
-        double remainder = -2d * halfSweep - firstSweep;
-        if (remainder < 0d)
-            AppendEllipseParameterArcSegment(graphics, innerCenter, middleY, radiusX, radiusY, start + firstSweep, remainder, moveToStart: false);
+        AppendBoundedEllipseParameterArc(graphics, innerCenter, middleY, radiusX, radiusY,
+            halfSweep - Math.PI, -2d * halfSweep, moveToStart: false);
         graphics.ClosePath();
     }
 
@@ -123,6 +122,37 @@ internal sealed partial class PptxRenderer
         graphics.LineTo(x + radiusX, top - radiusY);
         AppendEllipseParameterArcSegment(graphics, right, top - radiusY, radiusX, radiusY, Math.PI, quarterTurn, moveToStart: false);
         // Fill and clip operators implicitly close the path. The stroke stays open.
+    }
+
+    private static void AppendBlockArcPath(PdfGraphicsBuilder graphics, double x, double y, double width, double height,
+        IReadOnlyDictionary<string, double>? adjustments)
+    {
+        // ECMA-376 defines the sweep in visual angles, independently for each ellipse.
+        (double angle, double sweep) = ReadPresetArcAngles(adjustments, defaultStartGuide: 10800000d);
+        double radiusX = width / 2d;
+        double radiusY = height / 2d;
+        double centerX = x + radiusX;
+        double centerY = y + radiusY;
+        double inset = Math.Min(width, height) * (ReadClampedPolygonAdjustment(adjustments, "adj3", 50000d,
+            defaultAdjustment: 25000d) / 100000d);
+
+        (double outerStart, double outerSweep) = ReadEllipseParameterArc(angle, sweep, radiusX, radiusY);
+        AppendBoundedEllipseParameterArc(graphics, centerX, centerY, radiusX, radiusY, outerStart, outerSweep, moveToStart: true);
+
+        double innerRadiusX = radiusX - inset;
+        double innerRadiusY = radiusY - inset;
+        if (innerRadiusX > 0d && innerRadiusY > 0d)
+        {
+            (double innerStart, double innerSweep) = ReadEllipseParameterArc(angle + sweep, -sweep, innerRadiusX, innerRadiusY);
+            graphics.LineTo(centerX + innerRadiusX * Math.Cos(innerStart), centerY - innerRadiusY * Math.Sin(innerStart));
+            AppendBoundedEllipseParameterArc(graphics, centerX, centerY, innerRadiusX, innerRadiusY,
+                innerStart, innerSweep, moveToStart: false);
+        }
+        else
+        {
+            graphics.LineTo(centerX, centerY);
+        }
+        graphics.ClosePath();
     }
 
     private static void StrokeShapePatternFill(

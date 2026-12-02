@@ -359,12 +359,13 @@ internal sealed partial class PptxRenderer
     }
 
     private static (double StartDegrees, double SweepDegrees) ReadPresetArcAngles(
-        IReadOnlyDictionary<string, double>? presetAdjustments)
+        IReadOnlyDictionary<string, double>? presetAdjustments,
+        double defaultStartGuide = OfficePresetArcDefaultStartGuide)
     {
         // The arc preset pins each guide to [0, 21599999] and adds one turn
         // only when end <= start. This also bounds stroke construction to four
         // segments. Invalid numeric literals retain the preset's default angle.
-        double start = ReadAngle("adj1", OfficePresetArcDefaultStartGuide);
+        double start = ReadAngle("adj1", defaultStartGuide);
         double end = ReadAngle("adj2", OfficePresetArcDefaultEndGuide);
         double sweep = end - start;
         return (start, sweep > 0d ? sweep : sweep + 360d);
@@ -423,9 +424,20 @@ internal sealed partial class PptxRenderer
 
     private static void AppendEllipseArcSegment(PdfGraphicsBuilder graphics, double centerX, double centerY, double radiusX, double radiusY, double startDegrees, double sweepDegrees, bool moveToStart)
     {
+        (double start, double sweep) = ReadEllipseParameterArc(startDegrees, sweepDegrees, radiusX, radiusY);
+        AppendEllipseParameterArcSegment(graphics, centerX, centerY, radiusX, radiusY, start, sweep, moveToStart);
+    }
+
+    private static (double Start, double Sweep) ReadEllipseParameterArc(double startDegrees, double sweepDegrees,
+        double radiusX, double radiusY)
+    {
         double start = ConvertVisualAngleToEllipseParameter(startDegrees, radiusX, radiusY);
+        if (Math.Abs(sweepDegrees) == 360d)
+            return (start, Math.CopySign(Math.Tau, sweepDegrees));
         double end = ConvertVisualAngleToEllipseParameter(startDegrees + sweepDegrees, radiusX, radiusY);
         double sweep = end - start;
+        if (sweep == 0d)
+            return (start, 0d);
         if (sweepDegrees >= 0d)
         {
             while (sweep <= 0d)
@@ -440,7 +452,22 @@ internal sealed partial class PptxRenderer
                 sweep -= Math.Tau;
             }
         }
-        AppendEllipseParameterArcSegment(graphics, centerX, centerY, radiusX, radiusY, start, sweep, moveToStart);
+        return (start, sweep);
+    }
+
+    private static void AppendBoundedEllipseParameterArc(PdfGraphicsBuilder graphics, double centerX, double centerY,
+        double radiusX, double radiusY, double start, double sweep, bool moveToStart)
+    {
+        double remaining = Math.Abs(sweep);
+        do
+        {
+            double span = Math.Min(remaining, Math.PI / 2d);
+            double signedSpan = Math.CopySign(span, sweep);
+            AppendEllipseParameterArcSegment(graphics, centerX, centerY, radiusX, radiusY, start, signedSpan, moveToStart);
+            moveToStart = false;
+            start += signedSpan;
+            remaining -= span;
+        } while (remaining > 0d);
     }
 
     private static void AppendEllipseParameterArcSegment(PdfGraphicsBuilder graphics, double centerX, double centerY,
