@@ -3717,6 +3717,7 @@
     "DocxMathContentControls",
     "DocxMathCustomXml",
     "=DocxMathExplicitNoHighlightPreservesComposedFooterFractions",
+    "=DocxMathDisabledControlDirectionPreservesStyledCellFraction",
     "=DocxMathInactiveControlBorderPreservesComposedFooterFractions"
   ],
   "font-canonical-names": [

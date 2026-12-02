@@ -1,7 +1,11 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Fonts;
+using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -108,5 +112,44 @@ internal static partial class DocxInlineCompositionTests
             TestAssert.True(DocxMathLayout.TryGetRuns(equation, default, out var runs) && runs.All(run => run.Run.Text.FontSize == 11d),
                 "Resolved control size must not overwrite the authored child run sizes.");
         }
+    }
+
+    public static void DocxMathDisabledControlDirectionPreservesStyledCellFraction()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var (ordinary, ordinaryDiagnostics) = Render(null);
+            var (disabled, disabledDiagnostics) = Render("0");
+            AssertMathContentControlPages(ordinary, disabled);
+            TestAssert.True(ordinaryDiagnostics.SequenceEqual(disabledDiagnostics),
+                "Disabled control direction preserves the existing diagnostic disposition.");
+            var fraction = ReadMath(disabled.Single());
+            TestAssert.Equal(4, fraction.Length);
+            TestAssert.Equal("x+2y", string.Concat(fraction).Normalize(NormalizationForm.FormKC));
+
+            foreach (string value in new[] { "1", "invalid" })
+            {
+                var (fallback, diagnostics) = Render(value);
+                var page = fallback.Single();
+                TestAssert.Equal(0, ReadMath(page).Length);
+                TestAssert.True(diagnostics.Any(diagnostic => diagnostic.Id == "DOCX_UNSUPPORTED_EQUATION"),
+                    "Active and malformed control direction retain the existing unsupported equation fallback.");
+                PortableRenderingTests.ReadPaintedSourceLabels(page, ["Before inline", "after equation."]);
+            }
+
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(string? value)
+            {
+                var document = ReadMutation("CompositionProbes/fraction-control-style-24", mode, false, false,
+                    value is null ? null : (xml, w, math) => xml.Descendants(math + "ctrlPr").Single().Element(w + "rPr")!
+                        .Add(new XElement(w + "rtl", new XAttribute(w + "val", value))));
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                return (renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray(), diagnostics);
+            }
+        }
+
+        static string[] ReadMath(PdfPage page) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
+            usePageCoordinates: false, includeTextTransforms: true, honorActualText: false,
+            fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal)).Select(show => show.Text).ToArray();
     }
 }
