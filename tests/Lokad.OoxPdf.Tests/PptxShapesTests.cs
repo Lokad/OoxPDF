@@ -1658,6 +1658,29 @@ internal static partial class PptxShapesTests
         PdfContentValidator.ValidatePage(page, 0, default);
     }
 
+    public static void PptxAuthoredMoonThicknessSharesTheCurvedContour()
+    {
+        using var input = File.OpenRead(TestFixtures.PublicCasePath("pptx-ladder-06-shape-adjust-port-d.pptx"));
+        TestAssert.Equal("A842512CEBA99FCA3F32819155ACD46D5A7AE4136669FF3F81BC50CAA3D05957",
+            Convert.ToHexString(SHA256.HashData(input)));
+        input.Position = 0;
+        PdfPage page = PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
+        string content = Regex.Replace(page.Content, @"\s+", " ");
+        const string cubic = @"(?: [-0-9.]+){6} c";
+        // These are the first inner-arc endpoints in the retained PowerPoint PDF.
+        foreach (var (right, expectedX, expectedY) in new[] { ("245", 124.96d, 349.02d), ("460", 430.25d, 300.87d) })
+        {
+            Match fill = Regex.Match(content, $@"(?<path>{right} 285 m(?:{cubic}){{2}}(?: [-0-9.]+){{4}} (?<x>[-0-9.]+) (?<y>[-0-9.]+) c{cubic} h) f\*");
+            TestAssert.True(fill.Success, "The authored crescent has two outer and two inner curves.");
+            double x = double.Parse(fill.Groups["x"].Value, CultureInfo.InvariantCulture);
+            double y = double.Parse(fill.Groups["y"].Value, CultureInfo.InvariantCulture);
+            TestAssert.True(Math.Abs(x - expectedX) < 0.006d && Math.Abs(y - expectedY) < 0.006d,
+                "The inner curve must preserve the authored crescent thickness.");
+            TestAssert.Contains(fill.Groups["path"].Value + " S", content);
+        }
+        PdfContentValidator.ValidatePage(page, 0, default);
+    }
+
     private static void AssertThemedPresetPaintOutline(string fixture, string sha256, IFontResolver resolver,
         (double X, double Y)[] points)
     {

@@ -202,8 +202,9 @@ Decimal starts at zero work under the ordinary section rules. The special
 - Right-arrow fills, outlines, clips and shadows use the authored shaft and
   head adjustments. Chevron, cross and trapezoid contours use their authored
   insets, triangle contours use their authored apex position, and pentagons
-  use the authored horizontal guide with the preset vertical proportions. Five-point
-  star contours use the authored inner radius and the preset scale ratios.
+  use the authored horizontal guide with the preset vertical proportions.
+  Five-point star contours use the authored inner radius and the preset scale
+  ratios. Crescents use the authored thickness for vector fill and outline.
   Ordinary ring shapes retain their authored inner hole for vector paint.
 - Horizontal table rows can grow to fit text. A merged cell's measured height
   applies across its full row span. Following rows keep their declared heights

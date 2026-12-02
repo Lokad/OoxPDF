@@ -45,6 +45,9 @@ internal sealed partial class PptxRenderer
             case "heart":
                 AppendHeartPath(graphics, x, y, width, height);
                 return true;
+            case "moon":
+                AppendMoonPath(graphics, x, y, width, height, adjustments);
+                return true;
             case "donut":
                 double shortSide = Math.Min(width, height);
                 double inset = ReadShortSidePresetInset(shortSide, shortSide / 2d, adjustments, "adj", shortSide / 4d);
@@ -68,6 +71,31 @@ internal sealed partial class PptxRenderer
         graphics.MoveTo(center, notch);
         graphics.CurveTo(center + nearControl, upperControl, center + farControl, notch, center, y);
         graphics.CurveTo(center - farControl, notch, center - nearControl, upperControl, center, notch);
+        graphics.ClosePath();
+    }
+
+    private static void AppendMoonPath(PdfGraphicsBuilder graphics, double x, double y, double width, double height,
+        IReadOnlyDictionary<string, double>? adjustments)
+    {
+        // The ECMA-376 preset joins two ellipses at the right edge of the frame.
+        double thickness = ReadClampedPolygonAdjustment(adjustments, "adj", 87500d) / 100000d;
+        double scale = 1d + thickness * thickness / (2d * (1d - thickness));
+        double halfHeight = height / 2d;
+        double middleY = y + halfHeight;
+        double quarterTurn = Math.PI / 2d;
+        AppendEllipseParameterArcSegment(graphics, x + width, middleY, width, halfHeight, quarterTurn, quarterTurn, moveToStart: true);
+        AppendEllipseParameterArcSegment(graphics, x + width, middleY, width, halfHeight, Math.PI, quarterTurn, moveToStart: false);
+
+        double innerCenter = x + width * (thickness + scale);
+        double radiusX = width * scale;
+        double radiusY = halfHeight * scale;
+        double halfSweep = Math.Atan2(1d, thickness + scale - 1d);
+        double start = halfSweep - Math.PI;
+        double firstSweep = -Math.Min(quarterTurn, 2d * halfSweep);
+        AppendEllipseParameterArcSegment(graphics, innerCenter, middleY, radiusX, radiusY, start, firstSweep, moveToStart: false);
+        double remainder = -2d * halfSweep - firstSweep;
+        if (remainder < 0d)
+            AppendEllipseParameterArcSegment(graphics, innerCenter, middleY, radiusX, radiusY, start + firstSweep, remainder, moveToStart: false);
         graphics.ClosePath();
     }
 

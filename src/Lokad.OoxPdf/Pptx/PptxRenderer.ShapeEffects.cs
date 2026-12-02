@@ -423,48 +423,41 @@ internal sealed partial class PptxRenderer
 
     private static void AppendEllipseArcSegment(PdfGraphicsBuilder graphics, double centerX, double centerY, double radiusX, double radiusY, double startDegrees, double sweepDegrees, bool moveToStart)
     {
-        BezierSegment segment = CreateEllipseArcSegment();
+        double start = ConvertVisualAngleToEllipseParameter(startDegrees, radiusX, radiusY);
+        double end = ConvertVisualAngleToEllipseParameter(startDegrees + sweepDegrees, radiusX, radiusY);
+        double sweep = end - start;
+        if (sweepDegrees >= 0d)
+        {
+            while (sweep <= 0d)
+            {
+                sweep += Math.Tau;
+            }
+        }
+        else
+        {
+            while (sweep >= 0d)
+            {
+                sweep -= Math.Tau;
+            }
+        }
+        AppendEllipseParameterArcSegment(graphics, centerX, centerY, radiusX, radiusY, start, sweep, moveToStart);
+    }
+
+    private static void AppendEllipseParameterArcSegment(PdfGraphicsBuilder graphics, double centerX, double centerY,
+        double radiusX, double radiusY, double start, double sweep, bool moveToStart)
+    {
+        double end = start + sweep;
+        double tangentScale = 4d / 3d * Math.Tan(sweep / 4d);
+        double startX = centerX + radiusX * Math.Cos(start);
+        double startY = centerY - radiusY * Math.Sin(start);
+        double endX = centerX + radiusX * Math.Cos(end);
+        double endY = centerY - radiusY * Math.Sin(end);
         if (moveToStart)
-        {
-            graphics.MoveTo(segment.StartX, segment.StartY);
-        }
+            graphics.MoveTo(startX, startY);
 
-        graphics.CurveTo(segment.Control1X, segment.Control1Y, segment.Control2X, segment.Control2Y, segment.EndX, segment.EndY);
-
-        BezierSegment CreateEllipseArcSegment()
-        {
-            double start = ConvertVisualAngleToEllipseParameter(startDegrees, radiusX, radiusY);
-            double end = ConvertVisualAngleToEllipseParameter(startDegrees + sweepDegrees, radiusX, radiusY);
-            double sweep = end - start;
-            if (sweepDegrees >= 0d)
-            {
-                while (sweep <= 0d)
-                {
-                    sweep += Math.Tau;
-                }
-            }
-            else
-            {
-                while (sweep >= 0d)
-                {
-                    sweep -= Math.Tau;
-                }
-            }
-
-            double endParameter = start + sweep;
-            double k = 4d / 3d * Math.Tan(sweep / 4d);
-
-            double x0 = centerX + radiusX * Math.Cos(start);
-            double y0 = centerY - radiusY * Math.Sin(start);
-            double x3 = centerX + radiusX * Math.Cos(endParameter);
-            double y3 = centerY - radiusY * Math.Sin(endParameter);
-            double x1 = x0 - radiusX * k * Math.Sin(start);
-            double y1 = y0 - radiusY * k * Math.Cos(start);
-            double x2 = x3 + radiusX * k * Math.Sin(endParameter);
-            double y2 = y3 + radiusY * k * Math.Cos(endParameter);
-
-            return new BezierSegment(x0, y0, x1, y1, x2, y2, x3, y3);
-        }
+        graphics.CurveTo(
+            startX - radiusX * tangentScale * Math.Sin(start), startY - radiusY * tangentScale * Math.Cos(start),
+            endX + radiusX * tangentScale * Math.Sin(end), endY + radiusY * tangentScale * Math.Cos(end), endX, endY);
     }
 
     private static double ConvertVisualAngleToEllipseParameter(double degrees, double radiusX, double radiusY)
