@@ -174,10 +174,20 @@ internal sealed partial class PptxRenderer
         return CreateChartTextRun(text, x, y, width, height, clip.X, clip.Y, clip.Width, clip.Height, style, alignment, kerningEnabled);
     }
 
+    private static bool HasChartLabelHardBreak(string text) => text.AsSpan().IndexOfAny('\r', '\n') >= 0;
+
     private static async ValueTask AddChartLabelRunsAsync(List<TextRun> runs, string text, ChartDataLabelOptions options, double x, double y, double width, double height, ChartPlotBox plotBox, ChartTextStyle style, TextAlignment alignment, PresentationFontResolver? fontResolver, List<ChartTextRunLink>? labelLinks, double descent = 0d)
     {
         ChartLayoutBox clipBox = ResolveDataLabelTextClipBox(plotBox, x, y - descent, width, height);
         IReadOnlyList<ChartTextRunOverride> richRuns = options.CustomTextRuns;
+        if (richRuns.Count == 0 && HasChartLabelHardBreak(text))
+        {
+            // Generated components and authored rich text share the line layout.
+            richRuns = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n')
+                .Select((line, index) => new ChartTextRunOverride(line, default, LineIndex: index))
+                .Where(run => run.Text.Length != 0).ToArray();
+            if (richRuns.Count == 0) return;
+        }
         if (richRuns.Count == 0 || richRuns[^1].LineIndex == 0)
         {
             await AddChartRichTextRunsAsync(runs, richRuns, text, x, y, width, height,

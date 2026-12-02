@@ -1537,7 +1537,6 @@ internal static class PptxChartRenderingTests
     {
         const string chartPart = "ppt/charts/chart1.xml";
         XNamespace c = OoxNamespaces.ChartNamespace;
-        XNamespace a = OoxNamespaces.DrawingNamespace;
         var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-11-chart-bar-clustered-port.pptx"),
             "9659FE5E168A7DF196D879D79C2E126D6624360BD40A9ECD75B898D7BCAEEF55");
         var resolver = new PortableRenderingTests.PinnedResolver();
@@ -1565,30 +1564,82 @@ internal static class PptxChartRenderingTests
             {
                 XElement series = chart.Descendants(c + "barChart").Single().Element(c + "ser")!;
                 series.Element(c + "cat")!.AddBeforeSelf(new XElement(c + "dLbls",
-                    Point(0, "inBase", "Engineering", "45"),
-                    Point(1, "ctr", "Sales", "32"),
-                    ComponentFlags(visible: false)));
+                    CreateDataLabelSeparatorPoint(0, "inBase", ("Engineering", "45"), separator, rich, "showCatName"),
+                    CreateDataLabelSeparatorPoint(1, "ctr", ("Sales", "32"), separator, rich, "showCatName"),
+                    DataLabelComponentFlags()));
             });
             using var input = TestFixtures.CreateZipPackage(parts);
             return PptxTests.RenderSingleSlidePage(input, resolver);
-
-            XElement Point(int index, string position, string category, string value) =>
-                new(c + "dLbl", new XElement(c + "idx", new XAttribute("val", index)),
-                    rich ? new XElement(c + "tx", new XElement(c + "rich", new XElement(a + "bodyPr"), new XElement(a + "lstStyle"),
-                        new XElement(a + "p", new XElement(a + "r", new XElement(a + "t", category)), new XElement(a + "br"),
-                            new XElement(a + "r", new XElement(a + "t", value))))) : null,
-                    new XElement(c + "txPr", new XElement(a + "bodyPr"), new XElement(a + "lstStyle"),
-                        new XElement(a + "p", new XElement(a + "pPr", new XElement(a + "defRPr", new XAttribute("sz", 1200),
-                            new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "000000"))),
-                            new XElement(a + "latin", new XAttribute("typeface", "Calibri")))))),
-                    new XElement(c + "dLblPos", new XAttribute("val", position)),
-                    ComponentFlags(visible: true), new XElement(c + "separator", separator));
         }
-
-        IEnumerable<XElement> ComponentFlags(bool visible) =>
-            new[] { "showLegendKey", "showVal", "showCatName", "showSerName", "showPercent", "showBubbleSize" }
-                .Select(name => new XElement(c + name, new XAttribute("val", visible && (name is "showVal" or "showCatName") ? 1 : 0)));
     }
+
+    public static void PptxPointDataLabelSeparatorPreservesExplicitLines()
+    {
+        const string chartPart = "ppt/charts/chart1.xml";
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        Verify("scatter-clusters", "839FE4E213AD867622C479CC5C2228DAB7C1256C6BC06B02BD60701B2A42D90B",
+            "scatterChart", "xVal", "CSD", 2, ("Cluster A", "2.8"));
+        Verify("bubble", "869A31FA10BE32C9056A1D443A941F15FDD1309E3F5A29E1ED83466238B17697",
+            "bubbleChart", "xVal", "CSD", 3, ("Markets", "3.5"));
+        Verify("area-2series", "C8620F0DA74AB04C7D54D3F40F184A942B26F0E1D19C7A39A4949AE54F996B73",
+            "areaChart", "cat", "CLD", 2, ("Revenue", "110"));
+
+        void Verify(string fixture, string sha256, string plotName, string firstData, string fontPrefix,
+            int pointIndex, (string Name, string Value) components)
+        {
+            var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath($"pptx-ladder-11-chart-{fixture}-port.pptx"), sha256);
+            PdfPage automatic = Render("\n", rich: false);
+            PdfPage rich = Render("\n", rich: true);
+            PdfPage singleLine = Render(" ", rich: false);
+            string[] labels = [components.Name, components.Value];
+            var painted = PortableRenderingTests.ReadPaintedSourceLabels(automatic, labels, fontPrefix: fontPrefix);
+            var control = PortableRenderingTests.ReadPaintedSourceLabels(rich, labels, fontPrefix: fontPrefix);
+            var spaced = PortableRenderingTests.ReadPaintedSourceLabels(singleLine, labels, fontPrefix: fontPrefix);
+            TestAssert.True(painted[0].SequenceEqual(control[0]) && painted[1].SequenceEqual(control[1]),
+                $"{fixture} generated lines must retain the painted glyphs and positions of the rich control.");
+            TestAssert.True(painted[0][0].Origin.Y - painted[1][0].Origin.Y > 1d &&
+                Math.Abs(spaced[0][0].Origin.Y - spaced[1][0].Origin.Y) < .001d,
+                $"{fixture} must distinguish a hard break from a space.");
+            PdfContentValidator.ValidatePage(automatic, 0, default);
+
+            PdfPage Render(string separator, bool rich)
+            {
+                var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+                PptxInheritanceFixture.Edit(parts, chartPart, chart =>
+                {
+                    XElement plot = chart.Descendants(c + plotName).Single();
+                    plot.Element(c + "dLbls")?.Remove();
+                    plot.Element(c + "ser")!.Element(c + firstData)!.AddBeforeSelf(new XElement(c + "dLbls",
+                        CreateDataLabelSeparatorPoint(pointIndex, "r", components, separator, rich, "showSerName"),
+                        DataLabelComponentFlags()));
+                });
+                using var input = TestFixtures.CreateZipPackage(parts);
+                return PptxTests.RenderSingleSlidePage(input, resolver);
+            }
+        }
+    }
+
+    private static XElement CreateDataLabelSeparatorPoint(int index, string position, (string Name, string Value) components,
+        string separator, bool rich, string firstComponentFlag)
+    {
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        return new(c + "dLbl", new XElement(c + "idx", new XAttribute("val", index)),
+            rich ? new XElement(c + "tx", new XElement(c + "rich", new XElement(a + "bodyPr"), new XElement(a + "lstStyle"),
+                new XElement(a + "p", new XElement(a + "r", new XElement(a + "t", components.Name)), new XElement(a + "br"),
+                    new XElement(a + "r", new XElement(a + "t", components.Value))))) : null,
+            new XElement(c + "txPr", new XElement(a + "bodyPr"), new XElement(a + "lstStyle"),
+                new XElement(a + "p", new XElement(a + "pPr", new XElement(a + "defRPr", new XAttribute("sz", 1200),
+                    new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "000000"))),
+                    new XElement(a + "latin", new XAttribute("typeface", "Calibri")))))),
+            new XElement(c + "dLblPos", new XAttribute("val", position)),
+            DataLabelComponentFlags("showVal", firstComponentFlag), new XElement(c + "separator", separator));
+    }
+
+    private static IEnumerable<XElement> DataLabelComponentFlags(params string[] enabled) =>
+        new[] { "showLegendKey", "showVal", "showCatName", "showSerName", "showPercent", "showBubbleSize" }
+            .Select(name => new XElement(OoxNamespaces.ChartNamespace + name, new XAttribute("val", enabled.Contains(name) ? 1 : 0)));
 
     public static void PptxSyntheticBarChartRendersLegendKeyOnlyDataLabels()
     {
