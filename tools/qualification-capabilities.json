@@ -10190,6 +10190,7 @@
   "pptx-picture-blur": [
     "PptxSyntheticSvgPicturePaintsWithInheritedIgnorableDeclaration",
     "PptxPictureGeometry",
+    "=PptxRectangularPictureOutsetsStayInsideAuthoredFrames",
     "PptxSyntheticPngPicture",
     "PptxSyntheticTransformedPngPictureUsesSlideClip",
     "PptxSyntheticCroppedPictureUsesClipping",

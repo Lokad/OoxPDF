@@ -38,6 +38,7 @@ with automatic line spacing share the same-style contextual spacing rule.
 Inline bidirectional embeddings and
 overrides retain supported children in source order with an approximation warning,
 including when Word writes the wrapper inside an equation.
+An authored complex-script theme can supply the font for its script slot.
 External picture clicks can use the drawing frame or the selected picture's
 nonvisual properties. Click regions follow the supported painted frame.
 Simple inline VML shapes and rectangles can display a stored picture. Grouped
@@ -146,6 +147,8 @@ nondecimal numbering and zero-numbered title pages remain outside this support.
   First, Previous, Next and Last Slide clicks target emitted PDF pages. A
   missing previous or next page, Last Slide Viewed and End Show report an
   unsupported hyperlink action.
+- Signed stretch offsets move raster and SVG picture fills within their
+  authored masks. Source cropping and the picture frame retain their own bounds.
 - A picture without its own transform can use the frame from its matching
   indexed slide-layout placeholder. A slide shape with a local fill and no
   transform can paint in its inherited placeholder frame. Grouped shapes can
