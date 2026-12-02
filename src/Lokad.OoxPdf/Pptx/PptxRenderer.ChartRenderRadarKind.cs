@@ -112,7 +112,8 @@ internal sealed partial class PptxRenderer
                     graphics.Transform(1d, 0d, 0d, 1d, plotShift, 0d);
                 }
                 int? radarStyleId = sceneChart.SeriesStyleId;
-                RenderRadarChart(graphics, theme, colorMap, chartPalette, radarLayout, radarSeries, seriesFills, seriesStrokes, valueExtents, ticks, radarStyleId, context);
+                RenderRadarChart(graphics, theme, colorMap, chartPalette, radarLayout, radarSeries, seriesFills, seriesStrokes, valueExtents, ticks,
+                    radarStyleId, ResolveChartDisplayBlanksAs(sceneChart), context);
                 if (categoryLabels.Count != 0)
                 {
                     await RenderChartTextRunsAsync(categoryLabels, graphics, fonts, "RCA", fontResolver, diagnosticSink: null).ConfigureAwait(false);

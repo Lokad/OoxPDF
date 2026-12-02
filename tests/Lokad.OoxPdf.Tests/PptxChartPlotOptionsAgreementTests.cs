@@ -159,6 +159,75 @@ internal static class PptxChartPlotOptionsAgreementTests
 
     }
 
+    public static void PptxRadarBlankSlotsKeepOwnedOutlineEdges()
+    {
+        var source = PptxInheritanceFixture.ReadParts(
+            TestFixtures.PublicCasePath("pptx-ladder-11-chart-radar-2series-port.pptx"),
+            "205CEAF485207DB4F62025112C9B74E8AD5269D87549DF1867AE2F66B36A2B1C");
+        var dense = ReadBlueEdges(Render(null));
+        TestAssert.Equal(5, dense.Count);
+        string[] points = dense.Select(edge => edge.Start).ToArray();
+        Check(dense, (0, 1), (1, 2), (2, 3), (3, 4), (4, 0));
+        Check(ReadBlueEdges(Render(null, [2])), (3, 4), (4, 0), (0, 1));
+        Check(ReadBlueEdges(Render("gap", [2])), (3, 4), (4, 0), (0, 1));
+        Check(ReadBlueEdges(Render("span", [2])), (0, 1), (1, 3), (3, 4), (4, 0));
+        Check(ReadBlueEdges(Render("gap", [1, 4])), (2, 3));
+        Check(ReadBlueEdges(Render("gap", [1, 3, 4])));
+        Check(ReadBlueEdges(Render("span", [1, 3, 4])), (0, 2));
+        Check(ReadBlueEdges(Render("span", [1, 2, 3, 4])));
+        TestAssert.Equal(Render("zero", zeroSlot: 2), Render("zero", [2]));
+
+        void Check(List<(string Start, string End)> actual, params (int Start, int End)[] expected)
+        {
+            TestAssert.True(expected.Select(edge => (points[edge.Start], points[edge.End])).SequenceEqual(actual),
+                $"Unexpected radar outline edges: {string.Join(", ", actual)}.");
+        }
+
+        string Render(string? blanks, int[]? missing = null, int? zeroSlot = null)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, "ppt/charts/chart1.xml", xml =>
+            {
+                XElement chart = xml.Root!.Element(C + "chart")!;
+                XElement displayBlanks = chart.Element(C + "dispBlanksAs")!;
+                if (blanks is null)
+                    displayBlanks.Remove();
+                else
+                    displayBlanks.SetAttributeValue("val", blanks);
+                XElement cache = chart.Descendants(C + "radarChart").Single().Elements(C + "ser").First()
+                    .Descendants(C + "numCache").Single();
+                foreach (int index in missing ?? [])
+                    cache.Elements(C + "pt").Single(point => (int?)point.Attribute("idx") == index).Remove();
+                if (zeroSlot is int zero)
+                    cache.Elements(C + "pt").Single(point => (int?)point.Attribute("idx") == zero)
+                        .Element(C + "v")!.Value = "0";
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlideContent(input, new PortableRenderingTests.PinnedResolver());
+        }
+
+        static List<(string Start, string End)> ReadBlueEdges(string content)
+        {
+            const string color = "0.29 0.494 0.733 RG\n3.75 w\n[] 0 d\n0 J\n0 j\n";
+            content = content.ReplaceLineEndings("\n");
+            int start = content.IndexOf(color, StringComparison.Ordinal);
+            TestAssert.True(start >= 0, "The first series retains its default outline color and width.");
+            var edges = new List<(string Start, string End)>();
+            string? previous = null;
+            foreach (string line in content[(start + color.Length)..].Split('\n'))
+            {
+                if (line == "S") return edges;
+                if (line.EndsWith(" l", StringComparison.Ordinal) && previous is not null)
+                    edges.Add((previous, line[..^2]));
+                else if (!line.EndsWith(" m", StringComparison.Ordinal))
+                    break;
+                previous = line[..^2];
+            }
+            TestAssert.Equal(0, edges.Count);
+            return edges;
+        }
+    }
+
     public static void PptxRadarRightLegendPaintsCompleteNamesAndOwnedKeys()
     {
         const string right = """<c:legend><c:legendPos val="r"/><c:overlay val="0"/></c:legend>""";

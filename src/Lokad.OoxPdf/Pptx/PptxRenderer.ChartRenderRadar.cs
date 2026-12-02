@@ -10,7 +10,7 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
-    private static void RenderRadarChart(PdfGraphicsBuilder graphics, PptxTheme theme, PptxColorMap colorMap, ChartColorPalette chartPalette, ChartRadarLayout layout, IReadOnlyList<double?[]> series, IReadOnlyList<ChartSeriesFill?> seriesFills, IReadOnlyList<ChartSeriesStroke?> seriesStrokes, ChartValueExtents extents, IReadOnlyList<double> ticks, int? chartStyleId, PptxRenderContext? context = null)
+    private static void RenderRadarChart(PdfGraphicsBuilder graphics, PptxTheme theme, PptxColorMap colorMap, ChartColorPalette chartPalette, ChartRadarLayout layout, IReadOnlyList<double?[]> series, IReadOnlyList<ChartSeriesFill?> seriesFills, IReadOnlyList<ChartSeriesStroke?> seriesStrokes, ChartValueExtents extents, IReadOnlyList<double> ticks, int? chartStyleId, PptxSceneChartDisplayBlanksAs displayBlanksAs, PptxRenderContext? context = null)
     {
         ChartPolarGeometry geometry = layout.Geometry;
         int pointCount = layout.PointCount;
@@ -92,8 +92,24 @@ internal sealed partial class PptxRenderer
                 }
 
                 SetChartStroke(graphics, stroke);
-                AppendClosedPolylinePath(points);
-                graphics.StrokeCurrentPath();
+                int firstMissing = -1;
+                if (!layout.IsFilled && displayBlanksAs != PptxSceneChartDisplayBlanksAs.Zero)
+                {
+                    int sourceCount = Math.Min(values.Length, pointCount);
+                    firstMissing = Array.FindIndex(values, 0, sourceCount, static value => value is null);
+                    if (firstMissing < 0 && sourceCount < pointCount)
+                        firstMissing = sourceCount;
+                }
+
+                if (firstMissing < 0)
+                {
+                    AppendSeriesPolyline(0, pointCount, close: true);
+                    graphics.StrokeCurrentPath();
+                }
+                else if (AppendSparseSeriesPolyline(values, firstMissing))
+                {
+                    graphics.StrokeCurrentPath();
+                }
 
                 if (stroke.Alpha < 1d)
                 {
@@ -118,20 +134,60 @@ internal sealed partial class PptxRenderer
             return (geometry.CenterX + Math.Cos(angle) * radius, geometry.CenterY + Math.Sin(angle) * radius);
         }
 
-        void AppendClosedPolylinePath(IReadOnlyList<(double X, double Y)> points)
+        bool AppendSparseSeriesPolyline(double?[] values, int firstMissing)
         {
-            if (points.Count == 0)
+            if (displayBlanksAs == PptxSceneChartDisplayBlanksAs.Span)
             {
-                return;
+                int surviving = firstMissing;
+                int sourceCount = Math.Min(values.Length, pointCount);
+                for (int i = firstMissing + 1; i < sourceCount; i++)
+                {
+                    context?.CancellationToken.ThrowIfCancellationRequested();
+                    if (values[i].HasValue)
+                        points[surviving++] = points[i];
+                }
+
+                if (surviving < 2) return false;
+                AppendSeriesPolyline(0, surviving, close: surviving > 2);
+                return true;
             }
 
-            graphics.MoveTo(points[0].X, points[0].Y);
-            for (int i = 1; i < points.Count; i++)
+            // End the circular scan on a missing slot so a run can cross slot zero.
+            int index = firstMissing;
+            int runStart = 0;
+            int runLength = 0;
+            bool appended = false;
+            for (int i = 0; i < pointCount; i++)
             {
-                graphics.LineTo(points[i].X, points[i].Y);
-            }
+                context?.CancellationToken.ThrowIfCancellationRequested();
+                index = (index + 1) % pointCount;
+                if (index < values.Length && values[index].HasValue)
+                {
+                    if (runLength == 0) runStart = index;
+                    runLength++;
+                    continue;
+                }
 
-            graphics.LineTo(points[0].X, points[0].Y);
+                if (runLength > 1)
+                {
+                    AppendSeriesPolyline(runStart, runLength, close: false);
+                    appended = true;
+                }
+                runLength = 0;
+            }
+            return appended;
+        }
+
+        void AppendSeriesPolyline(int start, int count, bool close)
+        {
+            if (count == 0) return;
+            graphics.MoveTo(points[start].X, points[start].Y);
+            for (int i = 1; i < count; i++)
+            {
+                var (x, y) = points[(start + i) % pointCount];
+                graphics.LineTo(x, y);
+            }
+            if (close) graphics.LineTo(points[start].X, points[start].Y);
         }
 
         void AppendRadarPolygonEdgeSegments(double radius)
