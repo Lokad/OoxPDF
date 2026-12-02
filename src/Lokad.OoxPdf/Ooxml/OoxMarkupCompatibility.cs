@@ -107,6 +107,8 @@ internal static class OoxMarkupCompatibility
         }
 
         bool unrecognized = document.Annotation<MustUnderstandResult>()?.HasUnrecognized ?? false;
+        Dictionary<XElement, XElement?>? projectedParents = null;
+        Func<XElement, XElement?> parentOf = GetProjectedParent;
         Visit(document.Root);
         document.RemoveAnnotations<MustUnderstandResult>();
         document.AddAnnotation(new MustUnderstandResult(unrecognized));
@@ -126,21 +128,40 @@ internal static class OoxMarkupCompatibility
                     PreservePreferredChartGalleryStyle(element, selected);
                 }
                 unrecognized |= HasUnrecognizedMustUnderstand(selected);
-                VisitChildren(selected);
+                VisitTransparentChildren(selected, element.Parent);
                 Unwrap(element, selected);
                 return;
             }
 
-            bool ignored = IsIgnorableExtension(element, out bool processContent, cancellationToken);
+            bool ignored = IsIgnorableExtension(element, parentOf, out bool processContent, cancellationToken);
             // Descendant readers consume this tree directly. Leaving an ignored
             // subtree attached would expose its payload to those readers.
             if (ignored && !processContent) { element.Remove(); return; }
             unrecognized |= HasUnrecognizedMustUnderstand(element);
-            VisitChildren(element);
+            if (ignored) VisitTransparentChildren(element, element.Parent);
+            else VisitChildren(element);
             RemoveIgnoredAttributes(element, cancellationToken);
             if (element.Name == OoxNamespaces.WordprocessingNamespace + "drawing")
                 KeepLastWordDrawingPlacement(element, cancellationToken);
             if (ignored && processContent) { Unwrap(element, element); }
+        }
+
+        void VisitTransparentChildren(XElement content, XElement? parent)
+        {
+            // Ownership checks see the eventual parent. Keep the original
+            // ancestry attached while resolving namespace prefixes and MCE rules.
+            projectedParents ??= new(ReferenceEqualityComparer.Instance);
+            projectedParents.Add(content, parent);
+            VisitChildren(content);
+            projectedParents.Remove(content);
+        }
+
+        XElement? GetProjectedParent(XElement child)
+        {
+            XElement? parent = child.Parent;
+            while (parent is not null && projectedParents?.TryGetValue(parent, out var projected) == true)
+                parent = projected;
+            return parent;
         }
 
         void VisitChildren(XElement parent)
@@ -176,11 +197,12 @@ internal static class OoxMarkupCompatibility
         }
     }
 
-    private static bool IsIgnorableExtension(XElement element, out bool processContent, CancellationToken cancellationToken)
+    private static bool IsIgnorableExtension(XElement element, Func<XElement, XElement?> parentOf,
+        out bool processContent, CancellationToken cancellationToken)
     {
         processContent = false;
-        if (UnderstoodNamespaces.Contains(element.Name.NamespaceName) || OoxXml.IsOwnedDrawingSvgBlip(element) ||
-            element.Name.Namespace == OoxNamespaces.Chart2013Namespace && OoxXml.IsOwnedChartRangeLabelExtension(element) ||
+        if (UnderstoodNamespaces.Contains(element.Name.NamespaceName) || OoxXml.IsOwnedDrawingSvgBlip(element, parentOf) ||
+            element.Name.Namespace == OoxNamespaces.Chart2013Namespace && OoxXml.IsOwnedChartRangeLabelExtension(element, parentOf) ||
             // The direct gallery scalar is already supported independently of
             // the remaining c14 vocabulary and its AlternateContent fallback.
             element.Parent?.Name == OoxNamespaces.ChartNamespace + "chartSpace" &&

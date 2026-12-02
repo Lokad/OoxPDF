@@ -32,11 +32,11 @@ internal static class OoxXml
 
     // The compatibility normalizer admits only the SVG leaf already consumed
     // by the selected-blip reader below.
-    public static bool IsOwnedDrawingSvgBlip(XElement element) =>
+    public static bool IsOwnedDrawingSvgBlip(XElement element, Func<XElement, XElement?> parentOf) =>
         element.Name == DrawingSvgBlipName &&
-        element.Parent is { } extension && extension.Name == DrawingNamespace + "ext" &&
-        extension.Parent is { } extensions && extensions.Name == DrawingNamespace + "extLst" &&
-        extensions.Parent?.Name == DrawingNamespace + "blip";
+        parentOf(element) is { } extension && extension.Name == DrawingNamespace + "ext" &&
+        parentOf(extension) is { } extensions && extensions.Name == DrawingNamespace + "extLst" &&
+        parentOf(extensions)?.Name == DrawingNamespace + "blip";
 
     public static string? ReadDrawingSvgRelationshipId(XElement? blip, CancellationToken cancellationToken)
     {
@@ -65,23 +65,23 @@ internal static class OoxXml
 
     private static XElement? ReadChartRangeLabelExtension(XElement owner, XName name) =>
         owner.Element(ChartNamespace + "extLst")?.Elements(ChartNamespace + "ext")
-            .Elements(name).FirstOrDefault(IsOwnedChartRangeLabelExtension);
+            .Elements(name).FirstOrDefault(element => IsOwnedChartRangeLabelExtension(element, static child => child.Parent));
 
     // Both the compatibility normalizer and the chart reader use these
     // exact owners. Other members of the extension namespace remain ignorable.
-    public static bool IsOwnedChartRangeLabelExtension(XElement element)
+    public static bool IsOwnedChartRangeLabelExtension(XElement element, Func<XElement, XElement?> parentOf)
     {
         if (element.Name == ChartRangeLabelCache)
         {
-            if (element.Parent is not { } range || range.Name != ChartRangeLabels) return false;
+            if (parentOf(element) is not { } range || range.Name != ChartRangeLabels) return false;
             element = range;
         }
 
-        if (element.Parent is not { } extension || extension.Name != ChartNamespace + "ext" ||
-            extension.Parent is not { } extensions || extensions.Name != ChartNamespace + "extLst")
+        if (parentOf(element) is not { } extension || extension.Name != ChartNamespace + "ext" ||
+            parentOf(extension) is not { } extensions || extensions.Name != ChartNamespace + "extLst")
             return false;
 
-        XName? owner = extensions.Parent?.Name;
+        XName? owner = parentOf(extensions)?.Name;
         string? uri = (string?)extension.Attribute("uri");
         return element.Name == ChartRangeLabels && owner == ChartNamespace + "ser" &&
                 string.Equals(uri, ChartRangeLabelsUri, StringComparison.OrdinalIgnoreCase) ||

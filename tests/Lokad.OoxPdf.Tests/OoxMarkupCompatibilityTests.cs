@@ -83,6 +83,52 @@ internal static partial class OoxMarkupCompatibilityTests
             "Reading the owned picture leaf does not opt into an entire extension namespace.");
     }
 
+    public static void SelectedCompatibilityWrappersPreserveOnlyOwnedSvgAndChartRangeLeaves()
+    {
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace svg = OoxNamespaces.DrawingSvgNamespace;
+        XNamespace r = OoxNamespaces.RelationshipsNamespace;
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        XNamespace c15 = OoxNamespaces.Chart2013Namespace;
+        foreach (string wrapper in new[] { "choice", "fallback", "process" })
+        {
+            string svgLeaf = Wrap("""<svg:svgBlip r:embed="vector"/><svg:unknown/>""");
+            string wrongSvgLeaf = Wrap("""<svg:svgBlip r:embed="unowned"/>""");
+            string cache = Wrap("""<c15:dlblRangeCache><c:pt idx="0"><c:v>East</c:v></c:pt></c15:dlblRangeCache>""");
+            string range = Wrap($"<c15:datalabelsRange>{cache}<c15:unknown/></c15:datalabelsRange>");
+            string extension = Wrap($"<c:ext uri=\"{{02D57815-91ED-43CB-92C2-25804820EDAC}}\">{range}</c:ext>");
+            string flag = Wrap("""<c15:showDataLabelsRange val="1"/>""");
+            XDocument document = Load($$"""
+                <w:document xmlns:w="{{Word}}" xmlns:mc="{{Mc}}" xmlns:a="{{a}}" xmlns:svg="{{svg}}"
+                            xmlns:r="{{r}}" xmlns:c="{{c}}" xmlns:c15="{{c15}}" xmlns:e="urn:extension"
+                            mc:Ignorable="svg c15 e" mc:ProcessContent="e:box">
+                  <a:blip><a:extLst><a:ext uri="owned">{{svgLeaf}}</a:ext>{{wrongSvgLeaf}}</a:extLst></a:blip>
+                  <c:ser><c:extLst>{{extension}}<c:ext uri="unrecognized">{{range}}</c:ext></c:extLst></c:ser>
+                  <c:dLbls><c:extLst><c:ext uri="{CE6537A1-D6FC-4F65-9D91-7224C49458BB}">{{flag}}</c:ext></c:extLst></c:dLbls>
+                </w:document>
+                """);
+
+            TestAssert.Equal("vector", OoxXml.ReadDrawingSvgRelationshipId(document.Descendants(a + "blip").Single(), default));
+            TestAssert.Equal(svg + "svgBlip", document.Descendants().Single(element => element.Name.Namespace == svg).Name);
+            TestAssert.Equal("East", OoxXml.ReadChartRangeLabelCache(document.Descendants(c + "ser").Single())?.Value);
+            TestAssert.Equal("1", (string?)OoxXml.ReadChartRangeLabelFlag(document.Descendants(c + "dLbls").Single())?.Attribute("val"));
+            TestAssert.True(document.Descendants().Where(element => element.Name.Namespace == c15)
+                .Select(element => element.Name.LocalName).SequenceEqual(["datalabelsRange", "dlblRangeCache", "showDataLabelsRange"]),
+                "Only the chart leaves with the exact projected owners and extension identifiers survive.");
+            TestAssert.True(!OoxMarkupCompatibility.HasUnrecognizedMustUnderstand(document),
+                "Only requirements in the selected branch are evaluated.");
+
+            string Wrap(string content) => wrapper switch
+            {
+                "choice" => $"<mc:AlternateContent><mc:Choice Requires=\"a c\">{content}</mc:Choice>" +
+                    "<mc:Fallback mc:MustUnderstand=\"e\"/></mc:AlternateContent>",
+                "fallback" => "<mc:AlternateContent><mc:Choice Requires=\"svg\" mc:MustUnderstand=\"e\"/>" +
+                    $"<mc:Fallback>{content}</mc:Fallback></mc:AlternateContent>",
+                _ => $"<e:box>{content}</e:box>"
+            };
+        }
+    }
+
     public static void IgnorableStaticDocxSvgKeepsFooterVectorPaint()
     {
         const string fixture = "CompositionProbes/composed-static-svg-report";
