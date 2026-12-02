@@ -16,10 +16,8 @@ internal static class DocxTableCellContent
             return null;
 
         token.ThrowIfCancellationRequested();
-        // A bookmark on a preceding paragraph keeps its original source.
-        // A bookmark on the mark itself currently has a placement only in
-        // the marker-only cell. Nested-table sentinels keep their own rule.
-        if (elements.Count > 1 && (elements[^2] is not DocxParagraphElement || paragraph.BookmarkAnchors.Count != 0))
+        // Nested-table sentinels keep their separate placement rule.
+        if (elements.Count > 1 && elements[^2] is not DocxParagraphElement)
             return null;
 
         return IsUnpaintedParagraphMark(paragraph, token) ? paragraph : null;

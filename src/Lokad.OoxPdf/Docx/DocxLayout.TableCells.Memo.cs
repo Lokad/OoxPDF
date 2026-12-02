@@ -36,6 +36,7 @@ internal sealed partial class DocxLayoutEngine
             out IReadOnlyList<DocxInlineTextBoxLayout> relativePlacedBoxes,
             out double usedHeight,
             out IReadOnlyList<DocxTableRowLayout> relativeNestedRows,
+            out DocxPlacedCellBookmarks? hiddenMarkBookmarks,
             double nestedPageHeight = 0d,
             List<DocxPlacedDrawingAnchor>? relativeAnchors = null)
         {
@@ -49,6 +50,7 @@ internal sealed partial class DocxLayoutEngine
                 relativePlacedBoxes = stored.PlacedBoxes;
                 usedHeight = stored.UsedHeight;
                 relativeNestedRows = stored.NestedRows;
+                hiddenMarkBookmarks = stored.HiddenMarkBookmarks;
                 relativeAnchors?.AddRange(stored.DrawingAnchors);
                 return true;
             }
@@ -58,6 +60,7 @@ internal sealed partial class DocxLayoutEngine
             relativePlacedBoxes = [];
             usedHeight = 0d;
             relativeNestedRows = [];
+            hiddenMarkBookmarks = null;
             return false;
         }
 
@@ -79,7 +82,8 @@ internal sealed partial class DocxLayoutEngine
             double usedHeight,
             IReadOnlyList<DocxTableRowLayout> absoluteNestedRows,
             double nestedPageHeight = 0d,
-            IReadOnlyList<DocxPlacedDrawingAnchor>? absoluteAnchors = null)
+            IReadOnlyList<DocxPlacedDrawingAnchor>? absoluteAnchors = null,
+            DocxPlacedCellBookmarks? hiddenMarkBookmarks = null)
         {
             IReadOnlyList<DocxTextLineLayout> relative = ShiftTextLines(absoluteLines, -originY, -originX);
             IReadOnlyList<DocxInlineImageLayout> relativePlaced = ShiftInlineImages(absolutePlacedImages, -originY, -originX);
@@ -88,7 +92,7 @@ internal sealed partial class DocxLayoutEngine
             entries[new MemoKey(cell, cellWidth, measurer, defaultTabStopPoints, rowTopPadding, paragraphSpacingScale, nestedPageHeight)] =
                 new StoredLines(relative, relativePlaced, relativeBoxes, relativeRows, usedHeight,
                     ResolveCounterInputs(pageNumber, pageCount, dependencies),
-                    DocxPlacedDrawingAnchor.TranslateY(absoluteAnchors ?? [], -originY));
+                    DocxPlacedDrawingAnchor.TranslateY(absoluteAnchors ?? [], -originY), hiddenMarkBookmarks);
         }
 
         private static (DocxPageNumber? PageNumber, int? PageCount) ResolveCounterInputs(
@@ -156,7 +160,8 @@ internal sealed partial class DocxLayoutEngine
 
         private sealed class StoredLines(IReadOnlyList<DocxTextLineLayout> lines, IReadOnlyList<DocxInlineImageLayout> placedImages,
             IReadOnlyList<DocxInlineTextBoxLayout> placedBoxes, IReadOnlyList<DocxTableRowLayout> nestedRows, double usedHeight,
-            (DocxPageNumber? PageNumber, int? PageCount) counterInputs, IReadOnlyList<DocxPlacedDrawingAnchor> drawingAnchors)
+            (DocxPageNumber? PageNumber, int? PageCount) counterInputs, IReadOnlyList<DocxPlacedDrawingAnchor> drawingAnchors,
+            DocxPlacedCellBookmarks? hiddenMarkBookmarks)
         {
             public (DocxPageNumber? PageNumber, int? PageCount) CounterInputs { get; } = counterInputs;
 
@@ -168,6 +173,7 @@ internal sealed partial class DocxLayoutEngine
             public double UsedHeight { get; } = usedHeight;
             public IReadOnlyList<DocxTableRowLayout> NestedRows { get; } = nestedRows;
             public IReadOnlyList<DocxPlacedDrawingAnchor> DrawingAnchors { get; } = drawingAnchors;
+            public DocxPlacedCellBookmarks? HiddenMarkBookmarks { get; } = hiddenMarkBookmarks;
         }
     }
 }

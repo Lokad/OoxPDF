@@ -12,7 +12,7 @@ internal static class DocxCellMemoTests
         var line = MakeLine("sample", 10d, 20d, 12d);
         memo.StoreRelativeLines(cell, 80d, null, 36d, 0d, 1d, null, null, DocxCounterDependencies.None,
             [line], [], [], 10d, 20d, 30d, []);
-        bool hit = memo.TryGetRelativeLines(cell, 80d, null, 36d, 0d, 1d, null, null, DocxCounterDependencies.None, out var relative, out _, out _, out double usedHeight, out _);
+        bool hit = memo.TryGetRelativeLines(cell, 80d, null, 36d, 0d, 1d, null, null, DocxCounterDependencies.None, out var relative, out _, out _, out double usedHeight, out _, out _);
         TestAssert.True(hit, "Same key must hit for origin replay.");
         TestAssert.Equal(30d, usedHeight);
         DocxTextLineLayout stored = relative.Single();
@@ -39,9 +39,9 @@ internal static class DocxCellMemoTests
         var memo = new DocxLayoutEngine.DocxTableCellTextLinesMemo();
         var line = MakeLine("sample", 10d, 20d, 12d);
         memo.StoreRelativeLines(cell, 80d, null, 36d, 0d, 1d, null, null, DocxCounterDependencies.None, new[] { line }, Array.Empty<DocxInlineImageLayout>(), Array.Empty<DocxInlineTextBoxLayout>(), 10d, 20d, 30d, []);
-        bool cloneHit = memo.TryGetRelativeLines(clone, 80d, null, 36d, 0d, 1d, null, null, DocxCounterDependencies.None, out _, out _, out _, out _, out _);
+        bool cloneHit = memo.TryGetRelativeLines(clone, 80d, null, 36d, 0d, 1d, null, null, DocxCounterDependencies.None, out _, out _, out _, out _, out _, out _);
         TestAssert.True(!cloneHit, "Equal-valued distinct cell must not hit reference-identity memo.");
-        bool sameHit = memo.TryGetRelativeLines(cell, 80d, null, 36d, 0d, 1d, null, null, DocxCounterDependencies.None, out _, out _, out _, out _, out _);
+        bool sameHit = memo.TryGetRelativeLines(cell, 80d, null, 36d, 0d, 1d, null, null, DocxCounterDependencies.None, out _, out _, out _, out _, out _, out _);
         TestAssert.True(sameHit, "Same reference must hit.");
     }
 
@@ -65,7 +65,7 @@ internal static class DocxCellMemoTests
             foreach (int count in new[] { 12, 13 })
             {
                 TestAssert.Equal(item.Hits.Contains((number, count)), memo.TryGetRelativeLines(cell, 80d, null, 36d, 0d, 1d,
-                    number, count, item.Dependencies, out _, out _, out _, out _, out _));
+                    number, count, item.Dependencies, out _, out _, out _, out _, out _, out _));
             }
         }
     }
@@ -140,7 +140,7 @@ internal static class DocxCellMemoTests
         _ = PlaceCounterCell(cell, measurer, memo, 1, 1);
         var dependencies = kind == DocxFieldKind.Page ? DocxCounterDependencies.PageNumber : DocxCounterDependencies.PageCount;
         TestAssert.True(memo.TryGetRelativeLines(cell, 160d, measurer, 36d, 0d, 1d, 1, 1, dependencies,
-            out var relative, out _, out _, out _, out _), "Capture the live cached measurement.");
+            out var relative, out _, out _, out _, out _, out _), "Capture the live cached measurement.");
         return new WeakReference(relative);
     }
 
@@ -219,9 +219,9 @@ internal static class DocxCellMemoTests
         var firstMeasurer = new CountingMeasurer();
         var secondMeasurer = new CountingMeasurer();
         memo.StoreRelativeLines(cell, 80d, firstMeasurer, 36d, 0d, 1d, null, null, DocxCounterDependencies.None, new[] { line }, Array.Empty<DocxInlineImageLayout>(), Array.Empty<DocxInlineTextBoxLayout>(), 10d, 20d, 30d, []);
-        bool sameHit = memo.TryGetRelativeLines(cell, 80d, firstMeasurer, 36d, 0d, 1d, null, null, DocxCounterDependencies.None, out _, out _, out _, out _, out _);
+        bool sameHit = memo.TryGetRelativeLines(cell, 80d, firstMeasurer, 36d, 0d, 1d, null, null, DocxCounterDependencies.None, out _, out _, out _, out _, out _, out _);
         TestAssert.True(sameHit, "Same measurer reference must hit.");
-        bool otherMiss = memo.TryGetRelativeLines(cell, 80d, secondMeasurer, 36d, 0d, 1d, null, null, DocxCounterDependencies.None, out _, out _, out _, out _, out _);
+        bool otherMiss = memo.TryGetRelativeLines(cell, 80d, secondMeasurer, 36d, 0d, 1d, null, null, DocxCounterDependencies.None, out _, out _, out _, out _, out _, out _);
         TestAssert.True(!otherMiss, "Different measurer reference must miss.");
     }
 

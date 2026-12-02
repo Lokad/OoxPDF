@@ -129,7 +129,8 @@ internal sealed partial class DocxLayoutEngine
 
     private static bool TryApplyCellWrap(DocxCellWrapClearance clearance,
         ref IReadOnlyList<DocxTextLineLayout> lines, ref IReadOnlyList<DocxInlineImageLayout> images,
-        ref IReadOnlyList<DocxPlacedDrawingAnchor> anchors, CancellationToken token)
+        ref IReadOnlyList<DocxPlacedDrawingAnchor> anchors, double cellTop,
+        ref DocxPlacedCellBookmarks? hiddenMarkBookmarks, CancellationToken token)
     {
         if (lines.Count != clearance.Lines.Count || images.Count != clearance.ImageCount) return false;
         List<(double Top, double Offset)> gaps = [];
@@ -188,6 +189,11 @@ internal sealed partial class DocxLayoutEngine
             };
         }
         anchors = shiftedAnchors;
+        if (hiddenMarkBookmarks is { } bookmarks)
+            hiddenMarkBookmarks = bookmarks with
+            {
+                TopInset = bookmarks.TopInset + ClearanceAt(cellTop - bookmarks.TopInset, includeBoundary: true)
+            };
         return true;
 
         double ClearanceAt(double position, bool includeBoundary)
@@ -206,12 +212,13 @@ internal sealed partial class DocxLayoutEngine
 
     private static DocxCellWrapClearance? ApplyTableCellWrap(DocxTableLayoutContext context, DocxTableCell cell, bool fragmented,
         ref IReadOnlyList<DocxTextLineLayout> lines, ref IReadOnlyList<DocxInlineImageLayout> images,
-        ref IReadOnlyList<DocxPlacedDrawingAnchor> anchors, ref double usedHeight)
+        ref IReadOnlyList<DocxPlacedDrawingAnchor> anchors, ref double usedHeight,
+        double cellTop, ref DocxPlacedCellBookmarks? hiddenMarkBookmarks)
     {
         // Only a plan normalized from fragment owners establishes clearance across page breaks.
         if (context.CellWrapClearances?.GetValueOrDefault(cell) is not { } clearance ||
             fragmented && !clearance.FromFragmentedRow ||
-            !TryApplyCellWrap(clearance, ref lines, ref images, ref anchors, context.CancellationToken))
+            !TryApplyCellWrap(clearance, ref lines, ref images, ref anchors, cellTop, ref hiddenMarkBookmarks, context.CancellationToken))
             return null;
         usedHeight += clearance.Amount;
         return clearance;

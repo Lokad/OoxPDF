@@ -1091,6 +1091,7 @@
     "=DocxHiddenEndCellMarkKeepsFollowingProseOnTheSamePage",
     "=DocxBookmarkedHiddenEndCellMarkKeepsFirstPageProseAndDestination",
     "=DocxHiddenTerminalCellMarkKeepsVisiblePrefixAndFollowingProse",
+    "=DocxBookmarkedHiddenTerminalCellMarkFollowsItsOwnCellContent",
     "=DocxNestedCellContextualSpacingIgnoresSourceAffinedPicture",
     "=DocxPercentageTableWidthSpellingsKeepFormulasOnPaper",
     "=DocxPhysicalPreferredWidthsMatchTwipControls",

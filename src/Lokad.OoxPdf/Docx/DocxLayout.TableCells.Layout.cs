@@ -423,19 +423,20 @@ internal sealed partial class DocxLayoutEngine
         double textWidth = Math.Max(1d, cellWidth - paddingLeft - paddingRight);
         double startBaselineY = cellY + cellHeight - baselineInset - paddingTop;
         var dependencies = DocxFieldText.GetDependencies(bodyElements, context.CancellationToken);
-        var (lines, usedHeight, placedImages, placedBoxes, nestedRows, anchors) = ComputeTableCellContent(cell, cellX, cellWidth, cellHeight, context, bodyElements, paragraphs, hiddenMark is not null, paddingLeft, textWidth, startBaselineY, rowTopPadding, cellX, cellY + cellHeight, dependencies, pageIndex);
+        var (lines, usedHeight, placedImages, placedBoxes, nestedRows, anchors, hiddenMarkBookmarks) = ComputeTableCellContent(cell, cellX, cellWidth, cellHeight, context, bodyElements, paragraphs, hiddenMark is not null, paddingLeft, textWidth, startBaselineY, rowTopPadding, cellX, cellY + cellHeight, dependencies, pageIndex);
         double extra = ResolveTableCellExtraVerticalSpace(paragraphs, cellHeight, paddingTop, paddingBottom, usedHeight, baselineInset);
         double verticalOffset = ResolveVerticalContentOffset(cell, extra);
         return verticalOffset == 0d
-            ? (lines, placedImages, placedBoxes, nestedRows, usedHeight, anchors, null)
+            ? (lines, placedImages, placedBoxes, nestedRows, usedHeight, anchors, hiddenMarkBookmarks)
             : (ShiftTextLines(lines, -verticalOffset, 0d), ShiftInlineImages(placedImages, -verticalOffset, 0d),
                 placedBoxes.Select(box => ShiftInlineTextBox(box, -verticalOffset, 0d)).ToArray(),
-                ShiftTableRows(nestedRows, -verticalOffset, 0d), usedHeight, DocxPlacedDrawingAnchor.TranslateY(anchors, -verticalOffset), null);
+                ShiftTableRows(nestedRows, -verticalOffset, 0d), usedHeight, DocxPlacedDrawingAnchor.TranslateY(anchors, -verticalOffset),
+                hiddenMarkBookmarks is { } mark ? mark with { TopInset = mark.TopInset + verticalOffset } : null);
     }
 
     private static (IReadOnlyList<DocxTextLineLayout> Lines, double UsedHeight, IReadOnlyList<DocxInlineImageLayout> PlacedImages,
         IReadOnlyList<DocxInlineTextBoxLayout> PlacedBoxes, IReadOnlyList<DocxTableRowLayout> NestedRows,
-        IReadOnlyList<DocxPlacedDrawingAnchor> DrawingAnchors) ComputeTableCellContent(
+        IReadOnlyList<DocxPlacedDrawingAnchor> DrawingAnchors, DocxPlacedCellBookmarks? HiddenMarkBookmarks) ComputeTableCellContent(
         DocxTableCell cell,
         double cellX,
         double cellWidth,
@@ -466,12 +467,12 @@ internal sealed partial class DocxLayoutEngine
         if (cellMemo is not null &&
             cellMemo.TryGetRelativeLines(cell, cellWidth, measurer, context.DefaultTabStopPoints, rowTopPadding, context.ParagraphSpacingScale, context.PageNumber, context.PageCount, dependencies,
                 out var cachedRelative, out var cachedPlaced, out var cachedBoxes, out double cachedUsedHeight,
-                out var cachedRows, nestedPageHeight, anchors))
+                out var cachedRows, out var cachedMarkBookmarks, nestedPageHeight, anchors))
         {
             return (ShiftTextLines(cachedRelative, originY, originX), cachedUsedHeight,
                 ShiftInlineImages(cachedPlaced, originY, originX, pageIndex),
                 cachedBoxes.Select(box => ShiftInlineTextBox(box, originY, originX, pageIndex)).ToArray(),
-                ShiftTableRows(cachedRows, originY, originX, pageIndex), DocxPlacedDrawingAnchor.TranslateY(anchors ?? [], originY));
+                ShiftTableRows(cachedRows, originY, originX, pageIndex), DocxPlacedDrawingAnchor.TranslateY(anchors ?? [], originY), cachedMarkBookmarks);
         }
 
         double cursorY = startBaselineY;
@@ -485,6 +486,7 @@ internal sealed partial class DocxLayoutEngine
         bool previousParagraphHasText = false;
         double previousTextBaselineY = 0d;
         double previousTextFontSize = 0d;
+        DocxPlacedCellBookmarks? hiddenMarkBookmarks = null;
         double cellFirstBaselineInset = ResolveTableCellFirstBaselineInset(paragraphs, measurer);
         int paragraphIndex = 0;
         int nestedTableIndex = 0;
@@ -613,6 +615,9 @@ internal sealed partial class DocxLayoutEngine
             cursorY -= spacingProfile.AppliedBeforeSpacing;
             if (omitFinalMark && elementIndex == bodyElements.Count - 1)
             {
+                if (paragraph.BookmarkAnchors.Count != 0)
+                    hiddenMarkBookmarks = new(paragraph.BookmarkAnchors, paddingLeft,
+                        originY - (cursorY + cellFirstBaselineInset), AfterContent: true);
                 pendingSpacingAfter = spacingProfile.ParagraphAfterSpacing;
                 continue;
             }
@@ -1021,10 +1026,10 @@ internal sealed partial class DocxLayoutEngine
 
         if (cellMemo is not null)
         {
-            cellMemo.StoreRelativeLines(cell, cellWidth, measurer, context.DefaultTabStopPoints, rowTopPadding, context.ParagraphSpacingScale, context.PageNumber, context.PageCount, dependencies, lines, placedImages, placedBoxes, originX, originY, usedHeight, nestedRows, nestedPageHeight, anchors);
+            cellMemo.StoreRelativeLines(cell, cellWidth, measurer, context.DefaultTabStopPoints, rowTopPadding, context.ParagraphSpacingScale, context.PageNumber, context.PageCount, dependencies, lines, placedImages, placedBoxes, originX, originY, usedHeight, nestedRows, nestedPageHeight, anchors, hiddenMarkBookmarks);
         }
 
-        return (lines, usedHeight, placedImages, placedBoxes, nestedRows, anchors ?? []);
+        return (lines, usedHeight, placedImages, placedBoxes, nestedRows, anchors ?? [], hiddenMarkBookmarks);
 
         DocxParagraphLineShape FitTableCellLineText(DocxParagraphLineShape lineShape, double targetWidth, double? fittedOrigin)
         {

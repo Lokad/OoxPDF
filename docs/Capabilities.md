@@ -59,8 +59,8 @@ fragments and right-to-left table layout remain approximate.
 An authored row height without a rule is a minimum height.
 Direct `w:hideMark` suppresses an empty end marker's line in an ordinary
 unmerged cell. A preceding paragraph keeps its text and paragraph spacing.
-Cell padding and row height declarations still apply. In a marker-only
-cell, a bookmark retains its navigation destination.
+Cell padding and row height declarations still apply. A bookmark on the
+marker follows the cell's placed insertion point, including in a split row.
 On a continuation, a fitting unsplittable body row can take precedence over a
 repeated heading when there is room for the row alone.
 In unequal columns, a fitting unsplittable row can skip a narrower column when

@@ -261,16 +261,99 @@ internal static partial class DocxInlineCompositionTests
                 var spacing = marker.Element(w + "pPr")!.Element(w + "spacing")!;
                 spacing.SetAttributeValue(w + "before", markerBefore);
                 spacing.SetAttributeValue(w + "after", markerAfter);
-                marker.AddBeforeSelf(new XElement(w + "p",
-                    new XElement(w + "pPr", new XElement(w + "spacing",
-                        new XAttribute(w + "before", 0), new XAttribute(w + "after", prefixAfter))),
-                    new XElement(w + "r",
-                        new XElement(w + "rPr",
-                            new XElement(w + "rFonts", new XAttribute(w + "ascii", "Arial"), new XAttribute(w + "hAnsi", "Arial")),
-                            new XElement(w + "sz", new XAttribute(w + "val", 24))),
-                        new XElement(w + "t", cellText))));
+                marker.AddBeforeSelf(CreateEndCellTextParagraph(w, cellText, prefixAfter));
             });
     }
+
+    public static void DocxBookmarkedHiddenTerminalCellMarkFollowsItsOwnCellContent()
+    {
+        const string cellText = "Cell content.";
+        const string following = "Following prose.";
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(resolver, mode, CachedMathGeometry(mode));
+            PdfPage recovered = Render(renderer, mode, 168).Single();
+            PdfPage matchingMark = Render(renderer, mode, 24).Single();
+            TestAssert.Contains(cellText, DocxPageFootnoteNumberingTests.DecodeText(recovered));
+            TestAssert.Contains(following, DocxPageFootnoteNumberingTests.DecodeText(recovered));
+            TestAssert.True(ReadPaint(recovered).SequenceEqual(ReadPaint(matchingMark)),
+                $"In {mode}, changing the hidden marker size preserves all visible glyph origins.");
+            AssertSiblingPaint(recovered, matchingMark);
+            PdfLinkAnnotation link = ReadLink(recovered);
+            TestAssert.Equal(ReadLink(matchingMark), link);
+            AssertTarget(recovered, link.Destination!.Value, cellText, expectedPageIndex: 0);
+        }
+
+        const OoxPdfDocxMarkupMode final = OoxPdfDocxMarkupMode.Final;
+        var finalRenderer = new DocxRenderer(resolver, final, CachedMathGeometry(final));
+        PdfPage[] shortControl = Render(finalRenderer, final, 2, split: true, hideMark: null);
+        PdfPage[] split = Render(finalRenderer, final, 168, split: true);
+        AssertSplitOwners(shortControl, "1-point control");
+        AssertSplitOwners(split, "Hidden terminal marker");
+        AssertSiblingPaint(split[0], shortControl[0]);
+
+        void AssertSplitOwners(PdfPage[] pages, string witness)
+        {
+            TestAssert.True(pages.Length == 3, $"{witness} preserves the three occupied pages.");
+            var labels = pages.SelectMany(page => ReadPaint(page)).Select(show => show.Text.Trim()).ToArray();
+            foreach (var (prefix, count) in new[] { ("LEFT", 18), ("RIGHT", 9) })
+            {
+                var expected = Enumerable.Range(1, count).Select(index => prefix + index.ToString("D2", CultureInfo.InvariantCulture));
+                TestAssert.True(labels.Where(label => label.StartsWith(prefix, StringComparison.Ordinal)).SequenceEqual(expected),
+                    $"{witness} preserves all {prefix} paragraphs exactly once and in source order.");
+            }
+            TestAssert.Contains("LEFT18", DocxPageFootnoteNumberingTests.DecodeText(pages[2]));
+            TestAssert.Contains(following, DocxPageFootnoteNumberingTests.DecodeText(pages[2]));
+            TestAssert.True(pages.Take(2).All(page => page.Annotations.All(link => link.Destination is null)),
+                "Only the physical page containing the following prose owns the link hitbox.");
+            AssertTarget(pages[1], ReadLink(pages[2]).Destination!.Value, "RIGHT09", expectedPageIndex: 1);
+        }
+
+        static PdfLinkAnnotation ReadLink(PdfPage page)
+        {
+            var link = page.Annotations.Single(annotation => annotation.Destination is not null);
+            TestAssert.True(link.Width > 0d && link.Height > 0d, "The following prose owns a usable link hitbox.");
+            return link;
+        }
+
+        static void AssertTarget(PdfPage page, PdfLinkDestination target, string precedingText, int expectedPageIndex)
+        {
+            TestAssert.Equal(expectedPageIndex, target.PageIndex);
+            var predecessor = ReadPaint(page).Single(show => show.Text.Trim() == precedingText);
+            var cell = DocxParagraphShadingTests.ReadRectangles(page.Content).Single(rect => rect.Color == "F8CC83");
+            TestAssert.True(target.Left is { } left && left >= cell.X - 3.001d && left <= cell.X + cell.Width &&
+                target.Top is { } top && top >= cell.Y && top <= predecessor.Y && top <= cell.Y + cell.Height,
+                "The destination follows the target cell's last visible paragraph inside its own physical fragment.");
+        }
+
+        static void AssertSiblingPaint(PdfPage page, PdfPage control)
+        {
+            var math = ReadPaint(page, mathOnly: true);
+            TestAssert.Equal("ratetimeratetime", string.Concat(math.Select(show => show.Text)).Normalize(NormalizationForm.FormKC));
+            TestAssert.True(math.SequenceEqual(ReadPaint(control, mathOnly: true)), "The sibling fractions retain their glyph positions.");
+            TestAssert.Equal(ReadPictureBounds(control).Single().Bounds, ReadPictureBounds(page).Single().Bounds);
+        }
+
+        PdfPage[] Render(DocxRenderer renderer, OoxPdfDocxMarkupMode mode, int markerSizeHalfPoints, bool split = false,
+            bool? hideMark = true) => RenderEndCellMarker(renderer, mode, markerSizeHalfPoints, hideMark, withBookmark: true, out _, (marker, w) =>
+        {
+            marker.AddBeforeSelf(CreateEndCellTextParagraph(w, cellText));
+            if (!split) return;
+            var leftCell = marker.Parent!.Parent!.Element(w + "tc")!;
+            for (int index = 1; index <= 18; index++)
+                leftCell.Add(CreateEndCellTextParagraph(w, "LEFT" + index.ToString("D2", CultureInfo.InvariantCulture)));
+            for (int index = 1; index <= 9; index++)
+                marker.AddBeforeSelf(CreateEndCellTextParagraph(w, "RIGHT" + index.ToString("D2", CultureInfo.InvariantCulture)));
+        });
+    }
+
+    private static XElement CreateEndCellTextParagraph(XNamespace w, string text, int after = 0) => new(w + "p",
+        new XElement(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", after))),
+        new XElement(w + "r",
+            new XElement(w + "rPr", new XElement(w + "rFonts", new XAttribute(w + "ascii", "Arial"), new XAttribute(w + "hAnsi", "Arial")),
+                new XElement(w + "sz", new XAttribute(w + "val", 24))),
+            new XElement(w + "t", text)));
 
     private static (string Text, double X, double Y)[] ReadPaint(PdfPage page, bool mathOnly = false)
     {

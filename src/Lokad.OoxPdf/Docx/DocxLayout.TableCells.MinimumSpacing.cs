@@ -6,7 +6,7 @@ internal sealed partial class DocxLayoutEngine
         DocxTable table, DocxTableRow row, DocxTableCell cell,
         IReadOnlyList<DocxTextLineLayout> lines, IReadOnlyList<DocxInlineImageLayout> images, IDocxTextMeasurer? measurer,
         double cellHeight, double rowTopPadding, double usedHeight, bool isLastRow, double marginAdvance,
-        bool automaticMinimumPlacement, CancellationToken token)
+        bool automaticMinimumPlacement, CancellationToken token, ref DocxPlacedCellBookmarks? hiddenMarkBookmarks)
     {
         if (!lines.Any(l => l.LineHeightSource == DocxLineHeightSource.AtLeastLineSpacing)) return (lines, images);
         if (!IsEligibleTableMinimumCell(table, row, cell, measurer)) return (lines, images);
@@ -86,6 +86,8 @@ internal sealed partial class DocxLayoutEngine
             alignmentShift = ResolveVerticalContentOffset(cell, newExtra) - ResolveVerticalContentOffset(cell, oldExtra);
         }
         if (adjustments.Count == 0 && alignmentShift == 0d) return (lines, images);
+        if (hiddenMarkBookmarks is { AfterContent: true } mark && alignmentShift != absorbedHeight)
+            hiddenMarkBookmarks = mark with { TopInset = mark.TopInset + alignmentShift - absorbedHeight };
         var shifts = images.Count == 0 ? null : new Dictionary<DocxTextLineLayout, double>(ReferenceEqualityComparer.Instance);
         double consumed = 0d;
         IReadOnlyList<DocxTextLineLayout> adjustedLines = lines.Select(line =>

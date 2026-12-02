@@ -10,7 +10,7 @@ namespace Lokad.OoxPdf.Docx;
 internal sealed partial class DocxLayoutEngine
 {
     private readonly record struct DocxCellSourceWindow(double Offset, double Height, int FirstLine, int LineCount, double LeadingInset,
-        int LeadingBoxIndex = -1, int TrailingBoxIndex = -1);
+        int LeadingBoxIndex = -1, int TrailingBoxIndex = -1, bool CompletesContent = false);
     private sealed record DocxSplittableCellBox(int Index, IReadOnlyList<(double Top, double Bottom)> OccupiedChildren);
     private readonly record struct DocxCellAdmissionBand(double Top, double Bottom, int? Paragraph, int FirstLine, int LineCount,
         bool IncludesStandaloneBlock = false, DocxSplittableCellBox? SplittableBox = null, bool StartsOnFreshPage = false,
@@ -210,6 +210,8 @@ internal sealed partial class DocxLayoutEngine
                         cell.InlineImages.Select(image => image.Translate(0d, ownedCorrection + Reduction(image.SourceParagraphIndex))).ToArray(),
                     InlineTextBoxes = cell.InlineTextBoxes.Select(box =>
                         ShiftInlineTextBox(box, ownedCorrection + Reduction(box.SourceParagraphIndex), 0d)).ToArray(),
+                    HiddenMarkBookmarks = cell.HiddenMarkBookmarks is { AfterContent: true } mark && precedingReduction != 0d
+                        ? mark with { TopInset = mark.TopInset - precedingReduction } : cell.HiddenMarkBookmarks,
                     NestedTableRows = children is null ? cell.NestedRows : children
                 };
             }
@@ -684,7 +686,7 @@ internal sealed partial class DocxLayoutEngine
 
                 var measuredCell = LayoutTableCellContent(cell, 0d, 0d, cellWidths[cellIndex], rowHeight, rowTopPadding, textMeasurer, defaultTabStopPoints, currentPageNumber, currentPageCount, paragraphSpacingScale: paragraphSpacingScale, cellMemo: cellMemo, mathEquations: frame.Context.MathEquations, cancellationToken: cancellationToken);
                 ApplyTableCellWrap(frame.Context, cell, fragmented: true, ref measuredCell.Lines, ref measuredCell.PlacedImages,
-                    ref measuredCell.DrawingAnchors, ref measuredCell.UsedHeight);
+                    ref measuredCell.DrawingAnchors, ref measuredCell.UsedHeight, rowHeight, ref measuredCell.HiddenMarkBookmarks);
                 IReadOnlyList<DocxTextLineLayout> textLines = measuredCell.Lines;
                 requiresMeasuredFragments |= textLines.Any(line => line.Math is not null || line.InlineMath.Count != 0);
                 IReadOnlyList<DocxParagraph> cellParagraphs = DocxBlockTraversal.EnumerateDirectParagraphs(DocxTableCellContent.GetBodyElements(cell)).ToArray();
@@ -1219,7 +1221,7 @@ internal sealed partial class DocxLayoutEngine
                         int leadingBoxIndex = continuingBoxTops[cellIndex] is null ? -1 : bands[first].SplittableBox!.Index;
                         int trailingBoxIndex = insideBoxCut is null ? -1 : bands[end].SplittableBox!.Index;
                         windows[cellIndex] = new(starts[cellIndex], contentHeight, firstLine, endLine - firstLine,
-                            ownedTop - starts[cellIndex], leadingBoxIndex, trailingBoxIndex);
+                            ownedTop - starts[cellIndex], leadingBoxIndex, trailingBoxIndex, CompletesContent: complete);
                         starts[cellIndex] = cut;
                         nextBands[cellIndex] = end;
                         continuingBoxTops[cellIndex] = insideBoxCut;
@@ -3041,14 +3043,15 @@ internal sealed partial class DocxLayoutEngine
                 : LayoutTableCellContent(contentCell, cellX, contentY, cellWidth, contentHeight, rowTopPadding, textMeasurer, defaultTabStopPoints, counterPageNumber, pageCount, paragraphSpacingScale, cellMemo, currentPageIndex, tableContext.MathEquations, tableContext.CancellationToken);
             DocxCellWrapClearance? appliedWrap = visualOwnership == DocxTableCellVisualOwnership.OwnCell
                 ? ApplyTableCellWrap(tableContext, contentCell, FragmentCount > 1,
-                    ref cellTextLines, ref cellPlacedImages, ref drawingAnchors, ref cellUsedHeight)
+                    ref cellTextLines, ref cellPlacedImages, ref drawingAnchors, ref cellUsedHeight,
+                    contentY + contentHeight, ref hiddenMarkBookmarks)
                 : null;
             if (adjustAtLeastBodySpacing && FragmentCount == 1 && paragraphSpacingScale == 1d)
                 (cellTextLines, cellPlacedImages) = AdjustTableMinimumLinePlacement(table, row, contentCell, cellTextLines, cellPlacedImages, textMeasurer,
                     contentHeight, rowTopPadding, cellUsedHeight, rowIndex == table.Rows.Count - 1,
                     rowIndex < tableContext.AlignedMinimumRowBottomMargins.Count ? tableContext.AlignedMinimumRowBottomMargins[rowIndex] : 0d,
                     tableContext.AutomaticMinimumRowPlacement && HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue),
-                    tableContext.CancellationToken);
+                    tableContext.CancellationToken, ref hiddenMarkBookmarks);
             // Publish the printed baseline before fragment membership, so the
             // admitted line is painted at the same position inside its clip.
             double fragmentBaselineScale = ResolveTableRowFragmentBaselineScale(row, paragraphSpacingScale, FragmentCount);
@@ -3141,6 +3144,20 @@ internal sealed partial class DocxLayoutEngine
                 inlineTextBoxes.Clear();
                 nestedTableRows = [];
             }
+            if (hiddenMarkBookmarks is { } bookmarks)
+            {
+                double bookmarkY = contentY + contentHeight - bookmarks.TopInset;
+                // A line-free cell owns its entry on the first fragment.
+                // A terminal point follows the window that finishes its own
+                // cell, which may finish before a taller neighbor.
+                bool ownsBookmark = sourceWindow is not { } bookmarkWindow || (bookmarks.AfterContent
+                    ? bookmarkWindow.CompletesContent && bookmarkY >= fragmentContentY - .000001d &&
+                        bookmarkY <= fragmentContentY + fragmentContentHeight + .000001d
+                    : FragmentIndex == 0);
+                hiddenMarkBookmarks = ownsBookmark
+                    ? bookmarks with { TopInset = visualY + visualHeight - bookmarkY }
+                    : null;
+            }
             cells.Add(new DocxTableCellLayout(
                 cell,
                 cellX,
@@ -3160,12 +3177,7 @@ internal sealed partial class DocxLayoutEngine
             {
                 InlineTextBoxes = inlineTextBoxes,
                 DrawingAnchors = drawingAnchors,
-                // A line-free source window has no marker to replay on a
-                // continuation. Legacy height cuts retain the logical inset
-                // and let the physical fragment clip admit the insertion point.
-                HiddenMarkBookmarks = hiddenMarkBookmarks is not null && (sourceWindow is null || FragmentIndex == 0)
-                    ? hiddenMarkBookmarks with { TopInset = hiddenMarkBookmarks.TopInset + (visualY + visualHeight - contentY - contentHeight) }
-                    : null,
+                HiddenMarkBookmarks = hiddenMarkBookmarks,
                 OwnsAdmittedMergeSource = ownsMergeSource && admittedMergeSource,
                 OwnsCompleteNestedRows = sourceWindow is not null && nestedTableRows.Length != 0,
                 WrapClearance = appliedWrap,

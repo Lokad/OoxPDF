@@ -3899,7 +3899,7 @@ internal static class DocxTableCellsTests
         IReadOnlyList<DocxTextLineLayout> ReadCachedLines()
         {
             TestAssert.True(memo.TryGetRelativeLines(cell, 60d, measurer, 36d, 0d, 1d, 1, 2,
-                DocxCounterDependencies.None, out var lines, out _, out _, out _, out _), "The split cell has a stored measurement.");
+                DocxCounterDependencies.None, out var lines, out _, out _, out _, out _, out _), "The split cell has a stored measurement.");
             return lines;
         }
     }

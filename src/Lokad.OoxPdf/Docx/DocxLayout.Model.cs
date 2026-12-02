@@ -408,7 +408,8 @@ internal sealed record DocxTableCellLayout(
 
 // Offsets are relative to the cell's left and top edges, so destinations
 // follow physical placement without contributing a text line.
-internal sealed record DocxPlacedCellBookmarks(IReadOnlyList<DocxBookmarkAnchor> Anchors, double LeftInset, double TopInset)
+internal sealed record DocxPlacedCellBookmarks(
+    IReadOnlyList<DocxBookmarkAnchor> Anchors, double LeftInset, double TopInset, bool AfterContent = false)
 {
     public DocxPlacedCellBookmarks Scale(double scale) => scale == 1d ? this :
         this with { LeftInset = LeftInset * scale, TopInset = TopInset * scale };
