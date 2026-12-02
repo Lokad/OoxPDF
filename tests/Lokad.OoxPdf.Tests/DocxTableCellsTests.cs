@@ -121,18 +121,22 @@ internal static class DocxTableCellsTests
         var full = new CellBoxTextMeasurer(new DocxTests.FamilyWidthTextMeasurer());
         foreach (int columns in new[] { 1, 2 })
         foreach (string? rule in new string?[] { null, "auto", "exact", "atLeast" })
-        foreach (string variant in new[] { "header", "rich", "four-rows", "three-columns", "wide-border", "frame", "metrics", "unknown-rule", "nonpositive", "alignment" })
+        foreach (string variant in new[] { "header", "rich", "four-rows", "three-columns", "wide-border", "frame", "metrics", "unknown-rule", "negative", "zero-exact", "alignment" })
         {
+            if ((variant == "negative" && rule == "auto") || (variant == "zero-exact" && rule != "exact"))
+                continue;
             string? actualRule = variant == "unknown-rule" ? "other" : rule;
-            double? height = variant == "nonpositive" ? 0d :
-                actualRule is null ? null : actualRule == "auto" ? 320d : 180d;
+            double? height = variant switch
+            {
+                "negative" => -1d,
+                "zero-exact" => 0d,
+                _ => actualRule is null ? null : actualRule == "auto" ? 320d : 180d
+            };
             var layout = CreateParagraphMinimumLayout("min-single", variant == "metrics" ? new MinimumMetricsFallback(full) : full,
                 variant is "header" or "rich" ? variant : "", rowHeight: height, rowRule: actualRule,
                 verticalAlignment: variant == "alignment" ? "other" : "top", rowCount: variant == "four-rows" ? 4 : 3,
                 columnCount: variant == "three-columns" ? 3 : columns, pageHeight: variant == "frame" ? 100d : 2400d,
                 borderSize: variant == "wide-border" ? "32" : "8");
-            // An explicitly automatic zero height still has natural row semantics.
-            if (variant == "nonpositive" && rule is null or "auto") continue;
             foreach (var row in layout.Pages.SelectMany(p => p.Items.OfType<DocxTableRowLayout>()))
             foreach (var cell in row.Cells)
                 TestAssert.True(!DocxTableCellClipGeometry.Resolve(row, cell).Admitted,
@@ -146,20 +150,26 @@ internal static class DocxTableCellsTests
         foreach (int columns in new[] { 1, 2 })
         foreach (int rows in new[] { 2, 3 })
         foreach (int? minimumRow in new int?[] { null, 0, 1 })
+        foreach ((double height, string expectedRule, string? actualRule) in new (double, string, string?)[]
+        {
+            (180d, "atLeast", null),
+            (0d, "auto", "atLeast"),
+            (0d, "auto", null)
+        })
         {
             DocxLayout Layout(string? minimumRule)
             {
                 var heights = Enumerable.Range(0, rows).Select(i => minimumRow is null || minimumRow == i
-                    ? ((double?)180d, minimumRule) : ((double?)null, (string?)null)).ToArray();
+                    ? ((double?)height, minimumRule) : ((double?)null, (string?)null)).ToArray();
                 return CreateParagraphMinimumLayout("min-single", measurer, verticalAlignment: "top",
                     rowCount: rows, columnCount: columns, rowHeightRules: heights, pageHeight: 2400d,
                     borderSize: rows == 3 && minimumRow is null ? "8" : null);
             }
 
-            var explicitPage = Layout("atLeast").Pages.Single();
-            var implicitPage = Layout(null).Pages.Single();
-            var expectedRows = explicitPage.Items.OfType<DocxTableRowLayout>().ToArray();
-            var actualRows = implicitPage.Items.OfType<DocxTableRowLayout>().ToArray();
+            var expectedPage = Layout(expectedRule).Pages.Single();
+            var actualPage = Layout(actualRule).Pages.Single();
+            var expectedRows = expectedPage.Items.OfType<DocxTableRowLayout>().ToArray();
+            var actualRows = actualPage.Items.OfType<DocxTableRowLayout>().ToArray();
             TestAssert.Equal(rows, expectedRows.Length);
             TestAssert.Equal(rows, actualRows.Length);
             for (int r = 0; r < rows; r++)
@@ -176,8 +186,8 @@ internal static class DocxTableCellsTests
                     TestAssert.Equal(expectedCell.TextLines.Single().BaselineY, actualCell.TextLines.Single().BaselineY);
                 }
             }
-            TestAssert.Equal(explicitPage.Items.OfType<DocxTextLineLayout>().Single().BaselineY,
-                implicitPage.Items.OfType<DocxTextLineLayout>().Single().BaselineY);
+            TestAssert.Equal(expectedPage.Items.OfType<DocxTextLineLayout>().Single().BaselineY,
+                actualPage.Items.OfType<DocxTextLineLayout>().Single().BaselineY);
         }
     }
 
@@ -1507,7 +1517,21 @@ internal static class DocxTableCellsTests
             TestAssert.Equal(before.Height, after.Height);
             TestAssert.Equal(legacy.Pages[0].Items.OfType<DocxTextLineLayout>().Single().BaselineY,
                 actual.Pages[0].Items.OfType<DocxTextLineLayout>().Single().BaselineY);
+            if (rule == "auto")
+            {
+                var zeroMinimum = CreateParagraphMinimumLayout("auto,min,auto", full, rowHeight: 0d, rowRule: "atLeast").Pages.Single();
+                var zeroRow = zeroMinimum.Items.OfType<DocxTableRowLayout>().Single();
+                TestAssert.Equal((after.Y, after.Height), (zeroRow.Y, zeroRow.Height));
+                TestAssert.Equal(actual.Pages[0].Items.OfType<DocxTextLineLayout>().Single().BaselineY,
+                    zeroMinimum.Items.OfType<DocxTextLineLayout>().Single().BaselineY);
+                TestAssert.True(after.Cells.Single().TextLines.Select(LineFrame)
+                    .SequenceEqual(zeroRow.Cells.Single().TextLines.Select(LineFrame)),
+                    "A zero row minimum preserves the automatic row's baseline slots.");
+            }
         }
+
+        static (string Text, double Y, double? Inset) LineFrame(DocxTextLineLayout line) =>
+            (line.Text, line.BaselineY, line.BodyLineBoxBaselineInsetPoints);
     }
 
     public static void DocxTableDeclaredMinimumPlacementRetainsInvalidAndComplexRows()
@@ -1515,14 +1539,14 @@ internal static class DocxTableCellsTests
         var full = new CellBoxTextMeasurer(new DocxTests.FamilyWidthTextMeasurer());
         foreach ((string variant, double height, string? rule) in new (string, double, string?)[]
         {
-            ("", 0d, "exact"), ("", 0d, "atLeast"), ("", -1d, "exact"), ("", 320d, "unknown"),
+            ("", 0d, "exact"), ("", -1d, "atLeast"), ("", -1d, "exact"), ("", 320d, "unknown"),
             ("header", 320d, "exact"), ("center-rich", 320d, "atLeast"), ("rich", 320d, null), ("mixed", 320d, "exact")
         })
         {
             DocxLayout layout = CreateParagraphMinimumLayout("min,min,min", full, variant, rowHeight: height, rowRule: rule);
             TestAssert.True(layout.Pages.SelectMany(p => p.Items.OfType<DocxTableRowLayout>()).SelectMany(r => r.Cells)
                 .SelectMany(c => c.TextLines).All(l => l.BodyLineBoxBaselineInsetPoints is null),
-                "Nonpositive exact/minimum rows, unrecognized height rules, headers and complex cells retain their earlier baseline model.");
+                "Nonpositive exact rows, negative minima, unrecognized height rules, headers and complex cells retain their earlier baseline model.");
         }
     }
 
