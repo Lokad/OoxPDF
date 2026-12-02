@@ -288,6 +288,7 @@ internal sealed partial class DocxRenderer
                         ContentPaddingRight = self.ScaleExtent(cell.ContentPaddingRight),
                         ContentPaddingTop = self.ScaleExtent(cell.ContentPaddingTop),
                         ContentPaddingBottom = self.ScaleExtent(cell.ContentPaddingBottom),
+                        HiddenMarkBookmarks = cell.HiddenMarkBookmarks?.Scale(self.ScaleExtent(1d)),
                         TextLines = cell.TextLines
                             .Select(cellLine => self.PrecompensateLine(cellLine, 0d, 0d))
                             .ToArray(),

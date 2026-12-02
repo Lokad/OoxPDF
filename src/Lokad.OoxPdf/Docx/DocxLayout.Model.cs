@@ -393,6 +393,7 @@ internal sealed record DocxTableCellLayout(
 {
     public IReadOnlyList<DocxInlineTextBoxLayout> InlineTextBoxes { get; init; } = [];
     public IReadOnlyList<DocxPlacedDrawingAnchor> DrawingAnchors { get; init; } = [];
+    public DocxPlacedCellBookmarks? HiddenMarkBookmarks { get; init; }
     public bool OwnsAdmittedMergeSource { get; init; }
     public bool OwnsCompleteNestedRows { get; init; }
     public DocxCellWrapClearance? WrapClearance { get; init; }
@@ -403,6 +404,14 @@ internal sealed record DocxTableCellLayout(
         VisualOwnership == DocxTableCellVisualOwnership.VerticalMergeOwner && VerticalMergeOwner is not null
             ? VerticalMergeOwner.Cell
             : Cell;
+}
+
+// Offsets are relative to the cell's left and top edges, so destinations
+// follow physical placement without contributing a text line.
+internal sealed record DocxPlacedCellBookmarks(IReadOnlyList<DocxBookmarkAnchor> Anchors, double LeftInset, double TopInset)
+{
+    public DocxPlacedCellBookmarks Scale(double scale) => scale == 1d ? this :
+        this with { LeftInset = LeftInset * scale, TopInset = TopInset * scale };
 }
 
 internal readonly record struct DocxPlacedDrawingAnchor(DocxParagraphDrawingOwner Owner, double Top, double Bottom)

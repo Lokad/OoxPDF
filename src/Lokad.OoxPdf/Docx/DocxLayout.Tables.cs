@@ -3034,8 +3034,8 @@ internal sealed partial class DocxLayoutEngine
             double contentPaddingTop = rowTopPadding;
             double contentPaddingRight = ResolveTableCellHorizontalEdgeInset(contentCell, "right", contentCell.Margins.RightPoints, paragraphSpacingScale);
             double contentPaddingBottom = ResolveTableCellVerticalPadding(contentCell.Margins.BottomPoints, paragraphSpacingScale);
-            var (cellTextLines, cellPlacedImages, cellPlacedBoxes, cellNestedRows, cellUsedHeight, drawingAnchors) = visualOwnership == DocxTableCellVisualOwnership.MissingVerticalMergeOwner
-                ? (Array.Empty<DocxTextLineLayout>(), Array.Empty<DocxInlineImageLayout>(), Array.Empty<DocxInlineTextBoxLayout>(), Array.Empty<DocxTableRowLayout>(), 0d, Array.Empty<DocxPlacedDrawingAnchor>())
+            var (cellTextLines, cellPlacedImages, cellPlacedBoxes, cellNestedRows, cellUsedHeight, drawingAnchors, hiddenMarkBookmarks) = visualOwnership == DocxTableCellVisualOwnership.MissingVerticalMergeOwner
+                ? (Array.Empty<DocxTextLineLayout>(), Array.Empty<DocxInlineImageLayout>(), Array.Empty<DocxInlineTextBoxLayout>(), Array.Empty<DocxTableRowLayout>(), 0d, Array.Empty<DocxPlacedDrawingAnchor>(), null)
                 : LayoutTableCellContent(contentCell, cellX, contentY, cellWidth, contentHeight, rowTopPadding, textMeasurer, defaultTabStopPoints, counterPageNumber, pageCount, paragraphSpacingScale, cellMemo, currentPageIndex, tableContext.MathEquations, tableContext.CancellationToken);
             DocxCellWrapClearance? appliedWrap = visualOwnership == DocxTableCellVisualOwnership.OwnCell
                 ? ApplyTableCellWrap(tableContext, contentCell, FragmentCount > 1,
@@ -3157,6 +3157,12 @@ internal sealed partial class DocxLayoutEngine
             {
                 InlineTextBoxes = inlineTextBoxes,
                 DrawingAnchors = drawingAnchors,
+                // A line-free source window has no marker to replay on a
+                // continuation. Legacy height cuts retain the logical inset
+                // and let the physical fragment clip admit the insertion point.
+                HiddenMarkBookmarks = hiddenMarkBookmarks is not null && (sourceWindow is null || FragmentIndex == 0)
+                    ? hiddenMarkBookmarks with { TopInset = hiddenMarkBookmarks.TopInset + (visualY + visualHeight - contentY - contentHeight) }
+                    : null,
                 OwnsAdmittedMergeSource = ownsMergeSource && admittedMergeSource,
                 OwnsCompleteNestedRows = sourceWindow is not null && nestedTableRows.Length != 0,
                 WrapClearance = appliedWrap,

@@ -3870,7 +3870,7 @@ internal static class DocxTableCellsTests
         var measurer = new DocxTests.FamilyWidthTextMeasurer();
         (IReadOnlyList<DocxTextLineLayout> Lines, IReadOnlyList<DocxInlineImageLayout> Images,
             IReadOnlyList<DocxInlineTextBoxLayout> Boxes, IReadOnlyList<DocxTableRowLayout> Rows, double Height,
-            IReadOnlyList<DocxPlacedDrawingAnchor> Anchors)
+            IReadOnlyList<DocxPlacedDrawingAnchor> Anchors, DocxPlacedCellBookmarks? Bookmarks)
             Place(double y, double height, DocxLayoutEngine.DocxTableCellTextLinesMemo? cache) =>
             DocxLayoutEngine.LayoutTableCellContent(cell, 10d, y, 60d, height, 0d, measurer, 36d, 1, 2, 1d, cache);
 

@@ -1089,6 +1089,7 @@
   ],
   "docx-shared-cell-content-portable": [
     "=DocxHiddenEndCellMarkKeepsFollowingProseOnTheSamePage",
+    "=DocxBookmarkedHiddenEndCellMarkKeepsFirstPageProseAndDestination",
     "=DocxNestedCellContextualSpacingIgnoresSourceAffinedPicture",
     "=DocxPercentageTableWidthSpellingsKeepFormulasOnPaper",
     "=DocxPhysicalPreferredWidthsMatchTwipControls",

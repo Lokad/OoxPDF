@@ -1619,7 +1619,8 @@ internal sealed partial class DocxRenderer
                             pageIndex, pageTextEmissionXOffset, pageTextEmissionBaselineOffset);
                 }
 
-                AddPlacedTableBookmarkDestinations(page, pageDrawings, pageIndex, pageMarkupContext, destinations, cancellationToken);
+                AddPlacedTableBookmarkDestinations(page, pageDrawings, pageIndex, pageMarkupContext,
+                    viewportContextPoints * textEmissionFontScale, destinations, cancellationToken);
             }
 
             return destinations;

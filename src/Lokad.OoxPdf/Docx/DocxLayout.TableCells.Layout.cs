@@ -84,10 +84,10 @@ internal sealed partial class DocxLayoutEngine
 
     // The marker contributes no line, while paragraph spacing and cell
     // padding are independent of its font metrics.
-    private static DocxParagraphSpacingProfile? ResolveHiddenEndCellMarkSpacing(
+    private static (DocxParagraph Mark, DocxParagraphSpacingProfile Spacing)? ResolveHiddenEndCellMark(
         DocxTableCell cell, IReadOnlyList<DocxBodyElement> elements, double scale, CancellationToken token) =>
         DocxTableCellContent.GetHiddenEndCellMark(cell, elements, token) is { } mark
-            ? ResolveParagraphSpacingProfile(null, mark, 0d, scale) : null;
+            ? (mark, ResolveParagraphSpacingProfile(null, mark, 0d, scale)) : null;
 
     private static DocxTableCellContentHeight MeasureTableCellContentHeight(
         DocxTableCell cell,
@@ -113,7 +113,7 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<DocxBodyElement> bodyElements = DocxTableCellContent.GetBodyElements(cell);
         double paddingTop = rowTopPadding ?? ResolveTableCellVerticalPadding(cell.Margins.TopPoints, paragraphSpacingScale);
         double paddingBottom = ResolveTableCellVerticalPadding(cell.Margins.BottomPoints, paragraphSpacingScale);
-        if (ResolveHiddenEndCellMarkSpacing(cell, bodyElements, paragraphSpacingScale, cancellationToken) is { } markSpacing)
+        if (ResolveHiddenEndCellMark(cell, bodyElements, paragraphSpacingScale, cancellationToken) is { Spacing: var markSpacing })
             return new(paddingTop + paddingBottom + markSpacing.AppliedBeforeSpacing + markSpacing.ParagraphAfterSpacing, 0d)
             { TrailingAfterSpacing = Math.Max(0d, markSpacing.ParagraphAfterSpacing) };
 
@@ -364,7 +364,7 @@ internal sealed partial class DocxLayoutEngine
 
     internal static (IReadOnlyList<DocxTextLineLayout> Lines, IReadOnlyList<DocxInlineImageLayout> PlacedImages,
         IReadOnlyList<DocxInlineTextBoxLayout> PlacedBoxes, IReadOnlyList<DocxTableRowLayout> NestedRows,
-        double UsedHeight, IReadOnlyList<DocxPlacedDrawingAnchor> DrawingAnchors) LayoutTableCellContent(
+        double UsedHeight, IReadOnlyList<DocxPlacedDrawingAnchor> DrawingAnchors, DocxPlacedCellBookmarks? HiddenMarkBookmarks) LayoutTableCellContent(
         DocxTableCell cell,
         double cellX,
         double cellY,
@@ -393,16 +393,28 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<DocxBodyElement> bodyElements = DocxTableCellContent.GetBodyElements(cell);
         if (bodyElements.Count == 0)
         {
-            return ([], [], [], [], 0d, []);
+            return ([], [], [], [], 0d, [], null);
         }
-        if (ResolveHiddenEndCellMarkSpacing(cell, bodyElements, paragraphSpacingScale, cancellationToken) is { } markSpacing)
-            return ([], [], [], [], markSpacing.AppliedBeforeSpacing + markSpacing.ParagraphAfterSpacing, []);
 
-        IReadOnlyList<DocxParagraph> paragraphs = DocxBlockTraversal.EnumerateDirectParagraphs(bodyElements).ToArray();
         double paddingLeft = ResolveTableCellHorizontalEdgeInset(cell, "left", cell.Margins.LeftPoints, paragraphSpacingScale);
         double paddingRight = ResolveTableCellHorizontalEdgeInset(cell, "right", cell.Margins.RightPoints, paragraphSpacingScale);
         double paddingTop = rowTopPadding + ResolveTableCellTopBorderContentInset(cell, paragraphSpacingScale);
         double paddingBottom = ResolveTableCellVerticalPadding(cell.Margins.BottomPoints, paragraphSpacingScale);
+        if (ResolveHiddenEndCellMark(cell, bodyElements, paragraphSpacingScale, cancellationToken) is { } hiddenMark)
+        {
+            double spacing = hiddenMark.Spacing.AppliedBeforeSpacing + hiddenMark.Spacing.ParagraphAfterSpacing;
+            var bookmarks = hiddenMark.Mark.BookmarkAnchors;
+            DocxPlacedCellBookmarks? target = null;
+            if (bookmarks.Count != 0)
+            {
+                double freeHeight = Math.Max(0d, cellHeight - paddingTop - paddingBottom - spacing);
+                double top = paddingTop + hiddenMark.Spacing.AppliedBeforeSpacing + ResolveVerticalContentOffset(cell, freeHeight);
+                target = new(bookmarks, paddingLeft, top);
+            }
+            return ([], [], [], [], spacing, [], target);
+        }
+
+        IReadOnlyList<DocxParagraph> paragraphs = DocxBlockTraversal.EnumerateDirectParagraphs(bodyElements).ToArray();
         double baselineInset = ResolveTableCellFirstBaselineInset(paragraphs, textMeasurer);
         double textWidth = Math.Max(1d, cellWidth - paddingLeft - paddingRight);
         double startBaselineY = cellY + cellHeight - baselineInset - paddingTop;
@@ -411,10 +423,10 @@ internal sealed partial class DocxLayoutEngine
         double extra = ResolveTableCellExtraVerticalSpace(paragraphs, cellHeight, paddingTop, paddingBottom, usedHeight, baselineInset);
         double verticalOffset = ResolveVerticalContentOffset(cell, extra);
         return verticalOffset == 0d
-            ? (lines, placedImages, placedBoxes, nestedRows, usedHeight, anchors)
+            ? (lines, placedImages, placedBoxes, nestedRows, usedHeight, anchors, null)
             : (ShiftTextLines(lines, -verticalOffset, 0d), ShiftInlineImages(placedImages, -verticalOffset, 0d),
                 placedBoxes.Select(box => ShiftInlineTextBox(box, -verticalOffset, 0d)).ToArray(),
-                ShiftTableRows(nestedRows, -verticalOffset, 0d), usedHeight, DocxPlacedDrawingAnchor.TranslateY(anchors, -verticalOffset));
+                ShiftTableRows(nestedRows, -verticalOffset, 0d), usedHeight, DocxPlacedDrawingAnchor.TranslateY(anchors, -verticalOffset), null);
     }
 
     private static (IReadOnlyList<DocxTextLineLayout> Lines, double UsedHeight, IReadOnlyList<DocxInlineImageLayout> PlacedImages,

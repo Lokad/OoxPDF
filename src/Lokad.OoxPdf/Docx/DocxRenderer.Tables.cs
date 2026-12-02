@@ -15,7 +15,7 @@ internal sealed partial class DocxRenderer
 {
     private static void AddPlacedTableBookmarkDestinations(
         DocxLayoutPage page, IReadOnlyList<DocxFloatingDrawingLayout> pageDrawings, int pageIndex, DocxMarkupContext context,
-        Dictionary<string, PdfLinkDestination> destinations, CancellationToken token)
+        double bodyBookmarkInset, Dictionary<string, PdfLinkDestination> destinations, CancellationToken token)
     {
         double xOffset = ResolveTextEmissionXOffset(context);
         double yOffset = ResolveTextEmissionBaselineOffset(context);
@@ -23,15 +23,16 @@ internal sealed partial class DocxRenderer
         foreach (var item in page.Items)
         {
             token.ThrowIfCancellationRequested();
-            if (item is DocxTableRowLayout row && HasTarget(row)) AddTargets(row, null);
-            if (item is DocxInlineTextBoxLayout box) AddBoxTargets(box, pageClip);
+            if (item is DocxTableRowLayout row && HasTarget(row)) AddTargets(row, null, bodyBookmarkInset);
+            if (item is DocxInlineTextBoxLayout box) AddBoxTargets(box, pageClip, bodyBookmarkInset);
         }
         foreach (var row in page.StaticTableRows)
-            if (HasTarget(row)) AddTargets(AdjustStaticTableRow(row, context), pageClip);
+            if (HasTarget(row)) AddTargets(AdjustStaticTableRow(row, context), pageClip, 0d);
         foreach (var box in page.StaticInlineTextBoxes)
-            AddBoxTargets(box, pageClip);
+            AddBoxTargets(box, pageClip, 0d);
         foreach (var drawing in pageDrawings)
-            AddFloatingBoxTargets(drawing, pageClip);
+            AddFloatingBoxTargets(drawing, pageClip,
+                drawing.Story?.Kind is null or DocxStoryKind.Body ? bodyBookmarkInset : 0d);
         foreach (var story in page.PlacedRelatedStories)
         {
             token.ThrowIfCancellationRequested();
@@ -44,14 +45,14 @@ internal sealed partial class DocxRenderer
                 var storyClip = new DocxTableCellClipSnapshot(true, clip.X, clip.Y, clip.Width, clip.Height);
                 foreach (var row in story.TableRows)
                     if (HasTarget(row))
-                        AddTargets(ResolvePlacedStoryTablePaintFrame(story, row, map, token), storyClip);
+                        AddTargets(ResolvePlacedStoryTablePaintFrame(story, row, map, token), storyClip, 0d);
             }
             if (story.FloatingDrawings.Count > 0)
             {
                 var storyClip = DocxTableCellClipGeometry.Intersect(
                     new(true, boxViewport.X, boxViewport.Y, boxViewport.Width, boxViewport.Height), pageClip);
                 foreach (var drawing in story.FloatingDrawings)
-                    AddFloatingBoxTargets(drawing, storyClip);
+                    AddFloatingBoxTargets(drawing, storyClip, 0d);
             }
         }
 
@@ -59,11 +60,12 @@ internal sealed partial class DocxRenderer
         {
             token.ThrowIfCancellationRequested();
             return row.BookmarkAnchors is { Count: > 0 } ||
-                row.Cells.Any(cell => cell.NestedRows.Any(HasTarget) ||
+                row.Cells.Any(cell => cell.HiddenMarkBookmarks is not null || cell.NestedRows.Any(HasTarget) ||
                     cell.InlineTextBoxes.Any(box => box.TableRows.Any(HasTarget)));
         }
 
-        void AddBoxTargets(DocxInlineTextBoxLayout box, DocxTableCellClipSnapshot parentClip)
+        void AddBoxTargets(DocxInlineTextBoxLayout box, DocxTableCellClipSnapshot parentClip,
+            double bookmarkInset, bool placeCellBookmarks = true)
         {
             token.ThrowIfCancellationRequested();
             DocxTableCellClipSnapshot? clip = null;
@@ -76,11 +78,11 @@ internal sealed partial class DocxRenderer
                     clip = DocxTableCellClipGeometry.Intersect(
                         new(true, x, top - box.BoxHeight, box.BoxWidth, box.BoxHeight), parentClip);
                 }
-                AddTargets(AdjustStaticTableRow(row, context), clip);
+                AddTargets(AdjustStaticTableRow(row, context), clip, bookmarkInset, placeCellBookmarks);
             }
         }
 
-        void AddFloatingBoxTargets(DocxFloatingDrawingLayout drawing, DocxTableCellClipSnapshot parentClip)
+        void AddFloatingBoxTargets(DocxFloatingDrawingLayout drawing, DocxTableCellClipSnapshot parentClip, double bookmarkInset)
         {
             token.ThrowIfCancellationRequested();
             if (drawing.TextBoxLayout is not { TableRows.Count: > 0 } textBox ||
@@ -103,11 +105,12 @@ internal sealed partial class DocxRenderer
                     clip = DocxTableCellClipGeometry.Intersect(
                         new(true, viewport.X, viewport.Y, viewport.Width, viewport.Height), parentClip);
                 }
-                AddTargets(frame.Value.PlaceRow(row), clip);
+                AddTargets(frame.Value.PlaceRow(row), clip, bookmarkInset);
             }
         }
 
-        void AddTargets(DocxTableRowLayout row, DocxTableCellClipSnapshot? parentClip)
+        void AddTargets(DocxTableRowLayout row, DocxTableCellClipSnapshot? parentClip,
+            double bookmarkInset, bool placeCellBookmarks = true)
         {
             token.ThrowIfCancellationRequested();
             if (row.Cells.Count == 0 || parentClip is { Width: <= 0d } or { Height: <= 0d })
@@ -120,20 +123,17 @@ internal sealed partial class DocxRenderer
                 double top = row.Y + row.Height - yOffset;
                 if (DocxTableCellClipGeometry.ContainsHorizontalRange(parentClip, x, 0d) &&
                     DocxTableCellClipGeometry.ContainsVerticalRange(parentClip, top, top))
-                    foreach (var bookmark in bookmarks)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        if (!string.IsNullOrEmpty(bookmark.Name))
-                            destinations.TryAdd(bookmark.Name, new PdfLinkDestination(pageIndex, x, top, Zoom: null));
-                    }
+                    AddDestinations(bookmarks, x, top);
             }
 
+            placeCellBookmarks &= !row.IsRepeatedHeader;
             DocxTableRowLayout? geometryRow = null;
             for (int i = 0; i < row.Cells.Count; i++)
             {
                 token.ThrowIfCancellationRequested();
                 var cell = row.Cells[i];
-                if ((cell.NestedRows.Count == 0 && cell.InlineTextBoxes.Count == 0) ||
+                var cellBookmarks = placeCellBookmarks ? cell.HiddenMarkBookmarks : null;
+                if ((cellBookmarks is null && cell.NestedRows.Count == 0 && cell.InlineTextBoxes.Count == 0) ||
                     cell.VisualOwnership != DocxTableCellVisualOwnership.OwnCell)
                     continue;
                 geometryRow ??= ResolveTablePaintGeometry(row, xOffset, yOffset);
@@ -150,10 +150,28 @@ internal sealed partial class DocxRenderer
                         continue;
                 }
                 var clip = DocxTableCellClipGeometry.Resolve(geometryRow, geometryCell, viewport);
+                if (cellBookmarks is { } placed && clip.Width > 0d && clip.Height > 0d)
+                {
+                    double x = geometryCell.X + placed.LeftInset;
+                    double top = geometryCell.Y + geometryCell.Height - placed.TopInset;
+                    if (DocxTableCellClipGeometry.ContainsHorizontalRange(clip, x, 0d) &&
+                        DocxTableCellClipGeometry.ContainsVerticalRange(clip, top, top))
+                        AddDestinations(placed.Anchors, x - bookmarkInset, top);
+                }
                 foreach (var nested in cell.NestedRows)
-                    AddTargets(nested, clip);
+                    AddTargets(nested, clip, bookmarkInset, placeCellBookmarks);
                 foreach (var box in cell.InlineTextBoxes)
-                    AddBoxTargets(box, clip);
+                    AddBoxTargets(box, clip, bookmarkInset, placeCellBookmarks);
+            }
+        }
+
+        void AddDestinations(IReadOnlyList<DocxBookmarkAnchor> bookmarks, double x, double top)
+        {
+            foreach (var bookmark in bookmarks)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!string.IsNullOrEmpty(bookmark.Name))
+                    destinations.TryAdd(bookmark.Name, new PdfLinkDestination(pageIndex, x, top, Zoom: null));
             }
         }
     }

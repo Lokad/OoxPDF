@@ -145,7 +145,7 @@ internal static partial class DocxInlineCompositionTests
         var memo = new DocxLayoutEngine.DocxTableCellTextLinesMemo();
         (IReadOnlyList<DocxTextLineLayout> Lines, IReadOnlyList<DocxInlineImageLayout> Images,
             IReadOnlyList<DocxInlineTextBoxLayout> Boxes, IReadOnlyList<DocxTableRowLayout> Rows, double Height,
-            IReadOnlyList<DocxPlacedDrawingAnchor> Anchors) Place(double x, double y, double height, int page,
+            IReadOnlyList<DocxPlacedDrawingAnchor> Anchors, DocxPlacedCellBookmarks? Bookmarks) Place(double x, double y, double height, int page,
                 DocxLayoutEngine.DocxTableCellTextLinesMemo? cache) =>
             DocxLayoutEngine.LayoutTableCellContent(cell, x, y, 450d, height, 0d, measurer, 36d, page, 2, 1d, cache, page, prepared);
         var first = Place(10d, 20d, 200d, 1, memo);

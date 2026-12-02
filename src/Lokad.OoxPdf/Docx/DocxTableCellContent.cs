@@ -9,7 +9,7 @@ internal static class DocxTableCellContent
             cell.Revisions.Count != 0 || elements.Count != 1 ||
             elements[0] is not DocxParagraphElement { Paragraph: var paragraph } ||
             paragraph.PageBreakBefore || paragraph.LineSpacingPoints is not null ||
-            paragraph.BookmarkAnchors.Count != 0 || paragraph.DrawingOwners.Count != 0 ||
+            paragraph.DrawingOwners.Count != 0 ||
             paragraph.DrawingTextPositions.Count != 0 || paragraph.HiddenDrawingEquationSourceCount != 0 ||
             paragraph.SplitComments is not null || paragraph.PropertyRevision is not null ||
             paragraph.ConsumedParagraphMarks.Count != 0 || paragraph.DeletedText.Length != 0)

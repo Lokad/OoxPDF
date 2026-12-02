@@ -210,6 +210,7 @@ internal sealed partial class DocxLayoutEngine
                         Width = cell.Width * scale, Height = cell.Height * scale,
                         ContentPaddingLeft = cell.ContentPaddingLeft * scale, ContentPaddingRight = cell.ContentPaddingRight * scale,
                         ContentPaddingTop = cell.ContentPaddingTop * scale, ContentPaddingBottom = cell.ContentPaddingBottom * scale,
+                        HiddenMarkBookmarks = cell.HiddenMarkBookmarks?.Scale(scale),
                         TextLines = cell.TextLines.Select(MapLine).ToArray(), InlineImages = cell.InlineImages.Select(MapImage).ToArray(),
                         DrawingAnchors = cell.DrawingAnchors.Count == 0 ? cell.DrawingAnchors : cell.DrawingAnchors.Select(anchor => anchor with
                         {
