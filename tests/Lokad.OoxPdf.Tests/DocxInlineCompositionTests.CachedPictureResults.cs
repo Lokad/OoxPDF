@@ -384,6 +384,43 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxClearAutomaticShadingKeepsTerminalCellMarksOnFirstPage()
+    {
+        const string cellText = "Cell content.";
+        const string following = "Following prose.";
+        const string visibleFill = "FB4024";
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (bool nested in new[] { false, true })
+        {
+            var renderer = new DocxRenderer(resolver, mode, CachedMathGeometry(mode));
+            var baseline = Render(null, out var baselineDiagnostics);
+            var automatic = Render("auto", out var automaticDiagnostics);
+            AssertMathContentControlPages(baseline, automatic);
+            TestAssert.True(baselineDiagnostics.SequenceEqual(automaticDiagnostics),
+                "A clear automatic background retains the existing diagnostics.");
+            var page = automatic.Single();
+            PortableRenderingTests.ReadPaintedSourceLabels(page, [cellText, following]);
+            TestAssert.Contains("/" + page.Images.Single().ResourceName + " Do", page.Content);
+            TestAssert.True(ReadPaint(baseline.Single(), mathOnly: true).SequenceEqual(ReadPaint(page, mathOnly: true)),
+                "Both fractions retain their first-page positions.");
+            TestAssert.True(Render(visibleFill, out _).SelectMany(p => DocxParagraphShadingTests.ReadRectangles(p.Content))
+                .Any(rect => rect.Color == visibleFill), "An explicit clear color still paints the terminal paragraph.");
+
+            PdfPage[] Render(string? fill, out List<OoxPdfDiagnostic> diagnostics) =>
+                RenderEndCellMarker(renderer, mode, 168, true, withBookmark: false, out diagnostics, (marker, word) =>
+                {
+                    marker.AddBeforeSelf(nested ? CreateEndCellNestedTable(word, cellText)
+                        : CreateEndCellTextParagraph(word, cellText, after: 0));
+                    if (fill is not null)
+                        marker.Element(word + "pPr")!.AddFirst(new XElement(word + "shd",
+                            new XAttribute(word + "val", "clear"), new XAttribute(word + "color", "auto"),
+                            new XAttribute(word + "fill", fill)));
+                });
+        }
+    }
+
     private static XElement CreateEndCellNestedTable(XNamespace word, string text)
     {
         var width = new XElement(word + "tblW", new XAttribute(word + "w", 1440),

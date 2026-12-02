@@ -154,7 +154,14 @@ internal sealed record DocxEffectiveParagraphProperties(
     DocxParagraphStyleResolution StyleResolution,
     DocxParagraphShading? Shading = null);
 
-internal readonly record struct DocxParagraphShading(string? FillHex, string? Value, string? ColorHex);
+internal readonly record struct DocxParagraphShading(string? FillHex, string? Value, string? ColorHex)
+{
+    // A clear pattern contributes no foreground. The renderer leaves its
+    // background untouched when no explicit fill color resolves.
+    internal bool IsEmptyClearFill =>
+        (Value is null || Value.Equals("clear", StringComparison.OrdinalIgnoreCase)) &&
+        (FillHex is null || FillHex.Equals("auto", StringComparison.OrdinalIgnoreCase));
+}
 
 internal sealed record DocxParagraphStyleResolution(
     string? StyleId,
