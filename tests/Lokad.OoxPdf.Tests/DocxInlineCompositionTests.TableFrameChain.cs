@@ -1,11 +1,77 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
+    public static void DocxAdjacentTablesUseFirstVisibleRowFixedLayout()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var direct = Read();
+            var selected = Read(moveLayout: true);
+            var expected = Render(direct);
+            var page = Render(selected);
+            TestAssert.Equal(2, RootTables(direct).Length);
+            var selectedTables = RootTables(selected);
+            TestAssert.Equal(2, selectedTables.Length);
+            TestAssert.Equal("fixed", selectedTables[1].LayoutValue);
+            AssertMathContentControlPages([expected], [page]);
+            TestAssert.Equal(1, page.Images.Count);
+            TestAssert.Equal(4, PortableRenderingTests.ReadPaintedSourceLabel(page, "x+2y", mathOnly: true).Count);
+            PortableRenderingTests.ReadPaintedSourceLabels(page, ["Observed series", "Following tables."]);
+
+            var directMatch = Read(firstFixed: true);
+            var selectedMatch = Read(firstFixed: true, moveLayout: true);
+            TestAssert.Equal(3, RootTables(directMatch).Single().Rows.Count);
+            TestAssert.Equal(3, RootTables(selectedMatch).Single().Rows.Count);
+            AssertMathContentControlPages([Render(directMatch)], [Render(selectedMatch)]);
+
+            var withDeletedFirst = Read(moveLayout: true, leadingDeletedRow: true);
+            if (mode == OoxPdfDocxMarkupMode.Final)
+            {
+                TestAssert.Equal(2, RootTables(withDeletedFirst).Length);
+                AssertMathContentControlPages([expected], [Render(withDeletedFirst)]);
+            }
+            else
+            {
+                TestAssert.Equal(4, RootTables(withDeletedFirst).Single().Rows.Count);
+            }
+
+            DocxDocument Read(bool firstFixed = false, bool moveLayout = false, bool leadingDeletedRow = false) =>
+                ReadMutation("CompositionProbes/table-frame-chain-direct", mode, false, false, (xml, w, _) =>
+                {
+                    var tables = xml.Root!.Element(w + "body")!.Elements(w + "tbl").ToArray();
+                    var layout = tables[1].Element(w + "tblPr")!.Element(w + "tblLayout")!;
+                    if (firstFixed) tables[0].Element(w + "tblPr")!.Add(new XElement(layout));
+                    var row = tables[1].Element(w + "tr")!;
+                    if (moveLayout)
+                    {
+                        layout.Remove();
+                        AddTableRowException(row, w, layout);
+                    }
+                    if (leadingDeletedRow)
+                    {
+                        row.AddBeforeSelf(new XElement(w + "tr",
+                            new XElement(w + "trPr", new XElement(w + "del", new XAttribute(w + "id", "301"),
+                                new XAttribute(w + "author", "Public review"))),
+                            new XElement(w + "tc", new XElement(w + "p"))));
+                    }
+                });
+
+            PdfPage Render(DocxDocument source) =>
+                renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+        }
+
+        static DocxTable[] RootTables(DocxDocument source) =>
+            source.BodyElements.OfType<DocxTableElement>().Select(item => item.Table).ToArray();
+    }
+
     public static void DocxInlineCompositionTableFrameChainMatchesIndependentWordGapsAndFollowingFlow()
     {
         if (!OperatingSystem.IsWindows()) TestAssert.Skip("Independent mixed-font table-frame controls use installed Windows fonts.");

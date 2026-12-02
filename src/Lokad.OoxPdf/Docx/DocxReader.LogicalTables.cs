@@ -25,9 +25,10 @@ internal sealed partial class DocxReader
             leadingColumnBookmarks: leadingColumnBookmarks, recordBookmarkEnd: recordBookmarkEnd,
             recordTrailingColumnBookmarks: recordTrailingColumnBookmarks, readCommentBoundaries: readCommentBoundaries))
         {
-            if (pending is not null && CanJoinTables(pending.Element, block.Element, styles))
+            var preceding = tables is null ? pending : tables[^1];
+            if (preceding is not null && CanJoinTables(preceding.Element, block.Element, styles, mode, token))
             {
-                tables ??= [pending];
+                tables ??= [preceding];
                 tables.Add(block);
                 continue;
             }
@@ -143,7 +144,8 @@ internal sealed partial class DocxReader
             ? new DocxTableColumnBookmark(anchor, first, last) : null;
     }
 
-    private static bool CanJoinTables(XElement first, XElement second, DocxStyleSet styles)
+    private static bool CanJoinTables(XElement first, XElement second, DocxStyleSet styles,
+        OoxPdfDocxMarkupMode mode, CancellationToken token)
     {
         if (first.Name != WordprocessingNamespace + "tbl" || second.Name != first.Name) return false;
         var firstProperties = first.Element(WordprocessingNamespace + "tblPr");
@@ -157,8 +159,14 @@ internal sealed partial class DocxReader
         // Word keeps fixed and autofit tables separate. Matching modes join,
         // including differing widths and nested content (independent controls).
         string? inheritedLayout = style?.Table.LayoutValue;
-        return IsFixedTableLayout(ReadTableLayoutValue(firstProperties, inheritedLayout)) ==
-            IsFixedTableLayout(ReadTableLayoutValue(secondProperties, inheritedLayout));
+        return HasFixedLayout(first, firstProperties) == HasFixedLayout(second, secondProperties);
+
+        bool HasFixedLayout(XElement table, XElement? properties)
+        {
+            XElement? firstRow = EnumerateRevisionScopedChildren(table.Elements(), mode, token, [WordprocessingNamespace + "tr"])
+                .FirstOrDefault(row => IsIncludedTableRow(row.Element, mode, token))?.Element;
+            return IsFixedTableLayout(ResolveFirstRowTableLayout(ReadTableLayoutValue(properties, inheritedLayout), firstRow));
+        }
     }
 
     private static double[] ReadTableGrid(XElement table, CancellationToken token, out bool hasCompletePositiveGrid)

@@ -79,12 +79,11 @@ internal sealed partial class DocxReader
             XElement? exceptions = firstRow.Element(WordprocessingNamespace + "tblPrEx");
             // Word uses the first row's width exception for the whole table (§17.4.64).
             tableWidth = exceptions?.Element(WordprocessingNamespace + "tblW") ?? tableWidth;
+            tableLayout = ResolveFirstRowTableLayout(tableLayout, firstRow);
             if (!hasJoinedFragments)
             {
-                // Standalone tables also use the first row's indent and fixed-layout exceptions
-                // (§17.4.51 and §17.4.53). An autofit exception leaves the parent mode in effect.
+                // Standalone tables use the first row's indent exception (§17.4.51).
                 tableIndent = exceptions?.Element(WordprocessingNamespace + "tblInd") ?? tableIndent;
-                if (IsFixedTableLayout(ReadTableLayoutValue(exceptions))) tableLayout = "fixed";
             }
             break;
         }
@@ -120,7 +119,9 @@ internal sealed partial class DocxReader
         {
             cancellationToken.ThrowIfCancellationRequested();
             var part = parts[sourceIndex];
-            string? partLayoutValue = hasJoinedFragments ? ReadTableLayoutValue(part.Properties, tableStyle.Table.LayoutValue) : tableLayout;
+            string? partLayoutValue = hasJoinedFragments
+                ? ResolveFirstRowTableLayout(ReadTableLayoutValue(part.Properties, tableStyle.Table.LayoutValue), part.Rows.FirstOrDefault()?.Element)
+                : tableLayout;
             var leadingBookmarks = part.LeadingBookmarks;
             DocxTableCellMargins partMargins = ReadTableStyleCellMargins(part.Properties);
             IReadOnlyList<DocxTableCellBorder> partBorders = ReadTableBorders(part.Properties);
@@ -459,6 +460,11 @@ internal sealed partial class DocxReader
 
     private static string? ReadTableLayoutValue(XElement? properties, string? inherited = null) =>
         (string?)properties?.Element(WordprocessingNamespace + "tblLayout")?.Attribute(WordprocessingNamespace + "type") ?? inherited;
+
+    // A fixed exception on the first selected row sets the table mode (§17.4.53).
+    // An autofit exception leaves the parent mode in effect.
+    private static string? ResolveFirstRowTableLayout(string? tableLayout, XElement? firstRow) =>
+        IsFixedTableLayout(ReadTableLayoutValue(firstRow?.Element(WordprocessingNamespace + "tblPrEx"))) ? "fixed" : tableLayout;
 
     private static bool IsFixedTableLayout(string? value) =>
         string.Equals(value, "fixed", StringComparison.OrdinalIgnoreCase);
