@@ -335,10 +335,20 @@ internal sealed partial class DocxReader
         if (shape is null || shape.Element(DrawingNamespace + "custGeom") is not null ||
             shape.Element(DrawingNamespace + "prstGeom") is { } geometry && (string?)geometry.Attribute("prst") != "rect" ||
             shape.Element(DrawingNamespace + "noFill") is not null ||
-            shape.Element(DrawingNamespace + "solidFill")?.Element(DrawingNamespace + "srgbClr") is not { } rgb)
+            shape.Element(DrawingNamespace + "solidFill") is not { } fill)
             return null;
 
-        return PptxColorResolver.TryReadColorDeclarationWithAlpha(rgb, PptxTheme.Empty, PptxColorMap.Default,
+        XElement? declaration = fill.Element(DrawingNamespace + "srgbClr");
+        if (declaration is null)
+        {
+            declaration = fill.Elements().FirstOrDefault();
+            if (declaration is null || declaration.Name.Namespace != DrawingNamespace ||
+                declaration.Name.LocalName is not ("scrgbClr" or "prstClr" or "hslClr") ||
+                declaration.ElementsAfterSelf().Any())
+                return null;
+        }
+
+        return PptxColorResolver.TryReadColorDeclarationWithAlpha(declaration, PptxTheme.Empty, PptxColorMap.Default,
             out RgbColor color, out double alpha) && alpha > 0d ? (color, alpha) : null;
     }
 
