@@ -80,6 +80,7 @@ internal sealed partial class DocxReader
             .Element(WordprocessingNamespace + "numId")?.Attribute(WordprocessingNamespace + "val") is null;
         if (inheritedId && properties.NumberingLevel is null)
         {
+            string definitionId = numbering.ResolveAbstractDefinition(abstractId);
             // The nearest applied paragraph style owns an associated level.
             // Reuse the same bounded/cycle-safe chain as other paragraph properties.
             // Ambiguous associations cannot manufacture a numbering owner.
@@ -90,7 +91,7 @@ internal sealed partial class DocxReader
                 foreach (var candidate in numbering.Levels)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (candidate.Key.AbstractId != abstractId) continue;
+                    if (candidate.Key.AbstractId != definitionId) continue;
                     DocxNumberingLevel definition = numbering.LevelOverrides.TryGetValue((numId, candidate.Key.Level), out var replacement)
                         && replacement.ParagraphStyleId is not null ? replacement : candidate.Value;
                     if (definition.ParagraphStyleId is not { } styleId || !styles.ParagraphStyles.TryGetValue(styleId, out var owner) ||
@@ -101,7 +102,7 @@ internal sealed partial class DocxReader
                 foreach (var candidate in numbering.LevelOverrides)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (candidate.Key.NumId != numId || numbering.Levels.ContainsKey((abstractId, candidate.Key.Level)) ||
+                    if (candidate.Key.NumId != numId || numbering.Levels.ContainsKey((definitionId, candidate.Key.Level)) ||
                         candidate.Value.ParagraphStyleId is not { } styleId || !styles.ParagraphStyles.TryGetValue(styleId, out var owner) ||
                         !ReferenceEquals(style, owner)) continue;
                     if (associatedLevel is not null) return null;
@@ -212,7 +213,7 @@ internal sealed partial class DocxReader
                 // The abstract level defines a one-based trigger. Word also
                 // restarts on any higher level. Zero disables the restart.
                 bool Restarts(int childLevel) => level <
-                    (numbering.Levels.GetValueOrDefault((groupId, childLevel))?.RestartLevel ?? childLevel);
+                    (numbering.ResolveAbstractLevel(groupId, childLevel)?.RestartLevel ?? childLevel);
             }
         }
     }
@@ -275,16 +276,19 @@ internal sealed partial class DocxReader
         return resolved;
     }
 
-    private static DocxNumberingSet LoadNumbering(OoxPackage package, string documentPartName, DocxFontCatalog fontCatalog, CancellationToken cancellationToken, Action<OoxPdfDiagnostic>? diagnosticSink, HashSet<string> warnedParts, IMemoryReservation? modelStorage = null)
+    private static DocxNumberingSet LoadNumbering(OoxPackage package, string documentPartName, DocxFontCatalog fontCatalog,
+        IReadOnlyDictionary<string, string?>? numberingStyles, CancellationToken cancellationToken,
+        Action<OoxPdfDiagnostic>? diagnosticSink, HashSet<string> warnedParts, IMemoryReservation? modelStorage = null)
     {
         XDocument? numberingXml = LoadRelatedXmlPart(package, documentPartName, NumberingRelationshipType,
             out _, cancellationToken, diagnosticSink, warnedParts, modelStorage);
-        if (numberingXml is null) return DocxNumberingSet.Empty;
+        if (numberingXml?.Root is not { } numberingRoot) return DocxNumberingSet.Empty;
         var levels = new Dictionary<(string AbstractId, int Level), DocxNumberingLevel>();
         var canonicalAbstractIds = new Dictionary<string, string>(StringComparer.Ordinal);
         var firstDefinitionByNsid = new Dictionary<uint, string>();
         HashSet<string>? sectionRestartGroups = null;
-        foreach (XElement abstractNum in numberingXml.Root?.Elements(WordprocessingNamespace + "abstractNum") ?? [])
+        bool hasStyleAliases = false;
+        foreach (XElement abstractNum in numberingRoot.Elements(WordprocessingNamespace + "abstractNum"))
         {
             cancellationToken.ThrowIfCancellationRequested();
             string? abstractId = OoxXml.NormalizeDecimalId((string?)abstractNum.Attribute(WordprocessingNamespace + "abstractNumId"));
@@ -303,6 +307,8 @@ internal sealed partial class DocxReader
                 if (!firstDefinitionByNsid.TryAdd(identity, abstractId)) canonicalId = firstDefinitionByNsid[identity];
             }
             canonicalAbstractIds[abstractId] = canonicalId;
+            hasStyleAliases |= numberingStyles is not null &&
+                abstractNum.Element(WordprocessingNamespace + "numStyleLink") is not null;
             if (canonicalId == abstractId && OoxBoolean.IsTrue((string?)abstractNum.Attribute(Office2012WordNamespace + "restartNumberingAfterBreak")))
                 (sectionRestartGroups ??= new(StringComparer.Ordinal)).Add(abstractId);
 
@@ -320,7 +326,7 @@ internal sealed partial class DocxReader
         var numToAbstract = new Dictionary<string, string>(StringComparer.Ordinal);
         var startOverrides = new Dictionary<(string NumId, int Level), int>();
         var levelOverrides = new Dictionary<(string NumId, int Level), DocxNumberingLevel>();
-        foreach (XElement num in numberingXml.Root?.Elements(WordprocessingNamespace + "num") ?? [])
+        foreach (XElement num in numberingRoot.Elements(WordprocessingNamespace + "num"))
         {
             cancellationToken.ThrowIfCancellationRequested();
             string? numId = OoxXml.NormalizeDecimalId((string?)num.Attribute(WordprocessingNamespace + "numId"));
@@ -354,7 +360,70 @@ internal sealed partial class DocxReader
             }
         }
 
-        return new DocxNumberingSet(numToAbstract, levels, startOverrides, levelOverrides, sectionRestartGroups);
+        var aliases = hasStyleAliases
+            ? ResolveNumberingStyleAliases(numberingRoot, numberingStyles!, canonicalAbstractIds, sectionRestartGroups, cancellationToken)
+            : null;
+        return new DocxNumberingSet(numToAbstract, levels, startOverrides, levelOverrides, sectionRestartGroups)
+        {
+            NumberingStyleAliases = aliases
+        };
+    }
+
+    private static Dictionary<string, string>? ResolveNumberingStyleAliases(XElement numberingRoot,
+        IReadOnlyDictionary<string, string?> styles, IReadOnlyDictionary<string, string> canonicalAbstractIds,
+        IReadOnlySet<string>? sectionRestartGroups, CancellationToken token)
+    {
+        var abstracts = numberingRoot.Elements(WordprocessingNamespace + "abstractNum")
+            .ToLookup(element => ReadId(element, "abstractNumId"));
+        var numbers = numberingRoot.Elements(WordprocessingNamespace + "num")
+            .ToLookup(element => ReadId(element, "numId"));
+        Dictionary<string, string>? result = null;
+        foreach (var group in abstracts)
+        {
+            token.ThrowIfCancellationRequested();
+            if (group.Key is not { } aliasId || UniqueNumberingElement(group) is not { } alias ||
+                canonicalAbstractIds.GetValueOrDefault(aliasId) != aliasId ||
+                alias.Element(WordprocessingNamespace + "lvl") is not null ||
+                alias.Element(WordprocessingNamespace + "styleLink") is not null ||
+                ReadValue(alias, "numStyleLink") is not { } styleId ||
+                !styles.TryGetValue(styleId, out string? numberId) || numberId is null ||
+                UniqueNumberingElement(numbers[numberId]) is not { } number ||
+                number.Element(WordprocessingNamespace + "lvlOverride") is not null ||
+                ReadTarget(number) is not { } ownerId || canonicalAbstractIds.GetValueOrDefault(ownerId) != ownerId ||
+                // A restart authored on the target would need a separate section-cascade decision.
+                sectionRestartGroups?.Contains(ownerId) == true ||
+                UniqueNumberingElement(abstracts[ownerId]) is not { } owner ||
+                owner.Element(WordprocessingNamespace + "lvl") is null ||
+                owner.Element(WordprocessingNamespace + "numStyleLink") is not null ||
+                ReadValue(owner, "styleLink") != styleId)
+                continue;
+
+            // Share the resolved definition only. The outer concrete ID and
+            // abstract counter/section identity still own the list sequence.
+            (result ??= new(StringComparer.Ordinal)).Add(aliasId, ownerId);
+        }
+        return result;
+
+        string? ReadId(XElement element, string name)
+        {
+            token.ThrowIfCancellationRequested();
+            return OoxXml.NormalizeDecimalId((string?)element.Attribute(WordprocessingNamespace + name));
+        }
+
+        static string? ReadTarget(XElement number) => OoxXml.NormalizeDecimalId(ReadValue(number, "abstractNumId"));
+        static string? ReadValue(XElement parent, string name) =>
+            (string?)UniqueNumberingElement(parent, name)?.Attribute(WordprocessingNamespace + "val");
+    }
+
+    private static XElement? UniqueNumberingElement(XElement? parent, string name) =>
+        parent is null ? null : UniqueNumberingElement(parent.Elements(WordprocessingNamespace + name));
+
+    private static XElement? UniqueNumberingElement(IEnumerable<XElement> elements)
+    {
+        using var iterator = elements.GetEnumerator();
+        if (!iterator.MoveNext()) return null;
+        XElement first = iterator.Current;
+        return iterator.MoveNext() ? null : first;
     }
 
     // Word accepts restart values from zero through seven and ignores this
@@ -439,8 +508,16 @@ internal sealed partial class DocxReader
         IReadOnlyDictionary<(string NumId, int Level), DocxNumberingLevel> LevelOverrides,
         IReadOnlySet<string>? SectionRestartGroups)
     {
+        public IReadOnlyDictionary<string, string>? NumberingStyleAliases { get; init; }
+
+        public string ResolveAbstractDefinition(string abstractId) =>
+            NumberingStyleAliases?.GetValueOrDefault(abstractId) ?? abstractId;
+
+        public DocxNumberingLevel? ResolveAbstractLevel(string abstractId, int level) =>
+            Levels.GetValueOrDefault((ResolveAbstractDefinition(abstractId), level));
+
         public DocxNumberingLevel? ResolveLevel(string numId, string abstractId, int level) =>
-            LevelOverrides.TryGetValue((numId, level), out var concrete) ? concrete : Levels.GetValueOrDefault((abstractId, level));
+            LevelOverrides.TryGetValue((numId, level), out var concrete) ? concrete : ResolveAbstractLevel(abstractId, level);
 
         public static DocxNumberingSet Empty { get; } = new(
             new Dictionary<string, string>(),

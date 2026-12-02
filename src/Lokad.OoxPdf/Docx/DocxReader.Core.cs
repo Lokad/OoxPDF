@@ -76,7 +76,8 @@ internal sealed partial class DocxReader
             XElement? pageMargins = sectionProperties?.Element(WordprocessingNamespace + "pgMar");
 
             DocxFontCatalog fontCatalog = LoadFontCatalog(package, documentPart.Name, cancellationToken, diagnosticSink, warnedMustUnderstandParts, modelStorage);
-            DocxNumberingSet numbering = LoadNumbering(package, documentPart.Name, fontCatalog, cancellationToken, diagnosticSink, warnedMustUnderstandParts, modelStorage);
+            DocxNumberingSet numbering = LoadNumbering(package, documentPart.Name, fontCatalog, styles.NumberingStyles,
+                cancellationToken, diagnosticSink, warnedMustUnderstandParts, modelStorage);
             cancellationToken.ThrowIfCancellationRequested();
             // one related-story cache per Read, shared by document headers/footers,
             // body section breaks, and every section's page settings.

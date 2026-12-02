@@ -35,6 +35,7 @@ internal sealed partial class DocxReader
         var paragraphStyles = new Dictionary<string, DocxStyle>(StringComparer.Ordinal);
         var characterStyles = new Dictionary<string, DocxStyle>(StringComparer.Ordinal);
         var tableStyles = new Dictionary<string, DocxTableStyle>(StringComparer.Ordinal);
+        Dictionary<string, string?>? numberingStyles = null;
         string? defaultTableStyleId = null;
         var defaultParagraphStyleIds = new List<string>();
         foreach (XElement style in stylesXml.Root?.Elements(WordprocessingNamespace + "style") ?? [])
@@ -74,6 +75,18 @@ internal sealed partial class DocxReader
                     defaultTableStyleId = styleId;
                 }
             }
+            else if (type == "numbering")
+            {
+                XElement? properties = UniqueNumberingElement(style, "pPr");
+                XElement? numberProperties = UniqueNumberingElement(properties, "numPr");
+                string? numId = OoxXml.NormalizeDecimalId((string?)UniqueNumberingElement(numberProperties, "numId")
+                    ?.Attribute(WordprocessingNamespace + "val"));
+                bool directNumber = numId is { Length: > 0 } && numId != "0" && numId.All(char.IsAsciiDigit) &&
+                    style.Element(WordprocessingNamespace + "basedOn") is null;
+                numberingStyles ??= new(StringComparer.Ordinal);
+                if (!numberingStyles.TryAdd(styleId, directNumber ? numId : null))
+                    numberingStyles[styleId] = null;
+            }
         }
 
         IReadOnlyDictionary<string, DocxTableStyle> resolvedTableStyles = ResolveTableStyles(tableStyles);
@@ -82,6 +95,7 @@ internal sealed partial class DocxReader
             : null;
         return new DocxStyleSet(runDefaults, paragraphDefaults, paragraphStyles, characterStyles, resolvedTableStyles, defaultTableStyleId, defaultTableStyle)
         {
+            NumberingStyles = numberingStyles,
             HasParagraphDefaultOwner = stylesXml.Root?.Element(WordprocessingNamespace + "docDefaults")?
                 .Element(WordprocessingNamespace + "pPrDefault")?.Element(WordprocessingNamespace + "pPr") is not null,
             DeclaredDefaultParagraphStyleId = defaultParagraphStyleIds.Count == 1 ? defaultParagraphStyleIds[0] : null,
@@ -584,6 +598,7 @@ internal sealed partial class DocxReader
         DocxTableStyle? DefaultTableStyle)
     {
         public bool HasParagraphDefaultOwner { get; init; }
+        public IReadOnlyDictionary<string, string?>? NumberingStyles { get; init; }
         public string? DeclaredDefaultParagraphStyleId { get; init; }
         public string? ContextualSpacingDefaultStyleId { get; init; }
         public static DocxStyleSet Empty { get; } = new(

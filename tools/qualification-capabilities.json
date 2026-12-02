@@ -11111,6 +11111,8 @@
     "=DocxNumberingSeparatorUsesBodyRunStyle"
   ],
   "docx-numbering-counter-timelines": [
+    "=DocxNumberingStyleAliasPreservesRenderedMarkersAndPageOwnership",
+    "=DocxNumberingStyleAliasKeepsOuterOverridesAndUnresolvedFallbacks",
     "=DocxListRestartsUseAbstractTriggersAcrossBodyAndCells",
     "=DocxReviewListRestartKeepsOriginalAndCurrentTimelines",
     "=DocxListSectionRestartUsesSourceBoundariesAndResetsBothTimelines",
