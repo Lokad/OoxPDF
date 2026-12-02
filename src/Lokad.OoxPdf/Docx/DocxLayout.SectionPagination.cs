@@ -52,12 +52,26 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static bool CanShareSectionColumn(DocxPageGeometry current, DocxPageGeometry next,
-        DocxPageNumber pageNumber, int currentSectionFirstPage) =>
+        DocxDocumentSettings documentSettings, DocxPageNumber pageNumber, int currentSectionFirstPage) =>
         HasMatchingSectionPageBox(current, next) &&
         current.ColumnFrames.SequenceEqual(next.ColumnFrames) &&
-        current.PageSettings.FootnoteReferenceSettings == next.PageSettings.FootnoteReferenceSettings &&
-        current.PageSettings.EndnoteReferenceSettings == next.PageSettings.EndnoteReferenceSettings &&
+        HasMatchingSectionNoteSettings(current.PageSettings.FootnoteReferenceSettings,
+            next.PageSettings.FootnoteReferenceSettings, documentSettings.FootnoteReferenceSettings) &&
+        HasMatchingSectionNoteSettings(current.PageSettings.EndnoteReferenceSettings,
+            next.PageSettings.EndnoteReferenceSettings, documentSettings.EndnoteReferenceSettings) &&
         HasMatchingStaticFrames(current.PageSettings, next.PageSettings, pageNumber, currentSectionFirstPage);
+
+    private static bool HasMatchingSectionNoteSettings(DocxNoteReferenceSettings current,
+        DocxNoteReferenceSettings next, DocxNoteReferenceSettings document)
+    {
+        if (current == next) return true;
+        // An omitted section restart uses the document setting. With the
+        // default document restart, omission and explicit continuous agree.
+        return document.NumberRestartValue is null or "continuous" &&
+            current.NumberRestartValue is null or "continuous" &&
+            next.NumberRestartValue is null or "continuous" &&
+            (current with { NumberRestartValue = next.NumberRestartValue }) == next;
+    }
 
     private static bool HasMatchingStaticFrames(DocxPageSettings current, DocxPageSettings next,
         DocxPageNumber pageNumber, int currentSectionFirstPage)

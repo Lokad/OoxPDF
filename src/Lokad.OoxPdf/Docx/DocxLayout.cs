@@ -1663,7 +1663,7 @@ internal sealed partial class DocxLayoutEngine
                             DocxPageGeometry nextGeometry = ResolveSectionGeometry(document, following, reserveMarkupMargin,
                                 retuneReserveToPrintScale, reservePrintScale, pages.Count + 1);
                             advanceSectionColumn = CanShareSectionColumn(
-                                page, nextGeometry, CurrentPageNumber(), pageSectionFirstPageNumber);
+                                page, nextGeometry, document.Settings, CurrentPageNumber(), pageSectionFirstPageNumber);
                         }
                     }
                     else if (followingType != DocxSectionBreakType.Continuous)

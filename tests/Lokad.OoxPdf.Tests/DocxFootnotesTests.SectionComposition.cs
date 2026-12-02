@@ -92,6 +92,61 @@ internal static partial class DocxFootnotesTests
             PhysicalSectionGlyphs(page).Single(glyphs => glyphs.Text == label);
     }
 
+    public static void DocxNextColumnSharesEquivalentSectionNoteRestarts()
+    {
+        XNamespace w = NoteWord;
+        const string first = "FIRST SECTION WORDS";
+        const string second = "SECOND SECTION WORDS";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = SectionCompositionRenderer(mode);
+            var baseline = Render().Single();
+            var firstGlyphs = Find(baseline, first);
+            TestAssert.True(Find(baseline, second).X > firstGlyphs.X + 150d,
+                "The control starts its incoming section in the second column.");
+            TestAssert.Equal(1, baseline.Images.Count);
+
+            foreach (string noteKind in new[] { "footnotePr", "endnotePr" })
+            {
+                foreach (string? restart in new[] { null, "continuous" })
+                {
+                    var actual = Render(noteKind, restart).Single();
+                    TestAssert.Equal(baseline.Content, actual.Content);
+                    TestAssert.Equal(1, actual.Images.Count);
+                }
+
+                var paged = Render(noteKind, "eachSect");
+                TestAssert.Equal(2, paged.Length);
+                TestAssert.Equal(firstGlyphs.X, Find(paged[1], second).X);
+                TestAssert.True(PhysicalSectionGlyphs(paged[0]).All(glyphs => glyphs.Text != second),
+                    "The document-wide non-default restart keeps the incoming section on the following page.");
+                TestAssert.Equal(1, paged[0].Images.Count);
+            }
+
+            PdfPage[] Render(string? noteKind = null, string? documentRestart = null)
+            {
+                var settings = noteKind is not null && documentRestart is not null
+                    ? new XElement(w + "settings", NoteRestart(noteKind, documentRestart)) : null;
+                var source = ReadComposedSections("nextPage", "nextColumn", "picture", mode,
+                    editBody: body =>
+                    {
+                        body.Descendants(w + "sectPr").First().Add(SectionColumns(2));
+                        var incoming = body.Element(w + "sectPr")!;
+                        incoming.Add(SectionColumns(2));
+                        if (noteKind is not null)
+                            incoming.AddFirst(NoteRestart(noteKind, "continuous"));
+                    }, settings: settings);
+                return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+            }
+        }
+
+        XElement NoteRestart(string noteKind, string restart) => new(w + noteKind,
+            new XElement(w + "numRestart", new XAttribute(w + "val", restart)));
+
+        static (string Text, double Size, double X, double Y) Find(PdfPage page, string label) =>
+            PhysicalSectionGlyphs(page).Single(glyphs => glyphs.Text == label);
+    }
+
     public static void DocxNextColumnFallbackRestartsOwnedPageNumber()
     {
         XNamespace w = NoteWord;
@@ -430,7 +485,8 @@ internal static partial class DocxFootnotesTests
             : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
 
     private static DocxDocument ReadComposedSections(string? first, string? following, string content,
-        OoxPdfDocxMarkupMode mode, bool notes = false, string? fallback = null, Action<XElement>? editBody = null)
+        OoxPdfDocxMarkupMode mode, bool notes = false, string? fallback = null, Action<XElement>? editBody = null,
+        XElement? settings = null)
     {
         XNamespace w = NoteWord;
         XNamespace rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -490,6 +546,8 @@ internal static partial class DocxFootnotesTests
             AddPart("footnotes.xml", "footnotes", "rNote", Encoding.UTF8.GetBytes(new XElement(w + "footnotes",
                 new XElement(w + "footnote", new XAttribute(w + "id", "1"), Paragraph("PUBLIC NOTE"))).ToString()));
         }
+        if (settings is not null)
+            AddPart("settings.xml", "settings", "rSettings", Encoding.UTF8.GetBytes(settings.ToString()));
         if (fallback == "margins") finalSection.Element(w + "pgMar")!.SetAttributeValue(w + "left", "1800");
         if (fallback == "columns") finalSection.Add(new XElement(w + "cols", new XAttribute(w + "num", "2")));
         if (fallback == "header")
