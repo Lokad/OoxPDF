@@ -22,6 +22,9 @@ internal static partial class PptxChartNumberFormatsTests
             string xml = ColumnValueLabelChart("2", "4", format);
             TestAssert.Equal("2 kg|4 kg", string.Join('|', NumberChartLabels(xml, "CBD")));
         }
+
+        string scaled = ColumnValueLabelChart("1200", "2500", "0.0, \"K\"");
+        TestAssert.Equal("1.2 K|2.5 K", string.Join('|', NumberChartLabels(scaled, "CBD")));
     }
 
     private static string ColumnValueLabelChart(string firstValue, string secondValue, string formatCode) =>

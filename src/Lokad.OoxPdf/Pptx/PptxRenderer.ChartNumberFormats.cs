@@ -63,23 +63,22 @@ internal sealed partial class PptxRenderer
             return localeCurrency.Length == 0 ? dateText : localeCurrency + dateText;
         }
 
-        string view = ReadChartNumberSection(section, out string literalPrefix, out string literalSuffix, out bool hasDigitPlaceholders);
-        if (!hasDigitPlaceholders && (literalPrefix.Length > 0 || literalSuffix.Length > 0))
+        string view = ReadChartNumberSection(section, out string literalPrefix, out string literalSuffix, out int lastPlaceholder);
+        if (lastPlaceholder < 0 && (literalPrefix.Length > 0 || literalSuffix.Length > 0))
         {
             return literalPrefix + literalSuffix;
         }
 
         bool percent = view.Contains('%', StringComparison.Ordinal);
         double displayValue = percent ? value * 100d : value;
-        int scalingCommas = 0;
-        for (int i = view.Length - 1; i >= 0 && view[i] == ','; i--)
-        {
-            scalingCommas++;
-        }
-
-        for (int i = 0; i < scalingCommas; i++)
+        // A comma following the last digit placeholder scales the value even
+        // when literal text follows it. Masked commas remain literal text.
+        int scalingStart = lastPlaceholder + 1;
+        int scalingEnd = scalingStart;
+        while (lastPlaceholder >= 0 && scalingEnd < view.Length && view[scalingEnd] == ',')
         {
             displayValue /= 1000d;
+            scalingEnd++;
         }
 
         int decimals = 0;
@@ -92,15 +91,7 @@ internal sealed partial class PptxRenderer
             }
         }
 
-        bool thousands = false;
-        for (int i = 0; i < view.Length - scalingCommas; i++)
-        {
-            if (view[i] == ',')
-            {
-                thousands = true;
-                break;
-            }
-        }
+        bool thousands = view.AsSpan(0, scalingStart).Contains(',') || view.AsSpan(scalingEnd).Contains(',');
 
         // Explicit negative/zero sections carry their own sign; single-section formats keep signed .NET formatting.
         double emitValue = sectionIndex > 0 ? Math.Abs(displayValue) : displayValue;
@@ -993,12 +984,12 @@ internal sealed partial class PptxRenderer
     // in source order. Bare letter/space runs qualify beside the digit span.
     // Runs containing e/E or nonzero digits remain syntax only, as do bare
     // runs inside the span (such as the gap in "# ?/?").
-    private static string ReadChartNumberSection(string section, out string prefix, out string suffix, out bool hasDigitPlaceholders)
+    private static string ReadChartNumberSection(string section, out string prefix, out string suffix, out int lastPlaceholder)
     {
         var view = new StringBuilder(section.Length);
         List<(int Start, int Length, bool Bare)>? literals = null;
         int firstPlaceholder = -1;
-        int lastPlaceholder = -1;
+        lastPlaceholder = -1;
         bool inQuotes = false;
         for (int i = 0; i < section.Length; i++)
         {
@@ -1101,7 +1092,7 @@ internal sealed partial class PptxRenderer
             view.Append(c);
         }
 
-        hasDigitPlaceholders = firstPlaceholder >= 0;
+        bool hasDigitPlaceholders = firstPlaceholder >= 0;
         StringBuilder? leading = null;
         StringBuilder? trailing = null;
         if (literals is not null)

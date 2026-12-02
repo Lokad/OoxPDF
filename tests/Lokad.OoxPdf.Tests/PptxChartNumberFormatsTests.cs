@@ -39,6 +39,10 @@ internal static partial class PptxChartNumberFormatsTests
         TestAssert.Equal("1,500", FormatChartNumber(1500000d, "#,##0,"));
         TestAssert.Equal("2.5", FormatChartNumber(2500000d, "0.0,,"));
         TestAssert.Equal("0", FormatChartNumber(499d, "#,##0,"));
+        TestAssert.Equal("12.2M", FormatChartNumber(12200000d, "0.0,,\"M\""));
+        TestAssert.Equal("1.2K", FormatChartNumber(1200d, "0.0,\\K"));
+        TestAssert.Equal("1,500 K", FormatChartNumber(1500000d, "#,##0,\" K\""));
+        TestAssert.Equal("1,200 K", FormatChartNumber(1200d, "#,##0\" K\""));
     }
 
     public static void PptxChartNumberEscapedPercentRendersLiterally()
