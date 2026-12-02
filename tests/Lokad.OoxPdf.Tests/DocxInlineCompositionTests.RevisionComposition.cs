@@ -10,18 +10,28 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
-    public static void DocxInlineCompositionCompleteRevisionsKeepDistinctWordStoryBands()
+    public static void DocxInlineCompositionCompleteFinalRevisionsRetainWordStoryContent()
     {
         if (!OperatingSystem.IsWindows()) TestAssert.Skip("Independent complete-report frames use installed Windows fonts.");
-        CheckCompleteRevisionComposition(null, true);
+        CheckCompleteRevisionComposition(null, true, "final-preserve");
     }
 
-    internal static void CheckCompleteRevisionComposition(IFontResolver? resolver, bool compareWordFrame)
+    public static void DocxInlineCompositionMappedNoteBandBottomMatchesIndependentWord()
+    {
+        if (!OperatingSystem.IsWindows()) TestAssert.Skip("Independent mapped note-band frames use installed Windows fonts.");
+        CheckCompleteRevisionComposition(null, true, "all-word-compatible");
+    }
+
+    internal static void CheckCompleteRevisionComposition(IFontResolver? resolver, bool compareWordFrame,
+        string? referenceMode = null)
     {
         string folder = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "Composition"));
         string input = Path.Combine(folder, "revision-composition-report.docx");
         using var golden = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "revision-composition-office.json")));
-        foreach (var row in golden.RootElement.GetProperty("Rows").EnumerateArray())
+        var rows = golden.RootElement.GetProperty("Rows").EnumerateArray().ToArray();
+        if (referenceMode is not null)
+            rows = [rows.Single(row => row.GetProperty("Mode").GetString() == referenceMode)];
+        foreach (var row in rows)
         {
             TestAssert.Equal(row.GetProperty("InputSha256").GetString(), Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(input))));
             bool review = row.GetProperty("Mode").GetString() == "all-word-compatible";
@@ -62,6 +72,13 @@ internal static partial class DocxInlineCompositionTests
                             "Independent Word story bands retain horizontal print frames.");
                         if (i != 0) TestAssert.True(Number(bars[i - 1], "y") + Number(bars[i - 1], "height") < Number(bars[i], "y"),
                             "Distinct stories cannot join through the unchanged page area.");
+                    }
+                    if (review && pageNumber == 2)
+                    {
+                        // The middle band belongs to the endnote. Header and footer vertical differences remain separate.
+                        TestAssert.Equal(3, bars.Length);
+                        TestAssert.True(Math.Abs(Number(bars[1], "y") - expected[1].GetProperty("Y").GetDouble()) < 1d,
+                            "A note's mapped physical height retains the independently measured Word bottom edge.");
                     }
                 }
                 TestAssert.True(page.Images.Count != 0, "The repeated footer image remains present.");
