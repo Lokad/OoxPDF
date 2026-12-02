@@ -89,12 +89,13 @@ internal static class PptxCategorySlotTests
         {
             PdfPage page = Render(5, area, mode, gap: true, stacked: stacked);
             double[] all = ExpectedPoints(page, 5, mode);
-            // Independent Office Gap/Zero controls retain the empty source slot
-            // in stacked area polygons; the missing value still has no label.
-            double[] paintedSlots = area && stacked ? all : [all[0], all[1], all[3], all[4]];
+            // Stacked area and line plots paint the blank slot at zero.
+            // The missing source value still has no line data label.
+            double[] sourceSlots = [all[0], all[1], all[3], all[4]];
+            double[] paintedSlots = stacked ? all : sourceSlots;
             AssertPositions(paintedSlots, Paths(page, "0 0 1", strokes: !area).SelectMany(x => x).Distinct().Order().ToArray());
             if (!area)
-                AssertPositions(new[] { all[0], all[1], all[3], all[4] }, LabelCenters(page, "CLD"), tolerance: .1d);
+                AssertPositions(sourceSlots, LabelCenters(page, "CLD"), tolerance: .1d);
         }
     }
 
