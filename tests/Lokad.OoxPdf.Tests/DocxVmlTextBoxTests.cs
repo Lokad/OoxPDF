@@ -150,12 +150,31 @@ internal static class DocxVmlTextBoxTests
                     Normalize(DocxPageFootnoteNumberingTests.DecodeText(page)));
             });
         }
+    }
 
-        static XElement FieldChar(string type) =>
-            new(W + "r", new XElement(W + "fldChar", new XAttribute(W + "fldCharType", type)));
-
-        static XElement Instruction(string code) =>
-            new(W + "r", new XElement(W + "instrText", new XAttribute(XNamespace.Xml + "space", "preserve"), code));
+    public static void DocxVmlTextBoxesKeepComplexFieldProjectionAcrossRunPacking()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (bool closed in new[] { false, true })
+        foreach (bool packed in new[] { false, true })
+        {
+            var children = new List<XElement>
+            {
+                FieldChar("begin"), Instruction(" NUMPAGES \\* roman "), FieldChar("separate"),
+                Text("STORED"), Picture(), Box(new XElement(W + "p", Text(" VML box value ")))
+            };
+            if (closed) children.Add(FieldChar("end"));
+            XElement[] field = packed ? [new XElement(W + "r", children.SelectMany(run => run.Elements()))] : children.ToArray();
+            var source = new XElement(W + "p", Text("Before "), field, Text("4729 after"));
+            With(source, mode, null, document =>
+            {
+                var page = Render(document, mode).Single();
+                string display = closed ? "i" : "STORED";
+                TestAssert.Equal($"Before {display} VML box value 4729 after",
+                    Normalize(DocxPageFootnoteNumberingTests.DecodeText(page)));
+                TestAssert.Contains("/" + page.Images.Single().ResourceName + " Do", page.Content);
+            });
+        }
     }
 
     public static void DocxComputedSimpleFieldKeepsVmlStoryBetweenCachedPictures()
@@ -247,6 +266,12 @@ internal static class DocxVmlTextBoxTests
             TestAssert.Equal("BEFORE AFTER", RenderText(document, OoxPdfDocxMarkupMode.Final));
         });
     }
+
+    private static XElement FieldChar(string type) =>
+        new(W + "r", new XElement(W + "fldChar", new XAttribute(W + "fldCharType", type)));
+
+    private static XElement Instruction(string code) =>
+        new(W + "r", new XElement(W + "instrText", new XAttribute(XNamespace.Xml + "space", "preserve"), code));
 
     private static XElement Text(string text, XElement? properties = null) => new(W + "r", properties,
         new XElement(W + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), text));

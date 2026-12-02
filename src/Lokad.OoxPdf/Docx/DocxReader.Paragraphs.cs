@@ -1229,7 +1229,7 @@ internal sealed partial class DocxReader
             }
         }
 
-        static XElement CopyRunFragment(XElement run, List<XElement> fragment)
+        XElement CopyRunFragment(XElement run, List<XElement> fragment)
         {
             var view = new XElement(run.Name, run.Attributes(),
                 run.Element(WordprocessingNamespace + "rPr") is { } properties ? new XElement(properties) : null);
@@ -1237,6 +1237,9 @@ internal sealed partial class DocxReader
             {
                 var copy = new XElement(source);
                 if (source.Annotation<AutomaticNoteStoryMarker>() is { } marker) copy.AddAnnotation(marker);
+                // A detached fragment has no original story to supply its field projection.
+                if (source.Name == WordprocessingNamespace + "fldChar" &&
+                    FindComplexFieldProjection(source) is { } projection) copy.AddAnnotation(projection);
                 view.Add(copy);
             }
             fragment.Clear();
@@ -1461,15 +1464,19 @@ internal sealed partial class DocxReader
                 }).ToArray(), drawings.Positions);
         }
 
+        ComplexFieldProjection? FindComplexFieldProjection(XElement fieldChar) =>
+            fieldChar.Annotation<ComplexFieldProjection>() ??
+            (DocxSourceXml.FindFieldFlowOwner(fieldChar) is { } owner
+                ? ReadComplexFieldFlow(owner, markupMode, cancellationToken).Projections.GetValueOrDefault(fieldChar)
+                : null);
+
         void ApplyComplexFieldChar(XElement fieldChar, int currentSourceRunIndex, (int Offset, int Order) position,
             DocxRevisionInfo? revision)
         {
             string? fieldCharType = (string?)fieldChar.Attribute(WordprocessingNamespace + "fldCharType");
             if (string.Equals(fieldCharType, "begin", StringComparison.OrdinalIgnoreCase))
             {
-                var projection = fieldChar.Annotation<ComplexFieldProjection>();
-                if (projection is null && DocxSourceXml.FindFieldFlowOwner(fieldChar) is { } owner)
-                    projection = ReadComplexFieldFlow(owner, markupMode, cancellationToken).Projections.GetValueOrDefault(fieldChar);
+                var projection = FindComplexFieldProjection(fieldChar);
                 complexFieldStack.Add(new DocxComplexFieldState(
                     currentSourceRunIndex,
                     runs.Count,
