@@ -3089,7 +3089,8 @@ internal static partial class DocxCommentsTests
             DocxParagraphSpacing.Empty with { ContextualSpacing = true },
             DocxParagraphSpacing.Empty with { ContextualSpacing = false }
         };
-        foreach (string invalid in new[] { "-120", "invalid", "4294967296", " 120", "+120", "120pt", "" })
+        foreach (string invalid in new[] { "-120", "invalid", "4294967296", " 120", "+120", "-6pt",
+            "214748364.8pt", "" })
         {
             invalidSpacing.Add(DocxParagraphSpacing.Empty with { BeforeValue = invalid });
             invalidSpacing.Add(DocxParagraphSpacing.Empty with { AfterValue = invalid });
@@ -3105,7 +3106,7 @@ internal static partial class DocxCommentsTests
                 .Where(show => show.X >= guardedBalloon.X && !string.IsNullOrWhiteSpace(show.Text) && !show.Text.StartsWith("Commented", StringComparison.Ordinal)).ToArray();
             TestAssert.True(double.IsFinite(guardedBalloon.Height) && guardedShows.Length > 0 &&
                 guardedShows.All(show => show.Font.Font.GetAdvanceWidth(show.Font.Font.MapCodePoint('R')) == 500),
-                "Line, unqualified automatic, contextual, malformed, signed and oversized-integer spacing retain finite complete fallback. "
+                "Line, unqualified automatic, contextual, malformed, signed and out-of-range spacing retain finite complete fallback. "
                 + $"Right margin {rightMargin}, spacing {spacing}.");
         }
     }

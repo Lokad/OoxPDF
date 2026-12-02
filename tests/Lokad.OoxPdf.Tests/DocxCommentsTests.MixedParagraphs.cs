@@ -1219,6 +1219,8 @@ internal static partial class DocxCommentsTests
         // The token policy checks spelling combinations. Paint covers each
         // spacing owner, body shape and margin with representative admitted tokens.
         foreach (var test in BalloonSpacingBoundaryCases()) test.AssertLayout();
+        foreach (string value in new[] { "2400", "120pt" })
+            AssertMixedBalloonSpacing(null, null, null, null, value, spacingKind: 2, bodyKind: 0, rightMargin: 72d);
         AssertMixedBalloonSpacingFallback();
     }
 
