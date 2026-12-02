@@ -190,6 +190,68 @@ internal static partial class PptxImagesTests
         }
     }
 
+    public static void PptxPictureThemeOutlineKeepsAuthoredFramePaint()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        const string themePart = "ppt/theme/theme1.xml";
+        const string magenta = "1 0 0.502 RG";
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-07-image-alpha.pptx"),
+            "98352E06FB01A461126D858D080F5C1761D9A9BB9FFB8F25D371A2FEB5C6F940");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        using var unmodified = TestFixtures.CreateZipPackage(source);
+        PdfPage original = PptxTests.RenderSingleSlidePage(unmodified, resolver);
+
+        XElement magentaOutline = Outline(101600, "FF0080");
+        PptxInheritanceFixture.Edit(source, themePart, theme => theme.Descendants(a + "lnStyleLst").Single()
+            .Elements(a + "ln").ElementAt(2).ReplaceWith(new XElement(magentaOutline)));
+
+        PdfPage local = Render(0, magentaOutline);
+        PdfPage indexed = Render(3);
+        string indexedPaint = NormalizeGeometryContent(indexed.Content);
+        TestAssert.Contains($"{magenta} 8 w 140 248 152 152 re S", indexedPaint);
+        TestAssert.Equal(local.Content, indexed.Content);
+
+        PdfPage localOverride = Render(3, Outline(50800, "00FF00"));
+        string overridePaint = NormalizeGeometryContent(localOverride.Content);
+        TestAssert.Contains("0 1 0 RG 4 w 142 250 148 148 re S", overridePaint);
+        TestAssert.DoesNotContain(magenta, overridePaint);
+        TestAssert.Equal(original.Content, Render(0).Content);
+        TestAssert.Equal(original.Content, Render(3, new XElement(a + "ln", new XElement(a + "noFill"))).Content);
+
+        foreach (PdfPage page in new[] { local, indexed, localOverride })
+        {
+            TestAssert.Contains("144 0 0 144 144 252 cm /Im1 Do", NormalizeGeometryContent(page.Content));
+            TestAssert.True(original.Images.Single().Image.HasIdenticalContent(page.Images.Single().Image),
+                "The picture bytes and alpha mask are independent of the outline owner.");
+            PdfContentValidator.ValidatePage(page, 0, default);
+        }
+
+        PdfPage Render(int index, XElement? directLine = null)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, slidePart, slide =>
+            {
+                var picture = slide.Descendants(p + "pic").Single();
+                if (directLine is not null)
+                    picture.Element(p + "spPr")!.Add(new XElement(directLine));
+                picture.Add(new XElement(p + "style", Reference("lnRef", index), Reference("fillRef", 0),
+                    Reference("effectRef", 0), Reference("fontRef", "minor")));
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, resolver);
+        }
+
+        XElement Reference(string name, object index) => new(a + name, new XAttribute("idx", index),
+            new XElement(a + "schemeClr", new XAttribute("val", "accent1")));
+
+        XElement Outline(int width, string color) => new(a + "ln", new XAttribute("w", width), new XAttribute("cap", "flat"),
+            new XAttribute("cmpd", "sng"), new XAttribute("algn", "ctr"),
+            new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", color))),
+            new XElement(a + "prstDash", new XAttribute("val", "solid")));
+    }
+
     public static void PptxPictureGeometryHeartFillUsesItsCurvedBounds()
     {
         var diagnostics = new List<OoxPdfDiagnostic>();

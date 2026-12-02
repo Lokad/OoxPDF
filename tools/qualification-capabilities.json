@@ -10211,6 +10211,7 @@
   "pptx-picture-geometry": [
     "=PptxPictureSolidBackingPaintsBeneathTransparentImage",
     "=PptxRasterPictureKeepsVisibleOutlineWhenSamplingMissesSlide",
+    "=PptxPictureThemeOutlineKeepsAuthoredFramePaint",
     "PptxPictureGeometry",
     "PptxSyntheticPngPicture",
     "PptxSyntheticTransformedPngPictureUsesSlideClip",

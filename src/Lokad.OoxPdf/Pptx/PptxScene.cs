@@ -466,7 +466,7 @@ internal sealed partial class PptxSceneBuilder
         string? targetPartName = ResolveRelationshipTarget(relationshipId, relationships);
         XElement? shapeProperties = picture.Element(PresentationNamespace + "spPr");
         PptxSceneLineStyle line = ReadShapeLine(shapeProperties?.Element(DrawingNamespace + "ln"),
-            theme, colorMap, default, widthSpecifiedByDefault: false);
+            theme, colorMap, PptxFormatSchemeResolver.ResolveLineReference(picture, theme), widthSpecifiedByDefault: false);
         return new PptxScenePicture(
             relationshipId,
             targetPartName,
