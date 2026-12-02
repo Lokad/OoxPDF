@@ -288,7 +288,11 @@ internal sealed record DocxSectionLayoutProperties(
     string? ColumnSpaceValue,
     int? ColumnCount,
     double? ColumnSpacePoints,
-    IReadOnlyList<DocxSectionColumnLayoutProperties> ColumnDefinitions);
+    IReadOnlyList<DocxSectionColumnLayoutProperties> ColumnDefinitions)
+{
+    public int? EffectiveColumnCount => DocxSectionBreakElement.ResolveColumnCount(
+        ColumnCount, ColumnEqualWidthValue, ColumnDefinitions.Count);
+}
 
 internal sealed record DocxSectionColumnLayoutProperties(
     string? WidthValue,

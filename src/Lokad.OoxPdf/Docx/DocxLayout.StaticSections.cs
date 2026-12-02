@@ -176,7 +176,7 @@ internal sealed partial class DocxLayoutEngine
             sectionBreak.ColumnCountValue,
             sectionBreak.ColumnEqualWidthValue,
             sectionBreak.ColumnSpaceValue,
-            ReadOptionalInt32Value(sectionBreak.ColumnCountValue),
+            DocxSectionBreakElement.ParseColumnCount(sectionBreak.ColumnCountValue),
             ReadOptionalTwipsValue(sectionBreak.ColumnSpaceValue),
             sectionBreak.ColumnDefinitions
                 .Select(column => new DocxSectionColumnLayoutProperties(
@@ -328,13 +328,14 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<DocxLayoutColumnFrame> CreateColumnFrames(double pageWidth, DocxSectionLayoutProperties section)
         {
             double bodyWidth = Math.Max(1d, pageWidth - marginLeft - marginRight);
-            int columnCount = Math.Max(1, section.ColumnCount ?? 1);
-            if (columnCount == 1)
+            int columnCount = Math.Max(1, section.EffectiveColumnCount ?? 1);
+            bool usesExplicitWidths = OoxBoolean.IsOff(section.ColumnEqualWidthValue);
+            if (columnCount == 1 && (!usesExplicitWidths || section.ColumnDefinitions.Count == 0))
             {
                 return [new DocxLayoutColumnFrame(0, marginLeft, bodyWidth, null)];
             }
 
-            if (OoxBoolean.IsOff(section.ColumnEqualWidthValue))
+            if (usesExplicitWidths)
             {
                 if (section.ColumnDefinitions.Count == 0)
                 {
@@ -417,13 +418,6 @@ internal sealed partial class DocxLayoutEngine
     {
         return long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long twips)
             ? OoxUnits.TwipsToPoints(twips)
-            : null;
-    }
-
-    private static int? ReadOptionalInt32Value(string? value)
-    {
-        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int result)
-            ? result
             : null;
     }
 

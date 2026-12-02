@@ -28,7 +28,7 @@ internal sealed partial class DocxLayoutEngine
         DocxPageSettings settings = section.PageSettings;
         // An upper estimate of frame multiplicity, without repeating geometry's
         // choice between declared equal columns and custom definitions.
-        int columns = Math.Max(1, Math.Max(section.SectionProperties.ColumnCount ?? 1, section.SectionProperties.ColumnDefinitions.Count));
+        int columns = Math.Max(1, Math.Max(section.SectionProperties.EffectiveColumnCount ?? 1, section.SectionProperties.ColumnDefinitions.Count));
         long capacity = checked(4096 + columns * repeatedTableHeaderCapacity);
         foreach (var drawing in settings.HeaderFloatingDrawingsByType.Values.Concat(settings.FooterFloatingDrawingsByType.Values).SelectMany(value => value))
         {

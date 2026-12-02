@@ -614,38 +614,19 @@ internal sealed partial class DocxReader
 
     private static bool HasUnsupportedMultiColumnSection(XDocument document, int bodyColumnBreaks, bool hasUnsupportedColumnBreak)
     {
-            bool IsMultiColumnDeclaration(XElement columns)
-            {
-                return columns.Attribute(WordprocessingNamespace + "num") is { } value &&
-                    int.TryParse(value.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int columnCount) &&
-                    columnCount > 1;
-            }
-
-        XElement[] multiColumnDeclarations = document
-            .Descendants(WordprocessingNamespace + "cols")
-            .Where(IsMultiColumnDeclaration)
-            .ToArray();
+        XName columnsName = WordprocessingNamespace + "cols";
+        var multiColumnDeclarations = document.Descendants(columnsName)
+            .Select(columns => (Source: columns, Count: DocxSectionBreakElement.ResolveColumnCount(
+                DocxSectionBreakElement.ParseColumnCount((string?)columns.Attribute(WordprocessingNamespace + "num")),
+                (string?)columns.Attribute(WordprocessingNamespace + "equalWidth"),
+                columns.Elements(WordprocessingNamespace + "col").Count())))
+            .Where(columns => columns.Count is > 1).ToArray();
+        XElement? finalColumns = document.Root?.Element(WordprocessingNamespace + "body")
+            ?.Element(WordprocessingNamespace + "sectPr")?.Element(columnsName);
         return multiColumnDeclarations.Length != 0 &&
-            (hasUnsupportedColumnBreak ||
-                !IsSupportedExplicitFinalSectionColumnFlow(document, multiColumnDeclarations, bodyColumnBreaks));
-    }
-
-    private static bool IsSupportedExplicitFinalSectionColumnFlow(XDocument document, IReadOnlyList<XElement> multiColumnDeclarations,
-        int bodyColumnBreaks)
-    {
-        XElement? body = document.Root?.Element(WordprocessingNamespace + "body");
-        XElement? finalSectionProperties = body?.Element(WordprocessingNamespace + "sectPr");
-        XElement? finalColumns = finalSectionProperties?.Element(WordprocessingNamespace + "cols");
-        if (body is null ||
-            finalColumns is null ||
-            multiColumnDeclarations.Count != 1 ||
-            !ReferenceEquals(finalColumns, multiColumnDeclarations[0]))
-        {
-            return false;
-        }
-
-        int columnCount = (int)OoxXml.ParseRequiredLong(finalColumns, WordprocessingNamespace + "num", "column count");
-        return bodyColumnBreaks == columnCount - 1;
+            (hasUnsupportedColumnBreak || multiColumnDeclarations.Length != 1 ||
+                !ReferenceEquals(finalColumns, multiColumnDeclarations[0].Source) ||
+                bodyColumnBreaks != multiColumnDeclarations[0].Count - 1);
     }
 
     private static (int BodyColumnBreaks, bool HasUnsupportedColumnBreak) InspectColumnBreaks(

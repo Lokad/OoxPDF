@@ -3,8 +3,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Fonts;
+using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
@@ -75,6 +77,62 @@ internal static partial class DocxColumnAdmissionTests
         {
             TestAssert.True(expected.Select(page => page.Content).SequenceEqual(actual.Select(page => page.Content)),
                 $"Column equalWidth={value ?? "(omitted)"} keeps the expected page count and paint.");
+        }
+    }
+
+    public static void DocxColumnAdmissionUsesExplicitUnequalColumnCount()
+    {
+        const string input = "wide-narrow-pages.docx";
+        const string warning = "DOCX_UNSUPPORTED_MULTI_COLUMN";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (bool review in new[] { false, true })
+        {
+            var renderer = Renderer(review, resolver);
+            var explicitColumns = Render("2", unequal: true);
+            TestAssert.True(explicitColumns.Diagnostics.Any(diagnostic => diagnostic.Id == warning),
+                "The unequal column control reports the existing sequential-flow fallback.");
+            foreach (string? count in new[] { null, "1" })
+            {
+                var actual = Render(count, unequal: true);
+                TestAssert.True(explicitColumns.Pages.Select(page => page.Content)
+                    .SequenceEqual(actual.Pages.Select(page => page.Content)),
+                    "Explicit column definitions keep their text, positions and page ownership.");
+                TestAssert.True(explicitColumns.Diagnostics.SequenceEqual(actual.Diagnostics),
+                    "Changing the ignored count keeps the same column-flow diagnostics.");
+            }
+
+            var equalColumns = Render("2", unequal: false);
+            var singleColumn = Render("1", unequal: false);
+            TestAssert.True(equalColumns.Diagnostics.Any(diagnostic => diagnostic.Id == warning) &&
+                singleColumn.Diagnostics.All(diagnostic => diagnostic.Id != warning),
+                "Equal-width sections still use the authored count for diagnostic admission.");
+            TestAssert.True(!Characters(equalColumns.Pages).SequenceEqual(Characters(singleColumn.Pages)),
+                "Equal-width sections still use the authored count for layout.");
+
+            var oneDefinition = Render("1", unequal: true, columns => columns.Elements(Word + "col").Last().Remove());
+            TestAssert.True(oneDefinition.Diagnostics.All(diagnostic => diagnostic.Id != warning) &&
+                !Characters(oneDefinition.Pages).SequenceEqual(Characters(singleColumn.Pages)),
+                "A single explicit width retains its authored frame without a multi-column warning.");
+            var noDefinitions = Render("1", unequal: true, columns => columns.Elements(Word + "col").Remove());
+            TestAssert.True(singleColumn.Pages.Select(page => page.Content)
+                .SequenceEqual(noDefinitions.Pages.Select(page => page.Content)),
+                "Missing explicit definitions retain the full-width single-column fallback.");
+
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(string? count, bool unequal,
+                Action<XElement>? configureColumns = null)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var source = Read(input, review, xml =>
+                {
+                    XElement columns = xml.Descendants(Word + "cols").Single();
+                    columns.SetAttributeValue(Word + "equalWidth", unequal ? "false" : "true");
+                    columns.SetAttributeValue(Word + "num", count);
+                    configureColumns?.Invoke(columns);
+                }, diagnostics.Add);
+                TestAssert.Equal(count, source.FinalSectionBreak!.ColumnCountValue);
+                var pages = renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
+                return (pages, diagnostics);
+            }
         }
     }
 
@@ -252,20 +310,29 @@ internal static partial class DocxColumnAdmissionTests
     private static XElement[] Paragraphs(XDocument xml) => xml.Root!.Element(Word + "body")!.Elements(Word + "p").ToArray();
     private static string Cases => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "ColumnAdmission"));
     private static JsonDocument Gold() => JsonDocument.Parse(File.ReadAllText(Path.Combine(Cases, "office.json")));
-    private static DocxDocument Read(string name, bool review = false, Action<XDocument>? modify = null)
+    private static DocxDocument Read(string name, bool review = false, Action<XDocument>? modify = null,
+        Action<OoxPdfDiagnostic>? diagnosticSink = null)
     {
         string input = Path.Combine(Cases, name);
         using var gold = Gold();
         string hash = gold.RootElement.GetProperty("Rows").EnumerateArray().First(r => r.GetProperty("Input").GetString() == name)
             .GetProperty("InputSha256").GetString()!;
         TestAssert.Equal(hash, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(input))));
-        if (modify is null) return DocxTests.ReadDocx(input, review ? OoxPdfDocxMarkupMode.AllMarkup : OoxPdfDocxMarkupMode.Final);
+        if (modify is null) return ReadPackage(input);
         var parts = new Dictionary<string, string>();
         using (var zip = ZipFile.OpenRead(input))
             foreach (var entry in zip.Entries) { using var reader = new StreamReader(entry.Open()); parts[entry.FullName] = reader.ReadToEnd(); }
         var document = XDocument.Parse(parts["word/document.xml"]); modify(document); parts["word/document.xml"] = document.ToString();
         string temporary = TestFixtures.WriteTempPackage(".docx", parts);
-        try { return DocxTests.ReadDocx(temporary, review ? OoxPdfDocxMarkupMode.AllMarkup : OoxPdfDocxMarkupMode.Final); }
+        try { return ReadPackage(temporary); }
         finally { File.Delete(temporary); }
+
+        DocxDocument ReadPackage(string path)
+        {
+            using var stream = File.OpenRead(path);
+            using var package = OoxPackage.Open(stream, default);
+            var mode = review ? OoxPdfDocxMarkupMode.AllMarkup : OoxPdfDocxMarkupMode.Final;
+            return new DocxReader().Read(package, diagnosticSink, default, mode);
+        }
     }
 }

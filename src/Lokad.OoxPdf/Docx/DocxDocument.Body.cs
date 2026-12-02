@@ -1,3 +1,6 @@
+using System.Globalization;
+using Lokad.OoxPdf.Ooxml;
+
 namespace Lokad.OoxPdf.Docx;
 
 internal sealed record DocxFloatingDrawing(
@@ -121,7 +124,15 @@ internal sealed record DocxSectionBreakElement(
     string? ColumnCountValue,
     string? ColumnEqualWidthValue,
     string? ColumnSpaceValue,
-    IReadOnlyList<DocxSectionColumn> ColumnDefinitions) : DocxBodyElement;
+    IReadOnlyList<DocxSectionColumn> ColumnDefinitions) : DocxBodyElement
+{
+    internal static int? ParseColumnCount(string? value) =>
+        int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) ? count : null;
+
+    // Keep the declared-count fallback for an incomplete unequal grid.
+    internal static int? ResolveColumnCount(int? declaredCount, string? equalWidthValue, int definitionCount) =>
+        definitionCount > 0 && OoxBoolean.IsOff(equalWidthValue) ? definitionCount : declaredCount;
+}
 
 internal static class DocxBodyElementFactory
 {
