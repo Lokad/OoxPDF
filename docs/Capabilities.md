@@ -78,10 +78,10 @@ mark after a nested table. A bookmark follows the cell's insertion point,
 including in a split row.
 On a continuation, a fitting unsplittable body row can take precedence over a
 repeated heading when there is room for the row alone.
-In unequal columns, a fitting unsplittable row can skip a narrower column when
-its content exceeds that column's frame. A measured split row continues in
-columns that preserve its grid widths. Reflow of one row across different
-widths remains unsupported.
+Unequal sections use their explicit column widths and gaps. A fitting
+unsplittable row can skip a narrower column when its content exceeds that
+column's frame. A measured split row continues in columns that preserve its
+grid widths. Reflow of one row across different widths remains unsupported.
 In stable single-column sections, measured split rows account for the selected
 header and footer on each continuation page.
 Within eligible automatic-height rows, tall child tables can continue between
@@ -247,7 +247,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   require chart-side caches. Supported Value From Cells labels use
   their chart-side string caches, including under an ignorable namespace
   declaration. A field with a missing cache keeps its saved text.
-  Empty numeric format sections suppress the corresponding chart labels.
+  An empty numeric format section omits its numeric component. Pie and
+  doughnut percentages honor supported explicitly unlinked formats.
   Generated horizontal bar, scatter, bubble and area labels retain hard
   breaks in the shared rich-text path.
 - Complete unique nonnegative series orders resolve within a plot. Missing,
