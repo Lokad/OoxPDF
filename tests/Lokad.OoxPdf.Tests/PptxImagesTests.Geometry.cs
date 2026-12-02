@@ -204,40 +204,17 @@ internal static partial class PptxImagesTests
 
     public static void PptxRectangularPictureOutsetsStayInsideAuthoredFrames()
     {
-        const string slidePart = "ppt/slides/slide1.xml";
-        XNamespace p = OoxNamespaces.PresentationNamespace;
         XNamespace a = OoxNamespaces.DrawingNamespace;
         var png = TestFixtures.CreateRgbPng(2, 1, [255, 0, 0, 0, 0, 255]);
 
-        AssertRaster(Render(SyntheticPngPictureParts(png), "-25000"), "W*");
-        AssertRaster(Render(SyntheticPngPictureParts(png), "-25000", shapeFill: true), "W");
-        PdfPage svg = Render(SvgPictureParts(SolidSvgPicture), "-25%");
+        XElement Stretch(string right) => new(a + "stretch", new XElement(a + "fillRect", new XAttribute("r", right)));
+        AssertRaster(RenderPictureWithSampling(SyntheticPngPictureParts(png), Stretch("-25000")), "W*");
+        AssertRaster(RenderPictureWithSampling(SyntheticPngPictureParts(png), Stretch("-25000"), shapeFill: true), "W");
+        PdfPage svg = RenderPictureWithSampling(SvgPictureParts(SolidSvgPicture), Stretch("-25%"));
         string svgContent = NormalizeGeometryContent(svg.Content);
         TestAssert.Equal(0, svg.Images.Count);
         TestAssert.Contains("72 396 144 72 re W n 0.067 0.133 0.2 rg 72 468 m 252 468 l 252 396 l", svgContent);
-        TestAssert.Equal(0, Render(SyntheticPngPictureParts(png), "-25000", offSlide: true).Images.Count);
-
-        PdfPage Render(Dictionary<string, byte[]> parts, string right, bool shapeFill = false, bool offSlide = false)
-        {
-            using var xml = new MemoryStream(parts[slidePart]);
-            XDocument slide = XDocument.Load(xml);
-            XElement picture = slide.Descendants(p + "pic").Single();
-            XElement pictureFill = picture.Element(p + "blipFill")!;
-            var stretch = new XElement(a + "stretch", new XElement(a + "fillRect", new XAttribute("r", right)));
-            pictureFill.Add(stretch);
-            XElement shapeProperties = picture.Element(p + "spPr")!;
-            if (shapeFill)
-            {
-                picture.Name = p + "sp";
-                shapeProperties.Add(new XElement(a + "blipFill", pictureFill.Elements()));
-                pictureFill.Remove();
-            }
-            if (offSlide)
-                shapeProperties.Element(a + "xfrm")!.Element(a + "off")!.SetAttributeValue("x", -1828800);
-            parts[slidePart] = TestFixtures.Utf8(slide.ToString(SaveOptions.DisableFormatting));
-            using var package = TestFixtures.CreateZipPackage(parts);
-            return PptxTests.RenderSingleSlidePage(package);
-        }
+        TestAssert.Equal(0, RenderPictureWithSampling(SyntheticPngPictureParts(png), Stretch("-25000"), xOffsetEmu: -1828800).Images.Count);
 
         static void AssertRaster(PdfPage page, string clipRule)
         {
@@ -249,8 +226,6 @@ internal static partial class PptxImagesTests
 
     public static void PptxPictureGeometrySourceOutsetsPreserveTheIntrinsicImageClip()
     {
-        const string slidePart = "ppt/slides/slide1.xml";
-        XNamespace p = OoxNamespaces.PresentationNamespace;
         XNamespace a = OoxNamespaces.DrawingNamespace;
         var png = TestFixtures.CreateRgbPng(2, 2, [255, 0, 0, 0, 0, 255, 0, 255, 0, 255, 255, 0]);
         var signed = new XElement(a + "srcRect", new XAttribute("l", "-25%"), new XAttribute("r", "25000"),
@@ -259,45 +234,53 @@ internal static partial class PptxImagesTests
         var inset = new XElement(a + "fillRect", new XAttribute("l", "25000"), new XAttribute("b", "25000"));
         foreach (bool shapeFill in new[] { false, true })
         {
-            PdfPage actual = Render(SyntheticPngPictureParts(png), signed, inset: null, shapeFill: shapeFill);
-            PdfPage control = Render(SyntheticPngPictureParts(png), clipped, inset, shapeFill: shapeFill);
+            PdfPage actual = RenderPictureWithSampling(SyntheticPngPictureParts(png), new XElement(a + "stretch"), signed, shapeFill);
+            PdfPage control = RenderPictureWithSampling(SyntheticPngPictureParts(png), new XElement(a + "stretch", inset), clipped, shapeFill);
             TestAssert.Equal(control.Content, actual.Content);
             TestAssert.Equal(1, actual.Images.Count);
             TestAssert.Contains("108 414 108 54", NormalizeGeometryContent(actual.Content));
         }
 
         const string svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect x='-50' width='150' height='100' fill='#112233'/></svg>";
-        PdfPage vector = Render(SvgPictureParts(svg), new XElement(a + "srcRect", new XAttribute("l", "-25000")), inset: null);
-        PdfPage vectorControl = Render(SvgPictureParts(svg.Replace("<svg ", "<svg overflow='hidden' ", StringComparison.Ordinal)),
-            crop: null, inset: new XElement(a + "fillRect", new XAttribute("l", "20000")));
+        PdfPage vector = RenderPictureWithSampling(SvgPictureParts(svg), new XElement(a + "stretch"),
+            new XElement(a + "srcRect", new XAttribute("l", "-25000")));
+        PdfPage vectorControl = RenderPictureWithSampling(SvgPictureParts(svg.Replace("<svg ", "<svg overflow='hidden' ", StringComparison.Ordinal)),
+            new XElement(a + "stretch", new XElement(a + "fillRect", new XAttribute("l", "20000"))));
         TestAssert.Equal(0, vector.Images.Count);
         TestAssert.Equal(vectorControl.Content, vector.Content);
         TestAssert.Contains("100.8 396 115.2 72 re W n", NormalizeGeometryContent(vector.Content));
 
-        PdfPage tiled = Render(SyntheticPngPictureParts(png), signed, inset: null, tile: true);
-        PdfPage tiledControl = Render(SyntheticPngPictureParts(png), clipped, inset: null, tile: true);
+        PdfPage tiled = RenderPictureWithSampling(SyntheticPngPictureParts(png), new XElement(a + "tile"), signed);
+        PdfPage tiledControl = RenderPictureWithSampling(SyntheticPngPictureParts(png), new XElement(a + "tile"), clipped);
         TestAssert.Equal(tiledControl.Content, tiled.Content);
+    }
 
-        PdfPage Render(Dictionary<string, byte[]> parts, XElement? crop, XElement? inset, bool shapeFill = false, bool tile = false)
+    private static PdfPage RenderPictureWithSampling(Dictionary<string, byte[]> parts, XElement sampling,
+        XElement? crop = null, bool shapeFill = false, long? xOffsetEmu = null)
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        using var xml = new MemoryStream(parts[slidePart]);
+        XDocument slide = XDocument.Load(xml);
+        XElement picture = slide.Descendants(p + "pic").Single();
+        XElement fill = picture.Element(p + "blipFill")!;
+        fill.Element(a + "srcRect")?.Remove();
+        fill.Element(a + "stretch")?.Remove();
+        fill.Element(a + "tile")?.Remove();
+        fill.Add(crop, sampling);
+        XElement properties = picture.Element(p + "spPr")!;
+        if (shapeFill)
         {
-            using var xml = new MemoryStream(parts[slidePart]);
-            XDocument slide = XDocument.Load(xml);
-            XElement picture = slide.Descendants(p + "pic").Single();
-            XElement fill = picture.Element(p + "blipFill")!;
-            fill.Element(a + "srcRect")?.Remove();
-            fill.Element(a + "stretch")?.Remove();
-            fill.Element(a + "tile")?.Remove();
-            fill.Add(crop, tile ? new XElement(a + "tile") : new XElement(a + "stretch", inset));
-            if (shapeFill)
-            {
-                picture.Name = p + "sp";
-                picture.Element(p + "spPr")!.Add(new XElement(a + "blipFill", fill.Elements()));
-                fill.Remove();
-            }
-            parts[slidePart] = TestFixtures.Utf8(slide.ToString(SaveOptions.DisableFormatting));
-            using var package = TestFixtures.CreateZipPackage(parts);
-            return PptxTests.RenderSingleSlidePage(package);
+            picture.Name = p + "sp";
+            properties.Add(new XElement(a + "blipFill", fill.Elements()));
+            fill.Remove();
         }
+        if (xOffsetEmu is { } x)
+            properties.Element(a + "xfrm")!.Element(a + "off")!.SetAttributeValue("x", x);
+        parts[slidePart] = TestFixtures.Utf8(slide.ToString(SaveOptions.DisableFormatting));
+        using var package = TestFixtures.CreateZipPackage(parts);
+        return PptxTests.RenderSingleSlidePage(package);
     }
 
     public static void PptxPictureGeometryKeepsUnknownAndCustomFallbacks()
