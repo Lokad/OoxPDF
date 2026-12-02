@@ -19236,6 +19236,7 @@
     "=PptxStraightConnectorStrokeRetainsAuthoredEndMarkers",
     "=PptxStraightConnectorFillRetainsDistinctAuthoredEndKinds",
     "=PptxSyntheticUngroupedStealthConnectorUsesFilledBody",
+    "=PptxSyntheticArrowAndConnectorShapesRender",
     "PptxSyntheticCurvedConnectorRendersCurve",
     "PptxSyntheticCurvedConnector2RendersCurve",
     "PptxSyntheticCurvedConnector2LoopUsesQuarterTurnTangents",
