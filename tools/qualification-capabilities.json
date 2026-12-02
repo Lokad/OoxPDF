@@ -19222,6 +19222,7 @@
     "=PptxConnectorEndpointsInheritThemeOutlineProperties",
     "=PptxStraightConnectorStrokeRetainsAuthoredEndMarkers",
     "=PptxStraightConnectorFillRetainsDistinctAuthoredEndKinds",
+    "=PptxSyntheticUngroupedStealthConnectorUsesFilledBody",
     "PptxSyntheticCurvedConnectorRendersCurve",
     "PptxSyntheticCurvedConnector2RendersCurve",
     "PptxSyntheticCurvedConnector2LoopUsesQuarterTurnTangents",
