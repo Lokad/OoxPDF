@@ -275,6 +275,7 @@
     "PptxPictureRecolorKeepsPixelsAcrossPictureAndFillOwners"
   ],
   "pptx-resolved-shape-style": [
+    "=PptxShapeThemeLinearGradientKeepsAuthoredPaint",
     "PptxSyntheticShapesProduceDrawingOperators",
     "PptxSyntheticFilledStrokedShapeRepeatsSlideClipBeforeFill",
     "PptxThemeOutlineMatchesAnEquivalentLocalOutline",

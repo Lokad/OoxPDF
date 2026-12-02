@@ -1570,6 +1570,73 @@ internal static partial class PptxShapesTests
         TestAssert.True(diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_TRANSPARENCY"), "Uniform gradient alpha should not emit an unsupported-transparency diagnostic.");
     }
 
+    public static void PptxShapeThemeLinearGradientKeepsAuthoredPaint()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        const string themePart = "ppt/theme/theme1.xml";
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-12-gradient-diagnostic.pptx"),
+            "97E1D189E87DB1CA22050F581413C7E0CA503CF00D74F35EF20D2D941CCE5B3E");
+        XElement authored = XDocument.Parse(Encoding.UTF8.GetString(source[slidePart]))
+            .Descendants(p + "spPr").Single().Element(a + "gradFill")!;
+        var placeholder = new XElement(authored);
+        placeholder.Descendants(a + "srgbClr").First()
+            .ReplaceWith(new XElement(a + "schemeClr", new XAttribute("val", "phClr")));
+        var mixedAlpha = new XElement(authored);
+        mixedAlpha.Descendants(a + "srgbClr").First().Add(new XElement(a + "alpha", new XAttribute("val", 50000)));
+        var localSolid = new XElement(a + "solidFill", new XElement(a + "schemeClr", new XAttribute("val", "accent1")));
+        var noFill = new XElement(a + "noFill");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+
+        using var original = TestFixtures.CreateZipPackage(source);
+        PdfPage direct = PptxTests.RenderSingleSlidePage(original, resolver);
+        PdfShadingResource shading = direct.Shadings.Single();
+        TestAssert.Contains("/" + shading.ResourceName + " sh", direct.Content);
+        TestAssert.Equal(new PdfShadingStop(0d, 47, 128, 237), shading.Shading.Stops.First());
+        TestAssert.Equal(new PdfShadingStop(1d, 39, 174, 96), shading.Shading.Stops.Last());
+
+        foreach (PdfPage themed in new[] { Render(authored), Render(placeholder, placeholderColor: "2F80ED"), Render(mixedAlpha, authored) })
+        {
+            TestAssert.Equal(direct.Content, themed.Content);
+            TestAssert.Equal(shading.Shading.ResourceKey, themed.Shadings.Single().Shading.ResourceKey);
+            PdfContentValidator.ValidatePage(themed, 0, default);
+        }
+
+        PdfPage solid = Render(authored, localSolid);
+        TestAssert.Equal(0, solid.Shadings.Count);
+        TestAssert.Equal(Render(null, localSolid).Content, solid.Content);
+        PdfPage unsupported = Render(mixedAlpha);
+        TestAssert.Equal(0, unsupported.Shadings.Count);
+        TestAssert.Equal(solid.Content, unsupported.Content);
+        PdfPage unpainted = Render(authored, noFill);
+        TestAssert.Equal(0, unpainted.Shadings.Count);
+        TestAssert.Equal(Render(null, noFill).Content, unpainted.Content);
+
+        PdfPage Render(XElement? indexed, XElement? local = null, string? placeholderColor = null)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            if (indexed is not null)
+            {
+                PptxInheritanceFixture.Edit(parts, themePart, theme => theme.Descendants(a + "fillStyleLst")
+                    .Single().Elements().ElementAt(1).ReplaceWith(new XElement(indexed)));
+            }
+            PptxInheritanceFixture.Edit(parts, slidePart, slide =>
+            {
+                var shape = slide.Descendants(p + "sp").Single();
+                var gradient = shape.Element(p + "spPr")!.Element(a + "gradFill")!;
+                if (local is null) gradient.Remove();
+                else gradient.ReplaceWith(new XElement(local));
+                var reference = shape.Element(p + "style")!.Element(a + "fillRef")!;
+                if (indexed is not null) reference.SetAttributeValue("idx", 2);
+                if (placeholderColor is not null)
+                    reference.ReplaceNodes(new XElement(a + "srgbClr", new XAttribute("val", placeholderColor)));
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, resolver);
+        }
+    }
+
     public static void PptxSyntheticVariableAlphaGradientShapeEmitsDiagnosticUntilSoftMaskExists()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>

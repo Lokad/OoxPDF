@@ -6,8 +6,24 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxSceneBuilder
 {
-    internal static PptxSceneGradientFill ReadLinearGradientFill(XElement? properties, PptxTheme theme, PptxColorMap colorMap) =>
-        ReadLinearGradient(properties?.Element(DrawingNamespace + "gradFill"), theme, colorMap);
+    internal static PptxSceneGradientFill ReadLinearGradientFill(XElement? properties, PptxTheme theme,
+        PptxColorMap colorMap, PptxFormatSchemeReference fillReference = default)
+    {
+        XElement? localGradient = properties?.Element(DrawingNamespace + "gradFill");
+        if (localGradient is null && fillReference.Style is { } referencedGradient &&
+            referencedGradient.Name == DrawingNamespace + "gradFill" &&
+            properties?.Elements().Any(IsLocalFill) != true)
+        {
+            PptxSceneGradientFill gradient = ReadLinearGradient(referencedGradient, theme, colorMap, fillReference.Reference);
+            if (gradient is { HasGradient: true, HasUnsupportedGradient: false })
+                return gradient;
+        }
+
+        return ReadLinearGradient(localGradient, theme, colorMap);
+
+        static bool IsLocalFill(XElement element) => element.Name.Namespace == DrawingNamespace &&
+            element.Name.LocalName is "noFill" or "solidFill" or "gradFill" or "blipFill" or "pattFill" or "grpFill";
+    }
 
     private static PptxSceneGradientFill ReadLinearGradient(XElement? gradientFill, PptxTheme theme, PptxColorMap colorMap,
         XElement? placeholderColor = null)

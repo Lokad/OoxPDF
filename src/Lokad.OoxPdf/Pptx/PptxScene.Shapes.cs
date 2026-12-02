@@ -63,7 +63,7 @@ internal sealed partial class PptxSceneBuilder
             ReadCustomGeometry(shapeProperties),
             shapeProperties?.Element(DrawingNamespace + "noFill") is not null,
             fill,
-            ReadLinearGradientFill(shapeProperties, theme, colorMap),
+            ReadLinearGradientFill(shapeProperties, theme, colorMap, fillReference),
             ReadShapePatternFill(shapeProperties, theme, colorMap),
             ReadShapePictureFill(shapeProperties, package, relationships, theme, colorMap),
             HasUnsupportedAlpha(shapeProperties),

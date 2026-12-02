@@ -196,6 +196,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   use the shape bounds fallback.
 - Heart-shaped picture fills use the DrawingML silhouette and stretch or crop
   the image within its curved bounds.
+- Shapes resolve supported linear gradients from theme fill styles. Authored
+  local fills take precedence.
 - Horizontal table rows can grow to fit text. A merged cell's measured height
   applies across its full row span. Following rows keep their declared heights
   in tightly framed tables. Default side borders follow the measured rows.
