@@ -921,10 +921,17 @@ internal sealed partial class DocxReader
                 }
             }
 
-            bool hasSource = false;
-            foreach (XElement fieldChild in field.Elements())
+            bool hasSource;
+            if (hasCachedResult && ReadSimpleHyperlinkFieldBookmark(field, instruction, cancellationToken) is { } bookmark)
             {
-                hasSource |= AddInlineContainerChild(fieldChild, revision);
+                hasSource = AddHyperlinkContainer(field, revision, AddInlineContainerChild, GetInlineItemCount,
+                    ref sourceRunIndex, runs, hyperlinkSpans, relationships, bookmark);
+            }
+            else
+            {
+                hasSource = false;
+                foreach (XElement fieldChild in field.Elements())
+                    hasSource |= AddInlineContainerChild(fieldChild, revision);
             }
 
             AddFieldReference(
@@ -1933,6 +1940,41 @@ internal sealed partial class DocxReader
         });
     }
 
+    private static string? ReadSimpleHyperlinkFieldBookmark(XElement field, string? instruction, CancellationToken token)
+    {
+        const string opcode = "HYPERLINK";
+        ReadOnlySpan<char> code = instruction.AsSpan().Trim();
+        if (code.Length <= opcode.Length || !code.StartsWith(opcode, StringComparison.OrdinalIgnoreCase) ||
+            !char.IsWhiteSpace(code[opcode.Length])) return null;
+
+        ReadOnlySpan<char> argument = code[opcode.Length..].TrimStart();
+        // A bookmark-only instruction may spell out its empty file operand.
+        if (argument.Length > 2 && argument.StartsWith("\"\"", StringComparison.Ordinal) && char.IsWhiteSpace(argument[2]))
+            argument = argument[2..].TrimStart();
+        if (argument.Length <= 2 || !argument.StartsWith("\\l", StringComparison.OrdinalIgnoreCase) ||
+            !char.IsWhiteSpace(argument[2])) return null;
+        ReadOnlySpan<char> bookmark = argument[2..].Trim();
+        if (bookmark.Length > 1 && bookmark[0] == '"' && bookmark[^1] == '"')
+        {
+            bookmark = bookmark[1..^1];
+        }
+        else
+        {
+            foreach (char character in bookmark)
+                if (char.IsWhiteSpace(character)) return null;
+        }
+        if (bookmark.Trim().IsEmpty || bookmark.IndexOfAny('"', '\\') >= 0) return null;
+
+        // Existing links and nested field results keep their own source owners.
+        foreach (XElement child in field.Descendants())
+        {
+            token.ThrowIfCancellationRequested();
+            if (child.Name == WordprocessingNamespace + "hyperlink" || child.Name == WordprocessingNamespace + "fldSimple" ||
+                child.Name == WordprocessingNamespace + "fldChar") return null;
+        }
+        return bookmark.ToString();
+    }
+
     private static DocxHyperlinkSpan AddHyperlinkSpan(
         XElement hyperlink,
         int sourceRunStartIndex,
@@ -1942,12 +1984,17 @@ internal sealed partial class DocxReader
         int inlineStart,
         int inlineEnd,
         List<DocxHyperlinkSpan> hyperlinkSpans,
-        IReadOnlyDictionary<string, OoxRelationship> relationships, bool mathContent = false)
+        IReadOnlyDictionary<string, OoxRelationship> relationships, bool mathContent = false,
+        string? bookmark = null)
     {
-        string? relationshipId = (string?)hyperlink.Attribute(RelationshipsNamespace + "id");
-        relationships.TryGetValue(relationshipId ?? string.Empty, out OoxRelationship? relationship);
+        OoxRelationship? relationship = null;
+        if (bookmark is null)
+        {
+            string? relationshipId = (string?)hyperlink.Attribute(RelationshipsNamespace + "id");
+            relationships.TryGetValue(relationshipId ?? string.Empty, out relationship);
+        }
         var span = new DocxHyperlinkSpan(
-            (string?)hyperlink.Attribute(WordprocessingNamespace + "anchor"),
+            bookmark ?? (string?)hyperlink.Attribute(WordprocessingNamespace + "anchor"),
             relationship?.Target,
             relationship?.TargetMode,
             relationship?.ResolvedTarget,
@@ -1973,7 +2020,8 @@ internal sealed partial class DocxReader
         ref int sourceRunIndex,
         List<DocxTextRun> runs,
         List<DocxHyperlinkSpan> hyperlinkSpans,
-        IReadOnlyDictionary<string, OoxRelationship> relationships)
+        IReadOnlyDictionary<string, OoxRelationship> relationships,
+        string? bookmark = null)
     {
         int sourceRunStartIndex = sourceRunIndex;
         int textRunStartIndex = runs.Count;
@@ -1993,7 +2041,8 @@ internal sealed partial class DocxReader
             inlineStart,
             getInlineItemCount(),
             hyperlinkSpans,
-            relationships);
+            relationships,
+            bookmark: bookmark);
         return hasSource;
     }
 

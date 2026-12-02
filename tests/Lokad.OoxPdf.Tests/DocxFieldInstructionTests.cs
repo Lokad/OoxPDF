@@ -404,6 +404,58 @@ internal static class DocxFieldInstructionTests
         }
     }
 
+    public static void DocxSimpleBookmarkFieldPreservesCellLinkAndAdjacentMath()
+    {
+        const string fixture = "CompositionProbes/math-authored-row-linked-prose-cell";
+        const string bookmark = "RowCalculation";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode, geometry);
+            var baseline = Render(null);
+            var expected = baseline.Page.Annotations.Single();
+            TestAssert.True(expected.Destination is not null, "The authored hyperlink must resolve to the calculation bookmark.");
+            string equation = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(baseline.Page,
+                usePageCoordinates: true, honorActualText: false,
+                fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal)).Select(show => show.Text))
+                .Normalize(NormalizationForm.FormKC);
+            TestAssert.Equal("x+2y", equation);
+
+            foreach ((string instruction, bool links) in new[]
+            {
+                (" HYPERLINK \\l \"RowCalculation\" ", true),
+                (" hyperlink \"\" \\L RowCalculation ", true),
+                (" HYPERLINK \"https://example.org/other.docx\" \\l \"RowCalculation\" ", false),
+                (" HYPERLINK \\l \"RowCalculation\" \\t \"_blank\" ", false)
+            })
+            {
+                var result = Render(instruction);
+                var owner = DocxBlockTraversal.EnumerateBodyParagraphs(result.Source.BodyElements)
+                    .Single(paragraph => paragraph.FieldReferences.Count != 0);
+                var field = owner.FieldReferences.Single();
+                TestAssert.Equal(instruction, field.Instruction);
+                TestAssert.True(field.RendersCachedResult && !field.UsesPlaceholder,
+                    "The bookmark field keeps its cached text and source metadata.");
+                TestAssert.Equal(baseline.Page.Content, result.Page.Content);
+                TestAssert.True(baseline.Diagnostics.SequenceEqual(result.Diagnostics), "Changing only the link owner keeps its diagnostics.");
+                if (links) TestAssert.Equal(expected, result.Page.Annotations.Single());
+                else TestAssert.Equal(0, result.Page.Annotations.Count);
+            }
+
+            (DocxDocument Source, PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string? instruction)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var source = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, instruction is null ? null : (xml, w, _) =>
+                {
+                    var link = xml.Descendants(w + "hyperlink").Single(item => (string?)item.Attribute(w + "anchor") == bookmark);
+                    link.ReplaceWith(new XElement(w + "fldSimple", new XAttribute(w + "instr", instruction), link.Nodes()));
+                }, diagnosticSink: diagnostics.Add);
+                return (source, renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single(), diagnostics);
+            }
+        }
+    }
+
     public static void DocxFieldInstructionUnclosedCountersKeepOrderedSourceFallback()
     {
         var math = new XElement(M + "oMath", new XElement(M + "r", new XElement(M + "t", "x")));
