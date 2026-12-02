@@ -142,6 +142,8 @@ internal sealed partial class PptxRenderer
     {
         IReadOnlyList<string> names = ReadSharedChartSeriesNames(plot, workbook);
         var entries = new List<ChartLegendEntry>(names.Count);
+        ChartColorPalette keyPalette = plot.PlotKind == PptxSceneChartPlotKind.Line
+            ? chartPalette : chartPalette with { SourceSeries = null };
         for (int i = 0; i < names.Count; i++)
         {
             ChartMarkerStyle? marker = markerStyles is not null && i < markerStyles.Count
@@ -164,15 +166,9 @@ internal sealed partial class PptxRenderer
             }
             else
             {
-                RgbColor color;
-                if (plot.PlotKind == PptxSceneChartPlotKind.Line)
-                {
-                    color = ResolveDefaultChartSeriesBaseColor(theme, colorMap, chartPalette, i, out int? sourceIndex);
-                    if (sourceIndex.HasValue) markerColor = color;
-                }
-                else color = ChartPalette(chartPalette, theme, colorMap, i);
+                var (strokeColor, defaultMarkerColor) = ResolveDefaultStrokeKeyColors(theme, colorMap, keyPalette, i, chartStyleId);
+                markerColor = defaultMarkerColor;
                 bool gallery = IsGalleryLineChartStyle(chartStyleId);
-                RgbColor strokeColor = chartPalette.SingleAccent is not null || gallery ? color : ApplyUnstyledLineStrokeTint(color);
                 double strokeWidth = gallery ? ResolveStyleLineSeriesWidth(chartStyleId, false) : ChartLineDefaultStrokeWidth;
                 keyStroke = new ChartSeriesStroke(strokeColor, 1d, strokeWidth) with { Cap = 1, Join = 1 };
             }
@@ -186,6 +182,15 @@ internal sealed partial class PptxRenderer
         }
 
         return entries;
+    }
+
+    private static (RgbColor Stroke, RgbColor? Marker) ResolveDefaultStrokeKeyColors(
+        PptxTheme theme, PptxColorMap colorMap, ChartColorPalette palette, int seriesIndex, int? chartStyleId)
+    {
+        RgbColor color = ResolveDefaultChartSeriesBaseColor(theme, colorMap, palette, seriesIndex, out int? sourceIndex);
+        RgbColor stroke = palette.SingleAccent is not null || IsGalleryLineChartStyle(chartStyleId)
+            ? color : ApplyUnstyledLineStrokeTint(color);
+        return (stroke, sourceIndex.HasValue ? color : null);
     }
 
     private static ChartMarkerStyle? ResolveStrokeLegendMarker(ChartMarkerStyle? marker, int index, int? styleId) =>

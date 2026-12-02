@@ -92,6 +92,7 @@ internal static class PptxAxisIdentityTests
         RgbColor column = new(79, 129, 189);
         RgbColor marker = new(192, 80, 77);
         RgbColor line = new(190, 75, 72);
+        (double X, double Y, double Size, string KeyPath)? inheritedLabel = null;
         foreach (bool explicitColors in new[] { false, true })
         {
             PdfPage page = Render(source, xml =>
@@ -100,8 +101,9 @@ internal static class PptxAxisIdentityTests
                 plot.AddAfterSelf(new XElement(C + "legend",
                     new XElement(C + "legendPos", new XAttribute("val", "b")),
                     new XElement(C + "overlay", new XAttribute("val", 1))));
-                if (!explicitColors) return;
                 var series = plot.Element(C + "lineChart")!.Element(C + "ser")!;
+                series.Element(C + "cat")!.AddBeforeSelf(KeyedCategoryLabel());
+                if (!explicitColors) return;
                 series.Element(C + "tx")!.AddAfterSelf(
                     new XElement(C + "spPr", new XElement(a + "ln", Solid("BE4B48"))),
                     new XElement(C + "marker", new XElement(C + "symbol", new XAttribute("val", "diamond")),
@@ -111,16 +113,44 @@ internal static class PptxAxisIdentityTests
 
             var fills = PptxChartPaletteTests.ReadColoredPaints(page.Content).ToArray();
             TestAssert.Equal(9, fills.Count(color => color == column)); // Eight columns and their key.
-            TestAssert.Equal(9, fills.Count(color => color == marker)); // Eight secondary markers and their key.
-            TestAssert.Equal(11, PptxChartPaletteTests.ReadColoredPaints(page.Content, strokes: true).Count(color => color == line));
+            TestAssert.Equal(10, fills.Count(color => color == marker)); // Eight secondary markers and both keys.
+            string operation = "";
+            var linePaints = PptxChartPaletteTests.ReadColoredPaints(page.Content, painted => operation = painted, strokes: true)
+                .Select(color => (Color: color, Operation: operation)).Where(paint => paint.Color == line).ToArray();
+            TestAssert.Equal(13, linePaints.Length);
+            var keySegments = linePaints.Where(paint => paint.Operation.EndsWith(" l S", StringComparison.Ordinal)).ToArray();
+            TestAssert.Equal(2, keySegments.Length);
+            var label = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, false,
+                fontResourceFilter: name => name.StartsWith("CLD", StringComparison.Ordinal)).Single();
+            TestAssert.Equal("W4", label.Text);
+            var labelGeometry = (label.X, label.Y, label.Size, keySegments[0].Operation);
+            if (inheritedLabel is { } inherited) TestAssert.Equal(inherited, labelGeometry);
+            else inheritedLabel = labelGeometry;
             string legend = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, false,
-                fontResourceFilter: name => name.StartsWith("CL", StringComparison.Ordinal)).Select(show => show.Text));
+                fontResourceFilter: name => name.StartsWith("CL", StringComparison.Ordinal) &&
+                    !name.StartsWith("CLD", StringComparison.Ordinal)).Select(show => show.Text));
             TestAssert.Equal("ActualActual", legend);
             TestAssert.Equal(10, NumericLabels(page).Length);
             PdfContentValidator.ValidatePage(page, 0, default);
         }
 
         XElement Solid(string rgb) => new(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", rgb)));
+        XElement KeyedCategoryLabel() => new(C + "dLbls",
+            new XElement(C + "dLbl", new XElement(C + "idx", new XAttribute("val", 3)),
+                new XElement(C + "txPr", new XElement(a + "bodyPr"), new XElement(a + "lstStyle"),
+                    new XElement(a + "p", new XElement(a + "pPr", new XElement(a + "defRPr",
+                        new XAttribute("sz", 1200), new XElement(a + "latin", new XAttribute("typeface", "Calibri")))))),
+                new XElement(C + "dLblPos", new XAttribute("val", "t")), DisplayFlags(1)),
+            DisplayFlags(0));
+        IEnumerable<XElement> DisplayFlags(int visible)
+        {
+            yield return new XElement(C + "showLegendKey", new XAttribute("val", visible));
+            yield return new XElement(C + "showVal", new XAttribute("val", 0));
+            yield return new XElement(C + "showCatName", new XAttribute("val", visible));
+            yield return new XElement(C + "showSerName", new XAttribute("val", 0));
+            yield return new XElement(C + "showPercent", new XAttribute("val", 0));
+            yield return new XElement(C + "showBubbleSize", new XAttribute("val", 0));
+        }
     }
 
     private static string Cases() => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,

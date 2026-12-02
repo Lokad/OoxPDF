@@ -264,9 +264,19 @@ internal sealed partial class PptxRenderer
                         {
                             ChartSeriesStroke stroke = appearance?.Stroke ?? ChartSeriesStrokeColor(theme, colorMap, chartPalette, seriesIndex, seriesStrokes, 1.2d);
                             ChartMarkerStyle marker = labelMarker;
+                            RgbColor? markerColor = appearance?.MarkerColor;
                             if (appearance is { } pointStyle && marker.Stroke is null)
                                 marker = marker with { Stroke = new ChartSeriesStroke(pointStyle.MarkerOutlineColor, 1d, pointStyle.MarkerOutlineWidth ?? PptxChartMarkerMetricRules.DefaultMarkerOutlineWidth) with { Join = 1 } };
-                            RenderStrokeMarkerDataLabelLegendKey(graphics, keyBox, marker, stroke, strokeKeyLength, appearance?.MarkerColor);
+                            if (appearance is null && chartPalette.SourceSeries is not null &&
+                                (seriesIndex >= seriesStrokes.Count || seriesStrokes[seriesIndex] is null))
+                            {
+                                // The composed label key takes its series colors from the legend.
+                                // Its marker and stroke geometry still belong to the label.
+                                var (strokeColor, defaultMarkerColor) = ResolveDefaultStrokeKeyColors(theme, colorMap, chartPalette, seriesIndex, chart?.SeriesStyleId);
+                                stroke = stroke with { Color = strokeColor };
+                                markerColor = defaultMarkerColor;
+                            }
+                            RenderStrokeMarkerDataLabelLegendKey(graphics, keyBox, marker, stroke, strokeKeyLength, markerColor);
                         }
                         if (lines is null && (!authoredSize || edgeSize)) alignment = TextAlignment.Left;
                     }

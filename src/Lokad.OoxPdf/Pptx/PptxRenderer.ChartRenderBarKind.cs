@@ -343,6 +343,7 @@ internal sealed partial class PptxRenderer
                     ChartAxisSource lineValueAxisSource = ReadChartValueAxesForPlot(sceneChart, linePlot).FirstOrDefault();
                     PptxSceneChartAxis? lineValueSceneAxis = lineValueAxisSource.SceneAxis;
                     ChartLinePlotOptions lineOptions = ReadSceneChartLineOptions(sceneChart, linePlot, PptxSceneChartGrouping.Standard);
+                    ChartColorPalette linePalette = WithSourceSeries(chartPalette, linePlot);
                     ChartValueExtents lineValueExtents = sharedValueAxis ? valueExtents : ReadPercentStackedAwareValueAxisExtents(
                         lineValueSceneAxis, GetSharedLineChartValueExtents(
                             linePlot, lineOptions.Stacked, lineOptions.PercentStacked, workbook, plotVisibleOnly, lineSeriesVectors),
@@ -364,7 +365,7 @@ internal sealed partial class PptxRenderer
                     // sharing the painter's resolved appearance contract.
                     IReadOnlyList<ChartLineAppearance> lineAppearance = ReadLineSeriesAppearance(
                         linePlot.Series, lineOptions,
-                        theme, colorMap, WithSourceSeries(chartPalette, linePlot), barStyleId, themeWidth: null,
+                        theme, colorMap, linePalette, barStyleId, themeWidth: null,
                         pointColors: false, context.CancellationToken);
                     RenderLineChart(
                         graphics,
@@ -382,7 +383,7 @@ internal sealed partial class PptxRenderer
                     await RenderCategoryPointDataLabelsAsync(
                         theme,
                         colorMap,
-                        chartPalette,
+                        linePalette,
                         graphics,
                         chartLayout.Frame,
                         plotBox,
