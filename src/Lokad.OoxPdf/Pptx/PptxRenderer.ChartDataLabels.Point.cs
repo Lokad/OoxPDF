@@ -36,7 +36,7 @@ internal sealed partial class PptxRenderer
         Action<OoxPdfDiagnostic>? diagnosticSink = null,
         Func<int, int, ChartLineAppearance>? pointAppearance = null, IReadOnlyList<ChartLineAppearance>? seriesAppearance = null, bool categoryAxisReversed = false,
         ChartAreaPlotOptions? areaOptions = null, IReadOnlyList<ChartSeriesFill?>? areaSeriesFills = null, double? areaCrossingValue = null,
-        double? chartRootFontSize = null)
+        double? chartRootFontSize = null, IReadOnlyList<PptxSceneChartSeries>? keySeries = null)
     {
         if ((!labelOptions.HasVisibleText && !seriesLabelOptions.Any(options => options.HasVisibleText)) || series.Count == 0)
         {
@@ -276,7 +276,9 @@ internal sealed partial class PptxRenderer
                                 stroke = stroke with { Color = strokeColor };
                                 markerColor = defaultMarkerColor;
                             }
-                            RenderStrokeMarkerDataLabelLegendKey(graphics, keyBox, marker, stroke, strokeKeyLength, markerColor);
+                            bool lineHidden = keySeries is not null && seriesIndex < keySeries.Count &&
+                                IsAuthoredChartKeyStrokeInvisible(keySeries[seriesIndex].Line);
+                            RenderStrokeMarkerDataLabelLegendKey(graphics, keyBox, marker, stroke, strokeKeyLength, markerColor, lineHidden);
                         }
                         if (lines is null && (!authoredSize || edgeSize)) alignment = TextAlignment.Left;
                     }
@@ -342,11 +344,15 @@ internal sealed partial class PptxRenderer
         return swatchSize + swatchGap;
     }
 
-    private static void RenderStrokeMarkerDataLabelLegendKey(PdfGraphicsBuilder graphics, ChartLayoutBox labelBox, ChartMarkerStyle marker, ChartSeriesStroke stroke, double segmentLength, RgbColor? markerColor = null)
+    private static void RenderStrokeMarkerDataLabelLegendKey(PdfGraphicsBuilder graphics, ChartLayoutBox labelBox, ChartMarkerStyle marker,
+        ChartSeriesStroke stroke, double segmentLength, RgbColor? markerColor, bool lineHidden)
     {
         double segmentY = labelBox.Y + labelBox.Height / 2d;
-        SetChartStroke(graphics, stroke);
-        graphics.StrokeLine(labelBox.X, segmentY, labelBox.X + segmentLength, segmentY);
+        if (!lineHidden)
+        {
+            SetChartStroke(graphics, stroke);
+            graphics.StrokeLine(labelBox.X, segmentY, labelBox.X + segmentLength, segmentY);
+        }
         DrawChartMarker(graphics, labelBox.X + segmentLength / 2d, segmentY, marker, markerColor ?? stroke.Color, stroke.Color);
     }
 }

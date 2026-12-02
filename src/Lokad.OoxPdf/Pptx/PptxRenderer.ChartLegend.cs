@@ -155,7 +155,8 @@ internal sealed partial class PptxRenderer
             // only series-level markup wins); series-explicit markers keep rendering.
             marker = ResolveStrokeLegendMarker(marker, i, chartStyleId);
 
-            bool lineHidden = seriesLineHidden is not null && i < seriesLineHidden.Count && seriesLineHidden[i];
+            bool lineHidden = seriesLineHidden is not null && i < seriesLineHidden.Count && seriesLineHidden[i] ||
+                plot.PlotKind == PptxSceneChartPlotKind.Line && IsAuthoredChartKeyStrokeInvisible(plot.Series[i].Line);
             RgbColor? markerColor = null;
             ChartSeriesStroke keyStroke;
             // Unstyled key lines default to round caps/joins; explicitly styled keys keep
@@ -192,6 +193,9 @@ internal sealed partial class PptxRenderer
             ? color : ApplyUnstyledLineStrokeTint(color);
         return (stroke, sourceIndex.HasValue ? color : null);
     }
+
+    private static bool IsAuthoredChartKeyStrokeInvisible(PptxSceneLineStyle line) =>
+        line.NoFill || line.HasLine && line.Alpha <= 0d;
 
     private static ChartMarkerStyle? ResolveStrokeLegendMarker(ChartMarkerStyle? marker, int index, int? styleId) =>
         IsGalleryLineChartStyle(styleId) && marker is { IsDefined: false } automatic

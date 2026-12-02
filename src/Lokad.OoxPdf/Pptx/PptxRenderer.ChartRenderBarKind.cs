@@ -398,7 +398,8 @@ internal sealed partial class PptxRenderer
                         ReadSceneDataLabelOptions(sceneChart, linePlot),
                         ReadSceneSeriesDataLabelOptions(sceneChart, linePlot),
                         ReadSceneCategoryLabelVector(linePlot, workbook, plotVisibleOnly),
-                        ReadSharedChartSeriesNames(linePlot, workbook), fontResolver, fonts, context, sceneChart, linkAnnotations, reportedHyperlinkIds, chartRootFontSize: sceneChart.TextStyle.FontSize).ConfigureAwait(false);
+                        ReadSharedChartSeriesNames(linePlot, workbook), fontResolver, fonts, context, sceneChart, linkAnnotations, reportedHyperlinkIds,
+                        chartRootFontSize: sceneChart.TextStyle.FontSize, keySeries: linePlot.Series).ConfigureAwait(false);
                 }
 
                 if (scatter is not null)

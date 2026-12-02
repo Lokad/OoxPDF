@@ -92,9 +92,11 @@ internal static class PptxAxisIdentityTests
         RgbColor column = new(79, 129, 189);
         RgbColor marker = new(192, 80, 77);
         RgbColor line = new(190, 75, 72);
-        (double X, double Y, double Size, string KeyPath)? inheritedLabel = null;
-        foreach (bool explicitColors in new[] { false, true })
+        (double X, double Y, double Size)? inheritedLabel = null;
+        string? inheritedKeyPath = null;
+        foreach (string strokeMode in new[] { "inherited", "explicit", "noFill", "zeroAlpha" })
         {
+            bool lineVisible = strokeMode is "inherited" or "explicit";
             PdfPage page = Render(source, xml =>
             {
                 var plot = xml.Descendants(C + "plotArea").Single();
@@ -103,9 +105,13 @@ internal static class PptxAxisIdentityTests
                     new XElement(C + "overlay", new XAttribute("val", 1))));
                 var series = plot.Element(C + "lineChart")!.Element(C + "ser")!;
                 series.Element(C + "cat")!.AddBeforeSelf(KeyedCategoryLabel());
-                if (!explicitColors) return;
+                if (strokeMode == "inherited") return;
+                XElement stroke = strokeMode == "noFill" ? new XElement(a + "noFill") : Solid("BE4B48");
+                if (strokeMode == "zeroAlpha")
+                    stroke.Elements().Single().Add(new XElement(a + "alpha", new XAttribute("val", 0)));
                 series.Element(C + "tx")!.AddAfterSelf(
-                    new XElement(C + "spPr", new XElement(a + "ln", Solid("BE4B48"))),
+                    new XElement(C + "spPr", new XElement(a + "ln",
+                        lineVisible ? null : new XAttribute("w", 28575), stroke)),
                     new XElement(C + "marker", new XElement(C + "symbol", new XAttribute("val", "diamond")),
                         new XElement(C + "size", new XAttribute("val", 7)),
                         new XElement(C + "spPr", Solid("C0504D"), new XElement(a + "ln", Solid("BE4B48")))));
@@ -117,13 +123,18 @@ internal static class PptxAxisIdentityTests
             string operation = "";
             var linePaints = PptxChartPaletteTests.ReadColoredPaints(page.Content, painted => operation = painted, strokes: true)
                 .Select(color => (Color: color, Operation: operation)).Where(paint => paint.Color == line).ToArray();
-            TestAssert.Equal(13, linePaints.Length);
+            TestAssert.Equal(lineVisible ? 13 : 10, linePaints.Length); // The ten marker rims always paint.
             var keySegments = linePaints.Where(paint => paint.Operation.EndsWith(" l S", StringComparison.Ordinal)).ToArray();
-            TestAssert.Equal(2, keySegments.Length);
+            TestAssert.Equal(lineVisible ? 2 : 0, keySegments.Length);
+            if (lineVisible)
+            {
+                inheritedKeyPath ??= keySegments[0].Operation;
+                TestAssert.Equal(inheritedKeyPath, keySegments[0].Operation);
+            }
             var label = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, false,
                 fontResourceFilter: name => name.StartsWith("CLD", StringComparison.Ordinal)).Single();
             TestAssert.Equal("W4", label.Text);
-            var labelGeometry = (label.X, label.Y, label.Size, keySegments[0].Operation);
+            var labelGeometry = (label.X, label.Y, label.Size);
             if (inheritedLabel is { } inherited) TestAssert.Equal(inherited, labelGeometry);
             else inheritedLabel = labelGeometry;
             string legend = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, false,
