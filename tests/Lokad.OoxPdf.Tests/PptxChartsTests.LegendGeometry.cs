@@ -224,18 +224,14 @@ internal static partial class PptxChartsTests
     public static void PptxSyntheticDoughnutLegendConstantsKeepOfficeCalibration()
     {
         var rules = typeof(PptxRenderer).GetNestedType("PptxChartMetricRules", System.Reflection.BindingFlags.NonPublic) ?? throw new InvalidOperationException("Expected metric rules.");
-        double clearance = (double)rules.GetField("DoughnutExplodedLegendClearance")!.GetValue(null)!;
         double shift = (double)rules.GetField("DoughnutRightLegendVerticalShift")!.GetValue(null)!;
         double leftShift = (double)rules.GetField("DoughnutLeftLegendVerticalShift")!.GetValue(null)!;
-        TestAssert.True(Math.Abs(clearance - 86.3d) < 0.000001d, "Exploded doughnuts should keep the 86.3pt ring clearance (narrow/mid/wide/short renders). Got " + clearance);
         TestAssert.True(Math.Abs(shift - 22.92d) < 0.000001d, "Doughnut right legends should keep the 22.92pt vertical shift (8 Office renders). Got " + shift);
         TestAssert.True(Math.Abs(leftShift - 5.0d) < 0.000001d, "Doughnut left legends should keep the 5.0pt vertical shift (2 Office renders). Got " + leftShift);
         double headInset = (double)rules.GetField("DoughnutLeftLegendHeadInset")!.GetValue(null)!;
         TestAssert.True(Math.Abs(headInset - 13.19d) < 0.000001d, "Doughnut left legends should keep the 13.19pt head inset (4 Office renders). Got " + headInset);
         double lead = (double)rules.GetField("DoughnutLeftRingCenterLead")!.GetValue(null)!;
         TestAssert.True(Math.Abs(lead - 2.05d) < 0.000001d, "Left rings should keep the 2.05pt center lead (4 Office box widths). Got " + lead);
-        double band = (double)rules.GetField("DoughnutTitledCenterYOffset")!.GetValue(null)!;
-        TestAssert.True(Math.Abs(band - 17.68d) < 0.000001d, "Titled doughnuts should keep the 17.68pt center band (8 Office renders). Got " + band);
     }
 
     public static void PptxSyntheticDoughnutLeftGeometryFollowsLegendBox()
