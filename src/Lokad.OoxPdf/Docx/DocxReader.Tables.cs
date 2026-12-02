@@ -95,7 +95,11 @@ internal sealed partial class DocxReader
         foreach (var part in parts)
         {
             if (part.Rows.Length == 0) continue;
-            leadingRowEmphasis = ReadRowTableLook(part.Rows[0].Element, part.Properties).FirstRow != false;
+            XElement firstRow = part.Rows[0].Element;
+            leadingRowEmphasis = ReadRowTableLook(firstRow, part.Properties).FirstRow != false;
+            // Word uses a first-row width exception for the whole table (§17.4.64).
+            tableWidth = firstRow.Element(WordprocessingNamespace + "tblPrEx")
+                ?.Element(WordprocessingNamespace + "tblW") ?? tableWidth;
             break;
         }
         var rows = new List<DocxTableRow>();

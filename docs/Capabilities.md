@@ -56,7 +56,8 @@ Table-wide center and right alignment use the owning container for ordinary
 left-to-right tables. Direct properties override table styles, including
 cell borders authored as `start` or `end`. Mixed row alignment, joined table
 fragments and right-to-left table layout remain approximate.
-Zero preferred table width uses automatic sizing.
+The first row's width exception sets the table's preferred width. A zero
+preferred width uses automatic sizing.
 An authored row height without a rule is a minimum height.
 Direct `w:hideMark` suppresses an empty end marker's line in an ordinary
 unmerged cell. A preceding paragraph keeps its text and paragraph spacing.

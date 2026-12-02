@@ -2726,6 +2726,7 @@
   "docx-container-table-grids": [
     "=DocxLegacyHorizontalMergeKeepsCompleteGridSpanOwnership",
     "=DocxZeroDxaPreferredTableWidthPreservesComposedFooter",
+    "=DocxFirstRowWidthExceptionPreservesComposedFooter",
     "DocxContainerTableGrids",
     "DocxAuthoredZeroTableIndents",
     "DocxAuthoredTableMargin",
