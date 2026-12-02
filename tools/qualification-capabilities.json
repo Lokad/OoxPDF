@@ -7385,6 +7385,7 @@
   "pptx-fallback-hyperlinks": [
       "=PptxVerticalClipRetainsExplicitHorizontalOverflowInkAndLinks",
       "=PptxFixedSlideActionsTargetEmittedPages",
+      "=PptxAdjacentRunSlideActionsKeepOwnDestinations",
       "PptxChartTitleExternalHyperlinkEmitsUriAnnotation",
       "PptxChartTitleHyperlinkActionIsDiagnosed",
       "PptxChartTitleMissingRelationshipIsDiagnosed",

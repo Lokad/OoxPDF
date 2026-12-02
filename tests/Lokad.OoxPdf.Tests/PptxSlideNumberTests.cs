@@ -96,12 +96,6 @@ internal static class PptxSlideNumberTests
             }
         }
 
-        static string ShowJump(string jump, string relationship = "") =>
-            SlideJump(relationship, "ppaction://hlinkshowjump?jump=" + jump);
-
-        static string SlideJump(string relationship, string action) =>
-            $"""<a:hlinkClick r:id="{relationship}" action="{action}"/>""";
-
         static (PdfPage[] Pages, List<OoxPdfDiagnostic> Warnings) Render(Func<int, string?> clickForSlide)
         {
             PdfPage[] pages = [];
@@ -114,6 +108,58 @@ internal static class PptxSlideNumberTests
             return (pages, diagnostics);
         }
     }
+
+    public static void PptxAdjacentRunSlideActionsKeepOwnDestinations()
+    {
+        PdfPage direct = Render(SlideJump("jumpFirst", "ppaction://hlinksldjump"), SlideJump("jump", "ppaction://hlinksldjump"));
+        PdfPage actions = Render(ShowJump("firstslide"), ShowJump("lastslide"));
+        TestAssert.Equal(direct.Content, actions.Content);
+
+        string[] labels = ["Left", "Right"];
+        var ink = PortableRenderingTests.ReadPaintedSourceLabels(actions, labels);
+        TestAssert.Equal(labels.Length, direct.Annotations.Count);
+        TestAssert.Equal(labels.Length, actions.Annotations.Count);
+        for (int index = 0; index < labels.Length; index++)
+        {
+            PdfLinkAnnotation link = actions.Annotations[index];
+            TestAssert.Equal(direct.Annotations[index], link);
+            TestAssert.Equal(index, link.Destination!.Value.PageIndex);
+            TestAssert.True(ink[index].All(glyph => glyph.Ink.X >= link.X && glyph.Ink.Y >= link.Y &&
+                glyph.Ink.X + glyph.Ink.Width <= link.X + link.Width && glyph.Ink.Y + glyph.Ink.Height <= link.Y + link.Height),
+                "Each authored click must cover its own painted word.");
+        }
+
+        PdfPage sameAction = Render(ShowJump("lastslide"), ShowJump("lastslide"));
+        PdfPage sameRelationship = Render(ShowJump("firstslide", "jump"), ShowJump("lastslide", "jump"));
+        TestAssert.Equal(1, sameAction.Annotations.Single().Destination!.Value.PageIndex);
+        TestAssert.Equal(sameAction.Annotations.Single(), sameRelationship.Annotations.Single());
+        TestAssert.Equal(sameAction.Content, sameRelationship.Content);
+
+        static PdfPage Render(string left, string right)
+        {
+            PdfPage[] pages = [];
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            string paragraph = "<a:p>" + Run("Left", left) + Run("Right", right) + "</a:p>";
+            WithDeck("10", true, (document, package) =>
+            {
+                pages = new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                    .RenderPagesAsync(document, package, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
+            }, clickForSlide: _ => null, paragraphForSlide: slide => slide == 1 ? paragraph : null);
+            TestAssert.Equal(2, pages.Length);
+            TestAssert.Equal(0, diagnostics.Count);
+            TestAssert.Equal(0, pages[1].Annotations.Count);
+            return pages[0];
+        }
+
+        static string Run(string label, string click) =>
+            $"""<a:r><a:rPr sz="1800"><a:latin typeface="DejaVu Sans"/>{click}</a:rPr><a:t>{label}</a:t></a:r>""";
+    }
+
+    private static string ShowJump(string jump, string relationship = "") =>
+        SlideJump(relationship, "ppaction://hlinkshowjump?jump=" + jump);
+
+    private static string SlideJump(string relationship, string action) =>
+        $"""<a:hlinkClick r:id="{relationship}" action="{action}"/>""";
 
     public static void PptxSlideNumbersReserveWrappedTableRowsForDisplayedFields()
     {
@@ -208,7 +254,8 @@ internal static class PptxSlideNumberTests
 
     private static void WithDeck(string first, bool hidden, Action<PptxDocument,OoxPackage> check,
         bool unsupportedLast = false, bool absentList = false, bool reorder = false,
-        Func<int, string>? tableForSlide = null, Func<int, string?>? clickForSlide = null)
+        Func<int, string>? tableForSlide = null, Func<int, string?>? clickForSlide = null,
+        Func<int, string?>? paragraphForSlide = null)
     {
         const string p = "http://schemas.openxmlformats.org/presentationml/2006/main";
         const string a = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -219,10 +266,10 @@ internal static class PptxSlideNumberTests
             "<a:fld id=\"{00000000-0000-0000-0000-000000000001}\" type=\"slidenum\">" + numberStyle +
             "<a:t>99</a:t></a:fld>" + (slideLabel ? Run(" end") : "") + "</a:p>";
         string Run(string text) => "<a:r>" + numberStyle + "<a:t xml:space=\"preserve\">" + text + "</a:t></a:r>";
-        string Shape(string? click = null, bool unsupported = false, bool slideLabel = false) =>
+        string Shape(string? click = null, bool unsupported = false, bool slideLabel = false, string? paragraph = null) =>
             "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Number\">"+click+
             "</p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"914400\" y=\"914400\"/><a:ext cx=\"1828800\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\""+
-            (unsupported ? "wedgeRoundRectCallout" : "rect")+"\"/></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>"+Field(slideLabel)+"</p:txBody></p:sp>";
+            (unsupported ? "wedgeRoundRectCallout" : "rect")+"\"/></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>"+(paragraph ?? Field(slideLabel))+"</p:txBody></p:sp>";
         string Table() => "<p:graphicFrame><p:xfrm><a:off x=\"914400\" y=\"2743200\"/><a:ext cx=\"1828800\" cy=\"914400\"/></p:xfrm><a:graphic><a:graphicData uri=\""+a.Replace("/main","/table")+"\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"1828800\"/></a:tblGrid><a:tr h=\"914400\"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/>"+Field()+"</a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>";
         string Rel(string id, string kind, string target) => "<Relationship Id=\""+id+"\" Type=\""+r+"/"+kind+"\" Target=\""+target+"\"/>";
         string Rels(string contents) => "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"+contents+"</Relationships>";
@@ -240,7 +287,7 @@ internal static class PptxSlideNumberTests
         for (int i=1;i<=3;i++) {
             string? click = clickForSlide is not null ? clickForSlide(i)
                 : i == 1 ? """<a:hlinkClick r:id="jump" action="ppaction://hlinksldjump"/>""" : null;
-            string slideContent = Shape(click, unsupported: unsupportedLast && i == 3, slideLabel: true) +
+            string slideContent = Shape(click, unsupported: unsupportedLast && i == 3, slideLabel: true, paragraph: paragraphForSlide?.Invoke(i)) +
                 (tableForSlide?.Invoke(i) ?? Table());
             parts["ppt/slides/slide"+i+".xml"] = Story("sld", slideContent)
                 .Replace("<p:sld ", "<p:sld show=\"" + (hidden && i == 2 ? "0" : "1") + "\" ");

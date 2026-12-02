@@ -123,7 +123,15 @@ internal sealed partial class PptxRenderer
     // operations so each emitted span carries exactly one link identity (S08).
     private static bool PreservesHyperlinkTextOperationBoundary(PptxPositionedTextSpan left, PptxPositionedTextSpan right)
     {
-        return !string.Equals(left.SourceRun?.Style.HyperlinkClickId, right.SourceRun?.Style.HyperlinkClickId, StringComparison.Ordinal);
+        string? leftId = left.SourceRun?.Style.HyperlinkClickId;
+        string? rightId = right.SourceRun?.Style.HyperlinkClickId;
+        if (!string.IsNullOrEmpty(leftId) || !string.IsNullOrEmpty(rightId))
+        {
+            return !string.Equals(leftId, rightId, StringComparison.Ordinal);
+        }
+
+        return !string.Equals(left.SourceRun?.Style.HyperlinkClickAction ?? string.Empty,
+            right.SourceRun?.Style.HyperlinkClickAction ?? string.Empty, StringComparison.Ordinal);
     }
 
     private static bool PreservesSourceRunTextOperationBoundary(PptxPositionedTextSpan left, PptxPositionedTextSpan right)
