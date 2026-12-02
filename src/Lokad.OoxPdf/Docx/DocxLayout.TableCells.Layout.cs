@@ -184,6 +184,7 @@ internal sealed partial class DocxLayoutEngine
 
             DocxParagraph paragraph = paragraphElement.Paragraph;
             cancellationToken.ThrowIfCancellationRequested();
+            bool fitText = DocxTableCellContent.FitTextAppliesTo(cell, paragraph);
             if (DocxTableCellContent.IsTerminalNestedTableMark(bodyElements, elementIndex, cancellationToken))
                 continue;
             DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph,
@@ -211,7 +212,7 @@ internal sealed partial class DocxLayoutEngine
             double fontSize = GetParagraphFontSize(paragraph);
             DocxLineHeightProfile lineHeightProfile = ResolveLineHeightProfile(paragraph, fontSize, textMeasurer);
             double lineHeight = lineHeightProfile.LineHeight;
-            if (TryMeasureOrderedCellContent(cell, paragraph, paragraphs, measureContext, textWidth, fontSize, lineHeight,
+            if (TryMeasureOrderedCellContent(cell, paragraph, paragraphs, measureContext, textWidth, fontSize, lineHeight, fitText,
                 out var orderedLines))
             {
                 ClearStackedBoxFrame();
@@ -231,8 +232,8 @@ internal sealed partial class DocxLayoutEngine
                 {
                     ClearStackedBoxFrame();
                     double textStartOffset = GetParagraphFirstLineTextStartOffset(paragraph, fontSize, textMeasurer, paragraphSpacingScale, defaultTabStopPoints);
-                    double firstParagraphWidth = ResolveTableCellTextWrapWidth(cell, textWidth - textStartOffset - GetParagraphRightInset(paragraph, paragraphSpacingScale));
-                    double continuationParagraphWidth = ResolveTableCellTextWrapWidth(cell, textWidth - GetParagraphTextStartOffset(paragraph, paragraphSpacingScale) - GetParagraphRightInset(paragraph, paragraphSpacingScale));
+                    double firstParagraphWidth = ResolveTableCellTextWrapWidth(cell, fitText, textWidth - textStartOffset - GetParagraphRightInset(paragraph, paragraphSpacingScale));
+                    double continuationParagraphWidth = ResolveTableCellTextWrapWidth(cell, fitText, textWidth - GetParagraphTextStartOffset(paragraph, paragraphSpacingScale) - GetParagraphRightInset(paragraph, paragraphSpacingScale));
                     DocxWrappedTextLine[] estimateLines = WrapTextLines(textSpans, firstParagraphWidth, continuationParagraphWidth, fontSize, textMeasurer, ScaleTabStopPositions(paragraph.EffectiveProperties.TabStops, paragraphSpacingScale), defaultTabStopPoints * paragraphSpacingScale, allowOverwideTokenBreaks: true, dynamicFieldPageNumber: pageNumber, inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, paragraphSpacingScale), sourceParagraph: paragraph).ToArray();
                     DocxMidLineMath? inlineMath = WrapTableInlineMath(paragraph, textSpans, ref estimateLines,
                         firstParagraphWidth, continuationParagraphWidth, fontSize, measureContext);
@@ -607,6 +608,7 @@ internal sealed partial class DocxLayoutEngine
 
             DocxParagraph paragraph = paragraphElement.Paragraph;
             context.CancellationToken.ThrowIfCancellationRequested();
+            bool fitText = DocxTableCellContent.FitTextAppliesTo(cell, paragraph);
             bool terminalMark = DocxTableCellContent.IsTerminalNestedTableMark(bodyElements, elementIndex, context.CancellationToken);
             double paragraphCursorY = cursorY;
             int paragraphLineStart = lines.Count;
@@ -647,7 +649,7 @@ internal sealed partial class DocxLayoutEngine
             double fontSize = GetParagraphFontSize(paragraph);
             DocxLineHeightProfile lineHeightProfile = ResolveLineHeightProfile(paragraph, fontSize, measurer);
             double lineHeight = lineHeightProfile.LineHeight;
-            if (TryMeasureOrderedCellContent(cell, paragraph, paragraphs, context, textWidth, fontSize, lineHeight,
+            if (TryMeasureOrderedCellContent(cell, paragraph, paragraphs, context, textWidth, fontSize, lineHeight, fitText,
                 out var orderedLines))
             {
                 ClearStackedBoxFrame();
@@ -710,8 +712,8 @@ internal sealed partial class DocxLayoutEngine
                     bool firstLine = true;
                     DocxWrappedTextLine[] wrappedLines = WrapTextLines(
                         textSpans,
-                        ResolveTableCellTextWrapWidth(cell, paragraphWidth),
-                        ResolveTableCellTextWrapWidth(cell, continuationParagraphWidth),
+                        ResolveTableCellTextWrapWidth(cell, fitText, paragraphWidth),
+                        ResolveTableCellTextWrapWidth(cell, fitText, continuationParagraphWidth),
                         fontSize,
                         measurer,
                         tabStops,
@@ -719,10 +721,10 @@ internal sealed partial class DocxLayoutEngine
                         allowOverwideTokenBreaks: true,
                         dynamicFieldPageNumber: context.PageNumber, inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, context.ParagraphSpacingScale), sourceParagraph: paragraph).ToArray();
                     DocxMidLineMath? inlineMath = WrapTableInlineMath(paragraph, textSpans, ref wrappedLines,
-                        ResolveTableCellTextWrapWidth(cell, paragraphWidth), ResolveTableCellTextWrapWidth(cell, continuationParagraphWidth), fontSize, context);
+                        ResolveTableCellTextWrapWidth(cell, fitText, paragraphWidth), ResolveTableCellTextWrapWidth(cell, fitText, continuationParagraphWidth), fontSize, context);
                     double? leadingDecimalAdvance = paragraph.Images.Count == 0 && paragraph.Equations.Count == 0 &&
                         paragraph.InlineTextBoxes.Count == 0 &&
-                        ResolveImplicitCellDecimalStop(cell, paragraph, context.ParagraphSpacingScale, context.CancellationToken) is { } decimalStop
+                        ResolveImplicitCellDecimalStop(paragraph, fitText, context.ParagraphSpacingScale, context.CancellationToken) is { } decimalStop
                             ? MeasureImplicitCellDecimalAdvance(wrappedLines, textSpans, decimalStop, paragraphWidth, fontSize, measurer)
                             : null;
                     lineHeight = QuantizeTableCellWrappedLineHeight(lineHeight, wrappedLines.Length);
@@ -736,7 +738,7 @@ internal sealed partial class DocxLayoutEngine
                     double baselineOffset = DocxLineMetrics.ResolveTableCellBodyBaselineOffset(fontSize, lineHeight,
                         exactSpacing, paragraphs, paragraph, measurer);
                     midLinePlan = CreateMidLinePlan(paragraph, textSpans, wrappedLines,
-                        ResolveTableCellTextWrapWidth(cell, paragraphWidth), ResolveTableCellTextWrapWidth(cell, continuationParagraphWidth),
+                        ResolveTableCellTextWrapWidth(cell, fitText, paragraphWidth), ResolveTableCellTextWrapWidth(cell, fitText, continuationParagraphWidth),
                         baselineOffset, context.ParagraphSpacingScale, measurer);
                     // RV06 pagination probe (edge-mixedcell, Word 16.0): Office stacks
                     // cell baselines with per-line font-size offsets (12->15 carries
@@ -804,7 +806,7 @@ internal sealed partial class DocxLayoutEngine
                         double? fittedOrigin = inlineWidth == 0d && (!firstLine || paragraph.ListLabel is null)
                             ? paragraphX
                             : null;
-                        lineShape = FitTableCellLineText(lineShape, paragraphWidth, fittedOrigin);
+                        lineShape = FitTableCellLineText(lineShape, paragraphWidth, fittedOrigin, fitText);
                         IReadOnlyList<DocxTextSegmentLayout> emissionSegments = lineShape.Segments;
                         double mathOffset = 0d;
                         if (inlineMath?.LineIndex == lineIndex)
@@ -902,7 +904,7 @@ internal sealed partial class DocxLayoutEngine
                     // shrink-to-fit cells whose width contract is explicit.
                     if (paragraph.Images.Count == 0 &&
                         paragraph.InlineTextBoxes.Count == 0 &&
-                        !cell.FitText &&
+                        !fitText &&
                         wrappedLines.Length > 0 &&
                         wrappedLines[^1].Text.EndsWith(' ') &&
                         HasVisibleTextSpans(textSpans) &&
@@ -1031,9 +1033,9 @@ internal sealed partial class DocxLayoutEngine
 
         return (lines, usedHeight, placedImages, placedBoxes, nestedRows, anchors ?? [], hiddenMarkBookmarks);
 
-        DocxParagraphLineShape FitTableCellLineText(DocxParagraphLineShape lineShape, double targetWidth, double? fittedOrigin)
+        DocxParagraphLineShape FitTableCellLineText(DocxParagraphLineShape lineShape, double targetWidth, double? fittedOrigin, bool fitText)
         {
-            if (!cell.FitText ||
+            if (!fitText ||
                 lineShape.Segments.Count == 0 ||
                 lineShape.Text.IndexOf('\t') >= 0 ||
                 targetWidth <= 0d)
@@ -1106,9 +1108,9 @@ internal sealed partial class DocxLayoutEngine
         };
     }
 
-    private static double ResolveTableCellTextWrapWidth(DocxTableCell cell, double width)
+    private static double ResolveTableCellTextWrapWidth(DocxTableCell cell, bool fitText, double width)
     {
-        return cell.NoWrapSuppressesTextWrapping || cell.FitText ? TableCellNoWrapLineWidthPoints : Math.Max(1d, width);
+        return cell.NoWrapSuppressesTextWrapping || fitText ? TableCellNoWrapLineWidthPoints : Math.Max(1d, width);
     }
 
     private static double? MeasureImplicitCellDecimalAdvance(IReadOnlyList<DocxWrappedTextLine> lines,

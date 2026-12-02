@@ -2,6 +2,23 @@ namespace Lokad.OoxPdf.Docx;
 
 internal static class DocxTableCellContent
 {
+    public static bool FitTextAppliesTo(DocxTableCell cell, DocxParagraph paragraph)
+    {
+        if (!cell.FitText) return false;
+        // Word fits the first paragraph only (MS-OI29500 §17.4.67).
+        // Keep the existing fallback if a projected break, merged content,
+        // or a changed source boundary obscures the first authored owner.
+        if (cell.TextFitScopeIsAmbiguous || cell.GridSpan != 1 || cell.ParticipatesInVerticalMerge ||
+            cell.Revisions.Count != 0 || !cell.HasHorizontalTextDirection ||
+            cell.BodyElements.Count < 2 || cell.BodyElements.Count != cell.Paragraphs.Count ||
+            cell.BodyElements[0] is not DocxParagraphElement { Paragraph: var first } ||
+            !ReferenceEquals(cell.Paragraphs[0], first) || first.PageBreakBefore ||
+            first.Revisions.Count != 0 || first.HasDeletedParagraphMark || first.ConsumedParagraphMarks.Count != 0)
+            return true;
+
+        return ReferenceEquals(paragraph, first);
+    }
+
     public static DocxParagraph? GetHiddenEndCellMark(DocxTableCell cell, IReadOnlyList<DocxBodyElement> elements,
         CancellationToken token)
     {

@@ -307,6 +307,7 @@ internal sealed partial class DocxReader
                     {
                         BodyElements = cellBodyElements,
                         Revisions = cellRevisions,
+                        TextFitScopeIsAmbiguous = resolvedFitText && !KeepsDirectCellParagraphOrder(cell, paragraphs.Count, cancellationToken),
                         HideEndCellMark = cellProperties?.Element(WordprocessingNamespace + "hMerge") is null &&
                             ReadOnOff(cellProperties?.Element(WordprocessingNamespace + "hideMark")) == true,
                         UsesFixedRowLayout = usesFixedRowLayout,
@@ -565,6 +566,18 @@ internal sealed partial class DocxReader
     {
         public bool Defers(DocxTableColumnBookmark bookmark) =>
             bookmark.First >= EndColumn || bookmark.Last < RowFirstColumn;
+    }
+
+    private static bool KeepsDirectCellParagraphOrder(XElement source, int paragraphCount, CancellationToken token)
+    {
+        int directParagraphs = 0;
+        foreach (XElement child in source.Elements())
+        {
+            token.ThrowIfCancellationRequested();
+            if (child.Name == WordprocessingNamespace + "p") ++directParagraphs;
+            else if (child.Name != WordprocessingNamespace + "tcPr") return false;
+        }
+        return directParagraphs == paragraphCount;
     }
 
     private static IReadOnlyList<DocxBodyElement> ReadTableCellBodyElements(

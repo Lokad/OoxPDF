@@ -619,12 +619,12 @@ internal sealed partial class DocxLayoutEngine
         return double.IsFinite(start) && start >= previousAdvance && start + fieldWidth <= availableWidth;
     }
 
-    private static double? ResolveImplicitCellDecimalStop(DocxTableCell cell, DocxParagraph paragraph,
+    private static double? ResolveImplicitCellDecimalStop(DocxParagraph paragraph, bool fitText,
         double scale, CancellationToken cancellationToken)
     {
         // The cell supplies a leading tab for one effective decimal positioning stop.
         // Explicit tabs and numbered or fitted text retain their own layout.
-        if (cell.FitText || paragraph.ListLabel is not null) return null;
+        if (fitText || paragraph.ListLabel is not null) return null;
         double? position = null;
         foreach (var stop in paragraph.EffectiveProperties.TabStops)
         {

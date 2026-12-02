@@ -14001,6 +14001,7 @@
     "DocxInlineCompositionNestedBorderPitch"
   ],
   "docx-nested-report": [
+    "=DocxNestedCellFitTextKeepsLaterParagraphMathPictureAndLink",
     "DocxInlineCompositionNestedReport",
     "PortableRenderingNestedReport"
   ],

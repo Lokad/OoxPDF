@@ -41,13 +41,14 @@ internal static class DocxMathParagraphPolicy
                 // A restart cell owns visible content across its merge span.
                 // Preparation preserves that source; placement still applies
                 // the existing merge geometry and continuation ownership.
-                if (!HasSupportedCellContentProperties(cell) || cell.IsVerticalMergeContinuation ||
+                if (!HasSupportedCellStructureProperties(cell) || cell.IsVerticalMergeContinuation ||
                     !children.All(child => child is DocxParagraphElement or DocxTableElement or DocxPageBreakElement)) { continue; }
                 foreach (var child in children)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (child is DocxParagraphElement paragraph) yield return paragraph.Paragraph;
-                    else if (child is DocxTableElement nested)
+                    if (child is DocxParagraphElement paragraph && !DocxTableCellContent.FitTextAppliesTo(cell, paragraph.Paragraph))
+                        yield return paragraph.Paragraph;
+                    else if (!cell.FitText && child is DocxTableElement nested)
                         foreach (var descendant in EnumerateSupportedTableParagraphs(nested.Table, token)) yield return descendant;
                 }
             }
@@ -131,7 +132,9 @@ internal static class DocxMathParagraphPolicy
         !cell.ParticipatesInVerticalMerge && HasSupportedCellContentProperties(cell);
 
     internal static bool HasSupportedCellContentProperties(DocxTableCell cell) =>
-        !cell.FitText &&
+        !cell.FitText && HasSupportedCellStructureProperties(cell);
+
+    private static bool HasSupportedCellStructureProperties(DocxTableCell cell) =>
         HasSupportedTableContentRevisions(cell.Revisions, DocxRevisionKind.TableCellPropertiesChange) &&
         cell.HasHorizontalTextDirection;
 

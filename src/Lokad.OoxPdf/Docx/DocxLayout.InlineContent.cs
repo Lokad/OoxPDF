@@ -159,7 +159,7 @@ internal sealed partial class DocxLayoutEngine
 
     private static bool TryMeasureOrderedCellContent(DocxTableCell cell, DocxParagraph paragraph,
         IReadOnlyList<DocxParagraph> paragraphs, DocxTableCellLayoutContext context,
-        double textWidth, double fontSize, double lineHeight,
+        double textWidth, double fontSize, double lineHeight, bool fitText,
         [NotNullWhen(true)] out IReadOnlyList<DocxMeasuredInlineLine>? lines)
     {
         lines = null;
@@ -184,16 +184,16 @@ internal sealed partial class DocxLayoutEngine
         // Fitted text can change glyph advances. An intrinsic picture or box
         // still needs a physical line slot, even when the line includes a caption.
         // Use measured items so hidden runs cannot change width admission.
-        bool physicalWidth = cell.FitText && atoms.Fragments.Any(HasMediaFrame) ||
-            (cell.NoWrapSuppressesTextWrapping || cell.FitText) && paragraph.ListLabel is null &&
+        bool physicalWidth = fitText && atoms.Fragments.Any(HasMediaFrame) ||
+            (cell.NoWrapSuppressesTextWrapping || fitText) && paragraph.ListLabel is null &&
             atoms.Fragments.Count != 0 && atoms.Fragments.All(fragment =>
                 HasMediaFrame(fragment) || fragment.Source is DocxInlineBreak);
-        double firstWidth = physicalWidth ? Math.Max(1d, firstFrameWidth) : ResolveTableCellTextWrapWidth(cell, firstFrameWidth);
-        double nextWidth = physicalWidth ? Math.Max(1d, nextFrameWidth) : ResolveTableCellTextWrapWidth(cell, nextFrameWidth);
+        double firstWidth = physicalWidth ? Math.Max(1d, firstFrameWidth) : ResolveTableCellTextWrapWidth(cell, fitText, firstFrameWidth);
+        double nextWidth = physicalWidth ? Math.Max(1d, nextFrameWidth) : ResolveTableCellTextWrapWidth(cell, fitText, nextFrameWidth);
         return TryWrapOrderedInlineAtoms(atoms, firstWidth, nextWidth, context.CancellationToken, out lines,
             physicalTextBaselineInset: physicalBaseline,
             leadingDecimalTab: context.TextMeasurer is not null &&
-                ResolveImplicitCellDecimalStop(cell, paragraph, scale, context.CancellationToken) is { } stop
+                ResolveImplicitCellDecimalStop(paragraph, fitText, scale, context.CancellationToken) is { } stop
                 ? (stop, firstFrameWidth) : null, bindDrawingPositions: true);
 
         bool HasMediaFrame(DocxMeasuredInlineFragment fragment)
