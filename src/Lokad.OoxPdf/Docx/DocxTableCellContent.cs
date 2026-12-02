@@ -37,14 +37,6 @@ internal static class DocxTableCellContent
         if (elements.Count > 1 && elements[^2] is not DocxParagraphElement)
             return null;
 
-        foreach (var field in paragraph.FieldReferences)
-        {
-            token.ThrowIfCancellationRequested();
-            // A simple PAGE or NUMPAGES field has no placeholder only when locked.
-            // With no cached result or text runs it is source metadata, not cell ink.
-            if (field is not { SourceKind: DocxFieldSourceKind.Simple, Placeholder: null, HasCachedResult: false, TextRunCount: 0 } ||
-                !field.Kind.IsDynamic()) return null;
-        }
         return IsUnpaintedParagraphMark(paragraph, token) ? paragraph : null;
     }
 
@@ -66,7 +58,7 @@ internal static class DocxTableCellContent
         int index, CancellationToken token)
     {
         return index == elements.Count - 1 && index >= 1 && elements[index - 1] is DocxTableElement &&
-            elements[index] is DocxParagraphElement { Paragraph: var paragraph } && paragraph.FieldReferences.Count == 0 &&
+            elements[index] is DocxParagraphElement { Paragraph: var paragraph } &&
             IsUnpaintedParagraphMark(paragraph, token);
     }
 
@@ -77,6 +69,14 @@ internal static class DocxTableCellContent
             p.Hyperlinks.Count != 0 || p.CommentRanges.Count != 0 || p.Shading is not null ||
             p.Revisions.Count != 0 || DocxInlineContent.HasContentRevisionRanges(p) || p.HasDeletedParagraphMark)
             return false;
+        foreach (var field in p.FieldReferences)
+        {
+            token.ThrowIfCancellationRequested();
+            // A simple PAGE or NUMPAGES field has no placeholder only when locked.
+            // Without a cached result or text runs, the field has no paint.
+            if (field is not { SourceKind: DocxFieldSourceKind.Simple, Placeholder: null, HasCachedResult: false, TextRunCount: 0 } ||
+                !field.Kind.IsDynamic()) return false;
+        }
         foreach (var run in p.Runs)
         {
             token.ThrowIfCancellationRequested();
