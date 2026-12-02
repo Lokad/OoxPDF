@@ -2,9 +2,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Fonts;
+using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -92,6 +94,68 @@ internal static partial class DocxInlineCompositionTests
                     $"The complete nested static frame retains Word's visible physical origin: {mode}/word={i}.");
             }
         }
+    }
+
+    public static void DocxInlineCompositionNestedMathPreservesExplicitHeaderBaseline()
+    {
+        const string fixture = "CompositionProbes/mixed-nested-math-static";
+        const string part = "word/nested-math-header.xml";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var ordinary = Read(null);
+        var explicitBaseline = Read("baseline");
+        AssertRun(ordinary, null);
+        AssertRun(explicitBaseline, "baseline");
+
+        var ordinaryPage = Render(ordinary, out var ordinaryDiagnostics);
+        var explicitPage = Render(explicitBaseline, out var explicitDiagnostics);
+        TestAssert.Equal(4, CountFractions(ordinaryPage));
+        TestAssert.Equal(ordinaryPage.Content, explicitPage.Content);
+        TestAssert.True(ordinaryDiagnostics.SequenceEqual(explicitDiagnostics),
+            "An explicit baseline keeps the shared fraction paint and diagnostics.");
+
+        foreach (string value in new[] { "superscript", "subscript", "unrecognized" })
+        {
+            var unsupported = Read(value);
+            AssertRun(unsupported, value);
+            if (value != "superscript") continue;
+            var page = Render(unsupported, out var diagnostics);
+            TestAssert.Equal(3, CountFractions(page));
+            TestAssert.True(diagnostics.Any(diagnostic =>
+                diagnostic.Id == "DOCX_UNSUPPORTED_EQUATION" && diagnostic.PartName == "/" + part),
+                "Actual superscript formatting retains the unsupported header equation fallback.");
+        }
+
+        DocxDocument Read(string? alignment) => ReadMutation(fixture, mode, false, false,
+            alignment is null ? null : (xml, word, math) =>
+            {
+                var numerator = xml.Descendants(math + "num").First();
+                var properties = numerator.Element(math + "r")!.Element(word + "rPr")!;
+                properties.Add(new XElement(word + "vertAlign", new XAttribute(word + "val", alignment!)));
+            }, partOverride: part);
+
+        static void AssertRun(DocxDocument source, string? alignment)
+        {
+            var header = source.EquationParts.Single(owner => owner.PartName == "/" + part);
+            var numerators = DocxBlockTraversal.EnumerateBodyParagraphs(header.BodyElements).SelectMany(p => p.Equations)
+                .SelectMany(equation => equation.Content.Children.OfType<DocxMathFraction>())
+                .Select(fraction => fraction.Numerator.Children.OfType<DocxMathRun>().Single()).ToArray();
+            TestAssert.Equal(2, numerators.Length);
+            var edited = alignment is null ? numerators[0] :
+                numerators.Single(run => run.Text.VerticalAlignmentValue == alignment);
+            TestAssert.Equal(alignment, edited.Text.VerticalAlignmentValue);
+            TestAssert.Equal(alignment is null or "baseline", DocxMathRowLayout.HasSupportedStyle(edited));
+        }
+
+        PdfPage Render(DocxDocument document, out List<OoxPdfDiagnostic> diagnostics)
+        {
+            diagnostics = [];
+            return renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
+        }
+
+        static int CountFractions(PdfPage page) => DocxPageFootnoteNumberingTests.DecodeText(page)
+            .Normalize(NormalizationForm.FormKC).Split("ratetime", StringSplitOptions.None).Length - 1;
     }
 
     internal static void CheckNestedMath(IFontResolver? resolver)

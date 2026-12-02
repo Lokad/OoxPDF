@@ -183,7 +183,8 @@ internal static partial class DocxMathRowLayout
 
     internal static bool HasSupportedTextFormatting(DocxTextRun text, bool allowBold) =>
         (!text.Bold || allowBold) && !text.Underline && !text.Strike && !text.DoubleStrike && !text.Hidden &&
-        !text.AllCaps && !text.SmallCaps && text.VerticalAlignmentValue is null && text.CharacterSpacingPoints == 0d &&
+        !text.AllCaps && !text.SmallCaps && (text.VerticalAlignmentValue is null or "baseline") &&
+        text.CharacterSpacingPoints == 0d &&
         text.HighlightValue is null && text.ShadingFillHex is null;
 
     private static int RenderCodePoint(int codePoint, string? style)
