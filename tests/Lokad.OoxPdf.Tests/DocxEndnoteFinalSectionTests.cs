@@ -36,6 +36,31 @@ internal static class DocxEndnoteFinalSectionTests
         TestAssert.Equal(1, Layout(unreferenced).Pages.Count);
     }
 
+    public static void DocxEmptyFinalSectionIgnoresLocalEndnotePlacement()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var (ordinary, expectedPages, expectedFirstNotePage) = Read(mode);
+            var source = DocxInlineCompositionTests.ReadMutation("CompositionProbes/endnote-empty-final-section", mode,
+                false, false, (xml, w, _) =>
+                {
+                    var closingSection = xml.Descendants(w + "sectPr").Single(element => element.Parent?.Name == w + "pPr");
+                    closingSection.Element(w + "endnotePr")!.Element(w + "pos")!.SetAttributeValue(w + "val", "sectEnd");
+                });
+            TestAssert.Equal("sectEnd", source.BodyElements.OfType<DocxSectionBreakElement>().Single()
+                .PageSettings.EndnoteReferenceSettings.PositionValue);
+            TestAssert.Equal("docEnd", source.FinalSectionBreak!.PageSettings.EndnoteReferenceSettings.PositionValue);
+            TestAssert.True(source.Settings.EndnoteReferenceSettings.PositionValue is null,
+                "The document-wide position remains the default.");
+
+            var layout = Layout(source);
+            TestAssert.Equal(expectedPages, layout.Pages.Count);
+            TestAssert.Equal(expectedFirstNotePage, FirstEndnotePage(layout));
+            TestAssert.True(NoteLines(Layout(ordinary)).SequenceEqual(NoteLines(layout)),
+                "An ignored section position preserves all note lines and their page and baseline ownership.");
+        }
+    }
+
     public static void DocxEmptyFinalSectionRetainsContinuousAndParityFallbacks()
     {
         var source = Read(OoxPdfDocxMarkupMode.Final).Source;
@@ -51,9 +76,11 @@ internal static class DocxEndnoteFinalSectionTests
     {
         var source = Read(OoxPdfDocxMarkupMode.Final).Source;
         source = source with { Settings = source.Settings with { EndnoteReferenceSettings =
-            source.Settings.EndnoteReferenceSettings with { PositionValue = "sectEnd" } }, BodyElements = source.BodyElements.Select(element => element is DocxSectionBreakElement section
-            ? section with { PageSettings = section.PageSettings with { EndnoteReferenceSettings =
-                section.PageSettings.EndnoteReferenceSettings with { PositionValue = "sectEnd" } } } : element).ToArray() };
+            source.Settings.EndnoteReferenceSettings with { PositionValue = "sectEnd" } } };
+        TestAssert.Equal("docEnd", source.BodyElements.OfType<DocxSectionBreakElement>().Single()
+            .PageSettings.EndnoteReferenceSettings.PositionValue);
+        TestAssert.True(!DocxFinalSectionParagraph.OwnsDocumentEndnotes(source, default),
+            "The document-wide section-end position excludes the final frame even with a local docEnd declaration.");
         var layout = Layout(source);
         // Section-end notes retain the existing generic boundary charges;
         // the parent also needs three pages, starting in the owning section.

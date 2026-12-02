@@ -152,10 +152,7 @@ internal sealed partial class DocxLayoutEngine
 
         IReadOnlyList<DocxLayoutPage> AddPlacedEndnoteStories(RelatedStoryPageIndex? endnoteIndex = null)
         {
-            // Word chooses placement from settings.xml. Section numbering and
-            // authored section position metadata are independent.
-            bool placeAtSectionEnd = string.Equals(document.Settings.EndnoteReferenceSettings.PositionValue,
-                "sectEnd", StringComparison.OrdinalIgnoreCase);
+            bool placeAtSectionEnd = document.Settings.PlacesEndnotesAtSectionEnd;
             var documentEndLocations = new List<DocxInlineReferenceLocation>();
             var sectionEndLocations = new List<DocxInlineReferenceLocation>();
             foreach (DocxInlineReferenceLocation endnoteLocation in EnumerateFirstEndnoteReferences(

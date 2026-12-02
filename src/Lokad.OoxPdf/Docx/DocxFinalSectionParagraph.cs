@@ -10,13 +10,13 @@ internal static class DocxFinalSectionParagraph
         return document with { BodyElements = [.. document.BodyElements, new DocxParagraphElement(paragraph)] };
     }
 
-    // A closing sectPr owns the section before it. Scan backward so each
-    // reference uses the note mode of the section closed by its next sectPr.
-    // This rule also retains a pending frame when its default paragraph needs
-    // an unsupported fallback; an unreferenced story cannot create a page.
+    // Retain a pending final frame for a referenced document-end note even
+    // when the default paragraph needs its existing fallback.
     internal static bool OwnsDocumentEndnotes(DocxDocument document, CancellationToken token)
     {
-        if (document.BodyElements.LastOrDefault() is not DocxSectionBreakElement ||
+        token.ThrowIfCancellationRequested();
+        if (document.Settings.PlacesEndnotesAtSectionEnd ||
+            document.BodyElements.LastOrDefault() is not DocxSectionBreakElement ||
             document.FinalSectionBreak is not { TypeValue: null or DocxSectionBreakType.NextPage }) return false;
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var story in document.RelatedStories)
@@ -25,13 +25,9 @@ internal static class DocxFinalSectionParagraph
             if (story.Kind == DocxRelatedStoryKind.Endnote && story.IsNormalStoryType && story.Id is { } id) ids.Add(id);
         }
         if (ids.Count == 0) return false;
-        var settings = document.FinalSectionBreak.PageSettings;
-        for (int i = document.BodyElements.Count - 1; i >= 0; i--)
+        foreach (var element in document.BodyElements)
         {
             token.ThrowIfCancellationRequested();
-            var element = document.BodyElements[i];
-            if (element is DocxSectionBreakElement section) { settings = section.PageSettings; continue; }
-            if (string.Equals(settings.EndnoteReferenceSettings.PositionValue, "sectEnd", StringComparison.OrdinalIgnoreCase)) continue;
             foreach (var paragraph in DocxBlockTraversal.EnumerateBodyParagraphs([element]))
             {
                 token.ThrowIfCancellationRequested();

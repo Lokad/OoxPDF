@@ -1585,6 +1585,7 @@
     "DocxActiveStaticTextAndMathFontsRetainTerminalFailures",
     "ConvertObservesCancellationAfterWorkBegins",
     "DocxEmptyFinalNextPageSectionOwnsDocumentEndnoteFrame",
+    "=DocxEmptyFinalSectionIgnoresLocalEndnotePlacement",
     "DocxEmptyFinalSectionRetainsContinuousAndParityFallbacks",
     "DocxEmptyFinalSectionDoesNotCreateUnreferencedNotePages",
     "DocxImplicitFinalSectionParagraphUsesOrdinaryFlow",

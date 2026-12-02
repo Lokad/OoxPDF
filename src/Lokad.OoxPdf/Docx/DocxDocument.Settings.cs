@@ -15,6 +15,12 @@ internal sealed record DocxDocumentSettings(
     public string? MathFontFamily { get; init; }
     public string? MathParagraphAlignmentValue { get; init; }
     public DocxMathLimitSettings MathLimitSettings { get; init; } = DocxMathLimitSettings.Empty;
+
+    // Word chooses endnote placement from settings.xml independently of
+    // authored section positions and section numbering.
+    internal bool PlacesEndnotesAtSectionEnd =>
+        string.Equals(EndnoteReferenceSettings.PositionValue, "sectEnd", StringComparison.OrdinalIgnoreCase);
+
     public static DocxDocumentSettings Empty { get; } = new(null, DocxRevisionViewSettings.Empty,
         DocxNoteReferenceSettings.Empty, DocxNoteReferenceSettings.Empty, null, null, HasCompatibilityMode: false);
 }
