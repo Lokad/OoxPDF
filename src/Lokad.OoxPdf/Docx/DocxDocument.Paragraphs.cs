@@ -1,3 +1,5 @@
+using System.Globalization;
+using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pptx;
 
 namespace Lokad.OoxPdf.Docx;
@@ -406,6 +408,16 @@ internal sealed record DocxParagraphSpacing(
         return spacing.AfterValue is not null ||
             spacing.AfterLinesValue is not null ||
             spacing.AfterAutoSpacingValue is not null;
+    }
+
+    internal bool HasBoundedAbsoluteSpacing(uint maximum)
+    {
+        return IsBoundedTwips(BeforeValue, maximum) && IsBoundedTwips(AfterValue, maximum);
+
+        static bool IsBoundedTwips(string? value, uint limit) => value is null ||
+            (uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out uint twips)
+                ? twips <= limit
+                : OoxUnits.ReadUniversalTwipsMeasure(value) is { } physical && physical <= limit);
     }
 }
 

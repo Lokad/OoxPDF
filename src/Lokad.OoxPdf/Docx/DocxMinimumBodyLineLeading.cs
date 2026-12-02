@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace Lokad.OoxPdf.Docx;
 
 internal static class DocxMinimumBodyLineLeading
@@ -146,17 +144,14 @@ internal static class DocxMinimumBodyLineLeading
     }
 
     internal static bool IsQualifiedExpansionSpacing(DocxParagraph paragraph, bool allowContextual = false) =>
-        HasExplicitPointSpacing(paragraph, allowContextual) &&
-        paragraph.SpacingBeforePoints <= 8d && paragraph.SpacingAfterPoints <= 8d &&
-        IsTwipsToken(paragraph.Spacing.BeforeValue, 160) && IsTwipsToken(paragraph.Spacing.AfterValue, 160);
+        HasExplicitPointSpacing(paragraph, allowContextual, maximumTwips: 160) &&
+        paragraph.SpacingBeforePoints <= 8d && paragraph.SpacingAfterPoints <= 8d;
 
-    private static bool HasExplicitPointSpacing(DocxParagraph paragraph, bool allowContextual) =>
+    private static bool HasExplicitPointSpacing(DocxParagraph paragraph, bool allowContextual,
+        uint maximumTwips = int.MaxValue) =>
         DocxLayoutEngine.HasDistanceBasedParagraphSpacing(paragraph) &&
         (allowContextual || paragraph.Spacing.ContextualSpacing != true) &&
-        IsTwipsToken(paragraph.Spacing.BeforeValue, int.MaxValue) && IsTwipsToken(paragraph.Spacing.AfterValue, int.MaxValue);
-
-    private static bool IsTwipsToken(string? value, int maximum) => value is null ||
-        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int twips) && twips >= 0 && twips <= maximum;
+        paragraph.Spacing.HasBoundedAbsoluteSpacing(maximumTwips);
 
     private static bool IsQualifiedRun(DocxTextRun run, bool marker, double fontSize) =>
         run.FontSize == fontSize && !run.Bold && !run.Italic && !run.Underline && !run.Strike && !run.DoubleStrike &&

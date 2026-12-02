@@ -2952,10 +2952,11 @@ internal static partial class DocxCommentsTests
                 AfterAutoSpacingValue = afterAuto, BeforeLinesValue = beforeLines, AfterLinesValue = afterLines };
             TestAssert.True(DocxBalloonParagraphPolicy.IsWordCompatibleBalloonParagraphSpacing(spacing),
                 "Supported independent spacing tokens must compose.");
-            foreach (string token in new[] { "0", "120", "480", "4294967295" })
+            foreach (string token in new[] { "0", "120", "480", "4294967295", "0pt", "120pt", "214748364.75pt" })
                 TestAssert.True(DocxBalloonParagraphPolicy.IsWordCompatibleBalloonParagraphSpacing(
                     spacing with { BeforeValue = token, AfterValue = token }), "Supported twips boundaries must compose.");
-            foreach (string token in new[] { "-120", "invalid", "4294967296", " 120", "+120", "120pt", "" })
+            foreach (string token in new[] { "-120", "invalid", "4294967296", " 120", "+120", "-6pt",
+                " 6pt", "+6pt", "214748364.8pt", "" })
             {
                 TestAssert.True(!DocxBalloonParagraphPolicy.IsWordCompatibleBalloonParagraphSpacing(spacing with { BeforeValue = token }) &&
                     !DocxBalloonParagraphPolicy.IsWordCompatibleBalloonParagraphSpacing(spacing with { AfterValue = token }),

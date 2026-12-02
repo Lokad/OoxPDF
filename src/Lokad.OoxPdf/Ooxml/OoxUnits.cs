@@ -23,12 +23,16 @@ internal static class OoxUnits
         if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long twips))
             return twips;
 
-        ReadOnlySpan<char> measure = value.AsSpan();
+        return ReadUniversalTwipsMeasure(value.AsSpan(), allowNegativeMeasure);
+    }
+
+    public static long? ReadUniversalTwipsMeasure(ReadOnlySpan<char> measure, bool allowNegativeMeasure = false)
+    {
         if (measure.Length < 3)
             return null;
 
         // The universal-measure alternative is a decimal with a unit suffix.
-        // Only signed fields allow a minus here; retain legacy integer parsing above.
+        // Only signed fields allow a minus.
         ReadOnlySpan<char> number = measure[..^2];
         if (allowNegativeMeasure && number[0] == '-')
             number = number[1..];
@@ -41,7 +45,7 @@ internal static class OoxUnits
         }
         catch (InvalidDataException)
         {
-            // The caller owns the missing/malformed policy for this section field.
+            // The caller owns the missing/malformed policy for this field.
             return null;
         }
     }

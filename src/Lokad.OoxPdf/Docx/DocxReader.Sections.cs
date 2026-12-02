@@ -76,13 +76,6 @@ internal sealed partial class DocxReader
         return OoxUnits.TwipsToPoints(twips);
     }
 
-    private static double? ReadSectionDistance(XElement? margins, XName name)
-    {
-        return OoxUnits.ReadSectionTwipsMeasure((string?)margins?.Attribute(name)) is { } twips
-            ? OoxUnits.TwipsToPoints(twips)
-            : ReadTwipsAttribute(margins, name);
-    }
-
     private static IReadOnlyList<DocxBodyElement> ReadRelatedStoryBodyElements(
         IEnumerable<XElement> elements,
         DocxStyleSet styles,

@@ -684,12 +684,12 @@ internal sealed partial class DocxReader
             (string?)pageMargins?.Attribute(WordprocessingNamespace + "right"),
             (string?)pageMargins?.Attribute(WordprocessingNamespace + "bottom"),
             (string?)pageMargins?.Attribute(WordprocessingNamespace + "left"),
-            ReadSectionDistance(pageMargins, WordprocessingNamespace + "header"),
-            ReadSectionDistance(pageMargins, WordprocessingNamespace + "footer"),
+            ReadTwipsAttribute(pageMargins, WordprocessingNamespace + "header", allowPhysicalMeasure: true),
+            ReadTwipsAttribute(pageMargins, WordprocessingNamespace + "footer", allowPhysicalMeasure: true),
             ReadOnOff(titlePage),
             ReadOnOff(evenAndOddHeaders))
         {
-            GutterDistancePoints = ReadSectionDistance(pageMargins, WordprocessingNamespace + "gutter"),
+            GutterDistancePoints = ReadTwipsAttribute(pageMargins, WordprocessingNamespace + "gutter", allowPhysicalMeasure: true),
             GutterDistanceValue = (string?)pageMargins?.Attribute(WordprocessingNamespace + "gutter"),
             GutterOnRight = ReadOnOff(sectionProperties?.Element(WordprocessingNamespace + "rtlGutter")) == true,
             PageNumberStart = pageNumberStart,

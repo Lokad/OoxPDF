@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Text;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Ooxml;
@@ -591,10 +590,7 @@ internal sealed partial class DocxLayoutEngine
         IsPlainContextualSpacingParagraph(paragraph, allowSourceAffinedImages, measuredTextInsertions) &&
         paragraph.Spacing.ContextualSpacing != true &&
         paragraph.KeepRules.KeepNext != true && paragraph.KeepRules.KeepLines != true &&
-        IsNumericNoteTwips(paragraph.Spacing.BeforeValue) && IsNumericNoteTwips(paragraph.Spacing.AfterValue);
-
-    private static bool IsNumericNoteTwips(string? value) => value is null ||
-        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int twips) && twips >= 0;
+        paragraph.Spacing.HasBoundedAbsoluteSpacing(int.MaxValue);
 
     private static bool CanUsePlainFootnoteStaticFrame(DocxDocument document, DocxLayoutPage page,
         IDocxTextMeasurer? measurer, double printScale, CancellationToken cancellationToken)

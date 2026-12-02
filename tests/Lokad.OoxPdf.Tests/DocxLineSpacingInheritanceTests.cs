@@ -88,6 +88,29 @@ internal static partial class DocxLineSpacingInheritanceTests
         TestAssert.Throws<OverflowException>(() => Read("unused", "auto", "", parentLineValue: "2147483648"));
     }
 
+    public static void DocxPhysicalLineSpacingPreservesFixedUnitsAcrossOwners()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (string rule in new[] { "exact", "atLeast" })
+        {
+            var control = Read("style", rule, "", mode: mode, parentLineValue: "320");
+            var physical = Read("style", rule, "", mode: mode, parentLineValue: "16pt");
+            TestAssert.Equal(LayoutSignature(control), LayoutSignature(physical));
+            TestAssert.True(physical.Paragraphs.All(paragraph =>
+                paragraph.Spacing.LineValue == "16pt" && paragraph.LineSpacingPoints == 16d),
+                "The inherited physical measure keeps its source spelling and point height.");
+
+            var replaced = Read("style", rule, "w:line=\"240\" w:lineRule=\"auto\"", mode: mode, parentLineValue: "16pt");
+            TestAssert.True(replaced.Paragraphs.All(paragraph =>
+                paragraph.LineSpacingPoints is null && paragraph.LineSpacingFactor == 1d),
+                "An explicit automatic ratio replaces the inherited physical measure.");
+        }
+
+        TestAssert.Throws<FormatException>(() =>
+            Read("style", "exact", "w:lineRule=\"auto\"", parentLineValue: "16pt"));
+        TestAssert.Throws<FormatException>(() => Read("style", "auto", "", parentLineValue: "16pt"));
+    }
+
     public static void DocxLineSpacingInheritancePointOverridesReplaceAutomaticFactors()
     {
         foreach (string origin in Origins)

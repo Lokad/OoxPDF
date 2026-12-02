@@ -14,7 +14,8 @@ internal static partial class DocxLineSpacingInheritanceTests
             ("4800", "100", "on", 14), (null, "100", "1", 14),
             ("4800", "100", null, 15), ("4800", "100", "0", 15),
             ("4800", "0", "false", 0), ("240", null, "off", 12),
-            ("0", null, "0", 0), ("240", "invalid", "0", 12)
+            ("0", null, "0", 0), ("240", "invalid", "0", 12),
+            ("0pt", null, "0", 0), ("12pt", null, "off", 12), ("240pt", "100", "on", 14)
         ];
         foreach (var sample in cases)
         foreach (string origin in new[] { "default", "style", "direct" })

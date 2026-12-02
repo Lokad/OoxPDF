@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace Lokad.OoxPdf.Docx;
 
 internal static class DocxBalloonParagraphPolicy
@@ -47,8 +45,5 @@ internal static class DocxBalloonParagraphPolicy
         (spacing.BeforeAutoSpacingValue is null or "0" or "1" or "true" or "false" or "on" or "off") &&
         (spacing.AfterAutoSpacingValue is null or "0" or "1" or "true" or "false" or "on" or "off") &&
         spacing.LineValue is null && spacing.LineRuleValue is null && spacing.ContextualSpacing is null &&
-        IsBalloonParagraphTwipsToken(spacing.BeforeValue) && IsBalloonParagraphTwipsToken(spacing.AfterValue);
-
-    private static bool IsBalloonParagraphTwipsToken(string? value) =>
-        value is null || uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _);
+        spacing.HasBoundedAbsoluteSpacing(uint.MaxValue);
 }

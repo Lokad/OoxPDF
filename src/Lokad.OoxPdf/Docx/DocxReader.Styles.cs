@@ -282,17 +282,20 @@ internal sealed partial class DocxReader
         string? alignmentValue = ReadAlignmentValue(properties);
         DocxTextAlignment? alignment = ReadAlignment(alignmentValue);
         XElement? spacing = properties?.Element(WordprocessingNamespace + "spacing");
-        double? before = ReadTwipsAttribute(spacing, WordprocessingNamespace + "before");
-        double? after = ReadTwipsAttribute(spacing, WordprocessingNamespace + "after");
-        long? lineValue = null;
+        double? before = ReadTwipsAttribute(spacing, WordprocessingNamespace + "before", allowPhysicalMeasure: true);
+        double? after = ReadTwipsAttribute(spacing, WordprocessingNamespace + "after", allowPhysicalMeasure: true);
+        string? lineRule = (string?)spacing?.Attribute(WordprocessingNamespace + "lineRule");
+        (long Value, bool IsPhysical)? lineSpacing = null;
         if (spacing?.Attribute(WordprocessingNamespace + "line") is { } line)
         {
             // Validate every source declaration, including unused styles, under
-            // its existing numeric policy. Inheritance carries the number;
-            // paragraph publication interprets its final effective rule once.
-            lineValue = UsesPointLineSpacing((string?)spacing.Attribute(WordprocessingNamespace + "lineRule"))
-                ? long.Parse(line.Value, CultureInfo.InvariantCulture)
-                : int.Parse(line.Value, CultureInfo.InvariantCulture);
+            // its own rule. Retain the unit for paragraph publication after inheritance.
+            if (!UsesPointLineSpacing(lineRule))
+                lineSpacing = (int.Parse(line.Value, CultureInfo.InvariantCulture), false);
+            else if (OoxUnits.ReadUniversalTwipsMeasure(line.Value, allowNegativeMeasure: true) is { } physical)
+                lineSpacing = (physical, true);
+            else
+                lineSpacing = (long.Parse(line.Value, CultureInfo.InvariantCulture), false);
         }
 
         DocxParagraphSpacing paragraphSpacing = new(
@@ -303,7 +306,7 @@ internal sealed partial class DocxReader
             (string?)spacing?.Attribute(WordprocessingNamespace + "beforeAutospacing"),
             (string?)spacing?.Attribute(WordprocessingNamespace + "afterAutospacing"),
             (string?)spacing?.Attribute(WordprocessingNamespace + "line"),
-            (string?)spacing?.Attribute(WordprocessingNamespace + "lineRule"),
+            lineRule,
             ReadOnOff(properties?.Element(WordprocessingNamespace + "contextualSpacing")));
         DocxParagraphKeepRules keepRules = new(
             ReadOnOff(properties?.Element(WordprocessingNamespace + "keepNext")),
@@ -322,7 +325,7 @@ internal sealed partial class DocxReader
             alignmentValue,
             before,
             after,
-            lineValue,
+            lineSpacing,
             paragraphSpacing,
             keepRules,
             indent,
@@ -356,10 +359,12 @@ internal sealed partial class DocxReader
 
     private static (double? Factor, double? Points) ResolveLineSpacing(DocxResolvedParagraphProperties paragraph)
     {
-        if (paragraph.LineSpacingValue is not { } value) return default;
-        return UsesPointLineSpacing(paragraph.Spacing.LineRuleValue)
-            ? (null, OoxUnits.TwipsToPoints(value))
-            : (checked((int)value) / 240d, null);
+        if (paragraph.LineSpacing is not { } line) return default;
+        if (UsesPointLineSpacing(paragraph.Spacing.LineRuleValue))
+            return (null, OoxUnits.TwipsToPoints(line.Value));
+        if (line.IsPhysical)
+            throw new FormatException("Physical DOCX line spacing requires an exact or atLeast line rule.");
+        return (checked((int)line.Value) / 240d, null);
     }
 
     private static IReadOnlyList<DocxTabStop> ReadParagraphTabStops(XElement? properties)
@@ -494,7 +499,7 @@ internal sealed partial class DocxReader
         return OoxBoolean.ParseElement(element, false, valueAttributeName: WordprocessingNamespace + "val");
     }
 
-    private static double? ReadTwipsAttribute(XElement? element, XName name)
+    private static double? ReadTwipsAttribute(XElement? element, XName name, bool allowPhysicalMeasure = false)
     {
         if (element?.Attribute(name) is not { } value)
         {
@@ -503,7 +508,8 @@ internal sealed partial class DocxReader
 
         try
         {
-            return OoxUnits.TwipsToPoints(long.Parse(value.Value, CultureInfo.InvariantCulture));
+            long? physical = allowPhysicalMeasure ? OoxUnits.ReadUniversalTwipsMeasure(value.Value) : null;
+            return OoxUnits.TwipsToPoints(physical ?? long.Parse(value.Value, CultureInfo.InvariantCulture));
         }
         catch (Exception ex) when (ex is FormatException or OverflowException)
         {
@@ -651,7 +657,7 @@ internal sealed partial class DocxReader
         string? AlignmentValue,
         double? SpacingBeforePoints,
         double? SpacingAfterPoints,
-        long? LineSpacingValue,
+        (long Value, bool IsPhysical)? LineSpacing,
         DocxParagraphSpacing Spacing,
         DocxParagraphKeepRules KeepRules,
         DocxParagraphIndent Indent,
@@ -677,7 +683,7 @@ internal sealed partial class DocxReader
                 other.AlignmentValue ?? AlignmentValue,
                 hasOtherBeforeSide ? other.SpacingBeforePoints : other.SpacingBeforePoints ?? SpacingBeforePoints,
                 hasOtherAfterSide ? other.SpacingAfterPoints : other.SpacingAfterPoints ?? SpacingAfterPoints,
-                other.LineSpacingValue ?? LineSpacingValue,
+                other.LineSpacing ?? LineSpacing,
                 Spacing.Merge(other.Spacing),
                 KeepRules.Merge(other.KeepRules),
                 Indent.Merge(other.Indent),
