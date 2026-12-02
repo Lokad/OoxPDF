@@ -350,8 +350,7 @@ internal sealed partial class PptxRenderer
         double segmentY = labelBox.Y + labelBox.Height / 2d;
         if (!lineHidden)
         {
-            SetChartStroke(graphics, stroke);
-            graphics.StrokeLine(labelBox.X, segmentY, labelBox.X + segmentLength, segmentY);
+            StrokeChartSeriesKeySegment(graphics, stroke, labelBox.X, labelBox.X + segmentLength, segmentY);
         }
         DrawChartMarker(graphics, labelBox.X + segmentLength / 2d, segmentY, marker, markerColor ?? stroke.Color, stroke.Color);
     }

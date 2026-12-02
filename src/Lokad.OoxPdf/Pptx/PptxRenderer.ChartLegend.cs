@@ -197,6 +197,24 @@ internal sealed partial class PptxRenderer
     private static bool IsAuthoredChartKeyStrokeInvisible(PptxSceneLineStyle line) =>
         line.NoFill || line.HasLine && line.Alpha <= 0d;
 
+    private static void StrokeChartSeriesKeySegment(PdfGraphicsBuilder graphics, ChartSeriesStroke stroke,
+        double left, double right, double y)
+    {
+        bool translucent = stroke.Alpha is > 0d and < 1d;
+        if (translucent)
+        {
+            graphics.SaveState();
+            graphics.SetAlpha(1d, stroke.Alpha);
+        }
+
+        SetChartStroke(graphics, stroke);
+        graphics.StrokeLine(left, y, right, y);
+        if (translucent)
+        {
+            graphics.RestoreState();
+        }
+    }
+
     private static ChartMarkerStyle? ResolveStrokeLegendMarker(ChartMarkerStyle? marker, int index, int? styleId) =>
         IsGalleryLineChartStyle(styleId) && marker is { IsDefined: false } automatic
             ? automatic with { SymbolKind = automatic.SymbolKind == PptxSceneChartMarkerSymbol.None
@@ -371,8 +389,7 @@ internal sealed partial class PptxRenderer
                 // than emitting an empty key.
                 if (!entry.LineHidden || entry.Marker is null)
                 {
-                    SetChartStroke(graphics, stroke);
-                    graphics.StrokeLine(entryX, lineY, entryX + legendBox.MarkerWidth, lineY);
+                    StrokeChartSeriesKeySegment(graphics, stroke, entryX, entryX + legendBox.MarkerWidth, lineY);
                 }
                 if (entry.Marker is { } marker)
                 {

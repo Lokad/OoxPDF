@@ -94,9 +94,9 @@ internal static class PptxAxisIdentityTests
         RgbColor line = new(190, 75, 72);
         (double X, double Y, double Size)? inheritedLabel = null;
         string? inheritedKeyPath = null;
-        foreach (string strokeMode in new[] { "inherited", "explicit", "noFill", "zeroAlpha" })
+        foreach (string strokeMode in new[] { "inherited", "explicit", "noFill", "zeroAlpha", "halfAlpha" })
         {
-            bool lineVisible = strokeMode is "inherited" or "explicit";
+            bool lineVisible = strokeMode is "inherited" or "explicit" or "halfAlpha";
             PdfPage page = Render(source, xml =>
             {
                 var plot = xml.Descendants(C + "plotArea").Single();
@@ -107,11 +107,11 @@ internal static class PptxAxisIdentityTests
                 series.Element(C + "cat")!.AddBeforeSelf(KeyedCategoryLabel());
                 if (strokeMode == "inherited") return;
                 XElement stroke = strokeMode == "noFill" ? new XElement(a + "noFill") : Solid("BE4B48");
-                if (strokeMode == "zeroAlpha")
-                    stroke.Elements().Single().Add(new XElement(a + "alpha", new XAttribute("val", 0)));
+                if (strokeMode is "zeroAlpha" or "halfAlpha")
+                    stroke.Elements().Single().Add(new XElement(a + "alpha", new XAttribute("val", strokeMode == "halfAlpha" ? 50000 : 0)));
                 series.Element(C + "tx")!.AddAfterSelf(
                     new XElement(C + "spPr", new XElement(a + "ln",
-                        lineVisible ? null : new XAttribute("w", 28575), stroke)),
+                        strokeMode == "explicit" ? null : new XAttribute("w", 28575), stroke)),
                     new XElement(C + "marker", new XElement(C + "symbol", new XAttribute("val", "diamond")),
                         new XElement(C + "size", new XAttribute("val", 7)),
                         new XElement(C + "spPr", Solid("C0504D"), new XElement(a + "ln", Solid("BE4B48")))));
@@ -130,6 +130,19 @@ internal static class PptxAxisIdentityTests
             {
                 inheritedKeyPath ??= keySegments[0].Operation;
                 TestAssert.Equal(inheritedKeyPath, keySegments[0].Operation);
+            }
+            if (strokeMode == "halfAlpha")
+            {
+                var segments = PptxLinePointStyleTests.ReadStrokeSegments(page).Where(segment => segment.Color == line).ToArray();
+                var keyAndPlot = segments.Where(segment => segment.Width == 2.25d).ToArray();
+                TestAssert.Equal(9, keyAndPlot.Length);
+                TestAssert.Equal(3, keyAndPlot.Select(segment => segment.PathIndex).Distinct().Count());
+                TestAssert.True(keyAndPlot.All(segment => segment.Opacity == .5d),
+                    "The plot stroke and both key segments use the authored opacity.");
+                var rims = segments.Where(segment => segment.Width == 1d).ToArray();
+                TestAssert.Equal(10, rims.Select(segment => segment.PathIndex).Distinct().Count());
+                TestAssert.True(rims.All(segment => segment.Opacity == 1d), "Marker rims retain their own opacity.");
+                TestAssert.Equal(1d, page.ExtGStates.Single(state => state.StrokeAlpha == .5d).FillAlpha);
             }
             var label = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, false,
                 fontResourceFilter: name => name.StartsWith("CLD", StringComparison.Ordinal)).Single();
