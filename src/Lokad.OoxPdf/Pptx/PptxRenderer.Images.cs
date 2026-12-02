@@ -678,8 +678,8 @@ internal sealed partial class PptxRenderer
 
     private static bool CanRenderPictureFillPreset(string preset)
     {
-        return preset is "rect" or "ellipse" or "roundRect" or "heart" or "rightArrow" or "chevron" or "triangle" or "plus" or "trapezoid" ||
-            ResolvePresetPolygonFactory(preset) is not null;
+        return preset is "rect" or "ellipse" or "roundRect" or "heart" ||
+            ResolveAdjustedPresetPolygonFactory(preset) is not null || ResolvePresetPolygonFactory(preset) is not null;
     }
 
     private static (double X, double Y, double Width, double Height) ResolvePresetPictureDestination(

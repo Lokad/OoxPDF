@@ -47,16 +47,26 @@ internal sealed partial class PptxRenderer
     private static bool TryCreatePresetPolygonPoints(string preset, double x, double y, double width, double height,
         IReadOnlyDictionary<string, double>? adjustments, out (double X, double Y)[] points)
     {
-        points = preset switch
-        {
-            "rightArrow" => CreateRightArrowPoints(x, y, width, height, adjustments),
-            "chevron" => CreateChevronPoints(x, y, width, height, adjustments),
-            "triangle" => CreateTrianglePoints(x, y, width, height, adjustments),
-            "plus" => CreatePlusPoints(x, y, width, height, adjustments),
-            "trapezoid" => CreateTrapezoidPoints(x, y, width, height, adjustments),
-            _ => ResolvePresetPolygonFactory(preset)?.Invoke(x, y, width, height) ?? []
-        };
+        points = ResolveAdjustedPresetPolygonFactory(preset)?.Invoke(x, y, width, height, adjustments)
+            ?? ResolvePresetPolygonFactory(preset)?.Invoke(x, y, width, height) ?? [];
         return points.Length != 0;
+    }
+
+    private delegate (double X, double Y)[] AdjustedPresetPolygonFactory(double x, double y, double width, double height,
+        IReadOnlyDictionary<string, double>? adjustments);
+
+    private static AdjustedPresetPolygonFactory? ResolveAdjustedPresetPolygonFactory(string preset)
+    {
+        return preset switch
+        {
+            "rightArrow" => CreateRightArrowPoints,
+            "chevron" => CreateChevronPoints,
+            "triangle" => CreateTrianglePoints,
+            "plus" => CreatePlusPoints,
+            "trapezoid" => CreateTrapezoidPoints,
+            "star5" => CreateStar5Points,
+            _ => null
+        };
     }
 
     private delegate (double X, double Y)[] PresetPolygonFactory(double x, double y, double width, double height);
@@ -71,7 +81,6 @@ internal sealed partial class PptxRenderer
             "hexagon" => CreateHexagonPoints,
             "octagon" => CreateOctagonPoints,
             "star4" => CreateStar4Points,
-            "star5" => CreateStar5Points,
             "star6" => CreateStar6Points,
             "star8" => CreateStar8Points,
             "homePlate" => CreateHomePlatePoints,
@@ -138,30 +147,25 @@ internal sealed partial class PptxRenderer
         ];
     }
 
-    private static (double X, double Y)[] CreateStar5Points(double x, double y, double width, double height)
+    private static (double X, double Y)[] CreateStar5Points(double x, double y, double width, double height,
+        IReadOnlyDictionary<string, double>? adjustments)
     {
-        double topShoulderY = RoundOfficeShapeCoordinate(height * 0.61803d);
-        double lowerShoulderY = RoundOfficeShapeCoordinate(height * 0.38197d);
-        double innerBottomY = RoundOfficeShapeCoordinate(height * 0.23607d);
-        double innerTopLeftX = RoundOfficeShapeCoordinate(width * 0.38194d);
-        double innerTopRightX = RoundOfficeShapeCoordinate(width * 0.61806d);
-        double innerLeftX = RoundOfficeShapeCoordinate(width * 0.30902d);
-        double innerRightX = RoundOfficeShapeCoordinate(width * 0.69098d);
-        double lowerLeftX = RoundOfficeShapeCoordinate(width * 0.19098d);
-        double lowerRightX = RoundOfficeShapeCoordinate(width * 0.80902d);
-        return
-        [
-            (x, y + topShoulderY),
-            (x + innerTopLeftX, y + topShoulderY),
-            (x + width / 2d, y + height),
-            (x + innerTopRightX, y + topShoulderY),
-            (x + width, y + topShoulderY),
-            (x + innerRightX, y + lowerShoulderY),
-            (x + lowerRightX, y),
-            (x + width / 2d, y + innerBottomY),
-            (x + lowerLeftX, y),
-            (x + innerLeftX, y + lowerShoulderY)
-        ];
+        double innerScale = ReadClampedPolygonAdjustment(adjustments, "adj", 50000d, defaultAdjustment: 19098d) / 50000d;
+        // Use the preset's default hf/vf normalization for the outer ellipse.
+        double centerX = width / 2d;
+        double radiusX = centerX * 1.05146d;
+        double radiusY = height / 2d * 1.10557d;
+        double centerY = height - radiusY;
+        var points = new (double X, double Y)[10];
+        for (int i = 0; i < points.Length; i++)
+        {
+            // Start at the left shoulder and alternate the outer and inner radii.
+            double angle = DegreesToRadians(-162d + 36d * i);
+            double scale = i % 2 == 0 ? 1d : innerScale;
+            points[i] = (x + RoundOfficeShapeCoordinate(centerX + radiusX * scale * Math.Cos(angle)),
+                y + RoundOfficeShapeCoordinate(centerY - radiusY * scale * Math.Sin(angle)));
+        }
+        return points;
     }
 
     private static (double X, double Y)[] CreateStar6Points(double x, double y, double width, double height)
@@ -396,8 +400,8 @@ internal sealed partial class PptxRenderer
     }
 
     private static double ReadClampedPolygonAdjustment(IReadOnlyDictionary<string, double>? adjustments, string guide,
-        double maximum) =>
-        Math.Clamp(ReadFinitePolygonAdjustment(adjustments, guide) ?? 50000d, 0d, maximum);
+        double maximum, double defaultAdjustment = 50000d) =>
+        Math.Clamp(ReadFinitePolygonAdjustment(adjustments, guide) ?? defaultAdjustment, 0d, maximum);
 
     private static double? ReadFinitePolygonAdjustment(IReadOnlyDictionary<string, double>? adjustments, string guide)
     {
