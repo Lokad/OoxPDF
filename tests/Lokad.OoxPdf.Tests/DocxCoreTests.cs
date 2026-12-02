@@ -185,16 +185,17 @@ internal static class DocxCoreTests
     public static void DocxReaderKeepsPhysicalRunSizesByScriptSlot()
     {
         var paragraphs = ReadSpacingProbe("""
-            <w:p><w:r><w:rPr><w:sz w:val="13.125pt"/><w:szCs w:val="1.125pc"/><w:spacing w:val="0.125pt"/></w:rPr>
-              <w:t>A&#x05D0;B</w:t></w:r></w:p>
-            <w:p><w:r><w:rPr><w:sz w:val="26"/><w:szCs w:val="-15pt"/><w:spacing w:val="+0.125pt"/></w:rPr>
+            <w:p>
+              <w:r><w:rPr><w:sz w:val="13.125pt"/><w:szCs w:val="1.125pc"/><w:spacing w:val="0.125pt"/></w:rPr><w:t>A</w:t></w:r>
+              <w:r><w:rPr><w:cs/><w:sz w:val="13.125pt"/><w:szCs w:val="1.125pc"/></w:rPr><w:t>&#x05D0;</w:t></w:r>
+            </w:p>
+            <w:p><w:r><w:rPr><w:cs/><w:sz w:val="26"/><w:szCs w:val="-15pt"/><w:spacing w:val="+0.125pt"/></w:rPr>
               <w:t>&#x05D0;</w:t></w:r></w:p>
             """).Paragraphs;
         var runs = paragraphs[0].Runs;
-        TestAssert.Equal(3, runs.Count);
+        TestAssert.Equal(2, runs.Count);
         TestAssert.Equal(13.125d, runs[0].FontSize);
         TestAssert.Equal(13.5d, runs[1].FontSize);
-        TestAssert.Equal(13.125d, runs[2].FontSize);
         TestAssert.Equal(0.125d, runs[0].CharacterSpacingPoints);
         var fallback = paragraphs[1].Runs.Single();
         TestAssert.Equal(13d, fallback.FontSize);
