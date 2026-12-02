@@ -14,18 +14,9 @@ internal static partial class PortableRenderingTests
     {
         const string name = "pptx-ladder-08-grouped-picture-caption.pptx";
         const string caption = "Public caption";
-        using FileStream source = File.OpenRead(Case(name));
-        PdfPage integer = Render(source);
-        source.Position = 0;
-        using var physical = new MemoryStream();
-        source.CopyTo(physical);
-        using (var archive = new ZipArchive(physical, ZipArchiveMode.Update, leaveOpen: true))
+        PdfPage integer = RenderPptxTextFixture(name);
+        PdfPage measured = RenderPptxTextFixture(name, slide =>
         {
-            const string slidePath = "ppt/slides/slide1.xml";
-            ZipArchiveEntry entry = archive.GetEntry(slidePath)!;
-            XDocument slide;
-            using (Stream part = entry.Open())
-                slide = XDocument.Load(part);
             XElement group = slide.Descendants(PresentationNamespace + "grpSp").Single();
             XElement groupTransform = group.Element(PresentationNamespace + "grpSpPr")!.Element(DrawingNamespace + "xfrm")!;
             SetOffset(groupTransform.Element(DrawingNamespace + "off")!, "210pt", "1.75in");
@@ -33,38 +24,41 @@ internal static partial class PortableRenderingTests
             SetOffset(ChildOffset("pic"), "5.08cm", "8pc");
             SetOffset(ChildOffset("sp"), "124pt", "14pi");
 
-            entry.Delete();
-            using Stream output = archive.CreateEntry(slidePath).Open();
-            slide.Save(output);
-
             XElement ChildOffset(string localName) => group.Elements(PresentationNamespace + localName).Single()
                 .Element(PresentationNamespace + "spPr")!.Element(DrawingNamespace + "xfrm")!
                 .Element(DrawingNamespace + "off")!;
-        }
+        });
 
-        physical.Position = 0;
-        PdfPage measured = Render(physical);
         TestAssert.Equal(integer.Content, measured.Content);
         ReadPaintedSourceLabel(measured, caption);
         TestAssert.Contains("/" + measured.Images.Single().ResourceName + " Do", measured.Content);
         PdfContentValidator.ValidatePage(measured, 0, default);
-        TestAssert.Equal(-1588L, OoxUnits.ReadUniversalCoordinateEmus("-0.125pt"));
+        TestAssert.Equal(-1588L, OoxUnits.ReadCoordinateEmus("-0.125pt"));
 
         static void SetOffset(XElement offset, string x, string y)
         {
             offset.SetAttributeValue("x", x);
             offset.SetAttributeValue("y", y);
         }
+    }
 
-        static PdfPage Render(Stream input)
+    public static void PptxPhysicalTextInsetsKeepShapeAndTableLabels()
+    {
+        AssertInset("pptx-ladder-03-text-flow.pptx", "bodyPr", "tIns", "182880", "14.4pt", "First", "Second");
+        AssertInset("pptx-ladder-10-cell-margins.pptx", "tcPr", "marL", "355600", "28pt", "Inset");
+
+        static void AssertInset(string fixture, string owner, string name, string emu, string physical, params string[] labels)
         {
-            using var package = OoxPackage.Open(input, default);
-            var diagnostics = new List<OoxPdfDiagnostic>();
-            PdfPage page = new PptxRenderer(new PinnedResolver())
-                .RenderPagesAsync(new PptxReader().Read(package, default), package, diagnostics.Add, default)
-                .ToBlockingEnumerable().Single();
-            TestAssert.Equal(0, diagnostics.Count);
-            return page;
+            PdfPage before = RenderPptxTextFixture(fixture);
+            PdfPage after = RenderPptxTextFixture(fixture, slide =>
+            {
+                XElement properties = slide.Descendants(DrawingNamespace + owner)
+                    .Single(item => (string?)item.Attribute(name) == emu);
+                properties.SetAttributeValue(name, physical);
+            });
+            TestAssert.Equal(before.Content, after.Content);
+            ReadPaintedSourceLabels(after, labels);
+            PdfContentValidator.ValidatePage(after, 0, default);
         }
     }
 
@@ -108,17 +102,8 @@ internal static partial class PortableRenderingTests
         string? level = null, string? spacing = null, string? inheritedSpacing = null)
     {
         string fixture = table ? "pptx-ladder-10-composite-table-port.pptx" : "pptx-ladder-02-plain-text.pptx";
-        using var bytes = new MemoryStream();
-        using (FileStream source = File.OpenRead(Case(fixture)))
-            source.CopyTo(bytes);
-
-        using (var archive = new ZipArchive(bytes, ZipArchiveMode.Update, leaveOpen: true))
+        PdfPage page = RenderPptxTextFixture(fixture, slide =>
         {
-            const string slidePath = "ppt/slides/slide1.xml";
-            ZipArchiveEntry entry = archive.GetEntry(slidePath)!;
-            XDocument slide;
-            using (Stream part = entry.Open())
-                slide = XDocument.Load(part);
             XElement run = slide.Descendants(DrawingNamespace + "r").Single(item =>
                 (string?)item.Element(DrawingNamespace + "t") == witness);
             XElement paragraph = run.Parent!;
@@ -134,21 +119,45 @@ internal static partial class PortableRenderingTests
             run.Element(DrawingNamespace + "rPr")!.SetAttributeValue("spc", spacing);
             paragraph.Parent!.Element(DrawingNamespace + "lstStyle")!
                 .Add(new XElement(DrawingNamespace + "lvl2pPr", new XAttribute("marL", "101600")));
+        });
+        var glyphs = ReadPaintedSourceLabel(page, witness);
+        TestAssert.Equal(witness.Length, glyphs.Count);
+        return (page.Content, glyphs[0].Origin.X, glyphs[^1].Origin.X - glyphs[0].Origin.X);
+    }
 
+    private static PdfPage RenderPptxTextFixture(string fixture, Action<XDocument>? edit = null)
+    {
+        using FileStream source = File.OpenRead(Case(fixture));
+        if (edit is null)
+            return Render(source);
+
+        using var bytes = new MemoryStream();
+        source.CopyTo(bytes);
+        using (var archive = new ZipArchive(bytes, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            const string slidePath = "ppt/slides/slide1.xml";
+            ZipArchiveEntry entry = archive.GetEntry(slidePath)!;
+            XDocument slide;
+            using (Stream part = entry.Open())
+                slide = XDocument.Load(part);
+            edit(slide);
             entry.Delete();
             using Stream output = archive.CreateEntry(slidePath).Open();
             slide.Save(output);
         }
 
         bytes.Position = 0;
-        using var package = OoxPackage.Open(bytes, default);
-        var diagnostics = new List<OoxPdfDiagnostic>();
-        PdfPage page = new PptxRenderer(new PinnedResolver())
-            .RenderPagesAsync(new PptxReader().Read(package, default), package, diagnostics.Add, default)
-            .ToBlockingEnumerable().Single();
-        TestAssert.Equal(0, diagnostics.Count);
-        var glyphs = ReadPaintedSourceLabel(page, witness);
-        TestAssert.Equal(witness.Length, glyphs.Count);
-        return (page.Content, glyphs[0].Origin.X, glyphs[^1].Origin.X - glyphs[0].Origin.X);
+        return Render(bytes);
+
+        static PdfPage Render(Stream input)
+        {
+            using var package = OoxPackage.Open(input, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage page = new PptxRenderer(new PinnedResolver())
+                .RenderPagesAsync(new PptxReader().Read(package, default), package, diagnostics.Add, default)
+                .ToBlockingEnumerable().Single();
+            TestAssert.Equal(0, diagnostics.Count);
+            return page;
+        }
     }
 }

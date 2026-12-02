@@ -181,7 +181,7 @@ internal static class OoxXml
     }
 
     private static long ParseLongValue(string value, bool allowPhysicalCoordinate) =>
-        (allowPhysicalCoordinate ? OoxUnits.ReadUniversalCoordinateEmus(value.AsSpan().Trim()) : null)
+        (allowPhysicalCoordinate ? OoxUnits.ReadCoordinateEmus(value) : null)
         ?? long.Parse(value, CultureInfo.InvariantCulture);
 
     public static long ReadOptionalLong(XElement? element, string name, long defaultValue)

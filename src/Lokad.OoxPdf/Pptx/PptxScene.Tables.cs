@@ -232,14 +232,13 @@ internal sealed partial class PptxSceneBuilder
         long defaultEmu)
     {
         string? cellValue = (string?)cellProperties?.Attribute(cellAttributeName);
-        if (long.TryParse(cellValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out long cellEmu))
+        if (OoxUnits.ReadCoordinateEmus(cellValue) is { } cellEmu)
         {
             return (OoxUnits.EmuToPoints(cellEmu), PptxSceneTableCellTextInsetSource.CellProperties, cellValue);
         }
 
         string? bodyValue = (string?)bodyProperties?.Attribute(bodyAttributeName);
-        double points = OoxUnits.EmuToPoints(long.TryParse(bodyValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out long bodyEmu)
-            ? bodyEmu : defaultEmu);
+        double points = OoxUnits.EmuToPoints(OoxUnits.ReadCoordinateEmus(bodyValue) ?? defaultEmu);
         if (cellValue is not null)
         {
             return (points, PptxSceneTableCellTextInsetSource.CellProperties, cellValue);

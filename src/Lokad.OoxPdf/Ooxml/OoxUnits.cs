@@ -29,8 +29,10 @@ internal static class OoxUnits
     public static long? ReadUniversalTwipsMeasure(ReadOnlySpan<char> measure, bool allowNegativeMeasure = false) =>
         ReadUniversalMeasure(measure, (decimal)TwipsPerPoint, allowNegativeMeasure);
 
-    public static long? ReadUniversalCoordinateEmus(ReadOnlySpan<char> measure) =>
-        ReadUniversalMeasure(measure, (decimal)EmusPerInch / (decimal)PointsPerInch, allowNegativeMeasure: true);
+    public static long? ReadCoordinateEmus(string? value) =>
+        long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long emus)
+            ? emus
+            : ReadUniversalMeasure(value.AsSpan().Trim(), (decimal)EmusPerInch / (decimal)PointsPerInch, allowNegativeMeasure: true);
 
     private static long? ReadUniversalMeasure(ReadOnlySpan<char> measure, decimal unitsPerPoint, bool allowNegativeMeasure)
     {

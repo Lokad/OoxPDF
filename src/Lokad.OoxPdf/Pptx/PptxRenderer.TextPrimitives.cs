@@ -164,7 +164,7 @@ internal sealed partial class PptxRenderer
         (string? value, PptxTextBodyPropertySource source) =
             ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, attributeName);
 
-        long inset = long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long emu) ? emu : defaultEmu;
+        long inset = OoxUnits.ReadCoordinateEmus(value) ?? defaultEmu;
         return (OoxUnits.EmuToPoints(inset), source, value);
     }
 
