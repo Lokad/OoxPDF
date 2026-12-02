@@ -33,14 +33,22 @@ internal static class DocxCustomNoteMarkerOwners
         run = null;
         if (reference.Kind is not (DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote) ||
             reference.CustomMarkText is not { Length: > 0 } custom || GetLeadingLiteralMarkLength(custom) != custom.Length ||
-            reference.Revision is not null || reference.Revisions.Count != 0 ||
             reference.SourceRunIndex < 0 || reference.TextOffsetInRun < 0 ||
             !owners.TryGetValue((reference.SourceRunIndex, reference.TextOffsetInRun), out var owner) ||
-            owner is null || owner.Revision is not null || owner.Revisions.Count != 0 ||
+            owner is null || !HasMatchingRevisionOwner(reference, owner) ||
             !owner.Text.StartsWith(custom, StringComparison.Ordinal)) return false;
         run = owner;
         return true;
     }
+
+    internal static bool HasMatchingRevisionOwner(DocxInlineReference reference, DocxTextRun run) =>
+        reference.RestoresDeletedCustomMark
+            ? reference.Revision is { Kind: DocxRevisionKind.Deletion, SourceElement: "del" } deletion &&
+                reference.Revisions.Count == 1 && ReferenceEquals(reference.Revisions[0], deletion) &&
+                ReferenceEquals(run.Revision, deletion) && run.Revisions.Count == 1 &&
+                ReferenceEquals(run.Revisions[0], deletion) && !run.EffectiveProperties.Hidden
+            : reference.Revision is null && reference.Revisions.Count == 0 &&
+                run.Revision is null && run.Revisions.Count == 0;
 
     internal static IReadOnlyDictionary<DocxRelatedStory, DocxTextRun> ResolveTargets(
         DocxDocument source, CancellationToken cancellationToken)

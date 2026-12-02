@@ -1757,7 +1757,8 @@ internal sealed partial class DocxReader
             IReadOnlyList<DocxRevisionInfo> revisions, int drawingOrder, bool retainCustomMark) =>
             AddInlineReference(child, runIndex, childIndex, textOffset, style, resolution, emitDisplayRun: true,
                 revision, revisions, inlineReferences, commentRanges, openCommentRanges,
-                inlineReferenceCounters, documentSettings, runs, cancellationToken, drawingOrder, retainCustomMark);
+                inlineReferenceCounters, documentSettings, runs, cancellationToken, drawingOrder, retainCustomMark,
+                restoresDeletedText: markupMode == OoxPdfDocxMarkupMode.Original);
 
         static bool IsInlineReferenceElement(XElement element)
         {
@@ -2115,7 +2116,8 @@ internal sealed partial class DocxReader
         List<DocxTextRun> runs,
         CancellationToken cancellationToken,
         int sourceDrawingIndex = 0,
-        bool retainCustomMark = false)
+        bool retainCustomMark = false,
+        bool restoresDeletedText = false)
     {
         if (ResolveInlineReferenceKind(child) is not { } kind)
         {
@@ -2126,7 +2128,7 @@ internal sealed partial class DocxReader
             ? (string?)child.Attribute(WordprocessingNamespace + "customMarkFollows")
             : null;
         string? displayText = ResolveInlineReferenceDisplayText(kind, customMarkFollows);
-        string? customMark = ResolveCustomMarkText(out string? symbolFont);
+        string? customMark = ResolveCustomMarkText(out string? symbolFont, out bool restored);
         string? referenceId = OoxXml.NormalizeDecimalId((string?)child.Attribute(WordprocessingNamespace + "id"));
         inlineReferences.Add(new DocxInlineReference(
             kind,
@@ -2138,6 +2140,7 @@ internal sealed partial class DocxReader
             textOffset)
         {
             CustomMarkText = customMark,
+            RestoresDeletedCustomMark = restored,
             NoteNumberRestartValue = kind == DocxRelatedStoryKind.Footnote
                 ? documentSettings?.FootnoteReferenceSettings.NumberRestartValue
                 : kind == DocxRelatedStoryKind.Endnote ? documentSettings?.EndnoteReferenceSettings.NumberRestartValue : null,
@@ -2234,13 +2237,17 @@ internal sealed partial class DocxReader
             return FormatNumberingCounter(next, numberFormat);
         }
 
-        string? ResolveCustomMarkText(out string? font)
+        string? ResolveCustomMarkText(out string? font, out bool restored)
         {
             // The mark owns the first resolved character in this source run.
             // Empty text and saved pagination hints contribute no character;
             // controls and other owners stop the lookup. Use emitted XML-space rules.
             font = null;
+            restored = false;
             if (!OoxBoolean.IsTrue(customMarkFollows)) return null;
+            bool acceptsDeletedText = restoresDeletedText && !retainCustomMark && resolvedRun.Hidden != true &&
+                revision is { Kind: DocxRevisionKind.Deletion, SourceElement: "del" } &&
+                revisions.Count == 1 && ReferenceEquals(revisions[0], revision);
             foreach (var following in child.ElementsAfterSelf())
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -2250,13 +2257,16 @@ internal sealed partial class DocxReader
                     font = symbolFont;
                     return symbol.ToString();
                 }
-                bool isText = following.Name == WordprocessingNamespace + "t";
+                bool isDeletedText = acceptsDeletedText && following.Name == WordprocessingNamespace + "delText" &&
+                    !following.HasElements;
+                bool isText = following.Name == WordprocessingNamespace + "t" || isDeletedText;
                 if (!isText && (following.HasElements || following.Value.Length != 0 ||
                     following.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration))) return null;
                 string text = DocxTextRun.ResolveDisplayText(ReadRunTextChild(following), resolvedRun.AllCaps == true);
                 if (text.Length != 0)
                 {
                     int length = DocxCustomNoteMarkerOwners.GetLeadingLiteralMarkLength(text);
+                    restored = isDeletedText && length != 0;
                     return length == 0 ? null : text[..length];
                 }
                 if (following.HasElements || !isText && following.Name != WordprocessingNamespace + "lastRenderedPageBreak") return null;

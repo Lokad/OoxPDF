@@ -189,6 +189,7 @@ internal sealed record DocxInlineReference(
     int TextOffsetInRun)
 {
     public string? CustomMarkText { get; init; }
+    public bool RestoresDeletedCustomMark { get; init; }
     public DocxRevisionInfo? Revision { get; init; }
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
     public DocxTextRun? DisplayRun { get; init; }

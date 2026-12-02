@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using Lokad.OoxPdf.Ooxml;
 
 namespace Lokad.OoxPdf.Docx;
 
@@ -63,7 +64,8 @@ internal sealed partial class DocxReader
         foreach (XElement element in body.Descendants())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (DocxSourceXml.IsRevisionContainer(element) || element.Name == sectionChangeName)
+            if (element.Name == sectionChangeName ||
+                DocxSourceXml.IsRevisionContainer(element) && !IsSelectedCounterNeutralDeletion(element))
                 return result;
         }
 
@@ -104,6 +106,42 @@ internal sealed partial class DocxReader
             }, footnotes, endnotes));
         }
         return result;
+
+        bool IsSelectedCounterNeutralDeletion(XElement revision)
+        {
+            // These selected Original runs retain their section and cannot
+            // consume an automatic note label. Marker paint and navigation
+            // still require their own source and target validation.
+            if (markupMode != OoxPdfDocxMarkupMode.Original || revision.Name != word + "del" ||
+                revision.Parent is not { } paragraph || paragraph.Name != word + "p" || !ReferenceEquals(paragraph.Parent, body))
+                return false;
+            foreach (XElement run in revision.Elements())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (run.Name != word + "r") return false;
+                XElement? first = run.Elements().FirstOrDefault();
+                if (first?.Name == word + "rPr") first = first.ElementsAfterSelf().FirstOrDefault();
+                if (first is null) continue;
+
+                if (first.Name == word + "footnoteReference" || first.Name == word + "endnoteReference")
+                {
+                    if (first.HasElements || !OoxBoolean.IsTrue((string?)first.Attribute(word + "customMarkFollows")) ||
+                        first.ElementsAfterSelf().FirstOrDefault() is not { } marker ||
+                        !IsDeletedText(marker) || marker.ElementsAfterSelf().Any())
+                        return false;
+                    continue;
+                }
+
+                foreach (XElement child in first.ElementsAfterSelf().Prepend(first))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!IsDeletedText(child)) return false;
+                }
+            }
+            return true;
+
+            bool IsDeletedText(XElement child) => child.Name == word + "delText" && !child.HasElements;
+        }
 
         bool Admits(string name, DocxNoteReferenceSettings authored) =>
             // Document restart metadata does not supply omitted section values.

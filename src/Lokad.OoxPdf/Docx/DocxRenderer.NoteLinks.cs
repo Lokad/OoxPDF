@@ -4,10 +4,12 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxRenderer
 {
-    private static IReadOnlyDictionary<(DocxRelatedStoryKind Kind, string Id), PdfLinkDestination> CreateNoteDestinations(
+    private readonly record struct PlacedNoteDestination(PdfLinkDestination Target, DocxPlacedRelatedStoryLayout? UniquePlacement);
+
+    private static IReadOnlyDictionary<(DocxRelatedStoryKind Kind, string Id), PlacedNoteDestination> CreateNoteDestinations(
         DocxLayout layout, DocxMarkupContext markupContext, CancellationToken cancellationToken)
     {
-        var destinations = new Dictionary<(DocxRelatedStoryKind Kind, string Id), PdfLinkDestination>();
+        var destinations = new Dictionary<(DocxRelatedStoryKind Kind, string Id), PlacedNoteDestination>();
         for (int pageIndex = 0; pageIndex < layout.Pages.Count; pageIndex++)
         {
             DocxLayoutPage page = layout.Pages[pageIndex];
@@ -28,7 +30,12 @@ internal sealed partial class DocxRenderer
                 double destinationTop = placed.TopY - placed.NoteDestinationTopOffset;
                 double top = mapped ? map.MapEmissionY(destinationTop) : destinationTop;
                 // First placement wins when a note continues onto later pages.
-                destinations.TryAdd((story.Kind, story.Id), new PdfLinkDestination(pageIndex, left, top, Zoom: null));
+                // A restored literal annotation additionally needs one complete target owner.
+                var key = (story.Kind, story.Id);
+                var unique = markupContext.Mode == OoxPdfDocxMarkupMode.Original ? placed : null;
+                var value = new PlacedNoteDestination(new PdfLinkDestination(pageIndex, left, top, Zoom: null), unique);
+                if (!destinations.TryAdd(key, value) && unique is not null)
+                    destinations[key] = destinations[key] with { UniquePlacement = null };
             }
         }
         return destinations;
@@ -37,7 +44,7 @@ internal sealed partial class DocxRenderer
     private static IEnumerable<PdfLinkAnnotation> CreateNoteReferenceAnnotations(
         DocxLayoutPage page, DocxPageNumber pageNumber, int pageCount, DocxFontResources fontResources,
         DocxMarkupContext markupContext,
-        IReadOnlyDictionary<(DocxRelatedStoryKind Kind, string Id), PdfLinkDestination> destinations,
+        IReadOnlyDictionary<(DocxRelatedStoryKind Kind, string Id), PlacedNoteDestination> destinations,
         IReadOnlyDictionary<DocxParagraph, NoteReferenceSpacing> noteSpacingParagraphs,
         CancellationToken cancellationToken)
     {
@@ -55,7 +62,9 @@ internal sealed partial class DocxRenderer
             var references = paragraph.InlineReferences.Where(reference =>
                 reference.Kind is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote &&
                 reference.Id is not null && (!string.IsNullOrEmpty(reference.DisplayText) ||
-                    reference.CustomMarkText is not null && paragraph.Revisions.Count == 0 &&
+                    reference.CustomMarkText is not null && (paragraph.Revisions.Count == 0 ||
+                        pageContext.Mode == OoxPdfDocxMarkupMode.Original && reference.RestoresDeletedCustomMark &&
+                        paragraph.Revisions.Count == 1 && ReferenceEquals(paragraph.Revisions[0], reference.Revision)) &&
                     !DocxInlineContent.HasContentRevisionRanges(paragraph) && paragraph.CommentRanges.Count == 0)).ToArray();
             if (references.Length == 0) continue;
             IReadOnlyList<DocxTextEmissionSegment> segments = CreateTextEmissionSegments(line, fontResources,
@@ -63,7 +72,9 @@ internal sealed partial class DocxRenderer
                 wordProfile, cancellationToken);
             foreach (DocxInlineReference reference in references)
             {
-                if (!destinations.TryGetValue((reference.Kind, reference.Id!), out PdfLinkDestination destination)) continue;
+                if (!destinations.TryGetValue((reference.Kind, reference.Id!), out var destination) ||
+                    reference.RestoresDeletedCustomMark &&
+                    !HasPlacedLiteralNoteMarker(destination.UniquePlacement, reference.CustomMarkText!)) continue;
                 foreach (DocxTextEmissionSegment segment in segments)
                 {
                     // Match actual source ownership; a custom mark covers its
@@ -86,6 +97,8 @@ internal sealed partial class DocxRenderer
                     }
                     else if (reference.CustomMarkText is { } custom &&
                         segment.StyleRun.LiteralNoteMarkerOffset == reference.TextOffsetInRun &&
+                        (!reference.RestoresDeletedCustomMark ||
+                            DocxCustomNoteMarkerOwners.HasMatchingRevisionOwner(reference, segment.StyleRun)) &&
                         segment.Text.StartsWith(custom, StringComparison.Ordinal) &&
                         fontResources.TextMeasurer is { } measurer)
                     {
@@ -117,10 +130,17 @@ internal sealed partial class DocxRenderer
                         // Word's note links cover the paragraph slot, including a superscript mark.
                         double padding = 2.25d * scale;
                         yield return PdfLinkAnnotation.ToDestination(segment.X - padding, top - height,
-                            width + 2d * padding, height, destination);
+                            width + 2d * padding, height, destination.Target);
                     }
                 }
             }
         }
     }
+
+    private static bool HasPlacedLiteralNoteMarker(DocxPlacedRelatedStoryLayout? placed, string mark) =>
+        placed is { ContentTopOffset: 0d, Height: > 0d, TextLines.Count: > 0 } &&
+        DocxCustomNoteMarkerOwners.TryGetTargetRun(placed.StoryLayout.Story, mark, out var target) &&
+        target.LiteralNoteMarkerOffset == target.SourceTextOffsetInRun && !target.EffectiveProperties.Hidden &&
+        placed.TextLines[0] is { Width: > 0d } line && line.Text.StartsWith(mark, StringComparison.Ordinal) &&
+        line.BaselineY >= placed.TopY - placed.Height && line.BaselineY <= placed.TopY;
 }

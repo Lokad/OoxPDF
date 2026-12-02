@@ -1278,8 +1278,7 @@ internal sealed partial class DocxRenderer
         bool useWordCompatibleTextProfile = UsesWordCompatibleAllMarkupTextProfile(markupContext);
         FloatingDrawingPageIndex.PageIndexPair drawingPages = FloatingDrawingPageIndex.BuildPair(layout, cancellationToken);
         IReadOnlyDictionary<string, PdfLinkDestination> bookmarkDestinations = CreateBookmarkDestinations();
-        IReadOnlyDictionary<(DocxRelatedStoryKind Kind, string Id), PdfLinkDestination> noteDestinations =
-            CreateNoteDestinations(layout, markupContext, cancellationToken);
+        var noteDestinations = CreateNoteDestinations(layout, markupContext, cancellationToken);
         IReadOnlyDictionary<DocxParagraph, NoteReferenceSpacing> noteSpacingParagraphs =
             noteDestinations.Count == 0 ? new Dictionary<DocxParagraph, NoteReferenceSpacing>() :
                 CreateNoteSpacingParagraphs(document, layout, markupContext, fontResources, cancellationToken);

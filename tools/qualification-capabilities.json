@@ -3111,6 +3111,8 @@
     "PortableRenderingAdditionalCellParagraphsPreserveTableOrigin"
   ],
   "docx-note-reference-identity": [
+    "=DocxOriginalProseDeletionKeepsSectionNoteNumbering",
+    "=DocxOriginalDeletedCustomNoteMarkerKeepsFractionAndExactLink",
     "DocxUnreferencedFootnoteRecordsKeepMeasuredPageNumbering",
     "DocxAutomaticNoteReferencesWithEqualLabelsKeepDistinctLinks",
     "DocxTableMinimumNoteLinksKeepSlotDuringBaselineCorrection",
