@@ -2401,9 +2401,9 @@ internal static class DocxTableCellsTests
             (cells[2].NoWrap, cells[2].NoWrapValue, cells[2].FitText, cells[2].FitTextValue));
 
         TestAssert.True(cells[0].NoWrapAffectsLayout, "Default autofit admits the authored flag.");
-        TestAssert.Equal((true, false), (auto.Rows[1].Cells[0].NoWrap, auto.Rows[1].Cells[0].NoWrapAffectsLayout));
+        TestAssert.Equal((true, true), (auto.Rows[1].Cells[0].NoWrap, auto.Rows[1].Cells[0].NoWrapAffectsLayout));
         TestAssert.Equal((true, false), (fixedTable.Rows[0].Cells[0].NoWrap, fixedTable.Rows[0].Cells[0].NoWrapAffectsLayout));
-        TestAssert.Equal((true, true), (fixedTable.Rows[1].Cells[0].NoWrap, fixedTable.Rows[1].Cells[0].NoWrapAffectsLayout));
+        TestAssert.Equal((true, false), (fixedTable.Rows[1].Cells[0].NoWrap, fixedTable.Rows[1].Cells[0].NoWrapAffectsLayout));
     }
 
     public static void DocxReaderTableCellPreservesMarginTokens()

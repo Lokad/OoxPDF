@@ -58,6 +58,8 @@ cell borders authored as `start` or `end`. Mixed row alignment, joined table
 fragments and right-to-left table layout remain approximate.
 The first row's width exception sets the table's preferred width. A zero
 preferred width uses automatic sizing.
+Standalone tables also apply the first row's indent and fixed-layout exceptions
+to the whole grid.
 An authored row height without a rule is a minimum height.
 Direct `w:hideMark` suppresses an empty end marker's line in an ordinary
 unmerged cell. A preceding paragraph keeps its text and paragraph spacing.

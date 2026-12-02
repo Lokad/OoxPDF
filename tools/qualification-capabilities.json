@@ -2730,6 +2730,8 @@
     "=DocxLegacyHorizontalMergeKeepsCompleteGridSpanOwnership",
     "=DocxZeroDxaPreferredTableWidthPreservesComposedFooter",
     "=DocxFirstRowWidthExceptionPreservesComposedFooter",
+    "=DocxFirstRowIndentExceptionUsesTheSharedGrid",
+    "=DocxFirstRowFixedLayoutExceptionUsesTheSharedGrid",
     "DocxContainerTableGrids",
     "DocxAuthoredZeroTableIndents",
     "DocxAuthoredTableMargin",

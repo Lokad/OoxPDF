@@ -51,15 +51,12 @@ internal sealed partial class DocxReader
             (ReadTableVisualDirection(tableProperties) ?? tableStyle.Table.VisualRightToLeft) == true)
             alignment = DocxTextAlignment.Left;
         bool isCustomStyle = resolvedStyle is { HasCompleteInheritance: true, UsesTableNormal: false };
-        bool hasAuthoredIndent = tableIndent is not null || tableStyle.Table.IndentValue is not null;
-        bool anchorsStyleGrid = isCustomStyle && !hasAuthoredIndent;
         // Office A/B (m13/ladder compat15 probes): a present compatibilityMode pins the
         // table grid at margin/indent plus the outer border half (legacy outer-edge
         // alignment); without it the grid sits at the origin (modern) or pins text via
         // style margins (w72/m12, see PinTextToMargin below). Any stated mode counts
         // (survey: only 15 occurs in the wild).
         bool useLegacyTableGrid = documentSettings?.HasCompatibilityMode == true;
-        double? resolvedTableIndentPoints = tableIndent is not null ? ReadDxaWidth(tableIndent) : tableStyle.Table.IndentPoints;
         var parts = (fragments ?? [source]).Select(fragment => (
             Table: fragment.Element,
             Properties: fragment.Element.Element(WordprocessingNamespace + "tblPr"),
@@ -71,11 +68,34 @@ internal sealed partial class DocxReader
                 tableChildName: WordprocessingNamespace + "tr", readTableColumnBookmarks: true,
                 recordBookmarkEnd: recordContainingCellBookmarkEnd)
                 .Where(row => IsIncludedTableRow(row.Element, markupMode, cancellationToken)).ToArray())).ToArray();
+        bool hasJoinedFragments = parts.Length > 1;
+        string? tableLayout = ReadTableLayoutValue(tableProperties, tableStyle.Table.LayoutValue);
+        bool leadingRowEmphasis = true;
+        foreach (var part in parts)
+        {
+            if (part.Rows.Length == 0) continue;
+            XElement firstRow = part.Rows[0].Element;
+            leadingRowEmphasis = ReadRowTableLook(firstRow, part.Properties).FirstRow != false;
+            XElement? exceptions = firstRow.Element(WordprocessingNamespace + "tblPrEx");
+            // Word uses the first row's width exception for the whole table (§17.4.64).
+            tableWidth = exceptions?.Element(WordprocessingNamespace + "tblW") ?? tableWidth;
+            if (!hasJoinedFragments)
+            {
+                // Standalone tables also use the first row's indent and fixed-layout exceptions
+                // (§17.4.51 and §17.4.53). An autofit exception leaves the parent mode in effect.
+                tableIndent = exceptions?.Element(WordprocessingNamespace + "tblInd") ?? tableIndent;
+                if (IsFixedTableLayout(ReadTableLayoutValue(exceptions))) tableLayout = "fixed";
+            }
+            break;
+        }
+        bool hasAuthoredIndent = tableIndent is not null || tableStyle.Table.IndentValue is not null;
+        bool anchorsStyleGrid = isCustomStyle && !hasAuthoredIndent;
+        double? resolvedTableIndentPoints = tableIndent is not null ? ReadDxaWidth(tableIndent) : tableStyle.Table.IndentPoints;
         bool hasExplicitGrid = parts.Any(part => part.Grid.Length != 0);
         IReadOnlyList<double> columns = parts[0].Grid;
         int[][]? gridMappings = null;
         DocxTableSourceRow[][]? joinedRows = null;
-        if (parts.Length > 1)
+        if (hasJoinedFragments)
         {
             var grids = new double[parts.Length][];
             joinedRows = new DocxTableSourceRow[parts.Length][];
@@ -91,17 +111,6 @@ internal sealed partial class DocxReader
             gridMappings = joined.Boundaries;
         }
         int rowCount = parts.Sum(part => part.Rows.Length);
-        bool leadingRowEmphasis = true;
-        foreach (var part in parts)
-        {
-            if (part.Rows.Length == 0) continue;
-            XElement firstRow = part.Rows[0].Element;
-            leadingRowEmphasis = ReadRowTableLook(firstRow, part.Properties).FirstRow != false;
-            // Word uses a first-row width exception for the whole table (§17.4.64).
-            tableWidth = firstRow.Element(WordprocessingNamespace + "tblPrEx")
-                ?.Element(WordprocessingNamespace + "tblW") ?? tableWidth;
-            break;
-        }
         var rows = new List<DocxTableRow>();
         HashSet<(long Column, int Span)>? previousMerges = null;
         HashSet<(long Column, int Span)>? currentMerges = null;
@@ -111,7 +120,7 @@ internal sealed partial class DocxReader
         {
             cancellationToken.ThrowIfCancellationRequested();
             var part = parts[sourceIndex];
-            string? partLayoutValue = ReadTableLayoutValue(part.Properties, tableStyle.Table.LayoutValue);
+            string? partLayoutValue = hasJoinedFragments ? ReadTableLayoutValue(part.Properties, tableStyle.Table.LayoutValue) : tableLayout;
             var leadingBookmarks = part.LeadingBookmarks;
             DocxTableCellMargins partMargins = ReadTableStyleCellMargins(part.Properties);
             IReadOnlyList<DocxTableCellBorder> partBorders = ReadTableBorders(part.Properties);
@@ -123,7 +132,8 @@ internal sealed partial class DocxReader
                 var rowElement = part.Rows[partRowIndex];
                 XElement row = rowElement.Element;
                 XElement? rowExceptions = row.Element(WordprocessingNamespace + "tblPrEx");
-                bool usesFixedRowLayout = IsFixedTableLayout(ReadTableLayoutValue(rowExceptions, partLayoutValue));
+                bool usesFixedRowLayout = IsFixedTableLayout(hasJoinedFragments
+                    ? ReadTableLayoutValue(rowExceptions, partLayoutValue) : partLayoutValue);
                 DocxTableLook rowLook = ReadRowTableLook(row, part.Properties);
                 IReadOnlyList<DocxTableCellBorder> rowTableBorders = ReadTableBorders(rowExceptions);
                 XElement? rowProperties = row.Element(WordprocessingNamespace + "trPr");
@@ -396,7 +406,7 @@ internal sealed partial class DocxReader
 
         var preferredWidth = ReadPreferredWidth(tableWidth) ?? tableStyle.Table.PreferredWidth;
         return new DocxTable(
-            ReadTableLayoutValue(tableProperties, tableStyle.Table.LayoutValue),
+            tableLayout,
             columns,
             rows,
             tableStyleId,
