@@ -63,7 +63,8 @@ internal sealed partial class DocxReader
         var parts = (fragments ?? [source]).Select(fragment => (
             Table: fragment.Element,
             Properties: fragment.Element.Element(WordprocessingNamespace + "tblPr"),
-            Grid: ReadTableGrid(fragment.Element, cancellationToken),
+            Grid: ReadTableGrid(fragment.Element, cancellationToken, out bool hasCompletePositiveGrid),
+            HasCompletePositiveGrid: hasCompletePositiveGrid,
             LeadingBookmarks: ReferenceEquals(fragment.Element, table) ? source.LeadingBookmarks : fragment.LeadingBookmarks,
             Rows: EnumerateBookmarkedBlocks(fragment.Element.Elements(), markupMode, cancellationToken,
                 fragment.Revision == inheritedRevision ? null : fragment.Revision,
@@ -135,7 +136,8 @@ internal sealed partial class DocxReader
                 var cells = new List<DocxTableCell>();
                 DocxTableSourceRow sourceRow = joinedRows is null
                     ? ReadTableSourceRow(rowElement, rowProperties, markupMode, cancellationToken,
-                        recordContainingCellBookmarkEnd: recordContainingCellBookmarkEnd)
+                        recordContainingCellBookmarkEnd: recordContainingCellBookmarkEnd,
+                        authoredGridColumns: part.HasCompletePositiveGrid && tableRevisions.Count == 0 ? part.Grid.Length : 0)
                     : joinedRows[sourceIndex][partRowIndex];
                 int sourceColumn = sourceRow.FirstColumn;
                 int gridBefore = gridMappings is null ? sourceColumn : gridMappings[sourceIndex][sourceColumn];

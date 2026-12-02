@@ -161,14 +161,17 @@ internal sealed partial class DocxReader
             IsFixedTableLayout(ReadTableLayoutValue(secondProperties, inheritedLayout));
     }
 
-    private static double[] ReadTableGrid(XElement table, CancellationToken token)
+    private static double[] ReadTableGrid(XElement table, CancellationToken token, out bool hasCompletePositiveGrid)
     {
         var columns = new List<double>();
-        foreach (var column in table.Element(WordprocessingNamespace + "tblGrid")?
-            .Elements(WordprocessingNamespace + "gridCol") ?? [])
+        XElement? grid = table.Element(WordprocessingNamespace + "tblGrid");
+        hasCompletePositiveGrid = grid is not null && grid.Element(WordprocessingNamespace + "tblGridChange") is null;
+        foreach (var column in grid?.Elements(WordprocessingNamespace + "gridCol") ?? [])
         {
             token.ThrowIfCancellationRequested();
-            columns.Add(ReadTwipsAttribute(column, WordprocessingNamespace + "w") ?? 72d);
+            double? width = ReadTwipsAttribute(column, WordprocessingNamespace + "w");
+            hasCompletePositiveGrid &= width is > 0d;
+            columns.Add(width ?? 72d);
         }
         return columns.ToArray();
     }
@@ -179,12 +182,13 @@ internal sealed partial class DocxReader
 
     private static DocxTableSourceRow ReadTableSourceRow(DocxRevisionScopedElement row, XElement? properties,
         OoxPdfDocxMarkupMode mode, CancellationToken token, bool joinedGrid = false,
-        Action<string>? recordContainingCellBookmarkEnd = null)
+        Action<string>? recordContainingCellBookmarkEnd = null, int authoredGridColumns = 0)
     {
         int firstColumn = ReadRowGridBefore(properties);
         int endColumn = firstColumn;
         var cells = new List<(DocxRevisionScopedElement Scope, int Span)>();
         Dictionary<string, int>? bookmarkEndBoundaries = null;
+        bool hasHorizontalMerge = false;
         // Retain row-scope ends for column intervals still pending after an earlier cell.
         foreach (var scope in EnumerateBookmarkedBlocks(row.Element.Elements(), mode, token,
             inheritedRevision: null, tableChildName: WordprocessingNamespace + "tc",
@@ -195,12 +199,83 @@ internal sealed partial class DocxReader
                 (bookmarkEndBoundaries ??= new(StringComparer.Ordinal)).TryAdd(id, cells.Count);
             }))
         {
-            int span = ReadGridSpan(scope.Element.Element(WordprocessingNamespace + "tcPr"));
+            XElement? cellProperties = scope.Element.Element(WordprocessingNamespace + "tcPr");
+            int span = ReadGridSpan(cellProperties);
+            if (authoredGridColumns != 0 && cellProperties?.Element(WordprocessingNamespace + "hMerge") is not null)
+                hasHorizontalMerge = true;
             endColumn += span;
             if (joinedGrid && endColumn > MaxInferredGridColumns) throw JoinedGridLimit();
             cells.Add((scope, span));
         }
+        if (hasHorizontalMerge && firstColumn == 0 && endColumn == authoredGridColumns &&
+            authoredGridColumns <= MaxTableGridSpan && bookmarkEndBoundaries is null &&
+            row.Revision is null && row.LeadingColumnBookmarks is not { Length: > 0 } &&
+            (properties?.Elements().All(child => RevisionKind(child) is null && child.Name != WordprocessingNamespace + "gridAfter") ?? true) &&
+            row.Element.Elements().All(child => child.Name == WordprocessingNamespace + "trPr" || child.Name == WordprocessingNamespace + "tc"))
+        {
+            cells = NormalizeLegacyHorizontalMerges(cells, token);
+        }
         return new(firstColumn, endColumn, cells, bookmarkEndBoundaries);
+    }
+
+    private static List<(DocxRevisionScopedElement Scope, int Span)> NormalizeLegacyHorizontalMerges(
+        List<(DocxRevisionScopedElement Scope, int Span)> cells, CancellationToken token)
+    {
+        XNamespace word = WordprocessingNamespace;
+        var normalized = new List<(DocxRevisionScopedElement Scope, int Span)>();
+        for (int index = 0; index < cells.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var cell = cells[index];
+            XElement? properties = cell.Scope.Element.Element(word + "tcPr");
+            XElement? merge = properties?.Element(word + "hMerge");
+            if (cell.Span != 1 || properties?.Element(word + "gridSpan") is not null ||
+                properties?.Element(word + "vMerge") is not null || cell.Scope.Revision is not null ||
+                cell.Scope.LeadingBookmarks is { Count: > 0 } || cell.Scope.LeadingColumnBookmarks is { Length: > 0 } ||
+                properties?.Elements().Any(child => RevisionKind(child) is not null || child.Name == word + "cellMerge") == true)
+                return cells;
+            if (merge is null)
+            {
+                normalized.Add(cell);
+                continue;
+            }
+
+            // The authored grid supplies widths. Retain the head's original
+            // source and refuse continuations with any content or properties to lose.
+            if ((string?)merge.Attribute(word + "val") != "restart" ||
+                !HasOnlyMergeProperty(properties!, merge))
+                return cells;
+            foreach (XElement descendant in cell.Scope.Element.Descendants())
+            {
+                token.ThrowIfCancellationRequested();
+                if (RevisionKind(descendant) is not null || descendant.Name == word + "cellMerge") return cells;
+            }
+
+            int head = index;
+            while (index + 1 < cells.Count)
+            {
+                token.ThrowIfCancellationRequested();
+                var next = cells[index + 1].Scope;
+                XElement? continuation = next.Element.Element(word + "tcPr");
+                XElement? continuationMerge = continuation?.Element(word + "hMerge");
+                if (continuationMerge is null || (string?)continuationMerge.Attribute(word + "val") == "restart") break;
+                if ((string?)continuationMerge.Attribute(word + "val") is not (null or "continue") || next.Revision is not null ||
+                    next.LeadingBookmarks is { Count: > 0 } || next.LeadingColumnBookmarks is { Length: > 0 } ||
+                    !HasOnlyMergeProperty(continuation!, continuationMerge) ||
+                    next.Element.HasAttributes || next.Element.Elements().Count() != 2 ||
+                    next.Element.Element(word + "p") is not { HasElements: false, HasAttributes: false } paragraph ||
+                    !string.IsNullOrWhiteSpace(paragraph.Value))
+                    return cells;
+                index++;
+            }
+            if (index == head) return cells;
+            normalized.Add((cell.Scope, index - head + 1));
+        }
+        return normalized;
+
+        static bool HasOnlyMergeProperty(XElement properties, XElement merge) =>
+            !properties.HasAttributes && properties.Elements().Count() == 1 && !merge.HasElements && string.IsNullOrWhiteSpace(merge.Value) &&
+            merge.Attributes().All(attribute => attribute.Name == WordprocessingNamespace + "val");
     }
 
     private static (double[] Grid, DocxTableSourceRow[] Rows) CompleteJoinedTableGrid(double[] grid,

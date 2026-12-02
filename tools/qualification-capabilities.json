@@ -2722,6 +2722,7 @@
     "=DocxLocalMinimumLeadingFramesMatchWord"
   ],
   "docx-container-table-grids": [
+    "=DocxLegacyHorizontalMergeKeepsCompleteGridSpanOwnership",
     "DocxContainerTableGrids",
     "DocxAuthoredZeroTableIndents",
     "DocxAuthoredTableMargin",
