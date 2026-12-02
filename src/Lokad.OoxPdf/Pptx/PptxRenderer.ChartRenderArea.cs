@@ -88,9 +88,7 @@ internal sealed partial class PptxRenderer
                 continue;
             }
 
-            // Office stacks source slots through missing values, even when Gap
-            // is explicitly requested. Standard areas retain separate segments.
-            if (!areaOptions.Stacked && areaOptions.DisplayBlanksAs == PptxSceneChartDisplayBlanksAs.Gap)
+            if (areaOptions.DisplayBlanksAs == PptxSceneChartDisplayBlanksAs.Gap)
             {
                 int start = 0;
                 while (start < pointCount)

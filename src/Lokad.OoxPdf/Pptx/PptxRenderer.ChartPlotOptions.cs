@@ -66,8 +66,11 @@ internal sealed partial class PptxRenderer
     private static ChartAreaPlotOptions ReadSceneChartAreaOptions(PptxSceneChart sceneChart, PptxSceneChartPlot plot, PptxSceneChartGrouping defaultGrouping)
     {
         PptxSceneChartGrouping grouping = ReadSceneChartGrouping(plot, defaultGrouping);
-        return new ChartAreaPlotOptions(grouping, IsStackedChartGrouping(grouping), IsPercentStackedChartGrouping(grouping),
-            ResolveChartDisplayBlanksAs(sceneChart));
+        bool stacked = IsStackedChartGrouping(grouping);
+        // Standard areas support gaps and zeros. Stacked areas always fill missing slots with zeros.
+        var blanks = stacked || sceneChart.Options.DisplayBlanksAsKind == PptxSceneChartDisplayBlanksAs.Zero
+            ? PptxSceneChartDisplayBlanksAs.Zero : PptxSceneChartDisplayBlanksAs.Gap;
+        return new ChartAreaPlotOptions(grouping, stacked, IsPercentStackedChartGrouping(grouping), blanks);
     }
 
     private readonly record struct ChartScatterPlotOptions(

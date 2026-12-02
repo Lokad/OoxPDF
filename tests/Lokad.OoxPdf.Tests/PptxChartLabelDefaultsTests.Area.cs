@@ -62,7 +62,10 @@ internal static partial class PptxChartLabelDefaultsTests
     {
         foreach (string grouping in new[] { "standard", "stacked", "percentStacked" })
         {
-            var page = AreaPage([[2d, null, 3d], [3d, 2d, 4d]], grouping);
+            double?[][] values = [[2d, null, 3d], [3d, 2d, 4d]];
+            var page = AreaPage(values, grouping);
+            var span = AreaPage(values, grouping, displayBlanksAs: "span");
+            TestAssert.Equal(page.Content, span.Content);
             TestAssert.Equal(grouping == "standard" ? "23324" : "203324", AreaLabelText(page));
             var boxes = AreaLabelBoxes(page);
             int firstLabels = grouping == "standard" ? 2 : 3;

@@ -75,7 +75,7 @@ internal sealed partial class PptxRenderer
                 context.CancellationToken.ThrowIfCancellationRequested();
                 double value;
                 if (values[i] is { } sourceValue) value = sourceValue;
-                else if (areaOptions is { } missingArea && (missingArea.Stacked || missingArea.DisplayBlanksAs == PptxSceneChartDisplayBlanksAs.Zero))
+                else if (areaOptions is { DisplayBlanksAs: PptxSceneChartDisplayBlanksAs.Zero })
                 {
                     // Zero-valued logical slots are visible labels in Office;
                     // retain the absent cached point in source inspection.
