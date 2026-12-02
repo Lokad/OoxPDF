@@ -2778,7 +2778,9 @@ internal static class DocxPageTests
             (null, null, null, null, null, (7.2d, 3.6d, 7.2d, 3.6d)),
             ("0", "0", "0", "0", null, (0d, 0d, 0d, 0d)),
             ("152400", "114300", "101600", "50800", "6350", (12.25d, 9.25d, 8.25d, 4.25d)),
-            ("228600", "0", null, null, "6350", (18.25d, .25d, 7.45d, 3.85d))
+            ("228600", "0", null, null, "6350", (18.25d, .25d, 7.45d, 3.85d)),
+            ("0.1875in", "9.5pt", "0.625pc", "4.25pt", "6350", (13.75d, 9.75d, 7.75d, 4.5d)),
+            ("invalid", "0pt", null, "1.5pt", "0.5pt", (7.2d, 0d, 7.2d, 1.5d))
         ];
         var paragraph = DocxTests.CreateDocxLayoutParagraph("Box text", 12d, 12d);
         var drawing = DocxTests.CreateFloatingTextBoxDrawing([new DocxParagraphElement(paragraph)]);

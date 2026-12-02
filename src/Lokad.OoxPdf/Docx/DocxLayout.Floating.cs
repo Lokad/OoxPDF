@@ -1186,7 +1186,7 @@ internal sealed partial class DocxLayoutEngine
 
     private static double ReadInsetEmuPoints(string? value, long defaultEmu)
     {
-        return ReadEmuPoints(value) ?? OoxUnits.EmuToPoints(defaultEmu);
+        return OoxUnits.EmuToPoints(OoxUnits.ReadCoordinateEmus(value) ?? defaultEmu);
     }
 
     private static DocxFloatingDrawingLayout CreateFloatingDrawingLayout(

@@ -28,10 +28,15 @@ internal static partial class DocxInlineCompositionTests
                 DocxLayoutEngine.CreateInlineTextBoxLayout(candidate, 0, 0d, 400d * scale, 0d,
                     DocxTextAlignment.Left, measurer, 36d, scale, 1, default));
             var original = Place(box);
-            foreach (var (top, bottom) in new[] { (20d, 0d), (0d, 15d), (20d, 15d) })
+            foreach (var (top, bottom, topValue, bottomValue) in new[]
             {
-                var actual = Place(box with { TextBoxInsetTopValue = (top * 12700d).ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    TextBoxInsetBottomValue = (bottom * 12700d).ToString(System.Globalization.CultureInfo.InvariantCulture) });
+                (20d, 0d, "254000", "0"),
+                (0d, 15d, "0", "190500"),
+                (20d, 15d, "254000", "190500"),
+                (20.5d, 15.25d, "20.5pt", "15.25pt")
+            })
+            {
+                var actual = Place(box with { TextBoxInsetTopValue = topValue, TextBoxInsetBottomValue = bottomValue });
                 TestAssert.True(Math.Abs(actual.BoxHeight - original.BoxHeight - (top + bottom) * scale) < .000001d,
                     "Growing a frame retains each authored inset in the container's scale.");
                 TestAssert.True(Math.Abs(actual.TextLines[0].BaselineY - original.TextLines[0].BaselineY + top * scale) < .000001d,
