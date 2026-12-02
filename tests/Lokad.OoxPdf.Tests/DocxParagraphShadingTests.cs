@@ -42,7 +42,8 @@ internal static partial class DocxParagraphShadingTests
                 var found = new Dictionary<string, (string Ink, string? Fill)>(StringComparer.Ordinal);
                 int pictures = 0;
                 bool pictureOnlyBackground = false;
-                foreach (var page in renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable())
+                var pages = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+                foreach (var page in pages)
                 {
                     var rectangles = ReadRectangles(page.Content).ToArray();
                     pictures += ImagePaintCount(page);
@@ -69,6 +70,18 @@ internal static partial class DocxParagraphShadingTests
                 {
                     TestAssert.Equal(4, pictures);
                     TestAssert.True(pictureOnlyBackground, "A picture-only paragraph retains its own background without a synthetic text glyph.");
+                    var pictureText = document.BodyElements.OfType<DocxParagraphElement>().Select(item => item.Paragraph)
+                        .Single(paragraph => paragraph.Runs.Any(run => run.Text.StartsWith("PICTURETEXT", StringComparison.Ordinal)));
+                    foreach (string? fill in new[] { null, "FFFFFF" })
+                    {
+                        var replacements = new DocxParagraphReplacements(new Dictionary<DocxParagraph, DocxParagraph>
+                        {
+                            [pictureText] = pictureText with { Shading = new(fill, "solid", "222222") }
+                        }, default);
+                        var solidPages = renderer.RenderPagesAsync(replacements.Replace(document), null, default).ToBlockingEnumerable();
+                        TestAssert.True(pages.Select(page => page.Content).SequenceEqual(solidPages.Select(page => page.Content)),
+                            "A solid foreground reproduces the Word-backed clear fill and its automatic text contrast.");
+                    }
                 }
                 foreach (var sample in samples)
                 {

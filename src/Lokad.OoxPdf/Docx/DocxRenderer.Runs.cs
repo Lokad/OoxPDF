@@ -111,6 +111,11 @@ internal sealed partial class DocxRenderer
             return RgbColor.TryParse(fillHex, out color);
         }
 
+        if (value.Equals("solid", StringComparison.OrdinalIgnoreCase))
+        {
+            return RgbColor.TryParse(foregroundHex, out color);
+        }
+
         if (TryResolvePercentageShadingColor(fillHex, value, foregroundHex, out color))
         {
             return true;
