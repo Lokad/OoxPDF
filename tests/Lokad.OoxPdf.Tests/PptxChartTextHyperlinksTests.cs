@@ -405,6 +405,57 @@ internal static partial class PptxChartTextHyperlinksTests
             RenderChartTitlePage("", AxisTitleRelationships, AxisTitleChart("l", north + boundary + sales, layout), resolver).Pages.Single();
     }
 
+    public static void PptxOutOfRangeAxisTitleWidthRetainsAutomaticInk()
+    {
+        var template = PptxInheritanceFixture.ReadParts(
+            TestFixtures.PublicCasePath("pptx-ladder-11-chart-default-axis-titles-probe.pptx"),
+            "22B11FC593FA6FAE8DC2D33A0CA4112C45420716BF4AE7BD9142498D1C27BF41");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        var (automatic, automaticDiagnostics) = Render(width: null);
+        var expected = PortableRenderingTests.ReadPaintedSourceLabel(automatic, "Category Axis", fontPrefix: "CAT");
+        PortableRenderingTests.ReadPaintedSourceLabel(automatic, "Value Axis", fontPrefix: "CAT");
+        TestAssert.Equal(0, automaticDiagnostics.Count);
+
+        foreach (string width in new[] { "-0.25", "1.25" })
+        {
+            var (page, diagnostics) = Render(width);
+            TestAssert.Equal(automatic.Content, page.Content);
+            TestAssert.Equal(0, diagnostics.Count);
+        }
+
+        var (manual, manualDiagnostics) = Render("0.625");
+        var manualInk = PortableRenderingTests.ReadPaintedSourceLabel(manual, "Category Axis", fontPrefix: "CAT");
+        TestAssert.True(Vector2.Distance(expected[0].Origin, manualInk[0].Origin) > 1f,
+            "An in-range width preserves the authored manual position.");
+        TestAssert.Equal(0, manualDiagnostics.Count);
+
+        (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string? width)
+        {
+            var parts = new Dictionary<string, byte[]>(template, StringComparer.Ordinal);
+            if (width is not null)
+            {
+                PptxInheritanceFixture.Edit(parts, "ppt/charts/chart1.xml", xml =>
+                {
+                    XNamespace c = OoxNamespaces.ChartNamespace;
+                    XElement title = xml.Descendants(c + "catAx").Single().Element(c + "title")!;
+                    title.Element(c + "tx")!.AddAfterSelf(new XElement(c + "layout",
+                        new XElement(c + "manualLayout",
+                            new XElement(c + "wMode", new XAttribute("val", "edge")),
+                            new XElement(c + "x", new XAttribute("val", "0.125")),
+                            new XElement(c + "y", new XAttribute("val", "0.125")),
+                            new XElement(c + "w", new XAttribute("val", width)))));
+                });
+            }
+
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            PdfPage page = new PptxRenderer(resolver).RenderPagesAsync(
+                new PptxReader().Read(package, default), package, diagnostics.Add, default).ToBlockingEnumerable().Single();
+            return (page, diagnostics);
+        }
+    }
+
     public static void PptxManualChartTitlesFitTheirTextInsideTheChart()
     {
         const string id = "PPTX_CHART_TITLE_TEXT_CLIPPED";
