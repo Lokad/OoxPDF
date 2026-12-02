@@ -458,6 +458,7 @@ internal sealed partial class DocxReader
                 (string?)fonts.Attribute(WordprocessingNamespace + "asciiTheme"),
                 (string?)fonts.Attribute(WordprocessingNamespace + "hAnsiTheme"),
                 (string?)fonts.Attribute(WordprocessingNamespace + "eastAsiaTheme"),
+                (string?)fonts.Attribute(WordprocessingNamespace + "cstheme") ??
                 (string?)fonts.Attribute(WordprocessingNamespace + "csTheme"));
     }
 

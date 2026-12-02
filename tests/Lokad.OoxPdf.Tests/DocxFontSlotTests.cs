@@ -53,6 +53,50 @@ internal static partial class DocxFontSlotTests
         TestAssert.Equal("Theme A", selected.Theme!);
     }
 
+    public static void DocxFontSlotsReadComplexScriptThemeAndMatchExplicitFace()
+    {
+        const string theme = """
+            <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Slot theme">
+              <a:themeElements><a:fontScheme name="Slots">
+                <a:majorFont><a:latin typeface="Slot A"/><a:ea typeface=""/><a:cs typeface="Slot A"/></a:majorFont>
+                <a:minorFont><a:latin typeface="Slot A"/><a:ea typeface=""/><a:cs typeface="Slot H"/></a:minorFont>
+              </a:fontScheme></a:themeElements>
+            </a:theme>
+            """;
+        const string text = "\u05d0";
+        var renderer = new DocxRenderer(new SlotResolver(), OoxPdfDocxMarkupMode.Final,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var directDiagnostics = new List<OoxPdfDiagnostic>();
+        var direct = ReadParagraph("w:cs=\"Slot H\"", directDiagnostics);
+        var expected = Render(direct, directDiagnostics);
+        TestAssert.Equal("Slot H", DocxFontResolver.ResolveTypeface(direct.Paragraphs.Single().Runs.Single(), direct.FontCatalog).Primary);
+        TestAssert.True(expected.Fonts.Any(font => font.Font.Font.FamilyName == "Slot H"), "The explicit complex-script face reaches paint.");
+        TestAssert.Equal(text, DocxPageFootnoteNumberingTests.DecodeText(expected).Trim());
+
+        foreach (string attributes in new[]
+        {
+            "w:cstheme=\"minorBidi\"", "w:csTheme=\"minorBidi\"", "w:cstheme=\"minorBidi\" w:csTheme=\"majorBidi\""
+        })
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var themed = ReadParagraph(attributes, diagnostics);
+            DocxTextRun run = themed.Paragraphs.Single().Runs.Single();
+            TestAssert.Equal("minorBidi", run.Fonts.ComplexScriptTheme);
+            TestAssert.Equal("Slot H", DocxFontResolver.ResolveTypeface(run, themed.FontCatalog).Theme);
+            PdfPage actual = Render(themed, diagnostics);
+            TestAssert.Equal(expected.Content, actual.Content);
+            TestAssert.True(actual.Fonts.Any(font => font.Font.Font.FamilyName == "Slot H"), "The theme selects the same paint face.");
+            TestAssert.True(directDiagnostics.SequenceEqual(diagnostics), "Theme spelling preserves diagnostics.");
+        }
+
+        DocxDocument ReadParagraph(string attributes, List<OoxPdfDiagnostic> diagnostics) =>
+            Read($"<w:p><w:r><w:rPr><w:rFonts {attributes}/></w:rPr><w:t>{text}</w:t></w:r></w:p>",
+                "body", diagnostics: diagnostics.Add, theme: theme);
+
+        PdfPage Render(DocxDocument document, List<OoxPdfDiagnostic> diagnostics) =>
+            renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
+    }
+
     public static void DocxFontSlotsMeasureAndPaintJoinedSplitTextAcrossContainers()
     {
         var resolver = new SlotResolver();
@@ -71,7 +115,8 @@ internal static partial class DocxFontSlotTests
     }
 
     private static DocxDocument Read(string paragraph, string container,
-        OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final, Action<OoxPdfDiagnostic>? diagnostics = null)
+        OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final, Action<OoxPdfDiagnostic>? diagnostics = null,
+        string? theme = null)
     {
         var entries = new Dictionary<string, string> {
             ["[Content_Types].xml"] = "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>",
@@ -87,6 +132,16 @@ internal static partial class DocxFontSlotTests
             reference = "<w:"+container+"Reference w:type=\"default\" r:id=\"story\"/>";
             body = "<w:p/>";
         }
+        if (theme is not null)
+        {
+            const string relationships = "word/_rels/document.xml.rels";
+            entries[relationships] = entries.GetValueOrDefault(relationships,
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>")
+                .Replace("</Relationships>", "<Relationship Id=\"theme\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme\" Target=\"theme/theme1.xml\"/></Relationships>");
+            entries["[Content_Types].xml"] = entries["[Content_Types].xml"].Replace("</Types>",
+                "<Override PartName=\"/word/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/></Types>");
+            entries["word/theme/theme1.xml"] = theme;
+        }
         entries["word/document.xml"] = "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><w:body>" + body + "<w:sectPr>"+reference+"<w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:right=\"1440\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body></w:document>";
         using FileStream stream = File.OpenRead(TestFixtures.WriteTempPackage(".docx", entries));
         using OoxPackage package = OoxPackage.Open(stream, default);
@@ -100,7 +155,7 @@ internal static partial class DocxFontSlotTests
         {
             foreach (var (family, width) in new[] { ("Slot A", 450), ("Slot H", 650), ("Slot E", 1000) }) {
                 byte[] bytes = TestFontBuilder.CreateFontWithFamilyNames((0x0409, family));
-                var groups = new[] { (0x20, 0x9F, 1), (0x0301, 0x0301, 129), (0x03A9, 0x03A9, 126), (0x0416, 0x0416, 127), (0x4E2D, 0x4E2D, 128), (0xF041, 0xF041, 34), (0x1F600, 0x1F600, 130) };
+                var groups = new[] { (0x20, 0x9F, 1), (0x0301, 0x0301, 129), (0x03A9, 0x03A9, 126), (0x0416, 0x0416, 127), (0x05D0, 0x05D0, 34), (0x4E2D, 0x4E2D, 128), (0xF041, 0xF041, 34), (0x1F600, 0x1F600, 130) };
                 byte[] cmap = new byte[28 + groups.Length*12];
                 BinaryPrimitives.WriteUInt16BigEndian(cmap.AsSpan(2,2), 1);
                 BinaryPrimitives.WriteUInt16BigEndian(cmap.AsSpan(4,2), 3);
