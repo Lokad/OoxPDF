@@ -130,7 +130,7 @@ internal static partial class DocxFontSlotTests
               <w:bookmarkEnd w:id="1"/>
               <w:r><w:rPr><w:cs w:val="0"/></w:rPr><w:t xml:space="preserve"> tail </w:t></w:r>
               <w:r><w:rPr><w:cs/></w:rPr><w:sym w:font="Slot E" w:char="F041"/></w:r>
-              <w:fldSimple w:instr="PAGE"><w:r><w:rPr><w:cs/></w:rPr><w:t>9</w:t></w:r></w:fldSimple>
+              <w:fldSimple w:instr="PAGE \* MERGEFORMAT"><w:r><w:rPr><w:cs/></w:rPr><w:t>9</w:t></w:r></w:fldSimple>
             </w:p>
             """;
         string literalParagraph = forcedParagraph.Replace("<w:cs/>", literalFormatting, StringComparison.Ordinal);
