@@ -135,8 +135,8 @@ internal sealed partial class PptxSceneBuilder
                 scatterStyle,
                 radarStyle,
                 ReadOptionalChartBoolean(plot, "varyColors"),
-                ReadChartElementDoubleWithValue(plot, "gapWidth").Value,
-                ReadChartElementDoubleWithValue(plot, "overlap").Value,
+                ReadChartBarSpacing(plot, plotKind, "gapWidth", 0, 500),
+                ReadChartBarSpacing(plot, plotKind, "overlap", -100, 100),
                 ReadChartElementDoubleWithValue(plot, "holeSize").Value,
                 ReadChartElementDoubleWithValue(plot, "firstSliceAng").Value,
                 ReadChartDataLabels(plot, theme, colorMap),
@@ -144,6 +144,18 @@ internal sealed partial class PptxSceneBuilder
         }
 
         return plots;
+    }
+
+    private static double? ReadChartBarSpacing(XElement plot, PptxSceneChartPlotKind kind, string name, int minimum, int maximum)
+    {
+        var (value, rawValue) = ReadChartElementDoubleWithValue(plot, name);
+        if (value is not null || kind != PptxSceneChartPlotKind.Bar || !rawValue.EndsWith('%') || rawValue[0] == '+')
+            return value;
+
+        // These attributes store whole percent points in either spelling.
+        NumberStyles style = minimum < 0 ? NumberStyles.AllowLeadingSign : NumberStyles.None;
+        return int.TryParse(rawValue.AsSpan(0, rawValue.Length - 1), style, CultureInfo.InvariantCulture, out int percent) &&
+            percent >= minimum && percent <= maximum ? percent : null;
     }
 
     internal static PptxSceneChartDataLabels ReadChartDataLabels(XElement plot, PptxTheme theme, PptxColorMap colorMap)

@@ -59,6 +59,32 @@ internal static class PptxChartSpacingTests
                     $"{row.GetProperty("Id").GetString()}: series step must retain Office spacing.");
             }
         }
+        AssertEquivalentBriefingBarSpelling();
+    }
+
+    private static void AssertEquivalentBriefingBarSpelling()
+    {
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-11-composite-chart-port.pptx"),
+            "F76A755BF2B6D129F678726C1612DDE05CCD5BC64FEA65C2EAA0158AB9E477A3");
+        var percent = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+        PptxInheritanceFixture.Edit(percent, "ppt/charts/chart1.xml", xml =>
+        {
+            var c = OoxNamespaces.ChartNamespace;
+            var plot = xml.Descendants(c + "barChart").Single();
+            foreach (string name in new[] { "gapWidth", "overlap" })
+                plot.Element(c + name)!.Attribute("val")!.Value += "%";
+        });
+
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        using var integerInput = TestFixtures.CreateZipPackage(source);
+        using var percentInput = TestFixtures.CreateZipPackage(percent);
+        PdfPage expected = PptxTests.RenderSingleSlidePage(integerInput, fonts);
+        PdfPage actual = PptxTests.RenderSingleSlidePage(percentInput, fonts);
+        TestAssert.Equal(expected.Content, actual.Content);
+        var bars = ReadBarRectangles(actual.Content).Where(bar => bar.Height > 24d).OrderBy(bar => bar.X).ToArray();
+        TestAssert.Equal(12, bars.Length);
+        TestAssert.True(bars[0].X + bars[0].Width < bars[1].X && bars[1].X + bars[1].Width < bars[2].X,
+            "The authored negative overlap leaves space between the three bars in the first cluster.");
     }
 
     internal static IEnumerable<(double X, double Y, double Width, double Height)> ReadBarRectangles(string content)
