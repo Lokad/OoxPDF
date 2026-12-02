@@ -41,21 +41,23 @@ internal static class PptxTests
             $@"{rgbPattern} rg\s+(?:-?[0-9.]+ -?[0-9.]+ m\s+)(?:-?[0-9.]+ -?[0-9.]+ l\s+){{5}}h\s+f\*").Count;
     }
 
-    internal static string RenderLineChartWithDisplayBlanksAs(string displayBlanksAs)
+    internal static string RenderLineChartWithDisplayBlanksAs(string? displayBlanksAs, string grouping = "standard", bool literalZero = false)
     {
+        string blankPolicy = displayBlanksAs is null ? "" : $"<c:dispBlanksAs val=\"{displayBlanksAs}\"/>";
+        string middlePoint = literalZero ? "<c:pt idx=\"1\"><c:v>0</c:v></c:pt>" : "";
         string chart = $$"""
             <?xml version="1.0" encoding="UTF-8"?>
             <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:plotArea><c:lineChart>
-              <c:grouping val="standard"/>
+              <c:grouping val="{{grouping}}"/>
               <c:marker val="0"/>
               <c:ser>
                 <c:spPr><a:ln w="25400"><a:solidFill><a:srgbClr val="12AB34"/></a:solidFill></a:ln></c:spPr>
                 <c:marker><c:symbol val="none"/></c:marker>
                 <c:cat><c:strLit><c:ptCount val="3"/><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt><c:pt idx="2"><c:v>C</c:v></c:pt></c:strLit></c:cat>
-                <c:val><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="2"><c:v>20</c:v></c:pt></c:numLit></c:val>
+                <c:val><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>10</c:v></c:pt>{{middlePoint}}<c:pt idx="2"><c:v>20</c:v></c:pt></c:numLit></c:val>
               </c:ser>
               <c:axId val="10"/><c:axId val="20"/>
-            </c:lineChart><c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:tickLblPos val="none"/><c:crossAx val="20"/></c:catAx><c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/><c:min val="0"/><c:max val="20"/></c:scaling><c:axPos val="l"/><c:tickLblPos val="none"/><c:crossAx val="10"/></c:valAx></c:plotArea><c:dispBlanksAs val="{{displayBlanksAs}}"/></c:chart></c:chartSpace>
+            </c:lineChart><c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:tickLblPos val="none"/><c:crossAx val="20"/></c:catAx><c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/><c:min val="0"/><c:max val="20"/></c:scaling><c:axPos val="l"/><c:tickLblPos val="none"/><c:crossAx val="10"/></c:valAx></c:plotArea>{{blankPolicy}}</c:chart></c:chartSpace>
             """;
         string input = TestFixtures.WriteTempPackage(".pptx", CreateSingleChartParts(chart, frameWidth: 5486400, frameHeight: 3657600));
         string output = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.pdf");
@@ -63,7 +65,7 @@ internal static class PptxTests
 
         OoxPdfConverter.Convert(input, output, new OoxPdfOptions { DiagnosticSink = collector.Add });
 
-        TestAssert.True(collector.Diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_CHART"), $"Line chart displayBlanksAs={displayBlanksAs} should not emit unsupported chart diagnostics.");
+        TestAssert.True(collector.Diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_CHART"), $"Line chart grouping={grouping}, displayBlanksAs={displayBlanksAs} should not emit unsupported chart diagnostics.");
         return File.ReadAllText(output, Encoding.ASCII);
     }
 

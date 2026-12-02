@@ -50,9 +50,11 @@ internal sealed partial class PptxRenderer
     private static ChartLinePlotOptions ReadSceneChartLineOptions(PptxSceneChart sceneChart, PptxSceneChartPlot plot, PptxSceneChartGrouping defaultGrouping, bool defaultSmooth = false)
     {
         PptxSceneChartGrouping grouping = ReadSceneChartGrouping(plot, defaultGrouping);
-        return new ChartLinePlotOptions(grouping, IsStackedChartGrouping(grouping), IsPercentStackedChartGrouping(grouping),
+        bool stacked = IsStackedChartGrouping(grouping);
+        // Stacked lines plot blank slots as zero regardless of the chart-level policy.
+        return new ChartLinePlotOptions(grouping, stacked, IsPercentStackedChartGrouping(grouping),
             plot.VaryColors ?? true, ReadSceneSmoothSeries(plot, applyPlotFallback: true, defaultValue: defaultSmooth),
-            ResolveChartDisplayBlanksAs(sceneChart));
+            stacked ? PptxSceneChartDisplayBlanksAs.Zero : ResolveChartDisplayBlanksAs(sceneChart));
     }
 
     private readonly record struct ChartAreaPlotOptions(

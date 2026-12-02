@@ -3534,6 +3534,14 @@ internal static class PptxChartRenderingTests
         TestAssert.Equal(0, PptxTests.CountLineChartSeriesSegments(gapPdf, "0.071 0.671 0.204 RG"));
         TestAssert.Equal(1, PptxTests.CountLineChartSeriesSegments(spanPdf, "0.071 0.671 0.204 RG"));
         TestAssert.Equal(2, PptxTests.CountLineChartSeriesSegments(zeroPdf, "0.071 0.671 0.204 RG"));
+
+        foreach (string grouping in new[] { "stacked", "percentStacked" })
+        {
+            string literal = PptxTests.RenderLineChartWithDisplayBlanksAs("zero", grouping, literalZero: true);
+            TestAssert.Equal(2, PptxTests.CountLineChartSeriesSegments(literal, "0.071 0.671 0.204 RG"));
+            foreach (string? policy in new string?[] { null, "gap", "span", "zero" })
+                TestAssert.Equal(literal, PptxTests.RenderLineChartWithDisplayBlanksAs(policy, grouping));
+        }
     }
 
     public static void PptxSyntheticLineChartPreservesSeriesStylesAfterBlankSeries()
