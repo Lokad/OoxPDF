@@ -29,6 +29,17 @@ internal static class DocxTabCascadeTests
         var retained = replaced.TabStops.Single(tab => tab.PositionPoints == 90d);
         TestAssert.Equal("01800", retained.PositionValue);
         TestAssert.Equal("dot", retained.LeaderValue);
+
+        var physical = Owner(Read("physical-clear", false));
+        TestAssert.Equal(4, physical.TabStops.Count);
+        foreach (var (position, token) in new[] { (-6d, "-6pt"), (90d, "90pt") })
+        {
+            var clear = physical.TabStops.Single(tab => tab.PositionPoints == position);
+            TestAssert.Equal("clear", clear.Value);
+            TestAssert.Equal(token, clear.PositionValue);
+        }
+        TestAssert.True(physical.TabStops.Count(tab => tab.PositionPoints is 180d or 270d && tab.Value == "left") == 2,
+            "Physical clear positions leave both other inherited tab stops in place.");
     }
 
     public static void DocxTabCascadeLayeredSourcesMatchFlattenedPaint()
@@ -36,7 +47,7 @@ internal static class DocxTabCascadeTests
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         foreach (string container in new[] { "body", "cell", "header" })
-        foreach (string kind in new[] { "defaults-add", "style-add", "direct-add", "clear-one", "override-one", "logical" })
+        foreach (string kind in new[] { "defaults-add", "style-add", "direct-add", "clear-one", "override-one", "physical-clear", "logical" })
         {
             var renderer = new DocxRenderer(resolver, mode, mode == OoxPdfDocxMarkupMode.Final ?
                 OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
@@ -76,6 +87,12 @@ internal static class DocxTabCascadeTests
             baseline += Stop("5400");
             higher = kind == "clear-one" ? Stop("1800", "clear") : Stop("+3600", "center");
             expected = kind == "clear-one" ? Stop("3600") + Stop("5400") : Stop("01800", leader: "dot") + higher + Stop("5400");
+        }
+        if (kind == "physical-clear")
+        {
+            baseline = Stop("-120") + baseline + Stop("5400");
+            higher = Stop("-6pt", "clear") + Stop("90pt", "clear");
+            expected = Stop("3600") + Stop("5400");
         }
         const string spacing = "<w:spacing w:before=\"240\"/>";
         string defaults = kind == "defaults-add" ? "<w:docDefaults><w:pPrDefault><w:pPr>" + spacing +

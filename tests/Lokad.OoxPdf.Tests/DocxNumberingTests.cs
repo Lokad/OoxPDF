@@ -791,7 +791,7 @@ internal static partial class DocxNumberingTests
         }
 
         PdfEmbeddedFont embedded = PdfEmbeddedFont.Create(OpenTypeFont.Load(File.ReadAllBytes(arial)), "1. Indented".EnumerateRunes().Select(rune => rune.Value), CancellationToken.None);
-        foreach ((int positionTwips, double expectedTextX) in new[] { (240, 108d), (1440, 144d) })
+        foreach (var (position, expectedTextX) in new[] { ("240", 108d), ("12pt", 108d), ("1440", 144d), ("1in", 144d) })
         {
             using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
             {
@@ -820,7 +820,7 @@ internal static partial class DocxNumberingTests
                     <?xml version="1.0" encoding="UTF-8"?>
                     <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
                       <w:abstractNum w:abstractNumId="7">
-                        <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:pPr><w:ind w:left="720" w:hanging="360"/><w:tabs><w:tab w:val="num" w:pos="{{positionTwips}}"/></w:tabs></w:pPr></w:lvl>
+                        <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:pPr><w:ind w:left="720" w:hanging="360"/><w:tabs><w:tab w:val="num" w:pos="{{position}}"/></w:tabs></w:pPr></w:lvl>
                       </w:abstractNum>
                       <w:num w:numId="3"><w:abstractNumId w:val="7"/></w:num>
                     </w:numbering>
