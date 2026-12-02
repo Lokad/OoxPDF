@@ -11421,6 +11421,7 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "docx-hyperlink-source-owners": [
+    "=DocxExternalLinkAnchorsMatchLiteralFragmentsInComposedReport",
     "DocxHyperlinkScopesRetainActualAndUnknownOwnerGuards",
     "DocxEmptyRevisionScopesKeepMixedContentAcrossStories",
     "DocxEmptyRevisionScopesKeepSourceRangesThroughTransparentContainers",

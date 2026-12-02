@@ -139,6 +139,7 @@ Bookmark-only `HYPERLINK` and `REF <bookmark> \h` fields can link stored text
 to an internal target. A REF link can include one `\* MERGEFORMAT` switch.
 Complex fields require complete result runs within a paragraph. Other hyperlink
 instructions keep their stored results.
+An external hyperlink includes its authored anchor as a URI fragment.
 `PAGE` follows section restarts and decimal or Roman section formatting.
 Roman numerals support values from 1 through 3999.
 `NUMPAGES` reports the number of physical pages.

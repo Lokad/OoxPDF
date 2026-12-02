@@ -2052,7 +2052,11 @@ internal sealed partial class DocxRenderer
             }
             if (!(right > left) || !(top > bottom)) return;
             if (IsExternalHyperlink(link))
-                annotations.Add(PdfLinkAnnotation.ToUri(left, bottom, right - left, top - bottom, link.Target ?? string.Empty));
+            {
+                // Word appends the authored anchor to the relationship target (MS-OI29500 §17.16.22).
+                string target = string.IsNullOrEmpty(link.Anchor) ? link.Target! : link.Target + "#" + link.Anchor;
+                annotations.Add(PdfLinkAnnotation.ToUri(left, bottom, right - left, top - bottom, target));
+            }
             else if (!string.IsNullOrEmpty(link.Anchor) &&
                 bookmarkDestinations.TryGetValue(link.Anchor, out PdfLinkDestination mergedDestination))
                 annotations.Add(PdfLinkAnnotation.ToDestination(left, bottom, right - left, top - bottom, mergedDestination));
