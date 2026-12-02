@@ -1945,9 +1945,7 @@ internal static class DocxGlyphlessAnchorTests
         {
             wrap.Name = wp + name;
             wrap.ReplaceNodes(Effects(0, 0, 0, name == "wrapSquare" ? null : 0));
-            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
-            var drawing = DocxTests.ReadDocx(TestFixtures.WriteTempPackage(".docx", parts),
-                OoxPdfDocxMarkupMode.Final).FloatingDrawings.Single();
+            var drawing = ReadDrawing();
             TestAssert.Equal("114300", drawing.DistanceTopValue);
             TestAssert.Equal(bottom, drawing.DistanceBottomValue);
             TestAssert.Equal(left, drawing.DistanceLeftValue);
@@ -1955,9 +1953,33 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(effects, drawing.WrapEffectExtentPoints);
         }
 
-        XElement Effects(int left, int top, int right, int? bottom) => new(wp + "effectExtent",
-            new XAttribute("l", left * 12700), new XAttribute("t", top * 12700), new XAttribute("r", right * 12700),
-            bottom is { } value ? new XAttribute("b", value * 12700) : null);
+        wrap.Name = wp + "wrapTopAndBottom";
+        wrap.Parent!.Element(wp + "effectExtent")!.ReplaceWith(Effects(1, 2, 3, 4, physical: true));
+        wrap.RemoveNodes();
+        TestAssert.Equal((1d, 2d, 3d, 4d), ReadDrawing().WrapEffectExtentPoints);
+        foreach (bool physical in new[] { false, true })
+        {
+            wrap.ReplaceNodes(Effects(-5, 6, 7, 8, physical));
+            TestAssert.Equal((-5d, 6d, 7d, 8d), ReadDrawing().WrapEffectExtentPoints);
+        }
+
+        wrap.Element(wp + "effectExtent")!.SetAttributeValue("b", "invalid");
+        TestAssert.Equal((1d, 2d, 3d, 4d), ReadDrawing().WrapEffectExtentPoints);
+
+        DocxFloatingDrawing ReadDrawing()
+        {
+            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+            return DocxTests.ReadDocx(TestFixtures.WriteTempPackage(".docx", parts),
+                OoxPdfDocxMarkupMode.Final).FloatingDrawings.Single();
+        }
+
+        XElement Effects(int left, int top, int right, int? bottom, bool physical = false)
+        {
+            object Coordinate(int points) => physical ? FormattableString.Invariant($"{points}pt") : (object)(points * 12700);
+
+            return new(wp + "effectExtent", new XAttribute("l", Coordinate(left)), new XAttribute("t", Coordinate(top)),
+                new XAttribute("r", Coordinate(right)), bottom is { } value ? new XAttribute("b", Coordinate(value)) : null);
+        }
     }
 
     public static void DocxRightBindingGutterFollowsSection()

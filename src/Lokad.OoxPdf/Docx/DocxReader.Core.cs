@@ -529,12 +529,12 @@ internal sealed partial class DocxReader
 
         static (double Left, double Top, double Right, double Bottom)? ReadEffectExtent(XElement? element)
         {
-            if (element is null || !TryReadEdge("l", out long left) || !TryReadEdge("t", out long top) ||
-                !TryReadEdge("r", out long right) || !TryReadEdge("b", out long bottom)) return null;
+            if (element is null ||
+                OoxUnits.ReadCoordinateEmus((string?)element.Attribute("l")) is not { } left ||
+                OoxUnits.ReadCoordinateEmus((string?)element.Attribute("t")) is not { } top ||
+                OoxUnits.ReadCoordinateEmus((string?)element.Attribute("r")) is not { } right ||
+                OoxUnits.ReadCoordinateEmus((string?)element.Attribute("b")) is not { } bottom) return null;
             return (OoxUnits.EmuToPoints(left), OoxUnits.EmuToPoints(top), OoxUnits.EmuToPoints(right), OoxUnits.EmuToPoints(bottom));
-
-            bool TryReadEdge(string name, out long emu) =>
-                long.TryParse((string?)element?.Attribute(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out emu);
         }
     }
 
