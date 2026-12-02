@@ -467,11 +467,11 @@ internal sealed partial class PptxRenderer
         bool ShowValue, bool ShowPercent, bool ShowCategoryName, bool ShowSeriesName, bool? LeaderLinesEnabled,
         bool ShowLegendKey, bool ShowBubbleSize, ChartDataLabelLeaderLines LeaderLines, string CustomText,
         IReadOnlyList<ChartTextRunOverride> CustomTextRuns, PptxSceneChartDataLabelPosition? Position,
-        string Separator, ChartNumberFormat NumberFormat, PptxSceneChartManualLayout Layout,
+        string? Separator, ChartNumberFormat NumberFormat, PptxSceneChartManualLayout Layout,
         ChartTextStyleOverride TextStyle, PptxSceneChartTextBodyProperties TextBodyProperties, ChartShapeStyle ShapeStyle,
         IReadOnlyDictionary<int, ChartDataLabelOptions> Overrides, bool IsDefined, bool Date1904 = false, bool? IsDeleted = null)
     {
-        public static ChartDataLabelOptions None { get; } = new(ShowValue: false, ShowPercent: false, ShowCategoryName: false, ShowSeriesName: false, LeaderLinesEnabled: null, ShowLegendKey: false, ShowBubbleSize: false, LeaderLines: ChartDataLabelLeaderLines.Empty, CustomText: string.Empty, CustomTextRuns: [], Position: null, Separator: string.Empty, NumberFormat: default, Layout: default, TextStyle: ChartTextStyleOverride.Empty, TextBodyProperties: default, ShapeStyle: ChartShapeStyle.Empty, Overrides: EmptyChartDataLabelOverrides, IsDefined: false);
+        public static ChartDataLabelOptions None { get; } = new(ShowValue: false, ShowPercent: false, ShowCategoryName: false, ShowSeriesName: false, LeaderLinesEnabled: null, ShowLegendKey: false, ShowBubbleSize: false, LeaderLines: ChartDataLabelLeaderLines.Empty, CustomText: string.Empty, CustomTextRuns: [], Position: null, Separator: null, NumberFormat: default, Layout: default, TextStyle: ChartTextStyleOverride.Empty, TextBodyProperties: default, ShapeStyle: ChartShapeStyle.Empty, Overrides: EmptyChartDataLabelOverrides, IsDefined: false);
 
         public PptxSceneChartDataLabelPosition PositionKind => Position ?? PptxSceneChartDataLabelPosition.Unknown;
 
@@ -508,7 +508,7 @@ internal sealed partial class PptxRenderer
                 ShowCellRange = ShowCellRange ?? parent.ShowCellRange,
                 CellRangeLabels = CellRangeLabels ?? parent.CellRangeLabels,
                 Position = Position ?? parent.Position,
-                Separator = string.IsNullOrEmpty(Separator) ? parent.Separator : Separator,
+                Separator = string.IsNullOrEmpty(Separator) ? parent.Separator ?? Separator : Separator,
                 NumberFormat = NumberFormat.WithFallback(parent.NumberFormat),
                 Layout = Layout.HasLayout ? Layout : parent.Layout,
                 TextBodyProperties = IsChartTextBodyPropertiesEmpty(TextBodyProperties) ? parent.TextBodyProperties : TextBodyProperties,

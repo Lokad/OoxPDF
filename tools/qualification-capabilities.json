@@ -19374,6 +19374,7 @@
       "PptxPointLabelSizedFactorOffsetsPreserveDimensions",
       "PptxSideLegendClipsRetainTheActualGlyphInk",
       "PptxAuthoredSideLegendRetainsItsExplicitViewport",
+      "PptxPieCategoryPercentageSeparatorPreservesExplicitAndDefaultLines",
       "PptxSyntheticPieLabelWordWrapPacksWords",
       "PptxSyntheticPieLabelLongWordSplitsGreedily",
       "ConvertPptxObservesCancellationAfterWorkBegins",

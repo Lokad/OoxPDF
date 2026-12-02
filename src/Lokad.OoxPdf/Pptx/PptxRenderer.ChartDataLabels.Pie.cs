@@ -44,7 +44,17 @@ internal sealed partial class PptxRenderer
             double labelY = geometry.CenterY + Math.Sin(mid) * (labelRadius + explosion) - labelHeight / 2d;
             var labelParts = FormatCategoryDataLabelParts(slice.Value, 0, slice.Index, slice.WorkbookPoint,
                 valueFormatCode, effectiveOptions, categoryLabelIndex, seriesNames, polarTotal: total);
-            string separator = GetChartDataLabelSeparator(effectiveOptions);
+            // Pie category-and-percentage labels have a line-break default in OOXML.
+            string separator = holeSize == 0d && effectiveOptions is
+            {
+                Separator: null, ShowCategoryName: true, ShowPercent: true, ShowValue: false,
+                ShowSeriesName: false, ShowBubbleSize: false, ShowCellRange: not true,
+                CustomText: "", CustomTextRuns.Count: 0
+            }
+                ? "\n"
+                : GetChartDataLabelSeparator(effectiveOptions);
+            bool separateLines = separator == "\n";
+            string wordSeparator = separateLines ? " " : separator;
             string label = string.Join(separator, labelParts);
             if (!string.IsNullOrEmpty(label))
             {
@@ -59,7 +69,8 @@ internal sealed partial class PptxRenderer
                     var pieWrapTexts = new List<string>(labelParts.Count);
                     var pieWrapWidths = new List<double>(labelParts.Count);
                     var pieWrapSeps = new List<double>(labelParts.Count);
-                    double pieWrapSepWidth = (await pieWrapMeasurer.MeasureAsync(separator, style).ConfigureAwait(false));
+                    var forcedLineStarts = separateLines ? new HashSet<int>() : null;
+                    double pieWrapSepWidth = (await pieWrapMeasurer.MeasureAsync(wordSeparator, style).ConfigureAwait(false));
                     double pieWrapCapWidth = plotBox.Width * PptxChartMetricRules.PieDataLabelWrapWidthFactor;
                     foreach (string part in labelParts)
                     {
@@ -69,6 +80,7 @@ internal sealed partial class PptxRenderer
                         }
                         // Office wraps space-separated words first and chunks only overlong
                         // single words (G2 spaced name wraps [w][w][w][17%], never mid-word).
+                        int firstWord = pieWrapTexts.Count;
                         foreach (string pieToken in part.Split(' ', StringSplitOptions.RemoveEmptyEntries))
                         {
                             double tokenWidth = Math.Max(0d, (await pieWrapMeasurer.MeasureAsync(pieToken, style).ConfigureAwait(false)));
@@ -96,6 +108,8 @@ internal sealed partial class PptxRenderer
                                 pieWrapSeps.Add(pieWrapSepWidth);
                             }
                         }
+                        if (firstWord > 0 && firstWord < pieWrapTexts.Count)
+                            forcedLineStarts?.Add(firstWord);
                     }
                     if (pieWrapSeps.Count > 0)
                     {
@@ -108,7 +122,7 @@ internal sealed partial class PptxRenderer
                             pieWrapWidths[pieMeasureIndex] = Math.Max(0d, (await pieWrapMeasurer.MeasureAsync(pieWrapTexts[pieMeasureIndex], style).ConfigureAwait(false)));
                         }
                     }
-                    List<int[]> pieSplitLines = SplitPieLabelWordLines(pieWrapWidths, pieWrapSeps, pieWrapCapWidth);
+                    List<int[]> pieSplitLines = SplitPieLabelWordLines(pieWrapWidths, pieWrapSeps, pieWrapCapWidth, forcedLineStarts);
                     if (pieSplitLines.Count > 1)
                     {
                         var pieBuiltLines = new List<ChartTextRunLayout[]>(pieSplitLines.Count);
@@ -187,15 +201,12 @@ internal sealed partial class PptxRenderer
                 }
 
                 int runStart = runs.Count;
-                if (!string.IsNullOrEmpty(label))
-                {
                 double pieManualTextX = textX;
                 if (pieManualBottomAnchor && pieWrapLines is not null && pieWrapLines.Count > 1)
                 {
                     pieManualTextX = textX + PptxChartMetricRules.PieManualLabelBoxSidePad;
                 }
-                    await AddPolarChartLabelRunsAsync(labelParts, label, effectiveOptions, pieManualTextX, labelBox.Y, textWidth, labelBox.Height, style, alignment, pieWrapLines, pieWrapLongest, pieManualBottomAnchor).ConfigureAwait(false);
-                }
+                await AddPolarChartLabelRunsAsync(labelParts, label, effectiveOptions, wordSeparator, pieManualTextX, labelBox.Y, textWidth, labelBox.Height, style, alignment, pieWrapLines, pieWrapLongest, pieManualBottomAnchor).ConfigureAwait(false);
                 paints.Add(new PolarLabelPaint(labelBox, effectiveOptions.ShapeStyle, keyBox, keyFill,
                     effectiveOptions.Layout.HasGeometryValues, runStart, runs.Count - runStart, leader));
             }
@@ -217,7 +228,7 @@ internal sealed partial class PptxRenderer
         var labelPaint = await RenderChartTextRunsAsync(runs, graphics, chartFonts, "CP", fontResolver, diagnosticSink, labelLinks).ConfigureAwait(false);
         AddChartTextRunHyperlinkAnnotations(labelLinks, chart, context, labelPaint, linkAnnotations, reportedHyperlinkIds);
 
-        async ValueTask AddPolarChartLabelRunsAsync(IReadOnlyList<string> parts, string fallbackText, ChartDataLabelOptions options, double x, double y, double width, double height, ChartTextStyle style, TextAlignment alignment, List<ChartTextRunLayout[]>? wrapLines, double wrapLongest, bool bottomAnchor = false)
+        async ValueTask AddPolarChartLabelRunsAsync(IReadOnlyList<string> parts, string fallbackText, ChartDataLabelOptions options, string wordSeparator, double x, double y, double width, double height, ChartTextStyle style, TextAlignment alignment, List<ChartTextRunLayout[]>? wrapLines, double wrapLongest, bool bottomAnchor = false)
         {
             var textMeasurer = new ChartTextMeasurer(fontResolver);
             ChartLayoutBox clipBox = ResolveDataLabelTextClipBox(plotBox, x, y, width, height);
@@ -231,13 +242,7 @@ internal sealed partial class PptxRenderer
             {
                 y += style.FontSize * PptxChartMetricRules.PieDataLabelBaselineFactor;
             }
-            bool ShouldSplitPolarDataLabelParts()
-            {
-                string separator = GetChartDataLabelSeparator(options);
-                return separator.Length > 0 && separator.All(char.IsWhiteSpace);
-            }
-
-            if (parts.Count <= 1 || options.CustomTextRuns.Count > 0 || !ShouldSplitPolarDataLabelParts())
+            if (parts.Count <= 1 || options.CustomTextRuns.Count > 0 || !wordSeparator.All(char.IsWhiteSpace))
             {
                 await AddChartLabelRunsAsync(runs, fallbackText, options, x, y, width, height, plotBox, style, alignment, fontResolver, labelLinks).ConfigureAwait(false);
                 return;
@@ -255,7 +260,7 @@ internal sealed partial class PptxRenderer
                 return;
             }
 
-            double separatorWidth = (await textMeasurer.MeasureAsync(GetChartDataLabelSeparator(options), style).ConfigureAwait(false));
+            double separatorWidth = (await textMeasurer.MeasureAsync(wordSeparator, style).ConfigureAwait(false));
             double totalWidth = labelRuns.Sum(run => run.Width) + separatorWidth * Math.Max(0, labelRuns.Length - 1);
             if (wrapLines is not null && wrapLines.Count > 1)
             {
@@ -317,7 +322,8 @@ internal sealed partial class PptxRenderer
     // part's following separator (zero inside mid-word fragments); overlong single words
     // ride whole on their own line here and are pre-split by the caller when needed.
     // Returns part-index groups; more than one group means the label wraps.
-    private static List<int[]> SplitPieLabelWordLines(IReadOnlyList<double> wordWidths, IReadOnlyList<double> separatorAfters, double maxWidth)
+    private static List<int[]> SplitPieLabelWordLines(IReadOnlyList<double> wordWidths, IReadOnlyList<double> separatorAfters,
+        double maxWidth, IReadOnlySet<int>? forcedLineStarts)
     {
         var lines = new List<int[]>();
         var current = new List<int>();
@@ -325,7 +331,7 @@ internal sealed partial class PptxRenderer
         for (int i = 0; i < wordWidths.Count; i++)
         {
             double add = (current.Count == 0 ? 0d : separatorAfters[i - 1]) + wordWidths[i];
-            if (current.Count > 0 && lineWidth + add > maxWidth)
+            if (current.Count > 0 && (forcedLineStarts?.Contains(i) == true || lineWidth + add > maxWidth))
             {
                 lines.Add(current.ToArray());
                 current = new List<int>();
@@ -484,7 +490,8 @@ internal sealed partial class PptxRenderer
     private static async ValueTask<double> MeasurePieLabelPartsWidthAsync(IReadOnlyList<string> parts, string separator, ChartTextStyle style, PresentationFontResolver? fontResolver)
     {
         var measurer = new ChartTextMeasurer(fontResolver);
-        double separatorWidth = (await measurer.MeasureAsync(separator, style).ConfigureAwait(false));
+        bool separateLines = separator == "\n";
+        double separatorWidth = separateLines ? 0d : await measurer.MeasureAsync(separator, style).ConfigureAwait(false);
         double total = 0d;
         bool first = true;
         foreach (string part in parts)
@@ -498,11 +505,7 @@ internal sealed partial class PptxRenderer
             {
                 continue;
             }
-            if (!first)
-            {
-                total += separatorWidth;
-            }
-            total += partWidth;
+            total = separateLines ? Math.Max(total, partWidth) : total + (first ? 0d : separatorWidth) + partWidth;
             first = false;
         }
         return total;

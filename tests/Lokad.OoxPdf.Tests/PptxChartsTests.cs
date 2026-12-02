@@ -1826,16 +1826,18 @@ internal static partial class PptxChartsTests
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
         TestAssert.True(method is not null, "Expected pie word-wrap helper to remain inspectable by the Office evidence guard.");
 
-        string LineIndices(double firstWordWidth, double maxWidth)
+        string LineIndices(double firstWordWidth, double maxWidth, bool forceBreak = false)
         {
+            IReadOnlySet<int>? forcedLineStarts = forceBreak ? new HashSet<int> { 1 } : null;
             var lines = (IReadOnlyList<int[]>)method!.Invoke(null,
-                [new double[] { firstWordWidth, 34.1d }, new double[] { 5d, 0d }, maxWidth])!;
+                [new double[] { firstWordWidth, 34.1d }, new double[] { 5d, 0d }, maxWidth, forcedLineStarts])!;
             return string.Join(" | ", lines.Select(line => string.Join(",", line)));
         }
 
         TestAssert.Equal("0 | 1", LineIndices(62.6d, 98.8d)); // Gamma wraps between words.
         TestAssert.Equal("0,1", LineIndices(40.1d, 79.8d)); // West fits on one line.
         TestAssert.Equal("0 | 1", LineIndices(44.4d, 79.8d)); // North exceeds the same cap.
+        TestAssert.Equal("0 | 1", LineIndices(40.1d, 79.8d, forceBreak: true));
     }
 
     public static void PptxSyntheticPieLabelLongWordSplitsGreedily()

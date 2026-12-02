@@ -431,6 +431,52 @@ internal static class PptxChartRenderingTests
         TestAssert.True(collector.Diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_CHART"), "Sparse pie charts should not emit unsupported chart diagnostics.");
     }
 
+    public static void PptxPieCategoryPercentageSeparatorPreservesExplicitAndDefaultLines()
+    {
+        const string chartPart = "ppt/charts/chart1.xml";
+        const string caseName = "pptx-ladder-11-chart-pie-data-label-leader-lines-probe.pptx";
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath(caseName),
+            "C577C0F42D96AD14824139AD6BF61BEEC271C61106C051A7CC3E8866C65D8485");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        using var original = TestFixtures.CreateZipPackage(source);
+        PdfPage space = PptxTests.RenderSingleSlidePage(original, resolver);
+        PdfPage explicitLineFeed = RenderSeparator("\n");
+        PdfPage omitted = RenderSeparator(null);
+        TestAssert.True(CountSplitLabels(space) < 4, "The explicit-space control keeps at least one compound label on a single line.");
+        TestAssert.Equal(4, CountSplitLabels(explicitLineFeed));
+        TestAssert.Equal(4, CountSplitLabels(omitted));
+        TestAssert.Equal(explicitLineFeed.Content, omitted.Content);
+
+        PdfPage RenderSeparator(string? separator)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            var chart = XDocument.Parse(Encoding.UTF8.GetString(parts[chartPart]), LoadOptions.PreserveWhitespace);
+            var authored = chart.Descendants(c + "separator").ToArray();
+            TestAssert.Equal(5, authored.Length);
+            foreach (var element in authored)
+            {
+                TestAssert.Equal(" ", element.Value);
+                if (separator is null) element.Remove();
+                else element.Value = separator;
+            }
+            parts[chartPart] = TestFixtures.Utf8(chart.ToString(SaveOptions.DisableFormatting));
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, resolver);
+        }
+
+        static int CountSplitLabels(PdfPage page)
+        {
+            string[] components = ["Alpha", "48%", "Beta", "22%", "Gamma", "17%", "Delta", "13%"];
+            var painted = PortableRenderingTests.ReadPaintedSourceLabels(page, components, fontPrefix: "CP");
+            var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false,
+                fontResourceFilter: name => name.StartsWith("CP", StringComparison.Ordinal));
+            TestAssert.True(!shows.Any(show => show.Text.Contains(',')), "The chart paints no added separators.");
+            return Enumerable.Range(0, components.Length / 2)
+                .Count(pair => painted[pair * 2][0].Origin.Y - painted[pair * 2 + 1][0].Origin.Y > .5f);
+        }
+    }
+
     public static void PptxSyntheticPieAutoLabelsEmitNoLeaders()
     {
         // The Office auto-radius reference has a red leader style and paints
