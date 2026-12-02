@@ -84,21 +84,44 @@ internal static partial class PptxChartTitleDefaultsTests
                 $"An unresolved explicit title must not use the unrelated series name: {formula ?? "<missing>"}");
         }
 
-        byte[] RenderTitle(string? formula, string? cache = null) => RenderAutomaticTitleFixture(source, chart =>
-        {
-            XNamespace c = OoxNamespaces.ChartNamespace;
-            XNamespace a = OoxNamespaces.DrawingNamespace;
-            chart.AddFirst(new XElement(c + "title",
-                new XElement(c + "tx", new XElement(c + "strRef",
-                    formula is null ? null : new XElement(c + "f", formula),
-                    cache is null ? null : new XElement(c + "strCache",
-                        new XElement(c + "ptCount", new XAttribute("val", 1)),
-                        new XElement(c + "pt", new XAttribute("idx", 0), new XElement(c + "v", cache))))),
-                new XElement(c + "overlay", new XAttribute("val", 0)),
-                new XElement(c + "txPr", new XElement(a + "bodyPr"), new XElement(a + "lstStyle"),
-                    new XElement(a + "p", new XElement(a + "pPr", new XElement(a + "defRPr",
-                        new XAttribute("sz", 1500)))))));
-        });
+        byte[] RenderTitle(string? formula, string? cache = null) =>
+            RenderAutomaticTitleFixture(source, chart => chart.AddFirst(ReferencedTitle(formula, cache)));
+    }
+
+    public static void PptxAxisTitleUsesSavedLocalCellBeforeLayout()
+    {
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        const string cell = "Sheet1!$C$1";
+        byte[] source = File.ReadAllBytes(TestFixtures.PublicCasePath(AutomaticTitleFixture));
+        byte[] cached = Render(cell, "Series 2");
+        TestAssert.True(HasAxisTitle(cached), "The explicit axis title must have native text operators.");
+        TestAssert.True(cached.AsSpan().SequenceEqual(Render(cell)),
+            "The saved local title must reserve the same axis space and paint the same page as the cache.");
+        TestAssert.True(!HasAxisTitle(Render("[Other.xlsx]Sheet1!$C$1")),
+            "An unavailable title should retain the existing fallback.");
+        TestAssert.True(cached.AsSpan().SequenceEqual(Render("Sheet1!$Z$99", "Series 2")),
+            "The cached axis text must keep priority over workbook resolution.");
+
+        byte[] Render(string formula, string? cache = null) => RenderAutomaticTitleFixture(source, chart =>
+            chart.Descendants(c + "valAx").Single().Element(c + "numFmt")!.AddBeforeSelf(ReferencedTitle(formula, cache)));
+
+        static bool HasAxisTitle(byte[] pdf) => Regex.IsMatch(Encoding.ASCII.GetString(pdf), @"/CAT[0-9]+ [0-9.]+ Tf");
+    }
+
+    private static XElement ReferencedTitle(string? formula, string? cache)
+    {
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        return new XElement(c + "title",
+            new XElement(c + "tx", new XElement(c + "strRef",
+                formula is null ? null : new XElement(c + "f", formula),
+                cache is null ? null : new XElement(c + "strCache",
+                    new XElement(c + "ptCount", new XAttribute("val", 1)),
+                    new XElement(c + "pt", new XAttribute("idx", 0), new XElement(c + "v", cache))))),
+            new XElement(c + "overlay", new XAttribute("val", 0)),
+            new XElement(c + "txPr", new XElement(a + "bodyPr"), new XElement(a + "lstStyle"),
+                new XElement(a + "p", new XElement(a + "pPr", new XElement(a + "defRPr",
+                    new XAttribute("sz", 1500))))));
     }
 
     private static byte[] RenderAutomaticTitleFixture(byte[] source, Action<XElement>? edit = null)

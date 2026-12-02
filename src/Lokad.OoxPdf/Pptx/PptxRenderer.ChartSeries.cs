@@ -139,24 +139,8 @@ internal sealed partial class PptxRenderer
         List<PdfLinkAnnotation> linkAnnotations,
         HashSet<string> reportedHyperlinkIds)
     {
-        if (sceneChart.Title.ReferencedCellFormula is { } titleFormula &&
-            chartWorkbook?.ReadLocalSingleCellText(titleFormula) is { } referencedTitle)
-        {
-            sceneChart = sceneChart with
-            {
-                Title = sceneChart.Title with
-                {
-                    Text = referencedTitle,
-                    TextRuns = [new PptxSceneChartTextRun(referencedTitle, default)],
-                    ReferencedCellFormula = null
-                }
-            };
-        }
-        else if (sceneChart.Title.InferredSeriesNameFormula is { } formula &&
-            ReadWorkbookChartSeriesName(chartWorkbook, formula) is { } title)
-        {
-            sceneChart = sceneChart with { Title = sceneChart.Title.WithInferredText(title) };
-        }
+        if (chartWorkbook is not null)
+            sceneChart = ResolveWorkbookChartTitles(sceneChart, chartWorkbook, context.CancellationToken);
 
         PptxColorMap chartColorMap = sceneChart.ColorMap;
 
@@ -205,6 +189,39 @@ internal sealed partial class PptxRenderer
         return chart?.Plots
             .Where(plot => plot.PlotKind == kind)
             .ToArray() ?? [];
+    }
+
+    private static PptxSceneChart ResolveWorkbookChartTitles(PptxSceneChart chart, ChartWorkbookData workbook, CancellationToken token)
+    {
+        var title = ResolveReferencedTitle(chart.Title);
+        if (ReferenceEquals(title, chart.Title) && chart.Title.InferredSeriesNameFormula is { } formula &&
+            ReadWorkbookChartSeriesName(workbook, formula) is { } inferred)
+        {
+            title = title.WithInferredText(inferred);
+        }
+
+        PptxSceneChartAxis[]? axes = null;
+        for (int i = 0; i < chart.Axes.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var axis = chart.Axes[i];
+            var axisTitle = ResolveReferencedTitle(axis.Title);
+            if (ReferenceEquals(axisTitle, axis.Title)) continue;
+            axes ??= chart.Axes.ToArray();
+            axes[i] = axis with { Title = axisTitle };
+        }
+
+        return axes is null && ReferenceEquals(title, chart.Title) ? chart : chart with { Title = title, Axes = axes ?? chart.Axes };
+
+        PptxSceneChartTitle ResolveReferencedTitle(PptxSceneChartTitle current) =>
+            current.ReferencedCellFormula is { } reference && workbook.ReadLocalSingleCellText(reference) is { } savedText
+                ? current with
+                {
+                    Text = savedText,
+                    TextRuns = [new PptxSceneChartTextRun(savedText, default)],
+                    ReferencedCellFormula = null
+                }
+                : current;
     }
 
     private static IReadOnlyList<PptxSceneChartAxis> ReadChartAxesForPlot(

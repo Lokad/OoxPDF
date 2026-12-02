@@ -191,7 +191,7 @@ Decimal starts at zero work under the ordinary section rules. The special
   and bubble plots use ordinal X positions when X is omitted or authored as text.
   A chart's source-format color map applies within that chart.
   Numeric chart-side caches supply the plotted values. Embedded workbooks provide
-  source provenance and row/column visibility. An explicit chart title with an
+  source provenance and row/column visibility. A chart or axis title with an
   empty cache can use the saved text of a single local cell. Formula-only series
   require chart-side caches. Supported Value From Cells labels use
   their chart-side string caches, including under an ignorable namespace

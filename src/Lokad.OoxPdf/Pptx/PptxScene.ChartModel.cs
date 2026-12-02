@@ -582,7 +582,7 @@ internal sealed record PptxSceneChartAxis
 
     public PptxSceneChartNumberFormat NumberFormatInfo { get; }
 
-    public PptxSceneChartTitle Title { get; }
+    public PptxSceneChartTitle Title { get; init; }
 
     private PptxSceneChartAxis(
         string id,

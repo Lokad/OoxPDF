@@ -7298,6 +7298,8 @@
       "=PptxChartTitleLinksCoverVisibleFallbackGlyphInk",
       "=PortableRenderingRichChartTitleKeepsAuthoredLinesAndTheirLinks",
       "=PptxInferredTitleUsesWorkbookWhenSeriesNameCacheIsAbsent",
+      "=PptxExplicitChartTitleUsesSavedLocalCellWhenCacheIsAbsent",
+      "=PptxAxisTitleUsesSavedLocalCellBeforeLayout",
       "PptxInferredTitleDefaultsMatchIndependentOfficeSizes",
       "PptxInferredTitleSizeFollowsSourcePrecedence",
       "PptxAutomaticChartTitlePlacementKeepsWholeLinkedLine",
