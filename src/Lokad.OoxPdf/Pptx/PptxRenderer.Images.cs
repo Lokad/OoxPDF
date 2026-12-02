@@ -265,9 +265,8 @@ internal sealed partial class PptxRenderer
 
         if (shadow.BlurRadius > 0d)
         {
-            double radius = preset == "roundRect" ? ReadRoundRectangleRadius(adjustments, width, height) : 0d;
             DrawRasterOuterShadow(graphics, x, y, width, height, shadow, images, ref imageIndex,
-                preset, radius, adjustments, cancellationToken);
+                preset, adjustments, cancellationToken);
         }
         else
         {

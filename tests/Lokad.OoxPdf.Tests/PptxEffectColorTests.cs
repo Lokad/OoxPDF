@@ -197,6 +197,37 @@ internal static class PptxEffectColorTests
         }
     }
 
+    public static void PptxRoundRectangleShadowBlursItsAuthoredContour()
+    {
+        const string black = "<a:srgbClr val=\"000000\"/>";
+        PdfPage rounded = Render("shape-shadow", black, roundRectangleAdjustment: 45000, blurRadius: 50800);
+        PdfPage square = Render("shape-shadow", black, roundRectangleAdjustment: 0, blurRadius: 50800);
+        PdfPage hard = Render("shape-shadow", black, roundRectangleAdjustment: 45000, blurRadius: 0);
+
+        PdfImageResource resource = rounded.Images.Single();
+        PdfImageXObject raster = resource.Image;
+        PdfImageXObject squareRaster = square.Images.Single().Image;
+        TestAssert.Equal((raster.Width, raster.Height), (squareRaster.Width, squareRaster.Height));
+        byte[] roundedMask = TestFixtures.InflateZlib(TestAssert.NotNull(raster.Alpha));
+        byte[] squareMask = TestFixtures.InflateZlib(TestAssert.NotNull(squareRaster.Alpha));
+        int corner = raster.Height / 7 * raster.Width + raster.Width / 12;
+        TestAssert.Equal((byte)255, squareMask[corner]);
+        TestAssert.True(roundedMask[corner] < squareMask[corner], "The authored radius clears shadow paint near the corner.");
+        int center = raster.Width / 2;
+        TestAssert.Equal((byte)0, roundedMask[center]);
+        TestAssert.Equal((byte)255, roundedMask[raster.Height / 2 * raster.Width + center]);
+        TestAssert.True(Enumerable.Range(0, raster.Height).Any(y => roundedMask[y * raster.Width + center] is > 0 and < 255),
+            "The shadow fades outside its contour.");
+        string shadow = "/" + resource.ResourceName + " Do";
+        string fill = "0 0 1 rg";
+        TestAssert.Contains(shadow, rounded.Content);
+        TestAssert.Contains(fill, rounded.Content);
+        TestAssert.True(rounded.Content.IndexOf(shadow, StringComparison.Ordinal) < rounded.Content.IndexOf(fill, StringComparison.Ordinal),
+            "The shadow paints behind the shape.");
+        TestAssert.Equal(0, hard.Images.Count);
+        TestAssert.Contains(fill, hard.Content);
+    }
+
     public static void PptxEffectRasterStorageRefundsOnCompletionRefusalAndCancellation()
     {
         const string color = "<a:srgbClr val=\"A627D6\"/>";
@@ -249,12 +280,16 @@ internal static class PptxEffectColorTests
         }
     }
 
-    private static PdfPage Render(string owner, string? color, CancellationToken cancellationToken = default)
+    private static PdfPage Render(string owner, string? color, CancellationToken cancellationToken = default,
+        int? roundRectangleAdjustment = null, int blurRadius = 12700)
     {
         string effect = color is null ? "" : owner == "shape-glow"
             ? $"<a:effectLst><a:glow rad=\"38100\">{color}</a:glow></a:effectLst>"
-            : $"<a:effectLst><a:outerShdw dist=\"76200\" dir=\"0\" blurRad=\"12700\">{color}</a:outerShdw></a:effectLst>";
-        string geometry = "<a:xfrm><a:off x=\"914400\" y=\"914400\"/><a:ext cx=\"914400\" cy=\"457200\"/></a:xfrm><a:prstGeom prst=\"rect\"/>";
+            : $"<a:effectLst><a:outerShdw dist=\"76200\" dir=\"0\" blurRad=\"{blurRadius}\">{color}</a:outerShdw></a:effectLst>";
+        string preset = roundRectangleAdjustment is int adjustment
+            ? $"<a:prstGeom prst=\"roundRect\"><a:avLst><a:gd name=\"adj\" fmla=\"val {adjustment}\"/></a:avLst></a:prstGeom>"
+            : "<a:prstGeom prst=\"rect\"/>";
+        string geometry = "<a:xfrm><a:off x=\"914400\" y=\"914400\"/><a:ext cx=\"914400\" cy=\"457200\"/></a:xfrm>" + preset;
         string node = owner == "picture-shadow"
             ? $"<p:pic><p:blipFill><a:blip r:embed=\"image\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>{geometry}{effect}</p:spPr></p:pic>"
             : $"<p:sp><p:spPr>{geometry}<a:solidFill><a:srgbClr val=\"0000FF\"/></a:solidFill><a:ln><a:noFill/></a:ln>{effect}</p:spPr></p:sp>";

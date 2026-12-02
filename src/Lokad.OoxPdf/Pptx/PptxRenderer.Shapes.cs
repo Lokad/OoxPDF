@@ -203,11 +203,11 @@ internal sealed partial class PptxRenderer
             sceneCustomGeometry is null && !hasCustomGeometry)
         {
             if (outerShadow.BlurRadius > 0d &&
-                preset == "rect" &&
+                preset is "rect" or "roundRect" &&
                 images is not null)
             {
                 DrawRasterOuterShadow(graphics, x, y, width, height, outerShadow, images, ref imageIndex,
-                    cancellationToken: cancellationToken);
+                    preset, presetAdjustments, cancellationToken);
             }
             else
             {

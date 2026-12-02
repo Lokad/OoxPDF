@@ -48,10 +48,9 @@ internal sealed partial class PptxRenderer
         OuterShadow shadow,
         List<PdfImageResource> images,
         ref int imageIndex,
-        string preset = "rect",
-        double cornerRadius = 0d,
-        IReadOnlyDictionary<string, double>? presetAdjustments = null,
-        CancellationToken cancellationToken = default)
+        string preset,
+        IReadOnlyDictionary<string, double>? presetAdjustments,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (shadow.BlurRadius <= 0d ||
@@ -69,6 +68,7 @@ internal sealed partial class PptxRenderer
         // with picture masks and vector shadows. PDF Y points upward; image rows
         // run downward, so samples map back into that same geometry.
         TryCreatePresetPolygonPoints(preset, 0d, 0d, width, height, presetAdjustments, out var polygon);
+        double cornerRadius = preset == "roundRect" ? ReadRoundRectangleRadius(presetAdjustments, width, height) : 0d;
 
         DrawRasterShapeEffect(graphics, bounds, shadow.Color, shadow.Alpha, images, ref imageIndex, SampleShadow, cancellationToken);
 
