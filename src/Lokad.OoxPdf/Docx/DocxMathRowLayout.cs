@@ -185,7 +185,7 @@ internal static partial class DocxMathRowLayout
         (!text.Bold || allowBold) && !text.Underline && !text.Strike && !text.DoubleStrike && !text.Hidden &&
         !text.AllCaps && !text.SmallCaps && (text.VerticalAlignmentValue is null or "baseline") &&
         text.CharacterSpacingPoints == 0d &&
-        text.HasNoTextHighlight && text.ShadingFillHex is null;
+        text.HasNoTextHighlight && (text.ShadingFillHex is null || text.ShadingValue is "nil");
 
     private static int RenderCodePoint(int codePoint, string? style)
     {

@@ -265,6 +265,8 @@ internal static partial class DocxMathParser
             "outline" or "shadow" or "emboss" or "imprint" or "strike" or "dstrike" or "rtl" or "cs" => OoxBoolean.IsOff(value),
             "effect" or "em" or "u" or "highlight" => value == "none",
             "bdr" => value is "none" or "nil",
+            "position" => int.TryParse(value, System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out int offset) && offset == 0,
             _ => false
         };
         return neutral && property.Attributes().All(attribute =>
