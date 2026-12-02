@@ -47,7 +47,8 @@ External picture clicks can use the drawing frame or the selected picture's
 nonvisual properties. Click regions follow the supported painted frame.
 Stretched DrawingML pictures map their source crop into the authored fill
 rectangle and clip paint to the picture frame. Rectangular drawings accept a
-solid RGB backing with opacity independent of the image.
+solid sRGB, scRGB, preset or HSL backing with opacity independent of the image.
+Solid paragraph shading uses its explicit foreground color.
 Simple inline VML shapes and rectangles can display a stored picture. Grouped
 VML rectangles and authored outlines on rectangles use the unsupported fallback.
 An explicitly unpainted text box outline contributes no inset.
@@ -249,6 +250,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   declaration. A field with a missing cache keeps its saved text.
   An empty numeric format section omits its numeric component. Pie and
   doughnut percentages honor supported explicitly unlinked formats.
+  Bar gap and overlap, doughnut hole size and bubble scale accept equivalent
+  whole-percent numeric values and percent literals.
   Generated horizontal bar, scatter, bubble and area labels retain hard
   breaks in the shared rich-text path.
 - Complete unique nonnegative series orders resolve within a plot. Missing,
