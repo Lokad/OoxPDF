@@ -198,9 +198,12 @@ internal static class DocxGlyphlessAnchorTests
         XNamespace w14 = OoxNamespaces.Office2010WordDrawingNamespace;
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
         XNamespace mc = OoxNamespaces.MarkupCompatibilityNamespace;
+        XNamespace extension = "urn:ooxpdf-position-wrapper";
         XDocument document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
         document.Root!.SetAttributeValue(XNamespace.Xmlns + "wp14", w14.NamespaceName);
-        document.Root.SetAttributeValue(mc + "Ignorable", "wp14");
+        document.Root.SetAttributeValue(XNamespace.Xmlns + "e", extension.NamespaceName);
+        document.Root.SetAttributeValue(mc + "Ignorable", "wp14 e");
+        document.Root.SetAttributeValue(mc + "ProcessContent", "e:position");
         XElement anchor = document.Descendants(wp + "anchor").Single();
         anchor.Element(wp + "extent")!.SetAttributeValue("cx", 24 * 12700);
         anchor.Element(wp + "extent")!.SetAttributeValue("cy", 16 * 12700);
@@ -231,11 +234,33 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(literal.Content, fallback.Content);
             TestAssert.Equal(0, malformed.Images.Count);
 
-            PdfPage RenderAt(XElement x, XElement y, bool expectUnsupported = false)
+            TestAssert.Equal(literal.Content, RenderAt(
+                new XElement(extension + "position", new XElement(w14 + "pctPosHOffset", "25%")),
+                new XElement(mc + "AlternateContent",
+                    new XElement(mc + "Choice", new XAttribute("Requires", "e"), Absolute(-24)),
+                    new XElement(mc + "Fallback", new XElement(w14 + "pctPosVOffset", "-25%")))).Content);
+            TestAssert.Equal(literal.Content, RenderAt(
+                Alternate(new XElement(w14 + "pctPosHOffset", "25000"), 120),
+                Alternate(new XElement(w14 + "pctPosVOffset", "-25%"), -24), wrapPositions: true).Content);
+            TestAssert.Equal(literal.Content, RenderAt(
+                Alternate(new XElement(w14 + "pctPosVOffset", "25%"), 153),
+                Alternate(new XElement(w14 + "pctPosVOffset", "unusable"), -12), wrapPositions: true).Content);
+
+            PdfPage RenderAt(XElement x, XElement y, bool expectUnsupported = false, bool wrapPositions = false)
             {
                 h.ReplaceNodes(x);
                 v.ReplaceNodes(y);
-                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                XDocument input = document;
+                if (wrapPositions)
+                {
+                    input = new XDocument(document);
+                    foreach (XElement position in input.Descendants(wp + "anchor").Single().Elements()
+                        .Where(element => element.Name == wp + "positionH" || element.Name == wp + "positionV").ToArray())
+                    {
+                        position.ReplaceWith(new XElement(extension + "position", position));
+                    }
+                }
+                parts["word/document.xml"] = TestFixtures.Utf8(input.ToString(SaveOptions.DisableFormatting));
                 bool unsupported = false;
                 var page = Render(TestFixtures.WriteTempPackage(".docx", parts), new EmptyProgramResolver(), mode, geometry,
                     diagnostic => unsupported |= diagnostic.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING").Single();

@@ -77,8 +77,12 @@ internal static partial class OoxMarkupCompatibilityTests
     {
         XNamespace c = OoxNamespaces.ChartNamespace;
         XDocument document = Load($$"""
-            <c:chartSpace xmlns:c="{{c}}" xmlns:mc="{{Mc}}" xmlns:c14="{{OoxNamespaces.ChartStyle2010Namespace}}" mc:Ignorable="c14">
-              <c14:style val="109"/>
+            <c:chartSpace xmlns:c="{{c}}" xmlns:mc="{{Mc}}" xmlns:c14="{{OoxNamespaces.ChartStyle2010Namespace}}"
+              xmlns:e="urn:extension" mc:Ignorable="c14 e" mc:ProcessContent="e:box">
+              <mc:AlternateContent>
+                <mc:Choice Requires="c"><e:box><c14:style val="109"/></e:box></mc:Choice>
+                <mc:Fallback><c14:style val="110"/></mc:Fallback>
+              </mc:AlternateContent>
               <c14:box><c:style val="7"/></c14:box>
               <mc:AlternateContent><mc:Choice Requires="c14"><c:style val="8"/></mc:Choice>
                 <mc:Fallback><c:style val="2"/></mc:Fallback></mc:AlternateContent>

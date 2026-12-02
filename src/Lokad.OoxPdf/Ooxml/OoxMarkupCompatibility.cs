@@ -120,12 +120,14 @@ internal static class OoxMarkupCompatibility
             if (element.Name == compatibility + "AlternateContent")
             {
                 unrecognized |= HasUnrecognizedMustUnderstand(element);
-                XElement? selected = element.Elements(compatibility + "Choice").FirstOrDefault(IsUnderstoodChoice);
+                XElement? owner = GetProjectedParent(element);
+                XElement? selected = element.Elements(compatibility + "Choice")
+                    .FirstOrDefault(choice => IsUnderstoodChoice(choice, owner, parentOf));
                 if (selected is null)
                 {
                     selected = element.Element(compatibility + "Fallback");
                     if (selected is null) { element.Remove(); return; }
-                    PreservePreferredChartGalleryStyle(element, selected);
+                    PreservePreferredChartGalleryStyle(element, selected, owner);
                 }
                 unrecognized |= HasUnrecognizedMustUnderstand(selected);
                 VisitTransparentChildren(selected, element.Parent);
@@ -205,10 +207,10 @@ internal static class OoxMarkupCompatibility
             element.Name.Namespace == OoxNamespaces.Chart2013Namespace && OoxXml.IsOwnedChartRangeLabelExtension(element, parentOf) ||
             // The direct gallery scalar is already supported independently of
             // the remaining c14 vocabulary and its AlternateContent fallback.
-            element.Parent?.Name == OoxNamespaces.ChartNamespace + "chartSpace" &&
-                !element.HasElements && ReadChartGalleryStyleValue(element) is not null ||
+            !element.HasElements && ReadChartGalleryStyleValue(element) is not null &&
+                parentOf(element)?.Name == OoxNamespaces.ChartNamespace + "chartSpace" ||
             element.Name.Namespace == OoxNamespaces.Office2010WordDrawingNamespace &&
-                IsWordAnchorPercentageOffset(element, GetAnchorPositionOwner(element))) { return false; }
+                IsWordAnchorPercentageOffset(element, parentOf(element), parentOf)) { return false; }
         bool ignorable = false;
         XNamespace compatibility = OoxNamespaces.MarkupCompatibilityNamespace;
         // Resolve inherited declarations at their owner, before any wrapper is
@@ -301,9 +303,8 @@ internal static class OoxMarkupCompatibility
         wrapper.ReplaceWith(children);
     }
 
-    private static void PreservePreferredChartGalleryStyle(XElement alternate, XElement fallback)
+    private static void PreservePreferredChartGalleryStyle(XElement alternate, XElement fallback, XElement? chartSpace)
     {
-        XElement? chartSpace = alternate.Parent;
         if (chartSpace?.Name != OoxNamespaces.ChartNamespace + "chartSpace")
         {
             return;
@@ -340,35 +341,26 @@ internal static class OoxMarkupCompatibility
         int.TryParse((string?)element.Attribute("val"), out int value) && value is >= 101 and <= 148
             ? value : null;
 
-    private static XElement? GetAnchorPositionOwner(XElement offset)
-    {
-        XElement? parent = offset.Parent;
-        XNamespace compatibility = OoxNamespaces.MarkupCompatibilityNamespace;
-        return parent?.Name == compatibility + "Choice" && parent.Parent?.Name == compatibility + "AlternateContent"
-            ? parent.Parent.Parent
-            : parent;
-    }
-
-    private static bool IsWordAnchorPercentageOffset(XElement offset, XElement? position)
+    private static bool IsWordAnchorPercentageOffset(XElement offset, XElement? position, Func<XElement, XElement?> parentOf)
     {
         XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
-        if (offset.HasElements || position is null || position.Parent?.Name != wp + "anchor") return false;
+        if (offset.HasElements || position is null || parentOf(position)?.Name != wp + "anchor") return false;
         return offset.Name == OoxNamespaces.Office2010WordDrawingNamespace + "pctPosHOffset" && position.Name == wp + "positionH" ||
             offset.Name == OoxNamespaces.Office2010WordDrawingNamespace + "pctPosVOffset" && position.Name == wp + "positionV";
     }
 
-    private static bool IsWordAnchorPercentageChoice(XElement choice)
+    private static bool IsWordAnchorPercentageChoice(XElement choice, XElement? owner, Func<XElement, XElement?> parentOf)
     {
         // The positioning scalar is understood. Other content in wp14 still
         // uses the ordinary markup-compatibility choice and fallback rules.
         using var elements = choice.Elements().GetEnumerator();
         if (!elements.MoveNext()) return false;
         XElement offset = elements.Current;
-        return !elements.MoveNext() && IsWordAnchorPercentageOffset(offset, GetAnchorPositionOwner(offset)) &&
+        return !elements.MoveNext() && IsWordAnchorPercentageOffset(offset, owner, parentOf) &&
             OoxXml.TryParsePercentage(offset.Value, out _);
     }
 
-    private static bool IsUnderstoodChoice(XElement choice)
+    private static bool IsUnderstoodChoice(XElement choice, XElement? owner, Func<XElement, XElement?> parentOf)
     {
         string requires = (string?)choice.Attribute("Requires") ?? string.Empty;
         string[] prefixes = requires.Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
@@ -381,7 +373,7 @@ internal static class OoxMarkupCompatibility
         {
             XNamespace? required = choice.GetNamespaceOfPrefix(prefix);
             if (!UnderstoodNamespaces.Contains(required?.NamespaceName ?? string.Empty) &&
-                !(required == OoxNamespaces.Office2010WordDrawingNamespace && IsWordAnchorPercentageChoice(choice)))
+                !(required == OoxNamespaces.Office2010WordDrawingNamespace && IsWordAnchorPercentageChoice(choice, owner, parentOf)))
             {
                 return false;
             }

@@ -368,13 +368,14 @@ internal static partial class OoxMarkupCompatibilityTests
               xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
               xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart"
               mc:Ignorable="e" mc:ProcessContent="e:box">
-              <e:box><c:chartSpace><mc:AlternateContent>
+              <e:box><c:chartSpace><e:box><mc:AlternateContent>
                 <mc:Choice Requires="c14"><c14:style val="108"/></mc:Choice>
                 <mc:Fallback><c:style val="2"/></mc:Fallback>
-              </mc:AlternateContent></c:chartSpace></e:box>
+              </mc:AlternateContent></e:box></c:chartSpace></e:box>
             </w:document>
             """);
         TestAssert.Equal<int?>(108, OoxMarkupCompatibility.ReadPreferredChartGalleryStyle(document.Root?.Elements().Single()));
+        TestAssert.Equal("2", document.Descendants(OoxNamespaces.ChartNamespace + "style").Single().Attribute("val")?.Value);
     }
 
     public static void CompatibilityNormalizationHonorsCancellationDuringUnwrap()
