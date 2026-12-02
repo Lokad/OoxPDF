@@ -51,6 +51,7 @@ internal sealed partial class PptxRenderer
         {
             "rightArrow" => CreateRightArrowPoints(x, y, width, height, adjustments),
             "chevron" => CreateChevronPoints(x, y, width, height, adjustments),
+            "triangle" => CreateTrianglePoints(x, y, width, height, adjustments),
             _ => ResolvePresetPolygonFactory(preset)?.Invoke(x, y, width, height) ?? []
         };
         return points.Length != 0;
@@ -62,7 +63,6 @@ internal sealed partial class PptxRenderer
     {
         return preset switch
         {
-            "triangle" => CreateTrianglePoints,
             "rtTriangle" => CreateRightTrianglePoints,
             "diamond" => CreateDiamondPoints,
             "pentagon" => CreatePentagonPoints,
@@ -86,11 +86,13 @@ internal sealed partial class PptxRenderer
         };
     }
 
-    private static (double X, double Y)[] CreateTrianglePoints(double x, double y, double width, double height)
+    private static (double X, double Y)[] CreateTrianglePoints(double x, double y, double width, double height,
+        IReadOnlyDictionary<string, double>? adjustments)
     {
+        double apexRatio = ReadClampedPolygonAdjustment(adjustments, "adj", 100000d) / 100000d;
         return
         [
-            (x + width / 2d, y + height),
+            (x + width * apexRatio, y + height),
             (x + width, y),
             (x, y)
         ];
@@ -362,7 +364,7 @@ internal sealed partial class PptxRenderer
     private static (double X, double Y)[] CreateRightArrowPoints(double x, double y, double width, double height,
         IReadOnlyDictionary<string, double>? adjustments)
     {
-        double shaftAdjustment = Math.Clamp(ReadPolygonAdjustment(adjustments, "adj1"), 0d, 100000d);
+        double shaftAdjustment = ReadClampedPolygonAdjustment(adjustments, "adj1", 100000d);
         double halfShaft = height * (shaftAdjustment / 200000d);
         double headDepth = ReadHorizontalPresetInset(width, height, adjustments, "adj2");
         double shaftBottom = y + (height / 2d - halfShaft);
@@ -385,15 +387,16 @@ internal sealed partial class PptxRenderer
     {
         // ECMA-376 defines both insets in short-side units, with the full width as the limit.
         double shortSide = Math.Min(width, height);
-        double adjustment = Math.Max(0d, ReadPolygonAdjustment(adjustments, guide));
+        double adjustment = ReadClampedPolygonAdjustment(adjustments, guide);
         return shortSide > 0d ? Math.Min(width, shortSide * (adjustment / 100000d)) : 0d;
     }
 
-    private static double ReadPolygonAdjustment(IReadOnlyDictionary<string, double>? adjustments, string guide)
+    private static double ReadClampedPolygonAdjustment(IReadOnlyDictionary<string, double>? adjustments, string guide,
+        double maximum = double.PositiveInfinity)
     {
         const double defaultAdjustment = 50000d;
         double value = ReadPresetGeometryGuide(adjustments, guide, defaultAdjustment);
-        return double.IsFinite(value) ? value : defaultAdjustment;
+        return Math.Clamp(double.IsFinite(value) ? value : defaultAdjustment, 0d, maximum);
     }
 
     private static (double X, double Y)[] CreateLeftArrowPoints(double x, double y, double width, double height)

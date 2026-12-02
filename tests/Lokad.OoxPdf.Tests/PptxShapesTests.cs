@@ -1599,6 +1599,22 @@ internal static partial class PptxShapesTests
         }
     }
 
+    public static void PptxTriangleAdjustmentsKeepAuthoredPaintContours()
+    {
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-shape-adjust-port-b.pptx"),
+            "05D06ABE069A7698B68B7AAE5802DC60AB4B3077AD3BB22AD374E4B2E2911E50");
+        using var input = TestFixtures.CreateZipPackage(source);
+        PdfPage page = PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
+        string content = Regex.Replace(page.Content, @"\s+", " ");
+        // Both independently observed contours use the same PDF y-up frame as the fixture.
+        foreach (string contour in new[] { "624 320 m 732 224 l 612 224 l h", "900 320 m 912 224 l 792 224 l h" })
+        {
+            TestAssert.Contains(contour + " f*", content);
+            TestAssert.Contains(contour + " S", content);
+        }
+        PdfContentValidator.ValidatePage(page, 0, default);
+    }
+
     private static void AssertThemedPresetPaintOutline(string fixture, string sha256, IFontResolver resolver,
         (double X, double Y)[] points)
     {
