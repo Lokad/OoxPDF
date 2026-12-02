@@ -14,7 +14,7 @@ def checkpoint(path):
     return int(match[1])
 
 
-def prepare(stage, check_local):
+def prepare(stage, check_local, revision=None):
     stage_number = checkpoint(stage)
     stage = physical(stage)
     manifest = read(physical(stage / "transfer-inputs.json"))
@@ -28,7 +28,12 @@ def prepare(stage, check_local):
         font_directory = physical(Path(portable["PortableWorkdir"]) / "Fonts")
         require(portable["Fonts"] and all(checked(font).parent == font_directory for font in portable["Fonts"]),
                 "Portable fonts must be pinned in the selected working directory")
-    revision = git("rev-parse", "HEAD").decode().strip()
+    head = git("rev-parse", "HEAD").decode().strip()
+    if revision is None:
+        revision = head
+    else:
+        require(re.fullmatch(r"[0-9a-f]{40}", revision), "Expected a full Git revision")
+        git("merge-base", "--is-ancestor", revision, head)
     proof = manifest["Qualification"]
     qualification = read(checked(proof))
     runtime = qualification["Runtime"]
@@ -105,6 +110,7 @@ def prepare(stage, check_local):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", type=Path)
+    parser.add_argument("--revision", help="Exact source commit to bind, defaulting to HEAD")
     parser.add_argument("--check-local", action="store_true", help="Verify the local witnesses without writing receipts")
     args = parser.parse_args()
-    prepare(args.stage, args.check_local)
+    prepare(args.stage, args.check_local, args.revision)
