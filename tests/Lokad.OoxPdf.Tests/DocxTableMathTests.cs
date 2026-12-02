@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text.Json;
 using System.Security.Cryptography;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Pdf;
@@ -11,6 +12,71 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxTableMathTests
 {
+    public static void DocxZeroDxaPreferredTableWidthPreservesComposedFooter()
+    {
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        const string part = "word/footer1.xml";
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        var automatic = renderer.RenderPagesAsync(Read("auto", "0"), diagnostics.Add, default).ToBlockingEnumerable().ToArray();
+        var zeroDiagnostics = new List<OoxPdfDiagnostic>();
+        var zero = renderer.RenderPagesAsync(Read("dxa", "0"), zeroDiagnostics.Add, default).ToBlockingEnumerable().ToArray();
+
+        TestAssert.True(automatic.Length >= 2, "The composed report exercises repeated footer content.");
+        TestAssert.Equal(automatic.Length, zero.Length);
+        TestAssert.True(diagnostics.SequenceEqual(zeroDiagnostics), "Zero width preserves automatic layout diagnostics.");
+
+        for (int pageIndex = 0; pageIndex < automatic.Length; pageIndex++)
+        {
+            var expected = automatic[pageIndex];
+            var actual = zero[pageIndex];
+            string footerMath = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(actual,
+                usePageCoordinates: true, honorActualText: false, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
+                .Where(show => show.Y < actual.Height / 5d).Select(show => show.Text)).Normalize(NormalizationForm.FormKC);
+            TestAssert.Contains("ratetimeratetime", footerMath);
+            TestAssert.True(DocxNoteClippingTests.ReadPhysicalPaintFrames(actual).Any(frame =>
+                frame.Block.EndsWith(" Do", StringComparison.Ordinal) &&
+                frame.Transform.M11 == 36f && frame.Transform.M22 == 18f &&
+                frame.Transform.M32 < actual.Height / 5d &&
+                frame.Transform.M31 >= frame.Clip.X && frame.Transform.M31 + 36f <= frame.Clip.X + frame.Clip.Width &&
+                frame.Transform.M32 >= frame.Clip.Y && frame.Transform.M32 + 18f <= frame.Clip.Y + frame.Clip.Height),
+                "The full-size footer picture remains inside the footer table's wide clip.");
+            TestAssert.Equal(expected.Content, actual.Content);
+            TestAssert.Equal(expected.Images.Count, actual.Images.Count);
+            TestAssert.True(expected.Annotations.SequenceEqual(actual.Annotations),
+                "Zero width preserves automatic layout links on their original pages.");
+        }
+
+        AssertWidth("dxa", "0", 0d, DocxTableWidthKind.Auto, null);
+        AssertWidth(null, "0", 0d, DocxTableWidthKind.Auto, null);
+        AssertWidth("dxa", "9360", 468d, DocxTableWidthKind.Dxa, 468d);
+        AssertWidth("dxa", "0.001pt", 0d, DocxTableWidthKind.Dxa, 0d);
+        AssertWidth("pct", "0", null, DocxTableWidthKind.Auto, null);
+        AssertWidth("dxa", "0.00%", null, DocxTableWidthKind.Auto, null);
+        AssertWidth("pct", "0.001%", null, DocxTableWidthKind.Percent, null);
+        AssertWidth("pct", "4750", null, DocxTableWidthKind.Percent, null);
+        AssertWidth("pct", "invalid", null, DocxTableWidthKind.Percent, null);
+
+        void AssertWidth(string? type, string width, double? points, DocxTableWidthKind effectiveKind, double? effectivePoints)
+        {
+            var sourcePart = Read(type, width).EquationParts.Single(source => source.PartName == "/" + part);
+            var table = sourcePart.BodyElements.OfType<DocxTableElement>().Single().Table;
+            TestAssert.Equal(type, table.PreferredWidthType);
+            TestAssert.Equal(width, table.PreferredWidthValue);
+            TestAssert.Equal(points, table.PreferredWidthPoints);
+            TestAssert.Equal((effectiveKind, effectivePoints), table.EffectivePreferredWidth);
+        }
+
+        static DocxDocument Read(string? type, string width) => DocxInlineCompositionTests.ReadMutation(
+            "Composition/composed-static-cell-report", mode, false, false, (xml, w, _) =>
+            {
+                var preferredWidth = xml.Descendants(w + "tblPr").Single().Element(w + "tblW")!;
+                preferredWidth.SetAttributeValue(w + "type", type);
+                preferredWidth.SetAttributeValue(w + "w", width);
+            }, partOverride: part);
+    }
+
     public static void DocxPercentageTableWidthSpellingsKeepFormulasOnPaper()
     {
         foreach (string owner in new[] { "table", "cell", "table-style" })

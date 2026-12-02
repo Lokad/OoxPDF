@@ -31,7 +31,24 @@ internal sealed record DocxTable(
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
     public DocxTextAlignment Alignment { get; init; }
 
-    public DocxTableWidthKind PreferredWidthKind => ParseTableWidthKind(PreferredWidthType, PreferredWidthValue);
+    public (DocxTableWidthKind Kind, double? Points) EffectivePreferredWidth
+    {
+        get
+        {
+            var kind = ParseTableWidthKind(PreferredWidthType, PreferredWidthValue);
+            // Word treats a zero tblW as automatic. Keep nonzero authored measures
+            // that round to zero on their existing fixed or percentage path.
+            if (PreferredWidthValue is { } value && value.AsSpan().IndexOfAnyInRange('1', '9') < 0 &&
+                (kind == DocxTableWidthKind.Percent
+                    ? TryReadPercentWidth(value, out int fiftieths) && fiftieths == 0
+                    : PreferredWidthPoints == 0d))
+            {
+                return (DocxTableWidthKind.Auto, null);
+            }
+
+            return (kind, PreferredWidthPoints);
+        }
+    }
 
     public static DocxTableWidthKind ParseTableWidthKind(string? type, string? value = null)
     {

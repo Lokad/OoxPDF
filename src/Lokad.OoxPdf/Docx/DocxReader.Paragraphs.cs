@@ -2070,10 +2070,30 @@ internal sealed partial class DocxReader
     private static string? ReadRefFieldBookmark(string? instruction)
     {
         ReadOnlySpan<char> operandAndSwitch = ReadSpacedFieldArgument(instruction, "REF");
-        if (operandAndSwitch.Length <= 2 || !operandAndSwitch.EndsWith(@"\h", StringComparison.OrdinalIgnoreCase) ||
-            !char.IsWhiteSpace(operandAndSwitch[^3])) return null;
+        // MERGEFORMAT preserves formatting when the result is updated. It can
+        // sit on either side of the link switch without changing saved paint.
+        bool trailingMergeFormat = RemoveMergeFormat(ref operandAndSwitch);
+        if (!RemoveTrailingToken(ref operandAndSwitch, @"\h")) return null;
+        if (!trailingMergeFormat) RemoveMergeFormat(ref operandAndSwitch);
+        return ReadFieldBookmarkOperand(operandAndSwitch);
 
-        return ReadFieldBookmarkOperand(operandAndSwitch[..^2].TrimEnd());
+        static bool RemoveMergeFormat(ref ReadOnlySpan<char> argument)
+        {
+            var remaining = argument;
+            if (!RemoveTrailingToken(ref remaining, "MERGEFORMAT") || !RemoveTrailingToken(ref remaining, @"\*"))
+                return false;
+            argument = remaining;
+            return true;
+        }
+
+        static bool RemoveTrailingToken(ref ReadOnlySpan<char> argument, ReadOnlySpan<char> token)
+        {
+            int start = argument.Length - token.Length;
+            if (start <= 0 || !char.IsWhiteSpace(argument[start - 1]) ||
+                !argument[start..].Equals(token, StringComparison.OrdinalIgnoreCase)) return false;
+            argument = argument[..start].TrimEnd();
+            return true;
+        }
     }
 
     private static ReadOnlySpan<char> ReadSpacedFieldArgument(string? instruction, ReadOnlySpan<char> opcode)

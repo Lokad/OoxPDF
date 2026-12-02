@@ -2503,16 +2503,23 @@ internal static partial class DocxCommentsTests
         TestAssert.True(Math.Abs(nextX - shows[1].X) < 0.04d, "The next face must follow the actual emitted advance.");
         TestAssert.True(Math.Abs(balloon.Height - 12.61d) < 0.02d, "A qualified mixed-face line needs single-row geometry.");
 
-        var baselineComment = comment with
+        foreach (var tail in new[]
         {
-            Runs = [comment.Runs[0], comment.Runs[1] with { VerticalAlignmentValue = "baseline" }]
-        };
-        var baselineDocument = document with
+            comment.Runs[1] with { VerticalAlignmentValue = "baseline" },
+            comment.Runs[1] with { HighlightValue = "none" }
+        })
         {
-            RelatedStories = [story with { BodyElements = [new DocxParagraphElement(baselineComment)] }]
-        };
-        PdfPage baselinePage = renderer.RenderPagesAsync(baselineDocument, null, CancellationToken.None).ToBlockingEnumerable().Single();
-        TestAssert.Equal(page.Content, baselinePage.Content);
+            var equivalentComment = comment with { Runs = [comment.Runs[0], tail] };
+            var equivalentDocument = document with
+            {
+                RelatedStories = [story with { BodyElements = [new DocxParagraphElement(equivalentComment)] }]
+            };
+            PdfPage equivalentPage = renderer.RenderPagesAsync(equivalentDocument, null, CancellationToken.None).ToBlockingEnumerable().Single();
+            TestAssert.Equal(page.Content, equivalentPage.Content);
+        }
+        foreach (string value in new[] { "yellow", "unrecognized" })
+            TestAssert.True(!DocxBalloonParagraphPolicy.IsPlainBalloonParagraphRun(comment.Runs[1] with { HighlightValue = value }),
+                "Visible or unrecognized highlighting retains the existing fallback.");
 
         foreach (bool bold in new[] { true, false })
         {

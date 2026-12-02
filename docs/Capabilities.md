@@ -56,6 +56,7 @@ Table-wide center and right alignment use the owning container for ordinary
 left-to-right tables. Direct properties override table styles, including
 cell borders authored as `start` or `end`. Mixed row alignment, joined table
 fragments and right-to-left table layout remain approximate.
+Zero preferred table width uses automatic sizing.
 An authored row height without a rule is a minimum height.
 Direct `w:hideMark` suppresses an empty end marker's line in an ordinary
 unmerged cell. A preceding paragraph keeps its text and paragraph spacing.
@@ -128,8 +129,9 @@ Floating charts, SmartArt, OLE, macros, external images and general Word field
 execution are unsupported. Supported counters are computed; other fields retain
 usable stored results rather than executing arbitrary instructions.
 Bookmark-only `HYPERLINK` and `REF <bookmark> \h` fields can link stored text
-to an internal target. Complex fields require complete result runs within a
-paragraph. Other hyperlink instructions keep their stored results.
+to an internal target. A REF link can include one `\* MERGEFORMAT` switch.
+Complex fields require complete result runs within a paragraph. Other hyperlink
+instructions keep their stored results.
 `PAGE` follows section restarts and decimal or Roman section formatting.
 Roman numerals support values from 1 through 3999.
 `NUMPAGES` reports the number of physical pages.

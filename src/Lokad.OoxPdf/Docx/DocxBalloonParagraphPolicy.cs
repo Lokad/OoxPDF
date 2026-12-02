@@ -39,7 +39,7 @@ internal static class DocxBalloonParagraphPolicy
     internal static bool IsPlainBalloonParagraphRun(DocxTextRun run) =>
         !run.Bold && !run.Italic && !run.Underline && !run.Strike && !run.DoubleStrike &&
         !run.AllCaps && !run.SmallCaps && !run.Hidden && (run.VerticalAlignmentValue is null or "baseline") &&
-        run.HighlightValue is null && run.ShadingFillHex is null && run.CharacterSpacingPoints == 0d &&
+        run.HasNoTextHighlight && run.ShadingFillHex is null && run.CharacterSpacingPoints == 0d &&
         run.FieldKind is null && (run.ColorHex is null || run.ColorHex == "000000");
 
     internal static bool IsWordCompatibleBalloonParagraphSpacing(DocxParagraphSpacing spacing) =>

@@ -1770,9 +1770,10 @@ internal sealed partial class DocxLayoutEngine
         double fallbackTableWidth = table.HasExplicitGrid && gridTableWidth > 0d ? gridTableWidth : tableAvailableWidth;
         double ResolveTargetTableWidth()
         {
+            var (widthKind, widthPoints) = table.EffectivePreferredWidth;
             double? ResolvePreferredTableWidth()
             {
-                if (table.PreferredWidthPoints is { } points)
+                if (widthPoints is { } points)
                 {
                     return points * fixedScale;
                 }
@@ -1793,7 +1794,7 @@ internal sealed partial class DocxLayoutEngine
                         ResolveTableCellBorderContentInset(lastCell, "right", fixedScale);
                 }
         
-                if (table.PreferredWidthKind == DocxTableWidthKind.Percent &&
+                if (widthKind == DocxTableWidthKind.Percent &&
                     DocxTable.TryReadPercentWidth(table.PreferredWidthValue, out int fiftiethsPercent))
                 {
                     double normalPercentageWidth = tableAvailableWidth * fiftiethsPercent / 5000d;
@@ -1810,7 +1811,7 @@ internal sealed partial class DocxLayoutEngine
             }
 
             double preferredWidth = ResolvePreferredTableWidth() ?? fallbackTableWidth;
-            return table.PreferredWidthKind is DocxTableWidthKind.Dxa or DocxTableWidthKind.Percent
+            return widthKind is DocxTableWidthKind.Dxa or DocxTableWidthKind.Percent
                 ? Math.Max(1d, preferredWidth)
                 : Math.Min(tableAvailableWidth, preferredWidth);
         }
@@ -2190,7 +2191,7 @@ internal sealed partial class DocxLayoutEngine
         double totalContentInset = contentInsets.Sum();
         // Nested blocks do not yet expose intrinsic width here. Preserve their
         // existing width floor rather than shrinking around unmeasured content.
-        if (!hasUnmeasuredBlocks && table.PreferredWidthKind == DocxTableWidthKind.Auto && table.PreferredWidthPoints is not > 0d)
+        if (!hasUnmeasuredBlocks && table.EffectivePreferredWidth is (DocxTableWidthKind.Auto, not > 0d))
         {
             if (totalContent + totalContentInset <= availableTableWidth)
             {

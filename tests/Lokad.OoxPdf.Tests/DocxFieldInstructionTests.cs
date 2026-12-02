@@ -415,6 +415,8 @@ internal static class DocxFieldInstructionTests
         const string south = "CacheSouth";
         const string ordinaryCode = " REF CacheNorth ";
         const string linkCode = @" REF CacheNorth \h ";
+        const string formattedLinkCode = @" REF CacheNorth \h \* MERGEFORMAT ";
+        const string leadingFormatLinkCode = " ref CacheNorth \\*\tmergeformat \\H ";
         const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
         var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
             OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
@@ -428,17 +430,24 @@ internal static class DocxFieldInstructionTests
         TestAssert.Equal(0, ordinary.Page.Annotations.Count);
         foreach (bool complex in new[] { false, true })
         {
-            var linkedField = Render(linkCode, complex: complex);
-            TestAssert.Equal(expected, linkedField.Page.Annotations.Single());
-            AssertSamePaint(linkedField);
+            foreach (string instruction in new[] { linkCode, formattedLinkCode, leadingFormatLinkCode })
+            {
+                var linkedField = Render(instruction, complex: complex);
+                TestAssert.Equal(expected, linkedField.Page.Annotations.Single());
+                AssertSamePaint(linkedField);
+            }
 
-            var insideOuterLink = Render(linkCode, existingAnchor: south, complex: complex);
+            var insideOuterLink = Render(formattedLinkCode, existingAnchor: south, complex: complex);
             TestAssert.Equal(outer.Page.Annotations.Single(), insideOuterLink.Page.Annotations.Single());
             AssertSamePaint(insideOuterLink);
 
             foreach (var fallback in new[]
             {
                 Render(@" REF CacheNorth \h \x ", complex: complex),
+                Render(@" REF CacheNorth \* MERGEFORMAT ", complex: complex),
+                Render(@" REF CacheNorth \h \* CHARFORMAT ", complex: complex),
+                Render(@" REF CacheNorth \h \h \* MERGEFORMAT ", complex: complex),
+                Render(@" REF CacheNorth \* MERGEFORMAT \h \* MERGEFORMAT ", complex: complex),
                 Render(@" REF MissingBookmark \h ", complex: complex),
                 Render(linkCode, nestedInField: true, complex: complex),
             })

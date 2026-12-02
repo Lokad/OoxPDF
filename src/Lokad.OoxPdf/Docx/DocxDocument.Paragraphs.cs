@@ -545,6 +545,7 @@ internal sealed record DocxTextRun(
     {
     }
     public DocxRunFonts Fonts { get; init; } = DocxRunFonts.Empty;
+    public bool HasNoTextHighlight => HighlightValue is null or "none";
     public bool ForceComplexScript { get; init; }
     public string? KerningMinimumHalfPointsValue { get; init; }
     public bool PairKerningEnabled { get; init; } = true;
