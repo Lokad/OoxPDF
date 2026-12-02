@@ -346,9 +346,11 @@ internal sealed partial class DocxReader
         int cellIndex,
         int rowCount,
         int cellCount,
-        bool leadingRowEmphasis)
+        bool leadingRowEmphasis,
+        out string? conditionalVerticalAlignment)
     {
         DocxTableCellStyle resolved = tableStyle.Cell;
+        conditionalVerticalAlignment = null;
         IEnumerable<string> regions = conditionalFormat?.IsDefined == true
             ? EnumerateTableStyleRegions(conditionalFormat)
             : EnumerateTableStyleRegions(tableLook, tableStyle.Table.RowBandSize, tableStyle.Table.ColumnBandSize, rowIndex, cellIndex, rowCount, cellCount, tableStyle.ConditionalRegions.ContainsKey("firstRow"), tableStyle.ConditionalRegions.ContainsKey("firstCol"), tableStyle.ConditionalRegions.ContainsKey("lastRow"), tableStyle.ConditionalRegions.ContainsKey("lastCol"), leadingRowEmphasis);
@@ -364,6 +366,7 @@ internal sealed partial class DocxReader
             if (tableStyle.ConditionalRegions.TryGetValue(region, out DocxTableConditionalStyle style))
             {
                 resolved = resolved.Merge(style.Cell);
+                conditionalVerticalAlignment = style.Cell.VerticalAlignmentValue ?? conditionalVerticalAlignment;
             }
         }
 

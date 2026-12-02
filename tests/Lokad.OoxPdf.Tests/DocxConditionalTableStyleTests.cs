@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Ooxml;
+using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -96,6 +97,61 @@ internal static class DocxConditionalTableStyleTests
         TestAssert.Equal("top", cell.VerticalAlignmentValue);
         TestAssert.True(run.Bold && run.Italic,
             "Leading formatting overrides conflicting properties while retaining independent trailing properties.");
+    }
+
+    public static void DocxConditionalTableStylesApplyVerticalAlignmentAcrossRow()
+    {
+        string source = TestFixtures.PublicCasePath("docx-omml-table-frame-align-center.docx");
+        TestAssert.Equal("0E7BB19F6A84C071CD5FF1F7332496AA1452965393A125E9FB2B8A0D50219AFF",
+            Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(source))));
+
+        var direct = ReadAlignment(conditional: false);
+        var conditional = ReadAlignment(conditional: true);
+        var cells = conditional.Tables.Single().Rows.Single().Cells;
+        TestAssert.Equal("top", cells[0].VerticalAlignmentValue);
+        TestAssert.Equal("center", cells[1].VerticalAlignmentValue);
+
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true),
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        PdfPage expected = renderer.RenderPagesAsync(direct, null, default).ToBlockingEnumerable().Single();
+        PdfPage actual = renderer.RenderPagesAsync(conditional, null, default).ToBlockingEnumerable().Single();
+        TestAssert.True(DocxCommentsTests.ReadEmbeddedGlyphTextShows(expected, usePageCoordinates: true,
+            honorActualText: false, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal)).Any(),
+            "The centered control paints its formula.");
+        TestAssert.Equal(expected.Content, actual.Content);
+
+        var conflicting = ReadAlignment(conditional: true, conflicting: true).Tables.Single().Rows.Single().Cells;
+        TestAssert.Equal("center", conflicting[0].VerticalAlignmentValue);
+        TestAssert.Equal("bottom", conflicting[1].VerticalAlignmentValue);
+
+        DocxDocument ReadAlignment(bool conditional, bool conflicting = false) => Read(source, (document, styles) =>
+        {
+            const string styleId = "RowAlignmentProbe";
+            XElement table = document.Descendants(W + "tbl").Single();
+            XElement tableProperties = table.Element(W + "tblPr")!;
+            tableProperties.AddFirst(AlignmentProperty("tblStyle", styleId));
+            tableProperties.Add(new XElement(W + "tblLook",
+                new XAttribute(W + "firstColumn", "1"), new XAttribute(W + "lastColumn", conflicting ? "1" : "0"),
+                new XAttribute(W + "firstRow", "0"), new XAttribute(W + "lastRow", "0"),
+                new XAttribute(W + "noHBand", "1"), new XAttribute(W + "noVBand", "1")));
+            var cellProperties = table.Descendants(W + "tcPr").ToArray();
+            if (!conflicting) cellProperties[0].Add(AlignmentProperty("vAlign", "top"));
+            if (conditional) cellProperties[1].Element(W + "vAlign")!.Remove();
+
+            var style = new XElement(W + "style", new XAttribute(W + "type", "table"),
+                new XAttribute(W + "styleId", styleId), new XAttribute(W + "customStyle", "1"),
+                AlignmentProperty("name", "Row Alignment Probe"),
+                new XElement(W + "tcPr", AlignmentProperty("vAlign", "top")));
+            if (conditional) style.Add(Region("firstCol", "center"));
+            if (conflicting) style.Add(Region("lastCol", "bottom"));
+            styles.Root!.Add(style);
+        });
+
+        static XElement AlignmentProperty(string name, string value) =>
+            new(W + name, new XAttribute(W + "val", value));
+
+        static XElement Region(string name, string alignment) => new(W + "tblStylePr",
+            new XAttribute(W + "type", name), new XElement(W + "tcPr", AlignmentProperty("vAlign", alignment)));
     }
 
     private static void AssertOfficeFills(DocxDocument document, JsonElement control)

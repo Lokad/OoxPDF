@@ -161,6 +161,8 @@ internal sealed partial class DocxReader
                 List<DocxTableColumnBookmark>? nextRowBookmarks = null;
                 var bookmarkEndBoundaries = sourceRow.BookmarkEndBoundaries;
                 int followingCell = 0;
+                string? rowConditionalVerticalAlignment = null;
+                bool conflictingConditionalVerticalAlignment = false;
                 // An end inside this cell can close an interval deferred to a
                 // later one. A bookmark already placed in this cell keeps its target.
                 Action<string> recordCellBookmarkEnd = id =>
@@ -190,7 +192,13 @@ internal sealed partial class DocxReader
                     AddRevision(cellRevisions, cellSource.Revision);
                     AddRevisions(cellRevisions, ReadPropertyChangeRevisions(cellProperties));
                     DocxTableCellConditionalFormat? conditionalFormat = ReadTableConditionalFormat(cellProperties);
-                    DocxTableCellStyle conditionalStyle = ResolveTableCellStyle(tableStyle, rowLook, conditionalFormat, rowIndex, cellIndex, rowCount, cellElements.Count, leadingRowEmphasis);
+                    DocxTableCellStyle conditionalStyle = ResolveTableCellStyle(tableStyle, rowLook, conditionalFormat,
+                        rowIndex, cellIndex, rowCount, cellElements.Count, leadingRowEmphasis, out string? conditionalVerticalAlignment);
+                    if (conditionalVerticalAlignment is not null)
+                    {
+                        rowConditionalVerticalAlignment ??= conditionalVerticalAlignment;
+                        conflictingConditionalVerticalAlignment |= rowConditionalVerticalAlignment != conditionalVerticalAlignment;
+                    }
                     followingCell = cellIndex + 1;
                     IReadOnlyList<DocxBodyElement> cellBodyElements = ReadTableCellBodyElements(
                         cellSource,
@@ -216,10 +224,7 @@ internal sealed partial class DocxReader
                     string? fill = (string?)shading?.Attribute(WordprocessingNamespace + "fill") ?? conditionalStyle.FillHex;
                     string? shadingValue = (string?)shading?.Attribute(WordprocessingNamespace + "val") ?? conditionalStyle.ShadingValue;
                     string? shadingColor = (string?)shading?.Attribute(WordprocessingNamespace + "color") ?? conditionalStyle.ShadingColor;
-                    string? verticalAlignment = (string?)cellProperties
-                        ?.Element(WordprocessingNamespace + "vAlign")
-                        ?.Attribute(WordprocessingNamespace + "val")
-                        ?? conditionalStyle.VerticalAlignmentValue;
+                    string? verticalAlignment = ReadDirectCellVerticalAlignment(cellProperties) ?? conditionalStyle.VerticalAlignmentValue;
                     var cellWidth = ReadPreferredWidth(cellProperties?.Element(WordprocessingNamespace + "tcW"));
                     XElement? verticalMerge = cellProperties?.Element(WordprocessingNamespace + "vMerge");
                     XElement? noWrap = cellProperties?.Element(WordprocessingNamespace + "noWrap");
@@ -313,6 +318,21 @@ internal sealed partial class DocxReader
                         UsesFixedRowLayout = usesFixedRowLayout,
                         HasUnmatchedVerticalMerge = unmatchedMerge
                     });
+                }
+
+                // Word applies conditional vAlign to the whole row. Keep the existing
+                // per-cell cascade when different cells resolve conflicting conditions.
+                if (!conflictingConditionalVerticalAlignment && cells.Count > 1 &&
+                    rowConditionalVerticalAlignment is "top" or "center" or "bottom")
+                {
+                    for (int cellIndex = 0; cellIndex < cells.Count; cellIndex++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (cells[cellIndex].VerticalAlignmentValue == rowConditionalVerticalAlignment) continue;
+                        XElement? properties = cellElements[cellIndex].Scope.Element.Element(WordprocessingNamespace + "tcPr");
+                        if (ReadDirectCellVerticalAlignment(properties) is null)
+                            cells[cellIndex] = cells[cellIndex] with { VerticalAlignmentValue = rowConditionalVerticalAlignment };
+                    }
                 }
 
                 // A grid omission can leave a selected column unoccupied for this row.
@@ -760,6 +780,9 @@ internal sealed partial class DocxReader
         return elements;
     }
 
+
+    private static string? ReadDirectCellVerticalAlignment(XElement? cellProperties) =>
+        (string?)cellProperties?.Element(WordprocessingNamespace + "vAlign")?.Attribute(WordprocessingNamespace + "val");
 
     private static DocxTableCellMargins ReadTableCellMargins(XElement? cellProperties)
     {
