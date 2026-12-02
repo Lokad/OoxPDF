@@ -269,6 +269,8 @@ internal static class TestCatalog
     // These stay in the portable suite without entering the DOCX milestone.
     private static string PortableCompositionGroup(string name) => name switch
     {
+        nameof(PortableRenderingTests.PptxInvalidParagraphLevelsKeepShapeAndCellContent) or
+        nameof(PortableRenderingTests.PptxInvalidCharacterSpacingKeepsInheritedSpacingAndContent) or
         nameof(PortableRenderingTests.PortableRenderingPptxJustificationPreservesWordAndGlyphGeometry) or
         nameof(PortableRenderingTests.PortableRenderingPptxPreservesCompositeChartAndText) or
         nameof(PortableRenderingTests.PortableRenderingOperationsDecksKeepCompleteLegendsAndPictures) or
