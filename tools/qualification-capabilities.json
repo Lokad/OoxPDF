@@ -154,6 +154,7 @@
   ],
   "pptx-effect-color-owners": [
     "PptxDrawingMlPresetFillsMatchNumericPaint",
+    "=PptxOuterShadowThemeReferenceKeepsShapeAndPicturePaint",
     "PptxEffectColorFormsKeepPaintAcrossSupportedOwners",
     "PptxEffectColorFallbacksPreserveMissingPaintAndRecolorPolicy",
     "=PptxEffectRasterStorageRefundsOnCompletionRefusalAndCancellation",

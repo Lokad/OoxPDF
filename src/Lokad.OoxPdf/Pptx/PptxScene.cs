@@ -480,7 +480,7 @@ internal sealed partial class PptxSceneBuilder
             HasPictureAudio(),
             sampling.HasTile,
             line,
-            TryReadOuterShadow(shapeProperties, theme, colorMap, out PptxSceneOuterShadow outerShadow) ? outerShadow : default,
+            ReadDrawingOuterShadow(picture, shapeProperties, theme, colorMap),
             ReadPresetGeometry(shapeProperties),
             ReadPresetAdjustments(shapeProperties),
             shapeProperties?.Element(DrawingNamespace + "custGeom") is not null)

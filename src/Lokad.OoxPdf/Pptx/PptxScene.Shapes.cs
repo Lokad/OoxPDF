@@ -68,7 +68,7 @@ internal sealed partial class PptxSceneBuilder
             ReadShapePictureFill(shapeProperties, package, relationships, theme, colorMap),
             HasUnsupportedAlpha(shapeProperties),
             TryReadGlow(shapeProperties, theme, colorMap, out PptxSceneGlow glow) ? glow : default,
-            TryReadOuterShadow(shapeProperties, theme, colorMap, out PptxSceneOuterShadow outerShadow) ? outerShadow : default,
+            ReadDrawingOuterShadow(shape, shapeProperties, theme, colorMap),
             ReadEffects(shapeProperties),
             line,
             ReadLineEnd(explicitLine, lineReference.Style, "headEnd"),

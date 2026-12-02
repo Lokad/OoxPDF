@@ -42,9 +42,26 @@ internal sealed partial class PptxSceneBuilder
         return false;
     }
 
-    internal static bool TryReadOuterShadow(XElement? shapeProperties, PptxTheme theme, PptxColorMap colorMap, out PptxSceneOuterShadow shadow)
+    private static PptxSceneOuterShadow ReadDrawingOuterShadow(
+        XElement drawing, XElement? shapeProperties, PptxTheme theme, PptxColorMap colorMap)
     {
-        XElement? outerShadow = shapeProperties
+        XElement? owner = shapeProperties;
+        XElement? reference = null;
+        // A local effect list, including an empty one, overrides the theme effect.
+        if (owner?.Element(DrawingNamespace + "effectLst") is null &&
+            owner?.Element(DrawingNamespace + "effectDag") is null)
+        {
+            reference = drawing.Element(PresentationNamespace + "style")?.Element(DrawingNamespace + "effectRef");
+            theme.TryGetEffectStyle(PptxFormatSchemeResolver.ReadIndex(reference), out owner);
+        }
+
+        return TryReadOuterShadow(owner, theme, colorMap, out PptxSceneOuterShadow shadow, reference) ? shadow : default;
+    }
+
+    internal static bool TryReadOuterShadow(XElement? owner, PptxTheme theme, PptxColorMap colorMap,
+        out PptxSceneOuterShadow shadow, XElement? placeholderColorContainer = null)
+    {
+        XElement? outerShadow = owner
             ?.Element(DrawingNamespace + "effectLst")
             ?.Element(DrawingNamespace + "outerShdw");
         if (outerShadow is null)
@@ -53,7 +70,8 @@ internal sealed partial class PptxSceneBuilder
             return false;
         }
 
-        if (PptxColorResolver.TryReadSolidColorWithAlpha(outerShadow, theme, colorMap, out RgbColor color, out double alpha))
+        if (PptxColorResolver.TryReadSolidColorWithAlpha(outerShadow, theme, colorMap, placeholderColorContainer,
+            out RgbColor color, out double alpha))
         {
             double blurRadius = OoxUnits.EmuToPoints(OoxXml.ParseOptionalLong(outerShadow, "blurRad", 0));
             double distance = OoxUnits.EmuToPoints(OoxXml.ParseOptionalLong(outerShadow, "dist", 0));

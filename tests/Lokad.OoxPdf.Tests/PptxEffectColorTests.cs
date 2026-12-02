@@ -1,3 +1,4 @@
+using System.Text;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Ooxml;
@@ -129,6 +130,71 @@ internal static class PptxEffectColorTests
             """);
         XElement blip = recolor.Descendants(a + "blip").Single();
         TestAssert.Equal(PptxSceneImageRecolorKind.None, PptxSceneBuilder.ReadImageRecolor(blip, PptxTheme.Empty, PptxColorMap.Default).Kind);
+    }
+
+    public static void PptxOuterShadowThemeReferenceKeepsShapeAndPicturePaint()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        const string themePart = "ppt/theme/theme1.xml";
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var shapeParts = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-12-shadow-diagnostic.pptx"),
+            "BF54A4A643268983CB756592C59EFE817299081B6C7EDF916ADD625921392436");
+        XElement sourceShape = XDocument.Parse(Encoding.UTF8.GetString(shapeParts[slidePart])).Descendants(p + "sp").Single();
+        XElement sourceEffects = sourceShape.Element(p + "spPr")!.Element(a + "effectLst")!;
+        XElement sourceStyle = sourceShape.Element(p + "style")!;
+        var pictureParts = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-07-image-alpha.pptx"),
+            "98352E06FB01A461126D858D080F5C1761D9A9BB9FFB8F25D371A2FEB5C6F940");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (bool picture in new[] { false, true })
+        {
+            PdfPage local = Render(referenceIndex: 0, localEffects: sourceEffects);
+            PdfPage themed = Render(referenceIndex: 2);
+            PdfPage themedPlaceholder = Render(referenceIndex: 2, usePlaceholderColor: true);
+            PdfPage absent = Render(referenceIndex: 0);
+            PdfPage explicitEmpty = Render(referenceIndex: 2, localEffects: new XElement(a + "effectLst"));
+
+            TestAssert.Equal(absent.Images.Count + 1, local.Images.Count);
+            TestAssert.Contains("/" + local.Images[0].ResourceName + " Do", local.Content);
+            TestAssert.True(TestFixtures.InflateZlib(TestAssert.NotNull(local.Images[0].Image.Alpha)).Any(value => value > 0),
+                "The shadow paints visible mask samples.");
+            TestAssert.True(local.ExtGStates.Any(state => state.FillAlpha == .4d), "The shadow keeps its authored opacity.");
+            TestAssert.True(HasSamePaint(local, themed), "Changing the effect owner preserves the shadow and original drawing paint.");
+            TestAssert.True(HasSamePaint(local, themedPlaceholder), "The effect reference supplies the placeholder color.");
+            TestAssert.True(HasSamePaint(absent, explicitEmpty), "An empty local list blocks the theme shadow.");
+
+            PdfPage Render(int referenceIndex, XElement? localEffects = null, bool usePlaceholderColor = false)
+            {
+                var parts = new Dictionary<string, byte[]>(picture ? pictureParts : shapeParts, StringComparer.Ordinal);
+                PptxInheritanceFixture.Edit(parts, themePart, theme =>
+                {
+                    var effect = new XElement(sourceEffects);
+                    if (usePlaceholderColor)
+                    {
+                        XElement color = effect.Descendants(a + "srgbClr").Single();
+                        color.ReplaceWith(new XElement(a + "schemeClr", new XAttribute("val", "phClr"), color.Elements()));
+                    }
+                    theme.Descendants(a + "effectStyleLst").Single().Elements(a + "effectStyle").ElementAt(1)
+                        .Element(a + "effectLst")!.ReplaceWith(effect);
+                });
+                PptxInheritanceFixture.Edit(parts, slidePart, slide =>
+                {
+                    XElement drawing = slide.Descendants(p + (picture ? "pic" : "sp")).Single();
+                    var properties = drawing.Element(p + "spPr")!;
+                    properties.Element(a + "effectLst")?.Remove();
+                    if (localEffects is not null) properties.Add(new XElement(localEffects));
+                    var style = new XElement(sourceStyle);
+                    var reference = style.Element(a + "effectRef")!;
+                    reference.SetAttributeValue("idx", referenceIndex);
+                    if (usePlaceholderColor)
+                        reference.ReplaceNodes(new XElement(a + "srgbClr", new XAttribute("val", "000000")));
+                    drawing.Element(p + "style")?.Remove();
+                    properties.AddAfterSelf(style);
+                });
+                using var input = TestFixtures.CreateZipPackage(parts);
+                return PptxTests.RenderSingleSlidePage(input, resolver);
+            }
+        }
     }
 
     public static void PptxEffectRasterStorageRefundsOnCompletionRefusalAndCancellation()
