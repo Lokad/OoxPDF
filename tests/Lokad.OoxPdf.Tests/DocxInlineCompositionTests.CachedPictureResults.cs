@@ -158,31 +158,31 @@ internal static partial class DocxInlineCompositionTests
             var renderer = new DocxRenderer(resolver, mode, CachedMathGeometry(mode));
             PdfPage[] smallMark = RenderEndCellMarker(renderer, mode, 2, null, withBookmark: true, out var smallDiagnostics);
             PdfPage[] hiddenMark = RenderEndCellMarker(renderer, mode, 168, true, withBookmark: true, out var hiddenDiagnostics);
+            PdfPage smallHiddenMark = RenderEndCellMarker(renderer, mode, 2, true, withBookmark: true, out _).Single();
+            PdfPage plainHiddenMark = RenderEndCellMarker(renderer, mode, 168, true, withBookmark: false, out _).Single();
             TestAssert.Equal(1, smallMark.Length);
             TestAssert.True(hiddenMark.Length == 1, $"A hidden bookmark-only marker must keep the following prose on page one in {mode}.");
-            var expected = smallMark[0];
             var actual = hiddenMark[0];
             TestAssert.Contains(following, DocxPageFootnoteNumberingTests.DecodeText(actual));
-            TestAssert.True(ReadPaint(expected).SequenceEqual(ReadPaint(actual)),
+            TestAssert.True(ReadPaint(plainHiddenMark).SequenceEqual(ReadPaint(actual)),
                 $"Both fractions and the following prose retain their visible positions in {mode}.");
             TestAssert.Equal("ratetimeratetime", string.Concat(ReadPaint(actual, mathOnly: true)
                 .Select(show => show.Text)).Normalize(NormalizationForm.FormKC));
-            TestAssert.Equal(ReadPictureBounds(expected).Single().Bounds, ReadPictureBounds(actual).Single().Bounds);
+            TestAssert.Equal(ReadPictureBounds(plainHiddenMark).Single().Bounds, ReadPictureBounds(actual).Single().Bounds);
             TestAssert.True(hiddenDiagnostics.SequenceEqual(smallDiagnostics), "The bookmark does not add a rendering diagnostic.");
 
-            var expectedLink = expected.Annotations.Single(link => link.Destination is not null);
+            var expectedLink = smallHiddenMark.Annotations.Single(link => link.Destination is not null);
             var actualLink = actual.Annotations.Single(link => link.Destination is not null);
             TestAssert.True(actualLink.Width > 0d && actualLink.Height > 0d, "The following prose keeps a visible-sized link hitbox.");
-            TestAssert.Equal((expectedLink.X, expectedLink.Y, expectedLink.Width, expectedLink.Height),
-                (actualLink.X, actualLink.Y, actualLink.Width, actualLink.Height));
-            var expectedDestination = expectedLink.Destination!.Value;
+            TestAssert.Equal(expectedLink, actualLink);
+            TestAssert.True(ReadPaint(smallHiddenMark).SequenceEqual(ReadPaint(actual)),
+                "A hidden marker's size has no influence on visible positions.");
             var actualDestination = actualLink.Destination!.Value;
             TestAssert.Equal(0, actualDestination.PageIndex);
-            TestAssert.Equal(expectedDestination.PageIndex, actualDestination.PageIndex);
-            TestAssert.True(expectedDestination.Left is { } expectedLeft && actualDestination.Left is { } actualLeft &&
-                Math.Abs(expectedLeft - actualLeft) < .1d && expectedDestination.Top is { } expectedTop &&
-                actualDestination.Top is { } actualTop && Math.Abs(expectedTop - actualTop) < .1d,
-                $"The link targets the placed cell insertion point in {mode}, independent of the hidden marker's ascent.");
+            var markedCell = DocxParagraphShadingTests.ReadRectangles(actual.Content).Single(rect => rect.Color == "F8CC83");
+            TestAssert.True(actualDestination.Left is { } left && left >= markedCell.X - 3.001d && left <= markedCell.X + .001d &&
+                actualDestination.Top is { } top && top >= markedCell.Y && top <= markedCell.Y + markedCell.Height,
+                $"The link targets the marked second cell's placed entry in {mode}.");
         }
 
         const OoxPdfDocxMarkupMode final = OoxPdfDocxMarkupMode.Final;
@@ -221,7 +221,8 @@ internal static partial class DocxInlineCompositionTests
             var row = table.Element(w + "tr")!;
             row.Element(w + "tc")!.Element(w + "tcPr")!.Element(w + "tcW")!.SetAttributeValue(w + "w", 7920);
             var cellProperties = new XElement(w + "tcPr",
-                new XElement(w + "tcW", new XAttribute(w + "w", 1440), new XAttribute(w + "type", "dxa")));
+                new XElement(w + "tcW", new XAttribute(w + "w", 1440), new XAttribute(w + "type", "dxa")),
+                new XElement(w + "shd", new XAttribute(w + "val", "clear"), new XAttribute(w + "fill", "F8CC83")));
             if (hideMark == true) cellProperties.Add(new XElement(w + "hideMark"));
             if (hideMark == false) cellProperties.Add(new XElement(w + "hideMark", new XAttribute(w + "val", "off")));
             var marker = new XElement(w + "p", new XElement(w + "pPr",
