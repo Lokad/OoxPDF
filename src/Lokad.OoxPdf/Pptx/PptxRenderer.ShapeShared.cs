@@ -48,6 +48,9 @@ internal sealed partial class PptxRenderer
             case "moon":
                 AppendMoonPath(graphics, x, y, width, height, adjustments);
                 return true;
+            case "leftBrace":
+                AppendLeftBracePath(graphics, x, y, width, height, adjustments);
+                return true;
             case "donut":
                 double shortSide = Math.Min(width, height);
                 double inset = ReadShortSidePresetInset(shortSide, shortSide / 2d, adjustments, "adj", shortSide / 4d);
@@ -97,6 +100,29 @@ internal sealed partial class PptxRenderer
         if (remainder < 0d)
             AppendEllipseParameterArcSegment(graphics, innerCenter, middleY, radiusX, radiusY, start + firstSweep, remainder, moveToStart: false);
         graphics.ClosePath();
+    }
+
+    private static void AppendLeftBracePath(PdfGraphicsBuilder graphics, double x, double y, double width, double height,
+        IReadOnlyDictionary<string, double>? adjustments)
+    {
+        // The ECMA-376 guide limits the curves to the shorter side of the notch.
+        double notchDepth = height * (ReadClampedPolygonAdjustment(adjustments, "adj2", 100000d) / 100000d);
+        double shortSide = Math.Min(width, height);
+        double maxRadiusY = Math.Min(notchDepth, height - notchDepth) / 2d;
+        double radiusY = ReadShortSidePresetInset(shortSide, maxRadiusY, adjustments, "adj1", Math.Min(maxRadiusY, shortSide * 0.08333d));
+        double radiusX = width / 2d;
+        double right = x + width;
+        double top = y + height;
+        double notchY = top - notchDepth;
+        double quarterTurn = Math.PI / 2d;
+
+        AppendEllipseParameterArcSegment(graphics, right, y + radiusY, radiusX, radiusY, quarterTurn, quarterTurn, moveToStart: true);
+        graphics.LineTo(x + radiusX, notchY - radiusY);
+        AppendEllipseParameterArcSegment(graphics, x, notchY - radiusY, radiusX, radiusY, 0d, -quarterTurn, moveToStart: false);
+        AppendEllipseParameterArcSegment(graphics, x, notchY + radiusY, radiusX, radiusY, quarterTurn, -quarterTurn, moveToStart: false);
+        graphics.LineTo(x + radiusX, top - radiusY);
+        AppendEllipseParameterArcSegment(graphics, right, top - radiusY, radiusX, radiusY, Math.PI, quarterTurn, moveToStart: false);
+        // Fill and clip operators implicitly close the path. The stroke stays open.
     }
 
     private static void StrokeShapePatternFill(

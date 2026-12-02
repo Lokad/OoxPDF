@@ -280,7 +280,7 @@
     "=PptxChevronAdjustmentsSharePaintOutline",
     "=PptxAuthoredShapeAdjustmentsKeepPaintContours",
     "=PptxPentagonHorizontalGuidesSharePaintContour",
-    "=PptxAuthoredMoonThicknessSharesTheCurvedContour",
+    "=PptxAuthoredCurvedPresetsKeepPaintContours",
     "PptxSyntheticShapesProduceDrawingOperators",
     "PptxSyntheticFilledStrokedShapeRepeatsSlideClipBeforeFill",
     "PptxThemeOutlineMatchesAnEquivalentLocalOutline",

@@ -205,6 +205,7 @@ Decimal starts at zero work under the ordinary section rules. The special
   use the authored horizontal guide with the preset vertical proportions.
   Five-point star contours use the authored inner radius and the preset scale
   ratios. Crescents use the authored thickness for vector fill and outline.
+  Left braces retain their authored notch and open outline.
   Ordinary ring shapes retain their authored inner hole for vector paint.
 - Horizontal table rows can grow to fit text. A merged cell's measured height
   applies across its full row span. Following rows keep their declared heights

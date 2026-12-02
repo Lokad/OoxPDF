@@ -1658,13 +1658,12 @@ internal static partial class PptxShapesTests
         PdfContentValidator.ValidatePage(page, 0, default);
     }
 
-    public static void PptxAuthoredMoonThicknessSharesTheCurvedContour()
+    public static void PptxAuthoredCurvedPresetsKeepPaintContours()
     {
-        using var input = File.OpenRead(TestFixtures.PublicCasePath("pptx-ladder-06-shape-adjust-port-d.pptx"));
-        TestAssert.Equal("A842512CEBA99FCA3F32819155ACD46D5A7AE4136669FF3F81BC50CAA3D05957",
-            Convert.ToHexString(SHA256.HashData(input)));
-        input.Position = 0;
-        PdfPage page = PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-shape-adjust-port-d.pptx"),
+            "A842512CEBA99FCA3F32819155ACD46D5A7AE4136669FF3F81BC50CAA3D05957");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        PdfPage page = Render();
         string content = Regex.Replace(page.Content, @"\s+", " ");
         const string cubic = @"(?: [-0-9.]+){6} c";
         // These are the first inner-arc endpoints in the retained PowerPoint PDF.
@@ -1678,7 +1677,41 @@ internal static partial class PptxShapesTests
                 "The inner curve must preserve the authored crescent thickness.");
             TestAssert.Contains(fill.Groups["path"].Value + " S", content);
         }
+
+        // PowerPoint fills the brace to its starting point and strokes the open contour.
+        const string controls = @"(?: [-0-9.]+){4}";
+        string[] braces =
+        [
+            $"585 275 m{controls} 545 283 c 545 406.4 l{controls} 505 414.4 c{controls} 545 422.4 c 545 437 l{controls} 585 445 c",
+            $"730 275 m{controls} 690 300.6 c 690 342.9 l{controls} 650 368.5 c{controls} 690 394.1 c 690 419.4 l{controls} 730 445 c"
+        ];
+        foreach (string brace in braces)
+        {
+            Match fill = Regex.Match(content, $@"(?<path>{brace}) f\*");
+            TestAssert.True(fill.Success, "The brace must keep the authored notch and curved endpoints.");
+            TestAssert.Contains(fill.Groups["path"].Value + " S", content);
+        }
         PdfContentValidator.ValidatePage(page, 0, default);
+
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        PptxInheritanceFixture.Edit(source, "ppt/slides/slide1.xml", slide =>
+        {
+            var guides = slide.Descendants(a + "prstGeom").First(geometry => (string?)geometry.Attribute("prst") == "leftBrace")
+                .Descendants(a + "gd").ToArray();
+            guides.Single(guide => (string?)guide.Attribute("name") == "adj1").Remove();
+            guides.Single(guide => (string?)guide.Attribute("name") == "adj2").SetAttributeValue("fmla", "val 2000");
+        });
+        PdfPage limited = Render();
+        string limitedContent = Regex.Replace(limited.Content, @"\s+", " ");
+        TestAssert.True(Regex.IsMatch(limitedContent, $"585 275 m{controls} 545 276.7 c 545 439.9 l{controls} 505 441.6 c"),
+            "The default curve radius must fit a notch near the top edge.");
+        PdfContentValidator.ValidatePage(limited, 0, default);
+
+        PdfPage Render()
+        {
+            using var input = TestFixtures.CreateZipPackage(source);
+            return PptxTests.RenderSingleSlidePage(input, resolver);
+        }
     }
 
     private static void AssertThemedPresetPaintOutline(string fixture, string sha256, IFontResolver resolver,
