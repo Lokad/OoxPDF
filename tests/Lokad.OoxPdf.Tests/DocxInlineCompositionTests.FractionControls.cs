@@ -114,35 +114,40 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
-    public static void DocxMathDisabledControlDirectionPreservesStyledCellFraction()
+    public static void DocxMathDisabledScriptControlsPreserveStyledCellFraction()
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
             var renderer = MathContentControlRenderer(mode);
-            var (ordinary, ordinaryDiagnostics) = Render(null);
-            var (disabled, disabledDiagnostics) = Render("0");
-            AssertMathContentControlPages(ordinary, disabled);
-            TestAssert.True(ordinaryDiagnostics.SequenceEqual(disabledDiagnostics),
-                "Disabled control direction preserves the existing diagnostic disposition.");
-            var fraction = ReadMath(disabled.Single());
-            TestAssert.Equal(4, fraction.Length);
-            TestAssert.Equal("x+2y", string.Concat(fraction).Normalize(NormalizationForm.FormKC));
-
-            foreach (string value in new[] { "1", "invalid" })
+            var (ordinary, ordinaryDiagnostics) = Render();
+            foreach (string property in new[] { "rtl", "cs" })
             {
-                var (fallback, diagnostics) = Render(value);
-                var page = fallback.Single();
-                TestAssert.Equal(0, ReadMath(page).Length);
-                TestAssert.True(diagnostics.Any(diagnostic => diagnostic.Id == "DOCX_UNSUPPORTED_EQUATION"),
-                    "Active and malformed control direction retain the existing unsupported equation fallback.");
-                PortableRenderingTests.ReadPaintedSourceLabels(page, ["Before inline", "after equation."]);
+                var (disabled, disabledDiagnostics) = Render(property);
+                AssertMathContentControlPages(ordinary, disabled);
+                TestAssert.True(ordinaryDiagnostics.SequenceEqual(disabledDiagnostics),
+                    "Disabling a script control preserves the existing diagnostic disposition: " + property);
+                var fraction = ReadMath(disabled.Single());
+                TestAssert.Equal(4, fraction.Length);
+                TestAssert.Equal("x+2y", string.Concat(fraction).Normalize(NormalizationForm.FormKC));
+
+                foreach (var (value, unknownAttribute) in new[] { ("1", false), ("invalid", false), ("0", true) })
+                {
+                    var (fallback, diagnostics) = Render(property, value, unknownAttribute);
+                    var page = fallback.Single();
+                    TestAssert.Equal(0, ReadMath(page).Length);
+                    TestAssert.True(diagnostics.Any(diagnostic => diagnostic.Id == "DOCX_UNSUPPORTED_EQUATION"),
+                        "Active and malformed script controls retain the existing unsupported equation fallback: " + property);
+                    PortableRenderingTests.ReadPaintedSourceLabels(page, ["Before inline", "after equation."]);
+                }
             }
 
-            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(string? value)
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(string? property = null, string value = "0",
+                bool unknownAttribute = false)
             {
                 var document = ReadMutation("CompositionProbes/fraction-control-style-24", mode, false, false,
-                    value is null ? null : (xml, w, math) => xml.Descendants(math + "ctrlPr").Single().Element(w + "rPr")!
-                        .Add(new XElement(w + "rtl", new XAttribute(w + "val", value))));
+                    property is null ? null : (xml, w, math) => xml.Descendants(math + "ctrlPr").Single().Element(w + "rPr")!
+                        .Add(new XElement(w + property, new XAttribute(w + "val", value),
+                            unknownAttribute ? new XAttribute(w + "unknown", "1") : null)));
                 var diagnostics = new List<OoxPdfDiagnostic>();
                 return (renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray(), diagnostics);
             }
