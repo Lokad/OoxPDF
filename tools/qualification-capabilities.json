@@ -35,6 +35,7 @@
     "DocxFontSlotsKeepSourceOffsetsAndLinkRevisionOwnership",
     "DocxFontSlotsKeepEquivalentDeclarationsTogether",
     "DocxFontSlotsResolveDeclaredThemesAndMissingSlotFallbacks",
+    "=DocxFontSlotsReadComplexScriptThemeAndMatchExplicitFace",
     "DocxFontSlotsMeasureAndPaintJoinedSplitTextAcrossContainers",
     "DocxLockedFieldsUseBooleanLocksAndStoredFormatting",
     "DocxLockedFieldsSurviveCellsStaticStoriesAndCancellation",
@@ -2070,7 +2071,8 @@
     "DocxInlineCompositionNumberingMarksRequireActualSourceOwners",
     "DocxDeletedParagraphMarksRequireConsumedRevisionOwners",
     "DocxParagraphMarkDeletionKeepsEquationRevisionScope",
-    "PortableRenderingNumberingMarkDecorationsKeepSourceOwners"
+    "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
+    "PortableRenderingNumberingMarkDecorationsKeepVisibleMarkers"
   ],
   "docx-paragraph-mark-ownership": [
     "DocxParagraphMarkDeletionKeepsEquationRevisionScope",
@@ -2099,7 +2101,8 @@
     "DocxNumberedBreakContinuationsKeepRevisedMathContent",
     "PortableRenderingMarkFormattingBalloonsKeepSourceOwners",
     "PortableRenderingNumberingMarkOwnersKeepVisibleContent",
-    "PortableRenderingNumberingMarkDecorationsKeepSourceOwners",
+    "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
+    "PortableRenderingNumberingMarkDecorationsKeepVisibleMarkers",
     "DocxInlineCompositionNumberingMarkOwnersKeepVisibleContent",
     "DocxInlineCompositionMarkFormattingBalloonsMatchIndependentWord",
     "DocxInlineCompositionFormattingBalloonDescriptionsMatchIndependentWord",
@@ -2150,7 +2153,8 @@
     "DocxNumberedBreakContinuationsKeepRevisedMathContent",
     "DocxInlineCompositionNumberingMarksRequireActualSourceOwners",
     "PortableRenderingNumberingMarkOwnersKeepVisibleContent",
-    "PortableRenderingNumberingMarkDecorationsKeepSourceOwners",
+    "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
+    "PortableRenderingNumberingMarkDecorationsKeepVisibleMarkers",
     "DocxInlineCompositionNumberingMarkOwnersKeepVisibleContent",
     "DocxCellColumnsKeepCompleteParagraphSourcesBeforePreparation",
     "DocxCellInlinePagesKeepCompleteParagraphSourcesBeforePreparation",
@@ -2201,7 +2205,8 @@
     "DocxNumberedBreakContinuationsKeepRevisedMathContent",
     "DocxInlineCompositionNumberingMarksRequireActualSourceOwners",
     "PortableRenderingNumberingMarkOwnersKeepVisibleContent",
-    "PortableRenderingNumberingMarkDecorationsKeepSourceOwners",
+    "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
+    "PortableRenderingNumberingMarkDecorationsKeepVisibleMarkers",
     "DocxInlineCompositionNumberingMarkOwnersKeepVisibleContent",
     "DocxCellColumnsKeepCompleteParagraphSourcesBeforePreparation",
     "DocxCellInlinePagesKeepCompleteParagraphSourcesBeforePreparation",
@@ -8861,6 +8866,7 @@
   "docx-natural-table-capacity": [
     "DocxReviewTable",
     "DocxReviewWrappedTable",
+    "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
     "PortableRendering",
     "DocxWordCompatibleAllMarkupScalesKeepNextParagraphEstimate",
     "DocxWordCompatibleAllMarkupScalesKeepNextTableEstimate",
@@ -8919,6 +8925,7 @@
     "DocxNativeAlignedStaticFrames",
     "DocxNativeScaledStaticFrames",
     "DocxTableMath",
+    "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
     "PortableRendering"
   ],
   "docx-equation-inspection": [
@@ -9025,6 +9032,7 @@
     "DocxRendererEmitsPlacedEndnoteInternalHyperlinkDestinations"
   ],
   "docx-comment-initials": [
+    "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
     "PortableRendering",
     "DocxAllMarkupRendererDrawsCommentBalloons",
     "DocxWordCompatibleAllMarkupOmitsInlineCommentMarkerLabels",
@@ -9039,6 +9047,7 @@
     "DocxWordCompatibleAllMarkupKeepsReplyMetadataWithoutPrintedSeparators"
   ],
   "docx-math-intrinsic-width": [
+    "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
     "PortableRendering",
     "DocxInlineCompositionAutofit",
     "DocxAutofit",
@@ -9055,6 +9064,7 @@
     "DocxTableMath"
   ],
   "docx-math-row-boundary": [
+    "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
     "PortableRendering",
     "DocxInlineCompositionMathTableTailAdmissionMatchesWordBoundaryControls",
     "DocxTableMath",
@@ -9084,7 +9094,8 @@
     "=PortableRenderingNumberedExplicitMathRetainsAuthoredRowOwnership",
     "=PortableRenderingNumberingCounterPaintsKeepVisibleContent",
     "=PortableRenderingNumberingContinuationKeepsVisibleContent",
-    "=PortableRenderingNumberingMarkDecorationsKeepSourceOwners",
+    "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
+    "=PortableRenderingNumberingMarkDecorationsKeepVisibleMarkers",
     "=PortableRenderingNumberingMarkOwnersKeepVisibleContent",
     "=PortableRenderingListLabelFamiliesKeepSourceOwners",
     "=PortableRenderingSingleMathAnnotationsPreserveFrames",
@@ -9123,6 +9134,7 @@
     "DocxSupportedNumberingFirstLineIndentDoesNotEmitIndentDiagnostic"
   ],
   "docx-inline-operator-breaking": [
+    "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
     "PortableRendering",
     "DocxInlineCompositionLiteral",
     "DocxInlineCompositionBookmarkAndRunSplitting",
@@ -11052,7 +11064,7 @@
   "docx-numbering-mark-decoration": [
     "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
     "=DocxInlineCompositionNumberingMarkDecorationsRenderAcrossStories",
-    "=PortableRenderingNumberingMarkDecorationsKeepSourceOwners",
+    "=PortableRenderingNumberingMarkDecorationsKeepVisibleMarkers",
     "=DocxInlineCompositionUnchangedListDecorationsMatchIndependentWord",
     "=PortableRenderingUnchangedListDecorationsKeepSourceOwners",
     "=DocxInlineCompositionListLabelsKeepTextRevisionFormattingOwners",
@@ -11402,9 +11414,10 @@
     "DocxReviewRevisionInk",
     "PortableRenderingRevisionAuthorInk",
     "DocxInlineCompositionNumberingCounterPaintsMatchIndependentWord",
+    "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
     "DocxInlineCompositionNumberingMarkDecorationsRenderAcrossStories",
     "PortableRenderingNumberingCounterPaintsKeepVisibleContent",
-    "PortableRenderingNumberingMarkDecorationsKeepSourceOwners",
+    "PortableRenderingNumberingMarkDecorationsKeepVisibleMarkers",
     "PortableRenderingBrokenLiteralsSurviveCellAndStaticPlacement",
     "PortableRenderingInlineLiteralOperatorBreakPreservesContent"
   ],
@@ -11420,8 +11433,9 @@
     "DocxCoveredRunsSkipFallbackProgramLoads",
     "DocxInlineCompositionCommentsPreserveMathematicsAndCaptions",
     "DocxInlineCompositionCommentHighlightsMatchIndependentSelectionBounds",
+    "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
     "DocxInlineCompositionNumberingMarkDecorationsRenderAcrossStories",
-    "PortableRenderingNumberingMarkDecorationsKeepSourceOwners",
+    "PortableRenderingNumberingMarkDecorationsKeepVisibleMarkers",
     "DocxInlineCompositionMarkFormattingBalloons",
     "PortableRenderingMarkFormattingBalloons",
     "PortableRenderingBrokenLiteralsSurviveCellAndStaticPlacement",
@@ -11477,8 +11491,9 @@
     "DocxCoveredRunsSkipFallbackProgramLoads",
     "DocxInlineCompositionCommentsPreserveMathematicsAndCaptions",
     "DocxInlineCompositionCommentHighlightsMatchIndependentSelectionBounds",
+    "=DocxInlineCompositionNumberingMarkDecorationsKeepActualSourceOwners",
     "DocxInlineCompositionNumberingMarkDecorationsRenderAcrossStories",
-    "PortableRenderingNumberingMarkDecorationsKeepSourceOwners",
+    "PortableRenderingNumberingMarkDecorationsKeepVisibleMarkers",
     "DocxInlineCompositionMarkFormattingBalloons",
     "PortableRenderingMarkFormattingBalloons",
     "PortableRenderingBrokenLiteralsSurviveCellAndStaticPlacement",

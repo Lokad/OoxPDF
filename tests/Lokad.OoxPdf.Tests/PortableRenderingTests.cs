@@ -695,8 +695,8 @@ internal static partial class PortableRenderingTests
     public static void PortableRenderingNumberingCounterPaintsKeepVisibleContent() =>
         DocxInlineCompositionTests.CheckNumberingCounterContent(new PinnedResolver(mathFont: true));
 
-    public static void PortableRenderingNumberingMarkDecorationsKeepSourceOwners() =>
-        DocxInlineCompositionTests.CheckNumberingMarkDecorations(new PinnedResolver(mathFont: true), render: true);
+    public static void PortableRenderingNumberingMarkDecorationsKeepVisibleMarkers() =>
+        DocxInlineCompositionTests.CheckNumberingMarkDecorationPaint(new PinnedResolver(mathFont: true));
 
     public static void PortableRenderingNumberingMarkOwnersKeepVisibleContent() =>
         DocxInlineCompositionTests.CheckNumberingMarkContent(new PinnedResolver(mathFont: true));
