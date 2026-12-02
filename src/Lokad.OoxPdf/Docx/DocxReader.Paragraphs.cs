@@ -1487,6 +1487,12 @@ internal sealed partial class DocxReader
                 if (field is not null)
                 {
                     EmitPendingFieldPlaceholder(field, currentSourceRunIndex, position.Offset, position.Order);
+                    if (!field.HasSeparate && field.NestingDepth == 0 && !field.PlaceholderEmitted &&
+                        ReadHyperlinkFieldBookmark(field.Instruction.ToString()) is { } bookmark)
+                    {
+                        field.BookmarkResult = (bookmark, currentSourceRunIndex, runs.Count, hyperlinkSpans.Count, fieldReferences.Count);
+                    }
+                    else field.BookmarkResult = null;
                     field.HasSeparate = true;
                     field.InResult = true;
                     field.EnsureTextSpan(runs.Count, runs.Sum(run => run.Text.Length));
@@ -1505,8 +1511,25 @@ internal sealed partial class DocxReader
 
                 EmitPendingFieldPlaceholder(field, currentSourceRunIndex, position.Offset, position.Order);
                 complexFieldStack.RemoveAt(complexFieldStack.Count - 1);
+                AddComplexBookmarkResult(field, fieldChar, currentSourceRunIndex);
                 AddComplexFieldReference(field, null, null);
             }
+        }
+
+        void AddComplexBookmarkResult(DocxComplexFieldState field, XElement endMarker, int endRun)
+        {
+            if (field.BookmarkResult is not { } result || field.ResultRunCount == 0 ||
+                field.PublishedReference is not null || hyperlinkSpans.Count != result.LinkCount ||
+                fieldReferences.Count != result.FieldCount || runs.Count - result.FirstTextRun != field.ResultRunCount)
+                return;
+
+            // Text link spans use complete source runs. Fields with label text
+            // packed into their boundary runs retain the existing stored result.
+            int first = runs[result.FirstTextRun].SourceRunIndex;
+            int last = runs[^1].SourceRunIndex;
+            if (first <= result.SeparatorRun || last >= endRun) return;
+            AddHyperlinkSpan(endMarker, first, last - first + 1, result.FirstTextRun, field.ResultRunCount,
+                null, null, hyperlinkSpans, relationships, bookmark: result.Bookmark);
         }
 
         void FinalizeOpenComplexFields(bool continueInNextFragment)
@@ -1942,6 +1965,19 @@ internal sealed partial class DocxReader
 
     private static string? ReadSimpleHyperlinkFieldBookmark(XElement field, string? instruction, CancellationToken token)
     {
+        if (ReadHyperlinkFieldBookmark(instruction) is not { } bookmark) return null;
+        // Existing links and nested field results keep their own source owners.
+        foreach (XElement child in field.Descendants())
+        {
+            token.ThrowIfCancellationRequested();
+            if (child.Name == WordprocessingNamespace + "hyperlink" || child.Name == WordprocessingNamespace + "fldSimple" ||
+                child.Name == WordprocessingNamespace + "fldChar") return null;
+        }
+        return bookmark;
+    }
+
+    private static string? ReadHyperlinkFieldBookmark(string? instruction)
+    {
         const string opcode = "HYPERLINK";
         ReadOnlySpan<char> code = instruction.AsSpan().Trim();
         if (code.Length <= opcode.Length || !code.StartsWith(opcode, StringComparison.OrdinalIgnoreCase) ||
@@ -1965,13 +2001,6 @@ internal sealed partial class DocxReader
         }
         if (bookmark.Trim().IsEmpty || bookmark.IndexOfAny('"', '\\') >= 0) return null;
 
-        // Existing links and nested field results keep their own source owners.
-        foreach (XElement child in field.Descendants())
-        {
-            token.ThrowIfCancellationRequested();
-            if (child.Name == WordprocessingNamespace + "hyperlink" || child.Name == WordprocessingNamespace + "fldSimple" ||
-                child.Name == WordprocessingNamespace + "fldChar") return null;
-        }
         return bookmark.ToString();
     }
 
@@ -1981,8 +2010,8 @@ internal sealed partial class DocxReader
         int sourceRunCount,
         int textRunStartIndex,
         int textRunCount,
-        int inlineStart,
-        int inlineEnd,
+        int? inlineStart,
+        int? inlineEnd,
         List<DocxHyperlinkSpan> hyperlinkSpans,
         IReadOnlyDictionary<string, OoxRelationship> relationships, bool mathContent = false,
         string? bookmark = null)

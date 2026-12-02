@@ -58,10 +58,12 @@ internal sealed partial class DocxReader
         public DocxTextRun? PendingPlaceholder { get; set; }
         public int InstructionRunCount { get; set; }
         public int ResultRunCount { get; set; }
+        public (string Bookmark, int SeparatorRun, int FirstTextRun, int LinkCount, int FieldCount)? BookmarkResult { get; set; }
         public (IList<DocxFieldReference> References, int Index)? PublishedReference { get; set; }
 
         public void ContinueInNextFragment()
         {
+            BookmarkResult = null;
             if (PublishedReference is not null) return;
             // These positions belong to the new fragment. Keep the pending
             // counter's formatting until its instruction is confirmed there.

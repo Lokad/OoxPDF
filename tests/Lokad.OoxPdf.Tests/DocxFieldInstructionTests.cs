@@ -404,10 +404,20 @@ internal static class DocxFieldInstructionTests
         }
     }
 
-    public static void DocxSimpleBookmarkFieldPreservesCellLinkAndAdjacentMath()
+    public static void DocxSimpleBookmarkFieldPreservesCellLinkAndAdjacentMath() => CheckBookmarkFieldEncoding(complex: false);
+
+    public static void DocxComplexBookmarkFieldPreservesCellLinkAndAdjacentMath() => CheckBookmarkFieldEncoding(complex: true);
+
+    private static void CheckBookmarkFieldEncoding(bool complex)
     {
         const string fixture = "CompositionProbes/math-authored-row-linked-prose-cell";
         const string bookmark = "RowCalculation";
+        const string bookmarkCode = " HYPERLINK \\l \"RowCalculation\" ";
+        const string externalCode = " HYPERLINK \"https://example.org/other.docx\" \\l \"RowCalculation\" ";
+        (string Instruction, bool Links, bool Closed)[] cases = complex
+            ? [(bookmarkCode, true, true), (externalCode, false, true), (bookmarkCode, false, false)]
+            : [(bookmarkCode, true, true), (" hyperlink \"\" \\L RowCalculation ", true, true),
+                (externalCode, false, true), (" HYPERLINK \\l \"RowCalculation\" \\t \"_blank\" ", false, true)];
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
             var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
@@ -422,15 +432,9 @@ internal static class DocxFieldInstructionTests
                 .Normalize(NormalizationForm.FormKC);
             TestAssert.Equal("x+2y", equation);
 
-            foreach ((string instruction, bool links) in new[]
+            foreach (var (instruction, links, closed) in cases)
             {
-                (" HYPERLINK \\l \"RowCalculation\" ", true),
-                (" hyperlink \"\" \\L RowCalculation ", true),
-                (" HYPERLINK \"https://example.org/other.docx\" \\l \"RowCalculation\" ", false),
-                (" HYPERLINK \\l \"RowCalculation\" \\t \"_blank\" ", false)
-            })
-            {
-                var result = Render(instruction);
+                var result = Render(instruction, closed);
                 var owner = DocxBlockTraversal.EnumerateBodyParagraphs(result.Source.BodyElements)
                     .Single(paragraph => paragraph.FieldReferences.Count != 0);
                 var field = owner.FieldReferences.Single();
@@ -443,13 +447,18 @@ internal static class DocxFieldInstructionTests
                 else TestAssert.Equal(0, result.Page.Annotations.Count);
             }
 
-            (DocxDocument Source, PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string? instruction)
+            (DocxDocument Source, PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string? instruction, bool closed = true)
             {
                 var diagnostics = new List<OoxPdfDiagnostic>();
                 var source = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, instruction is null ? null : (xml, w, _) =>
                 {
                     var link = xml.Descendants(w + "hyperlink").Single(item => (string?)item.Attribute(w + "anchor") == bookmark);
-                    link.ReplaceWith(new XElement(w + "fldSimple", new XAttribute(w + "instr", instruction), link.Nodes()));
+                    if (complex)
+                    {
+                        var markers = Field([instruction[..7], instruction[7..]], cached: null).ToArray();
+                        link.ReplaceWith(markers[..^1], link.Nodes(), closed ? markers[^1] : null);
+                    }
+                    else link.ReplaceWith(new XElement(w + "fldSimple", new XAttribute(w + "instr", instruction), link.Nodes()));
                 }, diagnosticSink: diagnostics.Add);
                 return (source, renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single(), diagnostics);
             }
