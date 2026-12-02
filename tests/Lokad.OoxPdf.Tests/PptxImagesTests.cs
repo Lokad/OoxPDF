@@ -291,24 +291,46 @@ internal static partial class PptxImagesTests
     public static void PptxRasterPictureKeepsVisibleOutlineWhenSamplingMissesSlide()
     {
         const int opaque = 100000;
+        const string backingColor = "0 1 0 rg";
         PdfPage page = Render(-124, opaque);
         TestAssert.Contains("1 0 0 RG", page.Content);
         TestAssert.Contains("-126 394 148 76 re S", page.Content);
-        TestAssert.Equal(0, page.Images.Count);
-        var link = page.Annotations.Single();
-        TestAssert.Equal((0d, 396d, 20d, 72d), (link.X, link.Y, link.Width, link.Height));
-        TestAssert.Equal("https://example.test/outline", link.Uri);
-        PdfContentValidator.ValidatePage(page, 0, default);
+        AssertVisibleFrame(page);
+
+        PdfPage backed = Render(-124, null, backingAlpha: opaque);
+        TestAssert.Contains(backingColor, backed.Content);
+        TestAssert.Contains("-124 396 144 72 re f*", backed.Content);
+        AssertVisibleFrame(backed);
+        PdfPage backedWithInvisibleLine = Render(-124, 0, backingAlpha: opaque);
+        TestAssert.Equal(backed.Content, backedWithInvisibleLine.Content);
+        AssertVisibleFrame(backedWithInvisibleLine);
 
         foreach (PdfPage invisible in new[] { Render(-124, null), Render(-124, 0), Render(-160, opaque),
-            Render(-500, opaque, y: -40, width: 1300, height: 620, inset: 75000) })
+            Render(-500, opaque, y: -40, width: 1300, height: 620, inset: 75000),
+            Render(-124, null, backingAlpha: 0) })
         {
             TestAssert.DoesNotContain("1 0 0 RG", invisible.Content);
+            TestAssert.DoesNotContain(backingColor, invisible.Content);
             TestAssert.Equal(0, invisible.Images.Count);
             TestAssert.Equal(0, invisible.Annotations.Count);
+            PdfContentValidator.ValidatePage(invisible, 0, default);
+        }
+        PdfPage offSlideBacking = Render(-160, null, backingAlpha: opaque);
+        TestAssert.Equal(0, offSlideBacking.Images.Count);
+        TestAssert.Equal(0, offSlideBacking.Annotations.Count);
+        PdfContentValidator.ValidatePage(offSlideBacking, 0, default);
+
+        static void AssertVisibleFrame(PdfPage page)
+        {
+            TestAssert.Equal(0, page.Images.Count);
+            var link = page.Annotations.Single();
+            TestAssert.Equal((0d, 396d, 20d, 72d), (link.X, link.Y, link.Width, link.Height));
+            TestAssert.Equal("https://example.test/outline", link.Uri);
+            PdfContentValidator.ValidatePage(page, 0, default);
         }
 
-        static PdfPage Render(int x, int? lineAlpha, int y = 72, int width = 144, int height = 72, int inset = 25000)
+        static PdfPage Render(int x, int? lineAlpha, int y = 72, int width = 144, int height = 72, int inset = 25000,
+            int? backingAlpha = null)
         {
             const string slidePart = "ppt/slides/slide1.xml";
             const string relationsPart = "ppt/slides/_rels/slide1.xml.rels";
@@ -328,6 +350,11 @@ internal static partial class PptxImagesTests
             properties.Element(a + "xfrm")!.ReplaceNodes(
                 new XElement(a + "off", new XAttribute("x", x * 12700), new XAttribute("y", y * 12700)),
                 new XElement(a + "ext", new XAttribute("cx", width * 12700), new XAttribute("cy", height * 12700)));
+            if (backingAlpha is { } fillOpacity)
+            {
+                properties.Add(new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "00FF00"),
+                    new XElement(a + "alpha", new XAttribute("val", fillOpacity)))));
+            }
             if (lineAlpha is { } alpha)
             {
                 properties.Add(new XElement(a + "ln", new XAttribute("w", 50800),

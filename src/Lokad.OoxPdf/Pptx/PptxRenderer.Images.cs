@@ -110,7 +110,9 @@ internal sealed partial class PptxRenderer
         double y = document.SlideHeightPoints - yTop - height;
         bool hasTransform = Math.Abs(transformedBounds.RotationDegrees) > 0.001d || transformedBounds.FlipHorizontal || transformedBounds.FlipVertical;
         RenderPictureOuterShadow(document, graphics, transformedBounds, x, y, width, height, hasTransform, outerShadow, images, ref index, preset, geometry.PresetAdjustments, cancellationToken);
-        if (geometry.BackingFill is { HasFill: true, Alpha: > 0d } backing)
+        PptxSceneFillStyle backing = geometry.BackingFill;
+        bool hasBacking = backing is { HasFill: true, Alpha: > 0d };
+        if (hasBacking)
         {
             // The shape paint sits beneath the blip and has its own opacity.
             graphics.SaveState();
@@ -210,7 +212,9 @@ internal sealed partial class PptxRenderer
         }
         else if (preset != "rect" || !PictureRectangleOutlineIntersectsSlide(document, x, y, width, height, line))
         {
-            return false;
+            // The backing already painted in the object frame, independently of the raster inset.
+            return supportedGeometry && preset == "rect" && !hasTransform && hasBacking &&
+                TryIntersectWithSlideBounds(x, y, width, height, document, out _, out _, out _, out _);
         }
 
         StrokePictureFrame(document, graphics, transformedBounds, x, y, width, height, line, hasTransform, preset, geometry.PresetAdjustments);
