@@ -2064,7 +2064,21 @@ internal sealed partial class DocxReader
             argument = argument[2..].TrimStart();
         if (argument.Length <= 2 || !argument.StartsWith("\\l", StringComparison.OrdinalIgnoreCase) ||
             !char.IsWhiteSpace(argument[2])) return null;
-        return ReadFieldBookmarkOperand(argument[2..].Trim());
+
+        ReadOnlySpan<char> bookmark = argument[2..].Trim();
+        int switchIndex = bookmark.IndexOf('\\');
+        if (switchIndex > 0 && char.IsWhiteSpace(bookmark[switchIndex - 1]))
+        {
+            // A trailing ScreenTip decorates the link without changing its target.
+            ReadOnlySpan<char> option = bookmark[switchIndex..];
+            if (option.Length <= 2 || !option.StartsWith(@"\o", StringComparison.OrdinalIgnoreCase) ||
+                !char.IsWhiteSpace(option[2])) return null;
+            ReadOnlySpan<char> tip = option[2..].TrimStart();
+            if (tip.Length < 2 || tip[0] != '"' || tip[^1] != '"' || tip[1..^1].IndexOfAny('"', '\\') >= 0)
+                return null;
+            bookmark = bookmark[..switchIndex].TrimEnd();
+        }
+        return ReadFieldBookmarkOperand(bookmark);
     }
 
     private static string? ReadRefFieldBookmark(string? instruction)

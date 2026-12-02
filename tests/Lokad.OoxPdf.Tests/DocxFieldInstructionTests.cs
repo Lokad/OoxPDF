@@ -568,10 +568,21 @@ internal static class DocxFieldInstructionTests
         const string bookmark = "RowCalculation";
         const string bookmarkCode = " HYPERLINK \\l \"RowCalculation\" ";
         const string externalCode = " HYPERLINK \"https://example.org/other.docx\" \\l \"RowCalculation\" ";
-        (string Instruction, bool Links, bool Closed)[] cases = complex
-            ? [(bookmarkCode, true, true), (externalCode, false, true), (bookmarkCode, false, false)]
-            : [(bookmarkCode, true, true), (" hyperlink \"\" \\L RowCalculation ", true, true),
-                (externalCode, false, true), (" HYPERLINK \\l \"RowCalculation\" \\t \"_blank\" ", false, true)];
+        const string screenTip = "\\o \"Open the calculation\" ";
+        (string Instruction, bool Links, bool Closed)[] encodingControls = complex
+            ? [(bookmarkCode, false, false)]
+            : [(" hyperlink \"\" \\L RowCalculation ", true, true), (bookmarkCode + "\\t \"_blank\" ", false, true)];
+        (string Instruction, bool Links, bool Closed)[] cases =
+        [
+            (bookmarkCode, true, true),
+            (bookmarkCode + screenTip, true, true),
+            (" hyperlink \"\" \\L RowCalculation \\O \"Open the calculation\" ", true, true),
+            (bookmarkCode + screenTip + screenTip, false, true),
+            (bookmarkCode + "\\o \"Incomplete tip ", false, true),
+            (externalCode, false, true),
+            (externalCode + screenTip, false, true),
+            .. encodingControls
+        ];
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
             var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
