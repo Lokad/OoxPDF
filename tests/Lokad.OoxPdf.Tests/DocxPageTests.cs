@@ -364,9 +364,15 @@ internal static class DocxPageTests
         TestAssert.Equal("DefaultHeader|EvenFooter|FirstHeader|SectionFooter|SectionHeader", inspectedTexts);
     }
 
-    public static void DocxLayoutUsesResolvedBodyPageFieldForLineBreaking()
+    public static void DocxLayoutUsesResolvedBodyPageFieldForLineBreaking() =>
+        TestAssert.Equal("A 1 B", LayoutBodyCounterInNarrowFrame("A {PAGE} B").Text);
+
+    public static void DocxLayoutUsesCompactBodyNumPagesFieldForLineBreaking() =>
+        TestAssert.Equal("A {NUMPAGES} B", LayoutBodyCounterInNarrowFrame("A {NUMPAGES} B").Text);
+
+    private static DocxTextLineLayout LayoutBodyCounterInNarrowFrame(string text)
     {
-        DocxParagraph paragraph = DocxTests.CreateDocxLayoutParagraph("A {PAGE} B", 10d, 10d);
+        DocxParagraph paragraph = DocxTests.CreateDocxLayoutParagraph(text, 10d, 10d);
         var document = new DocxDocument(
             45d,
             100d,
@@ -380,42 +386,12 @@ internal static class DocxPageTests
             [],
             [new DocxParagraphElement(paragraph)]);
 
-        DocxTextLineLayout[] lines = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+        return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
             .Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None)
             .Pages[0]
             .Items
             .OfType<DocxTextLineLayout>()
-            .ToArray();
-
-        TestAssert.Equal(1, lines.Length);
-        TestAssert.Equal("A 1 B", lines[0].Text);
-    }
-
-    public static void DocxLayoutUsesCompactBodyNumPagesFieldForLineBreaking()
-    {
-        DocxParagraph paragraph = DocxTests.CreateDocxLayoutParagraph("A {NUMPAGES} B", 10d, 10d);
-        var document = new DocxDocument(
-            45d,
-            100d,
-            10d,
-            10d,
-            10d,
-            10d,
-            DocxPageSettings.Empty,
-            [],
-            [],
-            [],
-            [new DocxParagraphElement(paragraph)]);
-
-        DocxTextLineLayout[] lines = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
-            .Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None)
-            .Pages[0]
-            .Items
-            .OfType<DocxTextLineLayout>()
-            .ToArray();
-
-        TestAssert.Equal(1, lines.Length);
-        TestAssert.Equal("A {NUMPAGES} B", lines[0].Text);
+            .Single();
     }
 
     public static void DocxLayoutRightAlignsBodyNumPagesUsingCompactFieldWidth()
