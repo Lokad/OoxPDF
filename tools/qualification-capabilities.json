@@ -279,6 +279,7 @@
     "=PptxRightArrowAdjustmentsSharePaintOutline",
     "=PptxChevronAdjustmentsSharePaintOutline",
     "=PptxAuthoredShapeAdjustmentsKeepPaintContours",
+    "=PptxPentagonHorizontalGuidesSharePaintContour",
     "PptxSyntheticShapesProduceDrawingOperators",
     "PptxSyntheticFilledStrokedShapeRepeatsSlideClipBeforeFill",
     "PptxThemeOutlineMatchesAnEquivalentLocalOutline",

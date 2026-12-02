@@ -64,6 +64,7 @@ internal sealed partial class PptxRenderer
             "triangle" => CreateTrianglePoints,
             "plus" => CreatePlusPoints,
             "trapezoid" => CreateTrapezoidPoints,
+            "pentagon" => CreatePentagonPoints,
             "star5" => CreateStar5Points,
             _ => null
         };
@@ -77,7 +78,6 @@ internal sealed partial class PptxRenderer
         {
             "rtTriangle" => CreateRightTrianglePoints,
             "diamond" => CreateDiamondPoints,
-            "pentagon" => CreatePentagonPoints,
             "hexagon" => CreateHexagonPoints,
             "octagon" => CreateOctagonPoints,
             "star4" => CreateStar4Points,
@@ -211,16 +211,21 @@ internal sealed partial class PptxRenderer
         ];
     }
 
-    private static (double X, double Y)[] CreatePentagonPoints(double x, double y, double width, double height)
+    private static (double X, double Y)[] CreatePentagonPoints(double x, double y, double width, double height,
+        IReadOnlyDictionary<string, double>? adjustments)
     {
+        const double defaultHorizontalGuide = 105146d;
+        double horizontalScale = ReadClampedPolygonAdjustment(adjustments, "hf", int.MaxValue,
+            defaultHorizontalGuide) / defaultHorizontalGuide;
         double golden = (Math.Sqrt(5d) - 1d) / 2d;
-        double bottomInset = RoundOfficeShapeCoordinate(width * (1d - golden) / 2d);
+        double shoulderInset = RoundOfficeShapeCoordinate(width * (1d - horizontalScale) / 2d);
+        double bottomInset = RoundOfficeShapeCoordinate(width * (1d - golden * horizontalScale) / 2d);
         double shoulderY = RoundOfficeShapeCoordinate(y + height * golden);
         return
         [
-            (x, shoulderY),
+            (x + shoulderInset, shoulderY),
             (x + width / 2d, y + height),
-            (x + width, shoulderY),
+            (x + width - shoulderInset, shoulderY),
             (x + width - bottomInset, y),
             (x + bottomInset, y)
         ];

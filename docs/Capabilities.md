@@ -139,7 +139,8 @@ Floating charts, SmartArt, OLE, macros, external images and general Word field
 execution are unsupported. Supported counters are computed; other fields retain
 usable stored results rather than executing arbitrary instructions.
 Bookmark-only `HYPERLINK` and `REF <bookmark> \h` fields can link stored text
-to an internal target. A REF link can include one `\* MERGEFORMAT` switch.
+to an internal target. Bookmark-only HYPERLINK fields accept a trailing
+quoted `\o` ScreenTip. A REF link can include one `\* MERGEFORMAT` switch.
 Complex fields require complete result runs within a paragraph. Other hyperlink
 instructions keep their stored results.
 An external hyperlink includes its authored anchor as a URI fragment.
@@ -200,7 +201,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   local fills take precedence.
 - Right-arrow fills, outlines, clips and shadows use the authored shaft and
   head adjustments. Chevron, cross and trapezoid contours use their authored
-  insets, and triangle contours use their authored apex position. Five-point
+  insets, triangle contours use their authored apex position, and pentagons
+  use the authored horizontal guide with the preset vertical proportions. Five-point
   star contours use the authored inner radius and the preset scale ratios.
   Ordinary ring shapes retain their authored inner hole for vector paint.
 - Horizontal table rows can grow to fit text. A merged cell's measured height

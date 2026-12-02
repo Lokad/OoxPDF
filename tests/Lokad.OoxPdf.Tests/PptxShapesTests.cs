@@ -1637,6 +1637,27 @@ internal static partial class PptxShapesTests
         PdfContentValidator.ValidatePage(page, 0, default);
     }
 
+    public static void PptxPentagonHorizontalGuidesSharePaintContour()
+    {
+        using var input = File.OpenRead(TestFixtures.PublicCasePath("pptx-ladder-06-shape-adjust-port-c.pptx"));
+        TestAssert.Equal("38AEC27340B554197156AEF0A0026D6175B078F8B75AC02244D8E50D7B8CC4C4",
+            Convert.ToHexString(SHA256.HashData(input)));
+        input.Position = 0;
+        PdfPage page = PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
+        string content = Regex.Replace(page.Content, @"\s+", " ");
+        // The two authored widths are 21.4pt and 49.94pt in the PowerPoint PDF.
+        foreach (string contour in new[]
+        {
+            "446.8 289.89 m 457.5 330 l 468.2 289.89 l 464.11 225 l 450.89 225 l h",
+            "592.53 289.89 m 617.5 330 l 642.47 289.89 l 632.93 225 l 602.07 225 l h"
+        })
+        {
+            TestAssert.Contains(contour + " f*", content);
+            TestAssert.Contains(contour + " S", content);
+        }
+        PdfContentValidator.ValidatePage(page, 0, default);
+    }
+
     private static void AssertThemedPresetPaintOutline(string fixture, string sha256, IFontResolver resolver,
         (double X, double Y)[] points)
     {
