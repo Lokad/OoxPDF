@@ -283,6 +283,7 @@
     "=PptxAuthoredBlockArcsUseAngularContours",
     "=PptxAuthoredCylindersPaintTopFacesAndRimOutlines",
     "=PptxAuthoredFoldedCornersPaintFaceAndCrease",
+    "=PptxAuthoredBevelsPaintInsetFacesAndSeams",
     "=PptxAuthoredCurvedPresetsKeepPaintContours",
     "PptxSyntheticShapesProduceDrawingOperators",
     "PptxSyntheticFilledStrokedShapeRepeatsSlideClipBeforeFill",

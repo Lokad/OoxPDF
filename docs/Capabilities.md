@@ -201,6 +201,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   the image within its curved bounds.
 - Solid opaque cylinders preserve the authored rim depth, lighter top face
   and curved outline.
+- Solid opaque folded corners and bevels preserve their inset faces and
+  seams with approximate face shading.
 - Shapes resolve supported linear gradients from theme fill styles. Authored
   local fills take precedence.
 - Right-arrow fills, outlines, clips and shadows use the authored shaft and

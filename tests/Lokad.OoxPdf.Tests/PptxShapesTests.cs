@@ -1766,6 +1766,38 @@ internal static partial class PptxShapesTests
         PdfContentValidator.ValidatePage(page, 0, default);
     }
 
+    public static void PptxAuthoredBevelsPaintInsetFacesAndSeams()
+    {
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-shape-adjust-port-c.pptx"),
+            "38AEC27340B554197156AEF0A0026D6175B078F8B75AC02244D8E50D7B8CC4C4");
+        using var input = TestFixtures.CreateZipPackage(source);
+        PdfPage page = PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
+        string content = Regex.Replace(page.Content, @"\s+", " ");
+        // The PowerPoint bevels have insets of 12.6 and 35.7pt.
+        foreach (var (left, right, innerLeft, innerRight, innerTop, innerBottom, innerSize) in new[]
+        {
+            ("55", "180", "67.6", "167.4", "317.4", "237.6", "99.8 79.8"),
+            ("225", "350", "260.7", "314.3", "294.3", "260.7", "53.6 33.6"),
+        })
+        {
+            string leftTop = $"{left} 330", rightTop = $"{right} 330";
+            string leftBottom = $"{left} 225", rightBottom = $"{right} 225";
+            string innerLeftTop = $"{innerLeft} {innerTop}", innerRightTop = $"{innerRight} {innerTop}";
+            string innerLeftBottom = $"{innerLeft} {innerBottom}", innerRightBottom = $"{innerRight} {innerBottom}";
+            TestAssert.Contains($"0.851 0.941 0.886 rg {innerLeftBottom} {innerSize} re f*", content);
+            TestAssert.Contains($"0.882 0.953 0.91 rg {leftTop} m {rightTop} l {innerRightTop} l {innerLeftTop} l h f*", content);
+            TestAssert.Contains($"0.682 0.753 0.71 rg {leftBottom} m {innerLeftBottom} l {innerRightBottom} l {rightBottom} l h f*", content);
+            TestAssert.Contains($"0.91 0.965 0.933 rg {leftTop} m {innerLeftTop} l {innerLeftBottom} l {leftBottom} l h f*", content);
+            TestAssert.Contains($"0.51 0.565 0.533 rg {rightTop} m {rightBottom} l {innerRightBottom} l {innerRightTop} l h f*", content);
+            string outline = $"{leftTop} m {rightTop} l {rightBottom} l {leftBottom} l h " +
+                $"{innerLeftTop} m {innerRightTop} l {innerRightBottom} l {innerLeftBottom} l h";
+            string seams = $"{leftTop} m {innerLeftTop} l {leftBottom} m {innerLeftBottom} l " +
+                $"{rightTop} m {innerRightTop} l {rightBottom} m {innerRightBottom} l";
+            TestAssert.Contains($"{outline} {seams} S", content);
+        }
+        PdfContentValidator.ValidatePage(page, 0, default);
+    }
+
     public static void PptxAuthoredCurvedPresetsKeepPaintContours()
     {
         var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-shape-adjust-port-d.pptx"),

@@ -66,6 +66,9 @@ internal sealed partial class PptxRenderer
                     return false;
                 AppendFoldedCornerPath(graphics, x, y, width, height, foldDepth, forStroke);
                 return true;
+            case "bevel" when forStroke && ReadBevelInset(width, height, adjustments) is > 0d and var strokeInset:
+                DrawBevel(graphics, x, y, width, height, strokeInset, fill: null);
+                return true;
             case "donut":
                 double shortSide = Math.Min(width, height);
                 double inset = ReadShortSidePresetInset(shortSide, shortSide / 2d, adjustments, "adj", shortSide / 4d);
@@ -90,15 +93,73 @@ internal sealed partial class PptxRenderer
                 AppendFoldedCornerPath(graphics, x, y, width, height, foldDepth, forStroke: false);
                 graphics.FillCurrentPathEvenOdd();
                 var (bottom, crease, side) = FoldedCornerFace(x + width, y, foldDepth);
-                graphics.SetFillRgb(Darken(fill.Red), Darken(fill.Green), Darken(fill.Blue));
+                SetPresetFaceShade(graphics, fill, 0, 0.2d);
                 graphics.FillPolygonEvenOdd([bottom, crease, side]);
+                return true;
+            case "bevel" when ReadBevelInset(width, height, adjustments) is > 0d and var fillInset:
+                DrawBevel(graphics, x, y, width, height, fillInset, fill);
                 return true;
             default:
                 return false;
         }
+    }
 
-        // Approximate the preset's darkenLess mode on the opaque solid color.
-        static byte Darken(byte channel) => (byte)Math.Round(channel * 0.8d);
+    private static double ReadBevelInset(double width, double height, IReadOnlyDictionary<string, double>? adjustments) =>
+        Math.Min(width, height) * (ReadClampedPolygonAdjustment(adjustments, "adj", 50000d, defaultAdjustment: 12500d) / 100000d);
+
+    private static void DrawBevel(PdfGraphicsBuilder graphics, double x, double y, double width, double height, double inset, RgbColor? fill)
+    {
+        double right = x + width;
+        double top = y + height;
+        var leftTop = (X: x, Y: top);
+        var rightTop = (X: right, Y: top);
+        var rightBottom = (X: right, Y: y);
+        var leftBottom = (X: x, Y: y);
+        var innerLeftTop = (X: x + inset, Y: top - inset);
+        var innerRightTop = (X: right - inset, Y: top - inset);
+        var innerRightBottom = (X: right - inset, Y: y + inset);
+        var innerLeftBottom = (X: x + inset, Y: y + inset);
+        double innerWidth = width - 2d * inset;
+        double innerHeight = height - 2d * inset;
+        if (fill is { } color)
+        {
+            if (innerWidth > 0d && innerHeight > 0d)
+                graphics.FillRectangleEvenOdd(innerLeftBottom.X, innerLeftBottom.Y, innerWidth, innerHeight);
+
+            SetPresetFaceShade(graphics, color, 255, 0.2d);
+            graphics.FillPolygonEvenOdd([leftTop, rightTop, innerRightTop, innerLeftTop]);
+            SetPresetFaceShade(graphics, color, 0, 0.2d);
+            graphics.FillPolygonEvenOdd([leftBottom, innerLeftBottom, innerRightBottom, rightBottom]);
+            SetPresetFaceShade(graphics, color, 255, 0.4d);
+            graphics.FillPolygonEvenOdd([leftTop, innerLeftTop, innerLeftBottom, leftBottom]);
+            SetPresetFaceShade(graphics, color, 0, 0.4d);
+            graphics.FillPolygonEvenOdd([rightTop, rightBottom, innerRightBottom, innerRightTop]);
+            return;
+        }
+
+        graphics.AppendPolygonPath([leftTop, rightTop, rightBottom, leftBottom]);
+        if (innerWidth > 0d && innerHeight > 0d)
+            graphics.AppendPolygonPath([innerLeftTop, innerRightTop, innerRightBottom, innerLeftBottom]);
+        else if (innerWidth > 0d || innerHeight > 0d)
+            AppendSeam(innerLeftTop, innerRightBottom);
+        AppendSeam(leftTop, innerLeftTop);
+        AppendSeam(leftBottom, innerLeftBottom);
+        AppendSeam(rightTop, innerRightTop);
+        AppendSeam(rightBottom, innerRightBottom);
+
+        void AppendSeam((double X, double Y) start, (double X, double Y) end)
+        {
+            graphics.MoveTo(start.X, start.Y);
+            graphics.LineTo(end.X, end.Y);
+        }
+    }
+
+    private static void SetPresetFaceShade(PdfGraphicsBuilder graphics, RgbColor fill, byte endpoint, double amount)
+    {
+        // Approximate the preset path's lighten/darken mode on an opaque solid.
+        graphics.SetFillRgb(Shade(fill.Red), Shade(fill.Green), Shade(fill.Blue));
+
+        byte Shade(byte channel) => (byte)Math.Round(channel + (endpoint - channel) * amount);
     }
 
     private static double ReadFoldedCornerDepth(double width, double height, IReadOnlyDictionary<string, double>? adjustments) =>
@@ -167,10 +228,8 @@ internal sealed partial class PptxRenderer
     {
         AppendCylinderPath(graphics, x, y, width, height, rimRadius, CylinderPath.Body);
         graphics.FillCurrentPathEvenOdd();
-        graphics.SetFillRgb(Lighten(fill.Red), Lighten(fill.Green), Lighten(fill.Blue));
+        SetPresetFaceShade(graphics, fill, 255, 0.4d);
         graphics.FillEllipseEvenOdd(x, y + height - 2d * rimRadius, width, 2d * rimRadius);
-
-        static byte Lighten(byte channel) => (byte)Math.Round(channel + (255d - channel) * 0.4d);
     }
 
     private static void AppendHeartPath(PdfGraphicsBuilder graphics, double x, double y, double width, double height)
