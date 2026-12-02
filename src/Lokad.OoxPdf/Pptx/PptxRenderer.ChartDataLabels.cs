@@ -596,7 +596,7 @@ internal sealed partial class PptxRenderer
 
         if (options.ShowValue)
         {
-            parts.Add(FormatChartDataLabelValue(value, options, sourcePoint, valueFormatCode));
+            AddChartDataLabelValue(parts, value, options, sourcePoint, valueFormatCode);
         }
 
         if (options.ShowPercent && polarTotal is double total)
@@ -613,6 +613,16 @@ internal sealed partial class PptxRenderer
         return seriesIndex >= 0 && seriesIndex < seriesNames.Count
             ? seriesNames[seriesIndex]
             : string.Empty;
+    }
+
+    private static void AddChartDataLabelValue(List<string> parts, double value, ChartDataLabelOptions options,
+        ChartIndexedNumberPoint? sourcePoint, string? sourceFormatCode)
+    {
+        string text = FormatChartDataLabelValue(value, options, sourcePoint, sourceFormatCode);
+        if (text.Length != 0)
+        {
+            parts.Add(text);
+        }
     }
 
     private static string FormatChartDataLabelValue(double value, ChartDataLabelOptions options, ChartIndexedNumberPoint? sourcePoint, string? sourceFormatCode)

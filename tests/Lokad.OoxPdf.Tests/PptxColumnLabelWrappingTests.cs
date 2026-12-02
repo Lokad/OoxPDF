@@ -20,7 +20,8 @@ internal static class PptxColumnLabelWrappingTests
         foreach (var control in controls.RootElement.EnumerateArray().Where(item => item.GetProperty("Automatic").GetBoolean()))
         {
             string id = control.GetProperty("Id").GetString()!;
-            PdfPage page = Render(File.ReadAllBytes(Path.Combine(Cases, "ColumnLabelWrapping", id + ".pptx")));
+            byte[] source = File.ReadAllBytes(Path.Combine(Cases, "ColumnLabelWrapping", id + ".pptx"));
+            PdfPage page = Render(source);
             var shows = Shows(page).ToArray();
             string text = Normalize(string.Concat(shows.Select(show => show.Text)));
             foreach (var label in control.GetProperty("Labels").EnumerateArray())
@@ -30,6 +31,43 @@ internal static class PptxColumnLabelWrappingTests
             CheckFrames(shows, shape.GetProperty("ShapeLeft").GetDouble(),
                 page.Height - shape.GetProperty("ShapeTop").GetDouble() - shape.GetProperty("ShapeHeight").GetDouble(),
                 shape.GetProperty("ShapeWidth").GetDouble(), shape.GetProperty("ShapeHeight").GetDouble(), id);
+            if (id == "two-categories")
+                CheckHiddenValueSeparator(source);
+        }
+    }
+
+    private static void CheckHiddenValueSeparator(byte[] source)
+    {
+        PdfPage control = RenderVariant(hideByFormat: false);
+        PdfPage emptyFormat = RenderVariant(hideByFormat: true);
+        string controlText = Normalize(string.Concat(Shows(control, honorActualText: false).Select(show => show.Text)));
+        TestAssert.Equal("ColumnSource,W1ColumnSource,W2", controlText);
+        TestAssert.True(string.Equals(control.Content, emptyFormat.Content, StringComparison.Ordinal),
+            "An empty numeric format must paint the same mixed label text, positions and keys as disabling value display.");
+
+        PdfPage RenderVariant(bool hideByFormat)
+        {
+            using var stream = new MemoryStream();
+            stream.Write(source);
+            stream.Position = 0;
+            using (var archive = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true))
+            {
+                const string chartPart = "ppt/charts/chart1.xml";
+                XNamespace c = OoxNamespaces.ChartNamespace;
+                var entry = archive.GetEntry(chartPart)!;
+                XDocument chart;
+                using (var input = entry.Open())
+                    chart = XDocument.Load(input);
+                var labels = chart.Descendants(c + "barChart").Single().Element(c + "dLbls")!;
+                if (hideByFormat)
+                    labels.AddFirst(new XElement(c + "numFmt", new XAttribute("formatCode", ";;;"), new XAttribute("sourceLinked", "0")));
+                else
+                    labels.Element(c + "showVal")!.SetAttributeValue("val", 0);
+                entry.Delete();
+                using var output = archive.CreateEntry(chartPart).Open();
+                chart.Save(output, SaveOptions.DisableFormatting);
+            }
+            return Render(stream.ToArray());
         }
     }
 

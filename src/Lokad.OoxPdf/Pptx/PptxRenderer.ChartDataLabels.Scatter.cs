@@ -162,12 +162,12 @@ internal sealed partial class PptxRenderer
 
         if (options.ShowCategoryName)
         {
-            parts.Add(FormatChartDataLabelValue(point.X, options, point.XWorkbookPoint ?? point.XPoint, point.XFormatCode));
+            AddChartDataLabelValue(parts, point.X, options, point.XWorkbookPoint ?? point.XPoint, point.XFormatCode);
         }
 
         if (options.ShowValue)
         {
-            parts.Add(FormatChartDataLabelValue(point.Y, options, point.YWorkbookPoint ?? point.YPoint, point.YFormatCode));
+            AddChartDataLabelValue(parts, point.Y, options, point.YWorkbookPoint ?? point.YPoint, point.YFormatCode);
         }
 
         double? ResolveBubbleSizeValue()
@@ -178,8 +178,8 @@ internal sealed partial class PptxRenderer
 
         if (options.ShowBubbleSize && ResolveBubbleSizeValue() is { } bubbleSize)
         {
-            parts.Add(FormatChartDataLabelValue(bubbleSize, options,
-                point.BubbleSizeWorkbookPoint ?? point.BubbleSizePoint, point.BubbleSizeFormatCode));
+            AddChartDataLabelValue(parts, bubbleSize, options,
+                point.BubbleSizeWorkbookPoint ?? point.BubbleSizePoint, point.BubbleSizeFormatCode);
         }
 
         return string.Join(GetChartDataLabelSeparator(options), parts);
