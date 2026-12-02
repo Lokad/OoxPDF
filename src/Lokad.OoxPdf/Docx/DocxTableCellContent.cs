@@ -6,8 +6,8 @@ internal static class DocxTableCellContent
         CancellationToken token)
     {
         if (!cell.HideEndCellMark || cell.HasVerticalMerge || cell.GridSpan != 1 || !cell.HasHorizontalTextDirection ||
-            cell.Revisions.Count != 0 || elements.Count != 1 ||
-            elements[0] is not DocxParagraphElement { Paragraph: var paragraph } ||
+            cell.Revisions.Count != 0 || elements.Count == 0 ||
+            elements[^1] is not DocxParagraphElement { Paragraph: var paragraph } ||
             paragraph.PageBreakBefore || paragraph.LineSpacingPoints is not null ||
             paragraph.DrawingOwners.Count != 0 ||
             paragraph.DrawingTextPositions.Count != 0 || paragraph.HiddenDrawingEquationSourceCount != 0 ||
@@ -16,8 +16,24 @@ internal static class DocxTableCellContent
             return null;
 
         token.ThrowIfCancellationRequested();
+        // A bookmark on a preceding paragraph keeps its original source.
+        // A bookmark on the mark itself currently has a placement only in
+        // the marker-only cell. Nested-table sentinels keep their own rule.
+        if (elements.Count > 1 && (elements[^2] is not DocxParagraphElement || paragraph.BookmarkAnchors.Count != 0))
+            return null;
+
         return IsUnpaintedParagraphMark(paragraph, token) ? paragraph : null;
     }
+
+    public static DocxParagraph[] GetMetricParagraphs(DocxTableCell cell, CancellationToken token)
+    {
+        var elements = GetBodyElements(cell);
+        return GetMetricParagraphs(elements, GetHiddenEndCellMark(cell, elements, token) is not null);
+    }
+
+    // Keep the source list intact for paragraph indices and occurrence owners.
+    public static DocxParagraph[] GetMetricParagraphs(IReadOnlyList<DocxBodyElement> elements, bool omitFinalMark) =>
+        DocxBlockTraversal.EnumerateDirectParagraphs(omitFinalMark ? elements.Take(elements.Count - 1) : elements).ToArray();
 
     // An empty terminal paragraph after a nested table is a cell-end source
     // owner, not another occupied line. Ordinary characters, references and

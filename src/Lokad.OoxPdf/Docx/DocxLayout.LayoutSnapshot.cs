@@ -795,7 +795,8 @@ internal sealed partial record DocxLayoutSnapshot(
             cellLayout.TextLines.Count == 0 ? 0d : cellLayout.TextLines.Max(line => line.FontSize),
             firstLine?.X,
             firstLine?.BaselineY,
-            DocxLineMetrics.ResolveTableCellFirstBaselineInset(visualParagraphs),
+            DocxLineMetrics.ResolveTableCellFirstBaselineInset(visualCell.HideEndCellMark
+                ? DocxTableCellContent.GetMetricParagraphs(visualCell, row.Table.CancellationToken) : visualParagraphs),
             lastLine?.BaselineY,
             cellLayout.InlineImages.Count,
             paragraphs.Count,

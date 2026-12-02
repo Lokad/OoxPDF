@@ -197,6 +197,81 @@ internal static partial class DocxInlineCompositionTests
             "An explicit off value retains the ordinary marker's two-page navigation.");
     }
 
+    public static void DocxHiddenTerminalCellMarkKeepsVisiblePrefixAndFollowingProse()
+    {
+        const string cellText = "Cell content.";
+        const string following = "Following prose.";
+        const OoxPdfDocxMarkupMode final = OoxPdfDocxMarkupMode.Final;
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        var renderer = new DocxRenderer(resolver, final, CachedMathGeometry(final));
+
+        PdfPage[] ordinary = Render(renderer, final, 168, null);
+        PdfPage[] explicitOff = Render(renderer, final, 168, false);
+        PdfPage smallMark = Render(renderer, final, 2, null).Single();
+        PdfPage[] hiddenMark = Render(renderer, final, 168, true);
+        TestAssert.True(ordinary.Length > 1 &&
+            !DocxPageFootnoteNumberingTests.DecodeText(ordinary[0]).Contains(following, StringComparison.Ordinal),
+            "An ordinary large terminal marker can still move the prose off page one.");
+        TestAssert.Contains(following, DocxPageFootnoteNumberingTests.DecodeText(ordinary[^1]));
+        TestAssert.True(ordinary.Select(page => page.Content).SequenceEqual(explicitOff.Select(page => page.Content)),
+            "Explicitly disabling the flag keeps the ordinary pagination and paint.");
+        TestAssert.True(hiddenMark.Length == 1, "A hidden terminal marker must keep the following prose on page one.");
+        TestAssert.Contains(following, DocxPageFootnoteNumberingTests.DecodeText(smallMark));
+
+        PdfPage recovered = hiddenMark[0];
+        AssertComposedPaint(recovered, smallMark);
+        PdfPage matchingMark = Render(renderer, final, 24, true).Single();
+        TestAssert.True(ReadPaint(recovered).SequenceEqual(ReadPaint(matchingMark)),
+            "Matching the visible prefix's font size on the hidden mark cannot change any visible glyph origin.");
+
+        PdfPage spaced = Render(renderer, final, 168, true, prefixAfter: 160, markerBefore: 280, markerAfter: 200).Single();
+        PdfPage combinedSpacing = Render(renderer, final, 168, true, prefixAfter: 480).Single();
+        TestAssert.True(ReadPaint(spaced).SequenceEqual(ReadPaint(combinedSpacing)),
+            "The collapsed 14-point paragraph gap and 10-point tail equal the combined 24-point trailing spacing.");
+        TestAssert.True(CellFillHeight(spaced) > CellFillHeight(recovered) + 1d,
+            "Removing the hidden marker line preserves its independent paragraph spacing in the row height.");
+        TestAssert.Equal(CellFillHeight(spaced), CellFillHeight(combinedSpacing));
+
+        const OoxPdfDocxMarkupMode review = OoxPdfDocxMarkupMode.AllMarkup;
+        var reviewRenderer = new DocxRenderer(resolver, review, CachedMathGeometry(review));
+        PdfPage reviewLargeMark = Render(reviewRenderer, review, 168, true).Single();
+        PdfPage reviewMatchingMark = Render(reviewRenderer, review, 24, true).Single();
+        AssertComposedPaint(reviewLargeMark, reviewMatchingMark);
+        TestAssert.True(ReadPaint(reviewLargeMark).SequenceEqual(ReadPaint(reviewMatchingMark)),
+            "Review keeps all visible glyph origins independent of the hidden marker's size.");
+
+        static double CellFillHeight(PdfPage page) =>
+            DocxParagraphShadingTests.ReadRectangles(page.Content).Single(rect => rect.Color == "F8CC83").Height;
+
+        void AssertComposedPaint(PdfPage page, PdfPage control)
+        {
+            string text = DocxPageFootnoteNumberingTests.DecodeText(page);
+            TestAssert.Contains(cellText, text);
+            TestAssert.Contains(following, text);
+            var math = ReadPaint(page, mathOnly: true);
+            TestAssert.Equal("ratetimeratetime", string.Concat(math.Select(show => show.Text)).Normalize(NormalizationForm.FormKC));
+            TestAssert.True(math.SequenceEqual(ReadPaint(control, mathOnly: true)), "The sibling fractions retain their glyph positions.");
+            TestAssert.Equal(ReadPictureBounds(control).Single().Bounds, ReadPictureBounds(page).Single().Bounds);
+        }
+
+        PdfPage[] Render(DocxRenderer renderer, OoxPdfDocxMarkupMode mode, int markerSizeHalfPoints, bool? hideMark,
+            int prefixAfter = 0, int markerBefore = 0, int markerAfter = 0) =>
+            RenderEndCellMarker(renderer, mode, markerSizeHalfPoints, hideMark, withBookmark: false, out _, (marker, w) =>
+            {
+                var spacing = marker.Element(w + "pPr")!.Element(w + "spacing")!;
+                spacing.SetAttributeValue(w + "before", markerBefore);
+                spacing.SetAttributeValue(w + "after", markerAfter);
+                marker.AddBeforeSelf(new XElement(w + "p",
+                    new XElement(w + "pPr", new XElement(w + "spacing",
+                        new XAttribute(w + "before", 0), new XAttribute(w + "after", prefixAfter))),
+                    new XElement(w + "r",
+                        new XElement(w + "rPr",
+                            new XElement(w + "rFonts", new XAttribute(w + "ascii", "Arial"), new XAttribute(w + "hAnsi", "Arial")),
+                            new XElement(w + "sz", new XAttribute(w + "val", 24))),
+                        new XElement(w + "t", cellText))));
+            });
+    }
+
     private static (string Text, double X, double Y)[] ReadPaint(PdfPage page, bool mathOnly = false)
     {
         var mathFonts = page.Fonts.Where(font => font.ResourceName.StartsWith("Eq", StringComparison.Ordinal))
@@ -207,7 +282,7 @@ internal static partial class DocxInlineCompositionTests
     }
 
     private static PdfPage[] RenderEndCellMarker(DocxRenderer renderer, OoxPdfDocxMarkupMode mode, int markerSizeHalfPoints,
-        bool? hideMark, bool withBookmark, out List<OoxPdfDiagnostic> diagnostics)
+        bool? hideMark, bool withBookmark, out List<OoxPdfDiagnostic> diagnostics, Action<XElement, XNamespace>? editMark = null)
     {
         const string fixture = "CompositionProbes/cached-picture-result-vml-baseline";
         var collected = new List<OoxPdfDiagnostic>();
@@ -239,6 +314,7 @@ internal static partial class DocxInlineCompositionTests
                 var following = body.Element(w + "p")!.Element(w + "r")!;
                 following.ReplaceWith(new XElement(w + "hyperlink", new XAttribute(w + "anchor", bookmark), new XElement(following)));
             }
+            editMark?.Invoke(marker, w);
             var section = body.Element(w + "sectPr")!;
             section.Element(w + "pgSz")!.SetAttributeValue(w + "h", 3480);
             var margins = section.Element(w + "pgMar")!;

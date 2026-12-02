@@ -285,7 +285,8 @@ internal sealed partial class DocxLayoutEngine
             paragraphs.Any(paragraph => paragraph.EffectiveProperties.LineSpacingPoints is not null) ||
             !string.IsNullOrEmpty(cell.VisualCell.VerticalAlignmentValue) &&
             !string.Equals(cell.VisualCell.VerticalAlignmentValue, "top", StringComparison.OrdinalIgnoreCase) && !measuredAlignment) return false;
-        inset = ResolveTableCellFirstBaselineInset(paragraphs, measurer);
+        var metricParagraphs = cell.VisualCell.HideEndCellMark ? DocxTableCellContent.GetMetricParagraphs(cell.VisualCell, token) : paragraphs;
+        inset = ResolveTableCellFirstBaselineInset(metricParagraphs, measurer);
         if (cell.TextLines.Count == 0) return true;
         if (inset == 0d && cell.TextLines[0].InlineFrame?.TextBaselineInset is { } measuredInset)
             inset = measuredInset / printScale;
@@ -690,7 +691,8 @@ internal sealed partial class DocxLayoutEngine
                 double correction = 0d;
                 if (fragmentBaselineScale < 1d)
                 {
-                    correction = ResolveTableCellFirstBaselineInset(cellParagraphs, textMeasurer) * (1d - fragmentBaselineScale);
+                    var metricParagraphs = cell.HideEndCellMark ? DocxTableCellContent.GetMetricParagraphs(cell, cancellationToken) : cellParagraphs;
+                    correction = ResolveTableCellFirstBaselineInset(metricParagraphs, textMeasurer) * (1d - fragmentBaselineScale);
                     textLines = textLines.Select(line => line with { BaselineY = line.BaselineY + correction }).ToArray();
                 }
                 laidOutCells.Add((cellParagraphs, textLines, measuredCell.UsedHeight, measuredCell.PlacedBoxes, correction, measuredCell.NestedRows));
@@ -3045,12 +3047,13 @@ internal sealed partial class DocxLayoutEngine
                 (cellTextLines, cellPlacedImages) = AdjustTableMinimumLinePlacement(table, row, contentCell, cellTextLines, cellPlacedImages, textMeasurer,
                     contentHeight, rowTopPadding, cellUsedHeight, rowIndex == table.Rows.Count - 1,
                     rowIndex < tableContext.AlignedMinimumRowBottomMargins.Count ? tableContext.AlignedMinimumRowBottomMargins[rowIndex] : 0d,
-                    tableContext.AutomaticMinimumRowPlacement && HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue));
+                    tableContext.AutomaticMinimumRowPlacement && HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue),
+                    tableContext.CancellationToken);
             // Publish the printed baseline before fragment membership, so the
             // admitted line is painted at the same position inside its clip.
             double fragmentBaselineScale = ResolveTableRowFragmentBaselineScale(row, paragraphSpacingScale, FragmentCount);
             double fragmentBaselineCorrection = fragmentBaselineScale < 1d && textMeasurer is not null
-                ? ResolveTableCellFirstBaselineInset(DocxBlockTraversal.EnumerateDirectParagraphs(DocxTableCellContent.GetBodyElements(contentCell)).ToArray(),
+                ? ResolveTableCellFirstBaselineInset(DocxTableCellContent.GetMetricParagraphs(contentCell, tableContext.CancellationToken),
                     textMeasurer) * (1d - fragmentBaselineScale) : 0d;
             if (fragmentBaselineCorrection != 0d)
             {

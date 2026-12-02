@@ -6,7 +6,7 @@ internal sealed partial class DocxLayoutEngine
         DocxTable table, DocxTableRow row, DocxTableCell cell,
         IReadOnlyList<DocxTextLineLayout> lines, IReadOnlyList<DocxInlineImageLayout> images, IDocxTextMeasurer? measurer,
         double cellHeight, double rowTopPadding, double usedHeight, bool isLastRow, double marginAdvance,
-        bool automaticMinimumPlacement)
+        bool automaticMinimumPlacement, CancellationToken token)
     {
         if (!lines.Any(l => l.LineHeightSource == DocxLineHeightSource.AtLeastLineSpacing)) return (lines, images);
         if (!IsEligibleTableMinimumCell(table, row, cell, measurer)) return (lines, images);
@@ -18,6 +18,7 @@ internal sealed partial class DocxLayoutEngine
             !cell.Paragraphs[index].Images.Any(source => ReferenceEquals(source, image.Image))))
             return (lines, images);
         var metrics = (IDocxLineMetricsProvider)measurer!;
+        var metricParagraphs = cell.HideEndCellMark ? DocxTableCellContent.GetMetricParagraphs(cell, token) : cell.Paragraphs;
         var byParagraph = new Dictionary<DocxParagraph, List<DocxTextLineLayout>>(ReferenceEqualityComparer.Instance);
         foreach (DocxTextLineLayout line in lines)
         {
@@ -40,7 +41,7 @@ internal sealed partial class DocxLayoutEngine
                 continue;
             double excess = Math.Max(0d, slotHeight - natural);
             double inset = DocxLineMetrics.ResolveTableCellBodyBaselineOffset(
-                paragraphLines[0].FontSize, slotHeight, false, cell.Paragraphs, paragraph, measurer) + excess;
+                paragraphLines[0].FontSize, slotHeight, false, metricParagraphs, paragraph, measurer) + excess;
             adjustments.Add(paragraph, (excess, inset));
         }
         var lineOwners = images.Count == 0 ? null : lines.ToLookup(line => (line.SourceParagraphIndex, line.BaselineY));
@@ -73,7 +74,7 @@ internal sealed partial class DocxLayoutEngine
                 cell.Paragraphs.Any(p => p.Runs.Count == 0))) return (lines, images);
             double topPadding = rowTopPadding + ResolveTableCellTopBorderContentInset(cell, 1d);
             double bottomPadding = ResolveTableCellVerticalPadding(cell.Margins.BottomPoints, 1d);
-            double baselineInset = ResolveTableCellFirstBaselineInset(cell.Paragraphs, measurer);
+            double baselineInset = ResolveTableCellFirstBaselineInset(metricParagraphs, measurer);
             double borderAdvance = isLastRow ? row.Cells
                 .Select(c => DocxTableBorderGeometry.ResolveVisibleWidth(DocxTableBorderGeometry.Find(c.Borders, "bottom")))
                 .DefaultIfEmpty(0d).Max() : 0d;

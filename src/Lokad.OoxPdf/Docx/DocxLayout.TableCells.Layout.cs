@@ -82,13 +82,6 @@ internal sealed partial class DocxLayoutEngine
                 ? FullHeight - MinimumPictureOverlap : FullHeight;
     }
 
-    // The marker contributes no line, while paragraph spacing and cell
-    // padding are independent of its font metrics.
-    private static (DocxParagraph Mark, DocxParagraphSpacingProfile Spacing)? ResolveHiddenEndCellMark(
-        DocxTableCell cell, IReadOnlyList<DocxBodyElement> elements, double scale, CancellationToken token) =>
-        DocxTableCellContent.GetHiddenEndCellMark(cell, elements, token) is { } mark
-            ? (mark, ResolveParagraphSpacingProfile(null, mark, 0d, scale)) : null;
-
     private static DocxTableCellContentHeight MeasureTableCellContentHeight(
         DocxTableCell cell,
         double cellWidth,
@@ -111,11 +104,15 @@ internal sealed partial class DocxLayoutEngine
             MathEquations: mathEquations,
             CancellationToken: cancellationToken);
         IReadOnlyList<DocxBodyElement> bodyElements = DocxTableCellContent.GetBodyElements(cell);
+        var hiddenMark = DocxTableCellContent.GetHiddenEndCellMark(cell, bodyElements, cancellationToken);
         double paddingTop = rowTopPadding ?? ResolveTableCellVerticalPadding(cell.Margins.TopPoints, paragraphSpacingScale);
         double paddingBottom = ResolveTableCellVerticalPadding(cell.Margins.BottomPoints, paragraphSpacingScale);
-        if (ResolveHiddenEndCellMark(cell, bodyElements, paragraphSpacingScale, cancellationToken) is { Spacing: var markSpacing })
+        if (hiddenMark is not null && bodyElements.Count == 1)
+        {
+            var markSpacing = ResolveParagraphSpacingProfile(null, hiddenMark, 0d, paragraphSpacingScale);
             return new(paddingTop + paddingBottom + markSpacing.AppliedBeforeSpacing + markSpacing.ParagraphAfterSpacing, 0d)
             { TrailingAfterSpacing = Math.Max(0d, markSpacing.ParagraphAfterSpacing) };
+        }
 
         if (bodyElements.Count == 0 ||
             (textMeasurer is null && !bodyElements.Any(element => element is DocxTableElement
@@ -125,7 +122,7 @@ internal sealed partial class DocxLayoutEngine
             return default;
         }
 
-        IReadOnlyList<DocxParagraph> paragraphs = DocxBlockTraversal.EnumerateDirectParagraphs(bodyElements).ToArray();
+        IReadOnlyList<DocxParagraph> paragraphs = DocxTableCellContent.GetMetricParagraphs(bodyElements, hiddenMark is not null);
 
         double paddingLeft = ResolveTableCellHorizontalEdgeInset(cell, "left", cell.Margins.LeftPoints, paragraphSpacingScale);
         double paddingRight = ResolveTableCellHorizontalEdgeInset(cell, "right", cell.Margins.RightPoints, paragraphSpacingScale);
@@ -192,6 +189,11 @@ internal sealed partial class DocxLayoutEngine
             DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph,
                 pendingSpacingAfter, paragraphSpacingScale, allowSourceAffinedImages: true);
             contentHeight += spacingProfile.AppliedBeforeSpacing;
+            if (hiddenMark is not null && elementIndex == bodyElements.Count - 1)
+            {
+                pendingSpacingAfter = spacingProfile.ParagraphAfterSpacing;
+                continue;
+            }
             pendingSpacingAfter = 0d;
             IReadOnlyList<DocxTextSpan> textSpans = [];
             DocxMidLinePlan? estimatePlan = null;
@@ -400,26 +402,28 @@ internal sealed partial class DocxLayoutEngine
         double paddingRight = ResolveTableCellHorizontalEdgeInset(cell, "right", cell.Margins.RightPoints, paragraphSpacingScale);
         double paddingTop = rowTopPadding + ResolveTableCellTopBorderContentInset(cell, paragraphSpacingScale);
         double paddingBottom = ResolveTableCellVerticalPadding(cell.Margins.BottomPoints, paragraphSpacingScale);
-        if (ResolveHiddenEndCellMark(cell, bodyElements, paragraphSpacingScale, cancellationToken) is { } hiddenMark)
+        var hiddenMark = DocxTableCellContent.GetHiddenEndCellMark(cell, bodyElements, cancellationToken);
+        if (hiddenMark is not null && bodyElements.Count == 1)
         {
-            double spacing = hiddenMark.Spacing.AppliedBeforeSpacing + hiddenMark.Spacing.ParagraphAfterSpacing;
-            var bookmarks = hiddenMark.Mark.BookmarkAnchors;
+            var markSpacing = ResolveParagraphSpacingProfile(null, hiddenMark, 0d, paragraphSpacingScale);
+            double spacing = markSpacing.AppliedBeforeSpacing + markSpacing.ParagraphAfterSpacing;
+            var bookmarks = hiddenMark.BookmarkAnchors;
             DocxPlacedCellBookmarks? target = null;
             if (bookmarks.Count != 0)
             {
                 double freeHeight = Math.Max(0d, cellHeight - paddingTop - paddingBottom - spacing);
-                double top = paddingTop + hiddenMark.Spacing.AppliedBeforeSpacing + ResolveVerticalContentOffset(cell, freeHeight);
+                double top = paddingTop + markSpacing.AppliedBeforeSpacing + ResolveVerticalContentOffset(cell, freeHeight);
                 target = new(bookmarks, paddingLeft, top);
             }
             return ([], [], [], [], spacing, [], target);
         }
 
-        IReadOnlyList<DocxParagraph> paragraphs = DocxBlockTraversal.EnumerateDirectParagraphs(bodyElements).ToArray();
+        IReadOnlyList<DocxParagraph> paragraphs = DocxTableCellContent.GetMetricParagraphs(bodyElements, hiddenMark is not null);
         double baselineInset = ResolveTableCellFirstBaselineInset(paragraphs, textMeasurer);
         double textWidth = Math.Max(1d, cellWidth - paddingLeft - paddingRight);
         double startBaselineY = cellY + cellHeight - baselineInset - paddingTop;
         var dependencies = DocxFieldText.GetDependencies(bodyElements, context.CancellationToken);
-        var (lines, usedHeight, placedImages, placedBoxes, nestedRows, anchors) = ComputeTableCellContent(cell, cellX, cellWidth, cellHeight, context, bodyElements, paragraphs, paddingLeft, textWidth, startBaselineY, rowTopPadding, cellX, cellY + cellHeight, dependencies, pageIndex);
+        var (lines, usedHeight, placedImages, placedBoxes, nestedRows, anchors) = ComputeTableCellContent(cell, cellX, cellWidth, cellHeight, context, bodyElements, paragraphs, hiddenMark is not null, paddingLeft, textWidth, startBaselineY, rowTopPadding, cellX, cellY + cellHeight, dependencies, pageIndex);
         double extra = ResolveTableCellExtraVerticalSpace(paragraphs, cellHeight, paddingTop, paddingBottom, usedHeight, baselineInset);
         double verticalOffset = ResolveVerticalContentOffset(cell, extra);
         return verticalOffset == 0d
@@ -439,6 +443,7 @@ internal sealed partial class DocxLayoutEngine
         DocxTableCellLayoutContext context,
         IReadOnlyList<DocxBodyElement> bodyElements,
         IReadOnlyList<DocxParagraph> paragraphs,
+        bool omitFinalMark,
         double paddingLeft,
         double textWidth,
         double startBaselineY,
@@ -606,6 +611,11 @@ internal sealed partial class DocxLayoutEngine
             DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph,
                 pendingSpacingAfter, context.ParagraphSpacingScale, allowSourceAffinedImages: true);
             cursorY -= spacingProfile.AppliedBeforeSpacing;
+            if (omitFinalMark && elementIndex == bodyElements.Count - 1)
+            {
+                pendingSpacingAfter = spacingProfile.ParagraphAfterSpacing;
+                continue;
+            }
             pendingSpacingAfter = 0d;
             double paragraphTop = cursorY + cellFirstBaselineInset;
             IReadOnlyList<DocxTextSpan> textSpans = [];
