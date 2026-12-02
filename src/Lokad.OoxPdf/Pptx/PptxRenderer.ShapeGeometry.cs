@@ -1,4 +1,5 @@
 using System.Globalization;
+using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Pptx;
@@ -375,8 +376,8 @@ internal sealed partial class PptxRenderer
         double coordinateHeight,
         IReadOnlyDictionary<string, double> guides)
     {
-        double pointX = ReadCustomGeometryValue(point.X, guides, 0d);
-        double pointY = ReadCustomGeometryValue(point.Y, guides, 0d);
+        double pointX = ReadCustomGeometryValue(point.X, guides, allowPhysicalCoordinate: true);
+        double pointY = ReadCustomGeometryValue(point.Y, guides, allowPhysicalCoordinate: true);
         return (x + pointX / coordinateWidth * width, y + height - pointY / coordinateHeight * height);
     }
 
@@ -390,10 +391,10 @@ internal sealed partial class PptxRenderer
         double coordinateHeight,
         IReadOnlyDictionary<string, double> guides)
     {
-        double radiusX = Math.Abs(ReadCustomGeometryValue(arc.RadiusX, guides, 0d) / coordinateWidth * width);
-        double radiusY = Math.Abs(ReadCustomGeometryValue(arc.RadiusY, guides, 0d) / coordinateHeight * height);
-        double startAngle = DegreesToRadians(ReadCustomGeometryValue(arc.StartAngle, guides, 0d) / 60000d);
-        double sweepAngle = DegreesToRadians(ReadCustomGeometryValue(arc.SweepAngle, guides, 0d) / 60000d);
+        double radiusX = Math.Abs(ReadCustomGeometryValue(arc.RadiusX, guides, allowPhysicalCoordinate: true) / coordinateWidth * width);
+        double radiusY = Math.Abs(ReadCustomGeometryValue(arc.RadiusY, guides, allowPhysicalCoordinate: true) / coordinateHeight * height);
+        double startAngle = DegreesToRadians(ReadCustomGeometryValue(arc.StartAngle, guides) / 60000d);
+        double sweepAngle = DegreesToRadians(ReadCustomGeometryValue(arc.SweepAngle, guides) / 60000d);
         if (radiusX <= PptxTextMetricRules.TextStateTolerance ||
             radiusY <= PptxTextMetricRules.TextStateTolerance ||
             Math.Abs(sweepAngle) <= PptxTextMetricRules.TextStateTolerance)
@@ -459,34 +460,35 @@ internal sealed partial class PptxRenderer
 
         return parts[0] switch
         {
-            "val" when parts.Length >= 2 => ReadCustomGeometryValue(parts[1], guides, 0d),
-            "+-" when parts.Length >= 4 => ReadCustomGeometryValue(parts[1], guides, 0d) +
-                ReadCustomGeometryValue(parts[2], guides, 0d) -
-                ReadCustomGeometryValue(parts[3], guides, 0d),
-            "*/" when parts.Length >= 4 => ReadCustomGeometryValue(parts[3], guides, 0d) == 0d
+            "val" when parts.Length >= 2 => ReadCustomGeometryValue(parts[1], guides),
+            "+-" when parts.Length >= 4 => ReadCustomGeometryValue(parts[1], guides) +
+                ReadCustomGeometryValue(parts[2], guides) -
+                ReadCustomGeometryValue(parts[3], guides),
+            "*/" when parts.Length >= 4 => ReadCustomGeometryValue(parts[3], guides) == 0d
                 ? 0d
-                : ReadCustomGeometryValue(parts[1], guides, 0d) *
-                    ReadCustomGeometryValue(parts[2], guides, 0d) /
-                    ReadCustomGeometryValue(parts[3], guides, 0d),
-            "abs" when parts.Length >= 2 => Math.Abs(ReadCustomGeometryValue(parts[1], guides, 0d)),
-            "min" when parts.Length >= 3 => Math.Min(ReadCustomGeometryValue(parts[1], guides, 0d), ReadCustomGeometryValue(parts[2], guides, 0d)),
-            "max" when parts.Length >= 3 => Math.Max(ReadCustomGeometryValue(parts[1], guides, 0d), ReadCustomGeometryValue(parts[2], guides, 0d)),
-            "?:" when parts.Length >= 4 => ReadCustomGeometryValue(parts[1], guides, 0d) > 0d
-                ? ReadCustomGeometryValue(parts[2], guides, 0d)
-                : ReadCustomGeometryValue(parts[3], guides, 0d),
-            "sin" when parts.Length >= 3 => ReadCustomGeometryValue(parts[1], guides, 0d) *
-                Math.Sin(DegreesToRadians(ReadCustomGeometryValue(parts[2], guides, 0d) / 60000d)),
-            "cos" when parts.Length >= 3 => ReadCustomGeometryValue(parts[1], guides, 0d) *
-                Math.Cos(DegreesToRadians(ReadCustomGeometryValue(parts[2], guides, 0d) / 60000d)),
+                : ReadCustomGeometryValue(parts[1], guides) *
+                    ReadCustomGeometryValue(parts[2], guides) /
+                    ReadCustomGeometryValue(parts[3], guides),
+            "abs" when parts.Length >= 2 => Math.Abs(ReadCustomGeometryValue(parts[1], guides)),
+            "min" when parts.Length >= 3 => Math.Min(ReadCustomGeometryValue(parts[1], guides), ReadCustomGeometryValue(parts[2], guides)),
+            "max" when parts.Length >= 3 => Math.Max(ReadCustomGeometryValue(parts[1], guides), ReadCustomGeometryValue(parts[2], guides)),
+            "?:" when parts.Length >= 4 => ReadCustomGeometryValue(parts[1], guides) > 0d
+                ? ReadCustomGeometryValue(parts[2], guides)
+                : ReadCustomGeometryValue(parts[3], guides),
+            "sin" when parts.Length >= 3 => ReadCustomGeometryValue(parts[1], guides) *
+                Math.Sin(DegreesToRadians(ReadCustomGeometryValue(parts[2], guides) / 60000d)),
+            "cos" when parts.Length >= 3 => ReadCustomGeometryValue(parts[1], guides) *
+                Math.Cos(DegreesToRadians(ReadCustomGeometryValue(parts[2], guides) / 60000d)),
             _ => 0d
         };
     }
 
-    private static double ReadCustomGeometryValue(string? value, IReadOnlyDictionary<string, double> guides, double defaultValue)
+    private static double ReadCustomGeometryValue(string? value, IReadOnlyDictionary<string, double> guides,
+        bool allowPhysicalCoordinate = false)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
-            return defaultValue;
+            return 0d;
         }
 
         if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
@@ -494,7 +496,12 @@ internal sealed partial class PptxRenderer
             return parsed;
         }
 
-        return guides.TryGetValue(value, out double guide) ? guide : defaultValue;
+        if (guides.TryGetValue(value, out double guide))
+        {
+            return guide;
+        }
+
+        return allowPhysicalCoordinate && OoxUnits.ReadCoordinateEmus(value) is { } coordinate ? coordinate : 0d;
     }
 
     private static double DegreesToRadians(double degrees)

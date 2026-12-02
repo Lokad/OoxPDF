@@ -754,6 +754,7 @@ internal static partial class PptxShapesTests
         string adjusted = Render(guideLists, "rightEdge", "bottomEdge");
         TestAssert.Contains("216 468 l\n216 396 l", literal);
         TestAssert.Equal(literal, adjusted);
+        TestAssert.Equal(literal, Render(string.Empty, "0.6mm", "0.3mm"));
 
         string smaller = Render(guideLists.Replace("val 21600", "val 10800", StringComparison.Ordinal), "rightEdge", "bottomEdge");
         TestAssert.Contains("144 468 l\n144 432 l", smaller);
@@ -948,7 +949,7 @@ internal static partial class PptxShapesTests
 
     public static void PptxSyntheticCustomGeometryArcPathRendersCurve()
     {
-        string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>
+        var entries = new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
             ["_rels/.rels"] = PptxTests.PackageRelationship(),
@@ -983,16 +984,24 @@ internal static partial class PptxShapesTests
                   </p:cSld>
                 </p:sld>
                 """
-        });
-        string output = Path.ChangeExtension(Path.GetTempFileName(), ".pdf");
+        };
         var diagnostics = new List<OoxPdfDiagnostic>();
 
-        OoxPdfConverter.Convert(input, output, new OoxPdfOptions { DiagnosticSink = diagnostics.Add });
-
-        string pdf = File.ReadAllText(output, Encoding.ASCII).ReplaceLineEndings("\n");
+        string pdf = Render();
         TestAssert.True(Regex.IsMatch(pdf, @"(?m)^0 0\.502 0 RG\n2 w\n216 432 m\n[^\n]+ 144 396 c\n[^\n]+ 72 432 c\nS$"),
             "The green arc must sweep below its chord in source coordinates, through (144, 396) in PDF coordinates.");
+        const string slidePart = "ppt/slides/slide1.xml";
+        entries[slidePart] = entries[slidePart].Replace("wR=\"rx\" hR=\"ry\"", "wR=\"0.3mm\" hR=\"0.15mm\"", StringComparison.Ordinal);
+        TestAssert.Equal(pdf, Render());
         TestAssert.True(diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_CUSTOM_GEOMETRY"), "Renderable custom arc geometry should not emit the unsupported diagnostic.");
+
+        string Render()
+        {
+            using var input = TestFixtures.CreateZipPackage(entries);
+            using var output = new MemoryStream();
+            OoxPdfConverter.Convert(input, output, new OoxPdfOptions { InputKind = OoxPdfInputKind.Pptx, DiagnosticSink = diagnostics.Add });
+            return Encoding.ASCII.GetString(output.ToArray()).ReplaceLineEndings("\n");
+        }
     }
 
     // RV18: fully unsupported custom geometry diagnoses and falls back to a
