@@ -19336,6 +19336,7 @@
     "PortablePptxInspectionUsesTheRenderingFontSource"
   ],
   "pptx-composed-axis-identity": [
+    "=PptxComposedLineKeepsItsOwnMarkerAndLegendColors",
     "PptxChartAxisNumericSpellingsPreserveScaleAndGeometry",
     "PptxChartAxisIdentityPreservesRawAndMalformedRecovery",
       "PortableRenderingComposedPlotsShareOnePrimaryAxisLabelStrip",

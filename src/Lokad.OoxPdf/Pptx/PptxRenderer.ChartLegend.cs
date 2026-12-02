@@ -154,18 +154,30 @@ internal sealed partial class PptxRenderer
             marker = ResolveStrokeLegendMarker(marker, i, chartStyleId);
 
             bool lineHidden = seriesLineHidden is not null && i < seriesLineHidden.Count && seriesLineHidden[i];
-            ChartSeriesStroke keyStroke = ChartSeriesStrokeColor(theme, colorMap, chartPalette, i, seriesStrokes, ChartLineDefaultStrokeWidth);
+            RgbColor? markerColor = null;
+            ChartSeriesStroke keyStroke;
             // Unstyled key lines default to round caps/joins; explicitly styled keys keep
             // DrawingML attr defaults (same rule as series lines).
-            if (i >= seriesStrokes.Count || seriesStrokes[i] is null)
+            if (i < seriesStrokes.Count && seriesStrokes[i] is { } explicitStroke)
             {
-                keyStroke = keyStroke with { Cap = keyStroke.Cap ?? 1, Join = keyStroke.Join ?? 1, Color = (chartPalette.SingleAccent is not null || IsGalleryLineChartStyle(chartStyleId)) ? keyStroke.Color : ApplyUnstyledLineStrokeTint(keyStroke.Color) };
-                if (IsGalleryLineChartStyle(chartStyleId))
-                {
-                    keyStroke = keyStroke with { Width = ResolveStyleLineSeriesWidth(chartStyleId, false) };
-                }
+                keyStroke = explicitStroke;
             }
-            entries.Add(new ChartLegendEntry(names[i], null, keyStroke, marker, IsSeriesKey: true, LineHidden: lineHidden, ChartStyleId: chartStyleId));
+            else
+            {
+                RgbColor color;
+                if (plot.PlotKind == PptxSceneChartPlotKind.Line)
+                {
+                    color = ResolveDefaultChartSeriesBaseColor(theme, colorMap, chartPalette, i, out int? sourceIndex);
+                    if (sourceIndex.HasValue) markerColor = color;
+                }
+                else color = ChartPalette(chartPalette, theme, colorMap, i);
+                bool gallery = IsGalleryLineChartStyle(chartStyleId);
+                RgbColor strokeColor = chartPalette.SingleAccent is not null || gallery ? color : ApplyUnstyledLineStrokeTint(color);
+                double strokeWidth = gallery ? ResolveStyleLineSeriesWidth(chartStyleId, false) : ChartLineDefaultStrokeWidth;
+                keyStroke = new ChartSeriesStroke(strokeColor, 1d, strokeWidth) with { Cap = 1, Join = 1 };
+            }
+            entries.Add(new ChartLegendEntry(names[i], null, keyStroke, marker, IsSeriesKey: true, LineHidden: lineHidden,
+                ChartStyleId: chartStyleId, MarkerColor: markerColor));
         }
 
         if (reverseOrder)

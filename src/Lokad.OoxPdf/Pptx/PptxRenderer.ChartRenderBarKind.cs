@@ -104,7 +104,7 @@ internal sealed partial class PptxRenderer
                     var options = ReadSceneChartLineOptions(sceneChart, plot, PptxSceneChartGrouping.Standard);
                     var strokes = ReadSceneSeriesStrokes(plot, ResolveLineKindInheritedStrokeWidth(barStyleId));
                     var markers = ReadSceneMarkerStyles(plot);
-                    legendEntries.AddRange(BuildStrokeLegendEntries(theme, colorMap, chartPalette, plot,
+                    legendEntries.AddRange(BuildStrokeLegendEntries(theme, colorMap, WithSourceSeries(chartPalette, plot), plot,
                         strokes, markers, reverseOrder: options.Stacked, workbook: workbook, chartStyleId: barStyleId));
                 }
                 var scatterPlots = ReadSceneChartPlots(sceneChart, PptxSceneChartPlotKind.Scatter);
@@ -364,7 +364,7 @@ internal sealed partial class PptxRenderer
                     // sharing the painter's resolved appearance contract.
                     IReadOnlyList<ChartLineAppearance> lineAppearance = ReadLineSeriesAppearance(
                         linePlot.Series, lineOptions,
-                        theme, colorMap, chartPalette, barStyleId, themeWidth: null,
+                        theme, colorMap, WithSourceSeries(chartPalette, linePlot), barStyleId, themeWidth: null,
                         pointColors: false, context.CancellationToken);
                     RenderLineChart(
                         graphics,

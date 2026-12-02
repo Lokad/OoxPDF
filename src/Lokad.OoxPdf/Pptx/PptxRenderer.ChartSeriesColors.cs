@@ -57,14 +57,18 @@ internal sealed partial class PptxRenderer
     private static ChartSeriesFill ChartSeriesColor(PptxTheme theme, PptxColorMap colorMap, ChartColorPalette chartPalette, int seriesIndex, IReadOnlyList<ChartSeriesFill?> seriesFills, double defaultAlpha)
     {
         if (seriesIndex < seriesFills.Count && seriesFills[seriesIndex] is { } fill) return fill;
-        if (chartPalette.SourceSeries is { } sources && seriesIndex < sources.Count &&
-            sources[seriesIndex].Index is int sourceIndex && sourceIndex >= 0)
-        {
-            RgbColor automatic = ResolveAutomaticCategoryColor(
-                ChartPalette(chartPalette, theme, colorMap, sourceIndex), sourceIndex, chartPalette.SourceIndexSpan);
-            return new ChartSeriesFill(automatic, defaultAlpha, null, null);
-        }
-        return new ChartSeriesFill(ChartPalette(chartPalette, theme, colorMap, seriesIndex), defaultAlpha, null, null);
+        RgbColor color = ResolveDefaultChartSeriesBaseColor(theme, colorMap, chartPalette, seriesIndex, out int? sourceIndex);
+        if (sourceIndex is int index)
+            color = ResolveAutomaticCategoryColor(color, index, chartPalette.SourceIndexSpan);
+        return new ChartSeriesFill(color, defaultAlpha, null, null);
+    }
+
+    private static RgbColor ResolveDefaultChartSeriesBaseColor(
+        PptxTheme theme, PptxColorMap colorMap, ChartColorPalette palette, int seriesIndex, out int? sourceIndex)
+    {
+        sourceIndex = palette.SourceSeries is { } sources && seriesIndex < sources.Count &&
+            sources[seriesIndex].Index is int index && index >= 0 ? index : null;
+        return ChartPalette(palette, theme, colorMap, sourceIndex ?? seriesIndex);
     }
 
     private static RgbColor ApplyUnstyledLineStrokeTint(RgbColor color)

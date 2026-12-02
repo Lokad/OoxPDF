@@ -82,6 +82,47 @@ internal static class PptxAxisIdentityTests
         }
     }
 
+    public static void PptxComposedLineKeepsItsOwnMarkerAndLegendColors()
+    {
+        byte[] source = File.ReadAllBytes(Path.Combine(Cases(), "distinct-secondary.pptx"));
+        TestAssert.Equal("22DED79F722C5D131EC7BA6DC6CDDF34F4F9FC1717772ED19ED8F878AB06A994",
+            Convert.ToHexString(SHA256.HashData(source)));
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        RgbColor column = new(79, 129, 189);
+        RgbColor marker = new(192, 80, 77);
+        RgbColor line = new(190, 75, 72);
+        foreach (bool explicitColors in new[] { false, true })
+        {
+            PdfPage page = Render(source, xml =>
+            {
+                var plot = xml.Descendants(C + "plotArea").Single();
+                plot.AddAfterSelf(new XElement(C + "legend",
+                    new XElement(C + "legendPos", new XAttribute("val", "b")),
+                    new XElement(C + "overlay", new XAttribute("val", 1))));
+                if (!explicitColors) return;
+                var series = plot.Element(C + "lineChart")!.Element(C + "ser")!;
+                series.Element(C + "tx")!.AddAfterSelf(
+                    new XElement(C + "spPr", new XElement(a + "ln", Solid("BE4B48"))),
+                    new XElement(C + "marker", new XElement(C + "symbol", new XAttribute("val", "diamond")),
+                        new XElement(C + "size", new XAttribute("val", 7)),
+                        new XElement(C + "spPr", Solid("C0504D"), new XElement(a + "ln", Solid("BE4B48")))));
+            }, resolver).Page;
+
+            var fills = PptxChartPaletteTests.ReadColoredPaints(page.Content).ToArray();
+            TestAssert.Equal(9, fills.Count(color => color == column)); // Eight columns and their key.
+            TestAssert.Equal(9, fills.Count(color => color == marker)); // Eight secondary markers and their key.
+            TestAssert.Equal(11, PptxChartPaletteTests.ReadColoredPaints(page.Content, strokes: true).Count(color => color == line));
+            string legend = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, false,
+                fontResourceFilter: name => name.StartsWith("CL", StringComparison.Ordinal)).Select(show => show.Text));
+            TestAssert.Equal("ActualActual", legend);
+            TestAssert.Equal(10, NumericLabels(page).Length);
+            PdfContentValidator.ValidatePage(page, 0, default);
+        }
+
+        XElement Solid(string rgb) => new(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", rgb)));
+    }
+
     private static string Cases() => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
         "..", "..", "..", "Cases", "ComposedAxes"));
 

@@ -41,7 +41,7 @@ internal sealed partial class PptxRenderer
             var line = source.Line;
             bool straight = i < options.SmoothSeries.Count && options.SmoothSeries[i].IsDefined && !options.SmoothSeries[i].Value;
             bool legacySmooth = themeWidth is null && plotSmoothed && !straight && !gallery;
-            RgbColor baseColor = ChartPalette(palette, theme, colorMap, i);
+            RgbColor baseColor = ResolveDefaultChartSeriesBaseColor(theme, colorMap, palette, i, out _);
             RgbColor outline = themeWidth is not null ? ResolveThemeLineColor(theme, colorMap, baseColor) :
                 palette.SingleAccent is not null || gallery || legacySmooth ? baseColor : ApplyUnstyledLineStrokeTint(baseColor);
             double inheritedWidth = themeWidth is { } basis ? ResolveThemeLineWidth(basis, styleId) :
