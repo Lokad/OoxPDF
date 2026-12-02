@@ -1355,6 +1355,10 @@ internal static partial class PptxChartsTests
                 TestAssert.Equal(major.Length == 0 ? 25 : 20, Regex.Matches(path.Groups["body"].Value, @"\s[-\d.]+ [-\d.]+ l").Count);
             }
         }
+
+        string automatic = RenderLegendlessLineLayoutProbe(12, 360, 100, gridlines: visibleMajor + minor, omitAxisMajorUnit: true);
+        string authored = RenderLegendlessLineLayoutProbe(12, 360, 100, gridlines: visibleMajor + minor, axisMajorUnit: 10);
+        TestAssert.Equal(authored, automatic);
     }
 
     public static void PptxLegendlessLinePlotCategoryOffsetKeepsBaselineAndMeasuresReserve()
@@ -1548,7 +1552,7 @@ internal static partial class PptxChartsTests
         }
     }
 
-    private static string RenderLegendlessLineLayoutProbe(int size, int width, int maximum, string? blank = null, string? guard = null, bool typographicMetrics = false, string? galleryStyle = null, string? gridlines = null, string? stylePart = null, string? themeDarkColor = null, bool mapTextToDark2 = false, int? categoryLabelOffset = null, double axisMinimum = 0d, double? axisMajorUnit = null, double? categoryCrossesAt = null, double? valueCrossesAt = null, string? categoryLabelPosition = null, bool valueAxisReversed = false, bool categoryMajorTicks = false, string? categoryStroke = null, string? valueStroke = null, bool omitAxisMinimum = false, double? axisMaximum = null, string? manualLayoutXml = null, bool barPlot = false, bool omitChartTextProperties = false)
+    private static string RenderLegendlessLineLayoutProbe(int size, int width, int maximum, string? blank = null, string? guard = null, bool typographicMetrics = false, string? galleryStyle = null, string? gridlines = null, string? stylePart = null, string? themeDarkColor = null, bool mapTextToDark2 = false, int? categoryLabelOffset = null, double axisMinimum = 0d, double? axisMajorUnit = null, double? categoryCrossesAt = null, double? valueCrossesAt = null, string? categoryLabelPosition = null, bool valueAxisReversed = false, bool categoryMajorTicks = false, string? categoryStroke = null, string? valueStroke = null, bool omitAxisMinimum = false, double? axisMaximum = null, string? manualLayoutXml = null, bool barPlot = false, bool omitChartTextProperties = false, bool omitAxisMajorUnit = false)
     {
         string minimum = omitAxisMinimum ? "" : "<c:min val=\"" + axisMinimum.ToString(CultureInfo.InvariantCulture) + "\"/>";
         string layout = manualLayoutXml ?? (guard == "manual"
@@ -1557,6 +1561,7 @@ internal static partial class PptxChartsTests
         string valueCrossing = valueCrossesAt is { } value ? "<c:crossesAt val=\"" + value.ToString(CultureInfo.InvariantCulture) + "\"/>" : "";
         string labelPosition = categoryLabelPosition is { } position ? "<c:tickLblPos val=\"" + position + "\"/>" : "";
         string orientation = valueAxisReversed ? "<c:orientation val=\"maxMin\"/>" : "";
+        string majorUnit = omitAxisMajorUnit ? "" : "<c:majorUnit val=\"" + (axisMajorUnit ?? maximum / 5).ToString(CultureInfo.InvariantCulture) + "\"/>";
         string categoryTicks = categoryMajorTicks ? "<c:majorTickMark val=\"out\"/>" : "";
         string categoryShape = categoryStroke is null ? "" : "<c:spPr>" + categoryStroke + "</c:spPr>";
         string valueShape = valueStroke is null ? "" : "<c:spPr>" + valueStroke + "</c:spPr>";
@@ -1575,7 +1580,7 @@ internal static partial class PptxChartsTests
               <c:chart>{{(guard == "title" ? "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Guard</a:t></a:r></a:p></c:rich></c:tx></c:title>" : "")}}
                 <c:plotArea>{{layout}}{{line}}{{(guard == "composed" ? line : "")}}
                   <c:catAx><c:axId val="10"/><c:axPos val="{{(guard == "category-top" ? "t" : "b")}}"/>{{categoryTicks}}{{categoryShape}}<c:crossAx val="20"/>{{categoryCrossing}}{{labelPosition}}{{(guard == "category-hidden" ? "<c:tickLblPos val=\"none\"/>" : "")}}{{(categoryLabelOffset is { } offset ? "<c:lblOffset val=\"" + offset.ToString(CultureInfo.InvariantCulture) + "\"/>" : "")}}</c:catAx>
-                  <c:valAx><c:axId val="20"/><c:scaling>{{(guard == "log" ? "<c:logBase val=\"10\"/>" : "")}}{{orientation}}{{minimum}}<c:max val="{{(axisMaximum ?? maximum).ToString(CultureInfo.InvariantCulture)}}"/></c:scaling><c:majorUnit val="{{(axisMajorUnit ?? maximum / 5).ToString(CultureInfo.InvariantCulture)}}"/><c:axPos val="{{(guard == "right" ? "r" : "l")}}"/>{{valueShape}}<c:crossAx val="10"/>{{valueCrossing}}{{gridlines ?? "<c:majorGridlines/>"}}{{(guard == "hidden" ? "<c:tickLblPos val=\"none\"/>" : "")}}</c:valAx>
+                  <c:valAx><c:axId val="20"/><c:scaling>{{(guard == "log" ? "<c:logBase val=\"10\"/>" : "")}}{{orientation}}{{minimum}}<c:max val="{{(axisMaximum ?? maximum).ToString(CultureInfo.InvariantCulture)}}"/></c:scaling>{{majorUnit}}<c:axPos val="{{(guard == "right" ? "r" : "l")}}"/>{{valueShape}}<c:crossAx val="10"/>{{valueCrossing}}{{gridlines ?? "<c:majorGridlines/>"}}{{(guard == "hidden" ? "<c:tickLblPos val=\"none\"/>" : "")}}</c:valAx>
                   {{(guard == "extra-axis" ? "<c:valAx><c:axId val=\"30\"/><c:axPos val=\"r\"/><c:crossAx val=\"10\"/></c:valAx>" : "")}}
                 </c:plotArea><c:dispBlanksAs val="{{blank ?? "gap"}}"/>
               </c:chart><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="{{size * 100}}"><a:latin typeface="TestFont"/></a:defRPr></a:pPr></a:p></c:txPr>

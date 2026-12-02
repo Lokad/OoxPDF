@@ -185,7 +185,7 @@ internal sealed partial class PptxRenderer
             : axisUnits;
     }
 
-    private static ChartAxisUnits ResolveBubbleAxisUnits(ChartAxisUnits axisUnits, ChartValueExtents extents, double tickTargetCount = PptxChartMetricRules.BubbleAxisNiceTickTargetCount)
+    private static ChartAxisUnits ResolveAutomaticChartAxisUnits(ChartAxisUnits axisUnits, ChartValueExtents extents, double tickTargetCount)
     {
         double span = extents.Max - extents.Min;
         return axisUnits.MajorUnit is null
@@ -566,7 +566,7 @@ internal sealed partial class PptxRenderer
         ChartValueAxisRenderOptions options = ReadSceneChartValueAxisRenderOptions(sceneAxis, extents, percentStacked: false);
         return options with
         {
-            Units = ResolveBubbleAxisUnits(options.Units, extents, tickTargetCount),
+            Units = ResolveAutomaticChartAxisUnits(options.Units, extents, tickTargetCount),
             TickPolicy = tickPolicy
         };
     }

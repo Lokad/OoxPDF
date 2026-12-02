@@ -52,8 +52,13 @@ internal sealed partial class PptxRenderer
                 ChartValueExtents valueExtents = ReadCartesianChartValueAxisExtents(sceneChart, valueAxis.SceneAxis, dataExtents,
                     lineOptions.PercentStacked, useNearMaximumHeadroom: !lineOptions.PercentStacked,
                     nearMaximumHeadroomRatio: PptxChartMetricRules.AxisNiceNearMaximumHeadroomRatio);
-                ChartValueAxisRenderOptions valueAxisOptions = ReadSceneChartValueAxisRenderOptions(valueAxis.SceneAxis, valueExtents, lineOptions.PercentStacked) with
-                { TickPolicy = ReadCartesianChartAxisTickPolicy(sceneChart, valueAxis.SceneAxis, valueExtents, lineOptions.PercentStacked) };
+                double valueTickTargetCount = GetValueAxisAutoTickTargetCount(false, true, false);
+                ChartValueAxisRenderOptions valueAxisOptions = ReadSceneChartValueAxisRenderOptions(valueAxis.SceneAxis, valueExtents, lineOptions.PercentStacked);
+                valueAxisOptions = valueAxisOptions with
+                {
+                    Units = ResolveAutomaticChartAxisUnits(valueAxisOptions.Units, valueExtents, valueTickTargetCount),
+                    TickPolicy = ReadCartesianChartAxisTickPolicy(sceneChart, valueAxis.SceneAxis, valueExtents, lineOptions.PercentStacked)
+                };
                 bool pointLegend = sceneChart.Plots.Count == 1 && sourceSeries.Count == 1 && pointAppearance is not null;
                 List<ChartLegendEntry> legendEntries = pointLegend && pointAppearance is not null
                     ? BuildLinePointLegendEntries(linePlot, workbook, plotVisibleOnly, lineSeriesVectors[0].DensePointCount(), lineStyleId, pointAppearance)
@@ -78,7 +83,7 @@ internal sealed partial class PptxRenderer
                 bool categoryAxisReversed = ReadSceneValueAxisReversed(categoryAxis.SceneAxis);
                 var categoryLabels = ReadSharedCategoryLabels(linePlot, workbook, plotVisibleOnly);
                 chartLayout = await PrepareCartesianCategoryFramesAsync(chartLayout, theme, sceneChart,
-                    valueAxis, valueExtents, valueAxisOptions, GetValueAxisAutoTickTargetCount(false, true, false), axesStyle.ValueAxisRightSide,
+                    valueAxis, valueExtents, valueAxisOptions, valueTickTargetCount, axesStyle.ValueAxisRightSide,
                     categoryAxis, categoryLabels, chartLayout.CategoryAxisPlacement?.LabelPlotRatio ?? 0d,
                     chartLayout.CategoryAxisPlacement?.LabelsHighSide ?? false, fontResolver, context, preparedLegendBox,
                     lineOptions.PercentStacked ? "0%" : null).ConfigureAwait(false);
