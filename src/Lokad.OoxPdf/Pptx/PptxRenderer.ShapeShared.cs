@@ -37,7 +37,7 @@ internal sealed partial class PptxRenderer
         double x, double y, double width, double height, ShapeBounds bounds) =>
         CenteredTransformMatrix(bounds.RotationDegrees, x + width / 2d, y + height / 2d, bounds.FlipHorizontal, bounds.FlipVertical);
 
-    private static bool TryAppendCurvedPresetPath(PdfGraphicsBuilder graphics, string preset,
+    private static bool TryAppendPresetPath(PdfGraphicsBuilder graphics, string preset,
         double x, double y, double width, double height, IReadOnlyDictionary<string, double>? adjustments, bool forStroke = false)
     {
         switch (preset)
@@ -60,6 +60,12 @@ internal sealed partial class PptxRenderer
                     return false;
                 AppendCylinderPath(graphics, x, y, width, height, rimRadius, forStroke ? CylinderPath.Stroke : CylinderPath.Exterior);
                 return true;
+            case "foldedCorner":
+                double foldDepth = ReadFoldedCornerDepth(width, height, adjustments);
+                if (foldDepth <= 0d)
+                    return false;
+                AppendFoldedCornerPath(graphics, x, y, width, height, foldDepth, forStroke);
+                return true;
             case "donut":
                 double shortSide = Math.Min(width, height);
                 double inset = ReadShortSidePresetInset(shortSide, shortSide / 2d, adjustments, "adj", shortSide / 4d);
@@ -70,6 +76,58 @@ internal sealed partial class PptxRenderer
             default:
                 return false;
         }
+    }
+
+    private static bool TryDrawOpaquePresetFaces(PdfGraphicsBuilder graphics, string preset, double x, double y,
+        double width, double height, IReadOnlyDictionary<string, double>? adjustments, RgbColor fill)
+    {
+        switch (preset)
+        {
+            case "can" when ReadCylinderRimRadius(width, height, adjustments) is > 0d and var rimRadius:
+                DrawCylinderFaces(graphics, x, y, width, height, rimRadius, fill);
+                return true;
+            case "foldedCorner" when ReadFoldedCornerDepth(width, height, adjustments) is > 0d and var foldDepth:
+                AppendFoldedCornerPath(graphics, x, y, width, height, foldDepth, forStroke: false);
+                graphics.FillCurrentPathEvenOdd();
+                var (bottom, crease, side) = FoldedCornerFace(x + width, y, foldDepth);
+                graphics.SetFillRgb(Darken(fill.Red), Darken(fill.Green), Darken(fill.Blue));
+                graphics.FillPolygonEvenOdd([bottom, crease, side]);
+                return true;
+            default:
+                return false;
+        }
+
+        // Approximate the preset's darkenLess mode on the opaque solid color.
+        static byte Darken(byte channel) => (byte)Math.Round(channel * 0.8d);
+    }
+
+    private static double ReadFoldedCornerDepth(double width, double height, IReadOnlyDictionary<string, double>? adjustments) =>
+        Math.Min(width, height) * (ReadClampedPolygonAdjustment(adjustments, "adj", 50000d, defaultAdjustment: 16667d) / 100000d);
+
+    private static ((double X, double Y) Bottom, (double X, double Y) Crease, (double X, double Y) Side) FoldedCornerFace(
+        double right, double bottom, double depth) =>
+        ((right - depth, bottom), (right - 0.8d * depth, bottom + 0.8d * depth), (right, bottom + depth));
+
+    private static void AppendFoldedCornerPath(PdfGraphicsBuilder graphics, double x, double y, double width, double height,
+        double depth, bool forStroke)
+    {
+        double right = x + width;
+        double top = y + height;
+        var (bottom, crease, side) = FoldedCornerFace(right, y, depth);
+        if (forStroke)
+        {
+            graphics.MoveTo(bottom.X, bottom.Y);
+            graphics.LineTo(crease.X, crease.Y);
+            graphics.LineTo(side.X, side.Y);
+            graphics.LineTo(bottom.X, bottom.Y);
+            graphics.LineTo(x, y);
+            graphics.LineTo(x, top);
+            graphics.LineTo(right, top);
+            graphics.LineTo(side.X, side.Y);
+            return;
+        }
+
+        graphics.AppendPolygonPath([(x, top), (right, top), side, bottom, (x, y)]);
     }
 
     private enum CylinderPath { Exterior, Body, Stroke }

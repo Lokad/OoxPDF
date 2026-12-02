@@ -755,7 +755,7 @@ internal sealed partial class PptxRenderer
         if (preset == "ellipse") graphics.StrokeEllipse(x, y, width, height);
         else if (preset == "roundRect")
             graphics.StrokeRoundedRectangle(x, y, width, height, ReadRoundRectangleRadius(adjustments, width, height));
-        else if (TryAppendCurvedPresetPath(graphics, preset, x, y, width, height, adjustments, forStroke: true))
+        else if (TryAppendPresetPath(graphics, preset, x, y, width, height, adjustments, forStroke: true))
         {
             graphics.StrokeCurrentPath();
         }
@@ -787,7 +787,7 @@ internal sealed partial class PptxRenderer
         {
             graphics.ClipRoundedRectangle(x, y, width, height, ReadRoundRectangleRadius(presetAdjustments, width, height));
         }
-        else if (TryAppendCurvedPresetPath(graphics, preset, x, y, width, height, presetAdjustments))
+        else if (TryAppendPresetPath(graphics, preset, x, y, width, height, presetAdjustments))
         {
             graphics.ClipCurrentPath(evenOdd: true);
         }

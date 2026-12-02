@@ -149,7 +149,7 @@ internal sealed partial class PptxRenderer
         {
             graphics.FillRoundedRectangleEvenOdd(x, y, width, height, ReadRoundRectangleRadius(presetAdjustments, width, height));
         }
-        else if (TryAppendCurvedPresetPath(graphics, preset, x, y, width, height, presetAdjustments))
+        else if (TryAppendPresetPath(graphics, preset, x, y, width, height, presetAdjustments))
         {
             graphics.FillCurrentPathEvenOdd();
         }

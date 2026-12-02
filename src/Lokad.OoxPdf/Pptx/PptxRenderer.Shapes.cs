@@ -474,12 +474,7 @@ internal sealed partial class PptxRenderer
             }
 
             graphics.SetFillRgb(fill.Red, fill.Green, fill.Blue);
-            if (preset == "can" && !transparentFill &&
-                ReadCylinderRimRadius(width, height, presetAdjustments) is > 0d and var rimRadius)
-            {
-                DrawCylinderFaces(graphics, x, y, width, height, rimRadius, fill);
-            }
-            else
+            if (transparentFill || !TryDrawOpaquePresetFaces(graphics, preset, x, y, width, height, presetAdjustments, fill))
             {
                 DrawPresetFill(graphics, preset, x, y, width, height, presetAdjustments);
             }

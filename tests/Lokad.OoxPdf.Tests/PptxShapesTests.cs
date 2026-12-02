@@ -1744,6 +1744,28 @@ internal static partial class PptxShapesTests
         PdfContentValidator.ValidatePage(page, 0, default);
     }
 
+    public static void PptxAuthoredFoldedCornersPaintFaceAndCrease()
+    {
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-shape-adjust-port-c.pptx"),
+            "38AEC27340B554197156AEF0A0026D6175B078F8B75AC02244D8E50D7B8CC4C4");
+        using var input = TestFixtures.CreateZipPackage(source);
+        PdfPage page = PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
+        string content = Regex.Replace(page.Content, @"\s+", " ");
+        // The PowerPoint folds are 16.8 and 44.1pt deep in the fixture's y-up frame.
+        foreach (var (left, right, bottom, crease, side) in new[]
+        {
+            ("385", "510", "493.2 380", "496.56 393.44", "510 396.8"),
+            ("545", "670", "625.9 380", "634.72 415.28", "670 424.1"),
+        })
+        {
+            string body = $"{left} 485 m {right} 485 l {side} l {bottom} l {left} 380 l h f*";
+            string fold = $"{bottom} m {crease} l {side} l h f*";
+            TestAssert.Contains($"0.851 0.906 0.969 rg {body} 0.682 0.725 0.776 rg {fold}", content);
+            TestAssert.Contains($"{bottom} m {crease} l {side} l {bottom} l {left} 380 l {left} 485 l {right} 485 l {side} l S", content);
+        }
+        PdfContentValidator.ValidatePage(page, 0, default);
+    }
+
     public static void PptxAuthoredCurvedPresetsKeepPaintContours()
     {
         var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-shape-adjust-port-d.pptx"),
