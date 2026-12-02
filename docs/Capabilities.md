@@ -53,6 +53,8 @@ VML rectangles and authored outlines on rectangles use the unsupported fallback.
 An explicitly unpainted text box outline contributes no inset.
 Paragraph-relative drawings follow the first placed fragment across page and
 column breaks. A standalone display equation can own a floating picture.
+Supported page-owned anchors can align inside or outside their page, margin or
+column frame according to physical page parity.
 The wrapping element's valid distances override the anchor's distances. Rectangular
 wrap bounds include authored effect extents.
 Other combinations of supported objects can still have layout limitations.

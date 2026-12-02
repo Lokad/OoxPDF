@@ -1238,7 +1238,7 @@ internal sealed partial class DocxLayoutEngine
         double? distanceLeft = ReadEmuPoints(drawing.DistanceLeftValue);
         double? distanceRight = ReadEmuPoints(drawing.DistanceRightValue);
         string? horizontalAlign = useSimplePosition ? null : drawing.HorizontalAlignValue?.ToLowerInvariant();
-        if (anchorPageIndex is { } pageIndex && horizontalRelativeFrom is "page" or "margin")
+        if (anchorPageIndex is { } pageIndex && DocxFloatingDrawing.SupportsFacingPageHorizontalAlignment(horizontalRelativeFrom))
         {
             bool oddPage = pageIndex % 2 == 0;
             horizontalAlign = horizontalAlign switch

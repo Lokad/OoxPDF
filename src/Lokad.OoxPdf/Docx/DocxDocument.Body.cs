@@ -44,6 +44,9 @@ internal sealed record DocxFloatingDrawing(
     public string? EffectiveHorizontalRelativeFromValue => SimplePositionPoints.HasValue ? "page" : HorizontalRelativeFromValue;
     public string? EffectiveVerticalRelativeFromValue => SimplePositionPoints.HasValue ? "page" : VerticalRelativeFromValue;
     public string? EffectiveVerticalAlignValue => SimplePositionPoints.HasValue ? null : VerticalAlignValue;
+
+    public static bool SupportsFacingPageHorizontalAlignment(string? reference) => reference is "page" or "margin" or "column";
+
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
     public IReadOnlyList<DocxBodyElement> TextBoxBodyElements { get; init; } = [];
     // SourceBlockIndex identifies the authored source. Layout uses the block

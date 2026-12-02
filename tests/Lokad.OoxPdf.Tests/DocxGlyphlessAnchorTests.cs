@@ -112,6 +112,8 @@ internal static class DocxGlyphlessAnchorTests
             ("positionH", ("outsideMargin", "center"), ("rightMargin", "center"), ("leftMargin", "center"), "align"),
             ("positionH", ("page", "inside"), ("page", "left"), ("page", "right"), "align"),
             ("positionH", ("margin", "outside"), ("margin", "right"), ("margin", "left"), "align"),
+            ("positionH", ("column", "inside"), ("column", "left"), ("column", "right"), "align"),
+            ("positionH", ("column", "outside"), ("column", "right"), ("column", "left"), "align"),
             ("positionV", ("insideMargin", "50800"), ("topMargin", "50800"), ("bottomMargin", "50800"), "posOffset"),
             ("positionV", ("outsideMargin", "center"), ("bottomMargin", "center"), ("topMargin", "center"), "align")
         })
@@ -142,6 +144,49 @@ internal static class DocxGlyphlessAnchorTests
                 positions[1].ReplaceNodes(new XElement(wp + placement, even.Value));
                 parts["word/document.xml"] = TestFixtures.Utf8(variant.ToString(SaveOptions.DisableFormatting));
                 return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry);
+            }
+        }
+    }
+
+    public static void DocxFloatingSvgPreservesColumnInsideAlignment()
+    {
+        const string svgFill = "0.133 0.333 0.8 rg";
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var (authored, authoredDiagnostics) = RenderVariant();
+            TestAssert.Contains(svgFill, authored.Content);
+            foreach (string alignment in new[] { "left", "inside" })
+            {
+                var (placed, diagnostics) = RenderVariant(alignment);
+                TestAssert.Equal(authored.Content, placed.Content);
+                TestAssert.True(authoredDiagnostics.SequenceEqual(diagnostics),
+                    "Equivalent column alignment keeps the original drawing diagnostic disposition.");
+            }
+
+            var (fallback, fallbackDiagnostics) = RenderVariant("inside", "leftMargin");
+            TestAssert.DoesNotContain(svgFill, fallback.Content);
+            TestAssert.True(fallbackDiagnostics.Any(diagnostic => diagnostic.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
+                "Other relative frames retain the unsupported facing-alignment fallback.");
+            PortableRenderingTests.ReadPaintedSourceLabels(fallback, ["Before", "After"]);
+
+            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) RenderVariant(string? alignment = null, string reference = "column")
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var source = DocxInlineCompositionTests.ReadMutation("docx-svg-anchor", mode, false, false,
+                    alignment is null ? null : (xml, _, _) =>
+                    {
+                        var position = xml.Descendants(wp + "positionH").Single();
+                        position.SetAttributeValue("relativeFrom", reference);
+                        position.ReplaceNodes(new XElement(wp + "align", alignment));
+                    }, diagnosticSink: diagnostics.Add);
+                var drawing = source.FloatingDrawings.Single();
+                TestAssert.Equal(reference, drawing.HorizontalRelativeFromValue);
+                TestAssert.Equal(alignment, drawing.HorizontalAlignValue);
+                var page = new DocxRenderer(resolver, mode, geometry).RenderPagesAsync(source, diagnostics.Add, default)
+                    .ToBlockingEnumerable().Single();
+                return (page, diagnostics);
             }
         }
     }

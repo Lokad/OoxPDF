@@ -528,10 +528,11 @@ internal sealed partial class DocxReader
         bool hasPageOwner = HasDrawingPageOwner(position);
         return IsSupportedAnchorPosition(
             position,
-            relativeFrom => relativeFrom is "page" or "margin" or "column" or "leftmargin" or "rightmargin" ||
+            relativeFrom => DocxFloatingDrawing.SupportsFacingPageHorizontalAlignment(relativeFrom) || relativeFrom is "leftmargin" or "rightmargin" ||
                 hasPageOwner && relativeFrom is "insidemargin" or "outsidemargin",
             (relativeFrom, align) => align is "left" or "center" or "right" ||
-                hasPageOwner && relativeFrom is "page" or "margin" && align is "inside" or "outside");
+                hasPageOwner && (align is "inside" or "outside") &&
+                DocxFloatingDrawing.SupportsFacingPageHorizontalAlignment(relativeFrom));
     }
 
     private static bool IsSupportedVerticalAnchorPosition(XElement? position)
