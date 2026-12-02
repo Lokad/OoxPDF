@@ -544,6 +544,7 @@ internal sealed record DocxTextRun(
     {
     }
     public DocxRunFonts Fonts { get; init; } = DocxRunFonts.Empty;
+    public bool ForceComplexScript { get; init; }
     public string? KerningMinimumHalfPointsValue { get; init; }
     public bool PairKerningEnabled { get; init; } = true;
     // Retained from an explicit footnoteRef/endnoteRef in the related story;
@@ -602,6 +603,7 @@ internal sealed record DocxTextRun(
         UnderlineColorHex,
         StyleResolution)
     {
+        ForceComplexScript = ForceComplexScript,
         KerningMinimumHalfPointsValue = KerningMinimumHalfPointsValue,
         PairKerningEnabled = PairKerningEnabled
     };
@@ -653,6 +655,7 @@ internal sealed record DocxEffectiveRunProperties(
     string? UnderlineColorHex,
     DocxRunStyleResolution StyleResolution)
 {
+    public bool ForceComplexScript { get; init; }
     public string? KerningMinimumHalfPointsValue { get; init; }
     public bool PairKerningEnabled { get; init; } = true;
     public DocxRunVerticalAlignment VerticalAlignment => DocxTextRun.ParseVerticalAlignment(VerticalAlignmentValue);

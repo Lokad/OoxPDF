@@ -10,7 +10,10 @@ internal static class DocxFontResolver
     public static DocxTypefaceCandidates ResolveTypeface(DocxTextRun run, DocxFontCatalog catalog)
     {
         DocxEffectiveRunProperties effective = run.EffectiveProperties;
-        DocxFontSlot slot = DocxScriptClassifier.FontSlot(run.Text);
+        DocxFontSlot slot = effective.ForceComplexScript ? DocxFontSlot.ComplexScript : DocxScriptClassifier.FontSlot(run.Text);
+        if (effective.ForceComplexScript && effective.Fonts.ComplexScript is null &&
+            ResolveThemeTypeface(effective.Fonts.ComplexScriptTheme, catalog.ThemeFonts) is { } scriptTheme)
+            return new DocxTypefaceCandidates(null, null, scriptTheme);
         (string? primary, string? themeToken) = SelectSlot(effective.Fonts, effective.FontFamily, slot);
         string? alternate = ResolveAlternate(primary, catalog);
         return new DocxTypefaceCandidates(primary, alternate, ResolveThemeTypeface(themeToken, catalog.ThemeFonts));

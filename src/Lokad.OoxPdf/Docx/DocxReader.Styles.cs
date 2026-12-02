@@ -228,7 +228,12 @@ internal sealed partial class DocxReader
             hasCharacterRunProperties,
             HasDirectRunProperties(directProperties),
             tableStyleProperties is not null && tableStyleProperties.Value != DocxResolvedRunProperties.Empty);
-        return result.Merge(ReadRunProperties(directProperties));
+        // Word admits cs on the run itself. Font slots and script-specific
+        // formatting can still come from the normal style cascade.
+        return result.Merge(ReadRunProperties(directProperties)) with
+        {
+            ForceComplexScript = ReadOnOff(directProperties?.Element(WordprocessingNamespace + "cs")) == true
+        };
     }
 
     private static bool HasDirectRunProperties(XElement? properties)
@@ -440,6 +445,9 @@ internal sealed partial class DocxReader
             : null;
         return new DocxResolvedRunProperties(fontSize, color, fontFamily, bold, italic, complexScriptBold, complexScriptItalic, underline, underlineValue, ReadRunFonts(properties), characterSpacingPoints, allCaps, verticalAlignmentValue, strike, strikeValue, doubleStrike, doubleStrikeValue, highlightValue, shadingFill, shadingValue, shadingColor, smallCaps, smallCapsValue, hidden, hiddenValue, underlineColor)
         {
+            ComplexScriptFontSize = int.TryParse((string?)properties?.Element(WordprocessingNamespace + "szCs")
+                ?.Attribute(WordprocessingNamespace + "val"), NumberStyles.Integer, CultureInfo.InvariantCulture,
+                out int complexHalfPoints) && complexHalfPoints > 0 ? complexHalfPoints / 2d : null,
             KerningMinimumHalfPointsValue = properties?.Element(WordprocessingNamespace + "kern") is { } kern
                 ? (string?)kern.Attribute(WordprocessingNamespace + "val") ?? string.Empty : null
         };

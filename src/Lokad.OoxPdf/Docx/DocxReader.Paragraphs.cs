@@ -471,7 +471,7 @@ internal sealed partial class DocxReader
             NonRenderingRunOwners = nonRenderingRunOwners is null ? [] : nonRenderingRunOwners,
             HasDeletedParagraphMark = hasDeletedParagraphMark,
             DeletedText = deletedText.ToString(),
-            ParagraphMarkFontSize = paragraphMarkRun.FontSize ?? DocxDefaults.UnstyledRunFontSizePoints,
+            ParagraphMarkFontSize = paragraphMarkRun.SelectedFontSize ?? DocxDefaults.UnstyledRunFontSizePoints,
             ParagraphMarkRun = retainedMark
         };
 
@@ -2185,6 +2185,14 @@ internal sealed partial class DocxReader
         DocxRunStyleResolution styleResolution, int sourceRunIndex, int sourceTextOffsetInRun,
         DocxRevisionInfo? revision, IReadOnlyList<DocxRevisionInfo>? revisions, DocxFieldKind? fieldKind = null)
     {
+        if (resolvedRun.ForceComplexScript)
+        {
+            if (text.Length != 0)
+                AddResolvedTextRun(runs, text, resolvedRun, styleResolution, complexScript: true,
+                    sourceRunIndex, sourceTextOffsetInRun, revision, revisions, fieldKind);
+            return;
+        }
+
         var segment = new StringBuilder();
         DocxFontSlot? currentSlot = null;
         int segmentSourceOffset = sourceTextOffsetInRun;
@@ -2226,12 +2234,15 @@ internal sealed partial class DocxReader
         DocxRunStyleResolution styleResolution, bool complexScript, int sourceRunIndex, int sourceTextOffsetInRun,
         DocxRevisionInfo? revision, IReadOnlyList<DocxRevisionInfo>? revisions, DocxFieldKind? fieldKind = null)
     {
+        bool forcedScript = resolvedRun.ForceComplexScript;
+        complexScript |= forcedScript;
         bool bold = complexScript
-            ? resolvedRun.ComplexScriptBold ?? resolvedRun.Bold ?? false
+            ? resolvedRun.ComplexScriptBold ?? (!forcedScript && resolvedRun.Bold == true)
             : resolvedRun.Bold ?? false;
         bool italic = complexScript
-            ? resolvedRun.ComplexScriptItalic ?? resolvedRun.Italic ?? false
+            ? resolvedRun.ComplexScriptItalic ?? (!forcedScript && resolvedRun.Italic == true)
             : resolvedRun.Italic ?? false;
+        double? fontSize = resolvedRun.SelectedFontSize;
         string? fontFamily = complexScript
             ? FirstNonEmpty(resolvedRun.Fonts.ComplexScript, resolvedRun.FontFamily)
             : resolvedRun.FontFamily;
@@ -2239,7 +2250,7 @@ internal sealed partial class DocxReader
             DocxTextRun.ParseVerticalAlignment(resolvedRun.VerticalAlignmentValue) is not DocxRunVerticalAlignment.Baseline;
         return new DocxTextRun(
             text,
-            resolvedRun.FontSize ?? DocxDefaults.UnstyledRunFontSizePoints,
+            fontSize ?? DocxDefaults.UnstyledRunFontSizePoints,
             resolvedRun.ColorHex,
             bold,
             italic,
@@ -2264,9 +2275,10 @@ internal sealed partial class DocxReader
             resolvedRun.UnderlineColorHex)
         {
             Fonts = resolvedRun.Fonts,
+            ForceComplexScript = forcedScript,
             KerningMinimumHalfPointsValue = resolvedRun.KerningMinimumHalfPointsValue,
             FieldKind = fieldKind,
-            ScriptBaseFontSize = isScriptShiftedRun && resolvedRun.FontSize is null ? DocxDefaults.FontSizePoints : null,
+            ScriptBaseFontSize = isScriptShiftedRun && fontSize is null ? DocxDefaults.FontSizePoints : null,
             StyleResolution = styleResolution,
             SourceRunIndex = sourceRunIndex,
             SourceTextOffsetInRun = sourceTextOffsetInRun,
