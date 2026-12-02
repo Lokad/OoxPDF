@@ -477,6 +477,51 @@ internal static class PptxChartRenderingTests
         }
     }
 
+    public static void PptxPiePercentageLabelsHonorExplicitUnlinkedNumberFormat()
+    {
+        const string chartPart = "ppt/charts/chart1.xml";
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        var source = PptxInheritanceFixture.ReadParts(
+            TestFixtures.PublicCasePath("pptx-ladder-11-chart-pie-data-label-leader-lines-offset-probe.pptx"),
+            "683BB092074FE7CAF4B9AEBBC9CF75A539AD0C31D66A0DD25B8B2908ACF141EE");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        PdfPage seed = Render(null, sourceLinked: false);
+        PdfPage decimals = Render("0.00%", sourceLinked: false);
+        PdfPage hidden = Render(";;;", sourceLinked: false);
+        PdfPage categoryOnly = Render(null, sourceLinked: false, showPercent: false);
+        PdfPage linked = Render("0.00%", sourceLinked: true);
+
+        PortableRenderingTests.ReadPaintedSourceLabels(decimals,
+            ["North", "36.00%", "South", "28.00%", "West", "21.00%", "East", "15.00%"], fontPrefix: "CP");
+        PortableRenderingTests.ReadPaintedSourceLabels(hidden, ["North", "South", "West", "East"], fontPrefix: "CP");
+        TestAssert.Equal(categoryOnly.Content, hidden.Content);
+        TestAssert.Equal(seed.Content, linked.Content);
+        PdfContentValidator.ValidatePage(decimals, 0, default);
+        PdfContentValidator.ValidatePage(hidden, 0, default);
+
+        PdfPage Render(string? formatCode, bool sourceLinked, bool showPercent = true)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, chartPart, chart =>
+            {
+                var labels = chart.Descendants(c + "pieChart").Single().Element(c + "ser")!
+                    .Element(c + "dLbls")!.Elements(c + "dLbl").ToArray();
+                TestAssert.Equal(4, labels.Length);
+                foreach (var label in labels)
+                {
+                    if (formatCode is not null)
+                    {
+                        label.Element(c + "layout")!.AddAfterSelf(new XElement(c + "numFmt",
+                            new XAttribute("formatCode", formatCode), new XAttribute("sourceLinked", sourceLinked ? 1 : 0)));
+                    }
+                    label.Element(c + "showPercent")!.SetAttributeValue("val", showPercent ? 1 : 0);
+                }
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, resolver);
+        }
+    }
+
     public static void PptxSyntheticPieAutoLabelsEmitNoLeaders()
     {
         // The Office auto-radius reference has a red leader style and paints

@@ -611,8 +611,15 @@ internal sealed partial class PptxRenderer
 
         if (options.ShowPercent && polarTotal is double total)
         {
-            double percent = (value / total) * 100d;
-            parts.Add(percent.ToString("0.#", CultureInfo.InvariantCulture) + "%");
+            double share = value / total;
+            if (options.NumberFormat.SourceLinked == false && IsRenderableChartFormatCode(options.NumberFormat.FormatCode))
+            {
+                AddChartDataLabelValue(parts, share, options, sourcePoint: null, sourceFormatCode: null);
+            }
+            else
+            {
+                parts.Add((share * 100d).ToString("0.#", CultureInfo.InvariantCulture) + "%");
+            }
         }
 
         return parts;
