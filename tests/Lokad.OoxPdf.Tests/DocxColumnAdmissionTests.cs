@@ -40,6 +40,44 @@ internal static partial class DocxColumnAdmissionTests
         }
     }
 
+    public static void DocxColumnAdmissionTreatsFalseAndOffAsUnequalWidths()
+    {
+        const string input = "wide-narrow-pages.docx";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (bool review in new[] { false, true })
+        {
+            var renderer = Renderer(review, resolver);
+            var source = Read(input, review);
+            TestAssert.Equal("0", source.FinalSectionBreak!.ColumnEqualWidthValue);
+            var unequal = Render(source);
+            var equal = Render(ReadWidth("true"));
+            TestAssert.True(!Characters(unequal).SequenceEqual(Characters(equal)),
+                "The unequal and equal column controls must position their text differently.");
+
+            foreach (string value in new[] { "false", "off" })
+                AssertSamePaint(unequal, Render(ReadWidth(value)), value);
+            foreach (string? value in new[] { null, "future" })
+                AssertSamePaint(equal, Render(ReadWidth(value)), value);
+
+            DocxDocument ReadWidth(string? value)
+            {
+                var edited = Read(input, review, xml => xml.Descendants(Word + "cols").Single()
+                    .SetAttributeValue(Word + "equalWidth", value));
+                TestAssert.Equal(value, edited.FinalSectionBreak!.ColumnEqualWidthValue);
+                return edited;
+            }
+
+            PdfPage[] Render(DocxDocument document) => renderer.RenderPagesAsync(document, null, default)
+                .ToBlockingEnumerable().ToArray();
+        }
+
+        static void AssertSamePaint(PdfPage[] expected, PdfPage[] actual, string? value)
+        {
+            TestAssert.True(expected.Select(page => page.Content).SequenceEqual(actual.Select(page => page.Content)),
+                $"Column equalWidth={value ?? "(omitted)"} keeps the expected page count and paint.");
+        }
+    }
+
     public static void DocxColumnAdmissionSharesLocalPlacementAcrossSpacingAndAlignment()
     {
         foreach (string rule in new[] { "atLeast", "exact", "auto" })

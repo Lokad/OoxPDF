@@ -334,7 +334,7 @@ internal sealed partial class DocxLayoutEngine
                 return [new DocxLayoutColumnFrame(0, marginLeft, bodyWidth, null)];
             }
 
-            if (string.Equals(section.ColumnEqualWidthValue, "0", StringComparison.OrdinalIgnoreCase))
+            if (OoxBoolean.IsOff(section.ColumnEqualWidthValue))
             {
                 if (section.ColumnDefinitions.Count == 0)
                 {
