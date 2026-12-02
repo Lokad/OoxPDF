@@ -1222,7 +1222,7 @@ internal sealed partial class DocxLayoutEngine
             double top = line.BaselineY + inset;
             textFrame = new(textPage, anchorColumnIndex, line.X, top, top - height, line);
         }
-        string? horizontalRelativeFrom = useSimplePosition ? "page" : drawing.HorizontalRelativeFromValue?.ToLowerInvariant();
+        string? horizontalRelativeFrom = drawing.EffectiveHorizontalRelativeFromValue?.ToLowerInvariant();
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
             horizontalRelativeFrom, anchorPage, anchorPageIndex, textFrame?.ColumnIndex ?? sourceBlock?.FirstColumnIndex,
             string.IsNullOrEmpty(drawing.HorizontalAlignValue) && drawing.HorizontalOffsetValue is not null ? textFrame : null);

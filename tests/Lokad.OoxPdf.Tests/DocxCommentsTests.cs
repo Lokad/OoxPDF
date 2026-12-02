@@ -2490,7 +2490,8 @@ internal static partial class DocxCommentsTests
         var renderer = new DocxRenderer(new BalloonTypefaceFontResolver(), OoxPdfDocxMarkupMode.AllMarkup,
             OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
         var balloon = renderer.InspectMarkupBalloons(document).Single();
-        var shows = ReadEmbeddedGlyphTextShows(renderer.RenderPagesAsync(document, null, CancellationToken.None).ToBlockingEnumerable().Single())
+        PdfPage page = renderer.RenderPagesAsync(document, null, CancellationToken.None).ToBlockingEnumerable().Single();
+        var shows = ReadEmbeddedGlyphTextShows(page)
             .Where(show => show.X >= balloon.X && !string.IsNullOrWhiteSpace(show.Text) &&
                 !show.Text.StartsWith("Commented", StringComparison.Ordinal)).ToArray();
         TestAssert.Equal(2, shows.Length);
@@ -2501,6 +2502,17 @@ internal static partial class DocxCommentsTests
         double nextX = shows[0].X + shows[0].Font.MeasureTextPoints(shows[0].Text, shows[0].Size);
         TestAssert.True(Math.Abs(nextX - shows[1].X) < 0.04d, "The next face must follow the actual emitted advance.");
         TestAssert.True(Math.Abs(balloon.Height - 12.61d) < 0.02d, "A qualified mixed-face line needs single-row geometry.");
+
+        var baselineComment = comment with
+        {
+            Runs = [comment.Runs[0], comment.Runs[1] with { VerticalAlignmentValue = "baseline" }]
+        };
+        var baselineDocument = document with
+        {
+            RelatedStories = [story with { BodyElements = [new DocxParagraphElement(baselineComment)] }]
+        };
+        PdfPage baselinePage = renderer.RenderPagesAsync(baselineDocument, null, CancellationToken.None).ToBlockingEnumerable().Single();
+        TestAssert.Equal(page.Content, baselinePage.Content);
 
         foreach (bool bold in new[] { true, false })
         {

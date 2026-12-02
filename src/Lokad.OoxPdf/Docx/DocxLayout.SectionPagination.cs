@@ -33,7 +33,7 @@ internal sealed partial class DocxLayoutEngine
             token.ThrowIfCancellationRequested();
             if (drawing.WrapKind != DocxFloatingWrapKind.None || drawing.Image is null ||
                 drawing.TextBoxBodyElements.Count != 0 || !drawing.HasBodyParagraphOwner(document.BodyElements) ||
-                !string.Equals(drawing.HorizontalRelativeFromValue, "page", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(drawing.EffectiveHorizontalRelativeFromValue, "page", StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(drawing.EffectiveVerticalRelativeFromValue, "page", StringComparison.OrdinalIgnoreCase) ||
                 drawing.LayoutBlockIndex is not int block)
                 return -1;

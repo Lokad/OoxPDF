@@ -17,11 +17,7 @@ internal sealed partial class DocxRenderer
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (run.Text.Length == 0) { continue; }
-            if (run.Bold || run.Italic || run.Underline || run.Strike || run.DoubleStrike ||
-                run.AllCaps || run.SmallCaps || run.Hidden || run.VerticalAlignmentValue is not null ||
-                run.HighlightValue is not null || run.ShadingFillHex is not null ||
-                run.CharacterSpacingPoints != 0d || run.FieldKind is not null ||
-                (run.ColorHex is not null && run.ColorHex != "000000") ||
+            if (!DocxBalloonParagraphPolicy.IsPlainBalloonParagraphRun(run) ||
                 !fontResources.RunResources.TryGetValue(run, out DocxRunFontResource? resource) ||
                 resource.Resolution.Bold || resource.Resolution.Italic || resource.Resolution.IsFallback)
             {

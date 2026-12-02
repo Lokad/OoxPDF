@@ -1549,6 +1549,7 @@
   ],
   "docx-section-start-ownership": [
     "=DocxLaterPagePictureKeepsEarlierNextColumnOwnership",
+    "=DocxActiveSimplePicturePositionPreservesEarlierSectionPages",
     "=DocxPageSeparatedSectionStartsBindSharedStoriesAndPhysicalDestinations",
     "=DocxIncomingNextPageKeepsPaperAndNumberingAfterContinuousSection",
     "=DocxParityStartsFollowInsertedEndnotePages",
@@ -19099,6 +19100,7 @@
   ],
   "docx-mixed-terminal-portable": [
     "DocxMixedTerminalParagraphsKeepBreaksAndPhysicalFacesAcrossCounts",
+    "=DocxWordCompatibleSingleRowBalloonPreservesMixedFaces",
     "DocxWordCompatibleBalloonFontAliasesUseResolvedParagraphFaces",
     "MissingFontsPreserveWordCompatibleBalloonText",
     "DocxReviewCommentAuthorsKeepTextOwnershipCaseAndCancellation"
