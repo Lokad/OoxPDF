@@ -588,6 +588,39 @@ internal static class PptxChartRenderingTests
         }
     }
 
+    public static void PptxDoughnutHoleSizePercentSpellingPreservesRingPaint()
+    {
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-11-chart-doughnut-bottom-legend-probe.pptx"),
+            "0C77B8887DE94B538B3CFDFF4CD39A2DE947010C65E874B9AD12696C994986EA");
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        using var integerInput = TestFixtures.CreateZipPackage(source);
+        PdfPage expected = PptxTests.RenderSingleSlidePage(integerInput, fonts);
+        PdfPage actual = Render("50%");
+        TestAssert.Equal(expected.Content, actual.Content);
+        TestAssert.True(Regex.IsMatch(actual.Content, @" c\r?$", RegexOptions.Multiline), "The doughnut paints a native curve.");
+        PortableRenderingTests.ReadPaintedSourceLabels(actual, ["North", "South", "West"]);
+
+        PdfPage omitted = Render(null);
+        TestAssert.True(expected.Content != omitted.Content, "The authored hole changes the painted ring from its fallback.");
+        TestAssert.Equal(omitted.Content, Render("91%").Content);
+
+        PdfPage Render(string? size)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, "ppt/charts/chart1.xml", xml =>
+            {
+                XNamespace c = OoxNamespaces.ChartNamespace;
+                XElement hole = xml.Descendants(c + "doughnutChart").Single().Element(c + "holeSize")!;
+                if (size is null)
+                    hole.Remove();
+                else
+                    hole.SetAttributeValue("val", size);
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, fonts);
+        }
+    }
+
     public static void PptxSyntheticAreaScatterRadarAndDoughnutChartsRenderNativeCharts()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, byte[]>

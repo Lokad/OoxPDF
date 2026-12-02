@@ -135,9 +135,9 @@ internal sealed partial class PptxSceneBuilder
                 scatterStyle,
                 radarStyle,
                 ReadOptionalChartBoolean(plot, "varyColors"),
-                ReadChartBarSpacing(plot, plotKind, "gapWidth", 0, 500),
-                ReadChartBarSpacing(plot, plotKind, "overlap", -100, 100),
-                ReadChartElementDoubleWithValue(plot, "holeSize").Value,
+                ReadChartWholePercent(plot, "gapWidth", 0, 500, allowPercentLiteral: plotKind == PptxSceneChartPlotKind.Bar),
+                ReadChartWholePercent(plot, "overlap", -100, 100, allowPercentLiteral: plotKind == PptxSceneChartPlotKind.Bar),
+                ReadChartWholePercent(plot, "holeSize", 1, 90, allowPercentLiteral: plotKind == PptxSceneChartPlotKind.Doughnut),
                 ReadChartElementDoubleWithValue(plot, "firstSliceAng").Value,
                 ReadChartDataLabels(plot, theme, colorMap),
                 plot));
@@ -146,10 +146,10 @@ internal sealed partial class PptxSceneBuilder
         return plots;
     }
 
-    private static double? ReadChartBarSpacing(XElement plot, PptxSceneChartPlotKind kind, string name, int minimum, int maximum)
+    private static double? ReadChartWholePercent(XElement plot, string name, int minimum, int maximum, bool allowPercentLiteral)
     {
         var (value, rawValue) = ReadChartElementDoubleWithValue(plot, name);
-        if (value is not null || kind != PptxSceneChartPlotKind.Bar || !rawValue.EndsWith('%') || rawValue[0] == '+')
+        if (value is not null || !allowPercentLiteral || !rawValue.EndsWith('%') || rawValue[0] == '+')
             return value;
 
         // These attributes store whole percent points in either spelling.
