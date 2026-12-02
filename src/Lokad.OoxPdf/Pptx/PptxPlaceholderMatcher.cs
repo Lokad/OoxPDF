@@ -48,8 +48,7 @@ internal static class PptxPlaceholderMatcher
     {
         string? type = (string?)placeholder.Attribute("type");
         string? index = (string?)placeholder.Attribute("idx");
-        bool hasNumericIndex = uint.TryParse(index.AsSpan().Trim(), NumberStyles.None,
-            CultureInfo.InvariantCulture, out uint numericIndex);
+        bool hasNumericIndex = TryReadIndex(index, out uint numericIndex);
         // A picture without its own frame needs a layout owner with a valid index.
         // Keep the text placeholder matcher's existing type and malformed-index recovery.
         if (requireIndex && (!hasNumericIndex || numericIndex == uint.MaxValue))
@@ -71,8 +70,8 @@ internal static class PptxPlaceholderMatcher
             string? candidateType = (string?)candidatePlaceholder.Attribute("type");
             string? candidateIndex = (string?)candidatePlaceholder.Attribute("idx");
             bool sameIndex = index is not null && (candidateIndex == index ||
-                hasNumericIndex && uint.TryParse(candidateIndex.AsSpan().Trim(), NumberStyles.None,
-                    CultureInfo.InvariantCulture, out uint candidateNumericIndex) && candidateNumericIndex == numericIndex);
+                hasNumericIndex && TryReadIndex(candidateIndex, out uint candidateNumericIndex) &&
+                candidateNumericIndex == numericIndex);
             if (sameIndex && type is not null && candidateType == type)
             {
                 return candidate;
@@ -91,6 +90,9 @@ internal static class PptxPlaceholderMatcher
 
         return indexMatch ?? typeMatch;
     }
+
+    private static bool TryReadIndex(string? value, out uint index) =>
+        uint.TryParse(value.AsSpan().Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out index);
 
     private static XElement? ReadPlaceholder(XElement? nonVisualProperties) =>
         nonVisualProperties?.Element(PresentationNamespace + "nvPr")?.Element(PresentationNamespace + "ph");

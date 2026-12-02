@@ -40,12 +40,18 @@ internal static partial class PptxImagesTests
         TestAssert.Equal(direct.Content, inherited.Content);
         AssertPictureFrame(direct, 72);
         AssertPictureFrame(inherited, 72);
+        foreach (var (slideIndex, layoutIndex) in new[] { ("+42", "42"), ("42", "+42") })
+        {
+            PdfPage equivalent = Render(slideIndex, null, layoutIndex);
+            TestAssert.Equal(inherited.Content, equivalent.Content);
+            AssertPictureFrame(equivalent, 72);
+        }
         AssertPictureFrame(Render("42", 1143000), 90);
         PdfPage unmatched = Render("43", null);
         TestAssert.Equal(0, unmatched.Images.Count);
         TestAssert.Equal(0, unmatched.Annotations.Count);
 
-        PdfPage Render(string? placeholderIndex, int? localX)
+        PdfPage Render(string? placeholderIndex, int? localX, string layoutIndex = "42")
         {
             var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
             XDocument slide = ReadXml(slidePart);
@@ -59,7 +65,7 @@ internal static partial class PptxImagesTests
                 XDocument layout = ReadXml(layoutPart);
                 layout.Descendants(p + "spTree").Single().Add(new XElement(p + "sp",
                     new XElement(p + "nvSpPr", new XElement(p + "cNvPr", new XAttribute("id", 99), new XAttribute("name", "Picture placeholder")),
-                        new XElement(p + "cNvSpPr"), new XElement(p + "nvPr", Placeholder("42"))),
+                        new XElement(p + "cNvSpPr"), new XElement(p + "nvPr", Placeholder(layoutIndex))),
                     new XElement(p + "spPr", new XElement(transform))));
                 parts[layoutPart] = TestFixtures.Utf8(layout.ToString());
             }
