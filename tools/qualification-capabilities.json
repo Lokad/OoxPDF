@@ -3197,6 +3197,9 @@
     "DocxNoteMathFieldsRetainUnsupportedAndCachedFallbacks"
   ],
   "docx-field-instruction-boundaries": [
+    "=DocxSimpleBookmarkFieldPreservesCellLinkAndAdjacentMath",
+    "=DocxComplexBookmarkFieldPreservesCellLinkAndAdjacentMath",
+    "=DocxPackedComplexBookmarkFieldOwnsOnlyCompleteCellLabelRun",
     "DocxFieldInstruction",
     "DocxLockedFields",
     "DocxDynamicFieldFormat",

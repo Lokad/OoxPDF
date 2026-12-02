@@ -408,6 +408,55 @@ internal static class DocxFieldInstructionTests
 
     public static void DocxComplexBookmarkFieldPreservesCellLinkAndAdjacentMath() => CheckBookmarkFieldEncoding(complex: true);
 
+    public static void DocxPackedComplexBookmarkFieldOwnsOnlyCompleteCellLabelRun()
+    {
+        const string fixture = "CompositionProbes/math-authored-row-linked-prose-cell";
+        const string bookmark = "RowCalculation";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+
+        var split = Render(false, false);
+        var expectedLink = split.Annotations.Single();
+        TestAssert.True(expectedLink.Destination is not null, "The split field must link to the calculation bookmark.");
+        foreach (var (packStart, packEnd) in new[] { (true, false), (false, true), (true, true) })
+        {
+            var packed = Render(packStart, packEnd);
+            TestAssert.Equal(split.Content, packed.Content);
+            TestAssert.Equal(expectedLink, packed.Annotations.Single());
+        }
+
+        const string prefix = "Outside prefix ";
+        const string suffix = " outside suffix";
+        AssertOutsideTextStaysUnlinked(Render(true, false, prefix: prefix), prefix);
+        AssertOutsideTextStaysUnlinked(Render(false, true, suffix: suffix), suffix);
+
+        PdfPage Render(bool packStart, bool packEnd, string? prefix = null, string? suffix = null)
+        {
+            var source = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+            {
+                var link = xml.Descendants(w + "hyperlink").Single(item => (string?)item.Attribute(w + "anchor") == bookmark);
+                var label = new XElement(link.Elements(w + "r").Single());
+                var markers = Field([" HYPERL", "INK \\l \"RowCalculation\" "], cached: null).ToArray();
+                if (packStart) label.Element(w + "t")!.AddBeforeSelf(markers[^2].Elements());
+                if (packEnd) label.Add(markers[^1].Elements());
+                if (prefix is not null) label.Element(w + "fldChar")!.AddBeforeSelf(Run(prefix).Elements());
+                if (suffix is not null) label.Add(Run(suffix).Elements());
+                link.ReplaceWith(markers[..^2], packStart ? null : markers[^2], label, packEnd ? null : markers[^1]);
+            });
+            return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+        }
+
+        static void AssertOutsideTextStaysUnlinked(PdfPage page, string outsideText)
+        {
+            string text = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                .Select(show => show.Text));
+            TestAssert.Contains(outsideText.Trim(), text);
+            TestAssert.Contains("Reference row.", text);
+            TestAssert.Equal(0, page.Annotations.Count);
+        }
+    }
+
     private static void CheckBookmarkFieldEncoding(bool complex)
     {
         const string fixture = "CompositionProbes/math-authored-row-linked-prose-cell";

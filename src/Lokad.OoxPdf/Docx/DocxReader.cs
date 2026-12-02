@@ -60,7 +60,8 @@ internal sealed partial class DocxReader
         public DocxTextRun? PendingPlaceholder { get; set; }
         public int InstructionRunCount { get; set; }
         public int ResultRunCount { get; set; }
-        public (string Bookmark, int SeparatorRun, int FirstTextRun, int LinkCount, int FieldCount)? BookmarkResult { get; set; }
+        public (string Bookmark, int SeparatorRun, bool StartsAtRunBoundary, int FirstTextRun, int LinkCount, int FieldCount)?
+            BookmarkResult { get; set; }
         public (IList<DocxFieldReference> References, int Index)? PublishedReference { get; set; }
 
         public void ContinueInNextFragment()

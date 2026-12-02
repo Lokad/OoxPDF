@@ -1499,7 +1499,10 @@ internal sealed partial class DocxReader
                     if (!field.HasSeparate && field.NestingDepth == 0 && !field.PlaceholderEmitted &&
                         ReadHyperlinkFieldBookmark(field.Instruction.ToString()) is { } bookmark)
                     {
-                        field.BookmarkResult = (bookmark, currentSourceRunIndex, runs.Count, hyperlinkSpans.Count, fieldReferences.Count);
+                        bool startsAtRunBoundary = fieldChar.ElementsBeforeSelf()
+                            .All(child => child.Name == WordprocessingNamespace + "rPr");
+                        field.BookmarkResult = (bookmark, currentSourceRunIndex, startsAtRunBoundary,
+                            runs.Count, hyperlinkSpans.Count, fieldReferences.Count);
                     }
                     else field.BookmarkResult = null;
                     field.HasSeparate = true;
@@ -1532,11 +1535,14 @@ internal sealed partial class DocxReader
                 fieldReferences.Count != result.FieldCount || runs.Count - result.FirstTextRun != field.ResultRunCount)
                 return;
 
-            // Text link spans use complete source runs. Fields with label text
-            // packed into their boundary runs retain the existing stored result.
+            // Text links cover complete source runs. A packed boundary may
+            // share the label run only when no other run content lies beyond it.
             int first = runs[result.FirstTextRun].SourceRunIndex;
             int last = runs[^1].SourceRunIndex;
-            if (first <= result.SeparatorRun || last >= endRun) return;
+            if (first < result.SeparatorRun || last > endRun ||
+                first == result.SeparatorRun && !result.StartsAtRunBoundary ||
+                last == endRun && endMarker.ElementsAfterSelf().Any())
+                return;
             AddHyperlinkSpan(endMarker, first, last - first + 1, result.FirstTextRun, field.ResultRunCount,
                 null, null, hyperlinkSpans, relationships, bookmark: result.Bookmark);
         }
