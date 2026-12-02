@@ -131,26 +131,28 @@ internal static partial class DocxInlineCompositionTests
         TestAssert.Equal(1, smallMark.Length);
         TestAssert.True(hiddenMark.Length == 1, "A hidden end marker must leave the following prose on the first physical page.");
         TestAssert.Contains(following, DocxPageFootnoteNumberingTests.DecodeText(hiddenMark[0]));
-        TestAssert.Equal(smallMark[0].Content, hiddenMark[0].Content);
+        TestAssert.True(ReadPaint(smallMark[0]).SequenceEqual(ReadPaint(hiddenMark[0])),
+            "The tiny ordinary marker can emit a space. The hidden marker preserves the visible glyphs and their positions.");
 
         var pictureBounds = ReadPictureBounds(ordinary[0]).Single().Bounds;
-        var ordinaryMath = ReadMathPaint(ordinary[0]);
+        var ordinaryMath = ReadPaint(ordinary[0], mathOnly: true);
         TestAssert.Equal("ratetimeratetime", string.Concat(ordinaryMath.Select(show => show.Text)).Normalize(NormalizationForm.FormKC));
         foreach (var page in new[] { explicitOff[0], smallMark[0], hiddenMark[0] })
         {
             TestAssert.Contains("/" + page.Images.Single().ResourceName + " Do", page.Content);
             TestAssert.Equal(pictureBounds, ReadPictureBounds(page).Single().Bounds);
-            TestAssert.True(ReadMathPaint(page).SequenceEqual(ordinaryMath), "Both fractions keep their glyph positions on the first page.");
+            TestAssert.True(ReadPaint(page, mathOnly: true).SequenceEqual(ordinaryMath), "Both fractions keep their glyph positions on the first page.");
         }
         TestAssert.True(offDiagnostics.SequenceEqual(ordinaryDiagnostics) && smallDiagnostics.SequenceEqual(ordinaryDiagnostics) &&
             hiddenDiagnostics.SequenceEqual(ordinaryDiagnostics), "Changing only the marker does not change rendering diagnostics.");
 
-        static (string Text, double X, double Y)[] ReadMathPaint(PdfPage page)
+        static (string Text, double X, double Y)[] ReadPaint(PdfPage page, bool mathOnly = false)
         {
             var mathFonts = page.Fonts.Where(font => font.ResourceName.StartsWith("Eq", StringComparison.Ordinal))
                 .Select(font => font.Font).ToHashSet();
             return DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
-                .Where(show => mathFonts.Contains(show.Font)).Select(show => (show.Text, show.X, show.Y)).ToArray();
+                .Where(show => !string.IsNullOrWhiteSpace(show.Text) && (!mathOnly || mathFonts.Contains(show.Font)))
+                .Select(show => (show.Text, show.X, show.Y)).ToArray();
         }
 
         PdfPage[] Render(int markerSizeHalfPoints, bool? hideMark, out List<OoxPdfDiagnostic> diagnostics)
