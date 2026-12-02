@@ -1,5 +1,7 @@
+using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Ooxml;
+using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -85,20 +87,60 @@ internal static class DocxTableKeepContentTests
     {
         foreach (var mode in Modes)
         foreach (int count in new[] { 12, 52 })
-        foreach (bool keep in new[] { false, true })
         foreach (bool prefix in new[] { false, true })
         {
-            var paragraph = Paragraph(count, keep);
-            var source = Document([paragraph], prefix);
-            var layout = Layout(source, mode);
-            AssertLines(layout, paragraph, count);
-            if (count == 52) TestAssert.True(layout.Pages.Count >= 3, "Oversized prose flows across enough pages to retain every source line.");
-            if (count == 12 && keep)
+            var ordinary = Paragraph(count, keep: false);
+            var kept = Paragraph(count, keep: true);
+            var baseline = Layout(Document([ordinary], prefix), mode);
+            var actual = Layout(Document([kept], prefix), mode);
+            AssertLines(baseline, ordinary, count);
+            AssertLines(actual, kept, count);
+            TestAssert.Equal(baseline.Pages.Count, actual.Pages.Count);
+            TestAssert.True(SourceLines(baseline, ordinary).SequenceEqual(SourceLines(actual, kept)),
+                "A cell paragraph's keepLines value must preserve every line's page and geometry.");
+            if (count == 52)
+                TestAssert.True(actual.Pages.Count >= 3, "Oversized prose flows across enough pages to retain every source line.");
+        }
+    }
+
+    public static void DocxCellKeepLinesRetainsIndependentWordBoundary()
+    {
+        if (!OperatingSystem.IsWindows() ||
+            !File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "calibri.ttf")))
+            TestAssert.Skip("Installed Calibri is required for the independent Word table boundary.");
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(null, mode, mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var ordinary = Render(null);
+            TestAssert.Equal(2, ordinary.Length);
+            const string tail = "cell and test bottom page allocation.";
+            PortableRenderingTests.ReadPaintedSourceLabel(ordinary[1], tail + " 12");
+            string continued = DocxPageFootnoteNumberingTests.DecodeText(ordinary[1]);
+            TestAssert.True(continued.TrimStart().StartsWith(tail, StringComparison.Ordinal),
+                "The physical continuation opens with the middle-cell paragraph's final line, as in the retained Word PDF.");
+
+            foreach (bool keep in new[] { false, true })
             {
-                var rows = layout.Pages.SelectMany(page => page.Items.OfType<DocxTableRowLayout>())
-                    .Where(row => row.RowIndex == (prefix ? 1 : 0)).ToArray();
-                TestAssert.Equal(1, rows.Length);
-                TestAssert.Equal(1, rows[0].FragmentCount);
+                var authored = Render(keep);
+                TestAssert.Equal(ordinary.Length, authored.Length);
+                for (int page = 0; page < ordinary.Length; page++)
+                    TestAssert.Equal(ordinary[page].Content, authored[page].Content);
+            }
+
+            PdfPage[] Render(bool? keep)
+            {
+                var document = DocxInlineCompositionTests.ReadMutation("docx-ladder-03-table-bottom-slack", mode, false, false,
+                    (source, w, _) =>
+                    {
+                        if (keep is not bool enabled) return;
+                        var row = source.Root!.Element(w + "body")!.Element(w + "tbl")!.Elements(w + "tr").ElementAt(10);
+                        var properties = row.Elements(w + "tc").ElementAt(1).Element(w + "p")!.Element(w + "pPr")!;
+                        properties.AddFirst(new XElement(w + "keepLines", new XAttribute(w + "val", enabled ? "1" : "0")));
+                    });
+                TestAssert.Equal(keep, document.Tables.Single().Rows[10].Cells[1].Paragraphs.Single().KeepRules.KeepLines);
+                return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
             }
         }
     }
@@ -172,21 +214,21 @@ internal static class DocxTableKeepContentTests
         }
     }
 
-    public static void DocxFittingKeptCellParagraphsUseCompleteSourceBoundaries()
+    public static void DocxFittingCellKeepLinesPreservesSourceBoundaries()
     {
         foreach (var mode in Modes)
         foreach (bool prefix in new[] { false, true })
         {
-            var paragraphs = new[] { Paragraph(16, true, "A"), Paragraph(16, true, "B"), Paragraph(16, true, "C") };
-            var layout = Layout(Document(paragraphs, prefix), mode);
-            TestAssert.Equal(prefix ? 4 : 3, layout.Pages.Count);
-            for (int index = 0; index < paragraphs.Length; index++)
+            var ordinary = "ABC".Select(label => Paragraph(16, false, label.ToString())).ToArray();
+            var kept = "ABC".Select(label => Paragraph(16, true, label.ToString())).ToArray();
+            var baseline = Layout(Document(ordinary, prefix), mode);
+            var actual = Layout(Document(kept, prefix), mode);
+            TestAssert.Equal(baseline.Pages.Count, actual.Pages.Count);
+            for (int index = 0; index < kept.Length; index++)
             {
-                var paragraph = paragraphs[index];
-                AssertLines(layout, paragraph, 16, "ABC"[index].ToString());
-                TestAssert.Equal(1, layout.Pages.Count(page => page.Items.OfType<DocxTableRowLayout>()
-                    .SelectMany(row => row.Cells).SelectMany(cell => cell.TextLines)
-                    .Any(line => ReferenceEquals(line.SourceParagraph, paragraph))));
+                AssertLines(actual, kept[index], 16, "ABC"[index].ToString());
+                TestAssert.True(SourceLines(baseline, ordinary[index]).SequenceEqual(SourceLines(actual, kept[index])),
+                    "Each cell paragraph keeps its original source lines and physical pages.");
             }
         }
     }
@@ -196,21 +238,16 @@ internal static class DocxTableKeepContentTests
         foreach (var mode in Modes)
         foreach (bool prefix in new[] { false, true })
         {
-            var heading = Paragraph(8, true, "H");
+            var heading = Paragraph(8, false, "H");
             heading = heading with { KeepRules = heading.KeepRules with { KeepNext = true } };
-            var target = Paragraph(8, true, "T");
-            var following = Paragraph(16, true, "F");
+            var target = Paragraph(8, false, "T");
+            var following = Paragraph(16, false, "F");
             var layout = Layout(Document([heading, target, following], prefix), mode);
             TestAssert.Equal(prefix ? 3 : 2, layout.Pages.Count);
             AssertLines(layout, heading, 8, "H");
             AssertLines(layout, target, 8, "T");
             AssertLines(layout, following, 16, "F");
-            var first = layout.Pages[prefix ? 1 : 0].Items.OfType<DocxTableRowLayout>()
-                .SelectMany(row => row.Cells).SelectMany(cell => cell.TextLines).ToArray();
-            TestAssert.True(first.Any(line => ReferenceEquals(line.SourceParagraph, heading)) &&
-                first.Any(line => ReferenceEquals(line.SourceParagraph, target)) &&
-                !first.Any(line => ReferenceEquals(line.SourceParagraph, following)),
-                "A fitting next-target group remains together while its following paragraph starts on another page.");
+            TestAssert.Equal(SourceLines(layout, heading).Last().Page, SourceLines(layout, target).First().Page);
         }
     }
 
@@ -237,7 +274,7 @@ internal static class DocxTableKeepContentTests
         foreach (bool prefix in new[] { false, true })
         foreach (int[] counts in new int[][] { [16, 16, 16], [4, 14, 4], [5, 5, 9], [2, 8, 10], [4, 52, 4] })
         {
-            var paragraphs = counts.Select((count, index) => Paragraph(count, true, "ABC"[index].ToString())).ToArray();
+            var paragraphs = counts.Select((count, index) => Paragraph(count, false, "ABC"[index].ToString())).ToArray();
             for (int index = 0; index < 2; index++)
                 paragraphs[index] = paragraphs[index] with { KeepRules = paragraphs[index].KeepRules with { KeepNext = true } };
             var layout = Layout(Document(paragraphs, prefix), mode);
@@ -245,7 +282,7 @@ internal static class DocxTableKeepContentTests
             {
                 var paragraph = paragraphs[index];
                 AssertLines(layout, paragraph, counts[index], "ABC"[index].ToString());
-                if (counts[index] <= 18)
+                if (paragraph.KeepRules.KeepNext == true && counts[index] <= 18)
                     TestAssert.Equal(1, layout.Pages.Count(page => page.Items.OfType<DocxTableRowLayout>()
                         .SelectMany(row => row.Cells).SelectMany(cell => cell.TextLines)
                         .Any(line => ReferenceEquals(line.SourceParagraph, paragraph))));
@@ -285,6 +322,13 @@ internal static class DocxTableKeepContentTests
             TestAssert.True(lower >= 10d - .001d && upper <= 190d + .001d, "Every admitted source frame stays inside the physical page body.");
         }
     }
+
+    private static IEnumerable<(int Page, string Text, double X, double Baseline, double Width)> SourceLines(
+        DocxLayout layout, DocxParagraph paragraph) =>
+        layout.Pages.SelectMany((page, index) => page.Items.OfType<DocxTableRowLayout>()
+            .SelectMany(row => row.Cells).SelectMany(cell => cell.TextLines)
+            .Where(line => ReferenceEquals(line.SourceParagraph, paragraph))
+            .Select(line => (index, line.Text, line.X, line.BaselineY, line.Width)));
 
     private static readonly OoxPdfDocxMarkupGeometryMode[] Modes =
         [OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup];

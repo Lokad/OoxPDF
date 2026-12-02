@@ -665,6 +665,7 @@ internal sealed partial class DocxLayoutEngine
             // Automatic plain-text rows can split at a whole-line boundary
             // without an authored widow rule. Other row layouts retain their
             // conservative default. Explicit and inherited rules win in both.
+            bool isAutomaticBodyRow = !row.IsHeader && HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue);
             bool defaultWidowControl = !CanUseNaturalTextRowFragments(row);
             double repeatedHeaderHeight = headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]);
             double[] cellWidths = GetTableRowCellWidths(row, frame.EffectiveColumns, frame.Scale);
@@ -871,9 +872,11 @@ internal sealed partial class DocxLayoutEngine
                 return end;
             }
 
+            // Word ignores cell paragraph keepLines. Preserve the existing
+            // header and declared-height fallback outside automatic body rows.
             bool RequiresAtomicParagraphKeep(DocxParagraphKeepRules rules, IEnumerable<DocxTextLineLayout> lines,
                 double? maximumContentHeight = null) =>
-                (rules.KeepLines == true || rules.KeepNext == true) &&
+                (rules.KeepNext == true || !isAutomaticBodyRow && rules.KeepLines == true) &&
                 !CanRelaxMeasuredKeep(lines, maximumContentHeight ?? maximumPageContentHeight);
 
             bool RequiresAtomicNextGroup(IReadOnlyList<DocxParagraph> paragraphs, IReadOnlyList<DocxTextLineLayout> lines,
@@ -902,7 +905,7 @@ internal sealed partial class DocxLayoutEngine
 
             bool CanRelaxMeasuredKeep(IEnumerable<DocxTextLineLayout> lines, double maximumContentHeight)
             {
-                if (row.IsHeader || !HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) ||
+                if (!isAutomaticBodyRow ||
                     !double.IsFinite(maximumContentHeight) || maximumContentHeight <= 0d) return false;
                 double lower = double.PositiveInfinity, upper = double.NegativeInfinity;
                 foreach (var line in lines)
@@ -1548,7 +1551,7 @@ internal sealed partial class DocxLayoutEngine
         {
             if (!HasNaturalReviewCellLineMetrics(cell)) return false;
             DocxParagraph paragraph = ((DocxParagraphElement)DocxTableCellContent.GetBodyElements(cell)[0]).Paragraph;
-            if (paragraph.Equations.Count != 0 || paragraph.KeepRules.KeepLines == true || paragraph.KeepRules.KeepNext == true) return false;
+            if (paragraph.Equations.Count != 0 || paragraph.KeepRules.KeepNext == true) return false;
         }
         return true;
     }
@@ -2605,7 +2608,7 @@ internal sealed partial class DocxLayoutEngine
             var paragraph = element.Paragraph;
             if (paragraph.Images.Count != 0 || paragraph.InlineTextBoxes.Count != 0 ||
                 paragraph.InlineReferences.Count != 0 || paragraph.FieldReferences.Count != 0 ||
-                paragraph.KeepRules.KeepNext == true || paragraph.KeepRules.KeepLines == true ||
+                paragraph.KeepRules.KeepNext == true ||
                 paragraph.Spacing.LineRuleValue is not (null or "auto") ||
                 paragraph.Runs.Any(run => run.VerticalAlignment != DocxRunVerticalAlignment.Baseline)) return false;
         }

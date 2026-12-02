@@ -3992,43 +3992,32 @@ internal static class DocxTableCellsTests
         TestAssert.Equal(20d, splitRowSnapshots[1].FragmentOffsetFromRowTop);
     }
 
-    public static void DocxTableLayoutStageKeepsCellKeepLinesParagraphWholeAtPageBoundary()
+    public static void DocxTableLayoutStageIgnoresCellKeepLinesAtPageBoundary()
     {
         DocxParagraph firstParagraph = DocxTests.CreateDocxLayoutParagraph("First", 10d, 10d);
-        DocxParagraph keptCellParagraph = DocxTests.CreateDocxLayoutParagraph(
-            string.Join('\n', Enumerable.Range(1, 8).Select(index => "Line " + index.ToString(CultureInfo.InvariantCulture))),
-            10d,
-            10d,
-            keepRules: DocxParagraphKeepRules.Empty with { KeepLines = true });
         var first = new DocxTableRow([new DocxTableCell([firstParagraph], null, null, null, null, [], DocxTableCellMargins.Empty)], 60d);
-        var second = new DocxTableRow([new DocxTableCell([keptCellParagraph], null, null, null, null, [], DocxTableCellMargins.Empty)], 80d);
-        var table = new DocxTable(null, [60d], [first, second]);
-        var document = new DocxDocument(
-            100d,
-            100d,
-            10d,
-            10d,
-            10d,
-            10d,
-            DocxPageSettings.Empty,
-            [],
-            [],
-            [],
-            [new DocxTableElement(table)]);
+        foreach (bool? keep in new bool?[] { null, false, true })
+        {
+            DocxParagraph cellParagraph = DocxTests.CreateDocxLayoutParagraph(
+                string.Join('\n', Enumerable.Range(1, 8).Select(index => "Line " + index.ToString(CultureInfo.InvariantCulture))),
+                10d, 10d, keepRules: DocxParagraphKeepRules.Empty with { KeepLines = keep });
+            var second = new DocxTableRow([new DocxTableCell([cellParagraph], null, null, null, null, [], DocxTableCellMargins.Empty)], null);
+            var table = new DocxTable(null, [60d], [first, second]);
+            var document = new DocxDocument(100d, 100d, 10d, 10d, 10d, 10d, DocxPageSettings.Empty,
+                [], [], [], [new DocxTableElement(table)]);
 
-        DocxLayout layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None);
-        DocxTableRowLayout[] firstPageRows = layout.Pages[0].Items.OfType<DocxTableRowLayout>().ToArray();
-        DocxTableRowLayout[] secondPageRows = layout.Pages[1].Items.OfType<DocxTableRowLayout>().ToArray();
-
-        TestAssert.Equal(2, layout.Pages.Count);
-        TestAssert.Equal(1, firstPageRows.Length);
-        TestAssert.Equal(1, secondPageRows.Length);
-        TestAssert.Equal(1, secondPageRows[0].RowIndex);
-        TestAssert.Equal(0, secondPageRows[0].FragmentIndex);
-        TestAssert.Equal(1, secondPageRows[0].FragmentCount);
-        TestAssert.Equal("None", secondPageRows[0].FragmentReason);
-        TestAssert.Equal(8, secondPageRows[0].Cells[0].TextLines.Count);
-        TestAssert.Equal(0, DocxLayoutSnapshot.FromLayout(layout).Tables.Single().FragmentedRowCount);
+            DocxLayout layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None);
+            TestAssert.Equal(2, layout.Pages.Count);
+            var head = layout.Pages[0].Items.OfType<DocxTableRowLayout>().Single(row => row.RowIndex == 1);
+            var tail = layout.Pages[1].Items.OfType<DocxTableRowLayout>().Single(row => row.RowIndex == 1);
+            TestAssert.Equal(2, head.FragmentCount);
+            TestAssert.Equal(2, tail.FragmentCount);
+            TestAssert.Equal("PageBoundary", tail.FragmentReason);
+            TestAssert.Equal("Line 1", head.Cells[0].TextLines[0].Text.Trim());
+            TestAssert.Equal("Line 8", tail.Cells[0].TextLines[^1].Text.Trim());
+            TestAssert.Equal(8, head.Cells[0].TextLines.Count + tail.Cells[0].TextLines.Count);
+        }
     }
 
     public static void DocxTableLayoutStageKeepsCellWidowControlledParagraphWholeAtPageBoundary()
