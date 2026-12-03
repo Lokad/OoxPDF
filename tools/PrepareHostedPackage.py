@@ -40,13 +40,20 @@ def prepare(stage, check_local, revision=None):
     local_revision = qualification["Revision"]
     runtimes = local_runtime(dict(LocalIdentity=runtime, LocalRevision=local_revision))
     library_hash = runtimes["net11.0"][1]
+    git("merge-base", "--is-ancestor", local_revision, revision)
     if check_local:
         git("merge-base", "--is-ancestor", old["Revision"], local_revision)
     else:
         remote = git("rev-parse", REMOTE).decode().strip()
         git("merge-base", "--is-ancestor", old["Revision"], remote)
-        git("merge-base", "--is-ancestor", remote, local_revision)
-    git("merge-base", "--is-ancestor", local_revision, revision)
+        if remote == revision and local_revision != revision:
+            # A pushed test-only repair can carry forward the qualified production bytes.
+            git("merge-base", "--is-ancestor", old["Revision"], local_revision)
+            changes = git("diff", "--name-only", "--no-renames", "-z", local_revision, revision).split(b"\0")[:-1]
+            require(changes and all(re.fullmatch(rb"tests/Lokad\.OoxPdf\.Tests/[^/]+\.cs", name) for name in changes),
+                    "Only test-source repairs may reuse an earlier runtime after the hosted revision is pushed")
+        else:
+            git("merge-base", "--is-ancestor", remote, local_revision)
     portfolio = qualification["Portfolio"]
     require(read(checked(old["LocalQualification"]))["Portfolio"] == portfolio, "Portfolio differs from the predecessor")
     related = {**manifest.get("RelatedQualifications", {}), "LocalQualification": proof}
