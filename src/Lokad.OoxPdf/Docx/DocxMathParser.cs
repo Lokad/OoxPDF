@@ -271,15 +271,23 @@ internal static partial class DocxMathParser
             "w" => value is null ||
                 (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int scale) && scale == 100) ||
                 value.AsSpan().TrimStart('0').SequenceEqual("100%"),
-            // A nonzero authored measure can round to zero during decimal parsing.
-            "position" => (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int offset) && offset == 0) ||
-                (value.AsSpan().IndexOfAnyInRange('1', '9') < 0 &&
-                    OoxUnits.ReadUniversalMeasurePoints(value, allowNegativeMeasure: true) == 0m),
+            "position" => IsSignedZeroMeasure(value),
+            // The trailing numerator control owns no printed glyph here. The
+            // operands and fraction bar retain their separate formatting.
+            "spacing" => property.Parent?.Parent is { Parent: { } argument } control &&
+                control.Name == MathNamespace + "ctrlPr" && argument.Name == MathNamespace + "num" &&
+                argument.Parent?.Name == MathNamespace + "f" && IsSignedZeroMeasure(value),
             _ => false
         };
         return neutral && property.Attributes().All(attribute =>
             attribute.IsNamespaceDeclaration || attribute.Name == WordprocessingNamespace + "val" ||
             property.Name == WordprocessingNamespace + "bdr" && IsInactiveBorderDetail(attribute));
+
+        // A nonzero authored measure can round to zero during decimal parsing.
+        static bool IsSignedZeroMeasure(string? source) =>
+            (int.TryParse(source, NumberStyles.Integer, CultureInfo.InvariantCulture, out int units) && units == 0) ||
+            (source.AsSpan().IndexOfAnyInRange('1', '9') < 0 &&
+                OoxUnits.ReadUniversalMeasurePoints(source, allowNegativeMeasure: true) == 0m);
 
         // The size, spacing and color describe a border that nil and none
         // explicitly suppress. Unknown or invalid details still need fallback.

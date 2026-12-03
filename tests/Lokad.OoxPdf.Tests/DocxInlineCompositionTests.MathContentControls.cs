@@ -25,7 +25,7 @@ internal static partial class DocxInlineCompositionTests
         var noHighlight = Render(Read("none"), out var noHighlightDiagnostics);
         TestAssert.True(ordinary.Length > 0, "The composed report must produce a visible footer.");
         foreach (var page in ordinary)
-            TestAssert.Contains("ratetimeratetime", FooterMath(page));
+            TestAssert.Contains("ratetimeratetime", ReadComposedFooterMath(page));
         AssertMathContentControlPages(ordinary, noHighlight);
         TestAssert.True(ordinaryDiagnostics.SequenceEqual(noHighlightDiagnostics),
             "An explicit no-highlight setting preserves the existing diagnostic disposition.");
@@ -36,7 +36,7 @@ internal static partial class DocxInlineCompositionTests
             "A visible background highlight retains the existing fallback.");
         TestAssert.Equal(ordinary.Length, highlighted.Length);
         foreach (var page in highlighted)
-            TestAssert.Equal(1, FooterMath(page).Split("ratetime", StringSplitOptions.None).Length - 1);
+            TestAssert.Equal(1, ReadComposedFooterMath(page).Split("ratetime", StringSplitOptions.None).Length - 1);
         Read("unrecognized");
 
         DocxDocument Read(string? highlight)
@@ -62,11 +62,54 @@ internal static partial class DocxInlineCompositionTests
             diagnostics = [];
             return renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
         }
-
-        static string FooterMath(PdfPage page) => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
-            usePageCoordinates: true, honorActualText: false, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
-            .Where(show => show.Y < page.Height / 5d).Select(show => show.Text)).Normalize(NormalizationForm.FormKC);
     }
+
+    public static void DocxMathZeroNumeratorSpacingPreservesRepeatedFooterFractions()
+    {
+        const string fixture = "Composition/composed-static-cell-report";
+        const string part = "word/footer1.xml";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var ordinary = Render(null, out var ordinaryDiagnostics);
+            TestAssert.True(ordinary.Length >= 2, "The control repeats both fractions across physical pages.");
+            foreach (var page in ordinary)
+                TestAssert.Contains("ratetimeratetime", ReadComposedFooterMath(page));
+
+            foreach (string value in new[] { "0", "-0pt" })
+            {
+                var zero = Render(value, out var zeroDiagnostics);
+                AssertMathContentControlPages(ordinary, zero);
+                TestAssert.True(ordinaryDiagnostics.SequenceEqual(zeroDiagnostics),
+                    "Explicit zero character spacing preserves the diagnostic disposition of both fractions.");
+            }
+
+            foreach (string value in new[] { "20", "0unknown" })
+            {
+                var unsupported = Render(value, out var diagnostics);
+                TestAssert.True(diagnostics.Any(diagnostic =>
+                    diagnostic.Id == "DOCX_UNSUPPORTED_EQUATION" && diagnostic.PartName == "/" + part),
+                    "A nonzero or malformed adjustment retains the existing fallback.");
+                TestAssert.Equal(ordinary.Length, unsupported.Length);
+                foreach (var page in unsupported)
+                    TestAssert.Equal(1, ReadComposedFooterMath(page).Split("ratetime", StringSplitOptions.None).Length - 1);
+            }
+
+            PdfPage[] Render(string? spacing, out List<OoxPdfDiagnostic> diagnostics)
+            {
+                diagnostics = [];
+                var document = ReadMutation(fixture, mode, false, false, spacing is null ? null : (xml, w, m) =>
+                    xml.Descendants(m + "num").First().Add(new XElement(m + "ctrlPr",
+                        new XElement(w + "rPr", new XElement(w + "spacing", new XAttribute(w + "val", spacing))))),
+                    partOverride: part, diagnosticSink: diagnostics.Add);
+                return renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
+            }
+        }
+    }
+
+    private static string ReadComposedFooterMath(PdfPage page) => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
+        usePageCoordinates: true, honorActualText: false, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
+        .Where(show => show.Y < page.Height / 5d).Select(show => show.Text)).Normalize(NormalizationForm.FormKC);
 
     private static void AssertMathSourceContainerPaint(string carrier)
     {
