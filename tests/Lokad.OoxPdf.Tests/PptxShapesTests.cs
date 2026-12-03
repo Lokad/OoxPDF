@@ -1871,17 +1871,19 @@ internal static partial class PptxShapesTests
         input.Position = 0;
         PdfPage page = PptxTests.RenderSingleSlidePage(input, resolver);
         string content = Regex.Replace(page.Content, @"\s+", " ");
-        string outline = Contour(0d);
+        // PowerPoint's observed contour vertices are expressed in PDF's y-up coordinates.
+        string outline = string.Join(" ", points.Select((point, index) =>
+            $"{PdfDocumentWriter.FormatNumber(point.X)} {PdfDocumentWriter.FormatNumber(point.Y)} {(index == 0 ? 'm' : 'l')}")) + " h";
         TestAssert.Contains(outline + " W n", content);
         TestAssert.Contains("/" + page.Shadings.Single().ResourceName + " sh", content);
         TestAssert.Contains(outline + " S", content);
-        TestAssert.Contains(Contour(-23000d / 12700d) + " f*", content);
-        TestAssert.True(page.ExtGStates.Any(state => state.FillAlpha == .35d), "The translated contour paints the authored outer shadow.");
+        PdfImageResource shadow = page.Images.Single();
+        TestAssert.NotNull(shadow.Image.Alpha);
+        int shadowPaint = content.IndexOf("/" + shadow.ResourceName + " Do", StringComparison.Ordinal);
+        int gradientClip = content.IndexOf(outline + " W n", StringComparison.Ordinal);
+        TestAssert.True(shadowPaint >= 0 && shadowPaint < gradientClip, "The authored shadow paints behind the adjusted contour.");
+        TestAssert.True(page.ExtGStates.Any(state => state.FillAlpha == .35d), "The authored shadow opacity is preserved.");
         PdfContentValidator.ValidatePage(page, 0, default);
-
-        // PowerPoint's observed contour vertices are expressed in PDF's y-up coordinates.
-        string Contour(double offsetY) => string.Join(" ", points.Select((point, index) =>
-            $"{PdfDocumentWriter.FormatNumber(point.X)} {PdfDocumentWriter.FormatNumber(point.Y + offsetY)} {(index == 0 ? 'm' : 'l')}")) + " h";
     }
 
     public static void PptxShapeThemeLinearGradientKeepsAuthoredPaint()
