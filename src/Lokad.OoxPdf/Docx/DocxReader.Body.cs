@@ -706,7 +706,7 @@ internal sealed partial class DocxReader
             {
                 if (DocxSourceXml.IsInlineContentContainer(child))
                 {
-                    if (!Visit(DocxSourceXml.StoredChildren(child))) return false;
+                    if (!Visit(DocxSourceXml.StoredChildren(child, inlineSdtBookmarks: true))) return false;
                     continue;
                 }
 
@@ -803,7 +803,8 @@ internal sealed partial class DocxReader
 
     private static IEnumerable<XElement> EnumerateBreakSplitChildren(XElement owner, Func<XElement, bool> isHiddenBreak,
         OoxPdfDocxMarkupMode markupMode) =>
-        DocxSourceXml.StoredChildren(owner).Where(child => HasBreakSplitPayload(child, isHiddenBreak, markupMode));
+        DocxSourceXml.StoredChildren(owner, inlineSdtBookmarks: true)
+            .Where(child => HasBreakSplitPayload(child, isHiddenBreak, markupMode));
 
     // Revisions need stored payload too, but their authored runs can own revision
     // state without visible text. Preserve fields during splitting so their
@@ -830,7 +831,7 @@ internal sealed partial class DocxReader
 
         if (isRevision || isStoredField || isHyperlink || DocxSourceXml.IsInlineContentContainer(child))
         {
-            return DocxSourceXml.StoredChildren(child)
+            return DocxSourceXml.StoredChildren(child, inlineSdtBookmarks: true)
                 .Any(nested => HasBreakSplitPayload(nested, isHiddenBreak, markupMode, preserveRevisionRuns || isRevision, keepEmptyFields));
         }
 
@@ -963,7 +964,7 @@ internal sealed partial class DocxReader
         if (!IsVisibleRunContainer(element, markupMode))
             return false;
 
-        foreach (XElement child in DocxSourceXml.StoredChildren(element))
+        foreach (XElement child in DocxSourceXml.StoredChildren(element, inlineSdtBookmarks: true))
         {
             if (!IsBreakOnlyInlineElement(child, isBreak, isHiddenBreak, markupMode, keepsBreakParagraph, ref openMoveRanges))
                 return false;

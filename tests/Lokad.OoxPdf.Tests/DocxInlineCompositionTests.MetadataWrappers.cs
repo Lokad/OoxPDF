@@ -9,6 +9,46 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
+    public static void DocxInlineSdtBookmarkOwnerPreservesComposedNavigation()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var nested = Read(direct: false);
+            var direct = Read(direct: true);
+            TestAssert.Equal(1, direct.Paragraphs.SelectMany(paragraph => paragraph.BookmarkAnchors)
+                .Count(anchor => anchor.Name == "ComposedCalculation"));
+            TestAssert.True(direct.Paragraphs.SelectMany(paragraph => paragraph.BookmarkAnchors)
+                .All(anchor => anchor.Name != "IgnoredSdtMetadata"), "An SDT property is not an inline bookmark owner.");
+
+            var expected = renderer.RenderPagesAsync(nested, null, default).ToBlockingEnumerable().ToArray();
+            var actual = renderer.RenderPagesAsync(direct, null, default).ToBlockingEnumerable().ToArray();
+            var links = expected.SelectMany(page => page.Annotations).ToArray();
+            TestAssert.True(links.Any(link => link.Destination is { PageIndex: 0, Left: > 0d, Top: > 0d }) &&
+                links.Any(link => link.Destination is { PageIndex: > 0 }) && links.Any(link => link.Uri is not null),
+                "The control supplies the equation link, later-page navigation and neighboring external links.");
+            AssertMathContentControlPages(expected, actual);
+
+            DocxDocument Read(bool direct) => ReadMutation("Composition/composed-inline-frame-total-count", mode, false, false,
+                (xml, w, m) =>
+                {
+                    var start = xml.Descendants(w + "bookmarkStart").Single(marker =>
+                        (string?)marker.Attribute(w + "name") == "ComposedCalculation");
+                    var equation = start.ElementsAfterSelf().First(child => child.Name == m + "oMath");
+                    var end = equation.ElementsAfterSelf(w + "bookmarkEnd").Single(marker =>
+                        (string?)marker.Attribute(w + "id") == (string?)start.Attribute(w + "id"));
+                    var properties = new XElement(w + "sdtPr", new XElement(w + "id", new XAttribute(w + "val", "55241")),
+                        new XElement(w + "richText"), new XElement(w + "bookmarkStart", new XAttribute(w + "id", "55242"),
+                            new XAttribute(w + "name", "IgnoredSdtMetadata")));
+                    var content = new XElement(w + "sdtContent", direct ? null : start, equation, direct ? null : end);
+                    start.AddBeforeSelf(new XElement(w + "sdt", properties, direct ? start : null, content, direct ? end : null));
+                    start.Remove();
+                    equation.Remove();
+                    end.Remove();
+                });
+        }
+    }
+
     public static void DocxInlineMetadataWrappersKeepResolvedParentFrames()
     {
         if (!OperatingSystem.IsWindows()) TestAssert.Skip("Parent frame comparison uses installed Windows fonts.");
