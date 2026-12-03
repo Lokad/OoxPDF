@@ -9,6 +9,42 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PptxChartLabelDefaultsTests
 {
+    public static void PptxComposedLinePointMarkerReplacesOnlyItsOwnPlotMarker()
+    {
+        string fixture = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "ComposedAxes", "shared-column-line.pptx");
+        var parts = PptxInheritanceFixture.ReadParts(fixture);
+        var original = PaintDiamonds(Render());
+        TestAssert.Equal(8, original.Length);
+
+        const int pointIndex = 2;
+        PptxInheritanceFixture.Edit(parts, "ppt/charts/chart1.xml", xml =>
+            xml.Descendants(C + "lineChart").Single().Element(C + "ser")!.Element(C + "cat")!.AddBeforeSelf(
+                XElement.Parse($"<point xmlns:c=\"{C}\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">{PointMarker(pointIndex, RedMarker)}</point>").Elements()));
+        PdfPage edited = Render();
+        var square = MarkerRectangles(edited, new RgbColor(255, 0, 0)).Single();
+        TestAssert.True(Math.Abs(square.Width - 5.04d) < .002d && Math.Abs(square.Height - 5.04d) < .002d,
+            "The authored W3 square uses the point marker's own default size.");
+        TestAssert.True(Math.Abs(square.X + square.Width / 2d - original[pointIndex].X) < .002d &&
+            Math.Abs(square.Y + square.Height / 2d - original[pointIndex].Y) < .002d,
+            "The square is painted at the original W3 marker center.");
+        TestAssert.True(PaintDiamonds(edited).SequenceEqual(original.Where((_, index) => index != pointIndex)),
+            "The other seven markers keep their appearance and position.");
+
+        PdfPage Render()
+        {
+            PdfPage? page = null;
+            PptxInheritanceFixture.WithDeck(parts, (document, package) => page =
+                new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                    .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single());
+            return page!;
+        }
+
+        static (double X, double Y)[] PaintDiamonds(PdfPage page) => Regex.Matches(page.Content,
+            @"0\.753 0\.314 0\.302 rg\s+([0-9.]+) [0-9.]+ m\s+[0-9.]+ ([0-9.]+) l")
+            .Select(match => (double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
+                double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture))).ToArray();
+    }
+
     public static void PptxComposedLineLabelsTrackTheirMarkers()
     {
         string cases = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "ComposedAxes"));
