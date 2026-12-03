@@ -46,6 +46,27 @@ internal static class DocxHorizontalMergeTests
         var continuation = withContent.Tables.Single().Rows[0].Cells[1];
         TestAssert.Equal(continuationLabel, continuation.Paragraphs.Single().Runs.Single().Text);
 
+        var joinedControl = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false,
+            (source, word, _) => SplitTable(source.Descendants(word + "tbl").Single(), word));
+        var joinedLegacy = ReadLegacy((head, _, word) => SplitTable(head.Parent!.Parent!, word));
+        TestAssert.Equal(2, joinedLegacy.Tables.Single().Rows.Count);
+        TestAssert.Equal(2, joinedLegacy.Tables.Single().Rows[0].Cells.Single().GridSpan);
+        TestAssert.True(Widths(joinedControl).SequenceEqual(Widths(joinedLegacy)), "Joined encodings must measure the same grid.");
+        TestAssert.Equal(Paint(joinedControl).Content, Paint(joinedLegacy).Content);
+
+        AssertRetainsBothCells(ReadLegacy((head, _, word) =>
+        {
+            XElement table = head.Parent!.Parent!;
+            SplitTable(table, word);
+            table.Element(word + "tblGrid")!.Elements(word + "gridCol").Last().Remove();
+        }));
+        var joinedWithContent = ReadLegacy((head, cell, word) =>
+        {
+            cell.Element(word + "p")!.Add(new XElement(word + "r", new XElement(word + "t", continuationLabel)));
+            SplitTable(head.Parent!.Parent!, word);
+        });
+        TestAssert.Equal(continuationLabel, joinedWithContent.Tables.Single().Rows[0].Cells[1].Paragraphs.Single().Runs.Single().Text);
+
         AssertRetainsBothCells(ReadLegacy((head, _, word) =>
             head.Element(word + "tcPr")!.RemoveNodes()));
         AssertRetainsBothCells(ReadLegacy((_, cell, word) =>
@@ -65,6 +86,14 @@ internal static class DocxHorizontalMergeTests
 
         static XElement GridAfter(XNamespace word, string? value) =>
             new(word + "gridAfter", value is null ? null : new XAttribute(word + "val", value));
+
+        static void SplitTable(XElement table, XNamespace word)
+        {
+            var laterRow = table.Elements(word + "tr").Last();
+            laterRow.Remove();
+            table.AddAfterSelf(new XElement(word + "tbl", new XElement(table.Element(word + "tblPr")!),
+                new XElement(table.Element(word + "tblGrid")!), laterRow));
+        }
 
         DocxDocument ReadLegacy(Action<XElement, XElement, XNamespace>? change = null) =>
             DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (source, word, _) =>

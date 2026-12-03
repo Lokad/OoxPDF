@@ -57,17 +57,23 @@ internal sealed partial class DocxReader
         // style margins (w72/m12, see PinTextToMargin below). Any stated mode counts
         // (survey: only 15 occurs in the wild).
         bool useLegacyTableGrid = documentSettings?.HasCompatibilityMode == true;
-        var parts = (fragments ?? [source]).Select(fragment => (
-            Table: fragment.Element,
-            Properties: fragment.Element.Element(WordprocessingNamespace + "tblPr"),
-            Grid: ReadTableGrid(fragment.Element, cancellationToken, out bool hasCompletePositiveGrid),
-            HasCompletePositiveGrid: hasCompletePositiveGrid,
-            LeadingBookmarks: ReferenceEquals(fragment.Element, table) ? source.LeadingBookmarks : fragment.LeadingBookmarks,
-            Rows: EnumerateBookmarkedBlocks(fragment.Element.Elements(), markupMode, cancellationToken,
+        var parts = (fragments ?? [source]).Select(fragment =>
+        {
+            bool isFirst = ReferenceEquals(fragment.Element, table);
+            XElement? properties = isFirst ? tableProperties : fragment.Element.Element(WordprocessingNamespace + "tblPr");
+            IReadOnlyList<DocxRevisionInfo> propertyRevisions = isFirst ? [] : ReadPropertyChangeRevisions(properties);
+            double[] grid = ReadTableGrid(fragment.Element, cancellationToken, out bool hasCompletePositiveGrid);
+            int authoredGridColumns = hasCompletePositiveGrid && tableRevisions.Count == 0 && fragment.Revision is null &&
+                propertyRevisions.Count == 0 ? grid.Length : 0;
+            var rows = EnumerateBookmarkedBlocks(fragment.Element.Elements(), markupMode, cancellationToken,
                 fragment.Revision == inheritedRevision ? null : fragment.Revision,
                 tableChildName: WordprocessingNamespace + "tr", readTableColumnBookmarks: true,
                 recordBookmarkEnd: recordContainingCellBookmarkEnd)
-                .Where(row => IsIncludedTableRow(row.Element, markupMode, cancellationToken)).ToArray())).ToArray();
+                .Where(row => IsIncludedTableRow(row.Element, markupMode, cancellationToken)).ToArray();
+            return (Table: fragment.Element, Properties: properties, PropertyRevisions: propertyRevisions,
+                Grid: grid, AuthoredGridColumns: authoredGridColumns, Rows: rows,
+                LeadingBookmarks: isFirst ? source.LeadingBookmarks : fragment.LeadingBookmarks);
+        }).ToArray();
         bool hasJoinedFragments = parts.Length > 1;
         string? tableLayout = ReadTableLayoutValue(tableProperties, tableStyle.Table.LayoutValue);
         bool leadingRowEmphasis = true;
@@ -101,7 +107,8 @@ internal sealed partial class DocxReader
             joinedRows = new DocxTableSourceRow[parts.Length][];
             for (int index = 0; index < parts.Length; index++)
             {
-                (grids[index], joinedRows[index]) = CompleteJoinedTableGrid(parts[index].Grid, parts[index].Rows,
+                var part = parts[index];
+                (grids[index], joinedRows[index]) = CompleteJoinedTableGrid(part.Grid, part.Rows, part.AuthoredGridColumns,
                     markupMode, cancellationToken, recordContainingCellBookmarkEnd);
             }
             var offsets = parts.Select(part => (ReadDxaWidth(part.Properties?.Element(WordprocessingNamespace + "tblInd"),
@@ -149,12 +156,12 @@ internal sealed partial class DocxReader
                 AddRevisions(rowRevisions, ReadPropertyChangeRevisions(rowProperties));
                 DocxTableCellMargins rowExceptionMargins = ReadTablePropertyExceptionCellMargins(row);
                 DocxTableCellMargins rowInheritedMargins = rowExceptionMargins.Merge(partMargins.Merge(tableStyle.Cell.Margins));
-                if (sourceIndex != 0) AddRevisions(rowRevisions, ReadPropertyChangeRevisions(part.Properties));
+                if (sourceIndex != 0) AddRevisions(rowRevisions, part.PropertyRevisions);
                 var cells = new List<DocxTableCell>();
                 DocxTableSourceRow sourceRow = joinedRows is null
                     ? ReadTableSourceRow(rowElement, rowProperties, markupMode, cancellationToken,
                         recordContainingCellBookmarkEnd: recordContainingCellBookmarkEnd,
-                        authoredGridColumns: part.HasCompletePositiveGrid && tableRevisions.Count == 0 ? part.Grid.Length : 0)
+                        authoredGridColumns: part.AuthoredGridColumns)
                     : joinedRows[sourceIndex][partRowIndex];
                 int sourceColumn = sourceRow.FirstColumn;
                 int gridBefore = gridMappings is null ? sourceColumn : gridMappings[sourceIndex][sourceColumn];

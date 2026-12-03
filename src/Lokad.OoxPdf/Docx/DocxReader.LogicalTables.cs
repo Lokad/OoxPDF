@@ -306,7 +306,7 @@ internal sealed partial class DocxReader
     }
 
     private static (double[] Grid, DocxTableSourceRow[] Rows) CompleteJoinedTableGrid(double[] grid,
-        IReadOnlyList<DocxRevisionScopedElement> rows, OoxPdfDocxMarkupMode mode, CancellationToken token,
+        IReadOnlyList<DocxRevisionScopedElement> rows, int authoredGridColumns, OoxPdfDocxMarkupMode mode, CancellationToken token,
         Action<string>? recordContainingCellBookmarkEnd)
     {
         int required = grid.Length;
@@ -315,7 +315,8 @@ internal sealed partial class DocxReader
         {
             var row = rows[index];
             DocxTableSourceRow source = ReadTableSourceRow(row, row.Element.Element(WordprocessingNamespace + "trPr"),
-                mode, token, joinedGrid: true, recordContainingCellBookmarkEnd: recordContainingCellBookmarkEnd);
+                mode, token, joinedGrid: true, recordContainingCellBookmarkEnd: recordContainingCellBookmarkEnd,
+                authoredGridColumns: authoredGridColumns);
             sourceRows[index] = source;
             required = Math.Max(required, source.EndColumn);
         }
