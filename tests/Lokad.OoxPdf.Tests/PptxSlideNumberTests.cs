@@ -71,8 +71,10 @@ internal static class PptxSlideNumberTests
 
         CheckLinks(Render(slide => ShowJump(slide == 3 ? "previousslide" : "nextslide")), supported: true);
         CheckLinks(Render(slide => ShowJump(slide == 3 ? "firstslide" : "lastslide")), supported: true);
+        CheckLinks(Render(slide => ShowJump(slide == 3 ? "10" : "12")), supported: true);
         CheckLinks(Render(slide => slide == 3 ? ShowJump("lastslide", "jumpFirst") : ShowJump("firstslide", "jump")), supported: true);
         CheckLinks(Render(slide => ShowJump(slide == 3 ? "nextslide" : "previousslide")), supported: false);
+        CheckLinks(Render(slide => ShowJump(slide == 3 ? "11" : "9223372036854775808")), supported: false);
         CheckLinks(Render(slide => ShowJump(slide == 3 ? "endshow" : "lastslideviewed")), supported: false);
 
         void CheckLinks((PdfPage[] Pages, List<OoxPdfDiagnostic> Warnings) result, bool supported)
@@ -113,16 +115,20 @@ internal static class PptxSlideNumberTests
     {
         PdfPage direct = Render(SlideJump("jumpFirst", "ppaction://hlinksldjump"), SlideJump("jump", "ppaction://hlinksldjump"));
         PdfPage actions = Render(ShowJump("firstslide"), ShowJump("lastslide"));
+        PdfPage numbered = Render(ShowJump("10"), ShowJump("12"));
         TestAssert.Equal(direct.Content, actions.Content);
+        TestAssert.Equal(direct.Content, numbered.Content);
 
         string[] labels = ["Left", "Right"];
         var ink = PortableRenderingTests.ReadPaintedSourceLabels(actions, labels);
         TestAssert.Equal(labels.Length, direct.Annotations.Count);
         TestAssert.Equal(labels.Length, actions.Annotations.Count);
+        TestAssert.Equal(labels.Length, numbered.Annotations.Count);
         for (int index = 0; index < labels.Length; index++)
         {
             PdfLinkAnnotation link = actions.Annotations[index];
             TestAssert.Equal(direct.Annotations[index], link);
+            TestAssert.Equal(link, numbered.Annotations[index]);
             TestAssert.Equal(index, link.Destination!.Value.PageIndex);
             TestAssert.True(ink[index].All(glyph => glyph.Ink.X >= link.X && glyph.Ink.Y >= link.Y &&
                 glyph.Ink.X + glyph.Ink.Width <= link.X + link.Width && glyph.Ink.Y + glyph.Ink.Height <= link.Y + link.Height),

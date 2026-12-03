@@ -5,6 +5,9 @@ namespace Lokad.OoxPdf.Pptx;
 internal sealed record PptxDocument(string PresentationPartName, IReadOnlyList<PptxSlide> Slides, double SlideWidthPoints, double SlideHeightPoints)
 {
     public long FirstSlideNumber { get; init; } = 1;
+
+    public long GetSlideNumber(PptxSlide slide) => FirstSlideNumber + (slide.SourceIndex ?? slide.Index);
+
     // Borrowed from the package-owned presentation DOM for this conversion.
     public XElement? DefaultTextStyle { get; init; }
 }

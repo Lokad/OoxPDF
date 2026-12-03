@@ -42,5 +42,5 @@ internal sealed record PptxRenderContext(
 
     // Displayed fields follow the authored sequence, independently of the
     // compacted page index used by diagnostics and navigation.
-    public long DisplayedSlideNumber => Document.FirstSlideNumber + (Slide.SourceIndex ?? Slide.Index);
+    public long DisplayedSlideNumber => Document.GetSlideNumber(Slide);
 }

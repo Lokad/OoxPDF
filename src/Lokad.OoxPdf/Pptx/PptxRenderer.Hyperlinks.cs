@@ -1,3 +1,4 @@
+using System.Globalization;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Ooxml;
@@ -154,7 +155,7 @@ internal sealed partial class PptxRenderer
                 "ppaction://hlinkshowjump?jump=previousslide" => context.Slide.Index - 1,
                 "ppaction://hlinkshowjump?jump=nextslide" => context.Slide.Index + 1,
                 "ppaction://hlinkshowjump?jump=lastslide" => pageCount - 1,
-                _ => -1
+                _ => ResolveNumberedSlideJump(context, action)
             };
             if (pageIndex >= 0 && pageIndex < pageCount)
             {
@@ -172,6 +173,23 @@ internal sealed partial class PptxRenderer
         if (!resolution.Resolved)
             EmitHyperlinkDiagnostic(context, partName, reportedIds, relationshipId, resolution.FailureId, resolution.FailureMessage);
         return resolution;
+    }
+
+    private static int ResolveNumberedSlideJump(PptxRenderContext context, string? action)
+    {
+        const string prefix = "ppaction://hlinkshowjump?jump=";
+        if (action is null || !action.StartsWith(prefix, StringComparison.Ordinal) ||
+            !long.TryParse(action.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out long number))
+            return -1;
+
+        // Absolute jumps use the authored number. An omitted slide has no PDF destination.
+        foreach (PptxSlide slide in context.Document.Slides)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            if (context.Document.GetSlideNumber(slide) == number) return slide.Index;
+        }
+
+        return -1;
     }
 
     private static PptxHyperlinkResolution ResolveHyperlinkTarget(
