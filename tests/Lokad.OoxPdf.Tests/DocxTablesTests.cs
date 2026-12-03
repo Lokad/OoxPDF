@@ -1656,6 +1656,14 @@ internal static class DocxTablesTests
                       <w:tblCellSpacing w:w="120" w:type="dxa"/>
                     </w:tblPr>
                   </w:style>
+                  <w:style w:type="table" w:styleId="AutoSpacing">
+                    <w:basedOn w:val="IndentedTable"/>
+                    <w:tblPr><w:tblCellSpacing w:w="80" w:type="auto"/></w:tblPr>
+                  </w:style>
+                  <w:style w:type="table" w:styleId="PercentSpacing">
+                    <w:basedOn w:val="IndentedTable"/>
+                    <w:tblPr><w:tblCellSpacing w:w="1000" w:type="pct"/></w:tblPr>
+                  </w:style>
                 </w:styles>
                 """,
             ["word/document.xml"] = """
@@ -1678,6 +1686,24 @@ internal static class DocxTablesTests
                       </w:tblPr>
                       <w:tblGrid><w:gridCol w:w="1440"/></w:tblGrid>
                       <w:tr><w:tc><w:p><w:r><w:t>Direct</w:t></w:r></w:p></w:tc></w:tr>
+                    </w:tbl>
+                    <w:p/>
+                    <w:tbl>
+                      <w:tblPr><w:tblStyle w:val="AutoSpacing"/></w:tblPr>
+                      <w:tblGrid><w:gridCol w:w="1440"/></w:tblGrid>
+                      <w:tr><w:tc><w:p><w:r><w:t>Style auto spacing</w:t></w:r></w:p></w:tc></w:tr>
+                    </w:tbl>
+                    <w:p/>
+                    <w:tbl>
+                      <w:tblPr><w:tblStyle w:val="PercentSpacing"/></w:tblPr>
+                      <w:tblGrid><w:gridCol w:w="1440"/></w:tblGrid>
+                      <w:tr><w:tc><w:p><w:r><w:t>Style percentage spacing</w:t></w:r></w:p></w:tc></w:tr>
+                    </w:tbl>
+                    <w:p/>
+                    <w:tbl>
+                      <w:tblPr><w:tblStyle w:val="IndentedTable"/><w:tblCellSpacing w:w="2000" w:type="pct"/></w:tblPr>
+                      <w:tblGrid><w:gridCol w:w="1440"/></w:tblGrid>
+                      <w:tr><w:tc><w:p><w:r><w:t>Direct percentage spacing</w:t></w:r></w:p></w:tc></w:tr>
                     </w:tbl>
                     <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>
                   </w:body>
@@ -1702,6 +1728,13 @@ internal static class DocxTablesTests
         TestAssert.Equal(36d, document.Tables[1].IndentPoints ?? 0d);
         TestAssert.Equal("240", document.Tables[1].CellSpacingValue ?? string.Empty);
         TestAssert.Equal(12d, document.Tables[1].CellSpacingPoints ?? 0d);
+        foreach (var (index, type, value) in new[] { (2, "auto", "80"), (3, "pct", "1000"), (4, "pct", "2000") })
+        {
+            DocxTable table = document.Tables[index];
+            TestAssert.Equal(0d, table.CellSpacingPoints ?? -1d);
+            TestAssert.Equal(type, table.CellSpacingType);
+            TestAssert.Equal(value, table.CellSpacingValue);
+        }
     }
 
     public static void DocxReaderTableStyleAppliesParagraphAndRunProperties()

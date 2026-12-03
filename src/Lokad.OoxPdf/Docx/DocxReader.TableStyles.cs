@@ -192,7 +192,7 @@ internal sealed partial class DocxReader
             ReadDxaWidth(tableIndent, allowNegativeMeasure: true),
             (string?)tableIndent?.Attribute(WordprocessingNamespace + "w"),
             (string?)tableIndent?.Attribute(WordprocessingNamespace + "type"),
-            ReadDxaWidth(tableCellSpacing),
+            ReadTableCellSpacingPoints(tableCellSpacing),
             (string?)tableCellSpacing?.Attribute(WordprocessingNamespace + "w"),
             (string?)tableCellSpacing?.Attribute(WordprocessingNamespace + "type"),
             ReadNonNegativeIntAttribute(tableProperties?.Element(WordprocessingNamespace + "tblStyleRowBandSize"), WordprocessingNamespace + "val"),

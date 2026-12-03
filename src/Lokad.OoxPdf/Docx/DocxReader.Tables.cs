@@ -486,7 +486,7 @@ internal sealed partial class DocxReader
             resolvedTableIndentPoints,
             tableIndent is not null ? (string?)tableIndent.Attribute(WordprocessingNamespace + "w") : tableStyle.Table.IndentValue,
             tableIndent is not null ? (string?)tableIndent.Attribute(WordprocessingNamespace + "type") : tableStyle.Table.IndentType,
-            tableCellSpacing is not null ? ReadDxaWidth(tableCellSpacing) : tableStyle.Table.CellSpacingPoints,
+            tableCellSpacing is not null ? ReadTableCellSpacingPoints(tableCellSpacing) : tableStyle.Table.CellSpacingPoints,
             tableCellSpacing is not null ? (string?)tableCellSpacing.Attribute(WordprocessingNamespace + "w") : tableStyle.Table.CellSpacingValue,
             tableCellSpacing is not null ? (string?)tableCellSpacing.Attribute(WordprocessingNamespace + "type") : tableStyle.Table.CellSpacingType,
             tableLook,
@@ -565,6 +565,15 @@ internal sealed partial class DocxReader
             _ => ReadDxaWidth(width)
         };
         return (points, value, type);
+    }
+
+    private static double? ReadTableCellSpacingPoints(XElement? spacing)
+    {
+        string? type = (string?)spacing?.Attribute(WordprocessingNamespace + "type");
+        // Word uses zero for these table-default widths, including in an inherited style.
+        return string.Equals(type, "auto", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(type, "pct", StringComparison.OrdinalIgnoreCase)
+            ? 0d : ReadDxaWidth(spacing);
     }
 
     private static double? ReadDxaWidth(XElement? width, bool allowNegativeMeasure = false)
