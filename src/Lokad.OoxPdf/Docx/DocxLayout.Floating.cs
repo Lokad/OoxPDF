@@ -1224,12 +1224,15 @@ internal sealed partial class DocxLayoutEngine
         }
         string? horizontalRelativeFrom = drawing.EffectiveHorizontalRelativeFromValue?.ToLowerInvariant();
         string? verticalRelativeFrom = drawing.EffectiveVerticalRelativeFromValue;
+        bool hasCharacterOffset = string.IsNullOrEmpty(drawing.HorizontalAlignValue) &&
+            (drawing.HorizontalOffsetValue is not null ||
+                DocxFloatingDrawing.IsSupportedTextRelativePercentageOffset(horizontalRelativeFrom, drawing.HorizontalOffsetFraction, horizontal: true));
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
             horizontalRelativeFrom, anchorPage, anchorPageIndex, textFrame?.ColumnIndex ?? sourceBlock?.FirstColumnIndex,
-            string.IsNullOrEmpty(drawing.HorizontalAlignValue) && drawing.HorizontalOffsetValue is not null ? textFrame : null);
+            hasCharacterOffset ? textFrame : null);
         bool hasLineOffset = string.IsNullOrEmpty(drawing.EffectiveVerticalAlignValue) &&
             (drawing.VerticalOffsetValue is not null ||
-                DocxFloatingDrawing.IsSupportedLinePercentageOffset(verticalRelativeFrom, drawing.VerticalOffsetFraction));
+                DocxFloatingDrawing.IsSupportedTextRelativePercentageOffset(verticalRelativeFrom, drawing.VerticalOffsetFraction, horizontal: false));
         DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(
             verticalRelativeFrom, anchorPage, anchorPageIndex, sourceBlock, hasLineOffset ? textFrame : null);
         double? extentWidth = ReadEmuPoints(drawing.ExtentCxValue);

@@ -59,13 +59,16 @@ internal sealed record DocxFloatingDrawing(
     public DocxDrawingTextSource? TextSource { get; init; }
     public string? SourcePartName { get; init; }
     public bool NeedsSourcePosition => SimplePositionPoints is null &&
-        (string.Equals(HorizontalRelativeFromValue, "character", StringComparison.OrdinalIgnoreCase) ||
-         string.Equals(VerticalRelativeFromValue, "line", StringComparison.OrdinalIgnoreCase));
+        (IsTextRelativeReference(HorizontalRelativeFromValue, horizontal: true) ||
+         IsTextRelativeReference(VerticalRelativeFromValue, horizontal: false));
 
-    // Zero is the same displacement on the owning line in either form.
+    public static bool IsTextRelativeReference(string? reference, bool horizontal) =>
+        string.Equals(reference, horizontal ? "character" : "line", StringComparison.OrdinalIgnoreCase);
+
+    // Zero is the same displacement from the text reference in either form.
     // Nonzero fractions still need a reference for the basis Word uses.
-    public static bool IsSupportedLinePercentageOffset(string? reference, double? fraction) =>
-        fraction == 0d && string.Equals(reference, "line", StringComparison.OrdinalIgnoreCase);
+    public static bool IsSupportedTextRelativePercentageOffset(string? reference, double? fraction, bool horizontal) =>
+        fraction == 0d && IsTextRelativeReference(reference, horizontal);
 
     public string? SquareWrapSide => WrapKind == DocxFloatingWrapKind.Square
         ? DocxFloatingWrapKindExtensions.ReadSquareWrapSide(WrapTextValue) : null;

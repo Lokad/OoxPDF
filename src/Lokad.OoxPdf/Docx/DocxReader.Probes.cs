@@ -399,16 +399,19 @@ internal sealed partial class DocxReader
         XElement? vertical = anchor.Element(WordprocessingDrawingNamespace + "positionV");
         return !IsSupportedFloatingWrap(anchor) || ReadSimpleAnchorPosition(anchor) is null &&
             (!(IsSupportedHorizontalAnchorPosition(horizontal) ||
-                allowSourcePosition && IsTextRelativePosition(horizontal, "character")) ||
+                allowSourcePosition && IsTextRelativePosition(horizontal, horizontal: true)) ||
              !(IsSupportedVerticalAnchorPosition(vertical) ||
-                allowSourcePosition && IsTextRelativePosition(vertical, "line")));
+                allowSourcePosition && IsTextRelativePosition(vertical, horizontal: false)));
 
-        static bool IsTextRelativePosition(XElement? position, string reference) =>
-            string.Equals((string?)position?.Attribute("relativeFrom"), reference, StringComparison.OrdinalIgnoreCase) &&
-            position?.Element(WordprocessingDrawingNamespace + "align") is null &&
-            (long.TryParse((string?)position?.Element(WordprocessingDrawingNamespace + "posOffset"),
-                NumberStyles.Integer, CultureInfo.InvariantCulture, out _) ||
-                DocxFloatingDrawing.IsSupportedLinePercentageOffset(reference, ReadPercentageOffset(position)));
+        static bool IsTextRelativePosition(XElement? position, bool horizontal)
+        {
+            string? reference = (string?)position?.Attribute("relativeFrom");
+            return DocxFloatingDrawing.IsTextRelativeReference(reference, horizontal) &&
+                position?.Element(WordprocessingDrawingNamespace + "align") is null &&
+                (long.TryParse((string?)position?.Element(WordprocessingDrawingNamespace + "posOffset"),
+                    NumberStyles.Integer, CultureInfo.InvariantCulture, out _) ||
+                    DocxFloatingDrawing.IsSupportedTextRelativePercentageOffset(reference, ReadPercentageOffset(position), horizontal));
+        }
     }
 
     private static bool HasSupportedFloatingDrawingImage(XElement anchor, IReadOnlyDictionary<string, OoxRelationship> relationships,

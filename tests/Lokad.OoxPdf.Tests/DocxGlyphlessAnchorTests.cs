@@ -1080,7 +1080,6 @@ internal static class DocxGlyphlessAnchorTests
         XElement anchor = source.Descendants(wp + "anchor").Single();
         foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
         anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 270 * 12700), new XAttribute("cy", 56 * 12700));
-        anchor.Element(wp + "positionH")!.ReplaceWith(Position("positionH", "page", 48));
         XElement wrap = anchor.Element(wp + "wrapSquare")!;
         wrap.AddAfterSelf(new XElement(wp + "docPr", new XAttribute("id", 1), new XAttribute("name", "Square picture"),
             new XElement(a + "hlinkClick", new XAttribute(r + "id", "rIdSquarePictureLink"))));
@@ -1105,20 +1104,18 @@ internal static class DocxGlyphlessAnchorTests
             var zero = Paint("wrapTopAndBottom", "line", 0);
             // A different fallback ensures that the zero percentage was selected.
             Compare(zero, Paint("wrapTopAndBottom", "line", 24, percentageOffset: "0"));
-            var nonzero = Paint("wrapTopAndBottom", "line", 24, percentageOffset: "50000", expectUnsupported: true);
-            TestAssert.Equal(zero.Length, nonzero.Length);
-            TestAssert.True(nonzero.All(page => page.Images.Count == 0 && page.Annotations.All(link => link.Uri != uri)),
-                "A nonzero relative percentage retains the existing fallback.");
+            CheckUnsupported(Paint("wrapTopAndBottom", "line", 24, percentageOffset: "50000", expectUnsupported: true), zero.Length);
+
+            var characterZero = Paint("wrapNone", "line", 220, horizontal: Position("positionH", "character", 0));
+            Compare(characterZero, Paint("wrapNone", "line", 220, horizontal: Position("positionH", "character", 48, "0")));
+            CheckUnsupported(Paint("wrapNone", "line", 220, expectUnsupported: true,
+                horizontal: Position("positionH", "character", 48, "50000")), characterZero.Length);
 
             PdfPage[] Paint(string modeName, string relative, int offset, string? percentageOffset = null,
-                bool expectUnsupported = false)
+                bool expectUnsupported = false, XElement? horizontal = null)
             {
-                XElement vertical = Position("positionV", relative, offset);
-                if (percentageOffset is not null)
-                    vertical.ReplaceNodes(new XElement(mc + "AlternateContent",
-                        new XElement(mc + "Choice", new XAttribute("Requires", "wp14"), new XElement(wp14 + "pctPosVOffset", percentageOffset)),
-                        new XElement(mc + "Fallback", vertical.Element(wp + "posOffset"))));
-                anchor.Element(wp + "positionV")!.ReplaceWith(vertical);
+                anchor.Element(wp + "positionH")!.ReplaceWith(horizontal ?? Position("positionH", "page", 48));
+                anchor.Element(wp + "positionV")!.ReplaceWith(Position("positionV", relative, offset, percentageOffset));
                 wrap.Name = wp + modeName;
                 wrap.SetAttributeValue("wrapText", modeName == "wrapSquare" ? "right" : null);
                 parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
@@ -1127,6 +1124,13 @@ internal static class DocxGlyphlessAnchorTests
                 TestAssert.Equal(expectUnsupported, diagnostics.Any(d => d.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING"));
                 return pages;
             }
+        }
+
+        void CheckUnsupported(PdfPage[] pages, int pageCount)
+        {
+            TestAssert.Equal(pageCount, pages.Length);
+            TestAssert.True(pages.All(page => page.Images.Count == 0 && page.Annotations.All(link => link.Uri != uri)),
+                "A nonzero relative percentage retains the existing fallback.");
         }
 
         void Compare(PdfPage[] expected, PdfPage[] actual)
@@ -1142,8 +1146,19 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.True(actual[1].Annotations.All(link => link.Uri != uri), "The URI belongs only to the painted page.");
         }
 
-        XElement Position(string axis, string relative, int offset) => new(wp + axis,
-            new XAttribute("relativeFrom", relative), new XElement(wp + "posOffset", offset * 12700));
+        XElement Position(string axis, string relative, int offset, string? percentageOffset = null)
+        {
+            var literal = new XElement(wp + "posOffset", offset * 12700);
+            var position = new XElement(wp + axis, new XAttribute("relativeFrom", relative));
+            if (percentageOffset is null)
+                position.Add(literal);
+            else
+                position.Add(new XElement(mc + "AlternateContent",
+                    new XElement(mc + "Choice", new XAttribute("Requires", "wp14"),
+                        new XElement(wp14 + (axis == "positionH" ? "pctPosHOffset" : "pctPosVOffset"), percentageOffset)),
+                    new XElement(mc + "Fallback", literal)));
+            return position;
+        }
         XElement Spacing() => new(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0),
             new XAttribute(w + "after", 0), new XAttribute(w + "line", 480), new XAttribute(w + "lineRule", "exact")));
         XElement Text(string content) => new(w + "r", new XElement(w + "t", content));
