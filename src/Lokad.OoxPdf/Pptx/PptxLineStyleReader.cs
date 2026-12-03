@@ -6,7 +6,8 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal static class PptxLineStyleReader
 {
-    internal const double OfficeDefaultLineWidthPoints = 0.75d;
+    internal const double OfficeDefaultLineWidthPoints =
+        OoxUnits.OfficeDrawingDefaultLineWidthEmus / (OoxUnits.EmusPerInch / OoxUnits.PointsPerInch);
 
     public static double? ReadWidth(XElement? line) => line?.Attribute("w") is { } width
         ? OoxUnits.EmuToPoints(long.Parse(width.Value, CultureInfo.InvariantCulture))

@@ -178,7 +178,7 @@ internal sealed partial class DocxReader
             XElement? extent = inline.Element(WordprocessingDrawingNamespace + "extent");
             XElement? textBoxBodyProperties = EnumerateDrawingOwnedElements(inline, WordprocessingShapeNamespace + "bodyPr", cancellationToken)
                 .FirstOrDefault();
-            var (textBoxStrokeWidthEmuValue, textBoxStrokeColorHex) = ReadTextBoxOutline(inline, cancellationToken);
+            var (textBoxStrokeWidthEmuValue, textBoxStrokeColorHex) = ReadTextBoxOutline(inline, textBoxContent, cancellationToken);
             var position = (positions ??= ReadRunInlinePositions(run, cancellationToken))[inline];
             (textBoxes ??= []).Add(new DocxInlineTextBox(
                 (string?)extent?.Attribute("cx"),
@@ -345,6 +345,15 @@ internal sealed partial class DocxReader
     private static (RgbColor Color, double Alpha)? ReadTextBoxBacking(
         XElement? textBoxContent, IReadOnlyDictionary<string, string>? themeColors)
     {
+        XElement? shape = ReadTextBoxShapeProperties(textBoxContent);
+        if ((string?)shape?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst") != "rect" ||
+            OoxXml.ReadOptionalDouble(shape?.Element(DrawingNamespace + "xfrm"), "rot", 0d) % 21600000d != 0d)
+            return null;
+        return ReadRectangularDrawingBacking(shape, themeColors);
+    }
+
+    private static XElement? ReadTextBoxShapeProperties(XElement? textBoxContent)
+    {
         XElement? textBox = textBoxContent?.Parent;
         XElement? owner = textBox?.Parent;
         if (textBox?.Name != WordprocessingShapeNamespace + "txbx" ||
@@ -352,11 +361,7 @@ internal sealed partial class DocxReader
             owner.Parent?.Name != DrawingNamespace + "graphicData")
             return null;
 
-        XElement? shape = owner.Element(WordprocessingShapeNamespace + "spPr");
-        if ((string?)shape?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst") != "rect" ||
-            OoxXml.ReadOptionalDouble(shape?.Element(DrawingNamespace + "xfrm"), "rot", 0d) % 21600000d != 0d)
-            return null;
-        return ReadRectangularDrawingBacking(shape, themeColors);
+        return owner.Element(WordprocessingShapeNamespace + "spPr");
     }
 
     private static (RgbColor Color, double Alpha)? ReadRectangularDrawingBacking(

@@ -160,6 +160,51 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxFloatingBoxOutlinesDefaultWidthForDirectSolidPaint()
+    {
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        XNamespace wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(fonts, mode, CachedMathGeometry(mode));
+            PdfPage explicitWidth = Render("9525");
+            PdfPage defaultWidth = Render(null);
+            TestAssert.Equal(2, explicitWidth.Content.AsSpan().Count("0 1 0 RG"));
+            TestAssert.Equal(explicitWidth.Content, defaultWidth.Content);
+            TestAssert.True(explicitWidth.Annotations.SequenceEqual(defaultWidth.Annotations),
+                "The default width must place child links inside the same frames as the explicit width.");
+            AssertSourceLabelsPaint(defaultWidth, mode, ["BOX TABLE NORTH", "BOX TABLE SOUTH", "INNER BOX LABEL"],
+                "default outline width");
+            TestAssert.Equal(0, Render(null, hasLineReference: true).Content.AsSpan().Count("0 1 0 RG"));
+            TestAssert.Equal(0, Render(null, transparent: true).Content.AsSpan().Count("0 1 0 RG"));
+
+            PdfPage Render(string? width, bool hasLineReference = false, bool transparent = false)
+            {
+                var source = ReadMutation("TableGridOrigins/Containers/floating-cell-inline-box", mode, false, false,
+                    (xml, _, _) =>
+                    {
+                        foreach (var shape in xml.Descendants(wps + "spPr"))
+                        {
+                            var outline = shape.Element(a + "ln")!;
+                            outline.SetAttributeValue("w", width);
+                            var color = new XElement(a + "srgbClr", new XAttribute("val", "00FF00"));
+                            if (transparent)
+                            {
+                                color.Add(new XElement(a + "alpha", new XAttribute("val", "0")));
+                            }
+                            outline.ReplaceNodes(new XElement(a + "solidFill", color));
+                            if (hasLineReference)
+                            {
+                                shape.AddAfterSelf(new XElement(wps + "style", new XElement(a + "lnRef", new XAttribute("idx", "1"))));
+                            }
+                        }
+                    });
+                return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+            }
+        }
+    }
+
     public static void DocxDisabledBoxOutlineWidthKeepsChildInkAndLinks()
     {
         var fonts = new PortableRenderingTests.PinnedResolver();

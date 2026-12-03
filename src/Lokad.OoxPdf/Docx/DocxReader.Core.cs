@@ -472,9 +472,9 @@ internal sealed partial class DocxReader
         DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, styles.RunThemeColors, revision, cancellationToken);
         XElement? textBoxBodyProperties = EnumerateDrawingOwnedElements(anchor, WordprocessingShapeNamespace + "bodyPr", cancellationToken)
             .FirstOrDefault();
-        var (textBoxStrokeWidthEmuValue, textBoxStrokeColorHex) = ReadTextBoxOutline(anchor, cancellationToken);
         XElement? textBoxContent = EnumerateDrawingOwnedElements(anchor, WordprocessingNamespace + "txbxContent", cancellationToken)
             .FirstOrDefault();
+        var (textBoxStrokeWidthEmuValue, textBoxStrokeColorHex) = ReadTextBoxOutline(anchor, textBoxContent, cancellationToken);
         IReadOnlyList<DocxBodyElement> textBoxBodyElements = ReadTextBoxBodyElements(
             textBoxContent,
             styles,
@@ -565,8 +565,21 @@ internal sealed partial class DocxReader
             ? (OoxUnits.EmuToPoints(x), OoxUnits.EmuToPoints(y)) : null;
     }
 
-    private static (string? WidthEmuValue, string? ColorHex) ReadTextBoxOutline(XElement drawing, CancellationToken token)
+    private static (string? WidthEmuValue, string? ColorHex) ReadTextBoxOutline(
+        XElement drawing, XElement? textBoxContent, CancellationToken token)
     {
+        XElement? shape = ReadTextBoxShapeProperties(textBoxContent);
+        XElement? directOutline = shape?.Element(DrawingNamespace + "ln");
+        XElement? lineReference = shape?.Parent?.Element(WordprocessingShapeNamespace + "style")?.Element(DrawingNamespace + "lnRef");
+        // Office uses the DrawingML default width when the shape and its style supply none.
+        if (directOutline is not null && directOutline.Attribute("w") is null && lineReference is null &&
+            directOutline.Element(DrawingNamespace + "noFill") is null &&
+            directOutline.Element(DrawingNamespace + "solidFill") is { } fill &&
+            !fill.Elements().Any(declaration => declaration.HasElements) && ResolveTextBoxOutlineColorHex(directOutline) is { } color)
+        {
+            return (OoxUnits.OfficeDrawingDefaultLineWidthEmus.ToString(CultureInfo.InvariantCulture), color);
+        }
+
         // Word places box content inside the painted outline. An explicit
         // no-fill outline leaves the stored line width inactive for layout.
         // The drawing owner excludes outlines in nested drawings.

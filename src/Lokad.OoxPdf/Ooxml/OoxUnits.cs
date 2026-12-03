@@ -7,6 +7,7 @@ internal static class OoxUnits
     public const double EmusPerInch = 914400d;
     public const double TwipsPerPoint = 20d;
     public const double PointsPerInch = 72d;
+    public const long OfficeDrawingDefaultLineWidthEmus = 9525;
 
     public static double EmuToPoints(long emu)
     {
