@@ -131,6 +131,7 @@ internal sealed partial class DocxReader
             string? partLayoutValue = hasJoinedFragments
                 ? ResolveFirstRowTableLayout(ReadTableLayoutValue(part.Properties, tableStyle.Table.LayoutValue), part.Rows.FirstOrDefault()?.Element)
                 : tableLayout;
+            bool usesFixedRowLayout = IsFixedTableLayout(partLayoutValue);
             var leadingBookmarks = part.LeadingBookmarks;
             DocxTableCellMargins partMargins = ReadTableStyleCellMargins(part.Properties);
             IReadOnlyList<DocxTableCellBorder> partBorders = ReadTableBorders(part.Properties);
@@ -142,8 +143,6 @@ internal sealed partial class DocxReader
                 var rowElement = part.Rows[partRowIndex];
                 XElement row = rowElement.Element;
                 XElement? rowExceptions = row.Element(WordprocessingNamespace + "tblPrEx");
-                bool usesFixedRowLayout = IsFixedTableLayout(hasJoinedFragments
-                    ? ReadTableLayoutValue(rowExceptions, partLayoutValue) : partLayoutValue);
                 DocxTableLook rowLook = ReadRowTableLook(row, part.Properties);
                 IReadOnlyList<DocxTableCellBorder> rowTableBorders = ReadTableBorders(rowExceptions);
                 XElement? rowProperties = row.Element(WordprocessingNamespace + "trPr");

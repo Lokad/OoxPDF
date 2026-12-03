@@ -10,6 +10,8 @@ internal static partial class DocxInlineCompositionTests
 {
     public static void DocxAdjacentTablesUseFirstVisibleRowFixedLayout()
     {
+        const string observed = "Observed series compares regional receipts and expected weekly demand. " +
+            "The next table preserves its complete nested illustration. Final packing sentry remains visible.";
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
             var renderer = MathContentControlRenderer(mode);
@@ -31,6 +33,17 @@ internal static partial class DocxInlineCompositionTests
             TestAssert.Equal(3, RootTables(directMatch).Single().Rows.Count);
             TestAssert.Equal(3, RootTables(selectedMatch).Single().Rows.Count);
             AssertMathContentControlPages([Render(directMatch)], [Render(selectedMatch)]);
+
+            var fixedControl = ReadLateAutofitControl(lateAutofit: false);
+            var lateAutofit = ReadLateAutofitControl(lateAutofit: true);
+            TestAssert.Equal(3, RootTables(fixedControl).Single().Rows.Count);
+            TestAssert.Equal(3, RootTables(lateAutofit).Single().Rows.Count);
+            PdfPage fixedPage = Render(fixedControl);
+            PdfPage lateAutofitPage = Render(lateAutofit);
+            AssertMathContentControlPages([fixedPage], [lateAutofitPage]);
+            TestAssert.Equal(1, lateAutofitPage.Images.Count);
+            PortableRenderingTests.ReadPaintedSourceLabels(lateAutofitPage, [observed, "Calculation summary", "Following tables."]);
+            TestAssert.Equal(4, PortableRenderingTests.ReadPaintedSourceLabel(lateAutofitPage, "x+2y", mathOnly: true).Count);
 
             var withDeletedFirst = Read(moveLayout: true, leadingDeletedRow: true);
             if (mode == OoxPdfDocxMarkupMode.Final)
@@ -66,6 +79,17 @@ internal static partial class DocxInlineCompositionTests
 
             PdfPage Render(DocxDocument source) =>
                 renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+
+            DocxDocument ReadLateAutofitControl(bool lateAutofit) =>
+                ReadMutation("AdjacentTables/boundary-frame-both-fixed", mode, false, false, (xml, w, _) =>
+                {
+                    var row = xml.Root!.Element(w + "body")!.Elements(w + "tbl").First().Elements(w + "tr").ElementAt(1);
+                    var cell = row.Elements(w + "tc").First();
+                    cell.AddFirst(new XElement(w + "tcPr", new XElement(w + "noWrap")));
+                    cell.Descendants(w + "t").Single().Value = observed;
+                    if (lateAutofit)
+                        AddTableRowException(row, w, new XElement(w + "tblLayout", new XAttribute(w + "type", "autofit")));
+                });
         }
 
         static DocxTable[] RootTables(DocxDocument source) =>
