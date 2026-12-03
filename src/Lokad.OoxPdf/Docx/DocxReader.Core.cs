@@ -473,8 +473,10 @@ internal sealed partial class DocxReader
         XElement? textBoxBodyProperties = EnumerateDrawingOwnedElements(anchor, WordprocessingShapeNamespace + "bodyPr", cancellationToken)
             .FirstOrDefault();
         var (textBoxStrokeWidthEmuValue, textBoxStrokeColorHex) = ReadTextBoxOutline(anchor, cancellationToken);
+        XElement? textBoxContent = EnumerateDrawingOwnedElements(anchor, WordprocessingNamespace + "txbxContent", cancellationToken)
+            .FirstOrDefault();
         IReadOnlyList<DocxBodyElement> textBoxBodyElements = ReadTextBoxBodyElements(
-            anchor,
+            textBoxContent,
             styles,
             numbering,
             documentSettings,
@@ -524,7 +526,8 @@ internal sealed partial class DocxReader
             TextSource = anchor.Annotation<DocxDrawingTextSource>(),
             SourcePartName = sourcePartName,
             Revisions = RevisionList(revision),
-            TextBoxBodyElements = textBoxBodyElements
+            TextBoxBodyElements = textBoxBodyElements,
+            TextBoxBackingFill = ReadTextBoxBacking(textBoxContent, styles.RunThemeColors)
         };
 
         // ECMA-376 Part 1 §20.4.2.3 gives the wrapping element precedence
@@ -601,7 +604,7 @@ internal sealed partial class DocxReader
     }
 
     private static IReadOnlyList<DocxBodyElement> ReadTextBoxBodyElements(
-        XElement anchor,
+        XElement? textBoxContent,
         DocxStyleSet styles,
         DocxNumberingSet numbering,
         DocxDocumentSettings? documentSettings,
@@ -610,8 +613,6 @@ internal sealed partial class DocxReader
         OoxPdfDocxMarkupMode markupMode,
         CancellationToken cancellationToken)
     {
-        XElement? textBoxContent = EnumerateDrawingOwnedElements(anchor, WordprocessingNamespace + "txbxContent", cancellationToken)
-            .FirstOrDefault();
         if (textBoxContent is null)
         {
             return [];

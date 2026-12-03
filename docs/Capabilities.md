@@ -54,6 +54,7 @@ of the image.
 Solid paragraph shading uses its explicit foreground color.
 Simple inline VML shapes and rectangles can display a stored picture. Grouped
 VML rectangles and authored outlines on rectangles use the unsupported fallback.
+Unrotated rectangular DrawingML text boxes support direct solid backing and opacity.
 An explicitly unpainted text box outline contributes no inset.
 Paragraph-relative drawings follow the first placed fragment across page and
 column breaks. A standalone display equation can own a floating picture.

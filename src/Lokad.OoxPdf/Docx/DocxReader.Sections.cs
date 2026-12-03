@@ -194,6 +194,7 @@ internal sealed partial class DocxReader
                 SourceTextOffsetInRun = position.Offset,
                 SourceOrderInRun = position.Order,
                 Revisions = RevisionList(revision),
+                BackingFill = ReadTextBoxBacking(textBoxContent, styles.RunThemeColors),
                 BodyElements = ReadRelatedStoryBodyElements(
                     textBoxContent.Elements(),
                     styles,
@@ -309,7 +310,7 @@ internal sealed partial class DocxReader
             OoxXml.ReadOptionalDouble(pictureTransform, "rot", double.NaN) / 60000d;
         return Create(imagePart) with
         {
-            BackingFill = ReadRectangularPictureBacking(picture?.Element(PictureNamespace + "spPr"), themeColors),
+            BackingFill = ReadRectangularDrawingBacking(picture?.Element(PictureNamespace + "spPr"), themeColors),
             RasterFallback = useVector && previewPart is not null && !ReferenceEquals(previewPart, vectorPart) &&
                 !previewPart.ContentType.Equals("image/svg+xml", StringComparison.OrdinalIgnoreCase) ? Create(previewPart) : null
         };
@@ -341,7 +342,24 @@ internal sealed partial class DocxReader
             !relationship.IsExternal && relationship.ResolvedTarget is { } target ? package.GetPart(target) : null;
     }
 
-    private static (RgbColor Color, double Alpha)? ReadRectangularPictureBacking(
+    private static (RgbColor Color, double Alpha)? ReadTextBoxBacking(
+        XElement? textBoxContent, IReadOnlyDictionary<string, string>? themeColors)
+    {
+        XElement? textBox = textBoxContent?.Parent;
+        XElement? owner = textBox?.Parent;
+        if (textBox?.Name != WordprocessingShapeNamespace + "txbx" ||
+            owner?.Name != WordprocessingShapeNamespace + "wsp" ||
+            owner.Parent?.Name != DrawingNamespace + "graphicData")
+            return null;
+
+        XElement? shape = owner.Element(WordprocessingShapeNamespace + "spPr");
+        if ((string?)shape?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst") != "rect" ||
+            OoxXml.ReadOptionalDouble(shape?.Element(DrawingNamespace + "xfrm"), "rot", 0d) % 21600000d != 0d)
+            return null;
+        return ReadRectangularDrawingBacking(shape, themeColors);
+    }
+
+    private static (RgbColor Color, double Alpha)? ReadRectangularDrawingBacking(
         XElement? shape, IReadOnlyDictionary<string, string>? themeColors)
     {
         if (shape is null || shape.Element(DrawingNamespace + "custGeom") is not null ||

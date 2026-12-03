@@ -10,6 +10,67 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
+    public static void DocxRectangularTextBoxBackingsPaintBeforeOutlinesAndChildren()
+    {
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        XNamespace wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+        string fillCommand = "0.2 0.4 0.6 rg" + Environment.NewLine;
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, CachedMathGeometry(mode));
+            PdfPage absent = Render(alpha: null);
+            PdfPage opaque = Render(alpha: "100000");
+            PdfPage translucent = Render(alpha: "60000");
+            TestAssert.Equal(absent.Content, Render(alpha: "0").Content);
+            TestAssert.Equal(absent.Content, Render(alpha: "100000", rectangle: false).Content);
+            TestAssert.True(translucent.ExtGStates.Any(state => state.FillAlpha == .6d && state.StrokeAlpha == 1d),
+                "The translucent frame keeps fill opacity independent of its outline.");
+            // This source nests an inline box in the anchored box's table.
+            foreach (var page in new[] { opaque, translucent })
+            {
+                var operations = DocxNoteClippingTests.ReadPhysicalPaintFrames(page, includeVisibleFills: true).ToArray();
+                var backings = operations.Where(frame => frame.Block.EndsWith(" re f", StringComparison.Ordinal) &&
+                    page.Content.AsSpan(0, frame.ContentOffset).EndsWith(fillCommand, StringComparison.Ordinal)).ToArray();
+                TestAssert.Equal(2, backings.Length);
+                foreach (var fill in backings)
+                {
+                    var stroke = operations.Single(frame => frame.Block == fill.Block[..^1] + "S");
+                    TestAssert.Equal(stroke.Transform, fill.Transform);
+                    TestAssert.True(fill.ContentOffset < stroke.ContentOffset,
+                        "A box backing must use its placed outline frame and paint before the outline.");
+                }
+                AssertSourceLabelsPaint(page, mode, ["BOX TABLE NORTH", "BOX TABLE SOUTH", "INNER BOX LABEL"],
+                    "solid box backing");
+            }
+
+            PdfPage Render(string? alpha, bool rectangle = true)
+            {
+                var source = ReadMutation("TableGridOrigins/Containers/floating-cell-inline-box", mode, false, false,
+                    (xml, w, _) =>
+                    {
+                        foreach (var shape in xml.Descendants(wps + "spPr"))
+                        {
+                            if (!rectangle) shape.Element(a + "prstGeom")!.SetAttributeValue("prst", "ellipse");
+                            XElement fill = alpha is null
+                                ? new XElement(a + "noFill")
+                                : new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "336699"),
+                                    new XElement(a + "alpha", new XAttribute("val", alpha))));
+                            shape.Element(a + "ln")!.AddBeforeSelf(fill);
+                        }
+                        foreach (var run in xml.Descendants(w + "r").Where(run =>
+                                     run.Element(w + "t") is not null && run.Ancestors(wps + "txbx").Any()))
+                        {
+                            var properties = run.Element(w + "rPr") ?? new XElement(w + "rPr");
+                            if (properties.Parent is null) run.AddFirst(properties);
+                            properties.SetElementValue(w + "color", null);
+                            properties.Add(new XElement(w + "color", new XAttribute(w + "val", "FFFFFF")));
+                        }
+                    });
+                return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+            }
+        }
+    }
+
     public static void DocxPresetBoxOutlinesMatchNumericPaintInFinalAndReview()
     {
         XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";

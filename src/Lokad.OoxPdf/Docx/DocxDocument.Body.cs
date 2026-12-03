@@ -1,5 +1,6 @@
 using System.Globalization;
 using Lokad.OoxPdf.Ooxml;
+using Lokad.OoxPdf.Pptx;
 
 namespace Lokad.OoxPdf.Docx;
 
@@ -52,6 +53,7 @@ internal sealed record DocxFloatingDrawing(
 
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
     public IReadOnlyList<DocxBodyElement> TextBoxBodyElements { get; init; } = [];
+    public (RgbColor Color, double Alpha)? TextBoxBackingFill { get; init; }
     // SourceBlockIndex identifies the authored source. Layout uses the block
     // published after filtering, splitting and joining.
     public int? LayoutBlockIndex { get; init; }

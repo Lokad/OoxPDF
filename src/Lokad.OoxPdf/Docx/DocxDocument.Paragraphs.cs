@@ -941,6 +941,7 @@ internal sealed record DocxInlineTextBox(
     public int SourceOrderInRun { get; init; }
     public IReadOnlyList<DocxBodyElement> BodyElements { get; init; } = [];
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
+    public (RgbColor Color, double Alpha)? BackingFill { get; init; }
 }
 
 internal enum DocxTextAlignment

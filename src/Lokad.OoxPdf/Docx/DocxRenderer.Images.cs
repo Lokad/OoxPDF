@@ -155,11 +155,7 @@ internal sealed partial class DocxRenderer
         if (image.BackingFill is { } backing)
         {
             beforeBacking = graphics.MarkContent();
-            graphics.SaveState();
-            if (backing.Alpha < 1d) graphics.SetAlpha(backing.Alpha, 1d);
-            graphics.SetFillRgb(backing.Color.Red, backing.Color.Green, backing.Color.Blue);
-            graphics.FillRectangle(paintFrame.X, paintFrame.Y, paintFrame.Width, paintFrame.Height);
-            graphics.RestoreState();
+            PaintDrawingBacking(graphics, paintFrame, backing);
         }
         // The frame fill and the blip share placement. Only the blip is
         // clipped to the sampled destination within that frame.
@@ -189,5 +185,20 @@ internal sealed partial class DocxRenderer
             if (beforeBacking is { } mark) graphics.TruncateContent(mark);
             return false;
         }
+    }
+
+    private static void PaintDrawingBacking(PdfGraphicsBuilder graphics, PdfRectangle frame,
+        (RgbColor Color, double Alpha) backing, PdfRectangle? clip = null)
+    {
+        if (frame.Width <= 0d || frame.Height <= 0d || clip is { Width: <= 0d } or { Height: <= 0d })
+            return;
+
+        graphics.SaveState();
+        if (clip is { } viewport)
+            graphics.ClipRectangle(viewport.X, viewport.Y, viewport.Width, viewport.Height);
+        if (backing.Alpha < 1d) graphics.SetAlpha(backing.Alpha, 1d);
+        graphics.SetFillRgb(backing.Color.Red, backing.Color.Green, backing.Color.Blue);
+        graphics.FillRectangle(frame.X, frame.Y, frame.Width, frame.Height);
+        graphics.RestoreState();
     }
 }

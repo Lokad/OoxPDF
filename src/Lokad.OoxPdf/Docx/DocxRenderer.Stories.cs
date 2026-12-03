@@ -392,13 +392,16 @@ internal sealed partial class DocxRenderer
         graphics.SaveState();
         if (storyClip is { } ancestor)
             graphics.ClipRectangle(ancestor.X, ancestor.Y, ancestor.Width, ancestor.Height);
-        // The frame owns its outer stroke; only its children acquire the inset
-        // content clip, as for inline text boxes. Clipping first hides the frame.
+        // Paint the frame inside the ancestor clip before applying the inset
+        // viewport to the children.
+        var frame = uniformMap ? map.MapRectangle(placedX, placedTop, width, height)
+            : (X: placedX, Y: placedTop - height, Width: width, Height: height);
+        var backing = drawing.Drawing.TextBoxBackingFill;
+        if (backing is { } fill)
+            PaintDrawingBacking(graphics, new PdfRectangle(frame.X, frame.Y, frame.Width, frame.Height), fill);
         if (TryResolveTextBoxStroke(drawing.Drawing.TextBoxStrokeWidthEmuValue, drawing.Drawing.TextBoxStrokeColorHex,
                 width, height, out double strokeWidth, out RgbColor strokeColor))
         {
-            var frame = uniformMap ? map.MapRectangle(placedX, placedTop, width, height)
-                : (X: placedX, Y: placedTop - height, Width: width, Height: height);
             graphics.SetStrokeRgb(strokeColor.Red, strokeColor.Green, strokeColor.Blue);
             graphics.SetLineWidth(uniformMap ? map.ScaleExtent(strokeWidth) : strokeWidth);
             graphics.StrokeRectangle(frame.X, frame.Y, frame.Width, frame.Height);
@@ -406,7 +409,8 @@ internal sealed partial class DocxRenderer
         graphics.ClipRectangle(clip.X, clip.Y, clip.Width, clip.Height);
         var items = PlaceFloatingTextBoxItems(textBoxLayout, paintFrame, drawing.AnchorPageIndex);
         RenderLayoutItems(items, graphics, pageImages, fontResources, markupContext, diagnosticSink,
-            pageNumber, pageCount, cancellationToken, imageCache, ref imageIndex, boxNavigation);
+            pageNumber, pageCount, cancellationToken, imageCache, ref imageIndex, boxNavigation,
+            backing is { Alpha: 1d } opaque ? opaque.Color : null);
 
         graphics.RestoreState();
     }
@@ -472,11 +476,12 @@ internal sealed partial class DocxRenderer
             }
         bool hasStroke = TryResolveTextBoxStroke(box.TextBox.TextBoxStrokeWidthEmuValue, box.TextBox.TextBoxStrokeColorHex,
             box.BoxWidth, box.BoxHeight, out double inlineStrokeWidth, out RgbColor inlineStrokeColor);
+        var backing = box.TextBox.BackingFill;
         double strokeWidth = inlineStrokeWidth * box.PrintScale;
         if (box.TextLines.Count == 0 &&
             box.InlineImages.Count == 0 &&
             box.TableRows.Count == 0 &&
-            !(hasStroke && box.FragmentSlice is not null))
+            !((hasStroke || backing.HasValue) && box.FragmentSlice is not null))
         {
             return;
         }
@@ -490,6 +495,19 @@ internal sealed partial class DocxRenderer
             double bottom = clipTop - slice.End - (slice.End >= box.BoxHeight - .001d ? edge : 0d);
             graphics.ClipRectangle(clipX - edge, bottom, box.BoxWidth + 2d * edge, Math.Max(0d, top - bottom));
         }
+        var clip = new PdfRectangle(clipX, clipTop - box.BoxHeight, box.BoxWidth, box.BoxHeight);
+        double viewportBottom = box.OutlineViewportBottom.GetValueOrDefault(clip.Y);
+        if (backing is { } fill)
+        {
+            PdfRectangle? backingClip = cellClip is null ? null :
+                new PdfRectangle(cellClip.X, cellClip.Y, cellClip.Width, cellClip.Height);
+            if (viewportBottom > clip.Y)
+            {
+                var viewport = clip with { Y = viewportBottom, Height = Math.Max(0d, clipTop - viewportBottom) };
+                backingClip = backingClip is { } cellViewport ? IntersectPaintViewports(cellViewport, viewport) : viewport;
+            }
+            PaintDrawingBacking(graphics, clip, fill, backingClip);
+        }
         // RV05 inline-box probe (Word COM reference edge-inlinebox): stroked inline
         // frames paint their outline under the text like floating boxes.
         if (hasStroke)
@@ -497,12 +515,10 @@ internal sealed partial class DocxRenderer
             if (cellClip is not null)
             {
                 graphics.SaveState();
-                var outlineClip = DocxTableCellClipGeometry.ResolveInlineOutline(cellClip,
-                    new PdfRectangle(clipX, clipTop - box.BoxHeight, box.BoxWidth, box.BoxHeight), strokeWidth, box.OutlineViewportBottom);
+                var outlineClip = DocxTableCellClipGeometry.ResolveInlineOutline(cellClip, clip, strokeWidth, box.OutlineViewportBottom);
                 graphics.ClipRectangle(outlineClip.X, outlineClip.Y, outlineClip.Width, outlineClip.Height);
             }
-            double viewportBottom = box.OutlineViewportBottom.GetValueOrDefault(clipTop - box.BoxHeight);
-            bool hasViewport = viewportBottom > clipTop - box.BoxHeight;
+            bool hasViewport = viewportBottom > clip.Y;
             if (hasViewport)
             {
                 graphics.SaveState();
@@ -520,12 +536,12 @@ internal sealed partial class DocxRenderer
         if (cellClip is not null) graphics.ClipRectangle(cellClip.X, cellClip.Y, cellClip.Width, cellClip.Height);
         // The containing drawing viewport owns the outline. Only children
         // acquire this interior clip; clipping before stroking halves the border.
-        var clip = new PdfRectangle(clipX, clipTop - box.BoxHeight, box.BoxWidth, box.BoxHeight);
         graphics.ClipRectangle(clip.X, clip.Y, clip.Width, clip.Height);
         var boxNavigation = navigation.EnterTextBox(clip);
         var items = GetInlineTextBoxPaintItems(box, markupContext);
         RenderLayoutItems(items, graphics, pageImages, fontResources, markupContext, diagnosticSink,
-            pageNumber, pageCount, cancellationToken, imageCache, ref imageIndex, boxNavigation, background);
+            pageNumber, pageCount, cancellationToken, imageCache, ref imageIndex, boxNavigation,
+            backing is { Alpha: 1d } opaque ? opaque.Color : background);
 
         graphics.RestoreState();
     }
