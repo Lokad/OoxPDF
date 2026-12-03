@@ -1107,6 +1107,60 @@ internal static class DocxTablesLayoutTests
         TestAssert.Equal("Body after", layout.Pages[1].Items.OfType<DocxTextLineLayout>().Single().Text);
     }
 
+    public static void DocxTableCellPageBreakIgnoresEmptyLiteralText()
+    {
+        foreach (bool review in new[] { false, true })
+        {
+            var mode = review ? OoxPdfDocxMarkupMode.AllMarkup : OoxPdfDocxMarkupMode.Final;
+            var geometry = review ? OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup
+                : OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout;
+            var expected = Measure(Read(string.Empty, mode), geometry);
+            TestAssert.Equal("Cell before| |Cell after", expected.CellText);
+
+            foreach (string text in new[] { "<w:t/>", "<w:t></w:t>" })
+            {
+                var document = Read(text, mode);
+                TestAssert.Equal(1, document.Tables.Single().Rows.Single().Cells.Single().BodyElements.OfType<DocxPageBreakElement>().Count());
+                TestAssert.Equal(expected, Measure(document, geometry));
+            }
+
+            // Authored whitespace still separates this case from a break-only paragraph.
+            var space = Read("""<w:t xml:space="preserve"> </w:t>""", mode);
+            TestAssert.True(!space.Tables.Single().Rows.Single().Cells.Single().BodyElements.OfType<DocxPageBreakElement>().Any());
+        }
+
+        static DocxDocument Read(string text, OoxPdfDocxMarkupMode mode)
+        {
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/document.xml"] = $$"""
+                    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+                      <w:tbl><w:tblGrid><w:gridCol w:w="4400"/></w:tblGrid><w:tr><w:tc>
+                        <w:p><w:r><w:t>Cell before</w:t></w:r></w:p>
+                        <w:p><w:r>{{text}}<w:br w:type="page"/></w:r></w:p>
+                        <w:p><w:r><w:t>Cell after</w:t></w:r></w:p>
+                      </w:tc></w:tr></w:tbl>
+                      <w:p><w:r><w:t>Body after</w:t></w:r></w:p>
+                      <w:sectPr><w:pgSz w:w="12240" w:h="4320"/></w:sectPr>
+                    </w:body></w:document>
+                    """
+            });
+            return DocxTests.ReadDocx(input, mode);
+        }
+
+        static (string CellText, double RowHeight, int BodyPage, double BodyBaseline) Measure(
+            DocxDocument document, OoxPdfDocxMarkupGeometryMode geometry)
+        {
+            var layout = new DocxLayoutEngine(geometry).Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None);
+            var row = layout.Pages.SelectMany(page => page.Items).OfType<DocxTableRowLayout>().Single();
+            var body = layout.Pages.SelectMany((page, index) => page.Items.OfType<DocxTextLineLayout>()
+                .Where(line => line.Text == "Body after").Select(line => (Page: index, line.BaselineY))).Single();
+            return (string.Join("|", row.Cells.Single().TextLines.Select(line => line.Text)), row.Height, body.Page, body.BaselineY);
+        }
+    }
+
     public static void DocxTableLayoutStageMovesCellPageBreakSplitToNextPageWhenFirstFragmentDoesNotFit()
     {
         DocxParagraph before = DocxTests.CreateDocxLayoutParagraph("Before", 10d, 20d);

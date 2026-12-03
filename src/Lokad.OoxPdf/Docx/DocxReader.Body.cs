@@ -837,9 +837,10 @@ internal sealed partial class DocxReader
         AddRunPart();
     }
 
-    // Cached positions and hidden hard breaks contribute no fragment payload.
+    // Cached positions, hidden hard breaks and empty literal text contribute no fragment payload.
     private static IEnumerable<XElement> EnumerateBreakSplitRunChildren(XElement run, Func<XElement, bool> isHiddenBreak) =>
         run.Elements().Where(child => child.Name != WordprocessingNamespace + "rPr" &&
+            !(child.Name == WordprocessingNamespace + "t" && !child.HasElements && child.Value.Length == 0) &&
             !DocxSourceXml.IsLastRenderedPageBreakHint(child) && !isHiddenBreak(child));
 
     private static bool IsHiddenHardRunBreak(XElement source, DocxStyleSet styles, DocxTableCellStyle? tableStyle)
