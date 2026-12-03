@@ -42,10 +42,11 @@ internal sealed partial class DocxLayoutEngine
         // Column/section changes and keep chains retain their existing
         // reservation/continuation contracts. Selected static stories and mixed
         // paragraph content do not change complete body-marker ownership.
-        if (!DocxPlainBodyFrame.HasKnownBodyFrame(document) ||
-            document.FinalSectionBreak!.ColumnCountValue is not (null or "1") ||
-            document.FinalSectionBreak.ColumnDefinitions.Count > 1 ||
-            document.FinalSectionBreak.PageSettings.FootnoteReferenceSettings.PositionValue is not (null or "pageBottom")) return null;
+        if (!DocxPlainBodyFrame.HasKnownBodyFrame(document)) return null;
+        var section = document.FinalSectionBreak!;
+        if ((section.ColumnCountValue is { } count && DocxSectionBreakElement.ParseColumnCount(count) != 1) ||
+            section.ColumnDefinitions.Count > 1 ||
+            section.PageSettings.FootnoteReferenceSettings.PositionValue is not (null or "pageBottom")) return null;
         foreach (var element in document.BodyElements)
         {
             token.ThrowIfCancellationRequested();

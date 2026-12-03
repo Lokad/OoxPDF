@@ -38,9 +38,33 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxInlineCompositionCompleteNoteAdmissionSharesSingleColumnSpellings()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var source = ReadMutation("CompositionProbes/spanning-page-notes-calibri-12-zero", mode, false, false);
+            var engine = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+            var measurer = new DocxTests.FamilyWidthTextMeasurer();
+            var baseline = engine.Create(source, measurer, default);
+            TestAssert.True(baseline.UsesSourceOwnedFootnoteReserve, "The omitted column count admits complete notes.");
+            var section = source.FinalSectionBreak!;
+            foreach (string count in new[] { "1", "+1", "01" })
+            {
+                var variant = source with { FinalSectionBreak = section with { ColumnCountValue = count } };
+                var layout = engine.Create(variant, measurer, default);
+                TestAssert.True(layout.UsesSourceOwnedFootnoteReserve, "Equivalent single-column count: " + count);
+                TestAssert.Equal(baseline.Pages.Count, layout.Pages.Count);
+                for (int page = 0; page < baseline.Pages.Count; ++page)
+                    TestAssert.True(baseline.Pages[page].PlacedRelatedStories.Select(note => note.StoryLayout.Story.Id)
+                        .SequenceEqual(layout.Pages[page].PlacedRelatedStories.Select(note => note.StoryLayout.Story.Id)),
+                        "Equivalent column counts keep each marker's physical note page.");
+            }
+        }
+    }
+
     public static void DocxInlineCompositionCompleteNoteAdmissionRetainsComplexFrameFallbacks()
     {
-        foreach (string variant in new[] { "keep", "columns", "split-note", "hidden-marker", "ambiguous-marker" })
+        foreach (string variant in new[] { "keep", "columns", "invalid-columns", "split-note", "hidden-marker", "ambiguous-marker" })
         {
             var source = ReadMutation("CompositionProbes/spanning-page-notes-calibri-12-zero", OoxPdfDocxMarkupMode.Final,
                 false, false, (xml, w, _) =>
@@ -48,8 +72,8 @@ internal static partial class DocxInlineCompositionTests
                     if (variant == "split-note")
                         xml.Descendants(w + "footnote").First(note => note.Attribute(w + "type") is null)
                             .Descendants(w + "t").First().Value += string.Concat(Enumerable.Repeat(" Public wrapped note text.", 50));
-                    else if (variant == "columns") xml.Descendants(w + "sectPr").Single()
-                        .Add(new XElement(w + "cols", new XAttribute(w + "num", "2")));
+                    else if (variant is "columns" or "invalid-columns") xml.Descendants(w + "sectPr").Single()
+                        .Add(new XElement(w + "cols", new XAttribute(w + "num", variant == "columns" ? "2" : "invalid")));
                     else if (variant == "keep") xml.Descendants(w + "pPr").First().Add(new XElement(w + "keepLines"));
                     else if (variant == "hidden-marker")
                     {
