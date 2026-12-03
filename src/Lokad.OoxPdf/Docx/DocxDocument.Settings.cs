@@ -42,6 +42,7 @@ internal sealed record DocxNoteReferenceSettings(
     string? NumberRestartValue)
 {
     public static DocxNoteReferenceSettings Empty { get; } = new(null, null, null, null, null);
+    internal bool PlacesSectionFootnotesAtPageBottom => PositionValue is null or "pageBottom";
     internal bool HasKnownNumberRestart => NumberRestartValue is null or "continuous" or "eachSect" or "eachPage";
     internal bool HasSupportedNumberStart => NumberStart is > 0 and <= 32767;
 }

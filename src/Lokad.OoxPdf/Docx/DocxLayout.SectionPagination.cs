@@ -56,17 +56,24 @@ internal sealed partial class DocxLayoutEngine
         HasMatchingSectionPageBox(current, next) &&
         current.ColumnFrames.SequenceEqual(next.ColumnFrames) &&
         HasMatchingSectionNoteSettings(current.PageSettings.FootnoteReferenceSettings,
-            next.PageSettings.FootnoteReferenceSettings, documentSettings.FootnoteReferenceSettings) &&
-        // Only the document-wide endnote position controls placement (§17.11.22).
-        HasMatchingSectionNoteSettings(
-            current.PageSettings.EndnoteReferenceSettings with { PositionValue = null },
-            next.PageSettings.EndnoteReferenceSettings with { PositionValue = null },
-            documentSettings.EndnoteReferenceSettings) &&
+            next.PageSettings.FootnoteReferenceSettings, documentSettings.FootnoteReferenceSettings, compareFootnotePlacement: true) &&
+        HasMatchingSectionNoteSettings(current.PageSettings.EndnoteReferenceSettings,
+            next.PageSettings.EndnoteReferenceSettings, documentSettings.EndnoteReferenceSettings, compareFootnotePlacement: false) &&
         HasMatchingStaticFrames(current.PageSettings, next.PageSettings, pageNumber, currentSectionFirstPage);
 
     private static bool HasMatchingSectionNoteSettings(DocxNoteReferenceSettings current,
-        DocxNoteReferenceSettings next, DocxNoteReferenceSettings document)
+        DocxNoteReferenceSettings next, DocxNoteReferenceSettings document, bool compareFootnotePlacement)
     {
+        if (current.PositionValue != next.PositionValue)
+        {
+            // Endnote position is document-wide (§17.11.22). For footnotes,
+            // the omitted and explicit page-bottom positions agree.
+            if (compareFootnotePlacement &&
+                !(current.PlacesSectionFootnotesAtPageBottom && next.PlacesSectionFootnotesAtPageBottom))
+                return false;
+            current = current with { PositionValue = next.PositionValue };
+        }
+
         // The spelling is retained for inspection. Section admission uses the
         // same supported starting number as note numbering.
         if (current.NumberStartValue != next.NumberStartValue &&

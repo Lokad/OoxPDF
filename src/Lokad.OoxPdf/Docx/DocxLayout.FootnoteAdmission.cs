@@ -46,7 +46,7 @@ internal sealed partial class DocxLayoutEngine
         var section = document.FinalSectionBreak!;
         if ((section.ColumnCountValue is { } count && DocxSectionBreakElement.ParseColumnCount(count) != 1) ||
             section.ColumnDefinitions.Count > 1 ||
-            section.PageSettings.FootnoteReferenceSettings.PositionValue is not (null or "pageBottom")) return null;
+            !section.PageSettings.FootnoteReferenceSettings.PlacesSectionFootnotesAtPageBottom) return null;
         foreach (var element in document.BodyElements)
         {
             token.ThrowIfCancellationRequested();

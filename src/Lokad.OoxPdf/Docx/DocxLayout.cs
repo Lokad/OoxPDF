@@ -1709,7 +1709,7 @@ internal sealed partial class DocxLayoutEngine
                 bool startsNewPage = boundaryType is null or DocxSectionBreakType.NextPage or DocxSectionBreakType.OddPage or DocxSectionBreakType.EvenPage ||
                     columnStartsNewPage ||
                     (useSimpleSectionFootnoteAdmission && admitBoundary && continuous &&
-                     (sectionBreak.PageSettings.FootnoteReferenceSettings.PositionValue is null or "pageBottom") &&
+                     sectionBreak.PageSettings.FootnoteReferenceSettings.PlacesSectionFootnotesAtPageBottom &&
                      HasCurrentSectionFootnoteMarkers(elementIndex));
                 if (startsNewPage && HasPageContent())
                 {
@@ -1802,7 +1802,7 @@ internal sealed partial class DocxLayoutEngine
                 double continuationBottom = ParagraphFrameBottom(continuationNoteReserve);
                 double continuationTableHeight = Math.Max(1d, page.Height - page.MarginTop - continuationBottom);
                 var noteAdmission = page.ColumnFrames.Count == 1 &&
-                    page.PageSettings.FootnoteReferenceSettings.PositionValue is null or "pageBottom"
+                    page.PageSettings.FootnoteReferenceSettings.PlacesSectionFootnotesAtPageBottom
                     ? DocxTableNoteAdmission.TryCreate(elementIndex, bodyTable, inFlightNotes.Values,
                         locationsByBlock.GetValueOrDefault(elementIndex), cancellationToken) : null;
                 double NoteFrameBottom(double reserve) => ParagraphFrameBottom(reserve);

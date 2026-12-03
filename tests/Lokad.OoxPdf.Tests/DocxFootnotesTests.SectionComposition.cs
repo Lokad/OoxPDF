@@ -126,9 +126,12 @@ internal static partial class DocxFootnotesTests
                 AssertPageBreak(Render(noteKind, firstStart: "1", secondStart: "bad"));
             }
 
-            var ignoredEndnotePosition = Render("endnotePr", sectionPosition: "sectEnd").Single();
-            TestAssert.Equal(baseline.Content, ignoredEndnotePosition.Content);
-            TestAssert.Equal(1, ignoredEndnotePosition.Images.Count);
+            foreach (var (noteKind, position) in new[] { ("endnotePr", "sectEnd"), ("footnotePr", "pageBottom") })
+            {
+                var matchingPosition = Render(noteKind, sectionPosition: position).Single();
+                TestAssert.Equal(baseline.Content, matchingPosition.Content);
+                TestAssert.Equal(1, matchingPosition.Images.Count);
+            }
             AssertPageBreak(Render("footnotePr", sectionPosition: "beneathText"));
 
             void AssertPageBreak(PdfPage[] pages)

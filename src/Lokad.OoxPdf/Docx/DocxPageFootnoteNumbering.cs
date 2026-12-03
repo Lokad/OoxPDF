@@ -58,7 +58,7 @@ internal static class DocxPageFootnoteNumbering
                 settings.NumberRestartValue is "continuous" or "eachSect") &&
             settings.NumberFormatValue is null or "decimal" or "decimalZero" &&
             (settings.NumberStartValue is null || settings.HasSupportedNumberStart) &&
-            settings.PositionValue is null or "pageBottom" &&
+            settings.PlacesSectionFootnotesAtPageBottom &&
             document.RelatedStories.All(s => s.Kind == DocxRelatedStoryKind.Footnote &&
                 s.FloatingDrawings.Count == 0 && s.Tables.Count == 0 && s.Paragraphs.All(DocxPlainBodyFrame.IsPlainParagraph));
     }
