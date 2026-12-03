@@ -535,7 +535,8 @@ internal sealed partial class PptxRenderer
         WordArtVerticalRightToLeft
     }
 
-    private readonly record struct LineStyle(bool HasLine, RgbColor Color, double Width, double Alpha, IReadOnlyList<double> DashPattern, int? Cap, int? Join)
+    private readonly record struct LineStyle(bool HasLine, RgbColor Color, double Width, double Alpha,
+        IReadOnlyList<double> DashPattern, int? Cap, int? Join, double? MiterLimit)
     {
         public bool HasDash => DashPattern is { Count: > 0 };
     }
@@ -611,6 +612,7 @@ internal sealed partial class PptxRenderer
 
     private static LineStyle ToLineStyle(PptxSceneLineStyle line)
     {
-        return new LineStyle(line.HasLine, line.Color, line.Width, line.Alpha, line.DashPattern ?? [], line.Cap, line.Join);
+        return new LineStyle(line.HasLine, line.Color, line.Width, line.Alpha, line.DashPattern ?? [],
+            line.Cap, line.Join, line.MiterLimit);
     }
 }

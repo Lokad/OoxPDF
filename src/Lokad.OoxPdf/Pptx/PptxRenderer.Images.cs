@@ -326,16 +326,18 @@ internal sealed partial class PptxRenderer
             graphics.SetLineCap(cap);
         }
 
-        if (line.Join is { } join)
-        {
-            graphics.SetLineJoin(join);
-        }
+        bool restoreMiter = ApplyShapeStrokeJoin(graphics, line.Join, line.MiterLimit);
 
         double outlineOutset = line.Width / 2d;
         // Office's picture outline surrounds the frame: its centerline grows
         // by half the authored width on each side, including nonrectangular masks.
         StrokePresetShape(graphics, preset, x - outlineOutset, y - outlineOutset,
             width + line.Width, height + line.Width, adjustments);
+
+        if (restoreMiter)
+        {
+            graphics.RestoreState();
+        }
 
         if (line.DashPattern is { Count: > 0 })
         {

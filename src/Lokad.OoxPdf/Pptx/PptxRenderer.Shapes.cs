@@ -9,6 +9,20 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
+    private static bool ApplyShapeStrokeJoin(PdfGraphicsBuilder graphics, int? join, double? miterLimit)
+    {
+        if (join is { } value)
+        {
+            graphics.SetLineJoin(value);
+        }
+
+        if (join != 0 || miterLimit is not { } limit) return false;
+
+        graphics.SaveState();
+        graphics.SetMiterLimit(limit);
+        return true;
+    }
+
     private const int OfficeArrowTailConnectorSamplesPerSegment = 61;
     private const int OfficeTriangleTailConnectorSamplesPerSegment = 54;
     private const int OfficeStealthTailConnectorSamplesPerSegment = 66;
@@ -237,6 +251,7 @@ internal sealed partial class PptxRenderer
                 dashPattern,
                 lineCap,
                 lineJoin,
+                line.MiterLimit,
                 headEnd,
                 tailEnd,
                 cancellationToken);
@@ -524,10 +539,7 @@ internal sealed partial class PptxRenderer
                 graphics.SetLineCap(cap);
             }
 
-            if (appliedLineJoin is { } join)
-            {
-                graphics.SetLineJoin(join);
-            }
+            bool restoreMiter = ApplyShapeStrokeJoin(graphics, appliedLineJoin, line.MiterLimit);
 
             if (preset == "arc")
             {
@@ -545,6 +557,11 @@ internal sealed partial class PptxRenderer
             else
             {
                 strokedFrame = StrokePresetShape(graphics, preset, x, y, width, height, presetAdjustments);
+            }
+
+            if (restoreMiter)
+            {
+                graphics.RestoreState();
             }
 
             if (hasDash)

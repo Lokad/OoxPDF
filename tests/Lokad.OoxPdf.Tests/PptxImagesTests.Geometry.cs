@@ -291,18 +291,19 @@ internal static partial class PptxImagesTests
         PdfPage original = PptxTests.RenderSingleSlidePage(unmodified, resolver);
 
         XElement magentaOutline = Outline(101600, "FF0080");
+        magentaOutline.Add(new XElement(a + "miter", new XAttribute("lim", "100000")));
         PptxInheritanceFixture.Edit(source, themePart, theme => theme.Descendants(a + "lnStyleLst").Single()
             .Elements(a + "ln").ElementAt(2).ReplaceWith(new XElement(magentaOutline)));
 
         PdfPage local = Render(0, magentaOutline);
         PdfPage indexed = Render(3);
         string indexedPaint = NormalizeGeometryContent(indexed.Content);
-        TestAssert.Contains($"{magenta} 8 w 140 248 152 152 re S", indexedPaint);
+        TestAssert.Contains($"{magenta} 8 w 0 j q 1 M 140 248 152 152 re S Q 0 j", indexedPaint);
         TestAssert.Equal(local.Content, indexed.Content);
 
         PdfPage localOverride = Render(3, Outline(50800, "00FF00"));
         string overridePaint = NormalizeGeometryContent(localOverride.Content);
-        TestAssert.Contains("0 1 0 RG 4 w 142 250 148 148 re S", overridePaint);
+        TestAssert.Contains("0 1 0 RG 4 w 0 j q 1 M 142 250 148 148 re S Q 0 j", overridePaint);
         TestAssert.DoesNotContain(magenta, overridePaint);
         TestAssert.Equal(original.Content, Render(0).Content);
         TestAssert.Equal(original.Content, Render(3, new XElement(a + "ln", new XElement(a + "noFill"))).Content);

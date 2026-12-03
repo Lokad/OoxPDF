@@ -78,6 +78,7 @@ internal sealed partial class PptxRenderer
         IReadOnlyList<double> dashPattern,
         int? lineCap,
         int? lineJoin,
+        double? miterLimit,
         PptxSceneLineEnd headEnd,
         PptxSceneLineEnd tailEnd,
         CancellationToken cancellationToken)
@@ -131,10 +132,7 @@ internal sealed partial class PptxRenderer
                 graphics.SetLineCap(cap);
             }
 
-            if (appliedLineJoin is { } join)
-            {
-                graphics.SetLineJoin(join);
-            }
+            bool restoreMiter = ApplyShapeStrokeJoin(graphics, appliedLineJoin, miterLimit);
 
             bool useFilledTail = !hasDash && lineCap is null && lineJoin is null && headEnd.IsNone &&
                 tailEnd.Kind is PptxSceneLineEndKind.Triangle or PptxSceneLineEndKind.Arrow or PptxSceneLineEndKind.Stealth;
@@ -157,6 +155,11 @@ internal sealed partial class PptxRenderer
                     FillBezierEndpointMarker(graphics, headEnd, markerSegments[0], atStart: true, lineWidth);
                     FillBezierEndpointMarker(graphics, tailEnd, markerSegments[^1], atStart: false, lineWidth);
                 }
+            }
+
+            if (restoreMiter)
+            {
+                graphics.RestoreState();
             }
 
             if (hasDash)

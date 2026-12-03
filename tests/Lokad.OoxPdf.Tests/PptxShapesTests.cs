@@ -1525,6 +1525,58 @@ internal static partial class PptxShapesTests
         TestAssert.Contains("2 j", pdf);
     }
 
+    public static void PptxShapeMiterLimitFollowsTheSelectedJoin()
+    {
+        const string outline = "270 210 300 180 re S\n";
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-12-line-alpha.pptx"),
+            "9EDD32B407AA7346F9AFEB2715823A482726D4C9056F5A05601904B296DFC147");
+
+        TestAssert.Contains($"0 j\nq\n8 M\n{outline}Q\n0 j", Render(Miter("800000")));
+        TestAssert.Contains($"0 j\nq\n1 M\n{outline}Q\n0 j", Render(Miter("100000")));
+        TestAssert.Equal(Render(Miter("100000")), Render(Miter("50000")));
+        TestAssert.Contains($"0 j\nq\n1.5 M\n{outline}Q\n0 j", Render(null, themeLimit: "150%"));
+        TestAssert.Contains($"0 j\n{outline}0 j", Render(Miter("-100000"), themeLimit: "150000"));
+        TestAssert.Contains($"0 j\n{outline}0 j", Render(Miter(null), themeLimit: "150000"));
+        TestAssert.Contains($"2 j\n{outline}0 j", Render(new XElement(a + "bevel"), themeLimit: "150000"));
+
+        const string customStroke = "270 390 m\n570 390 l\n570 210 l\n270 210 l\nh\nS\n";
+        TestAssert.Contains($"0 j\nq\n1 M\n{customStroke}Q\n0 j", Render(Miter("100000"), custom: true));
+
+        XElement Miter(string? limit) => new(a + "miter", limit is null ? null : new XAttribute("lim", limit));
+
+        string Render(XElement? join, string? themeLimit = null, bool custom = false)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
+            {
+                var shape = slide.Descendants(p + "sp").Single(item =>
+                    (string?)item.Element(p + "nvSpPr")?.Element(p + "cNvPr")?.Attribute("id") == "3");
+                XElement properties = shape.Element(p + "spPr")!;
+                properties.Element(a + "ln")!.Element(a + "miter")!.ReplaceWith(join);
+                if (custom)
+                {
+                    properties.Element(a + "prstGeom")!.ReplaceWith(new XElement(a + "custGeom",
+                        new XElement(a + "pathLst", new XElement(a + "path", new XAttribute("w", 100), new XAttribute("h", 100),
+                            Point("moveTo", 0, 0), Point("lnTo", 100, 0), Point("lnTo", 100, 100), Point("lnTo", 0, 100),
+                            new XElement(a + "close")))));
+                }
+            });
+            if (themeLimit is not null)
+            {
+                PptxInheritanceFixture.Edit(parts, "ppt/theme/theme1.xml", theme => theme.Descendants(a + "lnStyleLst").Single()
+                    .Elements(a + "ln").ElementAt(1).Element(a + "miter")!.SetAttributeValue("lim", themeLimit));
+            }
+            using var input = TestFixtures.CreateZipPackage(parts);
+            PdfPage page = PptxTests.RenderSingleSlidePage(input);
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return page.Content.ReplaceLineEndings("\n");
+        }
+
+        XElement Point(string name, int x, int y) => new(a + name, new XElement(a + "pt", new XAttribute("x", x), new XAttribute("y", y)));
+    }
+
     public static void PptxSyntheticShapeStrokeDashPresetVariantsRender()
     {
         string[] dashValues = ["dot", "sysDot", "dash", "sysDash", "lgDash", "dashDot", "sysDashDot", "lgDashDot", "lgDashDotDot", "sysDashDotDot", "solid"];

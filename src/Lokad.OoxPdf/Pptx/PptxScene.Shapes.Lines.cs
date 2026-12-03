@@ -110,12 +110,22 @@ internal sealed partial class PptxSceneBuilder
         var join = ReadJoin(line) ?? ReadJoin(themeLine);
 
         return new PptxSceneLineStyle(true, color, lineWidth, alpha, dashPattern, presetDash,
-            compound, compoundValue, cap, capValue, join?.Number, join?.Token, widthSpecified);
+            compound, compoundValue, cap, capValue, join?.Number, join?.Token, widthSpecified)
+        { MiterLimit = join?.Limit };
 
-        static (int Number, string Token)? ReadJoin(XElement? owner) =>
-            owner?.Element(DrawingNamespace + "round") is not null ? (1, "round") :
-            owner?.Element(DrawingNamespace + "bevel") is not null ? (2, "bevel") :
-            owner?.Element(DrawingNamespace + "miter") is not null ? (0, "miter") : null;
+        static (int Number, string Token, double? Limit)? ReadJoin(XElement? owner)
+        {
+            if (owner?.Element(DrawingNamespace + "round") is not null) return (1, "round", null);
+            if (owner?.Element(DrawingNamespace + "bevel") is not null) return (2, "bevel", null);
+            if (owner?.Element(DrawingNamespace + "miter") is not { } miter) return null;
+
+            // Both Office and PDF measure the miter as a multiple of stroke width.
+            // At a limit of one, every nonstraight miter becomes a bevel.
+            double? limit = OoxXml.TryParsePercentage((string?)miter.Attribute("lim"), out double ratio) && ratio >= 0d
+                ? Math.Max(1d, ratio)
+                : null;
+            return (0, "miter", limit);
+        }
     }
 
     private static IReadOnlyList<double> ReadCustomDashPattern(XElement customDash, double lineWidth)
