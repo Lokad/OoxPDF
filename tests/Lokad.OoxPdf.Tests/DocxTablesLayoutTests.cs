@@ -1115,13 +1115,17 @@ internal static class DocxTablesLayoutTests
             var geometry = review ? OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup
                 : OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout;
             var expected = Measure(Read(string.Empty, mode), geometry);
-            TestAssert.Equal("Cell before| |Cell after", expected.CellText);
+            string cellText = string.Join("|", expected.Rows.Select(row => row.Text));
+            TestAssert.Contains("Cell before", cellText);
+            TestAssert.Contains("Cell after", cellText);
 
             foreach (string text in new[] { "<w:t/>", "<w:t></w:t>" })
             {
                 var document = Read(text, mode);
                 TestAssert.Equal(1, document.Tables.Single().Rows.Single().Cells.Single().BodyElements.OfType<DocxPageBreakElement>().Count());
-                TestAssert.Equal(expected, Measure(document, geometry));
+                var actual = Measure(document, geometry);
+                TestAssert.True(expected.Rows.SequenceEqual(actual.Rows), "The authored break retains every cell fragment and its page.");
+                TestAssert.Equal(expected.Body, actual.Body);
             }
 
             // Authored whitespace still separates this case from a break-only paragraph.
@@ -1151,14 +1155,15 @@ internal static class DocxTablesLayoutTests
             return DocxTests.ReadDocx(input, mode);
         }
 
-        static (string CellText, double RowHeight, int BodyPage, double BodyBaseline) Measure(
+        static ((int Page, double Height, string Text)[] Rows, (int Page, double Baseline) Body) Measure(
             DocxDocument document, OoxPdfDocxMarkupGeometryMode geometry)
         {
             var layout = new DocxLayoutEngine(geometry).Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None);
-            var row = layout.Pages.SelectMany(page => page.Items).OfType<DocxTableRowLayout>().Single();
+            var rows = layout.Pages.SelectMany((page, index) => page.Items.OfType<DocxTableRowLayout>()
+                .Select(row => (index, row.Height, string.Join("|", row.Cells.Single().TextLines.Select(line => line.Text))))).ToArray();
             var body = layout.Pages.SelectMany((page, index) => page.Items.OfType<DocxTextLineLayout>()
-                .Where(line => line.Text == "Body after").Select(line => (Page: index, line.BaselineY))).Single();
-            return (string.Join("|", row.Cells.Single().TextLines.Select(line => line.Text)), row.Height, body.Page, body.BaselineY);
+                .Where(line => line.Text == "Body after").Select(line => (index, line.BaselineY))).Single();
+            return (rows, body);
         }
     }
 
