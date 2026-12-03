@@ -4026,7 +4026,7 @@ internal static class DocxTableCellsTests
         var first = new DocxTableRow([new DocxTableCell([firstParagraph], null, null, null, null, [], DocxTableCellMargins.Empty)], 60d);
         foreach (var (widowControl, rowHeight, split) in new (bool?, double?, bool)[]
         {
-            (null, null, true), (false, null, true), (true, null, false), (null, 30d, false)
+            (null, null, true), (false, null, true), (true, null, true), (null, 30d, false), (true, 30d, false)
         })
         {
             DocxParagraph paragraph = DocxTests.CreateDocxLayoutParagraph("One\nTwo\nThree", 10d,

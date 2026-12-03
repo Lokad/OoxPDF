@@ -662,11 +662,10 @@ internal sealed partial class DocxLayoutEngine
                 return false;
             }
 
-            // Automatic plain-text rows can split at a whole-line boundary
-            // without an authored widow rule. Other row layouts retain their
-            // conservative default. Explicit and inherited rules win in both.
+            // Word ignores paragraph widow control inside tables. Apply that
+            // rule to natural automatic rows and retain the other rows' fallback.
             bool isAutomaticBodyRow = !row.IsHeader && HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue);
-            bool defaultWidowControl = !CanUseNaturalTextRowFragments(row);
+            bool usesNaturalTextFragments = CanUseNaturalTextRowFragments(row);
             double repeatedHeaderHeight = headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]);
             double[] cellWidths = GetTableRowCellWidths(row, frame.EffectiveColumns, frame.Scale);
             double rowTopPadding = ResolveTableRowTopPadding(row, paragraphSpacingScale);
@@ -736,7 +735,7 @@ internal sealed partial class DocxLayoutEngine
                         if (firstCount != 0 && continuationCount != 0)
                         {
                             if (RequiresAtomicParagraphKeep(keepRules, group)) return false;
-                            bool widow = keepRules.WidowControl ?? defaultWidowControl;
+                            bool widow = UsesCellWidowControl(keepRules);
                             if (widow && firstCount == 1) return false;
                             if (widow && continuationCount == 1)
                             {
@@ -854,7 +853,7 @@ internal sealed partial class DocxLayoutEngine
                     if (before == 0) continue;
                     if (after != 0)
                     {
-                        bool widow = rules.WidowControl ?? defaultWidowControl;
+                        bool widow = UsesCellWidowControl(rules);
                         if (RequiresAtomicParagraphKeep(rules, group.Select(item => item.Line), maximumContentHeight) ||
                             widow && (before == 1 || before == 2 && after == 1))
                             end = Math.Max(first, group.First().Index);
@@ -871,6 +870,9 @@ internal sealed partial class DocxLayoutEngine
                 }
                 return end;
             }
+
+            bool UsesCellWidowControl(DocxParagraphKeepRules rules) =>
+                !usesNaturalTextFragments && rules.WidowControl != false;
 
             // Word ignores cell paragraph keepLines. Preserve the existing
             // header and declared-height fallback outside automatic body rows.

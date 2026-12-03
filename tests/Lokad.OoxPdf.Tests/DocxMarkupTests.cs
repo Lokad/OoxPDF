@@ -33,7 +33,7 @@ internal static class DocxMarkupTests
         var source = CreateReviewPaginationDocument(includeFollowingRow: false);
         var original = source.Tables.Single();
         var cell = original.Rows.Single().Cells.Single();
-        DocxTableCell CreateCell(string word, bool widow)
+        DocxTableCell CreateCell(string word, bool? widow)
         {
             string text = string.Join(' ', Enumerable.Repeat(word, 76));
             var paragraph = cell.Paragraphs.Single() with
@@ -43,20 +43,28 @@ internal static class DocxMarkupTests
             };
             return cell with { Paragraphs = [paragraph] };
         }
-        var table = new DocxTable("fixed", [160d, 160d],
-            [original.Rows.Single() with { Cells = [CreateCell("AAA", false), CreateCell("DDD", true)] }]);
-        var document = source with
-        {
-            BodyElements = [source.BodyElements[0], new DocxTableElement(table), source.BodyElements[2]]
-        };
         var renderer = new DocxRenderer(new TestFaceFontResolver(), OoxPdfDocxMarkupMode.AllMarkup,
             OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+        var ordinary = renderer.InspectLayout(WithWidowControl(null, null)).Pages.SelectMany(page => page.TableRows).ToArray();
+        var document = WithWidowControl(false, true);
         var rows = renderer.InspectLayout(document).Pages.SelectMany(page => page.TableRows).ToArray();
-        TestAssert.True(rows.Length == 2 && rows.All(row => row.Cells[1].TextLineCount >= 2),
-            "A valid first cell cannot bypass widow protection in the next cell.");
+        TestAssert.Equal(2, rows.Length);
+        TestAssert.True(ordinary.SelectMany(row => row.Cells).Select(cell => cell.TextLineCount)
+            .SequenceEqual(rows.SelectMany(row => row.Cells).Select(cell => cell.TextLineCount)),
+            "Natural automatic rows preserve the fragment boundary in both cells regardless of widowControl.");
         string painted = string.Concat(renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Select(DocxPageFootnoteNumberingTests.DecodeText));
         TestAssert.Equal(76, Regex.Matches(painted, "AAA").Count);
         TestAssert.Equal(76, Regex.Matches(painted, "DDD").Count);
+
+        DocxDocument WithWidowControl(bool? first, bool? second)
+        {
+            var table = new DocxTable("fixed", [160d, 160d],
+                [original.Rows.Single() with { Cells = [CreateCell("AAA", first), CreateCell("DDD", second)] }]);
+            return source with
+            {
+                BodyElements = [source.BodyElements[0], new DocxTableElement(table), source.BodyElements[2]]
+            };
+        }
     }
 
     public static void DocxReviewTableFragmentsPreserveAllWordsWithExplicitWidowControl()
@@ -473,17 +481,18 @@ internal static class DocxMarkupTests
             DocxTableRowSnapshot[] fragments = automaticLayout.Pages.SelectMany(page => page.TableRows).ToArray();
             if (fragments.Length != 2 || fragments[1].TextLineCount != 1) continue;
             checkedSingleContinuation = true;
-            DocxTableRowSnapshot[] explicitOff = renderer.InspectLayout(WithRules(DocxParagraphKeepRules.Empty with
-                { WidowControl = false })).Pages.SelectMany(page => page.TableRows).ToArray();
-            TestAssert.Equal(2, explicitOff.Length);
-            TestAssert.Equal(1, explicitOff[1].TextLineCount);
-
             var automaticPages = renderer.RenderPagesAsync(automatic, null, default).ToBlockingEnumerable().ToArray();
             TestAssert.Equal(wordCount, automaticPages.Sum(page =>
                 Regex.Matches(DocxPageFootnoteNumberingTests.DecodeText(page), "AAA").Count));
-            foreach (bool keepLines in new[] { false, true })
+            foreach (var rules in new[]
             {
-                DocxDocument authored = WithRules(DocxParagraphKeepRules.Empty with { KeepLines = keepLines });
+                DocxParagraphKeepRules.Empty with { KeepLines = false },
+                DocxParagraphKeepRules.Empty with { KeepLines = true },
+                DocxParagraphKeepRules.Empty with { WidowControl = false },
+                DocxParagraphKeepRules.Empty with { WidowControl = true }
+            })
+            {
+                DocxDocument authored = WithRules(rules);
                 DocxLayoutSnapshot authoredLayout = renderer.InspectLayout(authored);
                 var authoredPages = renderer.RenderPagesAsync(authored, null, default).ToBlockingEnumerable().ToArray();
                 TestAssert.Equal(automaticLayout.Pages.Count, authoredLayout.Pages.Count);
@@ -492,39 +501,20 @@ internal static class DocxMarkupTests
                 {
                     TestAssert.True(automaticLayout.Pages[page].TableRows.Select(row => (row.FragmentIndex, row.TextLineCount))
                         .SequenceEqual(authoredLayout.Pages[page].TableRows.Select(row => (row.FragmentIndex, row.TextLineCount))),
-                        "Cell keepLines must preserve each fragment's physical page and complete lines.");
+                        "Cell keepLines and widowControl preserve each fragment's physical page and complete lines.");
                     TestAssert.Equal(automaticPages[page].Content, authoredPages[page].Content);
                 }
             }
 
-            foreach (DocxParagraphKeepRules rules in new[]
-            {
-                DocxParagraphKeepRules.Empty with { WidowControl = true },
-                DocxParagraphKeepRules.Empty with { KeepNext = true }
-            })
-            {
-                DocxLayoutSnapshot protectedLayout = renderer.InspectLayout(WithRules(rules));
-                var protectedRows = protectedLayout.Pages.SelectMany(page => page.TableRows).ToArray();
-                if (rules.WidowControl == true)
-                {
-                    TestAssert.Equal(2, protectedLayout.Pages.Count);
-                    TestAssert.True(protectedRows.Length == 2 && protectedRows.All(row => row.TextLineCount >= 2),
-                        "The earlier shared boundary must leave at least two lines in each widow-protected fragment.");
-                }
-                else
-                {
-                    TestAssert.True(protectedRows.Length == 1 && protectedRows[0].FragmentCount == 1,
-                        "Explicit keepNext retains its atomic row fallback.");
-                    // This 26-line atomic row exceeds a complete printed body.
-                    // Its existing overflow fallback does not give the following
-                    // paragraph additional capacity below that body boundary.
-                    TestAssert.Equal(3, protectedLayout.Pages.Count);
-                    TestAssert.True(protectedLayout.Pages[0].TableRows.Count == 0 &&
-                        protectedLayout.Pages[1].TableRows.Count == 1 && protectedLayout.Pages[2].TableRows.Count == 0,
-                        "Move the kept row atomically, then place the following paragraph on its own page.");
-                }
-                TestAssert.Equal(fragments.Sum(fragment => fragment.TextLineCount), protectedRows.Sum(row => row.TextLineCount));
-            }
+            DocxLayoutSnapshot protectedLayout = renderer.InspectLayout(WithRules(DocxParagraphKeepRules.Empty with { KeepNext = true }));
+            var protectedRows = protectedLayout.Pages.SelectMany(page => page.TableRows).ToArray();
+            TestAssert.True(protectedRows.Length == 1 && protectedRows[0].FragmentCount == 1,
+                "Explicit keepNext retains its atomic row fallback.");
+            TestAssert.Equal(3, protectedLayout.Pages.Count);
+            TestAssert.True(protectedLayout.Pages[0].TableRows.Count == 0 &&
+                protectedLayout.Pages[1].TableRows.Count == 1 && protectedLayout.Pages[2].TableRows.Count == 0,
+                "Move the kept row atomically, then place the following paragraph on its own page.");
+            TestAssert.Equal(fragments.Sum(fragment => fragment.TextLineCount), protectedRows.Sum(row => row.TextLineCount));
 
             DocxDocument WithRules(DocxParagraphKeepRules rules)
             {

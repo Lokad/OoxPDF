@@ -121,25 +121,28 @@ internal static class DocxTableKeepContentTests
             TestAssert.True(continued.TrimStart().StartsWith(tail, StringComparison.Ordinal),
                 "The physical continuation opens with the middle-cell paragraph's final line, as in the retained Word PDF.");
 
-            foreach (bool keep in new[] { false, true })
+            foreach (string property in new[] { "keepLines", "widowControl" })
+            foreach (bool enabled in new[] { false, true })
             {
-                var authored = Render(keep);
+                var authored = Render(property, enabled);
                 TestAssert.Equal(ordinary.Length, authored.Length);
                 for (int page = 0; page < ordinary.Length; page++)
                     TestAssert.Equal(ordinary[page].Content, authored[page].Content);
             }
 
-            PdfPage[] Render(bool? keep)
+            PdfPage[] Render(string? property, bool enabled = false)
             {
                 var document = DocxInlineCompositionTests.ReadMutation("docx-ladder-03-table-bottom-slack", mode, false, false,
                     (source, w, _) =>
                     {
-                        if (keep is not bool enabled) return;
+                        if (property is null) return;
                         var row = source.Root!.Element(w + "body")!.Element(w + "tbl")!.Elements(w + "tr").ElementAt(10);
                         var properties = row.Elements(w + "tc").ElementAt(1).Element(w + "p")!.Element(w + "pPr")!;
-                        properties.AddFirst(new XElement(w + "keepLines", new XAttribute(w + "val", enabled ? "1" : "0")));
+                        properties.AddFirst(new XElement(w + property, new XAttribute(w + "val", enabled ? "1" : "0")));
                     });
-                TestAssert.Equal(keep, document.Tables.Single().Rows[10].Cells[1].Paragraphs.Single().KeepRules.KeepLines);
+                var rules = document.Tables.Single().Rows[10].Cells[1].Paragraphs.Single().KeepRules;
+                TestAssert.Equal<bool?>(property == "keepLines" ? enabled : null, rules.KeepLines);
+                TestAssert.Equal<bool?>(property == "widowControl" ? enabled : null, rules.WidowControl);
                 return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
             }
         }
