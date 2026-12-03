@@ -135,42 +135,23 @@ internal sealed partial class PptxSceneBuilder
                 : PptxTableStyleResolver.ReadCellFill(tableStyle, rowIndex, columnIndex, rowCount, columnCount, theme, colorMap),
             PptxTableStyleResolver.ReadCellTextStyle(tableStyle, rowIndex, columnIndex, rowCount, columnCount, theme, colorMap),
             textBody,
-            TrimLeadingEmptyTableCellParagraphs(textBody),
+            CountLeadingEmptyTableCellParagraphs(textBody),
             PptxRenderer.HasUnsupportedTextOrientation((string?)bodyProperties?.Attribute("vert")),
             HasUnsupportedTextVerticalOverflow(bodyProperties));
     }
 
-    private static XElement? TrimLeadingEmptyTableCellParagraphs(XElement? textBody)
+    private static int CountLeadingEmptyTableCellParagraphs(XElement? textBody)
     {
-        if (textBody is null)
+        int leading = 0;
+        foreach (XElement paragraph in textBody?.Elements(DrawingNamespace + "p") ?? [])
         {
-            return null;
+            if (ParagraphHasVisibleTextContent(paragraph))
+                return leading;
+            leading++;
         }
 
-        XName paragraphName = DrawingNamespace + "p";
-        XElement? firstContent = textBody.Elements(paragraphName).FirstOrDefault(ParagraphHasVisibleTextContent);
-        // Layout treats this XML as read-only. Entirely empty cells keep their
-        // paragraph formatting, and ordinary cells can share the source body.
-        if (firstContent is null || ReferenceEquals(firstContent, textBody.Element(paragraphName)))
-        {
-            return textBody;
-        }
-
-        var trimmed = new XElement(textBody.Name, textBody.Attributes());
-        bool leading = true;
-        foreach (XElement element in textBody.Elements())
-        {
-            if (ReferenceEquals(element, firstContent))
-            {
-                leading = false;
-            }
-            if (!leading || element.Name != paragraphName)
-            {
-                // LINQ to XML copies children that already have a parent.
-                trimmed.Add(element);
-            }
-        }
-        return trimmed;
+        // Entirely empty cells keep their paragraph formatting.
+        return 0;
     }
 
     private static bool ParagraphHasVisibleTextContent(XElement paragraph)

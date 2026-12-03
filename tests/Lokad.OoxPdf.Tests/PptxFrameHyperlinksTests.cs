@@ -80,6 +80,12 @@ internal static class PptxFrameHyperlinksTests
         TestAssert.True(defaultPage.Annotations.SequenceEqual(textPage.Annotations),
             "Selecting text paint leaves click geometry and destinations unchanged.");
 
+        PdfPage trimmedCell = Render("tx", leadingEmptyCellParagraph: true);
+        TestAssert.Equal("Cell|Shape", TextWithPaint(trimmedCell, "1 0 0 rg"));
+        TestAssert.Equal(textPage.Content, trimmedCell.Content);
+        TestAssert.True(textPage.Annotations.SequenceEqual(trimmedCell.Annotations),
+            "Skipping a leading empty paragraph preserves the cell link's text paint and destination.");
+
         foreach (PdfPage fallback in new[] { Render("hlink"), Render("unknown"),
             Render("tx", extensionUri: "{00000000-0000-0000-0000-000000000000}"), Render("tx", outsideClick: true) })
         {
@@ -99,7 +105,8 @@ internal static class PptxFrameHyperlinksTests
         TestAssert.Equal(Render(fill: noFill).Content, transparent.Content);
         TestAssert.Equal(string.Empty, TextWithPaint(transparent, "1 g"));
 
-        PdfPage Render(string? selector = null, string extensionUri = uri, bool outsideClick = false, string fill = solidRed)
+        PdfPage Render(string? selector = null, string extensionUri = uri, bool outsideClick = false, string fill = solidRed,
+            bool leadingEmptyCellParagraph = false)
         {
             string extension = selector is null ? string.Empty : $"""
                 <a:extLst><a:ext uri="{extensionUri}"><ahyp:hlinkClr val="{selector}"/></a:ext></a:extLst>
@@ -109,6 +116,11 @@ internal static class PptxFrameHyperlinksTests
                 : $"""<a:hlinkClick r:id="rIdCellLink">{extension}</a:hlinkClick>""";
             parts[slidePart] = slide.Replace("<a:rPr sz=\"1800\">", "<a:rPr sz=\"1800\">" + fill, StringComparison.Ordinal)
                 .Replace(click, selectedClick, StringComparison.Ordinal);
+            if (leadingEmptyCellParagraph)
+            {
+                const string cellBody = "<a:txBody><a:bodyPr/><a:lstStyle/>";
+                parts[slidePart] = parts[slidePart].Replace(cellBody, cellBody + "<a:p/>", StringComparison.Ordinal);
+            }
             string input = TestFixtures.WriteTempPackage(".pptx", parts);
             var (pages, diagnostics) = RenderSlidePages(input, fonts);
             TestAssert.Equal(0, diagnostics.Count);

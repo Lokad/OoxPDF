@@ -579,7 +579,7 @@ internal sealed partial class PptxRenderer
 
     private static PptxTableCellTextFrame? BuildTableCellTextFrame(PptxSceneTableCell sceneCell, int rowIndex, int columnIndex, int rowSpan, int columnSpan, double declaredRowHeight, double declaredRowSpanHeight, double declaredTableHeight, double tableHeightSlackFactor, double x, double y, double width, double height, PptxColorMap colorMap, PptxSceneTableCellTextStyle tableStyleTextStyle)
     {
-        XElement? textBody = sceneCell.LayoutTextBody;
+        XElement? textBody = sceneCell.TextBody;
         if (textBody is null)
         {
             return null;
@@ -588,6 +588,7 @@ internal sealed partial class PptxRenderer
         TextInsets insets = ResolveTableCellTextInsets(sceneCell);
         return new PptxTableCellTextFrame(
             textBody,
+            sceneCell.LeadingParagraphsToSkip,
             x,
             y,
             width,

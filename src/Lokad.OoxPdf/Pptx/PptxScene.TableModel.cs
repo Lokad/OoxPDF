@@ -88,7 +88,7 @@ internal readonly record struct PptxSceneTableCell(
     PptxSceneFillStyle StyleFill,
     PptxSceneTableCellTextStyle StyleText,
     XElement? TextBody,
-    XElement? LayoutTextBody,
+    int LeadingParagraphsToSkip,
     bool HasUnsupportedTextOrientation,
     bool HasUnsupportedVerticalOverflow);
 

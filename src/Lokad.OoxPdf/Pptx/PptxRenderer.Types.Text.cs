@@ -237,6 +237,7 @@ internal sealed partial class PptxRenderer
 
     internal sealed record PptxTableCellTextFrame(
         XElement TextBody,
+        int LeadingParagraphsToSkip,
         double X,
         double Y,
         double Width,

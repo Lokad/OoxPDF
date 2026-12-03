@@ -480,7 +480,8 @@ internal sealed partial class PptxRenderer
             bodyProperties,
             shapeFontPaint: null,
             tableFrame.TextStyle,
-            defaultTextStyle: document.DefaultTextStyle);
+            defaultTextStyle: document.DefaultTextStyle,
+            leadingParagraphsToSkip: tableFrame.LeadingParagraphsToSkip);
         double verticalOffset = 0d;
         if (estimateVerticalOffset && bodyProperties.VerticalAnchor is TextVerticalAnchor.Middle or TextVerticalAnchor.Bottom)
         {
@@ -609,11 +610,12 @@ internal sealed partial class PptxRenderer
         (RgbColor Color, double Alpha)? shapeFontPaint,
         PptxSceneTableCellTextStyle tableStyleTextStyle,
         bool disableZeroKerning = false,
-        XElement? defaultTextStyle = null)
+        XElement? defaultTextStyle = null,
+        int leadingParagraphsToSkip = 0)
     {
         double compatibleDefaultLineSpacingFactor = ResolveCompatibleDefaultLineSpacingFactor(bodyProperties);
         var paragraphs = new List<PptxTextParagraphModel>();
-        foreach (XElement paragraph in textBody.Elements(DrawingNamespace + "p"))
+        foreach (XElement paragraph in textBody.Elements(DrawingNamespace + "p").Skip(leadingParagraphsToSkip))
         {
             XElement? paragraphProperties = paragraph.Element(DrawingNamespace + "pPr");
             int paragraphLevel = PptxTextStyleInheritance.ReadParagraphLevel(paragraphProperties);

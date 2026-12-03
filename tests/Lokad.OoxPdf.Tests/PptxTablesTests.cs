@@ -996,8 +996,9 @@ internal static class PptxTablesTests
         foreach (XElement source in new[] { ordinary, empty })
         {
             PptxSceneTableCell cell = ReadCell(source);
-            TestAssert.True(ReferenceEquals(cell.TextBody, cell.LayoutTextBody),
-                "Ordinary and entirely empty cells should share their untrimmed source body.");
+            TestAssert.True(ReferenceEquals(source, cell.TextBody) && source.Parent?.Name == a + "tc",
+                "Ordinary and entirely empty cells should keep their attached source body.");
+            TestAssert.Equal(0, cell.LeadingParagraphsToSkip);
         }
 
         foreach (XElement content in new[]
@@ -1007,19 +1008,18 @@ internal static class PptxTablesTests
             new XElement(a + "fld", new XAttribute("type", "slidenum"), new XElement(a + "t", "3")),
             new XElement(a + "br")
         })
-        foreach (XElement leading in new[] { emptyParagraph, emptyRunParagraph })
         {
-            var effective = new XElement(a + "txBody", new XElement(a + "bodyPr"),
-                new XElement(a + "p", content), emptyParagraph);
-            var source = new XElement(effective);
-            source.Element(a + "p")!.AddBeforeSelf(leading);
+            var first = new XElement(emptyParagraph);
+            var second = new XElement(emptyRunParagraph);
+            var retained = new XElement(a + "p", content);
+            var trailing = new XElement(emptyParagraph);
+            var source = new XElement(a + "txBody", new XElement(a + "bodyPr"), first, second, retained, trailing);
 
             PptxSceneTableCell cell = ReadCell(source);
-            TestAssert.True(XElement.DeepEquals(effective, cell.LayoutTextBody),
-                $"Layout should retain the {content.Name.LocalName} paragraph and its trailing paragraph.");
-            TestAssert.True(ReferenceEquals(source, cell.TextBody) &&
-                XElement.DeepEquals(leading, source.Elements(a + "p").First()),
-                "Trimming the layout view must preserve the authored leading paragraph.");
+            TestAssert.Equal(2, cell.LeadingParagraphsToSkip);
+            TestAssert.True(ReferenceEquals(source, cell.TextBody) && source.Parent?.Name == a + "tc" &&
+                source.Elements(a + "p").SequenceEqual(new[] { first, second, retained, trailing }),
+                $"The layout of the {content.Name.LocalName} run must retain its source owner and every authored paragraph.");
         }
 
         PptxSceneTableCell ReadCell(XElement body) => PptxSceneBuilder.ReadTableCell(
