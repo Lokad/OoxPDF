@@ -147,11 +147,28 @@ internal sealed partial class PptxSceneBuilder
             return false;
         }
 
-        // A shape can explicitly select its group's fill in its local properties.
-        if (PptxColorResolver.TryReadSolidColorWithAlpha(shapeProperties, theme, colorMap, out color, out alpha) ||
-            TryReadInheritedGroupFill(shapeProperties, theme, colorMap, out color, out alpha))
+        if (PptxColorResolver.TryReadSolidColorWithAlpha(shapeProperties, theme, colorMap, out color, out alpha))
         {
             return true;
+        }
+
+        // An explicitly selected group fill can resolve to no paint. That
+        // choice ends inheritance before the shape's theme fallback.
+        if (shapeProperties?.Element(DrawingNamespace + "grpFill") is not null)
+        {
+            foreach (XElement group in shapeProperties.Ancestors(PresentationNamespace + "grpSp"))
+            {
+                XElement? groupProperties = group.Element(PresentationNamespace + "grpSpPr");
+                if (groupProperties?.Element(DrawingNamespace + "noFill") is not null)
+                {
+                    return false;
+                }
+
+                if (PptxColorResolver.TryReadSolidColorWithAlpha(groupProperties, theme, colorMap, out color, out alpha))
+                {
+                    return true;
+                }
+            }
         }
 
         if (fillReference.Style is not null &&
@@ -161,40 +178,5 @@ internal sealed partial class PptxSceneBuilder
         }
 
         return fillReference.Index > 0 && PptxColorResolver.TryReadSolidColorWithAlpha(fillReference.Reference, theme, colorMap, out color, out alpha);
-    }
-
-    private static bool TryReadInheritedGroupFill(
-        XElement? shapeProperties,
-        PptxTheme theme,
-        PptxColorMap colorMap,
-        out RgbColor color,
-        out double alpha)
-    {
-        if (shapeProperties?.Element(DrawingNamespace + "grpFill") is null)
-        {
-            color = default;
-            alpha = 1d;
-            return false;
-        }
-
-        foreach (XElement group in shapeProperties.Ancestors(PresentationNamespace + "grpSp"))
-        {
-            XElement? groupProperties = group.Element(PresentationNamespace + "grpSpPr");
-            if (groupProperties?.Element(DrawingNamespace + "noFill") is not null)
-            {
-                color = default;
-                alpha = 1d;
-                return false;
-            }
-
-            if (PptxColorResolver.TryReadSolidColorWithAlpha(groupProperties, theme, colorMap, out color, out alpha))
-            {
-                return true;
-            }
-        }
-
-        color = default;
-        alpha = 1d;
-        return false;
     }
 }

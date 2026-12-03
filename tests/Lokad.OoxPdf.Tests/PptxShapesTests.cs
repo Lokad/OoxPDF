@@ -2207,19 +2207,23 @@ internal static partial class PptxShapesTests
 
     public static void PptxNestedGroupFillOverridesShapeStyle()
     {
-        string directFill = Render("""<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>""");
+        const string red = """<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>""";
+        string directFill = Render(red);
         TestAssert.Contains("1 0 0 rg", directFill);
         TestAssert.Equal(directFill, Render("<a:grpFill/>"));
         TestAssert.Contains("0 0 1 rg", Render(string.Empty));
+        TestAssert.Equal(Render("<a:noFill/>"), Render("<a:grpFill/>", "<a:noFill/>"));
+        TestAssert.Equal(directFill, Render(red, "<a:noFill/>"));
+        TestAssert.Equal(Render(string.Empty), Render(string.Empty, "<a:noFill/>"));
 
-        static string Render(string fill)
+        static string Render(string fill, string nestedGroupFill = "<a:grpFill/>")
         {
             using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries($$"""
                 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
                   <p:cSld><p:spTree><p:grpSp>
                     <p:grpSpPr><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:grpSpPr>
                     <p:grpSp>
-                      <p:grpSpPr><a:grpFill/></p:grpSpPr>
+                      <p:grpSpPr>{{nestedGroupFill}}</p:grpSpPr>
                       <p:sp><p:spPr>
                         <a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm>
                         <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>

@@ -193,9 +193,9 @@ Decimal starts at zero work under the ordinary section rules. The special
   fill paints beneath the picture within the same mask.
 - A picture without its own transform can use the frame from its matching
   indexed slide-layout placeholder. A slide shape with a local fill and no
-  transform can paint in its inherited placeholder frame. Grouped shapes can
-  inherit a solid group fill. Two explicitly zero child extents use unit scale
-  and preserve the group's position, rotation and flip.
+  transform can paint in its inherited placeholder frame. Grouped shapes
+  honor inherited solid fill and explicit no-fill. Two explicitly zero child
+  extents use unit scale and preserve the group's position, rotation and flip.
 - DrawingML text uses authored and inherited default tab spacing, explicit left
   stops and right-aligned fields that fit on one line. Text-body list styles
   supply default paragraph properties when a level has no style. Center and
