@@ -265,7 +265,7 @@ internal static partial class DocxMathParser
         {
             "noProof" or "webHidden" => HasBooleanValue(value),
             "outline" or "shadow" or "emboss" or "imprint" or "strike" or "dstrike" or "rtl" or "cs" or
-                "snapToGrid" => OoxBoolean.IsOff(value),
+                "snapToGrid" or "specVanish" => OoxBoolean.IsOff(value),
             "effect" or "em" or "u" or "highlight" => value == "none",
             "bdr" => value is "none" or "nil",
             "w" => value is null ||

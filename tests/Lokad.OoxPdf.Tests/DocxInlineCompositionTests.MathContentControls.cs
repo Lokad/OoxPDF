@@ -14,6 +14,52 @@ internal static partial class DocxInlineCompositionTests
     public static void DocxMathCustomXmlPreservesBodyAndCellPaintAcrossViews()
         => AssertMathSourceContainerPaint("customXml");
 
+    public static void DocxMathDisabledParagraphMarkPreservesLinkedCellFraction()
+    {
+        const string fixture = "CompositionProbes/math-authored-row-linked-prose-cell";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var ordinary = Render(null);
+            TestAssert.Equal("x+2y", MathText(ordinary.Page));
+            TestAssert.True(ordinary.Page.Annotations.Single().Destination is not null,
+                "The adjacent text must link to the calculation bookmark.");
+
+            foreach (string value in new[] { "0", "false", "off" })
+            {
+                var disabled = Render(value);
+                AssertMathContentControlPages([ordinary.Page], [disabled.Page]);
+                TestAssert.True(ordinary.Diagnostics.SequenceEqual(disabled.Diagnostics),
+                    "Disabling the paragraph-mark flag preserves the fraction's diagnostic disposition.");
+            }
+
+            foreach (string value in new[] { "1", "unknown" })
+            {
+                var fallback = Render(value);
+                TestAssert.Equal(string.Empty, MathText(fallback.Page));
+                TestAssert.True(fallback.Diagnostics.Any(item => item.Id == "DOCX_UNSUPPORTED_EQUATION"),
+                    "Active and malformed controls retain their existing fallback.");
+            }
+
+            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string? value)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var document = ReadMutation(fixture, mode, false, false, (xml, w, m) =>
+                {
+                    var flag = value is null ? null : new XElement(w + "specVanish", new XAttribute(w + "val", value));
+                    xml.Descendants(m + "f").Single().AddFirst(new XElement(m + "fPr",
+                        new XElement(m + "ctrlPr", new XElement(w + "rPr", flag))));
+                }, diagnosticSink: diagnostics.Add);
+                var page = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
+                return (page, diagnostics);
+            }
+        }
+
+        static string MathText(PdfPage page) => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
+            usePageCoordinates: true, honorActualText: false, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
+            .Select(show => show.Text)).Normalize(NormalizationForm.FormKC);
+    }
+
     public static void DocxMathExplicitNoHighlightPreservesComposedFooterFractions()
     {
         const string fixture = "Composition/composed-static-cell-report";
