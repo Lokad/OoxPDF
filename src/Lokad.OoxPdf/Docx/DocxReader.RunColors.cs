@@ -18,6 +18,9 @@ internal sealed partial class DocxReader
         ("hyperlink", "hyperlink", "hlink"), ("followedHyperlink", "followedHyperlink", "folHlink")
     ];
 
+    internal static bool IsThemeColorValue(string value) =>
+        value == "none" || RunColorSlots.Any(slot => slot.Role == value);
+
     private static IReadOnlyDictionary<string, string>? ReadRunThemeColors(XDocument? theme, XDocument? settings,
         CancellationToken cancellationToken)
     {

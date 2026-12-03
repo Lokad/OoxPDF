@@ -288,6 +288,8 @@ internal static partial class DocxMathParser
             {
                 "sz" or "space" => uint.TryParse(attribute.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _),
                 "color" => attribute.Value == "auto" || attribute.Value.Length == 6 && attribute.Value.All(Uri.IsHexDigit),
+                "themeColor" => DocxReader.IsThemeColorValue(attribute.Value),
+                "themeTint" or "themeShade" => attribute.Value.Length == 2 && attribute.Value.All(Uri.IsHexDigit),
                 _ => false
             });
     }

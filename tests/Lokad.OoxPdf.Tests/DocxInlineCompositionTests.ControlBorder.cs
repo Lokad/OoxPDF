@@ -15,7 +15,9 @@ internal static partial class DocxInlineCompositionTests
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
         var neutralProperties = new[]
         {
-            Border("nil", "24", "5", "7E2544"), Position("0"), Position("0pt"), Position("-0mm"), Scale("100%"), SnapToGrid("0")
+            Border("nil", "24", "5", "7E2544"),
+            Border("nil", "24", "5", "7E2544", themeColor: "accent1", tint: "6A", shade: "b0"),
+            Position("0"), Position("0pt"), Position("-0mm"), Scale("100%"), SnapToGrid("0")
         };
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
@@ -42,10 +44,15 @@ internal static partial class DocxInlineCompositionTests
         {
             (Border("nil", "24", "5", "7E2544"), true),
             (Border("none", "24", "0", "auto"), true),
+            (Border("none", "24", "0", "auto", themeColor: "none"), true),
             (Border("single", "24", "5", "7E2544"), false),
+            (Border("single", "24", "5", "7E2544", themeColor: "accent1", tint: "6A", shade: "b0"), false),
             (Border("nil", "bad", "5", "7E2544"), false),
             (Border("nil", "24", "-5", "7E2544"), false),
             (Border("nil", "24", "5", "7X2544"), false),
+            (Border("nil", "24", "5", "7E2544", themeColor: "unknown"), false),
+            (Border("nil", "24", "5", "7E2544", themeColor: "accent1", tint: "6X"), false),
+            (Border("nil", "24", "5", "7E2544", themeColor: "accent1", shade: "100"), false),
             (Border("nil", "24", "5", "7E2544", extra: true), false),
             (Position("+0"), true),
             (Position("3"), false),
@@ -90,9 +97,13 @@ internal static partial class DocxInlineCompositionTests
             return renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
         }
 
-        XElement Border(string value, string size, string spacing, string color, bool extra = false) =>
+        XElement Border(string value, string size, string spacing, string color, bool extra = false,
+            string? themeColor = null, string? tint = null, string? shade = null) =>
             new(w + "bdr", new XAttribute(w + "val", value), new XAttribute(w + "sz", size),
                 new XAttribute(w + "space", spacing), new XAttribute(w + "color", color),
+                themeColor is null ? null : new XAttribute(w + "themeColor", themeColor),
+                tint is null ? null : new XAttribute(w + "themeTint", tint),
+                shade is null ? null : new XAttribute(w + "themeShade", shade),
                 extra ? new XAttribute(w + "unrecognized", "1") : null);
 
         XElement Position(string value, bool extra = false) =>
