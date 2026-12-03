@@ -147,7 +147,7 @@ internal sealed partial class DocxReader
             if (format is not null) return DocxCounterFormat.Decimal;
             format = token switch
             {
-                "ROMAN" => DocxCounterFormat.RomanUpper,
+                "ROMAN" or "Roman" => DocxCounterFormat.RomanUpper,
                 "roman" => DocxCounterFormat.RomanLower,
                 _ when token.Equals("Arabic", StringComparison.OrdinalIgnoreCase) => DocxCounterFormat.Decimal,
                 _ => null
