@@ -222,18 +222,23 @@ internal sealed partial class DocxReader
         if (hasHorizontalMerge && firstColumn == 0 && endColumn == authoredGridColumns &&
             authoredGridColumns <= MaxTableGridSpan && bookmarkEndBoundaries is null &&
             row.Revision is null && row.LeadingColumnBookmarks is not { Length: > 0 } &&
-            HasCompatibleHorizontalMergeRowProperties(properties) &&
-            row.Element.Elements().All(child => child.Name == WordprocessingNamespace + "trPr" || child.Name == WordprocessingNamespace + "tc"))
+            HasCompatibleHorizontalMergeRowProperties(row.Element, properties))
         {
             cells = NormalizeLegacyHorizontalMerges(cells, token);
         }
         return new(firstColumn, endColumn, cells, bookmarkEndBoundaries);
     }
 
-    private static bool HasCompatibleHorizontalMergeRowProperties(XElement? properties)
+    private static bool HasCompatibleHorizontalMergeRowProperties(XElement row, XElement? properties)
     {
-        XName gridAfter = WordprocessingNamespace + "gridAfter";
-        XName value = WordprocessingNamespace + "val";
+        XNamespace word = WordprocessingNamespace;
+        XElement? exceptions = row.Element(word + "tblPrEx");
+        if (row.Elements().Any(child => child.Name != word + "trPr" && child.Name != word + "tc" && child != exceptions) ||
+            exceptions is not null && !HasNeutralTableExceptions(exceptions))
+            return false;
+
+        XName gridAfter = word + "gridAfter";
+        XName value = word + "val";
         bool hasGridAfter = false;
         foreach (XElement child in properties?.Elements() ?? [])
         {
@@ -247,6 +252,23 @@ internal sealed partial class DocxReader
             hasGridAfter = true;
         }
         return true;
+
+        static bool HasNeutralTableExceptions(XElement exceptions)
+        {
+            if (exceptions.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration))
+                return false;
+            if (!exceptions.HasElements) return string.IsNullOrWhiteSpace(exceptions.Value);
+
+            // Word ignores an autofit layout exception. An active or revised
+            // exception still needs independent merge and placement evidence.
+            XNamespace word = WordprocessingNamespace;
+            XName type = word + "type";
+            return ReadTableLayoutValue(exceptions) == "autofit" &&
+                !exceptions.Elements().Skip(1).Any() &&
+                exceptions.Element(word + "tblLayout") is { HasElements: false } layout &&
+                string.IsNullOrWhiteSpace(exceptions.Value) &&
+                layout.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name == type);
+        }
     }
 
     private static List<(DocxRevisionScopedElement Scope, int Span)> NormalizeLegacyHorizontalMerges(

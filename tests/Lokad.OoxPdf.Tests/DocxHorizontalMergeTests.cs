@@ -67,6 +67,21 @@ internal static class DocxHorizontalMergeTests
         AssertRetainsBothCells(ReadLegacy((head, _, word) =>
             head.Parent!.Element(word + "trPr")!.AddFirst(GridAfter(word, "0"), GridAfter(word, "0"))));
 
+        foreach (bool hasAutofit in new[] { false, true })
+        {
+            var neutral = ReadLegacy((head, _, word) => head.Parent!.AddFirst(new XElement(word + "tblPrEx",
+                hasAutofit ? TableLayout(word, "autofit") : null)));
+            TestAssert.Equal(2, neutral.Tables.Single().Rows[0].Cells.Single().GridSpan);
+            TestAssert.Equal(baselinePaint, Paint(neutral).Content);
+        }
+        AssertRetainsBothCells(ReadLegacy((head, _, word) =>
+            head.Parent!.AddFirst(new XElement(word + "tblPrEx", TableLayout(word, "fixed")))));
+        AssertRetainsBothCells(ReadLegacy((head, _, word) =>
+            head.Parent!.AddFirst(new XElement(word + "tblPrEx", TableLayout(word, "autofit"),
+                new XElement(word + "tblW", new XAttribute(word + "type", "dxa"), new XAttribute(word + "w", "4800"))))));
+        AssertRetainsBothCells(ReadLegacy((head, _, word) =>
+            head.Parent!.AddFirst(new XElement(word + "tblPrEx"), new XElement(word + "tblPrEx"))));
+
         const string continuationLabel = "Visible continuation";
         var withContent = ReadLegacy((_, cell, word) => cell.Element(word + "p")!.Add(
             new XElement(word + "r", new XElement(word + "t", continuationLabel))));
@@ -75,7 +90,11 @@ internal static class DocxHorizontalMergeTests
 
         var joinedControl = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false,
             (source, word, _) => SplitTable(source.Descendants(word + "tbl").Single(), word));
-        var joinedLegacy = ReadLegacy((head, _, word) => SplitTable(head.Parent!.Parent!, word));
+        var joinedLegacy = ReadLegacy((head, _, word) =>
+        {
+            head.Parent!.AddFirst(new XElement(word + "tblPrEx", TableLayout(word, "autofit")));
+            SplitTable(head.Parent!.Parent!, word);
+        });
         TestAssert.Equal(2, joinedLegacy.Tables.Single().Rows.Count);
         TestAssert.Equal(2, joinedLegacy.Tables.Single().Rows[0].Cells.Single().GridSpan);
         TestAssert.True(Widths(joinedControl).SequenceEqual(Widths(joinedLegacy)), "Joined encodings must measure the same grid.");
@@ -113,6 +132,9 @@ internal static class DocxHorizontalMergeTests
 
         static XElement GridAfter(XNamespace word, string? value) =>
             new(word + "gridAfter", value is null ? null : new XAttribute(word + "val", value));
+
+        static XElement TableLayout(XNamespace word, string value) =>
+            new(word + "tblLayout", new XAttribute(word + "type", value));
 
         static void SplitTable(XElement table, XNamespace word)
         {
