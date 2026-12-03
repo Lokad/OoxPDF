@@ -54,6 +54,14 @@ internal sealed partial class PptxSceneBuilder
         PptxSceneFillStyle fill = TryReadShapeFill(shapeProperties, theme, colorMap, fillReference, out RgbColor fillColor, out double fillAlpha)
             ? new PptxSceneFillStyle(true, fillColor, fillAlpha)
             : default;
+        // A style-linked gradient or placeholder can still supply an omitted
+        // shade. Only a direct shape without those owners reaches the default.
+        bool useDefaultGradientShade = shapeProperties?.Element(DrawingNamespace + "gradFill") is not null &&
+            shape.Name == PresentationNamespace + "sp" && !IsPlaceholder(shape) &&
+            (fillReference.Reference is null ||
+             (fillReference.Style is { } style
+                 ? style.Name != DrawingNamespace + "gradFill"
+                 : PptxFormatSchemeResolver.ReadIndex(fillReference.Reference, defaultValue: -1) is 0 or 1000));
         XElement? explicitLine = shapeProperties?.Element(DrawingNamespace + "ln");
         PptxSceneLineStyle line = ReadShapeLine(explicitLine, theme, colorMap, lineReference, widthSpecifiedByDefault: true);
         return new PptxSceneShape(
@@ -63,10 +71,10 @@ internal sealed partial class PptxSceneBuilder
             ReadCustomGeometry(shapeProperties),
             shapeProperties?.Element(DrawingNamespace + "noFill") is not null,
             fill,
-            ReadLinearGradientFill(shapeProperties, theme, colorMap, fillReference),
+            ReadLinearGradientFill(shapeProperties, theme, colorMap, fillReference, useDefaultGradientShade),
             ReadShapePatternFill(shapeProperties, theme, colorMap),
             ReadShapePictureFill(shapeProperties, package, relationships, theme, colorMap),
-            HasUnsupportedAlpha(shapeProperties),
+            HasUnsupportedAlpha(shapeProperties, useDefaultGradientShade: useDefaultGradientShade),
             TryReadGlow(shapeProperties, theme, colorMap, out PptxSceneGlow glow) ? glow : default,
             ReadDrawingOuterShadow(shape, shapeProperties, theme, colorMap),
             ReadEffects(shapeProperties),
@@ -79,14 +87,15 @@ internal sealed partial class PptxSceneBuilder
         };
     }
 
-    internal static bool HasUnsupportedAlpha(XContainer? container, Func<XElement, bool>? includeColor = null)
+    internal static bool HasUnsupportedAlpha(XContainer? container, Func<XElement, bool>? includeColor = null,
+        bool useDefaultGradientShade = false)
     {
         XElement? lastSupportedGradient = null;
         foreach (XElement color in container?.Descendants() ?? [])
         {
             if (PptxColorResolver.IsDrawingColorElement(color) &&
                 includeColor?.Invoke(color) != false &&
-                IsUnsupportedColorAlpha(color, ref lastSupportedGradient))
+                IsUnsupportedColorAlpha(color, ref lastSupportedGradient, useDefaultGradientShade))
             {
                 return true;
             }
@@ -95,7 +104,7 @@ internal sealed partial class PptxSceneBuilder
         return false;
     }
 
-    private static bool IsUnsupportedColorAlpha(XElement color, ref XElement? lastSupportedGradient)
+    private static bool IsUnsupportedColorAlpha(XElement color, ref XElement? lastSupportedGradient, bool useDefaultGradientShade)
     {
         if (PptxColorResolver.ReadAlpha(color) >= 1d || !IsVisibleDrawingContent(color))
         {
@@ -108,7 +117,7 @@ internal sealed partial class PptxSceneBuilder
         if (fill?.Name == DrawingNamespace + "gs" &&
             owner?.Name == DrawingNamespace + "gsLst" &&
             lineOwner is { } gradient && gradient.Name == DrawingNamespace + "gradFill" &&
-            (ReferenceEquals(gradient, lastSupportedGradient) || HasSupportedAuthoredGradientFill(gradient)))
+            (ReferenceEquals(gradient, lastSupportedGradient) || HasSupportedAuthoredGradientFill(gradient, useDefaultGradientShade)))
         {
             lastSupportedGradient = gradient;
             return false;

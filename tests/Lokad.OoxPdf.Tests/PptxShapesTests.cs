@@ -1929,7 +1929,50 @@ internal static partial class PptxShapesTests
         TestAssert.Equal(0, unpainted.Shadings.Count);
         TestAssert.Equal(Render(null, noFill).Content, unpainted.Content);
 
-        PdfPage Render(XElement? indexed, XElement? local = null, string? placeholderColor = null)
+        var horizontal = new XElement(authored);
+        horizontal.Element(a + "lin")!.SetAttributeValue("ang", 0);
+        horizontal.Element(a + "lin")!.SetAttributeValue("scaled", 0);
+        var implicitShade = new XElement(horizontal);
+        implicitShade.Element(a + "lin")!.Remove();
+        foreach (bool translucent in new[] { false, true })
+        {
+            var explicitFill = new XElement(horizontal);
+            var defaultFill = new XElement(implicitShade);
+            if (translucent)
+            {
+                foreach (XElement color in explicitFill.Descendants(a + "srgbClr").Concat(defaultFill.Descendants(a + "srgbClr")))
+                    color.Add(new XElement(a + "alpha", new XAttribute("val", 50000)));
+            }
+            var explicitDiagnostics = new List<OoxPdfDiagnostic>();
+            var implicitDiagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage explicitPage = Render(null, explicitFill, diagnostics: explicitDiagnostics);
+            PdfPage implicitPage = Render(null, defaultFill, diagnostics: implicitDiagnostics);
+            TestAssert.Equal(explicitPage.Content, implicitPage.Content);
+            TestAssert.Equal(explicitPage.Shadings.Single().Shading.ResourceKey, implicitPage.Shadings.Single().Shading.ResourceKey);
+            TestAssert.Equal(0, explicitDiagnostics.Count);
+            TestAssert.True(explicitDiagnostics.SequenceEqual(implicitDiagnostics),
+                "The default linear shade shares the explicit gradient's diagnostics.");
+            PdfContentValidator.ValidatePage(implicitPage, 0, default);
+        }
+
+        var path = new XElement(implicitShade);
+        path.Element(a + "gsLst")!.AddAfterSelf(new XElement(a + "path", new XAttribute("path", "circle")));
+        var pathDiagnostics = new List<OoxPdfDiagnostic>();
+        TestAssert.Equal(0, Render(null, path, diagnostics: pathDiagnostics).Shadings.Count);
+        TestAssert.True(pathDiagnostics.Any(diagnostic => diagnostic.Id == "PPTX_UNSUPPORTED_GRADIENT_FILL"),
+            "An authored path gradient keeps its existing fallback.");
+        var inheritedDiagnostics = new List<OoxPdfDiagnostic>();
+        TestAssert.Equal(0, Render(authored, implicitShade, diagnostics: inheritedDiagnostics).Shadings.Count);
+        TestAssert.True(inheritedDiagnostics.Any(diagnostic => diagnostic.Id == "PPTX_UNSUPPORTED_GRADIENT_FILL"),
+            "A competing style-linked gradient prevents selecting the base shade defaults.");
+        var chartStyle = PptxSceneBuilder.ReadChartShapeStyle(
+            new XElement(OoxNamespaces.ChartNamespace + "spPr", new XElement(implicitShade)),
+            PptxTheme.Empty, PptxColorMap.Default);
+        TestAssert.True(chartStyle.GradientFill is { HasGradient: false, HasUnsupportedGradient: true },
+            "Chart shape properties retain their existing handling of an omitted shade.");
+
+        PdfPage Render(XElement? indexed, XElement? local = null, string? placeholderColor = null,
+            List<OoxPdfDiagnostic>? diagnostics = null)
         {
             var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
             if (indexed is not null)
@@ -1949,7 +1992,9 @@ internal static partial class PptxShapesTests
                     reference.ReplaceNodes(new XElement(a + "srgbClr", new XAttribute("val", placeholderColor)));
             });
             using var input = TestFixtures.CreateZipPackage(parts);
-            return PptxTests.RenderSingleSlidePage(input, resolver);
+            using var package = OoxPackage.Open(input, default);
+            return new PptxRenderer(resolver).RenderPagesAsync(new PptxReader().Read(package, default), package,
+                diagnostics is null ? null : diagnostics.Add, default).ToBlockingEnumerable().Single();
         }
     }
 

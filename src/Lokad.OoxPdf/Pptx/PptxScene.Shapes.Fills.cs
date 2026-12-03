@@ -7,7 +7,7 @@ namespace Lokad.OoxPdf.Pptx;
 internal sealed partial class PptxSceneBuilder
 {
     internal static PptxSceneGradientFill ReadLinearGradientFill(XElement? properties, PptxTheme theme,
-        PptxColorMap colorMap, PptxFormatSchemeReference fillReference = default)
+        PptxColorMap colorMap, PptxFormatSchemeReference fillReference = default, bool useDefaultShade = false)
     {
         XElement? localGradient = properties?.Element(DrawingNamespace + "gradFill");
         if (localGradient is null && fillReference.Style is { } referencedGradient &&
@@ -19,14 +19,14 @@ internal sealed partial class PptxSceneBuilder
                 return gradient;
         }
 
-        return ReadLinearGradient(localGradient, theme, colorMap);
+        return ReadLinearGradient(localGradient, theme, colorMap, useDefaultShade: useDefaultShade);
 
         static bool IsLocalFill(XElement element) => element.Name.Namespace == DrawingNamespace &&
             element.Name.LocalName is "noFill" or "solidFill" or "gradFill" or "blipFill" or "pattFill" or "grpFill";
     }
 
     private static PptxSceneGradientFill ReadLinearGradient(XElement? gradientFill, PptxTheme theme, PptxColorMap colorMap,
-        XElement? placeholderColor = null)
+        XElement? placeholderColor = null, bool useDefaultShade = false)
     {
         XElement? gradientStopList = gradientFill?.Element(DrawingNamespace + "gsLst");
         if (gradientFill is null)
@@ -47,25 +47,30 @@ internal sealed partial class PptxSceneBuilder
             .OfType<PptxSceneGradientStop>()
             .OrderBy(stop => stop.Offset)
             .ToArray();
-        if (stops.Length < 2 ||
-            gradientFill.Element(DrawingNamespace + "lin") is not { } linear)
+        if (stops.Length < 2 || !TryReadLinearShade(gradientFill, useDefaultShade, out XElement? linear))
         {
             return new PptxSceneGradientFill(false, true, 0d, []);
         }
 
-        double angleDegrees = OoxXml.ParseOptionalLong(linear, "ang", 0) / 60000d;
+        double angleDegrees = linear is null ? 0d : OoxXml.ParseOptionalLong(linear, "ang", 0) / 60000d;
         bool hasUnsupportedGradient =
             stops.Length != rawStops.Length ||
             !PptxColorResolver.TryGetUniformGradientAlpha(stops, static stop => stop.Alpha, out _);
         return new PptxSceneGradientFill(true, hasUnsupportedGradient, angleDegrees, stops);
     }
 
-    internal static bool HasSupportedAuthoredGradientFill(XElement gradientFill)
+    private static bool TryReadLinearShade(XElement gradientFill, bool useDefaultShade, out XElement? linear)
+    {
+        linear = gradientFill.Element(DrawingNamespace + "lin");
+        return linear is not null || (useDefaultShade && gradientFill.Element(DrawingNamespace + "path") is null);
+    }
+
+    internal static bool HasSupportedAuthoredGradientFill(XElement gradientFill, bool useDefaultShade = false)
     {
         XName? ownerName = gradientFill.Parent?.Name;
         if ((ownerName != PresentationNamespace + "spPr" && ownerName != PresentationNamespace + "bgPr") ||
             UsesTitleShading(gradientFill.Parent) ||
-            gradientFill.Element(DrawingNamespace + "lin") is null ||
+            !TryReadLinearShade(gradientFill, useDefaultShade, out _) ||
             gradientFill.Element(DrawingNamespace + "gsLst") is not { } stopList)
         {
             return false;
