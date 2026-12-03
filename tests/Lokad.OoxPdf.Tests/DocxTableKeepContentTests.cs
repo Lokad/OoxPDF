@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
@@ -181,6 +182,45 @@ internal static class DocxTableKeepContentTests
             if (rule == "header") TestAssert.True(row.IsHeader && row.Height > 180d, "An oversized repeating header retains its existing atomic fallback.");
             else TestAssert.Equal(600d, row.Height);
             TestAssert.Equal(1, row.FragmentCount);
+        }
+    }
+
+    public static void DocxExactBodyRowsReportEmittedTextBelowThePage()
+    {
+        const string diagnosticId = "DOCX_CLIPPED_BODY_TABLE_ROW";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var geometry in Modes)
+        {
+            var mode = geometry == OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup
+                ? OoxPdfDocxMarkupMode.AllMarkup : OoxPdfDocxMarkupMode.Final;
+            var renderer = new DocxRenderer(resolver, mode, geometry);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage page = Render(52, "exact").Single();
+            var warning = diagnostics.Single(item => item.Id == diagnosticId);
+            TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+            TestAssert.Equal("/word/document.xml", warning.PartName);
+            TestAssert.Equal<int?>(1, warning.PageIndex);
+            TestAssert.Equal("Clipped", warning.Fallback);
+            TestAssert.True(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page)
+                .Any(show => show.Y < -show.Size && !string.IsNullOrWhiteSpace(show.Text)),
+                "The affected row actually emits embedded text below the physical page.");
+
+            var shortPage = Render(4, "exact").Single();
+            TestAssert.True(diagnostics.All(item => item.Id != diagnosticId),
+                "A tall frame with fitting text does not produce the clipping diagnostic.");
+            PortableRenderingTests.ReadPaintedSourceLabel(shortPage, "L003");
+            var naturalPages = Render(52, null);
+            TestAssert.True(diagnostics.All(item => item.Id != diagnosticId),
+                "A naturally continued row does not produce the clipping diagnostic.");
+            TestAssert.True(naturalPages.Length > 1, "The natural row continues on another page.");
+            PortableRenderingTests.ReadPaintedSourceLabel(naturalPages[^1], "L051");
+
+            PdfPage[] Render(int count, string? rule)
+            {
+                diagnostics.Clear();
+                return renderer.RenderPagesAsync(Document([Paragraph(count, keep: true)], prefix: false, declaredRule: rule),
+                    diagnostics.Add, default).ToBlockingEnumerable().ToArray();
+            }
         }
     }
 

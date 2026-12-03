@@ -1345,7 +1345,8 @@ internal sealed partial class DocxRenderer
             RenderLayoutItems(staticItems, graphics, pageImages, fontResources, markupContext, diagnosticSink,
                 pageNumber, layout.Pages.Count, cancellationToken, imageCache, ref imageIndex, navigation);
             RenderLayoutItems(layoutPage.Items, graphics, pageImages, fontResources, markupContext, diagnosticSink,
-                pageNumber, layout.Pages.Count, cancellationToken, imageCache, ref imageIndex, navigation);
+                pageNumber, layout.Pages.Count, cancellationToken, imageCache, ref imageIndex, navigation,
+                bodyPartName: document.MainPartName);
 
             RenderWordCompatibleRevisionBar(drawingPages, layoutPage, pageIndex, graphics, markupContext, cancellationToken);
             RenderMarkupBalloons(
@@ -2351,7 +2352,8 @@ internal sealed partial class DocxRenderer
         Dictionary<string, PdfImageXObject?> imageCache,
         ref int imageIndex,
         PictureNavigation navigation,
-        RgbColor? background = null)
+        RgbColor? background = null,
+        string? bodyPartName = null)
     {
         RenderParagraphBackgrounds(items, graphics, markupContext, cancellationToken);
         DocxTableRowLayout? nextRowGeometry = null;
@@ -2361,7 +2363,8 @@ internal sealed partial class DocxRenderer
             DocxTableRowLayout? previousRow = i > 0 ? items[i - 1] as DocxTableRowLayout : null;
             DocxTableRowLayout? nextRow = i + 1 < items.Count ? items[i + 1] as DocxTableRowLayout : null;
             RenderLayoutItem(items[i], previousRow, nextRow, ref nextRowGeometry, graphics, pageImages, fontResources, markupContext,
-                diagnosticSink, pageNumber, pageCount, cancellationToken, imageCache, ref imageIndex, navigation, background);
+                diagnosticSink, pageNumber, pageCount, cancellationToken, imageCache, ref imageIndex, navigation,
+                background, bodyPartName);
         }
     }
 
@@ -2381,7 +2384,8 @@ internal sealed partial class DocxRenderer
         Dictionary<string, PdfImageXObject?> imageCache,
         ref int imageIndex,
         PictureNavigation navigation,
-        RgbColor? background = null)
+        RgbColor? background = null,
+        string? bodyPartName = null)
     {
         // emission helpers observe the conversion token so a
         // cancelled conversion fails fast inside large pages, not just between them.
@@ -2399,7 +2403,8 @@ internal sealed partial class DocxRenderer
                 break;
             case DocxTableRowLayout row:
                 RenderTableRow(row, IsAdjacentTableRow(previousRow, row) ? previousRow : null, IsAdjacentTableRow(row, nextRow) ? nextRow : null,
-                    ref nextRowGeometry, graphics, pageImages, fontResources, markupContext, diagnosticSink, pageNumber, pageCount, cancellationToken, imageCache, ref imageIndex, navigation, background);
+                    ref nextRowGeometry, graphics, pageImages, fontResources, markupContext, diagnosticSink, pageNumber, pageCount,
+                    cancellationToken, imageCache, ref imageIndex, navigation, background, bodyPartName);
                 break;
             case DocxInlineTextBoxLayout textBox:
                 RenderInlineTextBox(textBox, graphics, pageImages, fontResources, markupContext, diagnosticSink, pageNumber, pageCount, cancellationToken, imageCache, ref imageIndex, navigation, background: background);

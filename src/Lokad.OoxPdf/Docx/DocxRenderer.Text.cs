@@ -13,11 +13,12 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxRenderer
 {
-    private static void RenderTextEmissionSegment(
+    private static bool RenderTextEmissionSegment(
         DocxTextEmissionSegment segment,
         PdfGraphicsBuilder graphics,
         DocxMarkupContext markupContext,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        double? checkBelow)
     {
         DocxTextRun style = segment.StyleRun;
         bool ShouldUseWordCompatibleRevisionDecorationProfile()
@@ -30,13 +31,13 @@ internal sealed partial class DocxRenderer
         if (segment.FallbackFace is { } fallback)
         {
             DrawFallbackTextEmissionSegment(segment, fallback, graphics, color, cancellationToken);
-            return;
+            return false;
         }
 
         DocxRunFontResource? resource = segment.Resource;
         if (resource is null)
         {
-            return;
+            return false;
         }
 
         if (!segment.IsTerminalLineSpace)
@@ -91,6 +92,26 @@ internal sealed partial class DocxRenderer
                 useWordCompatibleRevisionDecorationProfile,
                 graphics);
         }
+
+        if (checkBelow is not { } edge || segment.IsTerminalLineSpace || segment.BaselineY >= edge)
+            return false;
+
+        var embedded = resource.Embedded;
+        OpenTypeFont face = embedded.Font;
+        foreach (Rune rune in segment.Text.EnumerateRunes())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ushort glyph = face.MapCodePoint(rune.Value);
+            if (glyph == 0 || !embedded.TryGetEncodedCid(glyph, rune.Value, out _) ||
+                !face.TryGetGlyphBounds(glyph, out var bounds) ||
+                bounds.XMin >= bounds.XMax || bounds.YMin >= bounds.YMax)
+                continue;
+            double topEm = (double)bounds.YMax / face.UnitsPerEm;
+            // Both the baseline and the size are rounded in the PDF stream.
+            if (segment.BaselineY + topEm * plan.PdfFontSize + .001d * (1d + Math.Abs(topEm)) < edge)
+                return true;
+        }
+        return false;
     }
 
     private static DocxRunFontResource? ResolveFontResource(DocxTextRun run, DocxFontResources fontResources)
@@ -569,7 +590,7 @@ internal sealed partial class DocxRenderer
         }
     }
 
-    private static void RenderTextLine(
+    private static bool RenderTextLine(
         DocxTextLineLayout line,
         PdfGraphicsBuilder graphics,
         DocxFontResources fontResources,
@@ -577,16 +598,18 @@ internal sealed partial class DocxRenderer
         DocxPageNumber pageNumber,
         int pageCount,
         CancellationToken cancellationToken,
-        RgbColor? background = null)
+        RgbColor? background = null,
+        double? checkBelow = null)
     {
-        if (DocxInlineLineGeometry.IsNonPaintingSourceCarrier(line)) return;
+        if (DocxInlineLineGeometry.IsNonPaintingSourceCarrier(line)) return false;
         background = ResolveParagraphBackground(line, background);
         if (line.Math is { } math && !line.IsInlineMath)
         {
             PaintMath(math, line.X, line.BaselineY, line.MathScale, graphics, markupContext, cancellationToken, background);
-            return;
+            return false;
         }
         RenderMarkupIndicators(line, graphics, fontResources, markupContext, cancellationToken);
+        bool hasInkBelow = false;
         foreach (DocxTextEmissionSegment segment in CreateTextEmissionSegments(
             line,
             fontResources,
@@ -598,7 +621,11 @@ internal sealed partial class DocxRenderer
             UsesWordCompatibleAllMarkupTextProfile(markupContext), cancellationToken, background))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            RenderTextEmissionSegment(segment, graphics, markupContext, cancellationToken);
+            if (RenderTextEmissionSegment(segment, graphics, markupContext, cancellationToken, checkBelow))
+            {
+                hasInkBelow = true;
+                checkBelow = null;
+            }
         }
         if (line.IsInlineMath && line.Math is { } inlineMath)
             PaintMath(inlineMath, line.X + line.InlineMathOffsetX, line.BaselineY, line.MathScale,
@@ -609,6 +636,7 @@ internal sealed partial class DocxRenderer
             PaintMath(placement.Math, line.X + placement.OffsetX, line.BaselineY, line.MathScale,
                 graphics, markupContext, cancellationToken, background);
         }
+        return hasInkBelow;
     }
 
     private static void RenderMarkupIndicators(

@@ -192,7 +192,8 @@ internal sealed partial class DocxRenderer
         Dictionary<string, PdfImageXObject?> imageCache,
         ref int imageIndex,
         PictureNavigation navigation,
-        RgbColor? background = null)
+        RgbColor? background = null,
+        string? bodyPartName = null)
     {
         // Office A/B (comment-table and w6-celltuckborders probes, Word-COM rendered):
         // the first-pin emission shift moves text but table geometry was painted raw, so
@@ -206,6 +207,12 @@ internal sealed partial class DocxRenderer
         DocxTableRowLayout geometryRow = nextRowGeometry ?? ResolveTablePaintGeometry(row, geometryXOffset, geometryYOffset);
         DocxTableRowLayout? geometryNextRow = nextRow is null ? null : ResolveTablePaintGeometry(nextRow, geometryXOffset, geometryYOffset);
         nextRowGeometry = geometryNextRow;
+        // A declared frame can cross the paper edge even when every glyph fits.
+        // Check the emitted text only for unsplit body rows that cross that edge.
+        double? checkBelow = bodyPartName is not null && diagnosticSink is not null &&
+            row.FragmentCount == 1 && !row.IsRepeatedHeader && row.DeclaredHeightPoints is > 0d &&
+            string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase) && geometryRow.Y < navigation.Viewport.Y
+            ? navigation.Viewport.Y : null;
         foreach (DocxTableCellLayout cellLayout in geometryRow.Cells)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -288,7 +295,14 @@ internal sealed partial class DocxRenderer
                 foreach (DocxTextLineLayout line in cellLayout.TextLines)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    RenderTextLine(line, graphics, fontResources, markupContext, pageNumber, pageCount, cancellationToken, cellBackground);
+                    if (RenderTextLine(line, graphics, fontResources, markupContext, pageNumber, pageCount,
+                        cancellationToken, cellBackground, checkBelow))
+                    {
+                        diagnosticSink!(new OoxPdfDiagnostic("DOCX_CLIPPED_BODY_TABLE_ROW", OoxPdfSeverity.Warning,
+                            "An unsplit exact-height body table row places text below the PDF page.",
+                            bodyPartName, PageIndex: pageNumber.Physical, Feature: "body table row", Fallback: "Clipped"));
+                        checkBelow = null;
+                    }
                 }
 
                 foreach (DocxInlineImageLayout image in cellLayout.InlineImages)
