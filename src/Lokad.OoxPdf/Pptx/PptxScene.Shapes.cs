@@ -16,16 +16,16 @@ internal sealed partial class PptxSceneBuilder
         XElement? extents = transform?.Element(DrawingNamespace + "ext");
         XElement? childOffset = transform?.Element(DrawingNamespace + "chOff");
         XElement? childExtents = transform?.Element(DrawingNamespace + "chExt");
-        if (transform is null || offset is null || extents is null || childOffset is null || childExtents is null)
+        if (transform is null || offset is null || extents is null || childOffset is null)
         {
             return PptxSceneGroupTransform.Identity;
         }
 
         long width = OoxXml.ParseOptionalLong(extents, "cx", 0L);
         long height = OoxXml.ParseOptionalLong(extents, "cy", 0L);
-        long childWidth = OoxXml.ParseOptionalLong(childExtents, "cx", -1L);
-        long childHeight = OoxXml.ParseOptionalLong(childExtents, "cy", -1L);
-        // A declared zero child size disables scaling and keeps the remaining transform.
+        long childWidth = childExtents is null ? 0L : OoxXml.ParseOptionalLong(childExtents, "cx", -1L);
+        long childHeight = childExtents is null ? 0L : OoxXml.ParseOptionalLong(childExtents, "cy", -1L);
+        // A zero or omitted child size leaves the group unscaled.
         bool unscaledChildSize = childWidth == 0L && childHeight == 0L;
         return new PptxSceneGroupTransform(
             OoxXml.ParseOptionalLong(offset, "x", 0L, allowPhysicalCoordinate: true),

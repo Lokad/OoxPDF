@@ -400,20 +400,24 @@ internal static class PptxCompositionTests
     public static void PptxZeroChildExtentsKeepGroupedPictureAndLinkFrame()
     {
         PdfPage normalized = Render(1828800, 914400);
-        PdfPage zero = Render(0, 0);
-        string image = zero.Images.Single().ResourceName;
-        TestAssert.Contains("144 0 0 72 72 396 cm", zero.Content);
-        TestAssert.Contains("/" + image + " Do", zero.Content);
-        TestAssert.Equal(normalized.Content, zero.Content);
-        var link = zero.Annotations.Single();
-        TestAssert.Equal(normalized.Annotations.Single(), link);
-        TestAssert.Equal("https://example.invalid/grouped-picture", link.Uri);
-        TestAssert.True(Math.Abs(link.X - 108d) < .001d && Math.Abs(link.Y - 360d) < .001d &&
-            Math.Abs(link.Width - 72d) < .001d && Math.Abs(link.Height - 144d) < .001d,
-            "The linked picture retains the translated, rotated and mirrored frame.");
-
-        static PdfPage Render(int childWidth, int childHeight)
+        foreach (var unscaled in new[] { Render(0, 0), Render(null, null) })
         {
+            string image = unscaled.Images.Single().ResourceName;
+            TestAssert.Contains("144 0 0 72 72 396 cm", unscaled.Content);
+            TestAssert.Contains("/" + image + " Do", unscaled.Content);
+            TestAssert.Equal(normalized.Content, unscaled.Content);
+            var link = unscaled.Annotations.Single();
+            TestAssert.Equal(normalized.Annotations.Single(), link);
+            TestAssert.Equal("https://example.invalid/grouped-picture", link.Uri);
+            TestAssert.True(Math.Abs(link.X - 108d) < .001d && Math.Abs(link.Y - 360d) < .001d &&
+                Math.Abs(link.Width - 72d) < .001d && Math.Abs(link.Height - 144d) < .001d,
+                "The linked picture retains the translated, rotated and mirrored frame.");
+        }
+
+        static PdfPage Render(int? childWidth, int? childHeight)
+        {
+            string childExtents = childWidth is null ? string.Empty :
+                FormattableString.Invariant($"<a:chExt cx=\"{childWidth}\" cy=\"{childHeight}\"/>");
             var parts = PptxTests.BasicSlidePackageEntries(FormattableString.Invariant($$"""
                 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
                        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -421,7 +425,7 @@ internal static class PptxCompositionTests
                   <p:cSld><p:spTree><p:grpSp>
                     <p:grpSpPr><a:xfrm rot="5400000" flipH="1">
                       <a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/>
-                      <a:chOff x="152400" y="76200"/><a:chExt cx="{{childWidth}}" cy="{{childHeight}}"/>
+                      <a:chOff x="152400" y="76200"/>{{childExtents}}
                     </a:xfrm></p:grpSpPr>
                     <p:pic><p:nvPicPr><p:cNvPr id="3" name="Linked picture"><a:hlinkClick r:id="link"/></p:cNvPr>
                       <p:cNvPicPr/><p:nvPr/></p:nvPicPr>
