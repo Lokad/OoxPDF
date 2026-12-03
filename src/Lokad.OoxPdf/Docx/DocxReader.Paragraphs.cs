@@ -211,7 +211,7 @@ internal sealed partial class DocxReader
         bool AddVisibleRunContainer(XElement container, DocxRevisionInfo? revision, bool removeDeletedText = false)
         {
             bool hasSource = false;
-            foreach (XElement containerChild in DocxSourceXml.StoredChildren(container, inlineSdtBookmarks: true))
+            foreach (XElement containerChild in DocxSourceXml.StoredChildren(container, inlineSdtBoundaries: true))
             {
                 hasSource |= AddSourceContainerChild(containerChild, revision, removeDeletedText);
             }

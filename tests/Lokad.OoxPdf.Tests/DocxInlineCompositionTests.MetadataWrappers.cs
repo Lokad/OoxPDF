@@ -9,6 +9,38 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
+    public static void DocxInlineSdtCommentOwnerPreservesReviewHighlight()
+    {
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.AllMarkup;
+        var renderer = MathContentControlRenderer(mode);
+        var nested = Read(direct: false);
+        var direct = Read(direct: true);
+        TestAssert.Equal(CommentRange(nested), CommentRange(direct));
+
+        var expected = renderer.RenderPagesAsync(nested, null, default).ToBlockingEnumerable().ToArray();
+        var actual = renderer.RenderPagesAsync(direct, null, default).ToBlockingEnumerable().ToArray();
+        TestAssert.True(expected.SelectMany(page => ReadNaturalCommentFillRectangles(page.Content))
+            .Any(rectangle => rectangle.Width > 5d), "The selected report content owns a visible comment highlight.");
+        AssertMathContentControlPages(expected, actual);
+
+        static DocxCommentRange CommentRange(DocxDocument document) =>
+            document.Paragraphs.SelectMany(paragraph => paragraph.CommentRanges).Single(range =>
+                range.Id == "0" && range.StartSourceRunIndex is not null && range.EndSourceRunIndex is not null);
+
+        DocxDocument Read(bool direct) => ReadMutation("Composition/composed-inline-frame-total-count", mode, false, false,
+            (xml, w, _) =>
+            {
+                var start = xml.Descendants(w + "commentRangeStart").Single(marker => (string?)marker.Attribute(w + "id") == "0");
+                var end = start.ElementsAfterSelf(w + "commentRangeEnd").Single(marker => (string?)marker.Attribute(w + "id") == "0");
+                var selected = start.ElementsAfterSelf().TakeWhile(child => child != end).ToArray();
+                var content = new XElement(w + "sdtContent", direct ? null : start, selected, direct ? null : end);
+                var properties = new XElement(w + "sdtPr", new XElement(w + "id", new XAttribute(w + "val", "55421")));
+                start.AddBeforeSelf(new XElement(w + "sdt", properties, direct ? start : null, content, direct ? end : null));
+                foreach (var child in selected.Prepend(start).Append(end))
+                    child.Remove();
+            });
+    }
+
     public static void DocxInlineSdtBookmarkOwnerPreservesComposedNavigation()
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })

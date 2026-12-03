@@ -307,16 +307,16 @@ internal static class DocxSourceXml
 
     // Container properties describe the source, not stored inline payload.
     // Ignore only the property's actual owner; unknown/misplaced children stay.
-    public static IEnumerable<XElement> StoredChildren(XElement element, bool inlineSdtBookmarks = false) =>
+    public static IEnumerable<XElement> StoredChildren(XElement element, bool inlineSdtBoundaries = false) =>
         IsTransparentInlineContainer(element)
-            ? element.Elements().Where(child => IsStoredChild(element, child, inlineSdtBookmarks))
+            ? element.Elements().Where(child => IsStoredChild(element, child, inlineSdtBoundaries))
             : element.Elements();
 
-    private static bool IsStoredChild(XElement owner, XElement child, bool inlineSdtBookmarks = false)
+    private static bool IsStoredChild(XElement owner, XElement child, bool inlineSdtBoundaries = false)
     {
         if (owner.Name == WordprocessingNamespace + "sdt")
-            // MS-OI29500 §2.1.203 permits bookmark boundaries on inline controls.
-            return child.Name == WordprocessingNamespace + "sdtContent" || inlineSdtBookmarks && IsBookmarkMarker(child);
+            // MS-OI29500 §2.1.203 permits bookmark and comment boundaries on inline controls.
+            return child.Name == WordprocessingNamespace + "sdtContent" || inlineSdtBoundaries && IsBookmarkOrCommentBoundary(child);
         return !(owner.Name == WordprocessingNamespace + "customXml" && child.Name == WordprocessingNamespace + "customXmlPr") &&
                !(owner.Name == WordprocessingNamespace + "smartTag" && child.Name == WordprocessingNamespace + "smartTagPr");
     }
