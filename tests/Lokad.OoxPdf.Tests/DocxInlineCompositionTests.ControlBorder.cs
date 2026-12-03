@@ -13,7 +13,10 @@ internal static partial class DocxInlineCompositionTests
     {
         const string part = "word/footer1.xml";
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
-        var neutralProperties = new[] { Border("nil", "24", "5", "7E2544"), Position("0"), Position("0pt"), Position("-0mm") };
+        var neutralProperties = new[]
+        {
+            Border("nil", "24", "5", "7E2544"), Position("0"), Position("0pt"), Position("-0mm"), Scale("100%")
+        };
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
             var renderer = MathContentControlRenderer(mode);
@@ -53,7 +56,18 @@ internal static partial class DocxInlineCompositionTests
             (Position("bad"), false),
             (Position("0.0.0pt"), false),
             (Position("0", extra: true), false),
-            (Position("-0mm", extra: true), false)
+            (Position("-0mm", extra: true), false),
+            (Scale(null), true),
+            (Scale("100"), true),
+            (Scale("100%"), true),
+            (Scale("00100%"), true),
+            (Scale("+100"), true),
+            (Scale("90"), false),
+            (Scale("101%"), false),
+            (Scale("+100%"), false),
+            (Scale("100.0%"), false),
+            (Scale("bad"), false),
+            (Scale("100", extra: true), false)
         })
         {
             var sourcePart = Read(OoxPdfDocxMarkupMode.Final, property).EquationParts.Single(source => source.PartName == "/" + part);
@@ -76,6 +90,10 @@ internal static partial class DocxInlineCompositionTests
 
         XElement Position(string value, bool extra = false) =>
             new(w + "position", new XAttribute(w + "val", value), extra ? new XAttribute(w + "unrecognized", "1") : null);
+
+        XElement Scale(string? value, bool extra = false) =>
+            new(w + "w", value is null ? null : new XAttribute(w + "val", value),
+                extra ? new XAttribute(w + "unrecognized", "1") : null);
 
         static DocxDocument Read(OoxPdfDocxMarkupMode mode, XElement? property = null) =>
             ReadMutation("Composition/composed-static-cell-report", mode, false, false, property is null ? null : (xml, w, math) =>
