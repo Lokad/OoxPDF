@@ -751,6 +751,8 @@ internal static class DocxFieldInstructionTests
             (@"\* ROMAN \* roman", false, "4"),
             (@"\* ROMAN \* Ordinal", false, "4"),
             (@"\* ROMAN", true, "stored"),
+            (@"\* ALPHABETIC", false, "D"),
+            (@"\* alphabetic", false, "d"),
             (@"\* ArabicDash", false, "- 4 -"),
             (@"\* ArabicDash", true, "stored")
         })
@@ -766,6 +768,17 @@ internal static class DocxFieldInstructionTests
             TestAssert.Equal(!locked, reference.UsesPlaceholder);
             TestAssert.Equal(locked, reference.RendersCachedResult);
             TestAssert.Equal("After", string.Concat(source.Paragraphs.Last().Runs.Select(item => item.Text)));
+        }
+    }
+
+    public static void DocxFieldInstructionAlphabeticTotalRepeatsLettersAfterZ()
+    {
+        foreach (var (instruction, expected) in new[] { (@"NUMPAGES \* ALPHABETIC", "BB"), (@"NUMPAGES \* alphabetic", "bb") })
+        {
+            var field = new XElement(W + "fldSimple", new XAttribute(W + "instr", instruction), Run("stored"));
+            var run = Read([field], OoxPdfDocxMarkupMode.Final).Paragraphs.Single().Runs.Single();
+            TestAssert.Equal(DocxFieldKind.NumPages, run.FieldKind);
+            TestAssert.Equal(expected, DocxFieldText.Resolve(run, run.Text, null, 28));
         }
     }
 

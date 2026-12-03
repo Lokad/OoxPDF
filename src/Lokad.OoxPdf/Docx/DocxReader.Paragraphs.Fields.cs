@@ -149,6 +149,8 @@ internal sealed partial class DocxReader
             {
                 "ROMAN" or "Roman" => DocxCounterFormat.RomanUpper,
                 "roman" => DocxCounterFormat.RomanLower,
+                "ALPHABETIC" => DocxCounterFormat.AlphabeticUpper,
+                "alphabetic" => DocxCounterFormat.AlphabeticLower,
                 _ when kind == DocxFieldKind.Page && token.Equals("ArabicDash", StringComparison.OrdinalIgnoreCase) => DocxCounterFormat.NumberInDash,
                 _ when token.Equals("Arabic", StringComparison.OrdinalIgnoreCase) => DocxCounterFormat.Decimal,
                 _ => null

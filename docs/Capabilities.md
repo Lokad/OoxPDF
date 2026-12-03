@@ -169,6 +169,8 @@ Roman numerals support values from 1 through 3999.
 `NUMPAGES` reports the number of physical pages.
 Explicit `\* ROMAN` and `\* roman` switches format supported live `PAGE`
 and `NUMPAGES` values from 1 through 3999. `\* Arabic` selects decimal.
+Explicit `\* ALPHABETIC` and `\* alphabetic` use the same repeated-letter
+rule for live `PAGE` and `NUMPAGES` values from 1 through 832.
 `PAGE \* ArabicDash` formats a number such as `- 21 -`.
 Computed fields preserve footnote and endnote references while replacing the
 stored text. An attached custom mark consisting of one Unicode character
