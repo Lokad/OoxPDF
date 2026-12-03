@@ -19363,6 +19363,7 @@
   "pptx-composed-axis-identity": [
     "=PptxComposedLineKeepsItsOwnMarkerAndLegendColors",
     "=PptxComposedLineLabelsTrackTheirMarkers",
+    "=PptxComposedLinePointMarkerReplacesOnlyItsOwnPlotMarker",
     "PptxChartAxisNumericSpellingsPreserveScaleAndGeometry",
     "PptxChartAxisIdentityPreservesRawAndMalformedRecovery",
       "PortableRenderingComposedPlotsShareOnePrimaryAxisLabelStrip",
@@ -19893,6 +19894,7 @@
     "PortableRenderingStaticPictureLinksRetainComposedFrames",
     "DocxInlinePictureLinksKeepUnsupportedActionsAndTransformsUnlinked",
     "DocxInlinePictureLinksRequireDecodedAndUnclippedPaint",
+    "=DocxInlineVmlHrefUsesItsOwnPaintedPictureFrame",
     "PortableRenderingPrintedHyperlinkFramesCoverSourceOrigins"
   ],
   "docx-navigation-spacing": [

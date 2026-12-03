@@ -4,6 +4,7 @@ using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Fonts;
+using Lokad.OoxPdf.Pdf;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
 namespace Lokad.OoxPdf.Tests;
@@ -150,5 +151,48 @@ internal static partial class DocxInlineCompositionTests
         var clippedPage = renderer.RenderPagesAsync(clipped, null, default).ToBlockingEnumerable().Single();
         TestAssert.Equal(1, clippedPage.Images.Count);
         TestAssert.Equal(0, clippedPage.Annotations.Count(link => link.Uri is not null));
+    }
+
+    public static void DocxInlineVmlHrefUsesItsOwnPaintedPictureFrame()
+    {
+        const string fixture = "CompositionProbes/cached-picture-result-vml-baseline";
+        const string uri = "https://example.invalid/picture?q=owner%20frame#jump";
+        XNamespace office = "urn:schemas-microsoft-com:office:office";
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(resolver, mode, CachedMathGeometry(mode));
+            var control = Render(null);
+            foreach (string owner in new[] { "shape", "rect" })
+            {
+                var linked = Render(shape =>
+                {
+                    shape.Name = VmlNamespace + owner;
+                    shape.SetAttributeValue("href", uri);
+                });
+                TestAssert.Equal(control.Content, linked.Content);
+                var picture = ReadPictureBounds(linked).Single().Bounds;
+                var annotation = linked.Annotations.Single(link => link.Uri is not null);
+                TestAssert.Equal(uri, annotation.Uri);
+                TestAssert.True(Math.Abs(annotation.X - picture.X) < .001d && Math.Abs(annotation.Y - picture.Y) < .001d &&
+                    Math.Abs(annotation.Width - picture.Width) < .001d && Math.Abs(annotation.Height - picture.Height) < .001d,
+                    "The annotation covers the native picture frame.");
+            }
+
+            var relative = Render(shape => shape.SetAttributeValue("href", "other-page.html"));
+            var imageData = Render(shape => shape.Element(VmlNamespace + "imagedata")!.SetAttributeValue(office + "href", uri));
+            foreach (var unlinked in new[] { relative, imageData })
+            {
+                TestAssert.Equal(control.Content, unlinked.Content);
+                TestAssert.True(control.Annotations.SequenceEqual(unlinked.Annotations), "Non-owner targets preserve the baseline annotations.");
+            }
+
+            PdfPage Render(Action<XElement>? edit)
+            {
+                var source = ReadMutation(fixture, mode, false, false, (xml, _, _) =>
+                    edit?.Invoke(xml.Descendants(VmlNamespace + "shape").Single()));
+                return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+            }
+        }
     }
 }

@@ -426,6 +426,11 @@ internal sealed partial class DocxReader
         var crop = new DocxPictureRectangle(ReadVmlCropFraction(imageData, "cropleft"), ReadVmlCropFraction(imageData, "croptop"),
             ReadVmlCropFraction(imageData, "cropright"), ReadVmlCropFraction(imageData, "cropbottom"));
         double horizontalCrop = crop.Left + crop.Right, verticalCrop = crop.Top + crop.Bottom;
+        string? href = (string?)shape.Attribute("href");
+        bool hasPictureLink = href is not null && imageData?.Parent == shape && shape.Parent is { } pict &&
+            pict.Name == WordprocessingNamespace + "pict" && pict.Parent?.Name == WordprocessingNamespace + "r" &&
+            Uri.TryCreate(href, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" &&
+            uri.Host.Length != 0 && uri.IsWellFormedOriginalString();
         return new DocxInlineImage(
             widthPoints,
             heightPoints,
@@ -435,6 +440,7 @@ internal sealed partial class DocxReader
         {
             Revisions = RevisionList(revision),
             Crop = crop,
+            ClickTarget = hasPictureLink ? href : null,
             IsCroppedOut = horizontalCrop == 1d && verticalCrop <= 1d || verticalCrop == 1d && horizontalCrop <= 1d
         };
     }
