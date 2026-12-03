@@ -42,6 +42,7 @@ internal static partial class DocxInlineCompositionTests
         TestAssert.Equal(DocxPageFootnoteNumberingTests.DecodeText(ordinary), DocxPageFootnoteNumberingTests.DecodeText(shape));
         foreach (XElement color in new[]
         {
+            new XElement(a + "srgbClr", new XAttribute("val", "FF00FF"), new XElement(a + "inv")),
             new XElement(a + "scrgbClr", new XAttribute("r", "0"), new XAttribute("g", "100000"), new XAttribute("b", "0")),
             new XElement(a + "prstClr", new XAttribute("val", "lime")),
             new XElement(a + "hslClr", new XAttribute("hue", "7200000"), new XAttribute("sat", "100000"), new XAttribute("lum", "50000"))

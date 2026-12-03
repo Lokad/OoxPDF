@@ -206,6 +206,11 @@ internal static class PptxColorResolver
             double value = OoxXml.ReadOptionalPercentage(transform, "val", 1d);
             switch (transform.Name.LocalName)
             {
+                case "inv" when transform.Name.Namespace == DrawingNamespace:
+                    red = 255d - red;
+                    green = 255d - green;
+                    blue = 255d - blue;
+                    break;
                 case "lumMod":
                     red *= value;
                     green *= value;

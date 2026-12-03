@@ -901,6 +901,65 @@ internal static class PptxModelTests
         TestAssert.Equal("IndexOnly", indexMatches[0].Descendants(p + "cNvPr").First().Attribute("name")?.Value ?? string.Empty);
     }
 
+    public static void PptxDrawingMlInverseKeepsTitleAndTableTextPaint()
+    {
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-10-composite-table-port.pptx"),
+            "03AB111D34D4D96BA6975E864A8EE756FDB89E2AF4AA7155180B85E0DEB83ACB");
+        PdfPage literal = Render(inverse: false);
+        PdfPage transformed = Render(inverse: true);
+        TestAssert.Equal(literal.Content, transformed.Content);
+        TestAssert.True(HasGrayText(transformed, "Quarterly Results", "0 g"), "The complete title paints black on the white slide.");
+        TestAssert.True(HasGrayText(transformed, "Quarter", "1 g"), "The table header paints white on its dark fill.");
+        TestAssert.Equal(17, DocxCommentsTests.ReadEmbeddedGlyphTextShows(transformed).Count());
+        TestAssert.Equal(0, transformed.Images.Count);
+        PdfContentValidator.ValidatePage(transformed, 0, default);
+
+        // The inverse uses the channels from the preceding transform and leaves alpha alone.
+        var offset = new XElement(a + "lumOff", new XAttribute("val", 20000));
+        var invert = new XElement(a + "inv");
+        AssertTransform(new RgbColor(140, 108, 76), offset, invert);
+        AssertTransform(new RgbColor(242, 210, 178), invert, offset);
+
+        PdfPage Render(bool inverse)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
+            {
+                foreach (var (text, black) in new[] { ("Quarterly Results", true), ("Quarter", false) })
+                {
+                    XElement run = slide.Descendants(a + "r").Single(item => (string?)item.Element(a + "t") == text);
+                    var paint = new XElement(a + "srgbClr", new XAttribute("val", black != inverse ? "000000" : "FFFFFF"));
+                    if (inverse) paint.Add(new XElement(a + "inv"));
+                    run.Element(a + "rPr")!.AddFirst(new XElement(a + "solidFill", paint));
+                }
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage page = new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(new PptxReader().Read(package, default), package, diagnostics.Add, default)
+                .ToBlockingEnumerable().Single();
+            TestAssert.Equal(0, diagnostics.Count);
+            return page;
+        }
+
+        static bool HasGrayText(PdfPage page, string text, string paint) => DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+            .Any(frame => frame.VisibleTextPaint is true && Regex.IsMatch(frame.Block, "(?m)^" + paint + @"\r?$") &&
+                string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(new PdfPage(page.Width, page.Height, frame.Block, page.Fonts))
+                    .Select(show => show.Text)) == text);
+
+        void AssertTransform(RgbColor expected, XElement first, XElement second)
+        {
+            var paint = new XElement(a + "srgbClr", new XAttribute("val", "406080"),
+                new XElement(first), new XElement(second), new XElement(a + "alpha", new XAttribute("val", 50000)));
+            TestAssert.True(PptxColorResolver.TryReadColorDeclarationWithAlpha(paint, PptxTheme.Empty, PptxColorMap.Default,
+                out RgbColor color, out double alpha), "The sRGB declaration resolves with its ordered transforms.");
+            TestAssert.Equal(expected, color);
+            TestAssert.Equal(.5d, alpha);
+        }
+    }
+
     public static void PptxSyntheticTextBoxUsesThemeHyperlinkColor()
     {
         string installedFonts = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts");
