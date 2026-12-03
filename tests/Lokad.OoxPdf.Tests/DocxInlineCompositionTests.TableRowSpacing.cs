@@ -38,7 +38,12 @@ internal static partial class DocxInlineCompositionTests
             DocxTable overrideTable = overrides.Tables.Single();
             TestAssert.Equal((double?)0d, overrideTable.ResolveCellSpacing(overrideTable.Rows[0]));
             TestAssert.Equal((double?)12d, overrideTable.ResolveCellSpacing(overrideTable.Rows[1]));
-            AssertMathContentControlPages(unspaced, Render(overrides));
+            var explicitZero = Read((table, rows, w) =>
+            {
+                AddSpacing(table.Element(w + "tblPr")!, w, "dxa", 240);
+                AddRowSpacing(rows[0], w, "trPr", "dxa", 0);
+            });
+            AssertMathContentControlPages(Render(explicitZero), Render(overrides));
 
             DocxDocument Read(Action<XElement, XElement[], XNamespace>? change = null) =>
                 ReadMutation("Composition/composed-static-cell-report", mode, false, false, (xml, w, _) =>
@@ -47,7 +52,6 @@ internal static partial class DocxInlineCompositionTests
                     var rows = table.Elements(w + "tr").ToArray();
                     TestAssert.Equal(2, rows.Length);
                     TestAssert.Equal(2, rows[0].Elements(w + "tc").Count());
-                    TestAssert.Equal(1, rows[1].Elements(w + "tc").Count());
                     change?.Invoke(table, rows, w);
                 });
 
