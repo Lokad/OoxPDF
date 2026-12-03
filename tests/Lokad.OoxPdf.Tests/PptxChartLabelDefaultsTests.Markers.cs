@@ -32,11 +32,11 @@ internal static partial class PptxChartLabelDefaultsTests
 
         PdfPage Render()
         {
-            PdfPage? page = null;
+            PdfPage page = default;
             PptxInheritanceFixture.WithDeck(parts, (document, package) => page =
                 new PptxRenderer(new PortableRenderingTests.PinnedResolver())
                     .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single());
-            return page!;
+            return page;
         }
 
         static (double X, double Y)[] PaintDiamonds(PdfPage page) => Regex.Matches(page.Content,
