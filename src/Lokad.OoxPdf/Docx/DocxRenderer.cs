@@ -729,10 +729,14 @@ internal sealed partial class DocxRenderer
             var drawing = drawings[index];
             var source = drawing.Drawing;
             string? side = source.SquareWrapSide;
+            string? verticalReference = source.EffectiveVerticalRelativeFromValue?.ToLowerInvariant();
+            bool usesFixedVerticalFrame = verticalReference is "page" or "margin" ||
+                verticalReference is "topmargin" or "bottommargin" && source.WrapKind == DocxFloatingWrapKind.TopAndBottom &&
+                drawing.VerticalPlacementSource == DocxAnchorPlacementSource.Offset &&
+                source.VerticalOffsetFraction is null && !source.NeedsSourcePosition;
             if (source.WrapKind != DocxFloatingWrapKind.TopAndBottom && side is null ||
                 !source.HasBodyParagraphOwner(document.BodyElements) ||
-                (source.EffectiveVerticalRelativeFromValue?.ToLowerInvariant() is not ("page" or "margin") &&
-                 !(UsesSourceLine(drawing) && drawing.SourcePositionLine is not null)) ||
+                (!usesFixedVerticalFrame && !(UsesSourceLine(drawing) && drawing.SourcePositionLine is not null)) ||
                 drawing.AnchorPageIndex is not int pageIndex || drawing.WrapExclusionTop is not double top ||
                 drawing.WrapExclusionHeight is not double height || height <= 0d || drawing.WrapExclusionX is not double x ||
                 drawing.WrapExclusionWidth is not double width || width <= 0d)

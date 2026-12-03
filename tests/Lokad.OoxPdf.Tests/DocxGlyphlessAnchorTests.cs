@@ -906,6 +906,7 @@ internal static class DocxGlyphlessAnchorTests
             string literal = Write("wrapNone", 1120);
             string overlap = Write("wrapNone", 0);
             string wrapped = Write("wrapTopAndBottom", 0);
+            string[] marginAnchors = hasOpeningLine ? [WriteMarginAnchor("topMargin"), WriteMarginAnchor("bottomMargin")] : [];
             foreach (var (mode, geometry) in Views())
             {
                 var before = Render(overlap, resolver, mode, geometry);
@@ -917,6 +918,17 @@ internal static class DocxGlyphlessAnchorTests
                 TestAssert.True(PaintedFrame(before[0]).SequenceEqual(PaintedFrame(actual[0])), "The picture retains its authored page position.");
                 TestAssert.Equal(before[1].Content, actual[1].Content);
                 TestAssert.Equal(0, actual[1].Images.Count);
+                foreach (string input in marginAnchors)
+                {
+                    var margin = Render(input, resolver, mode, geometry);
+                    TestAssert.Equal(actual.Length, margin.Length);
+                    for (int page = 0; page < actual.Length; page++)
+                    {
+                        TestAssert.Equal(actual[page].Content, margin[page].Content);
+                        TestAssert.True(actual[page].Annotations.SequenceEqual(margin[page].Annotations),
+                            "Equivalent margin anchors retain the painted link and its owner.");
+                    }
+                }
             }
         }
 
@@ -939,6 +951,13 @@ internal static class DocxGlyphlessAnchorTests
         TestAssert.True(Math.Abs(wrappedBaselines[1] - (imageFrame[3] - 19.2d)) < .003,
             "The fixed line resumes at the physical picture's bottom on the scaled Review page.");
         TestAssert.Equal(scaledOverlap[1].Content, scaledWrap[1].Content);
+        foreach (string reference in new[] { "topMargin", "bottomMargin" })
+        {
+            var margin = Render(WriteMarginAnchor(reference), resolver, review, print);
+            TestAssert.Equal(scaledWrap.Length, margin.Length);
+            TestAssert.Equal(scaledWrap[0].Content, margin[0].Content);
+            TestAssert.Equal(scaledWrap[1].Content, margin[1].Content);
+        }
 
         anchor.Element(wp + "positionV")!.Element(wp + "posOffset")!.SetValue(136 * 12700);
         var openingOverlap = Render(Write("wrapNone", 0), resolver, review, print);
@@ -1012,6 +1031,24 @@ internal static class DocxGlyphlessAnchorTests
             "The source line clears the picture when wrapping is requested.");
         for (int page = 0; page < ownLineControl.Length; page++)
             TestAssert.Equal(ownLineControl[page].Content, ownLineWrap[page].Content);
+
+        string WriteMarginAnchor(string reference)
+        {
+            XElement position = anchor.Element(wp + "positionV")!;
+            XElement offset = position.Element(wp + "posOffset")!;
+            string originalOffset = offset.Value;
+            position.SetAttributeValue("relativeFrom", reference);
+            if (reference == "bottomMargin")
+            {
+                int height = (int)document.Descendants(w + "pgSz").Single().Attribute(w + "h")!;
+                int bottom = (int)document.Descendants(w + "pgMar").Single().Attribute(w + "bottom")!;
+                offset.SetValue(long.Parse(originalOffset, CultureInfo.InvariantCulture) - (height - bottom) * 635L);
+            }
+            string path = Write("wrapTopAndBottom", 0);
+            offset.Value = originalOffset;
+            position.SetAttributeValue("relativeFrom", "page");
+            return path;
+        }
 
         string Write(string wrapMode, int before)
         {
