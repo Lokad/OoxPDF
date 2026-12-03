@@ -39,8 +39,10 @@ def write_once(path, data):
         os.fsync(output.fileno())
 
 
-def verify_history(prior_pin, prior, previous, published, seed_path):
+def verify_history(prior_pin, prior, previous, prior_promotion, seed_path):
+    published = prior_promotion["published"]
     seed_pin = previous.get("rollbackInventory")
+    bootstrap = seed_pin is None
     if seed_pin is None:
         require(seed_path is not None, "Supply the verified rollback inventory for this predecessor")
         seed_pin = pin(physical(seed_path))
@@ -71,8 +73,17 @@ def verify_history(prior_pin, prior, previous, published, seed_path):
     for name, sha in published.items():
         require(history.get(name) == {"Path": (NUGET / name).as_posix(), "Sha256": sha},
                 f"Published asset differs: {name}")
-    for asset in history.values():
-        checked(asset)
+    if bootstrap:
+        for asset in history.values():
+            checked(asset)
+    else:
+        # Older payloads can be archived once their exact bytes are recoverable.
+        # Continue verifying their receipt chain and the live rollback bytes.
+        for asset in prior_promotion["rollback"].values():
+            require(history.get(Path(asset["Path"]).name) == asset, "Immediate rollback pin differs")
+            checked(asset)
+        for name in published:
+            checked(history[name])
     return seed_pin, history
 
 
@@ -213,7 +224,7 @@ def stage_package(stage, seed_path, apply):
     docs = verify_archive(package, revision, version)
 
     expected, published = promotion["updated"], promotion["published"]
-    seed, history = verify_history(prior_pin, prior, previous, published, seed_path)
+    seed, history = verify_history(prior_pin, prior, previous, promotion, seed_path)
     baseline_path = stage / "local-transfer-preflight.json"
     baseline_data = json_bytes(dict(Revision=revision, LocalRevision=binding["LocalRevision"], LocalReports=baselines,
         VerifiedExactTransfers=local_count, NativeEvidence=continuity_pin, Binding=pin(binding_path)))
