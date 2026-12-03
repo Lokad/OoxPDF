@@ -231,6 +231,7 @@ internal sealed partial class PptxRenderer
             double maxFontSize = 0d;
             var line = new TextLayoutLine(paragraphTextX);
             int? previousAdvanceCodePoint = null;
+            (PptxTextRunModel Source, ResolvedRunTextStyle Style, double FontSize)? pendingSoftHyphen = null;
             double pendingVisibleLeadingAdjustment = 0d;
             int trailingStartSpan = 0;
             bool trailingHasNoBreakSpace = false;
@@ -322,6 +323,15 @@ internal sealed partial class PptxRenderer
                 for (int segmentIndex = 0; segmentIndex < flowRun.Segments.Count; segmentIndex++)
                 {
                     PptxTextFlowSegment flowSegment = flowRun.Segments[segmentIndex];
+                    if (flowSegment.Kind == PptxTextFlowSegmentKind.SoftHyphen)
+                    {
+                        if (allowWrapping && frame.Orientation == PptxTextOrientation.Horizontal && line.Spans.Count > 0)
+                            pendingSoftHyphen = (modelRun, runStyle, runStyle.FontSize * flowSegment.FontScale);
+                        continue;
+                    }
+
+                    var softHyphen = pendingSoftHyphen;
+                    pendingSoftHyphen = null;
                     if (flowSegment.Kind == PptxTextFlowSegmentKind.Break)
                     {
                         CommitManualBreak(runStyle.FontSize);
@@ -555,6 +565,24 @@ internal sealed partial class PptxRenderer
                             pulledWordSpans = DetachTrailingWordSpans(line, wordStartSpan, wordLeadingSpaces, ref cursorX, ref previousAdvanceCodePoint, advanceEstimator);
                         }
 
+                        if (softHyphen is { } hyphen && pulledWordSpans is null && movedNoBreakSpans is null &&
+                            flowSegment.Kind == PptxTextFlowSegmentKind.Text &&
+                            WordContinuesOntoLine(previousAdvanceCodePoint, currentAdvanceText))
+                        {
+                            const string hyphenText = "-";
+                            await advanceEstimator.PrepareAsync(hyphen.Style.Typeface, hyphen.Style.Bold, hyphen.Style.Italic, hyphenText).ConfigureAwait(false);
+                            var (width, adjustment) = MeasureFlowText(advanceEstimator, hyphenText, previousAdvanceCodePoint, hyphen.FontSize, hyphen.Style);
+                            double endX = cursorX + Math.Max(0d, width + adjustment);
+                            if (endX <= columnStartX + effectiveTextWidth + PptxTextMetricRules.CoordinateTolerance)
+                            {
+                                TextRun hyphenRun = CreateFragmentRun(hyphenText, cursorX + adjustment, width,
+                                    hyphen.FontSize, hyphen.Style, preventCoalesce: false);
+                                line.Add(hyphen.Source, hyphenRun, endX, BuildTextAtoms(hyphenRun, advanceEstimator, null),
+                                    BuildGlyphSpan(hyphenRun, advanceEstimator, pendingVisibleLeadingAdjustment + adjustment));
+                                maxFontSize = Math.Max(maxFontSize, hyphen.FontSize);
+                            }
+                        }
+
                         double lineFontSize = ResolveLineFontSize(maxFontSize, paragraphStyle.FontSize);
                         CommitParagraphLine(lineFontSize, columnStartX, effectiveTextWidth,
                             justify: IsWordJustifiedAlignment(paragraphStyle.Alignment),
@@ -627,7 +655,8 @@ internal sealed partial class PptxRenderer
                     {
                         maxFontSize = Math.Max(maxFontSize, fragmentFontSize);
                         double textRunX = cursorX + segmentBoundaryAdjustment;
-                        TextRun textRun = new(currentSegment, textRunX, cursorY, PptxTextMetricRules.MinimumWidth(segmentIntrinsicWidth), frame.TextHeight, columnClipX, frame.TextClipY, columnClipWidth, frame.TextClipHeight, fragmentFontSize, runStyle.CharacterSpacing, runStyle.BaselineOffset, runStyle.Color, runStyle.Alpha, runStyle.Highlight, runStyle.Bold, runStyle.Italic, runStyle.Underline, runStyle.Strike, runStyle.KerningEnabled, paragraphStyle.Alignment, runStyle.Typeface, frame.TextRotationDegrees, frame.RotationCenterX, frame.RotationCenterY, FlipHorizontal: false, FlipVertical: false, flowSegment.PreventCoalesce, Outline: runStyle.Outline, StrictClip: strictClip);
+                        TextRun textRun = CreateFragmentRun(currentSegment, textRunX, segmentIntrinsicWidth,
+                            fragmentFontSize, runStyle, flowSegment.PreventCoalesce);
                         double leadingAdjustment = pendingVisibleLeadingAdjustment + segmentBoundaryAdjustment;
                         line.Add(modelRun, textRun, cursorX + segmentWidth, BuildTextAtoms(textRun, advanceEstimator, null), BuildGlyphSpan(textRun, advanceEstimator, leadingAdjustment));
                         pendingVisibleLeadingAdjustment = 0d;
@@ -678,6 +707,15 @@ internal sealed partial class PptxRenderer
             hasPlacedParagraph = true;
             paragraphLayouts.Add(new PptxTextParagraphLayout(paragraph, lineLayouts));
 
+            TextRun CreateFragmentRun(string text, double x, double width, double size, ResolvedRunTextStyle style, bool preventCoalesce) =>
+                new(text, x, cursorY, PptxTextMetricRules.MinimumWidth(width), frame.TextHeight,
+                    columnClipX, frame.TextClipY, columnClipWidth, frame.TextClipHeight, size,
+                    style.CharacterSpacing, style.BaselineOffset, style.Color, style.Alpha, style.Highlight,
+                    style.Bold, style.Italic, style.Underline, style.Strike, style.KerningEnabled, paragraphStyle.Alignment,
+                    style.Typeface, frame.TextRotationDegrees, frame.RotationCenterX, frame.RotationCenterY,
+                    FlipHorizontal: false, FlipVertical: false, PreventCoalesce: preventCoalesce,
+                    Outline: style.Outline, StrictClip: strictClip);
+
             void CommitParagraphLine(double fontSize, double textX, double textWidth, bool justify, bool distribute)
             {
                 // Office's anchor-overflow reference drops Clip two when its baseline leaves the
@@ -707,6 +745,7 @@ internal sealed partial class PptxRenderer
 
             void CommitManualBreak(double breakFontSize)
             {
+                pendingSoftHyphen = null;
                 double lineFontSize = ResolveLineFontSize(maxFontSize, breakFontSize);
                 bool leadingManualBreak = line.Spans.Count == 0;
                 bool useManualBreakFallback = (leadingManualBreak || !shapeAutoFit) && !frame.BodyProperties.CompatibleLineSpacing;

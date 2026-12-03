@@ -564,6 +564,9 @@ internal sealed partial class PptxRenderer
                 ResolvedRunTextStyle runStyle = flowRun.Style;
                 foreach (PptxTextFlowSegment segment in flowRun.Segments)
                 {
+                    if (segment.Kind == PptxTextFlowSegmentKind.SoftHyphen)
+                        continue;
+
                     if (segment.Kind == PptxTextFlowSegmentKind.Break)
                     {
                         // Flow already represents both a:br and literal line

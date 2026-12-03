@@ -152,6 +152,7 @@ internal sealed partial class PptxRenderer
         Tab,
         HiddenAdvance,
         NoBreakHiddenAdvance,
+        SoftHyphen,
         BoundaryPunctuation,
         Break
     }

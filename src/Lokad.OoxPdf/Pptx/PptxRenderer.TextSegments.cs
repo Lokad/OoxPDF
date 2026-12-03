@@ -520,6 +520,8 @@ internal sealed partial class PptxRenderer
                     builder.Clear();
                 }
 
+                yield return new PptxTextFlowSegment(string.Empty, string.Empty, PptxTextFlowSegmentKind.SoftHyphen,
+                    Draw: false, PreventCoalesce: true, FontScale: 1d);
                 nextPreventsCoalesce = true;
                 continue;
             }

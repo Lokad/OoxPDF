@@ -77,6 +77,48 @@ internal static partial class PortableRenderingTests
         PdfContentValidator.ValidatePage(physical, 0, default);
     }
 
+    public static void PptxWrappedSoftHyphenPaintsOnlyAtTheChosenBreak()
+    {
+        const string fixture = "pptx-ladder-04-soft-hyphen.pptx";
+        PdfPage wide = RenderPptxTextFixture(fixture);
+        var unbroken = ReadPaintedSourceLabel(wide, "softhyphen");
+        TestAssert.True(unbroken.All(glyph => glyph.Origin.Y == unbroken[0].Origin.Y),
+            "The original wide box retains one line without a painted soft hyphen.");
+
+        PdfPage wrapped = Render();
+        var lines = ReadPaintedSourceLabels(wrapped, ["soft-", "hyphen"]);
+        TestAssert.True(lines[0].All(glyph => glyph.Origin.Y == lines[0][0].Origin.Y) &&
+            lines[1].All(glyph => glyph.Origin.Y == lines[1][0].Origin.Y) &&
+            lines[0][0].Origin.Y - lines[1][0].Origin.Y > 20d,
+            "A wrapped soft hyphen paints at the end of the first line.");
+        var literal = ReadPaintedSourceLabels(Render("soft-"), ["soft-", "hyphen"]);
+        TestAssert.True(Math.Abs(lines[0][^1].Origin.X - literal[0][^1].Origin.X) < 0.1d &&
+            Math.Abs(lines[1][0].Origin.X - literal[1][0].Origin.X) < 0.1d,
+            "The hyphen and continuation use the same horizontal positions as the explicit control.");
+
+        PdfPage manual = Render("soft\u00AD");
+        TestAssert.Equal(Render("soft").Content, manual.Content);
+        string noWrap = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(Render(noWrap: true)).Select(show => show.Text));
+        TestAssert.Contains("soft", noWrap);
+        TestAssert.DoesNotContain("-", noWrap);
+
+        PdfPage Render(string? explicitBreakPrefix = null, bool noWrap = false) => RenderPptxTextFixture(fixture, slide =>
+        {
+            XElement shape = slide.Descendants(PresentationNamespace + "sp").Single();
+            shape.Element(PresentationNamespace + "spPr")!.Element(DrawingNamespace + "xfrm")!
+                .Element(DrawingNamespace + "ext")!.SetAttributeValue("cx", 96 * 12700);
+            if (noWrap)
+                shape.Descendants(DrawingNamespace + "bodyPr").Single().SetAttributeValue("wrap", "none");
+            if (explicitBreakPrefix is null) return;
+
+            XElement run = shape.Descendants(DrawingNamespace + "r").Single();
+            var tail = new XElement(run);
+            run.Element(DrawingNamespace + "t")!.Value = explicitBreakPrefix;
+            tail.Element(DrawingNamespace + "t")!.Value = "hyphen";
+            run.AddAfterSelf(new XElement(DrawingNamespace + "br"), tail);
+        });
+    }
+
     public static void PptxInvalidParagraphLevelsKeepShapeAndCellContent()
     {
         foreach (bool table in new[] { false, true })
