@@ -65,32 +65,56 @@ internal static partial class DocxFootnotesTests
         foreach (string kind in new[] { "footnote", "endnote" })
         {
             string fixture = "CompositionProbes/math-section-notes-" + kind + "-body";
-            var original = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false);
-            var proseInsertion = ReadInsertion(wrapReference: false);
-            CheckNoteLabels(proseInsertion, ["3", "4", "vii", "viii"]);
-            CheckNoteLabels(ReadInsertion(wrapReference: true), kind == "footnote"
+            CheckNoteLabels(ReadProse("sdt", insert: true, wrapReference: true), kind == "footnote"
                 ? ["1", "2", "3", "4"] : ["i", "ii", "iii", "iv"]);
-
             var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
                 OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
-            var expected = renderer.RenderPagesAsync(original, null, default).ToBlockingEnumerable().ToArray();
-            var actual = renderer.RenderPagesAsync(proseInsertion, null, default).ToBlockingEnumerable().ToArray();
-            TestAssert.Equal(2, actual.Length);
-            TestAssert.True(expected.Select(page => page.Content).SequenceEqual(actual.Select(page => page.Content)),
-                "A selected insertion around the same literal text preserves the page paint.");
-            TestAssert.Equal(4, actual.Sum(page => page.Annotations.Count));
-            TestAssert.True(expected.SelectMany(page => page.Annotations).SequenceEqual(actual.SelectMany(page => page.Annotations)),
-                "Each note reference retains its physical destination.");
+            foreach (string? owner in new[] { null, "sdt", "hyperlink" })
+            {
+                var proseInsertion = ReadProse(owner, insert: true);
+                CheckNoteLabels(proseInsertion, ["3", "4", "vii", "viii"]);
+                var expected = renderer.RenderPagesAsync(ReadProse(owner, insert: false), null, default).ToBlockingEnumerable().ToArray();
+                var actual = renderer.RenderPagesAsync(proseInsertion, null, default).ToBlockingEnumerable().ToArray();
+                TestAssert.Equal(2, actual.Length);
+                TestAssert.True(expected.Select(page => page.Content).SequenceEqual(actual.Select(page => page.Content)),
+                    "A selected insertion around the same literal text preserves the page paint.");
+                TestAssert.Equal(owner == "hyperlink" ? 5 : 4, actual.Sum(page => page.Annotations.Count));
+                TestAssert.True(expected.SelectMany(page => page.Annotations).SequenceEqual(actual.SelectMany(page => page.Annotations)),
+                    "Every note and hyperlink retains its physical destination.");
+            }
 
-            DocxDocument ReadInsertion(bool wrapReference) => DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false,
+            DocxDocument ReadProse(string? owner, bool insert, bool wrapReference = false) =>
+                DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false,
                 (xml, w, _) =>
                 {
-                    XElement paragraph = xml.Root!.Element(w + "body")!.Elements(w + "p").First();
+                    XElement body = xml.Root!.Element(w + "body")!;
+                    XElement paragraph = body.Elements(w + "p").First();
                     XElement run = wrapReference ? paragraph.Elements(w + "r").Single(item => item.Element(w + (kind + "Reference")) is not null)
                         : paragraph.Elements(w + "r").First();
-                    var insertion = new XElement(w + "ins", new XAttribute(w + "id", "501"), new XAttribute(w + "author", "Public Reviewer"));
-                    run.ReplaceWith(insertion);
-                    insertion.Add(run);
+                    XElement content = run;
+                    if (insert)
+                    {
+                        content = new XElement(w + "ins", new XAttribute(w + "id", "501"), new XAttribute(w + "author", "Public Reviewer"));
+                        run.ReplaceWith(content);
+                        content.Add(run);
+                    }
+                    if (owner == "sdt")
+                    {
+                        var stored = new XElement(w + "sdtContent");
+                        content.ReplaceWith(new XElement(w + "sdt", new XElement(w + "sdtPr",
+                            new XElement(w + "id", new XAttribute(w + "val", "707"))), stored));
+                        stored.Add(content);
+                    }
+                    else if (owner == "hyperlink")
+                    {
+                        const string target = "ProseOwnerTarget";
+                        var link = new XElement(w + "hyperlink", new XAttribute(w + "anchor", target));
+                        content.ReplaceWith(link);
+                        link.Add(content);
+                        body.Elements(w + "p").Last().AddFirst(new XElement(w + "bookmarkStart",
+                            new XAttribute(w + "id", "707"), new XAttribute(w + "name", target)),
+                            new XElement(w + "bookmarkEnd", new XAttribute(w + "id", "707")));
+                    }
                 });
         }
     }

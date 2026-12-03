@@ -65,8 +65,9 @@ internal sealed partial class DocxReader
             cancellationToken.ThrowIfCancellationRequested();
             if (element.Name == sectionChangeName) return result;
             if (!DocxSourceXml.IsRevisionContainer(element)) continue;
-            if (element.Parent is not { } paragraph || paragraph.Name != word + "p" ||
-                !IsSelectedCounterNeutralRevision(element))
+            if (!IsSelectedCounterNeutralRevision(element) ||
+                DocxSourceXml.FindInlineSourceOwner(element, cancellationToken, includeHyperlinks: true) is not { } paragraph ||
+                paragraph.Name != word + "p")
                 return result;
             (revisedParagraphs ??= []).Add(paragraph);
         }

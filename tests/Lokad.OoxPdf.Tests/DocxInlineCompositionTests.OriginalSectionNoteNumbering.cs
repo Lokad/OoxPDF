@@ -19,6 +19,11 @@ internal static partial class DocxInlineCompositionTests
         var expected = renderer.RenderPagesAsync(control, null, default).ToBlockingEnumerable().ToArray();
         var actual = renderer.RenderPagesAsync(revised, null, default).ToBlockingEnumerable().ToArray();
         AssertCustomMarkPaint(expected, actual, count: 1);
+        var storedDeletion = ReadWithDeletion(original, "prose", wrapInline: true);
+        TestAssert.True(AutomaticLabels(storedDeletion).SequenceEqual(["iv", "09", "10"]),
+            "Stored inline content retains the paragraph's selected note counters.");
+        var wrapped = renderer.RenderPagesAsync(storedDeletion, null, default).ToBlockingEnumerable().ToArray();
+        AssertCustomMarkPaint(expected, wrapped, count: 1);
 
         TestAssert.True(AutomaticLabels(ReadWithDeletion(original, "custom")).SequenceEqual(["iv", "09", "10"]),
             "An explicit custom reference does not consume an automatic counter in the selected Original source.");
@@ -31,7 +36,7 @@ internal static partial class DocxInlineCompositionTests
         TestAssert.True(AutomaticLabels(ReadWithDeletion(OoxPdfDocxMarkupMode.AllMarkup, "prose"))
             .SequenceEqual(["105", "106", "107"]), "Visible revision markup retains its existing section-numbering fallback.");
 
-        DocxDocument ReadWithDeletion(OoxPdfDocxMarkupMode mode, string kind, bool wrapParagraph = false) =>
+        DocxDocument ReadWithDeletion(OoxPdfDocxMarkupMode mode, string kind, bool wrapParagraph = false, bool wrapInline = false) =>
             ReadMutation(fixture, mode, false, false, (xml, w, _) =>
             {
                 string text = kind == "prose" ? "Delta public body before note " : "*";
@@ -47,14 +52,14 @@ internal static partial class DocxInlineCompositionTests
                 run.AddBeforeSelf(deletion);
                 run.Remove();
                 deletion.Add(run);
-                if (wrapParagraph)
+                if (wrapInline || wrapParagraph)
                 {
-                    var paragraph = deletion.Parent!;
+                    var owner = wrapInline ? deletion : deletion.Parent!;
                     var content = new XElement(w + "sdtContent");
-                    paragraph.ReplaceWith(new XElement(w + "sdt",
+                    owner.ReplaceWith(new XElement(w + "sdt",
                         new XElement(w + "sdtPr", new XElement(w + "id", new XAttribute(w + "val", "445")),
                             new XElement(w + "richText")), content));
-                    content.Add(paragraph);
+                    content.Add(owner);
                 }
             });
 

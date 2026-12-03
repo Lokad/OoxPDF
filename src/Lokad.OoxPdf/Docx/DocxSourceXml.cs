@@ -80,8 +80,8 @@ internal static class DocxSourceXml
         XElement? authoredStory, CancellationToken token)
     {
         var name = WordprocessingNamespace + (kind == DocxRevisionKind.MoveFrom ? "moveFrom" : "moveTo");
-        XElement? scope = FindInlineMoveScope(start, token);
-        if (scope is null || !ReferenceEquals(scope, FindInlineMoveScope(end, token)))
+        XElement? scope = FindInlineSourceOwner(start, token);
+        if (scope is null || !ReferenceEquals(scope, FindInlineSourceOwner(end, token)))
             return DocxInlineMoveOwnership.Unresolved;
         IReadOnlySet<(XName Name, string Id)>? pairedOwners = null;
         bool hasOwner = false, hasOtherContent = false;
@@ -135,17 +135,17 @@ internal static class DocxSourceXml
         }
     }
 
-    private static XElement? FindInlineMoveScope(XElement marker, CancellationToken token)
+    public static XElement? FindInlineSourceOwner(XElement element, CancellationToken token, bool includeHyperlinks = false)
     {
-        // Formatting and revision owners remain boundaries. Only stored
-        // content in transparent containers shares the surrounding scope.
-        XElement? scope = marker.Parent;
-        while (scope is not null && IsTransparentInlineContainer(scope))
+        // Only stored content shares the surrounding owner.
+        XElement? scope = element.Parent;
+        while (scope is not null && (IsTransparentInlineContainer(scope) ||
+            includeHyperlinks && scope.Name == WordprocessingNamespace + "hyperlink"))
         {
             token.ThrowIfCancellationRequested();
-            if (!IsStoredChild(scope, marker)) return null;
-            marker = scope;
-            scope = marker.Parent;
+            if (!IsStoredChild(scope, element)) return null;
+            element = scope;
+            scope = element.Parent;
         }
         return scope;
     }
