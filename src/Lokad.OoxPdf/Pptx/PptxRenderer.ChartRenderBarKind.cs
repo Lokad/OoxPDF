@@ -368,6 +368,8 @@ internal sealed partial class PptxRenderer
                         linePlot.Series, lineOptions,
                         theme, colorMap, linePalette, barStyleId, themeWidth: null,
                         pointColors: false, context.CancellationToken);
+                    // Composed line points and their labels share the column centers.
+                    const bool linePointsOnTickMarks = false;
                     RenderLineChart(
                         graphics,
                         chartLayout.PlotAreaBox,
@@ -379,7 +381,7 @@ internal sealed partial class PptxRenderer
                         axesStyle with { ValueAxisVisible = false, CategoryAxisVisible = false },
                         ChartShapeStyle.Empty,
                         lineValueExtents,
-                        categoryPointsOnTickMarks: false,
+                        linePointsOnTickMarks,
                         ReadSceneChartTextStyle(theme, sceneChart, categoryAxis.SceneAxis, fallbackFontSize: PptxChartMetricRules.CategoryAxisFallbackFontSize, chartStyleRole: "categoryAxis").FontSize, barStyleId, context: context);
                     await RenderCategoryPointDataLabelsAsync(
                         theme,
@@ -391,9 +393,7 @@ internal sealed partial class PptxRenderer
                         lineSeriesVectors,
                         lineValueExtents,
                         lineValueAxisOptions.Reversed,
-                        // Preserve the composed-chart label fallback until its
-                        // secondary-axis/category contract is independently qualified.
-                        categoryPointsOnTickMarks: true,
+                        linePointsOnTickMarks,
                         lineSeriesStrokes,
                         lineMarkerStyles,
                         ReadSceneDataLabelOptions(sceneChart, linePlot),

@@ -19362,6 +19362,7 @@
   ],
   "pptx-composed-axis-identity": [
     "=PptxComposedLineKeepsItsOwnMarkerAndLegendColors",
+    "=PptxComposedLineLabelsTrackTheirMarkers",
     "PptxChartAxisNumericSpellingsPreserveScaleAndGeometry",
     "PptxChartAxisIdentityPreservesRawAndMalformedRecovery",
       "PortableRenderingComposedPlotsShareOnePrimaryAxisLabelStrip",

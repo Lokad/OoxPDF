@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
@@ -8,6 +9,47 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PptxChartLabelDefaultsTests
 {
+    public static void PptxComposedLineLabelsTrackTheirMarkers()
+    {
+        string cases = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "ComposedAxes"));
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        foreach (string source in new[] { "shared-column-line", "distinct-secondary" })
+        {
+            var parts = PptxInheritanceFixture.ReadParts(Path.Combine(cases, source + ".pptx"));
+            string[] values = [];
+            PptxInheritanceFixture.Edit(parts, "ppt/charts/chart1.xml", xml =>
+            {
+                var line = xml.Descendants(c + "lineChart").Single();
+                values = line.Element(c + "ser")!.Element(c + "val")!.Descendants(c + "v")
+                    .Select(value => value.Value).ToArray();
+                line.Element(c + "axId")!.AddBeforeSelf(new XElement(c + "dLbls",
+                    new XElement(c + "dLblPos", new XAttribute("val", "ctr")),
+                    new XElement(c + "showLegendKey", new XAttribute("val", 0)),
+                    new XElement(c + "showVal", new XAttribute("val", 1)),
+                    new XElement(c + "showCatName", new XAttribute("val", 0)),
+                    new XElement(c + "showSerName", new XAttribute("val", 0))));
+            });
+            PptxInheritanceFixture.WithDeck(parts, (document, package) =>
+            {
+                PdfPage page = new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                    .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+                // Both retained Office charts use the same red diamonds. A
+                // diamond's first vertex has its center's horizontal origin.
+                double[] markerX = Regex.Matches(page.Content, @"0\.753 0\.314 0\.302 rg\s+([0-9.]+) [0-9.]+ m")
+                    .Select(match => double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)).ToArray();
+                TestAssert.Equal(8, markerX.Length);
+                TestAssert.Equal(markerX.Length, values.Length);
+                var labels = PortableRenderingTests.ReadPaintedSourceLabels(page, values, fontPrefix: "CLD");
+                for (int i = 0; i < values.Length; i++)
+                {
+                    double labelX = (labels[i].Min(glyph => glyph.Ink.X) + labels[i].Max(glyph => glyph.Ink.X + glyph.Ink.Width)) / 2d;
+                    TestAssert.True(Math.Abs(labelX - markerX[i]) < 1d,
+                        $"The visible value {values[i]} is centered on its line marker in {source}.");
+                }
+            });
+        }
+    }
+
     public static void PptxSceneRetainsNestedPointMarkerSourceAndDefaultState()
     {
         string[] markers = ["", "<c:spPr/>", "<c:symbol val=\"square\"/><c:spPr><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></c:spPr>",
