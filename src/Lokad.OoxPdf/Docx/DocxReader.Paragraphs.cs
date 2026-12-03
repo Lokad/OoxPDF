@@ -2097,17 +2097,25 @@ internal sealed partial class DocxReader
             argument = argument[length..].TrimStart();
         }
 
-        // ScreenTips, HTML target frames and MERGEFORMAT preserve the link destination.
+        // ScreenTips, window options and MERGEFORMAT preserve the link destination.
         string? bookmark = null;
         bool hasScreenTip = false;
         bool hasTargetFrame = false;
         bool hasMergeFormat = false;
         while (!argument.IsEmpty)
         {
-            if (argument.Length <= 2 || argument[0] != '\\' || !char.IsWhiteSpace(argument[2]))
+            if (argument.Length < 2 || argument[0] != '\\' ||
+                (argument.Length > 2 && !char.IsWhiteSpace(argument[2])))
                 return null;
             char option = argument[1];
             argument = argument[2..].TrimStart();
+            if (option is 'n' or 'N')
+            {
+                if (hasTargetFrame) return null;
+                hasTargetFrame = true;
+                continue;
+            }
+
             int end = ReadLinkOperandLength(argument);
             if (end == 0) return null;
 
