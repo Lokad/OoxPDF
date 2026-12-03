@@ -154,6 +154,102 @@ internal static class DocxConditionalTableStyleTests
             new XAttribute(W + "type", name), new XElement(W + "tcPr", AlignmentProperty("vAlign", alignment)));
     }
 
+    public static void DocxConditionalTableCellMarginsApplyAcrossRowAndRespectDirectOverrides()
+    {
+        string source = TestFixtures.PublicCasePath("docx-omml-table-frame-align-center.docx");
+        TestAssert.Equal("0E7BB19F6A84C071CD5FF1F7332496AA1452965393A125E9FB2B8A0D50219AFF",
+            Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(source))));
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            foreach (bool reset in new[] { false, true })
+            {
+                var direct = ReadMargins(mode, conditional: false, reset: reset);
+                var conditional = ReadMargins(mode, conditional: true, reset: reset);
+                var cells = conditional.Tables.Single().Rows.Single().Cells;
+                TestAssert.Equal(72d, cells[0].Margins.LeftPoints);
+                TestAssert.Equal(reset ? 0d : 72d, cells[1].Margins.LeftPoints);
+                TestAssert.Equal(5.4d, cells[1].Margins.RightPoints);
+
+                PdfPage expected = renderer.RenderPagesAsync(direct, null, default).ToBlockingEnumerable().Single();
+                PdfPage actual = renderer.RenderPagesAsync(conditional, null, default).ToBlockingEnumerable().Single();
+                TestAssert.True(DocxCommentsTests.ReadEmbeddedGlyphTextShows(actual, usePageCoordinates: true,
+                    honorActualText: false, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal)).Any(),
+                    "The formula remains visible after applying conditional margins.");
+                TestAssert.Equal(expected.Content, actual.Content);
+            }
+        }
+
+        var overrides = ReadMargins(OoxPdfDocxMarkupMode.Final, conditional: true, reset: false,
+            directTableStart: "240", directRowStart: "360").Tables.Single().Rows.Single().Cells;
+        TestAssert.Equal(18d, overrides[0].Margins.LeftPoints);
+        TestAssert.Equal(18d, overrides[1].Margins.LeftPoints);
+        var tableOverride = ReadMargins(OoxPdfDocxMarkupMode.Final, conditional: true, reset: false,
+            directTableStart: "240").Tables.Single().Rows.Single().Cells;
+        TestAssert.Equal(12d, tableOverride[0].Margins.LeftPoints);
+        TestAssert.Equal(12d, tableOverride[1].Margins.LeftPoints);
+        var equivalent = ReadMargins(OoxPdfDocxMarkupMode.Final, conditional: true, reset: false,
+            lastColumnStart: "72pt").Tables.Single().Rows.Single().Cells;
+        TestAssert.Equal(72d, equivalent[1].Margins.LeftPoints);
+        var conflicting = ReadMargins(OoxPdfDocxMarkupMode.Final, conditional: true, reset: false,
+            lastColumnStart: "480").Tables.Single().Rows.Single().Cells;
+        TestAssert.Equal(6d, conflicting[0].Margins.LeftPoints);
+        TestAssert.Equal(6d, conflicting[1].Margins.LeftPoints);
+        TestAssert.Equal(9d, conflicting[0].Margins.TopPoints);
+        TestAssert.Equal(9d, conflicting[1].Margins.TopPoints);
+
+        DocxDocument ReadMargins(OoxPdfDocxMarkupMode mode, bool conditional, bool reset,
+            string? directTableStart = null, string? directRowStart = null, string? lastColumnStart = null) =>
+            Read(source, (document, styles) =>
+            {
+                const string styleId = "RowMarginProbe";
+                XElement table = document.Descendants(W + "tbl").Single();
+                XElement tableProperties = table.Element(W + "tblPr")!;
+                XElement tableMargins = tableProperties.Element(W + "tblCellMar")!;
+                tableMargins.Element(W + "left")!.Remove();
+                if (directTableStart is not null) tableMargins.Add(Margin("start", directTableStart));
+                if (lastColumnStart is not null) tableMargins.Element(W + "top")!.Remove();
+                tableProperties.AddFirst(AlignmentProperty("tblStyle", styleId));
+                tableProperties.Add(new XElement(W + "tblLook",
+                    new XAttribute(W + "firstColumn", "1"), new XAttribute(W + "lastColumn", lastColumnStart is null ? "0" : "1"),
+                    new XAttribute(W + "firstRow", "0"), new XAttribute(W + "lastRow", "0"),
+                    new XAttribute(W + "noHBand", "1"), new XAttribute(W + "noVBand", "1")));
+
+                XElement row = table.Element(W + "tr")!;
+                if (!conditional || directRowStart is not null)
+                    row.AddFirst(new XElement(W + "tblPrEx",
+                        new XElement(W + "tblCellMar", Margin("start", directRowStart ?? "1440"))));
+                XElement rightCell = row.Elements(W + "tc").Last().Element(W + "tcPr")!;
+                rightCell.Element(W + "vAlign")!.Remove();
+                if (reset) rightCell.Add(new XElement(W + "tcMar", Margin("start", "0")));
+
+                var firstCol = new XElement(W + "tcPr", AlignmentProperty("vAlign", "center"));
+                if (conditional)
+                    firstCol.Add(new XElement(W + "tcMar", Margin("start", "1440"),
+                        lastColumnStart is null ? null : Margin("top", "180")));
+                var style = new XElement(W + "style", new XAttribute(W + "type", "table"),
+                    new XAttribute(W + "styleId", styleId), new XAttribute(W + "customStyle", "1"),
+                    new XElement(W + "tblPr", new XElement(W + "tblCellMar", Margin("start", "120"))),
+                    Region("firstCol", firstCol));
+                if (lastColumnStart is not null)
+                    style.Add(Region("lastCol", new XElement(W + "tcPr",
+                        new XElement(W + "tcMar", Margin("start", lastColumnStart)))));
+                styles.Root!.Add(style);
+            }, mode);
+
+        static XElement Margin(string side, string value) =>
+            new(W + side, new XAttribute(W + "w", value), new XAttribute(W + "type", "dxa"));
+
+        static XElement AlignmentProperty(string name, string value) =>
+            new(W + name, new XAttribute(W + "val", value));
+
+        static XElement Region(string name, XElement properties) =>
+            new(W + "tblStylePr", new XAttribute(W + "type", name), properties);
+    }
+
     private static void AssertOfficeFills(DocxDocument document, JsonElement control)
     {
         var expected = control.GetProperty("Fills");
@@ -166,7 +262,8 @@ internal static class DocxConditionalTableStyleTests
         TestAssert.Equal(expected.EnumerateObject().Count(), count);
     }
 
-    private static DocxDocument Read(string path, Action<XDocument, XDocument>? transform = null)
+    private static DocxDocument Read(string path, Action<XDocument, XDocument>? transform = null,
+        OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final)
     {
         string? temporary = null;
         try
@@ -189,7 +286,7 @@ internal static class DocxConditionalTableStyleTests
             }
             using var stream = File.OpenRead(path);
             var package = OoxPackage.Open(stream, default);
-            return new DocxReader().Read(package, null, default, OoxPdfDocxMarkupMode.Final);
+            return new DocxReader().Read(package, null, default, mode);
         }
         finally { if (temporary is not null) File.Delete(temporary); }
     }

@@ -153,10 +153,14 @@ internal sealed partial class DocxReader
             // the source-order restriction on inheriting table properties.
             if (type is not (null or "wholeTable"))
             {
+                XElement? cellProperties = region.Element(WordprocessingNamespace + "tcPr");
                 conditional[type] = new(
-                    ReadTableCellStyle(region.Element(WordprocessingNamespace + "tcPr"),
+                    ReadTableCellStyle(cellProperties,
                         region.Element(WordprocessingNamespace + "pPr"),
-                        region.Element(WordprocessingNamespace + "rPr"), runThemeColors),
+                        region.Element(WordprocessingNamespace + "rPr"), runThemeColors) with
+                    {
+                        Margins = ReadTableCellMargins(cellProperties)
+                    },
                     ReadTableRowStyle(region.Element(WordprocessingNamespace + "trPr")));
             }
         }
@@ -348,10 +352,12 @@ internal sealed partial class DocxReader
         int rowCount,
         int cellCount,
         bool leadingRowEmphasis,
-        out string? conditionalVerticalAlignment)
+        out string? conditionalVerticalAlignment,
+        out DocxTableCellMargins conditionalMargins)
     {
         DocxTableCellStyle resolved = tableStyle.Cell;
         conditionalVerticalAlignment = null;
+        conditionalMargins = DocxTableCellMargins.Empty;
         IEnumerable<string> regions = conditionalFormat?.IsDefined == true
             ? EnumerateTableStyleRegions(conditionalFormat)
             : EnumerateTableStyleRegions(tableLook, tableStyle.Table.RowBandSize, tableStyle.Table.ColumnBandSize, rowIndex, cellIndex, rowCount, cellCount, tableStyle.ConditionalRegions.ContainsKey("firstRow"), tableStyle.ConditionalRegions.ContainsKey("firstCol"), tableStyle.ConditionalRegions.ContainsKey("lastRow"), tableStyle.ConditionalRegions.ContainsKey("lastCol"), leadingRowEmphasis);
@@ -368,6 +374,8 @@ internal sealed partial class DocxReader
             {
                 resolved = resolved.Merge(style.Cell);
                 conditionalVerticalAlignment = style.Cell.VerticalAlignmentValue ?? conditionalVerticalAlignment;
+                if (style.Cell.Margins != DocxTableCellMargins.Empty)
+                    conditionalMargins = style.Cell.Margins.Merge(conditionalMargins);
             }
         }
 

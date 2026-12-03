@@ -97,6 +97,10 @@ internal sealed partial class DocxReader
         bool anchorsStyleGrid = isCustomStyle && !hasAuthoredIndent;
         double? resolvedTableIndentPoints = tableIndent is not null
             ? ReadDxaWidth(tableIndent, allowNegativeMeasure: true) : tableStyle.Table.IndentPoints;
+        // Intrinsic styles without a compatibility mode can pin text through
+        // the first cell's effective padding. Explicit margins still replace it.
+        bool pinTextToMargin = !isCustomStyle && !useLegacyTableGrid && (resolvedTableIndentPoints ?? 0d) == 0d &&
+            (tableStyle.Cell.Margins.LeftPoints ?? 0d) > 0d;
         bool hasExplicitGrid = parts.Any(part => part.Grid.Length != 0);
         IReadOnlyList<double> columns = parts[0].Grid;
         int[][]? gridMappings = null;
@@ -154,7 +158,8 @@ internal sealed partial class DocxReader
                 AddRevision(rowRevisions, rowElement.Revision);
                 AddRevisions(rowRevisions, ReadPropertyChangeRevisions(rowProperties));
                 DocxTableCellMargins rowExceptionMargins = ReadDefaultCellMargins(rowExceptions);
-                DocxTableCellMargins rowInheritedMargins = rowExceptionMargins.Merge(partMargins.Merge(tableStyle.Cell.Margins));
+                DocxTableCellMargins directRowMargins = rowExceptionMargins.Merge(partMargins);
+                DocxTableCellMargins rowInheritedMargins = directRowMargins.Merge(tableStyle.Cell.Margins);
                 if (sourceIndex != 0) AddRevisions(rowRevisions, part.PropertyRevisions);
                 var cells = new List<DocxTableCell>();
                 DocxTableSourceRow sourceRow = joinedRows is null
@@ -172,6 +177,19 @@ internal sealed partial class DocxReader
                 int followingCell = 0;
                 string? rowConditionalVerticalAlignment = null;
                 bool conflictingConditionalVerticalAlignment = false;
+                (double? Points, string? Value, bool Conflict) conditionalTop = default, conditionalRight = default,
+                    conditionalBottom = default, conditionalLeft = default;
+                (DocxTableCellMargins Margins, DocxTableCellMargins? GridAnchor) ResolveCellMargins(XElement? properties)
+                {
+                    DocxTableCellMargins margins = ReadTableCellMargins(properties).Merge(rowInheritedMargins);
+                    // Cell-local padding owns its content inset. Without inherited
+                    // padding or authored indentation, keep the containing grid origin.
+                    bool anchorsCellGrid = !hasAuthoredIndent &&
+                        rowInheritedMargins.LeftPoints is null && rowInheritedMargins.LeftValue is null;
+                    return (margins, anchorsStyleGrid || anchorsCellGrid
+                        ? DocxTableCellMargins.Empty with { LeftPoints = 0d, RightPoints = 0d }
+                        : pinTextToMargin ? margins : null);
+                }
                 // An end inside this cell can close an interval deferred to a
                 // later one. A bookmark already placed in this cell keeps its target.
                 Action<string> recordCellBookmarkEnd = id =>
@@ -202,11 +220,19 @@ internal sealed partial class DocxReader
                     AddRevisions(cellRevisions, ReadPropertyChangeRevisions(cellProperties));
                     DocxTableCellConditionalFormat? conditionalFormat = ReadTableConditionalFormat(cellProperties);
                     DocxTableCellStyle conditionalStyle = ResolveTableCellStyle(tableStyle, rowLook, conditionalFormat,
-                        rowIndex, cellIndex, rowCount, cellElements.Count, leadingRowEmphasis, out string? conditionalVerticalAlignment);
+                        rowIndex, cellIndex, rowCount, cellElements.Count, leadingRowEmphasis,
+                        out string? conditionalVerticalAlignment, out DocxTableCellMargins conditionalMargins);
                     if (conditionalVerticalAlignment is not null)
                     {
                         rowConditionalVerticalAlignment ??= conditionalVerticalAlignment;
                         conflictingConditionalVerticalAlignment |= rowConditionalVerticalAlignment != conditionalVerticalAlignment;
+                    }
+                    if (conditionalMargins != DocxTableCellMargins.Empty)
+                    {
+                        AddConditionalMargin(ref conditionalTop, conditionalMargins.TopPoints, conditionalMargins.TopValue);
+                        AddConditionalMargin(ref conditionalRight, conditionalMargins.RightPoints, conditionalMargins.RightValue);
+                        AddConditionalMargin(ref conditionalBottom, conditionalMargins.BottomPoints, conditionalMargins.BottomValue);
+                        AddConditionalMargin(ref conditionalLeft, conditionalMargins.LeftPoints, conditionalMargins.LeftValue);
                     }
                     followingCell = cellIndex + 1;
                     IReadOnlyList<DocxBodyElement> cellBodyElements = ReadTableCellBodyElements(
@@ -264,22 +290,7 @@ internal sealed partial class DocxReader
                         cellIndex,
                         rowCount,
                         cellElements.Count);
-                    DocxTableCellMargins inheritedMargins = rowInheritedMargins.Merge(conditionalStyle.Margins);
-                    DocxTableCellMargins margins = ReadTableCellMargins(cellProperties).Merge(inheritedMargins);
-                    DocxTableCellMargins styleMargins = tableStyle.Cell.Margins.Merge(conditionalStyle.Margins);
-                    // Without compat, an intrinsic style pins text through the first
-                    // cell's effective padding. Table, row and cell declarations replace
-                    // style padding for both that grid anchor and the content offset.
-                    bool pinTextToMargin = !isCustomStyle && !useLegacyTableGrid && (resolvedTableIndentPoints ?? 0d) == 0d && (styleMargins.LeftPoints ?? 0d) > 0d;
-                    // Cell-local padding owns its content inset, not an inherited
-                    // table text anchor. With neither inherited left margin nor
-                    // authored indentation, retain the containing grid origin.
-                    // Explicit zero indentation keeps its existing text anchor.
-                    bool anchorsCellGrid = !hasAuthoredIndent &&
-                        inheritedMargins.LeftPoints is null && inheritedMargins.LeftValue is null;
-                    DocxTableCellMargins? gridAnchorMargins = anchorsStyleGrid || anchorsCellGrid
-                        ? DocxTableCellMargins.Empty with { LeftPoints = 0d, RightPoints = 0d }
-                        : pinTextToMargin ? margins : null;
+                    var (margins, gridAnchorMargins) = ResolveCellMargins(cellProperties);
                     int gridSpan = gridMappings is null ? sourceSpan : Math.Max(1,
                         gridMappings[sourceIndex][nextSourceColumn] - gridMappings[sourceIndex][sourceColumn]);
                     string? mergeValue = (string?)verticalMerge?.Attribute(WordprocessingNamespace + "val");
@@ -329,18 +340,35 @@ internal sealed partial class DocxReader
                     });
                 }
 
-                // Word applies conditional vAlign to the whole row. Keep the existing
-                // per-cell cascade when different cells resolve conflicting conditions.
-                if (!conflictingConditionalVerticalAlignment && cells.Count > 1 &&
-                    rowConditionalVerticalAlignment is "top" or "center" or "bottom")
+                // Word applies conditional tcMar and vAlign to the entire row.
+                // Where cells disagree, keep the existing fallback for that property.
+                bool applyConditionalMargins = conditionalTop.Points.HasValue || conditionalRight.Points.HasValue ||
+                    conditionalBottom.Points.HasValue || conditionalLeft.Points.HasValue;
+                if (applyConditionalMargins)
+                {
+                    var conditionalRowMargins = new DocxTableCellMargins(
+                        conditionalTop.Points, conditionalRight.Points, conditionalBottom.Points, conditionalLeft.Points,
+                        conditionalTop.Value, conditionalRight.Value, conditionalBottom.Value, conditionalLeft.Value);
+                    rowInheritedMargins = directRowMargins.Merge(conditionalRowMargins.Merge(tableStyle.Cell.Margins));
+                }
+                bool applyConditionalAlignment = !conflictingConditionalVerticalAlignment && cells.Count > 1 &&
+                    rowConditionalVerticalAlignment is "top" or "center" or "bottom";
+                if (applyConditionalMargins || applyConditionalAlignment)
                 {
                     for (int cellIndex = 0; cellIndex < cells.Count; cellIndex++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        if (cells[cellIndex].VerticalAlignmentValue == rowConditionalVerticalAlignment) continue;
+                        DocxTableCell cell = cells[cellIndex];
                         XElement? properties = cellElements[cellIndex].Scope.Element.Element(WordprocessingNamespace + "tcPr");
-                        if (ReadDirectCellVerticalAlignment(properties) is null)
-                            cells[cellIndex] = cells[cellIndex] with { VerticalAlignmentValue = rowConditionalVerticalAlignment };
+                        if (applyConditionalAlignment && cell.VerticalAlignmentValue != rowConditionalVerticalAlignment &&
+                            ReadDirectCellVerticalAlignment(properties) is null)
+                            cell = cell with { VerticalAlignmentValue = rowConditionalVerticalAlignment };
+                        if (applyConditionalMargins)
+                        {
+                            var (margins, gridAnchorMargins) = ResolveCellMargins(properties);
+                            cell = cell with { Margins = margins, GridAnchorMargins = gridAnchorMargins };
+                        }
+                        cells[cellIndex] = cell;
                     }
                 }
 
@@ -813,7 +841,17 @@ internal sealed partial class DocxReader
     private static DocxTableCellMargins ReadTableCellMargins(XElement? cellProperties)
     {
         XElement? margins = cellProperties?.Element(WordprocessingNamespace + "tcMar");
-        return ReadCellMargins(margins);
+        return margins is null ? DocxTableCellMargins.Empty : ReadCellMargins(margins);
+    }
+
+    private static void AddConditionalMargin(ref (double? Points, string? Value, bool Conflict) margin,
+        double? points, string? value)
+    {
+        if (points is null || margin.Conflict) return;
+        if (margin.Points is null)
+            margin = (points, value, false);
+        else if (margin.Points != points)
+            margin = (null, null, true);
     }
 
     private static DocxTableCellMargins ReadDefaultCellMargins(XElement? tableProperties)

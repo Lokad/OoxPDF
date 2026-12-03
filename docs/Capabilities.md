@@ -69,6 +69,9 @@ cell borders authored as `start` or `end`. Mixed row alignment, joined table
 fragments and right-to-left table layout remain approximate.
 A single effective conditional vertical alignment applies across its table row.
 Direct cell alignment takes precedence. Conflicting conditions resolve per cell.
+Conditional cell margins also apply across their row when the selected styles
+agree for that side. Direct margins take precedence, including explicit zero.
+Competing conditional values fall back to the row's existing margin for that side.
 The first row's width exception sets the table's preferred width. A zero
 preferred width uses automatic sizing.
 Standalone tables also apply the first row's indent and fixed-layout exceptions
