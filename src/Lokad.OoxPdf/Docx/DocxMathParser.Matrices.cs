@@ -40,7 +40,8 @@ internal static partial class DocxMathParser
                     case "cSp": minimumWidth = parsed; break;
                     case "cGp": gapValue = parsed; valid &= number <= ushort.MaxValue; break;
                     case "cGpRule": gapRule = parsed; valid &= number <= 4; break;
-                    default: valid &= number == 0; break; // Nondefault row spacing remains unqualified.
+                    // The single-spacing rule ignores the validated rSp amount.
+                    case "rSpRule": valid &= number == 0; break;
                 }
             }
             else if (property.Name == MathNamespace + "plcHide")

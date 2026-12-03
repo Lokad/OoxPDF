@@ -64,7 +64,7 @@ internal static partial class DocxMathTests
                 TestAssert.True(!matrix.HasUnsupportedProperties && RowText(matrix.Rows.Single().Cells.Single()) == "x",
                     "Equivalent zero scalar spellings and val-less defaults share existing spacing semantics.");
             }
-            string unsupported = name switch { "rSp" or "rSpRule" => "1", "cGpRule" => "5", "cGp" => "65536", _ => "12pt" };
+            string unsupported = name switch { "rSpRule" => "1", "cGpRule" => "5", "cGp" => "65536", _ => "12pt" };
             foreach (string bad in new[] { $"<m:{name} m:val='{unsupported}'/>", $"<m:{name} m:val='-1'/>", $"<m:{name} m:val='4294967296'/>",
                 $"<m:{name} m:val=''/>", $"<m:{name} m:val='future'/>", $"<m:{name} extra='1'/>", $"<m:{name}><m:future/></m:{name}>",
                 $"<m:{name}>stray</m:{name}>", $"<m:{name}/><m:{name}/>", $"<x:{name} xmlns:x='urn:future'/>" })
@@ -74,9 +74,14 @@ internal static partial class DocxMathTests
                     "Unsupported row values/units, malformed, duplicate and foreign declarations retain the operand and complete fallback.");
             }
         }
-        var combined = Read("<m:cGpRule/><m:cGp m:val='0'/><m:cSp/><m:rSpRule m:val='0'/><m:rSp/>");
-        TestAssert.True(!combined.HasUnsupportedProperties && DocxMathLayout.TryGetRuns(new(new([combined]), 0, 0, true, null, null), default, out _),
-            "All default declarations can coexist without introducing a second layout profile.");
+        foreach (string rule in new[] { "", "<m:rSpRule m:val='0'/>" })
+        {
+            var combined = Read("<m:cGpRule/><m:cGp m:val='0'/><m:cSp/>" + rule + "<m:rSp m:val='120'/>");
+            TestAssert.True(!combined.HasUnsupportedProperties && DocxMathLayout.TryGetRuns(new(new([combined]), 0, 0, true, null, null), default, out _),
+                "A row spacing amount has no effect under implicit or explicit single spacing.");
+        }
+        TestAssert.True(Read("<m:rSpRule m:val='3'/><m:rSp m:val='120'/>").HasUnsupportedProperties,
+            "An active exact row spacing still requires fallback.");
     }
 
     public static void DocxMathMatrixBaseJustificationRetainsDefaultsAndInvalidSource()
