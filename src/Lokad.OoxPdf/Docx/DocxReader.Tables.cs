@@ -966,9 +966,14 @@ internal sealed partial class DocxReader
             return [];
         }
 
+        // Word ignores physical edge aliases beside their logical equivalents in the same border owner.
+        bool hasStart = borders.Element(WordprocessingNamespace + "start") is not null;
+        bool hasEnd = borders.Element(WordprocessingNamespace + "end") is not null;
         return borders
             .Elements()
-            .Where(border => border.Name.Namespace == WordprocessingNamespace)
+            .Where(border => border.Name.Namespace == WordprocessingNamespace &&
+                (!hasStart || border.Name.LocalName != "left") &&
+                (!hasEnd || border.Name.LocalName != "right"))
             .Select(border => new DocxTableCellBorder(
                 border.Name.LocalName,
                 (string?)border.Attribute(WordprocessingNamespace + "val"),
@@ -1006,10 +1011,7 @@ internal sealed partial class DocxReader
             {
                 string? physicalEdge = border.Edge.Equals("start", StringComparison.OrdinalIgnoreCase) ? "left"
                     : border.Edge.Equals("end", StringComparison.OrdinalIgnoreCase) ? "right" : null;
-                // Preserve physical spelling priority within this layer and
-                // retain the winning declaration's authored token.
-                if (physicalEdge is null || DocxTableBorderGeometry.Find(borders, physicalEdge) is null)
-                    resolved[physicalEdge ?? border.Edge] = border;
+                resolved[physicalEdge ?? border.Edge] = border;
             }
         }
     }
