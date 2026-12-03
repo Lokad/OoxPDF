@@ -167,7 +167,27 @@ internal static class DocxSectionNavigationTests
         });
     }
 
-    public static void DocxRomanSectionNumbersKeepInheritedFooterAndPhysicalPageOwners()
+    public static void DocxRomanSectionNumbersKeepInheritedFooterAndPhysicalPageOwners() =>
+        CheckFormattedSectionNumbers(("lowerRoman", 3, "iii"), ("upperRoman", 7, "VII"));
+
+    public static void DocxAlphabeticSectionNumbersKeepInheritedFooterAndPhysicalPageOwners() =>
+        CheckFormattedSectionNumbers(("lowerLetter", 28, "bb"), ("upperLetter", 52, "ZZ"));
+
+    public static void DocxAlphabeticPageFieldsKeepRepeatedFolioLengthBounded()
+    {
+        var field = new DocxTextRun("{PAGE}", 11, null, false, false, false, null, null)
+        {
+            FieldKind = DocxFieldKind.Page
+        };
+        var lastLetterFolio = new DocxPageNumber(832, Format: DocxCounterFormat.AlphabeticUpper);
+        TestAssert.Equal(new string('Z', 32), DocxFieldText.Resolve(field, field.Text, lastLetterFolio, null));
+        TestAssert.Equal("833", DocxFieldText.Resolve(field, field.Text, lastLetterFolio with { Physical = 833 }, null));
+        TestAssert.Equal("0", DocxFieldText.Resolve(field, field.Text, lastLetterFolio with { Physical = 1, Offset = -1 }, null));
+    }
+
+    private static void CheckFormattedSectionNumbers(
+        (string Format, int Start, string Folio) firstNumbering,
+        (string Format, int Start, string Folio) secondNumbering)
     {
         foreach (var mode in Modes)
         WithMutation("two-title", (parts, xml) =>
@@ -183,23 +203,23 @@ internal static class DocxSectionNavigationTests
                 section.Element(W + "titlePg")?.Remove();
                 section.Elements(W + "footerReference").Remove();
             }
-            first.Add(new XElement(W + "pgNumType", new XAttribute(W + "fmt", "lowerRoman"), new XAttribute(W + "start", 3)));
-            second.Add(new XElement(W + "pgNumType", new XAttribute(W + "fmt", "upperRoman"), new XAttribute(W + "start", 7)));
+            first.Add(new XElement(W + "pgNumType", new XAttribute(W + "fmt", firstNumbering.Format), new XAttribute(W + "start", firstNumbering.Start)));
+            second.Add(new XElement(W + "pgNumType", new XAttribute(W + "fmt", secondNumbering.Format), new XAttribute(W + "start", secondNumbering.Start)));
             first.AddFirst(new XElement(W + "footerReference", new XAttribute(W + "type", "default"),
-                new XAttribute(R + "id", "roman-footer")));
-            AddStoryPart(parts, "roman-footer", "footer", new XElement(W + "ftr",
+                new XAttribute(R + "id", "formatted-footer")));
+            AddStoryPart(parts, "formatted-footer", "footer", new XElement(W + "ftr",
                 new XElement(W + "p", RunText("FOLIO "), Field("PAGE"), RunText(" OF "), Field("NUMPAGES"))));
             foreach (var paragraph in paragraphs)
                 paragraph.Add(RunText(" PAGE "), Field("PAGE"), RunText(" OVERRIDE "), Field(@"PAGE \* Arabic"), RunText(" END"));
-            LinkToSection(paragraphs[0], paragraphs[1], "RomanPhysicalTarget");
+            LinkToSection(paragraphs[0], paragraphs[1], "FormattedPhysicalTarget");
         }, path =>
         {
             PdfPage[] pages = Render(path, mode);
             TestAssert.Equal(2, pages.Length);
-            TestAssert.Contains("PAGE iii OVERRIDE 3 END", Text(pages[0]));
-            TestAssert.Contains("PAGE VII OVERRIDE 7 END", Text(pages[1]));
-            TestAssert.Contains("FOLIO iii OF 2", Text(pages[0]));
-            TestAssert.Contains("FOLIO VII OF 2", Text(pages[1]));
+            TestAssert.Contains(FormattableString.Invariant($"PAGE {firstNumbering.Folio} OVERRIDE {firstNumbering.Start} END"), Text(pages[0]));
+            TestAssert.Contains(FormattableString.Invariant($"PAGE {secondNumbering.Folio} OVERRIDE {secondNumbering.Start} END"), Text(pages[1]));
+            TestAssert.Contains($"FOLIO {firstNumbering.Folio} OF 2", Text(pages[0]));
+            TestAssert.Contains($"FOLIO {secondNumbering.Folio} OF 2", Text(pages[1]));
             TestAssert.Equal(1, pages[0].Annotations.Single().Destination?.PageIndex);
         });
     }

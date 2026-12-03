@@ -154,7 +154,10 @@ quoted `\o` ScreenTip and one `\t` target frame.
 Complex fields require complete result runs within a paragraph. Other hyperlink
 instructions keep their stored results.
 An external hyperlink includes its authored anchor as a URI fragment.
-`PAGE` follows section restarts and decimal or Roman section formatting.
+`PAGE` follows section restarts and decimal, Roman or repeated Latin-letter
+section formatting. Letter values from 1 through 832 use the A–Z alphabet
+and repeat the letter after each cycle (A–Z, AA–ZZ, and so on).
+Longer letter runs fall back to decimal.
 Roman numerals support values from 1 through 3999.
 `NUMPAGES` reports the number of physical pages.
 Explicit `\* ROMAN` and `\* roman` switches format supported live `PAGE`

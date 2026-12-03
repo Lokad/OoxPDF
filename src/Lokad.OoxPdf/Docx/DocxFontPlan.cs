@@ -117,18 +117,15 @@ internal sealed record DocxFontPlan(IReadOnlyList<DocxResolvedRunTypeface> Runs,
 
     private static string ReadSectionNumberGlyphs(DocxDocument document, CancellationToken token)
     {
-        bool upper = document.PageSettings.PageNumberFormat == DocxCounterFormat.RomanUpper;
-        bool lower = document.PageSettings.PageNumberFormat == DocxCounterFormat.RomanLower;
+        var formats = new SortedSet<DocxCounterFormat> { document.PageSettings.PageNumberFormat };
         foreach (var element in document.BodyElements)
         {
             token.ThrowIfCancellationRequested();
-            if (element is not DocxSectionBreakElement section) continue;
-            upper |= section.PageSettings.PageNumberFormat == DocxCounterFormat.RomanUpper;
-            lower |= section.PageSettings.PageNumberFormat == DocxCounterFormat.RomanLower;
-            if (upper && lower) break;
+            if (element is DocxSectionBreakElement section)
+                formats.Add(section.PageSettings.PageNumberFormat);
         }
-        return (upper ? DocxFieldText.FormatGlyphs(DocxCounterFormat.RomanUpper) : string.Empty) +
-            (lower ? DocxFieldText.FormatGlyphs(DocxCounterFormat.RomanLower) : string.Empty);
+
+        return string.Concat(formats.Select(DocxFieldText.FormatGlyphs));
     }
 
     private static bool EqualsCandidate(string? candidate, string family)
