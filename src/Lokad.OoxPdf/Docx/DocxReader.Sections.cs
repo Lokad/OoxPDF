@@ -92,9 +92,12 @@ internal sealed partial class DocxReader
         var bodyElements = new List<DocxBodyElement>();
         var flowFields = new List<DocxComplexFieldState>();
         bool mergeDeletedMarks = !DocxMarkupContext.FromMode(markupMode).IncludesDeletions;
+        bool followsOrdinarySeparator = false;
         foreach (var (scopedElement, tableFragments) in EnumerateLogicalTableBlocks(elements, styles, markupMode, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            bool canConsumeStyleSeparator = followsOrdinarySeparator;
+            followsOrdinarySeparator = false;
             XElement element = scopedElement.Element;
             DocxRevisionInfo? inheritedRevision = scopedElement.Revision;
             if (element.Name == WordprocessingNamespace + "p")
@@ -103,8 +106,15 @@ internal sealed partial class DocxReader
                     leadingBookmarks: scopedElement.LeadingBookmarks, flowFields: flowFields);
                 if (paragraph is not null)
                 {
+                    bool VisibleBreak(XElement source) => IsPageOrColumnBreak(source) && !IsHiddenHardRunBreak(source, styles, null);
+                    bool allowStyleSeparator = !retainBalloonParagraphMark && (paragraph.HasStyleSeparator || canConsumeStyleSeparator) &&
+                        CanUseStyleSeparatorBoundary(element.Element(WordprocessingNamespace + "pPr"), inheritedRevision,
+                            scopedElement.LeadingCommentBoundaries) &&
+                        !element.Elements().Any(child => HasVisibleRunBreak(child, VisibleBreak, markupMode));
                     int blockIndex = AppendFlowParagraph(bodyElements, paragraph,
-                        mergeDeletedMarks, flowFields, cancellationToken);
+                        mergeDeletedMarks, flowFields, cancellationToken,
+                        allowStyleSeparator: allowStyleSeparator && canConsumeStyleSeparator);
+                    followsOrdinarySeparator = allowStyleSeparator && paragraph.HasStyleSeparator;
                     BindFloatingDrawingBlocks(element, null, floatingBlocks, blockIndex, cancellationToken);
                 }
             }

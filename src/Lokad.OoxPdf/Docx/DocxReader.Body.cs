@@ -215,9 +215,8 @@ internal sealed partial class DocxReader
                     leadingInlineCommentBoundaries: inlineCommentBoundaries);
                 if (paragraph is not null)
                 {
-                    bool allowStyleSeparator = !hasVisibleBreak && inheritedRevision is null &&
-                        paragraphProperties?.Element(WordprocessingNamespace + "sectPr") is null &&
-                        scopedElement.LeadingCommentBoundaries is not { Count: > 0 };
+                    bool allowStyleSeparator = !hasVisibleBreak &&
+                        CanUseStyleSeparatorBoundary(paragraphProperties, inheritedRevision, scopedElement.LeadingCommentBoundaries);
                     int blockIndex = AppendFlowParagraph(elements, paragraph, mergeDeletedMarks, flowFields, cancellationToken,
                         comments, allowStyleSeparator && canConsumeStyleSeparator);
                     followsOrdinarySeparator = allowStyleSeparator && paragraph.HasStyleSeparator;
@@ -294,6 +293,11 @@ internal sealed partial class DocxReader
     private static DocxParagraphElement? FindMergePredecessor(List<DocxBodyElement> elements, bool mergeDeletedMarks) =>
         mergeDeletedMarks && elements.Count > 0 && elements[^1] is DocxParagraphElement { Paragraph.HasDeletedParagraphMark: true } previous
             ? previous : null;
+
+    private static bool CanUseStyleSeparatorBoundary(XElement? properties, DocxRevisionInfo? revision,
+        IReadOnlyList<XElement>? leadingCommentBoundaries) =>
+        revision is null && properties?.Element(WordprocessingNamespace + "sectPr") is null &&
+        leadingCommentBoundaries is not { Count: > 0 };
 
     private static int AppendFlowParagraph(List<DocxBodyElement> elements, DocxParagraph paragraph,
         bool mergeDeletedMarks, List<DocxComplexFieldState> flowFields, CancellationToken cancellationToken,

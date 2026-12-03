@@ -644,12 +644,15 @@ internal sealed partial class DocxReader
         DocxTableColumnBookmark[]? trailing = null;
         void Defer(DocxTableColumnBookmark bookmark) => (deferred ??= []).Add(bookmark);
         var bookmarkScope = new DocxCellBookmarkScope(cellColumns.End, rowFirstColumn, Defer, recordBookmarkEnd);
+        bool followsOrdinarySeparator = false;
         foreach (var (block, tableFragments) in EnumerateLogicalTableBlocks(cell.Element.Elements(), styles, markupMode,
             cancellationToken, inheritedRevision, cell.LeadingBookmarks, readTableColumnBookmarks: true,
             leadingColumnBookmarks: cell.LeadingColumnBookmarks, recordBookmarkEnd: recordBookmarkEnd,
             recordTrailingColumnBookmarks: starts => trailing = starts, readCommentBoundaries: projectCommentSelections))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            bool canConsumeStyleSeparator = followsOrdinarySeparator;
+            followsOrdinarySeparator = false;
             var scopedChild = block;
             // Resolve starts that cover this block and carry intervals to the right
             // forward within the source row. Their ends may occur inside this cell.
@@ -757,7 +760,13 @@ internal sealed partial class DocxReader
                     leadingInlineCommentBoundaries: inlineCommentBoundaries);
                 if (parsed is not null)
                 {
-                    AppendFlowParagraph(elements, parsed, mergeDeletedMarks, flowFields, cancellationToken, comments);
+                    bool allowStyleSeparator = (parsed.HasStyleSeparator || canConsumeStyleSeparator) &&
+                        CanUseStyleSeparatorBoundary(child.Element(WordprocessingNamespace + "pPr"), childRevision,
+                            scopedChild.LeadingCommentBoundaries) &&
+                        !child.Elements().Any(element => HasVisibleRunBreak(element, VisibleBreak, markupMode));
+                    AppendFlowParagraph(elements, parsed, mergeDeletedMarks, flowFields, cancellationToken, comments,
+                        allowStyleSeparator && canConsumeStyleSeparator);
+                    followsOrdinarySeparator = allowStyleSeparator && parsed.HasStyleSeparator;
                 }
             }
             else

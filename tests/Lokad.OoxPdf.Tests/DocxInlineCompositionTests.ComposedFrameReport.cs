@@ -44,14 +44,7 @@ internal static partial class DocxInlineCompositionTests
                     var first = xml.Root!.Element(w + "body")!.Elements(w + "p").Single(paragraph =>
                         paragraph.Elements(w + "r").Any(run => (string?)run.Element(w + "t") == "Before inline "));
                     var suffix = first.Elements(w + "r").Single(run => (string?)run.Element(w + "t") == " after equation.");
-                    var moved = suffix.ElementsAfterSelf().Prepend(suffix).ToArray();
-                    foreach (var child in moved)
-                        child.Remove();
-                    var second = new XElement(w + "p", moved);
-                    first.AddAfterSelf(second);
-                    first.AddFirst(new XElement(w + "pPr", new XElement(w + "rPr",
-                        new XElement(w + "vanish", new XAttribute(w + "val", vanish ? "1" : "0")),
-                        new XElement(w + "specVanish", new XAttribute(w + "val", specVanish ? "1" : "0")))));
+                    var second = SplitAtStyleSeparator(first, suffix, w, vanish, specVanish);
                     if (trailingProperty is not null)
                         second.AddFirst(new XElement(w + "pPr", new XElement(w + trailingProperty,
                             new XAttribute(w + "val", trailingProperty == "jc" ? "center" : "1"))));
@@ -61,6 +54,49 @@ internal static partial class DocxInlineCompositionTests
         static DocxParagraph InlineReportParagraph(DocxDocument document) =>
             document.BodyElements.OfType<DocxParagraphElement>().Select(element => element.Paragraph)
                 .Single(paragraph => paragraph.Runs.Any(run => run.Text == "Before inline "));
+    }
+
+    public static void DocxStyleSeparatorPreservesComposedFooters()
+    {
+        foreach (var (fixture, label, insideCell) in new[]
+        {
+            ("Composition/composed-static-cell-report", " after formula.", true),
+            ("Composition/composed-inline-frame-total-count", " after equation.", false)
+        })
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var original = Paint(ReadMutation(fixture, mode, false, false));
+            AssertMathContentControlPages(original, Paint(ReadSplit(true)));
+            TestAssert.True(original[0].Content != Paint(ReadSplit(false))[0].Content,
+                "An ordinary break changes the composed footer's placement.");
+
+            Lokad.OoxPdf.Pdf.PdfPage[] Paint(DocxDocument source) =>
+                renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+
+            DocxDocument ReadSplit(bool specVanish) =>
+                ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+                {
+                    var first = xml.Descendants(w + "p").Single(paragraph =>
+                        (paragraph.Parent?.Name == w + "tc") == insideCell &&
+                        paragraph.Elements(w + "r").Any(run => (string?)run.Element(w + "t") == label));
+                    var suffix = first.Elements(w + "r").Single(run => (string?)run.Element(w + "t") == label);
+                    SplitAtStyleSeparator(first, suffix, w, vanish: specVanish, specVanish: specVanish);
+                }, partOverride: "word/footer1.xml");
+        }
+    }
+
+    private static XElement SplitAtStyleSeparator(XElement first, XElement suffix, XNamespace w, bool vanish, bool specVanish)
+    {
+        var moved = suffix.ElementsAfterSelf().Prepend(suffix).ToArray();
+        foreach (var child in moved)
+            child.Remove();
+        var second = new XElement(w + "p", moved);
+        first.AddAfterSelf(second);
+        first.AddFirst(new XElement(w + "pPr", new XElement(w + "rPr",
+            new XElement(w + "vanish", new XAttribute(w + "val", vanish ? "1" : "0")),
+            new XElement(w + "specVanish", new XAttribute(w + "val", specVanish ? "1" : "0")))));
+        return second;
     }
 
     public static void DocxPrintedParagraphAdmissionPreservesMeasuredFooterReserve()
