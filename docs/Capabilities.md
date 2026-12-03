@@ -379,9 +379,9 @@ fully transparent and fully opaque endpoints.
 Explicit `inherit` on a shape, label or container uses its parent's opacity.
 Plain spans can share one fractional opacity scope across all visible glyphs
 of a label. Independently translucent fragments keep the diagnosed fallback.
-SVG paint accepts numeric `rgb()` and `rgba()` colors and three-, four-, six-,
-and eight-digit hex colors. Color alpha combines with separate opacity properties.
-The `transparent` keyword is also supported.
+SVG paint accepts numeric `rgb()` and `rgba()` colors, `hsl()` and `hsla()`
+with numeric hues in degrees, three-, four-, six- and eight-digit hex colors,
+and the `transparent` keyword. Color alpha combines with separate opacity properties.
 Supported inline style declarations honor `!important` precedence, including
 zero opacity on SVG roots and groups. `unset` follows inheritance for supported
 paint, visibility and font properties. `initial` resets inherited fill, stroke

@@ -268,20 +268,7 @@ internal static class PptxColorResolver
         double hue = (OoxXml.ReadOptionalLong(element, "hue", 0) / 60000d) % 360d;
         double saturation = Math.Clamp(OoxXml.ReadOptionalPercentage(element, "sat", 0d), 0d, 1d);
         double luminosity = Math.Clamp(OoxXml.ReadOptionalPercentage(element, "lum", 0d), 0d, 1d);
-        double chroma = (1d - Math.Abs(2d * luminosity - 1d)) * saturation;
-        double segment = hue / 60d;
-        double second = chroma * (1d - Math.Abs(segment % 2d - 1d));
-        (double r1, double g1, double b1) = segment switch
-        {
-            >= 0d and < 1d => (chroma, second, 0d),
-            >= 1d and < 2d => (second, chroma, 0d),
-            >= 2d and < 3d => (0d, chroma, second),
-            >= 3d and < 4d => (0d, second, chroma),
-            >= 4d and < 5d => (second, 0d, chroma),
-            _ => (chroma, 0d, second)
-        };
-        double match = luminosity - chroma / 2d;
-        return new RgbColor(ToByte((r1 + match) * 255d), ToByte((g1 + match) * 255d), ToByte((b1 + match) * 255d));
+        return RgbColor.FromHsl(hue, saturation, luminosity);
     }
 
     public static bool IsDrawingColorElement(XElement element)

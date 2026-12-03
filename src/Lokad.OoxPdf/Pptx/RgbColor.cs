@@ -45,6 +45,12 @@ internal readonly record struct RgbColor(byte Red, byte Green, byte Blue)
         {
             return TryParseCssRgb(trimmed.AsSpan(functionLength, trimmed.Length - functionLength - 1), out color, out opacity);
         }
+        functionLength = trimmed.StartsWith("hsl(", StringComparison.OrdinalIgnoreCase) ? 4 :
+            trimmed.StartsWith("hsla(", StringComparison.OrdinalIgnoreCase) ? 5 : 0;
+        if (functionLength != 0 && trimmed.EndsWith(')'))
+        {
+            return TryParseCssHsl(trimmed.AsSpan(functionLength, trimmed.Length - functionLength - 1), out color, out opacity);
+        }
         return TryResolveColorKeyword(trimmed, out color);
     }
 
@@ -77,28 +83,14 @@ internal readonly record struct RgbColor(byte Red, byte Green, byte Blue)
     {
         color = default;
         opacity = 1d;
-        bool legacy = arguments.Contains(',');
-        int slash = legacy ? -1 : arguments.IndexOf('/');
-        ReadOnlySpan<char> rgb = slash < 0 ? arguments : arguments[..slash];
         Span<Range> components = stackalloc Range[5];
-        int count = legacy ? rgb.Split(components, ',', StringSplitOptions.TrimEntries) :
-            rgb.SplitAny(components, " \t\r\n\f", StringSplitOptions.RemoveEmptyEntries);
-        bool legacyAlpha = legacy && count == 4;
-        if (count != 3 && !legacyAlpha) return false;
+        if (!TryReadCssColorArguments(arguments, components, out bool legacy, out double alpha)) return false;
 
-        double alpha = 1d;
-        if (legacyAlpha || slash >= 0)
-        {
-            ReadOnlySpan<char> component = legacyAlpha ? arguments[components[3]] : arguments[(slash + 1)..].Trim();
-            if (!TryReadCssNumber(component, out double value, out bool percent)) return false;
-            alpha = Math.Clamp(percent ? value / 100d : value, 0d, 1d);
-        }
-
-        bool firstIsPercent = rgb[components[0]].EndsWith("%", StringComparison.Ordinal);
+        bool firstIsPercent = arguments[components[0]].EndsWith("%", StringComparison.Ordinal);
         Span<byte> channels = stackalloc byte[3];
         for (int index = 0; index < channels.Length; index++)
         {
-            if (!TryReadCssNumber(rgb[components[index]], out double value, out bool percent) ||
+            if (!TryReadCssNumber(arguments[components[index]], out double value, out bool percent) ||
                 (legacy && percent != firstIsPercent))
                 return false;
 
@@ -108,6 +100,66 @@ internal readonly record struct RgbColor(byte Red, byte Green, byte Blue)
         color = new RgbColor(channels[0], channels[1], channels[2]);
         opacity = alpha;
         return true;
+    }
+
+    private static bool TryParseCssHsl(ReadOnlySpan<char> arguments, out RgbColor color, out double opacity)
+    {
+        color = default;
+        opacity = 1d;
+        Span<Range> components = stackalloc Range[5];
+        if (!TryReadCssColorArguments(arguments, components, out _, out double alpha) ||
+            !TryReadCssNumber(arguments[components[0]], out double hue, out bool hueIsPercent) || hueIsPercent ||
+            !TryReadCssNumber(arguments[components[1]], out double saturation, out bool saturationIsPercent) || !saturationIsPercent ||
+            !TryReadCssNumber(arguments[components[2]], out double lightness, out bool lightnessIsPercent) || !lightnessIsPercent)
+        {
+            return false;
+        }
+
+        hue %= 360d;
+        if (hue < 0d) hue += 360d;
+        color = FromHsl(hue, Math.Clamp(saturation, 0d, 100d) / 100d, Math.Clamp(lightness, 0d, 100d) / 100d);
+        opacity = alpha;
+        return true;
+    }
+
+    private static bool TryReadCssColorArguments(ReadOnlySpan<char> arguments, Span<Range> components,
+        out bool legacy, out double alpha)
+    {
+        alpha = 1d;
+        legacy = arguments.Contains(',');
+        int slash = legacy ? -1 : arguments.IndexOf('/');
+        ReadOnlySpan<char> colorArguments = slash < 0 ? arguments : arguments[..slash];
+        int count = legacy ? colorArguments.Split(components, ',', StringSplitOptions.TrimEntries) :
+            colorArguments.SplitAny(components, " \t\r\n\f", StringSplitOptions.RemoveEmptyEntries);
+        bool legacyAlpha = legacy && count == 4;
+        if (count != 3 && !legacyAlpha) return false;
+        if (!legacyAlpha && slash < 0) return true;
+
+        ReadOnlySpan<char> component = legacyAlpha ? arguments[components[3]] : arguments[(slash + 1)..].Trim();
+        if (!TryReadCssNumber(component, out double value, out bool percent)) return false;
+        alpha = Math.Clamp(percent ? value / 100d : value, 0d, 1d);
+        return true;
+    }
+
+    internal static RgbColor FromHsl(double hue, double saturation, double lightness)
+    {
+        double chroma = (1d - Math.Abs(2d * lightness - 1d)) * saturation;
+        double segment = hue / 60d;
+        double second = chroma * (1d - Math.Abs(segment % 2d - 1d));
+        (double red, double green, double blue) = segment switch
+        {
+            >= 0d and < 1d => (chroma, second, 0d),
+            >= 1d and < 2d => (second, chroma, 0d),
+            >= 2d and < 3d => (0d, chroma, second),
+            >= 3d and < 4d => (0d, second, chroma),
+            >= 4d and < 5d => (second, 0d, chroma),
+            _ => (chroma, 0d, second)
+        };
+        double match = lightness - chroma / 2d;
+        return new RgbColor(ToByte(red + match), ToByte(green + match), ToByte(blue + match));
+
+        static byte ToByte(double channel) =>
+            (byte)Math.Clamp((int)Math.Round(channel * 255d, MidpointRounding.AwayFromZero), 0, 255);
     }
 
     private static bool TryReadCssNumber(ReadOnlySpan<char> component, out double value, out bool percent)

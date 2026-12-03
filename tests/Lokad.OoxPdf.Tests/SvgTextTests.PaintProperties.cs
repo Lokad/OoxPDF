@@ -12,6 +12,37 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class SvgTextTests
 {
+    public static void SvgHslFunctionsKeepPaintInDocxAndPptx()
+    {
+        const string fillOpacity = """fill-opacity="0.6" """;
+        const string orange = "1 0.533 0 rg";
+        const string sibling = "0.067 0.133 0.2 rg";
+        string Picture(string fill, string attributes = "") => Svg($"""
+            <path d="M5 5H95V95H5Z" fill="{fill}" {attributes}/>
+            <path d="M120 15H180V65H120Z" fill="#112233"/>
+            """);
+
+        AssertSvgPaintInBothFormats(Picture("#FF8800", fillOpacity),
+            [
+                Picture("hsl(32, 100%, 50%)", fillOpacity),
+                Picture("hsla(-328, 100%, 50%, 0.6)"),
+                Picture("hsl(392 100% 50% / 60%)")
+            ],
+            null, orange, sibling, "/GS60000F100000S");
+
+        foreach (string value in new[] { "hsl(32%, 100%, 50%)", "hsl(32, 100, 50%)",
+            "hsl(1e999 100% 50%)", "hsla(32, 100%, 50%, nope)" })
+        {
+            TestAssert.True(!RgbColor.TryParseCssColor(value, out _, out _), value);
+        }
+
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        string fallback = Paint(Picture("hsl(32, 100, 50%)", fillOpacity), diagnostics).ToString();
+        TestAssert.DoesNotContain(orange, fallback);
+        TestAssert.Contains(sibling, fallback);
+        TestAssert.Equal("SVG_UNSUPPORTED_CONTENT", diagnostics.Single().Id);
+    }
+
     public static void SvgInheritedPaintPropertiesKeepNearestAndLocalOwners()
     {
         // Literal source values are independent of the production property reader.
