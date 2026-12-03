@@ -170,7 +170,7 @@ internal sealed partial class DocxReader
                 style.Element(WordprocessingNamespace + "pPr"),
                 style.Element(WordprocessingNamespace + "rPr"), runThemeColors) with
             {
-                Margins = ReadTableStyleCellMargins(tableProperties)
+                Margins = ReadDefaultCellMargins(tableProperties)
             },
             ReadTableBorders(tableProperties),
             conditional)

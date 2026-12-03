@@ -24,7 +24,7 @@ internal static class DocxTableStyleMarginTests
             {
                 bool final = expected.GetProperty("Mode").GetString() == "final-preserve";
                 var source = DocxTests.ReadDocx(input, final ? OoxPdfDocxMarkupMode.Final : OoxPdfDocxMarkupMode.AllMarkup);
-                var cell = FirstCell(source, final);
+                var cell = FindCell(source, final);
                 double left = control.GetProperty("LeftMargin").ValueKind == JsonValueKind.Null
                     ? double.NaN : control.GetProperty("LeftMargin").GetDouble();
                 double right = control.GetProperty("RightMargin").ValueKind == JsonValueKind.Null
@@ -60,7 +60,7 @@ internal static class DocxTableStyleMarginTests
             string input = TestFixtures.WriteTempPackage(".docx", parts);
             try
             {
-                var cell = FirstCell(DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final), true);
+                var cell = FindCell(DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final), true);
                 TestAssert.True(cell.Cell.Margins.LeftPoints is null, "An incomplete/cyclic chain retains the unset-margin fallback.");
                 TestAssert.True(Math.Abs(cell.X + cell.ContentPaddingLeft - 72.48d) < 1e-9,
                     "Unknown inheritance keeps the previous bare-table anchor.");
@@ -79,6 +79,7 @@ internal static class DocxTableStyleMarginTests
 
         XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         foreach (var (type, width) in new[] { ("dxa", "0"), ("auto", "0"), ("pct", "5000") })
+        foreach (bool rowException in new[] { false, true })
         {
             using var stream = new MemoryStream();
             stream.Write(source);
@@ -90,6 +91,12 @@ internal static class DocxTableStyleMarginTests
                 XDocument document;
                 using (var input = entry.Open()) document = XDocument.Load(input);
                 XElement margins = document.Descendants(w + "tblCellMar").Single();
+                if (rowException)
+                {
+                    margins.Remove();
+                    var row = document.Descendants(w + "tr").Skip(1).First();
+                    row.AddFirst(new XElement(w + "tblPrEx", margins));
+                }
                 foreach (var (physical, logical) in new[] { ("left", "start"), ("right", "end") })
                 {
                     XElement edge = margins.Element(w + physical)!;
@@ -109,16 +116,21 @@ internal static class DocxTableStyleMarginTests
                 using var package = OoxPackage.Open(stream, default);
                 var doc = new DocxReader().Read(package, null, default,
                     final ? OoxPdfDocxMarkupMode.Final : OoxPdfDocxMarkupMode.AllMarkup);
-                var cell = FirstCell(doc, final);
+                var cell = FindCell(doc, final, rowException ? "edges-10" : "edges-00");
                 TestAssert.Equal(0d, cell.Cell.Margins.LeftPoints);
                 TestAssert.Equal(0d, cell.Cell.Margins.RightPoints);
                 TestAssert.True(Math.Abs(cell.X + cell.ContentPaddingLeft - word.GetProperty("FirstX").GetDouble()) <= 1d,
                     "Both logical defaults preserve the position of the explicitly zero Word control.");
+                if (rowException)
+                {
+                    TestAssert.Equal(5.4d, FindCell(doc, final, "edges-00").Cell.Margins.LeftPoints);
+                    TestAssert.Equal(5.4d, FindCell(doc, final, "edges-20").Cell.Margins.LeftPoints);
+                }
             }
         }
     }
 
-    private static DocxTableCellLayout FirstCell(DocxDocument source, bool final)
+    private static DocxTableCellLayout FindCell(DocxDocument source, bool final, string text = "edges-00")
     {
         var layout = new DocxLayoutEngine(final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
             : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup,
@@ -128,6 +140,6 @@ internal static class DocxTableStyleMarginTests
             .Create(source, new DocxTests.FamilyWidthTextMeasurer(), default);
         return layout.Pages.SelectMany(page => page.Items.OfType<DocxTableRowLayout>().Concat(page.StaticTableRows))
             .SelectMany(row => row.Cells).First(cell => cell.Cell.Paragraphs.Any(paragraph =>
-                paragraph.Runs.Any(run => run.Text == "edges-00")));
+                paragraph.Runs.Any(run => run.Text == text)));
     }
 }

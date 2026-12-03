@@ -133,7 +133,7 @@ internal sealed partial class DocxReader
                 : tableLayout;
             bool usesFixedRowLayout = IsFixedTableLayout(partLayoutValue);
             var leadingBookmarks = part.LeadingBookmarks;
-            DocxTableCellMargins partMargins = ReadTableStyleCellMargins(part.Properties);
+            DocxTableCellMargins partMargins = ReadDefaultCellMargins(part.Properties);
             IReadOnlyList<DocxTableCellBorder> partBorders = ReadTableBorders(part.Properties);
             ReadOnlyMemory<DocxTableColumnBookmark> carriedBookmarks = default;
             Dictionary<string, int>? columnBookmarkEndRows = null;
@@ -153,7 +153,7 @@ internal sealed partial class DocxReader
                 var rowRevisions = new List<DocxRevisionInfo>();
                 AddRevision(rowRevisions, rowElement.Revision);
                 AddRevisions(rowRevisions, ReadPropertyChangeRevisions(rowProperties));
-                DocxTableCellMargins rowExceptionMargins = ReadTablePropertyExceptionCellMargins(row);
+                DocxTableCellMargins rowExceptionMargins = ReadDefaultCellMargins(rowExceptions);
                 DocxTableCellMargins rowInheritedMargins = rowExceptionMargins.Merge(partMargins.Merge(tableStyle.Cell.Margins));
                 if (sourceIndex != 0) AddRevisions(rowRevisions, part.PropertyRevisions);
                 var cells = new List<DocxTableCell>();
@@ -807,18 +807,10 @@ internal sealed partial class DocxReader
         return ReadCellMargins(margins);
     }
 
-    private static DocxTableCellMargins ReadTableStyleCellMargins(XElement? tableProperties)
+    private static DocxTableCellMargins ReadDefaultCellMargins(XElement? tableProperties)
     {
         XElement? margins = tableProperties?.Element(WordprocessingNamespace + "tblCellMar");
         return ReadCellMargins(margins, tableDefaults: true);
-    }
-
-    private static DocxTableCellMargins ReadTablePropertyExceptionCellMargins(XElement row)
-    {
-        XElement? margins = row
-            .Element(WordprocessingNamespace + "tblPrEx")
-            ?.Element(WordprocessingNamespace + "tblCellMar");
-        return ReadCellMargins(margins);
     }
 
     private static DocxTableCellMargins ReadCellMargins(XElement? margins, bool tableDefaults = false)
