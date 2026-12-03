@@ -62,6 +62,11 @@ internal sealed record DocxFloatingDrawing(
         (string.Equals(HorizontalRelativeFromValue, "character", StringComparison.OrdinalIgnoreCase) ||
          string.Equals(VerticalRelativeFromValue, "line", StringComparison.OrdinalIgnoreCase));
 
+    // Zero is the same displacement on the owning line in either form.
+    // Nonzero fractions still need a reference for the basis Word uses.
+    public static bool IsSupportedLinePercentageOffset(string? reference, double? fraction) =>
+        fraction == 0d && string.Equals(reference, "line", StringComparison.OrdinalIgnoreCase);
+
     public string? SquareWrapSide => WrapKind == DocxFloatingWrapKind.Square
         ? DocxFloatingWrapKindExtensions.ReadSquareWrapSide(WrapTextValue) : null;
 

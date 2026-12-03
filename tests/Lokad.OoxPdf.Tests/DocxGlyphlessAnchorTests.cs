@@ -1066,6 +1066,8 @@ internal static class DocxGlyphlessAnchorTests
         var parts = ReadParts(CreateDocument());
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
         XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace wp14 = OoxNamespaces.Office2010WordDrawingNamespace;
+        XNamespace mc = OoxNamespaces.MarkupCompatibilityNamespace;
         XNamespace a = OoxNamespaces.DrawingNamespace;
         XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         var relationships = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["word/_rels/document.xml.rels"]));
@@ -1073,6 +1075,7 @@ internal static class DocxGlyphlessAnchorTests
             new XAttribute("Type", r.NamespaceName + "/hyperlink"), new XAttribute("Target", uri), new XAttribute("TargetMode", "External")));
         parts["word/_rels/document.xml.rels"] = TestFixtures.Utf8(relationships.ToString(SaveOptions.DisableFormatting));
         var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        document.Root!.SetAttributeValue(XNamespace.Xmlns + "wp14", wp14.NamespaceName);
         XElement source = document.Descendants(w + "p").Single();
         XElement anchor = source.Descendants(wp + "anchor").Single();
         foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
@@ -1099,16 +1102,29 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.True(label.X >= picture[2] + picture[0],
                 "The next body line must use the existing square-wrap interval.");
 
-            PdfPage[] Paint(string modeName, string relative, int offset)
+            var zero = Paint("wrapTopAndBottom", "line", 0);
+            // A different fallback ensures that the zero percentage was selected.
+            Compare(zero, Paint("wrapTopAndBottom", "line", 24, percentageOffset: "0"));
+            var nonzero = Paint("wrapTopAndBottom", "line", 24, percentageOffset: "50000", expectUnsupported: true);
+            TestAssert.Equal(zero.Length, nonzero.Length);
+            TestAssert.True(nonzero.All(page => page.Images.Count == 0 && page.Annotations.All(link => link.Uri != uri)),
+                "A nonzero relative percentage retains the existing fallback.");
+
+            PdfPage[] Paint(string modeName, string relative, int offset, string? percentageOffset = null,
+                bool expectUnsupported = false)
             {
-                anchor.Element(wp + "positionV")!.ReplaceWith(Position("positionV", relative, offset));
+                XElement vertical = Position("positionV", relative, offset);
+                if (percentageOffset is not null)
+                    vertical.ReplaceNodes(new XElement(mc + "AlternateContent",
+                        new XElement(mc + "Choice", new XAttribute("Requires", "wp14"), new XElement(wp14 + "pctPosVOffset", percentageOffset)),
+                        new XElement(mc + "Fallback", vertical.Element(wp + "posOffset"))));
+                anchor.Element(wp + "positionV")!.ReplaceWith(vertical);
                 wrap.Name = wp + modeName;
                 wrap.SetAttributeValue("wrapText", modeName == "wrapSquare" ? "right" : null);
                 parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
                 var diagnostics = new List<OoxPdfDiagnostic>();
                 var pages = Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry, diagnostics.Add);
-                TestAssert.True(diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
-                    "The measured body line must own the complete square-wrapped anchor.");
+                TestAssert.Equal(expectUnsupported, diagnostics.Any(d => d.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING"));
                 return pages;
             }
         }

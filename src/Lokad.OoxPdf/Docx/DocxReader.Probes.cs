@@ -399,15 +399,16 @@ internal sealed partial class DocxReader
         XElement? vertical = anchor.Element(WordprocessingDrawingNamespace + "positionV");
         return !IsSupportedFloatingWrap(anchor) || ReadSimpleAnchorPosition(anchor) is null &&
             (!(IsSupportedHorizontalAnchorPosition(horizontal) ||
-                allowSourcePosition && IsSourcePositionPointOffset(horizontal, "character")) ||
+                allowSourcePosition && IsTextRelativePosition(horizontal, "character")) ||
              !(IsSupportedVerticalAnchorPosition(vertical) ||
-                allowSourcePosition && IsSourcePositionPointOffset(vertical, "line")));
+                allowSourcePosition && IsTextRelativePosition(vertical, "line")));
 
-        static bool IsSourcePositionPointOffset(XElement? position, string reference) =>
+        static bool IsTextRelativePosition(XElement? position, string reference) =>
             string.Equals((string?)position?.Attribute("relativeFrom"), reference, StringComparison.OrdinalIgnoreCase) &&
             position?.Element(WordprocessingDrawingNamespace + "align") is null &&
-            long.TryParse((string?)position?.Element(WordprocessingDrawingNamespace + "posOffset"),
-                NumberStyles.Integer, CultureInfo.InvariantCulture, out _);
+            (long.TryParse((string?)position?.Element(WordprocessingDrawingNamespace + "posOffset"),
+                NumberStyles.Integer, CultureInfo.InvariantCulture, out _) ||
+                DocxFloatingDrawing.IsSupportedLinePercentageOffset(reference, ReadPercentageOffset(position)));
     }
 
     private static bool HasSupportedFloatingDrawingImage(XElement anchor, IReadOnlyDictionary<string, OoxRelationship> relationships,
