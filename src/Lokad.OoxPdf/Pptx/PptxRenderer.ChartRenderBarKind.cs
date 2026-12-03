@@ -55,11 +55,13 @@ internal sealed partial class PptxRenderer
                 ChartAxisSource categoryAxis = ReadChartCategoryAxisForPlot(sceneChart, barPlot);
                 bool ownsColumnCategories = barOptions.Grouping == PptxSceneChartGrouping.Clustered &&
                     CanOwnColumnCategoryPlacement(sceneChart, categoryAxis, valueAxisSource);
+                bool categoryAxisReversed = ReadSceneValueAxisReversed(categoryAxis.SceneAxis);
+                bool sharedCategoryAxisReversed = sharedValueAxis && categoryAxisReversed;
                 barOptions = barOptions with
                 {
-                    CategoryAxisReversed = (horizontalBars || ownsColumnCategories) &&
+                    CategoryAxisReversed = (horizontalBars || ownsColumnCategories || sharedValueAxis) &&
                         barOptions.Grouping == PptxSceneChartGrouping.Clustered &&
-                        ReadSceneValueAxisReversed(categoryAxis.SceneAxis),
+                        categoryAxisReversed,
                     CategoryPointsOnTickMarks = !horizontalBars && ownsColumnCategories &&
                         ResolveSceneCategoryAxisLabelsOnTickMarks(valueSceneAxis)
                 };
@@ -256,9 +258,11 @@ internal sealed partial class PptxRenderer
                     ChartColorPalette extraPalette = WithSourceSeries(chartPalette, extraBarPlot);
                     bool extraHorizontalBars = extraBarOptions.BarDirection == PptxSceneChartBarDirection.Bar;
                     ChartAxisSource extraCategoryAxis = ReadChartCategoryAxisForPlot(sceneChart, extraBarPlot);
-                    extraBarOptions = extraBarOptions with { CategoryAxisReversed = extraHorizontalBars &&
-                        extraBarOptions.Grouping == PptxSceneChartGrouping.Clustered &&
-                        ReadSceneValueAxisReversed(extraCategoryAxis.SceneAxis) };
+                    extraBarOptions = extraBarOptions with
+                    {
+                        CategoryAxisReversed = extraBarOptions.Grouping == PptxSceneChartGrouping.Clustered &&
+                            (sharedCategoryAxisReversed || extraHorizontalBars && ReadSceneValueAxisReversed(extraCategoryAxis.SceneAxis))
+                    };
                     ChartAxisSource extraValueAxisSource = ReadChartValueAxesForPlot(sceneChart, extraBarPlot).FirstOrDefault();
                     PptxSceneChartAxis? extraValueSceneAxis = extraValueAxisSource.SceneAxis;
                     bool extraPercentStacked = IsPercentStackedChartGrouping(extraBarOptions.Grouping);
@@ -382,7 +386,8 @@ internal sealed partial class PptxRenderer
                         ChartShapeStyle.Empty,
                         lineValueExtents,
                         linePointsOnTickMarks,
-                        ReadSceneChartTextStyle(theme, sceneChart, categoryAxis.SceneAxis, fallbackFontSize: PptxChartMetricRules.CategoryAxisFallbackFontSize, chartStyleRole: "categoryAxis").FontSize, barStyleId, context: context);
+                        ReadSceneChartTextStyle(theme, sceneChart, categoryAxis.SceneAxis, fallbackFontSize: PptxChartMetricRules.CategoryAxisFallbackFontSize, chartStyleRole: "categoryAxis").FontSize, barStyleId,
+                        categoryAxisReversed: sharedCategoryAxisReversed, context: context);
                     await RenderCategoryPointDataLabelsAsync(
                         theme,
                         colorMap,
@@ -400,7 +405,7 @@ internal sealed partial class PptxRenderer
                         ReadSceneSeriesDataLabelOptions(sceneChart, linePlot),
                         ReadSceneCategoryLabelVector(linePlot, workbook, plotVisibleOnly),
                         ReadSharedChartSeriesNames(linePlot, workbook), fontResolver, fonts, context, sceneChart, linkAnnotations, reportedHyperlinkIds,
-                        chartRootFontSize: sceneChart.TextStyle.FontSize, keySeries: linePlot.Series).ConfigureAwait(false);
+                        categoryAxisReversed: sharedCategoryAxisReversed, chartRootFontSize: sceneChart.TextStyle.FontSize, keySeries: linePlot.Series).ConfigureAwait(false);
                 }
 
                 if (scatter is not null)

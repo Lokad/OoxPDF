@@ -13,13 +13,20 @@ internal static partial class PptxChartLabelDefaultsTests
     {
         string cases = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "ComposedAxes"));
         XNamespace c = OoxNamespaces.ChartNamespace;
-        foreach (string source in new[] { "shared-column-line", "distinct-secondary" })
+        foreach (var (source, reverseCategories) in new[]
+        {
+            ("shared-column-line", false), ("distinct-secondary", false),
+            ("shared-column-line", true), ("shared-line-column", true)
+        })
         {
             var parts = PptxInheritanceFixture.ReadParts(Path.Combine(cases, source + ".pptx"));
             string[] values = [];
             PptxInheritanceFixture.Edit(parts, "ppt/charts/chart1.xml", xml =>
             {
                 var line = xml.Descendants(c + "lineChart").Single();
+                if (reverseCategories)
+                    xml.Descendants(c + "catAx").Single().Element(c + "scaling")!
+                        .Element(c + "orientation")!.SetAttributeValue("val", "maxMin");
                 values = line.Element(c + "ser")!.Element(c + "val")!.Descendants(c + "v")
                     .Select(value => value.Value).ToArray();
                 line.Element(c + "axId")!.AddBeforeSelf(new XElement(c + "dLbls",
@@ -41,6 +48,24 @@ internal static partial class PptxChartLabelDefaultsTests
                 TestAssert.Equal(markerX.Length, values.Length);
                 var labels = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false,
                     fontResourceFilter: name => name.StartsWith("CLD", StringComparison.Ordinal));
+                if (reverseCategories)
+                {
+                    TestAssert.True(markerX.SequenceEqual(markerX.OrderDescending()),
+                        $"The shared category axis reverses the order of line markers in {source}.");
+                    var captions = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false,
+                        fontResourceFilter: name => name.StartsWith("CCA", StringComparison.Ordinal));
+                    var columns = Regex.Matches(page.Content, @"0\.31 0\.506 0\.741 rg\s+([0-9.]+) [0-9.]+ ([0-9.]+) [0-9.]+ re f");
+                    TestAssert.Equal(values.Length, columns.Count);
+                    for (int i = 0; i < values.Length; i++)
+                    {
+                        var caption = captions.Single(show => show.Text == $"W{i + 1}");
+                        double columnX = double.Parse(columns[i].Groups[1].Value, CultureInfo.InvariantCulture) +
+                            double.Parse(columns[i].Groups[2].Value, CultureInfo.InvariantCulture) / 2d;
+                        double captionX = caption.X + caption.Font.MeasureTextPoints(caption.Text, caption.Size) / 2d;
+                        TestAssert.True(Math.Abs(columnX - markerX[i]) < .02d && Math.Abs(captionX - markerX[i]) < 1d,
+                            $"The authored category W{i + 1} owns the same column, caption and marker in {source}.");
+                    }
+                }
                 for (int i = 0; i < values.Length; i++)
                 {
                     var label = labels.Single(show => show.Text == values[i]);
