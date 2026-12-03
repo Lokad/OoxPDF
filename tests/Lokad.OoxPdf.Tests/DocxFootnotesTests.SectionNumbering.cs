@@ -59,6 +59,42 @@ internal static partial class DocxFootnotesTests
         }
     }
 
+    public static void DocxSectionNoteNumbersKeepAuthoredLabelsWithFinalProseInsertions()
+    {
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        foreach (string kind in new[] { "footnote", "endnote" })
+        {
+            string fixture = "CompositionProbes/math-section-notes-" + kind + "-body";
+            var original = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false);
+            var proseInsertion = ReadInsertion(wrapReference: false);
+            CheckNoteLabels(proseInsertion, ["3", "4", "vii", "viii"]);
+            CheckNoteLabels(ReadInsertion(wrapReference: true), kind == "footnote"
+                ? ["1", "2", "3", "4"] : ["i", "ii", "iii", "iv"]);
+
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+                OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+            var expected = renderer.RenderPagesAsync(original, null, default).ToBlockingEnumerable().ToArray();
+            var actual = renderer.RenderPagesAsync(proseInsertion, null, default).ToBlockingEnumerable().ToArray();
+            TestAssert.Equal(2, actual.Length);
+            TestAssert.True(expected.Select(page => page.Content).SequenceEqual(actual.Select(page => page.Content)),
+                "A selected insertion around the same literal text preserves the page paint.");
+            TestAssert.Equal(4, actual.Sum(page => page.Annotations.Count));
+            TestAssert.True(expected.SelectMany(page => page.Annotations).SequenceEqual(actual.SelectMany(page => page.Annotations)),
+                "Each note reference retains its physical destination.");
+
+            DocxDocument ReadInsertion(bool wrapReference) => DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false,
+                (xml, w, _) =>
+                {
+                    XElement paragraph = xml.Root!.Element(w + "body")!.Elements(w + "p").First();
+                    XElement run = wrapReference ? paragraph.Elements(w + "r").Single(item => item.Element(w + (kind + "Reference")) is not null)
+                        : paragraph.Elements(w + "r").First();
+                    var insertion = new XElement(w + "ins", new XAttribute(w + "id", "501"), new XAttribute(w + "author", "Public Reviewer"));
+                    run.ReplaceWith(insertion);
+                    insertion.Add(run);
+                });
+        }
+    }
+
     public static void DocxSectionNoteNumbersUseDocumentOccurrencesForContinuousStarts()
     {
         foreach (string kind in new[] { "footnote", "endnote" })

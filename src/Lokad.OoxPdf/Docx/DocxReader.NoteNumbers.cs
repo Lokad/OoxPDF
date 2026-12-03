@@ -66,7 +66,7 @@ internal sealed partial class DocxReader
             if (element.Name == sectionChangeName) return result;
             if (!DocxSourceXml.IsRevisionContainer(element)) continue;
             if (element.Parent is not { } paragraph || paragraph.Name != word + "p" ||
-                !IsSelectedCounterNeutralDeletion(element))
+                !IsSelectedCounterNeutralRevision(element))
                 return result;
             (revisedParagraphs ??= []).Add(paragraph);
         }
@@ -115,13 +115,14 @@ internal sealed partial class DocxReader
         }
         return result;
 
-        bool IsSelectedCounterNeutralDeletion(XElement revision)
+        bool IsSelectedCounterNeutralRevision(XElement revision)
         {
-            // These selected Original runs retain their section and cannot
-            // consume an automatic note label. Marker paint and navigation
-            // still require their own source and target validation.
-            if (markupMode != OoxPdfDocxMarkupMode.Original || revision.Name != word + "del")
+            // Selected literal runs keep their paragraph owner and contribute
+            // no automatic note occurrences to the section.
+            bool originalDeletion = markupMode == OoxPdfDocxMarkupMode.Original && revision.Name == word + "del";
+            if (!originalDeletion && (markupMode != OoxPdfDocxMarkupMode.Final || revision.Name != word + "ins"))
                 return false;
+            XName literalText = word + (originalDeletion ? "delText" : "t");
             foreach (XElement run in revision.Elements())
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -130,11 +131,13 @@ internal sealed partial class DocxReader
                 if (first?.Name == word + "rPr") first = first.ElementsAfterSelf().FirstOrDefault();
                 if (first is null) continue;
 
-                if (first.Name == word + "footnoteReference" || first.Name == word + "endnoteReference")
+                if (originalDeletion && (first.Name == word + "footnoteReference" || first.Name == word + "endnoteReference"))
                 {
+                    // An Original custom mark does not consume a counter. Its
+                    // own paint and navigation validation still applies.
                     if (first.HasElements || !OoxBoolean.IsTrue((string?)first.Attribute(word + "customMarkFollows")) ||
                         first.ElementsAfterSelf().FirstOrDefault() is not { } marker ||
-                        !IsDeletedText(marker) || marker.ElementsAfterSelf().Any())
+                        !IsLiteralText(marker) || marker.ElementsAfterSelf().Any())
                         return false;
                     continue;
                 }
@@ -142,12 +145,12 @@ internal sealed partial class DocxReader
                 foreach (XElement child in first.ElementsAfterSelf().Prepend(first))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!IsDeletedText(child)) return false;
+                    if (!IsLiteralText(child)) return false;
                 }
             }
             return true;
 
-            bool IsDeletedText(XElement child) => child.Name == word + "delText" && !child.HasElements;
+            bool IsLiteralText(XElement child) => child.Name == literalText && !child.HasElements;
         }
 
         bool Admits(string name, DocxNoteReferenceSettings authored) =>
