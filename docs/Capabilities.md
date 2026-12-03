@@ -41,6 +41,8 @@ including when Word writes the wrapper inside an equation.
 An authored complex-script theme can supply the font for its script slot.
 Across style levels, later face and theme declarations take precedence in the
 same font slot. Unavailable theme faces retain the existing font fallback.
+Run colors resolve declared Word theme slots through the document's color map.
+Theme tints, shades and unresolved slots use the saved literal color.
 A direct numbering-style reference with a matching definition link reuses the
 definition’s list format and keeps the referring list’s overrides.
 External picture clicks can use the drawing frame or the selected picture's

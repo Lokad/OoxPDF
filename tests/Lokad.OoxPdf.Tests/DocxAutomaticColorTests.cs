@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
 using Lokad.OoxPdf.Pptx;
 
@@ -29,6 +30,81 @@ internal static class DocxAutomaticColorTests
         TestAssert.True(DocxTextColor.Read("000000") == default(RgbColor) &&
             DocxTextColor.Read("invalid") == default(RgbColor), "Literal black and malformed-color fallback remain explicit black.");
         TestAssert.Equal(default(RgbColor), DocxTextColor.Automatic(null));
+    }
+
+    public static void DocxRunThemeColorUsesTheMappedRunStyleCascade()
+    {
+        const string themeLink = """
+            <Relationship Id="theme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>
+            """;
+        var parts = new Dictionary<string, string>
+        {
+            ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+            ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+            ["word/_rels/document.xml.rels"] = $"""
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                  <Relationship Id="styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+                  <Relationship Id="numbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+                  {themeLink}
+                </Relationships>
+                """,
+            ["word/theme/theme1.xml"] = """
+                <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="Test">
+                  <a:dk1><a:sysClr val="windowText" lastClr="030405"/></a:dk1>
+                  <a:accent1><a:srgbClr val="156082"/></a:accent1><a:accent2><a:srgbClr val="FF6600"/></a:accent2>
+                </a:clrScheme></a:themeElements></a:theme>
+                """,
+            ["word/settings.xml"] = WordPart("settings", """<w:clrSchemeMapping w:accent1="accent2" w:t1="accent1"/>"""),
+            ["word/styles.xml"] = WordPart("styles", """
+                <w:docDefaults><w:rPrDefault><w:rPr><w:color w:val="AAAAAA" w:themeColor="text1"/></w:rPr></w:rPrDefault></w:docDefaults>
+                <w:style w:type="character" w:styleId="C"><w:rPr><w:color w:val="FFFFFF" w:themeColor="accent1"/></w:rPr></w:style>
+                <w:style w:type="table" w:styleId="T"><w:rPr><w:color w:val="BBBBBB" w:themeColor="accent1"/></w:rPr></w:style>
+                """),
+            ["word/numbering.xml"] = WordPart("numbering", """
+                <w:abstractNum w:abstractNumId="7"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/>
+                  <w:rPr><w:color w:val="FFFFFF" w:themeColor="accent1"/></w:rPr></w:lvl></w:abstractNum>
+                <w:num w:numId="8"><w:abstractNumId w:val="7"/></w:num>
+                """),
+            ["word/document.xml"] = WordPart("document", """
+                <w:body><w:p>
+                  <w:r><w:rPr><w:color w:val="FFFFFF" w:themeColor="accent1"/></w:rPr><w:t>Direct</w:t></w:r>
+                  <w:r><w:rPr><w:rStyle w:val="C"/></w:rPr><w:t>Styled</w:t></w:r>
+                  <w:r><w:rPr><w:rStyle w:val="C"/><w:color w:val="ABCDEF"/></w:rPr><w:t>Override</w:t></w:r>
+                  <w:r><w:rPr><w:color w:val="123456" w:themeColor="none"/></w:rPr><w:t>Fallback</w:t></w:r>
+                  <w:r><w:rPr><w:color w:val="654321" w:themeColor="accent1" w:themeTint="80"/></w:rPr><w:t>Tint</w:t></w:r>
+                  <w:r><w:rPr><w:color w:val="432100" w:themeColor="accent1" w:themeShade="80"/></w:rPr><w:t>Shade</w:t></w:r>
+                  <w:r><w:rPr><w:color w:val="FFFFFF" w:themeColor="dark1"/></w:rPr><w:t>System</w:t></w:r>
+                  <w:r><w:t>Default</w:t></w:r>
+                </w:p>
+                <w:tbl><w:tblPr><w:tblStyle w:val="T"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>
+                  <w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+                <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="8"/></w:numPr></w:pPr><w:r><w:t>Item</w:t></w:r></w:p>
+                <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body>
+                """)
+        };
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var doc = Read(mode);
+            TestAssert.Equal("FF6600,FF6600,ABCDEF,123456,654321,432100,030405,156082",
+                string.Join(',', doc.Paragraphs[0].Runs.Select(run => run.ColorHex)));
+            TestAssert.Equal("FF6600", doc.Tables.Single().Rows.Single().Cells.Single().Paragraphs.Single().Runs.Single().ColorHex);
+            TestAssert.Equal("FF6600", doc.Paragraphs.Last().ListLabel!.Style.ColorHex);
+        }
+
+        parts["word/_rels/document.xml.rels"] = parts["word/_rels/document.xml.rels"].Replace(themeLink, "", StringComparison.Ordinal);
+        TestAssert.Equal("FFFFFF", Read(OoxPdfDocxMarkupMode.Final).Paragraphs[0].Runs[0].ColorHex);
+
+        DocxDocument Read(OoxPdfDocxMarkupMode mode)
+        {
+            using var stream = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(stream, default);
+            return new DocxReader().Read(package, null, default, mode);
+        }
+
+        static string WordPart(string name, string content) =>
+            $"<w:{name} xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">{content}</w:{name}>";
     }
 
     public static void DocxAutomaticColorPaintsSupportedShadingOwnershipInBothModes()

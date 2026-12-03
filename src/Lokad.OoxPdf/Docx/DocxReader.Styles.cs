@@ -10,17 +10,19 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxReader
 {
-    private static DocxStyleSet LoadStyles(OoxPackage package, string documentPartName, CancellationToken cancellationToken, IMemoryReservation? modelStorage)
+    private static DocxStyleSet LoadStyles(OoxPackage package, string documentPartName,
+        IReadOnlyDictionary<string, string>? runThemeColors, CancellationToken cancellationToken, IMemoryReservation? modelStorage)
     {
         // The feature preflight diagnoses the same cached style part in source order.
         XDocument? stylesXml = LoadRelatedXmlPart(package, documentPartName, StylesRelationshipType,
             out _, cancellationToken, modelStorage: modelStorage);
-        if (stylesXml is null) return DocxStyleSet.Empty;
+        if (stylesXml is null)
+            return runThemeColors is null ? DocxStyleSet.Empty : DocxStyleSet.Empty with { RunThemeColors = runThemeColors };
         XElement? runDefaultOwner = stylesXml
             .Root?
             .Element(WordprocessingNamespace + "docDefaults")
             ?.Element(WordprocessingNamespace + "rPrDefault");
-        DocxResolvedRunProperties runDefaults = ReadRunProperties(runDefaultOwner?.Element(WordprocessingNamespace + "rPr"));
+        DocxResolvedRunProperties runDefaults = ReadRunProperties(runDefaultOwner?.Element(WordprocessingNamespace + "rPr"), runThemeColors);
         // Default-owner presence has semantics even for an empty rPrDefault.
         // Put its implicit size beneath table/style/direct inheritance once,
         // so body, cell and story readers resolve the same source cascade.
@@ -53,7 +55,7 @@ internal sealed partial class DocxReader
                 var parsed = new DocxStyle(
                     (string?)style.Element(WordprocessingNamespace + "basedOn")?.Attribute(WordprocessingNamespace + "val"),
                     ReadParagraphProperties(style.Element(WordprocessingNamespace + "pPr"), includeNumberingLevel: false),
-                    ReadRunProperties(style.Element(WordprocessingNamespace + "rPr")));
+                    ReadRunProperties(style.Element(WordprocessingNamespace + "rPr"), runThemeColors));
                 if (type == "paragraph")
                 {
                     paragraphStyles[styleId] = parsed;
@@ -69,7 +71,7 @@ internal sealed partial class DocxReader
             }
             else if (type == "table")
             {
-                tableStyles[styleId] = ReadTableStyle(style);
+                tableStyles[styleId] = ReadTableStyle(style, runThemeColors);
                 if (OoxBoolean.ParseAttribute(style, WordprocessingNamespace + "default", false))
                 {
                     defaultTableStyleId = styleId;
@@ -95,6 +97,7 @@ internal sealed partial class DocxReader
             : null;
         return new DocxStyleSet(runDefaults, paragraphDefaults, paragraphStyles, characterStyles, resolvedTableStyles, defaultTableStyleId, defaultTableStyle)
         {
+            RunThemeColors = runThemeColors,
             NumberingStyles = numberingStyles,
             HasParagraphDefaultOwner = stylesXml.Root?.Element(WordprocessingNamespace + "docDefaults")?
                 .Element(WordprocessingNamespace + "pPrDefault")?.Element(WordprocessingNamespace + "pPr") is not null,
@@ -244,7 +247,7 @@ internal sealed partial class DocxReader
             tableStyleProperties is not null && tableStyleProperties.Value != DocxResolvedRunProperties.Empty);
         // Word admits cs on the run itself. Font slots and script-specific
         // formatting can still come from the normal style cascade.
-        return result.Merge(ReadRunProperties(directProperties)) with
+        return result.Merge(ReadRunProperties(directProperties, styles.RunThemeColors)) with
         {
             ForceComplexScript = ReadOnOff(directProperties?.Element(WordprocessingNamespace + "cs")) == true
         };
@@ -415,12 +418,10 @@ internal sealed partial class DocxReader
         };
     }
 
-    private static DocxResolvedRunProperties ReadRunProperties(XElement? properties)
+    private static DocxResolvedRunProperties ReadRunProperties(XElement? properties, IReadOnlyDictionary<string, string>? runThemeColors)
     {
         double? fontSize = ReadRunSize(properties?.Element(WordprocessingNamespace + "sz"));
-        string? color = (string?)properties?
-            .Element(WordprocessingNamespace + "color")
-            ?.Attribute(WordprocessingNamespace + "val");
+        string? color = ReadRunColor(properties?.Element(WordprocessingNamespace + "color"), runThemeColors);
         string? fontFamily = (string?)properties?
             .Element(WordprocessingNamespace + "rFonts")
             ?.Attribute(WordprocessingNamespace + "ascii");
@@ -607,6 +608,7 @@ internal sealed partial class DocxReader
         string? DefaultTableStyleId,
         DocxTableStyle? DefaultTableStyle)
     {
+        public IReadOnlyDictionary<string, string>? RunThemeColors { get; init; }
         public bool HasParagraphDefaultOwner { get; init; }
         public IReadOnlyDictionary<string, string?>? NumberingStyles { get; init; }
         public string? DeclaredDefaultParagraphStyleId { get; init; }
@@ -630,9 +632,9 @@ internal sealed partial class DocxReader
         bool EndsBeforeBreak,
         bool IsFirstFragment = false);
 
-    private static DocxTextRunStyle ReadTextRunStyle(XElement? properties)
+    private static DocxTextRunStyle ReadTextRunStyle(XElement? properties, IReadOnlyDictionary<string, string>? runThemeColors)
     {
-        DocxResolvedRunProperties run = ReadRunProperties(properties);
+        DocxResolvedRunProperties run = ReadRunProperties(properties, runThemeColors);
         return new DocxTextRunStyle(
             run.FontSize,
             run.ColorHex,

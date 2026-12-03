@@ -6810,6 +6810,7 @@
   ],
   "docx-automatic-color": [
     "DocxAutomaticColor",
+    "DocxRunThemeColorUsesTheMappedRunStyleCascade",
     "MathFontAutomaticColors",
     "MathFontSkewedFractions",
     "MathFontMixed",

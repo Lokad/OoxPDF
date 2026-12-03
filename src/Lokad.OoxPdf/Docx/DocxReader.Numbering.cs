@@ -243,7 +243,7 @@ internal sealed partial class DocxReader
         }
 
         XElement? markRunProperties = paragraphProperties?.Element(WordprocessingNamespace + "rPr");
-        if (ReadRunProperties(markRunProperties).FontSize is { } markSize)
+        if (ReadRunSize(markRunProperties?.Element(WordprocessingNamespace + "sz")) is { } markSize)
         {
             return levelStyle with { FontSize = markSize };
         }
@@ -277,12 +277,13 @@ internal sealed partial class DocxReader
     }
 
     private static DocxNumberingSet LoadNumbering(OoxPackage package, string documentPartName, DocxFontCatalog fontCatalog,
-        IReadOnlyDictionary<string, string?>? numberingStyles, CancellationToken cancellationToken,
+        DocxStyleSet styles, CancellationToken cancellationToken,
         Action<OoxPdfDiagnostic>? diagnosticSink, HashSet<string> warnedParts, IMemoryReservation? modelStorage = null)
     {
         XDocument? numberingXml = LoadRelatedXmlPart(package, documentPartName, NumberingRelationshipType,
             out _, cancellationToken, diagnosticSink, warnedParts, modelStorage);
         if (numberingXml?.Root is not { } numberingRoot) return DocxNumberingSet.Empty;
+        var numberingStyles = styles.NumberingStyles;
         var levels = new Dictionary<(string AbstractId, int Level), DocxNumberingLevel>();
         var canonicalAbstractIds = new Dictionary<string, string>(StringComparer.Ordinal);
         var firstDefinitionByNsid = new Dictionary<uint, string>();
@@ -319,7 +320,7 @@ internal sealed partial class DocxReader
                     ? int.Parse(ilvl.Value, CultureInfo.InvariantCulture)
                     : 0;
                 int? restart = ReadNumberingRestart(level, levelIndex);
-                levels[(abstractId, levelIndex)] = ReadNumberingLevel(level, levelIndex, fontCatalog, restart);
+                levels[(abstractId, levelIndex)] = ReadNumberingLevel(level, levelIndex, fontCatalog, styles.RunThemeColors, restart);
             }
         }
 
@@ -355,7 +356,7 @@ internal sealed partial class DocxReader
                 XElement? concreteLevel = overrideLevel.Element(WordprocessingNamespace + "lvl");
                 if (concreteLevel is not null)
                 {
-                    levelOverrides[(numId, levelIndex)] = ReadNumberingLevel(concreteLevel, levelIndex, fontCatalog);
+                    levelOverrides[(numId, levelIndex)] = ReadNumberingLevel(concreteLevel, levelIndex, fontCatalog, styles.RunThemeColors);
                 }
             }
         }
@@ -434,7 +435,7 @@ internal sealed partial class DocxReader
         value is >= 0 and <= 7 && value <= levelIndex ? value : null;
 
     private static DocxNumberingLevel ReadNumberingLevel(XElement level, int levelIndex, DocxFontCatalog fontCatalog,
-        int? restart = null)
+        IReadOnlyDictionary<string, string>? runThemeColors, int? restart = null)
     {
         int start = level.Element(WordprocessingNamespace + "start")?.Attribute(WordprocessingNamespace + "val") is { } startValue
             ? int.Parse(startValue.Value, CultureInfo.InvariantCulture)
@@ -446,7 +447,7 @@ internal sealed partial class DocxReader
         string text = authoredText ?? (OoxBoolean.IsTrue((string?)levelText?.Attribute(WordprocessingNamespace + "null"))
             ? string.Empty : bullet ? "\u2022" : "%" + (levelIndex + 1) + ".");
         string suffix = (string?)level.Element(WordprocessingNamespace + "suff")?.Attribute(WordprocessingNamespace + "val") ?? "tab";
-        DocxTextRunStyle style = ReadTextRunStyle(level.Element(WordprocessingNamespace + "rPr"));
+        DocxTextRunStyle style = ReadTextRunStyle(level.Element(WordprocessingNamespace + "rPr"), runThemeColors);
         // Word ignores a whole numbered marker that references a deeper level.
         // Bullet templates are literal. Keep the ignored template for inspection.
         bool ignore = !bullet && ReferencesDeeperNumberingLevel(text, levelIndex);

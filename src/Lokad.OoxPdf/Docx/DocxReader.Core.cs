@@ -54,7 +54,10 @@ internal sealed partial class DocxReader
                     }
                 };
             }
-            DocxStyleSet styles = LoadStyles(package, documentPart.Name, cancellationToken, modelStorage);
+            XDocument? theme = LoadRelatedXmlPart(package, documentPart.Name, ThemeRelationshipType,
+                out string? themePartName, cancellationToken, modelStorage: modelStorage);
+            var runThemeColors = ReadRunThemeColors(theme, settings, cancellationToken);
+            DocxStyleSet styles = LoadStyles(package, documentPart.Name, runThemeColors, cancellationToken, modelStorage);
             EmitUnsupportedFeatureDiagnostics(package, document, documentPart.Name, relationships, styles, markupContext,
                 revisionFilteringMarkupMode, equationSourceCount, featureSink, warnedMustUnderstandParts, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
@@ -75,8 +78,12 @@ internal sealed partial class DocxReader
             XElement? pageSize = sectionProperties?.Element(WordprocessingNamespace + "pgSz");
             XElement? pageMargins = sectionProperties?.Element(WordprocessingNamespace + "pgMar");
 
-            DocxFontCatalog fontCatalog = LoadFontCatalog(package, documentPart.Name, cancellationToken, diagnosticSink, warnedMustUnderstandParts, modelStorage);
-            DocxNumberingSet numbering = LoadNumbering(package, documentPart.Name, fontCatalog, styles.NumberingStyles,
+            XDocument? fontTable = LoadRelatedXmlPart(package, documentPart.Name, FontTableRelationshipType,
+                out _, cancellationToken, diagnosticSink, warnedMustUnderstandParts, modelStorage);
+            if (theme is not null)
+                OoxMarkupCompatibility.WarnMustUnderstandOnce(theme, themePartName!, diagnosticSink, warnedMustUnderstandParts);
+            DocxFontCatalog fontCatalog = new(ReadFontTableEntries(fontTable), ReadThemeFonts(theme));
+            DocxNumberingSet numbering = LoadNumbering(package, documentPart.Name, fontCatalog, styles,
                 cancellationToken, diagnosticSink, warnedMustUnderstandParts, modelStorage);
             cancellationToken.ThrowIfCancellationRequested();
             // one related-story cache per Read, shared by document headers/footers,
@@ -747,13 +754,6 @@ internal sealed partial class DocxReader
         // Optional parts belong to this document through relationships. A
         // matching but unreferenced package payload does not configure the story.
         return relationship?.ResolvedTarget is null ? null : package.GetPart(relationship.ResolvedTarget);
-    }
-
-    private static DocxFontCatalog LoadFontCatalog(OoxPackage package, string documentPartName, CancellationToken cancellationToken, Action<OoxPdfDiagnostic>? diagnosticSink = null, HashSet<string>? warnedParts = null, IMemoryReservation? modelStorage = null)
-    {
-        XDocument? fontTable = LoadRelatedXmlPart(package, documentPartName, FontTableRelationshipType, out _, cancellationToken, diagnosticSink, warnedParts, modelStorage);
-        XDocument? theme = LoadRelatedXmlPart(package, documentPartName, ThemeRelationshipType, out _, cancellationToken, diagnosticSink, warnedParts, modelStorage);
-        return new DocxFontCatalog(ReadFontTableEntries(fontTable), ReadThemeFonts(theme));
     }
 
     private static IReadOnlyList<DocxFontTableEntry> ReadFontTableEntries(XDocument? fontTable)

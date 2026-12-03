@@ -59,22 +59,7 @@ internal sealed class PptxTheme
     public static PptxTheme Parse(XDocument document, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var colors = new Dictionary<string, RgbColor>(StringComparer.Ordinal);
-        XElement? colorScheme = document.Descendants(DrawingNamespace + "clrScheme").FirstOrDefault();
-        if (colorScheme is not null)
-        {
-            foreach (XElement colorElement in colorScheme.Elements())
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                // Theme slots use the same supported base colors/transforms as
-                // direct paint. Empty deliberately leaves scheme references
-                // unresolved rather than recursively resolving the theme being built.
-                if (PptxColorResolver.TryReadSolidColor(colorElement, Empty, PptxColorMap.Default, out RgbColor color))
-                {
-                    colors[colorElement.Name.LocalName] = color;
-                }
-            }
-        }
+        var colors = ReadColors(document, cancellationToken);
 
         XElement? fontScheme = document.Descendants(DrawingNamespace + "fontScheme").FirstOrDefault();
         string? majorLatin = (string?)fontScheme?
@@ -126,6 +111,21 @@ internal sealed class PptxTheme
 
         return new PptxTheme(colors, majorLatin, majorEastAsian, majorComplexScript, minorLatin, minorEastAsian, minorComplexScript,
             fillStyles, backgroundFillStyles, lineStyles, effectStyles);
+    }
+
+    internal static IReadOnlyDictionary<string, RgbColor> ReadColors(XDocument document, CancellationToken cancellationToken)
+    {
+        var colors = new Dictionary<string, RgbColor>(StringComparer.Ordinal);
+        XElement? colorScheme = document.Descendants(DrawingNamespace + "clrScheme").FirstOrDefault();
+        foreach (XElement colorElement in colorScheme?.Elements() ?? [])
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // Read base colors and transforms through the same parser as direct
+            // paint. An empty theme leaves recursive scheme references unresolved.
+            if (PptxColorResolver.TryReadSolidColor(colorElement, Empty, PptxColorMap.Default, out RgbColor color))
+                colors[colorElement.Name.LocalName] = color;
+        }
+        return colors;
     }
 
     public bool TryResolveColor(string schemeColor, PptxColorMap colorMap, out RgbColor color)

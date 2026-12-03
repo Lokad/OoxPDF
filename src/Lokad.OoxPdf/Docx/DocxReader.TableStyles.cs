@@ -126,7 +126,7 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static DocxTableStyle ReadTableStyle(XElement style)
+    private static DocxTableStyle ReadTableStyle(XElement style, IReadOnlyDictionary<string, string>? runThemeColors)
     {
         // Word identifies the intrinsic style by its reserved primary name,
         // unless explicitly custom. Its authored children (including basedOn)
@@ -156,7 +156,7 @@ internal sealed partial class DocxReader
                 conditional[type] = new(
                     ReadTableCellStyle(region.Element(WordprocessingNamespace + "tcPr"),
                         region.Element(WordprocessingNamespace + "pPr"),
-                        region.Element(WordprocessingNamespace + "rPr")),
+                        region.Element(WordprocessingNamespace + "rPr"), runThemeColors),
                     ReadTableRowStyle(region.Element(WordprocessingNamespace + "trPr")));
             }
         }
@@ -168,7 +168,7 @@ internal sealed partial class DocxReader
             ReadTableCellStyle(
                 style.Element(WordprocessingNamespace + "tcPr"),
                 style.Element(WordprocessingNamespace + "pPr"),
-                style.Element(WordprocessingNamespace + "rPr")) with
+                style.Element(WordprocessingNamespace + "rPr"), runThemeColors) with
             {
                 Margins = ReadTableStyleCellMargins(tableProperties)
             },
@@ -270,14 +270,15 @@ internal sealed partial class DocxReader
     private static DocxTableCellStyle ReadTableCellStyle(
         XElement? cellProperties,
         XElement? paragraphProperties,
-        XElement? runProperties)
+        XElement? runProperties,
+        IReadOnlyDictionary<string, string>? runThemeColors)
     {
         XElement? shading = cellProperties?.Element(WordprocessingNamespace + "shd");
         XElement? noWrap = cellProperties?.Element(WordprocessingNamespace + "noWrap");
         XElement? fitText = cellProperties?.Element(WordprocessingNamespace + "tcFitText");
         return new DocxTableCellStyle(
             ReadParagraphProperties(paragraphProperties),
-            ReadRunProperties(runProperties),
+            ReadRunProperties(runProperties, runThemeColors),
             (string?)shading?.Attribute(WordprocessingNamespace + "fill"),
             (string?)shading?.Attribute(WordprocessingNamespace + "val"),
             (string?)shading?.Attribute(WordprocessingNamespace + "color"),
