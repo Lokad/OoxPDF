@@ -43,7 +43,17 @@ internal static partial class DocxInlineCompositionTests
                 AddSpacing(table.Element(w + "tblPr")!, w, "dxa", 240);
                 AddRowSpacing(rows[0], w, "trPr", "dxa", 0);
             });
-            AssertMathContentControlPages(Render(explicitZero), Render(overrides));
+            PdfPage[] zeroPages = Render(explicitZero);
+            AssertMathContentControlPages(zeroPages, Render(overrides));
+            foreach (string? type in new[] { "dxa", null })
+            {
+                var omitted = Read((table, rows, w) =>
+                {
+                    AddSpacing(table.Element(w + "tblPr")!, w, "dxa", 240);
+                    AddRowSpacing(rows[0], w, "trPr", type, null);
+                });
+                AssertMathContentControlPages(zeroPages, Render(omitted));
+            }
 
             DocxDocument Read(Action<XElement, XElement[], XNamespace>? change = null) =>
                 ReadMutation("Composition/composed-static-cell-report", mode, false, false, (xml, w, _) =>
@@ -59,7 +69,7 @@ internal static partial class DocxInlineCompositionTests
                 renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
         }
 
-        static void AddRowSpacing(XElement row, XNamespace w, string owner, string type, int value)
+        static void AddRowSpacing(XElement row, XNamespace w, string owner, string? type, int? value)
         {
             var properties = row.Element(w + owner);
             if (properties is null)
@@ -73,8 +83,9 @@ internal static partial class DocxInlineCompositionTests
             AddSpacing(properties, w, type, value);
         }
 
-        static void AddSpacing(XElement properties, XNamespace w, string type, int value) =>
+        static void AddSpacing(XElement properties, XNamespace w, string? type, int? value) =>
             properties.Add(new XElement(w + "tblCellSpacing",
-                new XAttribute(w + "type", type), new XAttribute(w + "w", value)));
+                type is null ? null : new XAttribute(w + "type", type),
+                value is { } width ? new XAttribute(w + "w", width) : null));
     }
 }

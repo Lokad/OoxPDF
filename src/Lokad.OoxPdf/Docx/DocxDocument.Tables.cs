@@ -294,9 +294,9 @@ internal sealed record DocxTableCellMargins(
             RightPoints ?? inherited.RightPoints,
             BottomPoints ?? inherited.BottomPoints,
             LeftPoints ?? inherited.LeftPoints,
-            TopValue ?? inherited.TopValue,
-            RightValue ?? inherited.RightValue,
-            BottomValue ?? inherited.BottomValue,
-            LeftValue ?? inherited.LeftValue);
+            TopPoints is not null ? TopValue : TopValue ?? inherited.TopValue,
+            RightPoints is not null ? RightValue : RightValue ?? inherited.RightValue,
+            BottomPoints is not null ? BottomValue : BottomValue ?? inherited.BottomValue,
+            LeftPoints is not null ? LeftValue : LeftValue ?? inherited.LeftValue);
     }
 }

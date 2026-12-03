@@ -251,6 +251,14 @@ internal static class DocxConditionalTableStyleTests
                     honorActualText: false, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal)).Any(),
                     "The formula remains visible after applying conditional margins.");
                 TestAssert.Equal(expected.Content, actual.Content);
+                if (reset)
+                {
+                    var omitted = ReadMargins(mode, conditional: true, reset: true, omitResetWidth: true);
+                    var margin = omitted.Tables.Single().Rows.Single().Cells[1].Margins;
+                    TestAssert.Equal(0d, margin.LeftPoints);
+                    TestAssert.Equal<string?>(null, margin.LeftValue);
+                    TestAssert.Equal(expected.Content, renderer.RenderPagesAsync(omitted, null, default).ToBlockingEnumerable().Single().Content);
+                }
             }
         }
 
@@ -273,7 +281,8 @@ internal static class DocxConditionalTableStyleTests
         TestAssert.Equal(9d, conflicting[1].Margins.TopPoints);
 
         DocxDocument ReadMargins(OoxPdfDocxMarkupMode mode, bool conditional, bool reset,
-            string? directTableStart = null, string? directRowStart = null, string? lastColumnStart = null) =>
+            string? directTableStart = null, string? directRowStart = null, string? lastColumnStart = null,
+            bool omitResetWidth = false) =>
             Read(source, (document, styles) =>
             {
                 const string styleId = "RowMarginProbe";
@@ -295,7 +304,12 @@ internal static class DocxConditionalTableStyleTests
                         new XElement(W + "tblCellMar", Margin("start", directRowStart ?? "1440"))));
                 XElement rightCell = row.Elements(W + "tc").Last().Element(W + "tcPr")!;
                 rightCell.Element(W + "vAlign")!.Remove();
-                if (reset) rightCell.Add(new XElement(W + "tcMar", Margin("start", "0")));
+                if (reset)
+                {
+                    var margin = Margin("start", "0");
+                    if (omitResetWidth) margin.Attribute(W + "w")!.Remove();
+                    rightCell.Add(new XElement(W + "tcMar", margin));
+                }
 
                 var firstCol = new XElement(W + "tcPr", AlignmentProperty("vAlign", "center"));
                 if (conditional)

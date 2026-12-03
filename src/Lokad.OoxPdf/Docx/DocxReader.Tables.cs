@@ -427,7 +427,7 @@ internal sealed partial class DocxReader
                         rowStyle.RepeatHeader?.Value,
                         (string?)rowHeight?.Attribute(WordprocessingNamespace + "val"),
                         (string?)rowHeight?.Attribute(WordprocessingNamespace + "hRule"),
-                        HasAnyTableCellMargin(effectiveExceptions) ? effectiveExceptions : null,
+                        effectiveExceptions != DocxTableCellMargins.Empty ? effectiveExceptions : null,
                         rowStyle.CantSplit?.Enabled == true,
                         rowStyle.CantSplit?.Value)
                     {
@@ -575,18 +575,20 @@ internal sealed partial class DocxReader
         // Word uses zero for these widths at the table, exception and row levels.
         return string.Equals(type, "auto", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(type, "pct", StringComparison.OrdinalIgnoreCase)
-            ? 0d : ReadDxaWidth(spacing);
+            ? 0d : ReadDxaWidth(spacing, omittedWidth: 0d);
     }
 
-    private static double? ReadDxaWidth(XElement? width, bool allowNegativeMeasure = false)
+    private static double? ReadDxaWidth(XElement? width, bool allowNegativeMeasure = false, double? omittedWidth = null)
     {
-        string? type = (string?)width?.Attribute(WordprocessingNamespace + "type");
+        if (width is null) return null;
+        string? type = (string?)width.Attribute(WordprocessingNamespace + "type");
         if (type is not null && !type.Equals("dxa", StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
-        return ReadTwipsAttribute(width, WordprocessingNamespace + "w", allowNegativeMeasure);
+        return width.Attribute(WordprocessingNamespace + "w") is null ? omittedWidth :
+            ReadTwipsAttribute(width, WordprocessingNamespace + "w", allowNegativeMeasure);
     }
 
     internal const int MaxTableGridSpan = 1024;
@@ -892,9 +894,9 @@ internal sealed partial class DocxReader
         XElement? right = margins?.Element(WordprocessingNamespace + "end")
             ?? margins?.Element(WordprocessingNamespace + "right");
         return new DocxTableCellMargins(
-            ReadDxaWidth(top),
+            ReadDxaWidth(top, omittedWidth: 0d),
             ReadHorizontalMargin(right),
-            ReadDxaWidth(bottom),
+            ReadDxaWidth(bottom, omittedWidth: 0d),
             ReadHorizontalMargin(left),
             (string?)top?.Attribute(WordprocessingNamespace + "w"),
             (string?)right?.Attribute(WordprocessingNamespace + "w"),
@@ -910,16 +912,8 @@ internal sealed partial class DocxReader
                 return 0d;
             }
 
-            return ReadDxaWidth(edge);
+            return ReadDxaWidth(edge, omittedWidth: 0d);
         }
-    }
-
-    private static bool HasAnyTableCellMargin(DocxTableCellMargins margins)
-    {
-        return margins.TopValue is not null ||
-            margins.RightValue is not null ||
-            margins.BottomValue is not null ||
-            margins.LeftValue is not null;
     }
 
     private static IReadOnlyList<DocxTableCellBorder> ReadTableCellBorders(XElement? cellProperties)
