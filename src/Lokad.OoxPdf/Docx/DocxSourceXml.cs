@@ -42,6 +42,7 @@ internal static class DocxSourceXml
 
     private sealed record PairedMoveOwners(IReadOnlySet<(XName Name, string Id)> Ids, IReadOnlySet<XElement> MathSources);
     private sealed record MoveRange(string Name, XElement Start, List<XElement> Owners);
+    internal sealed record BookmarkPrecedence(IReadOnlyDictionary<string, int> OrderById);
 
     public static XElement? FindStoryRoot(XElement source) =>
         source.AncestorsAndSelf().FirstOrDefault(IsStoryRoot);
@@ -53,6 +54,81 @@ internal static class DocxSourceXml
     private static bool IsStoryRoot(XElement element) =>
         element.Name.Namespace == WordprocessingNamespace &&
         element.Name.LocalName is "body" or "hdr" or "ftr" or "footnote" or "endnote" or "comment" or "txbxContent";
+
+    internal static XElement? MarkMainStoryBookmarkPrecedence(XDocument document, CancellationToken token)
+    {
+        XNamespace word = WordprocessingNamespace;
+        if (document.Root?.Element(word + "body") is not { } body) return null;
+        XName idName = word + "id";
+        XName bookmarkName = word + "name";
+        XName startName = word + "bookmarkStart";
+        XName endName = word + "bookmarkEnd";
+        var starts = new List<(XElement Source, string? Name, string? Id)>();
+        foreach (XElement start in body.Descendants(startName))
+        {
+            token.ThrowIfCancellationRequested();
+            if (FindStoryRoot(start) == body)
+                starts.Add((start, (string?)start.Attribute(bookmarkName), OoxXml.NormalizeDecimalId((string?)start.Attribute(idName))));
+        }
+
+        var duplicates = starts.Where(start => !string.IsNullOrEmpty(start.Name))
+            .GroupBy(start => start.Name, StringComparer.Ordinal).Where(group => group.Skip(1).Any()).ToArray();
+        if (duplicates.Length == 0) return null;
+
+        var startsById = starts.ToLookup(start => start.Id, StringComparer.Ordinal);
+        var seenStarts = new HashSet<string>(StringComparer.Ordinal);
+        var endsById = new Dictionary<string, XElement?>(StringComparer.Ordinal);
+        foreach (XElement marker in body.Descendants())
+        {
+            token.ThrowIfCancellationRequested();
+            if ((marker.Name != startName && marker.Name != endName) || FindStoryRoot(marker) != body ||
+                OoxXml.NormalizeDecimalId((string?)marker.Attribute(idName)) is not { } id)
+                continue;
+            if (marker.Name == startName)
+                seenStarts.Add(id);
+            else if (!seenStarts.Contains(id) || !endsById.TryAdd(id, marker))
+                endsById[id] = null;
+        }
+
+        var orderById = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var group in duplicates)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!group.All(start => start.Id is { } id && int.TryParse(id, out _) && startsById[id].Count() == 1 &&
+                IsOrdinaryBoundary(start.Source, bookmarkName) && endsById.TryGetValue(id, out XElement? end) &&
+                end is not null && IsOrdinaryBoundary(end, null)))
+                continue;
+            // Word elects the last authored range. Keep its placement separate.
+            int order = 0;
+            foreach (var start in group)
+            {
+                token.ThrowIfCancellationRequested();
+                orderById.Add(start.Id!, ++order);
+            }
+        }
+
+        if (orderById.Count == 0) return null;
+        body.AddAnnotation(new BookmarkPrecedence(orderById));
+        return body;
+
+        bool IsOrdinaryBoundary(XElement element, XName? allowedName)
+        {
+            token.ThrowIfCancellationRequested();
+            return IsBookmarkMarker(element) && !IsInEquation(element) &&
+                !element.Ancestors().Any(IsRevisionContainer) &&
+                element.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name == idName || attribute.Name == allowedName);
+        }
+    }
+
+    internal static int ReadBookmarkSourceOrder(XElement source, string? id)
+    {
+        XElement? story = FindStoryRoot(source) ??
+            source.Ancestors().FirstOrDefault(owner => owner.Annotation<StoryOrigin>() is not null)?.Annotation<StoryOrigin>()?.Story;
+        return story?.Annotation<BookmarkPrecedence>() is { } precedence &&
+            OoxXml.NormalizeDecimalId(id) is { } normalizedId
+            ? precedence.OrderById.GetValueOrDefault(normalizedId)
+            : 0;
+    }
 
     public static IReadOnlySet<(XName Name, string Id)> ReadPairedMoveOwnerIds(
         XElement equation, XElement? authoredStory, CancellationToken token)

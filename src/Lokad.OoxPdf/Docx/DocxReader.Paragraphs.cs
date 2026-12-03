@@ -1829,12 +1829,17 @@ internal sealed partial class DocxReader
         int textOffset,
         int? inlineItemIndex)
     {
+        string? id = (string?)bookmarkStart.Attribute(WordprocessingNamespace + "id");
         return new DocxBookmarkAnchor(
-            (string?)bookmarkStart.Attribute(WordprocessingNamespace + "id"),
+            id,
             (string?)bookmarkStart.Attribute(WordprocessingNamespace + "name"),
             sourceRunIndex,
             textRunIndex,
-            textOffset) { InlineItemIndex = inlineItemIndex };
+            textOffset)
+        {
+            InlineItemIndex = inlineItemIndex,
+            SourceOrder = DocxSourceXml.ReadBookmarkSourceOrder(bookmarkStart, id)
+        };
     }
 
     // RV06: comment and bookmark markers sit between runs while consumers resolve offsets

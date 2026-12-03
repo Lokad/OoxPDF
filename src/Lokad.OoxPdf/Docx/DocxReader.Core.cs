@@ -24,6 +24,7 @@ internal sealed partial class DocxReader
         IMemoryReservation? modelStorage = OoxMemory.ReserveModel(document, cancellationToken);
         DocxDocument? result = null;
         List<XElement>? taggedDrawingOwners = null;
+        XElement? bookmarkPrecedenceOwner = null;
         try
         {
             IReadOnlyDictionary<string, OoxRelationship> relationships = package.GetRelationshipDictionary(documentPart.Name, cancellationToken);
@@ -94,6 +95,7 @@ internal sealed partial class DocxReader
                 : ReadSectionBreak(sectionProperties, package, internalRelationships, styles, numbering, settings, revisionFilteringMarkupMode, cancellationToken, storyCache, null);
             Dictionary<XElement, int>? floatingBlocks = TagParagraphDrawingOwners(document, cellOnly: true,
                 ref taggedDrawingOwners, cancellationToken) ? new(ReferenceEqualityComparer.Instance) : null;
+            bookmarkPrecedenceOwner = DocxSourceXml.MarkMainStoryBookmarkPrecedence(document, cancellationToken);
             IReadOnlyList<DocxBodyElement> bodyElements = ReadBodyElements(document, styles, numbering, package, relationships, settings, documentSettings,
                 revisionFilteringMarkupMode, cancellationToken, storyCache, floatingBlocks,
                 projectCommentSelections: markupMode == OoxPdfDocxMarkupMode.AllMarkup && markupContext.DrawsCommentMarkers &&
@@ -203,6 +205,7 @@ internal sealed partial class DocxReader
         finally
         {
             ClearParagraphDrawingOwners(taggedDrawingOwners);
+            bookmarkPrecedenceOwner?.RemoveAnnotations<DocxSourceXml.BookmarkPrecedence>();
             if (result is null) modelStorage?.Dispose();
             else if (modelStorage is not null) OoxMemory.Resize(modelStorage, modelStorage.Bytes / 2);
         }

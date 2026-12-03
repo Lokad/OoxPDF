@@ -64,6 +64,71 @@ internal static class DocxSectionNavigationTests
         });
     }
 
+    public static void DocxDuplicateBookmarkUsesAuthoredOrderAndKeepsFirstRepeatedPlacement()
+    {
+        foreach (var mode in Modes)
+        {
+            var canonical = RenderRepeated(mode, earlierId: null, complete: true);
+            TestAssert.Equal(2, canonical.Length);
+            foreach (var page in canonical)
+            {
+                TestAssert.Contains("FIRST SECTION DEFAULT", Text(page));
+                TestAssert.Contains("Table heading", Text(page));
+            }
+            TestAssert.True(canonical[0].Annotations.Select(link => link.Destination?.PageIndex).SequenceEqual(
+                new int?[] { 1, 0, 0 }), "Repeated headers and table headings target their first placement.");
+            foreach (var (id, complete, expectedPage) in new[] { ("999", true, 1), ("00", true, 0), ("999", false, 0) })
+            {
+                var pages = RenderRepeated(mode, id, complete);
+                TestAssert.True(pages.Select(page => page.Content).SequenceEqual(canonical.Select(page => page.Content)),
+                    "Bookmark precedence preserves the visible pages.");
+                TestAssert.True(pages[0].Annotations.Select(link => link.Destination?.PageIndex).SequenceEqual(
+                    new int?[] { expectedPage, 0, 0 }), "Only complete ranges with distinct IDs use authored order.");
+                TestAssert.True(pages[0].Annotations.Skip(1).SequenceEqual(canonical[0].Annotations.Skip(1)),
+                    "Repeated destinations keep their coordinates and hit regions.");
+            }
+        }
+
+        static PdfPage[] RenderRepeated(OoxPdfDocxMarkupMode mode, string? earlierId, bool complete)
+        {
+            PdfPage[] pages = [];
+            WithMutation("bookmark-before", (parts, xml) =>
+            {
+                var body = xml.Root!.Element(W + "body")!;
+                var paragraphs = body.Elements(W + "p").ToArray();
+                if (earlierId is not null)
+                    paragraphs[0].AddFirst(Start("Target", earlierId), complete ? End(earlierId) : null);
+                paragraphs[0].Add(Link("StaticHeading", "Static link"), Link("TableHeading", "Table link"));
+                paragraphs[1].ReplaceWith(new XElement(W + "tbl",
+                    new XElement(W + "tblPr", new XElement(W + "tblW", new XAttribute(W + "type", "dxa"), new XAttribute(W + "w", 4000))),
+                    new XElement(W + "tblGrid", new XElement(W + "gridCol", new XAttribute(W + "w", 4000))),
+                    new XElement(W + "tr", new XElement(W + "trPr", new XElement(W + "tblHeader")),
+                        Cell("Table heading", Start("TableHeading", "71"), End("71"))),
+                    new XElement(W + "tr", Cell("Table body one")),
+                    new XElement(W + "tr", Cell("Table body two",
+                        new XElement(W + "pPr", new XElement(W + "pageBreakBefore"))))));
+                var section = body.Element(W + "sectPr")!;
+                section.AddFirst(new XElement(W + "headerReference", new XAttribute(W + "type", "default"), new XAttribute(R + "id", "hdr1")));
+                var header = XDocument.Parse(Encoding.UTF8.GetString(parts["word/hdr1.xml"]));
+                header.Root!.Element(W + "p")!.AddFirst(Start("StaticHeading", "70"), End("70"));
+                parts["word/hdr1.xml"] = Encoding.UTF8.GetBytes(header.ToString());
+            }, path => pages = Render(path, mode));
+            return pages;
+        }
+
+        static XElement Link(string name, string text) =>
+            new(W + "hyperlink", new XAttribute(W + "anchor", name), new XElement(W + "r", new XElement(W + "t", text)));
+        static XElement Start(string name, string id) =>
+            new(W + "bookmarkStart", new XAttribute(W + "name", name), new XAttribute(W + "id", id));
+        static XElement End(string id) => new(W + "bookmarkEnd", new XAttribute(W + "id", id));
+        static XElement Cell(string text, params XElement[] metadata)
+        {
+            XElement paragraph = Paragraph(text);
+            paragraph.AddFirst(metadata);
+            return new XElement(W + "tc", paragraph);
+        }
+    }
+
     public static void DocxSectionNavigationDoesNotBackfillAnUndefinedFirstHeader()
     {
         foreach (var mode in Modes)

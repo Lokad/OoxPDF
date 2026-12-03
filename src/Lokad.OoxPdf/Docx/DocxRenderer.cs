@@ -1430,6 +1430,7 @@ internal sealed partial class DocxRenderer
         IReadOnlyDictionary<string, PdfLinkDestination> CreateBookmarkDestinations()
         {
             var destinations = new Dictionary<string, PdfLinkDestination>(StringComparer.Ordinal);
+            Dictionary<string, int>? placedSourceOrders = null;
             Dictionary<DocxMathBox, Dictionary<DocxMathBookmark, DocxMathBookmarkPoint>>? mathBookmarkIndexes = null;
             const double viewportContextPoints = 3d;
             for (int pageIndex = 0; pageIndex < layout.Pages.Count; pageIndex++)
@@ -1466,7 +1467,9 @@ internal sealed partial class DocxRenderer
                     foreach (DocxBookmarkAnchor bookmark in paragraph.BookmarkAnchors)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        if (string.IsNullOrEmpty(bookmark.Name) || destinations.ContainsKey(bookmark.Name))
+                        if (string.IsNullOrEmpty(bookmark.Name)) continue;
+                        int placedOrder = placedSourceOrders?.GetValueOrDefault(bookmark.Name) ?? 0;
+                        if (destinations.ContainsKey(bookmark.Name) && (placedOrder == 0 || bookmark.SourceOrder <= placedOrder))
                         {
                             continue;
                         }
@@ -1486,7 +1489,7 @@ internal sealed partial class DocxRenderer
                                     afterItem && extent.ContinuesSourceItem) continue;
                                 double offset = afterItem ? extent.EndOffset :
                                     extent.StartOffset == 0d ? line.FrameOriginOffsetX ?? 0d : extent.StartOffset;
-                                destinations.Add(bookmark.Name, new PdfLinkDestination(pageIndex,
+                                SetBookmarkDestination(bookmark, new PdfLinkDestination(pageIndex,
                                     line.X + offset + pageTextEmissionXOffset - viewportContextPoints * textEmissionFontScale,
                                     line.BaselineY + inlineFrame.BaselineInset - pageTextEmissionBaselineOffset, Zoom: null));
                                 break;
@@ -1503,7 +1506,7 @@ internal sealed partial class DocxRenderer
                                 EnumerateStaticLayoutItems(page, pageMarkupContext), pageMarkupContext,
                                 sourceImage => ReferenceEquals(sourceImage, targetPicture.Image), cancellationToken))
                             {
-                                destinations.Add(bookmark.Name, new PdfLinkDestination(pageIndex,
+                                SetBookmarkDestination(bookmark, new PdfLinkDestination(pageIndex,
                                     image.X + (afterItem ? image.Width : 0d) - viewportContextPoints * textEmissionFontScale,
                                     image.Y + image.Height, Zoom: null));
                                 break;
@@ -1536,7 +1539,7 @@ internal sealed partial class DocxRenderer
                                     if (placement is not null && TryGetMathBookmarkPoint(placement.Math.Box, mathSource, out var point))
                                     {
                                         double scale = bodyEquation?.Scale ?? line.MathScale;
-                                        destinations.Add(bookmark.Name, new PdfLinkDestination(pageIndex,
+                                        SetBookmarkDestination(bookmark, new PdfLinkDestination(pageIndex,
                                             (bodyEquation?.X ?? line.X + placement.OffsetX) + point.X * scale +
                                                 pageTextEmissionXOffset - viewportContextPoints * textEmissionFontScale,
                                             (bodyEquation?.BaselineY ?? line.BaselineY) + point.Top * scale -
@@ -1554,7 +1557,7 @@ internal sealed partial class DocxRenderer
                                     double offset = afterItem
                                         ? placement.OffsetX + placement.Math.Box.AdvanceWidth * (bodyEquation?.Scale ?? line.MathScale)
                                         : placement.OffsetX == 0d ? inlineOrigin : placement.OffsetX;
-                                    destinations.Add(bookmark.Name, new PdfLinkDestination(pageIndex,
+                                    SetBookmarkDestination(bookmark, new PdfLinkDestination(pageIndex,
                                         line.X + offset + pageTextEmissionXOffset - viewportContextPoints * textEmissionFontScale,
                                         mathTop - pageTextEmissionBaselineOffset, Zoom: null));
                                 }
@@ -1603,11 +1606,11 @@ internal sealed partial class DocxRenderer
                         {
                             continue;
                         }
-                        destinations[bookmark.Name] = new PdfLinkDestination(
+                        SetBookmarkDestination(bookmark, new PdfLinkDestination(
                             pageIndex,
                             targetX,
                             target.BaselineY + anchorInset,
-                            Zoom: null);
+                            Zoom: null));
                     }
                 }
                 // Whole body equations have their own measured layout records;
@@ -1627,6 +1630,14 @@ internal sealed partial class DocxRenderer
             }
 
             return destinations;
+
+            void SetBookmarkDestination(DocxBookmarkAnchor bookmark, PdfLinkDestination destination)
+            {
+                string name = bookmark.Name!;
+                destinations[name] = destination;
+                if (bookmark.SourceOrder > 0)
+                    (placedSourceOrders ??= new(StringComparer.Ordinal))[name] = bookmark.SourceOrder;
+            }
 
             void AddMathTargets(DocxParagraph paragraph, DocxPreparedMathParagraph math, double mathX, double baseline,
                 double scale, double originX, double top, int pageIndex, double xOffset, double yOffset)

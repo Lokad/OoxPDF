@@ -189,6 +189,8 @@ internal sealed record DocxBookmarkAnchor(
     // Null preserves the legacy run-relative fallback for unmigrated paragraphs.
     public int? InlineItemIndex { get; init; }
     public DocxMathBookmark? MathSource { get; init; }
+    // Ordinal within a proved same-name group in the main story.
+    public int SourceOrder { get; init; }
 }
 
 internal sealed record DocxInlineReference(
