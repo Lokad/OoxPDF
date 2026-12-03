@@ -65,7 +65,10 @@ internal sealed partial class PptxRenderer
                         (horizontalBars || ownsColumnCategories || sharedValueAxis ||
                             categoryAxis.SceneAxis is { IsDeleted: not true } declaredCategory &&
                             valueSceneAxis is { HasLogarithmicScale: false } &&
-                            ReferenceEquals(declaredCategory, ReadScenePairedCategoryAxis(sceneChart, valueSceneAxis))),
+                            ReferenceEquals(declaredCategory, ReadScenePairedCategoryAxis(sceneChart, valueSceneAxis)) &&
+                            sceneChart.Plots.Any(plot => plot.Series.Count > 0 && plot.AxisIds.Count > 0 &&
+                                ReadChartValueAxesForPlot(sceneChart, plot).FirstOrDefault().SceneAxis is { } otherValueAxis &&
+                                !ReferenceEquals(valueSceneAxis, otherValueAxis))),
                     CategoryPointsOnTickMarks = !horizontalBars && ownsColumnCategories &&
                         ResolveSceneCategoryAxisLabelsOnTickMarks(valueSceneAxis)
                 };
