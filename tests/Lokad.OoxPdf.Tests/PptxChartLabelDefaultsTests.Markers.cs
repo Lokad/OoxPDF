@@ -49,10 +49,11 @@ internal static partial class PptxChartLabelDefaultsTests
     {
         string cases = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "ComposedAxes"));
         XNamespace c = OoxNamespaces.ChartNamespace;
-        foreach (var (source, reverseCategories) in new[]
+        foreach (var (source, reversedAxis, columnsReversed, lineReversed) in new[]
         {
-            ("shared-column-line", false), ("distinct-secondary", false),
-            ("shared-column-line", true), ("shared-line-column", true)
+            ("shared-column-line", -1, false, false), ("distinct-secondary", -1, false, false),
+            ("shared-column-line", 0, true, true), ("shared-line-column", 0, true, true),
+            ("distinct-secondary", 0, true, false), ("distinct-secondary", 1, false, false)
         })
         {
             var parts = PptxInheritanceFixture.ReadParts(Path.Combine(cases, source + ".pptx"));
@@ -60,8 +61,8 @@ internal static partial class PptxChartLabelDefaultsTests
             PptxInheritanceFixture.Edit(parts, "ppt/charts/chart1.xml", xml =>
             {
                 var line = xml.Descendants(c + "lineChart").Single();
-                if (reverseCategories)
-                    xml.Descendants(c + "catAx").Single().Element(c + "scaling")!
+                if (reversedAxis >= 0)
+                    xml.Descendants(c + "catAx").ElementAt(reversedAxis).Element(c + "scaling")!
                         .Element(c + "orientation")!.SetAttributeValue("val", "maxMin");
                 values = line.Element(c + "ser")!.Element(c + "val")!.Descendants(c + "v")
                     .Select(value => value.Value).ToArray();
@@ -84,10 +85,10 @@ internal static partial class PptxChartLabelDefaultsTests
                 TestAssert.Equal(markerX.Length, values.Length);
                 var labels = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false,
                     fontResourceFilter: name => name.StartsWith("CLD", StringComparison.Ordinal));
-                if (reverseCategories)
+                TestAssert.True(markerX.SequenceEqual(lineReversed ? markerX.OrderDescending() : markerX.Order()),
+                    $"Each line marker follows its source category order in {source}.");
+                if (columnsReversed)
                 {
-                    TestAssert.True(markerX.SequenceEqual(markerX.OrderDescending()),
-                        $"The shared category axis reverses the order of line markers in {source}.");
                     var captions = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false,
                         fontResourceFilter: name => name.StartsWith("CCA", StringComparison.Ordinal));
                     var columns = Regex.Matches(page.Content, @"0\.31 0\.506 0\.741 rg\s+([0-9.]+) [0-9.]+ ([0-9.]+) [0-9.]+ re f");
@@ -98,8 +99,9 @@ internal static partial class PptxChartLabelDefaultsTests
                         double columnX = double.Parse(columns[i].Groups[1].Value, CultureInfo.InvariantCulture) +
                             double.Parse(columns[i].Groups[2].Value, CultureInfo.InvariantCulture) / 2d;
                         double captionX = caption.X + caption.Font.MeasureTextPoints(caption.Text, caption.Size) / 2d;
-                        TestAssert.True(Math.Abs(columnX - markerX[i]) < .02d && Math.Abs(captionX - markerX[i]) < 1d,
-                            $"The authored category W{i + 1} owns the same column, caption and marker in {source}.");
+                        double expectedSlot = markerX[lineReversed ? i : values.Length - 1 - i];
+                        TestAssert.True(Math.Abs(columnX - expectedSlot) < .02d && Math.Abs(captionX - columnX) < 1d,
+                            $"Column and caption W{i + 1} follow their declared category axis in {source}.");
                     }
                 }
                 for (int i = 0; i < values.Length; i++)

@@ -59,9 +59,13 @@ internal sealed partial class PptxRenderer
                 bool sharedCategoryAxisReversed = sharedValueAxis && categoryAxisReversed;
                 barOptions = barOptions with
                 {
-                    CategoryAxisReversed = (horizontalBars || ownsColumnCategories || sharedValueAxis) &&
-                        barOptions.Grouping == PptxSceneChartGrouping.Clustered &&
-                        categoryAxisReversed,
+                    // A visible reciprocal category axis orders its own columns even
+                    // when another plot has a separate category/value pair.
+                    CategoryAxisReversed = categoryAxisReversed && barOptions.Grouping == PptxSceneChartGrouping.Clustered &&
+                        (horizontalBars || ownsColumnCategories || sharedValueAxis ||
+                            categoryAxis.SceneAxis is { IsDeleted: not true } declaredCategory &&
+                            valueSceneAxis is { HasLogarithmicScale: false } &&
+                            ReferenceEquals(declaredCategory, ReadScenePairedCategoryAxis(sceneChart, valueSceneAxis))),
                     CategoryPointsOnTickMarks = !horizontalBars && ownsColumnCategories &&
                         ResolveSceneCategoryAxisLabelsOnTickMarks(valueSceneAxis)
                 };
