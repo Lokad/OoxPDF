@@ -7,6 +7,69 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
+    public static void DocxStaticHeaderContextualSpacingUsesEffectiveDefaultStyleBesideInlineBox()
+    {
+        const string fixture = "InlineBoxMath/static-inline-ordinary-header-box";
+        const string headerPart = "word/static-inline-ordinary-header-box.xml";
+        const string distinctStyle = "CaptionSpacingControl";
+        const string caption = "Header context caption.";
+        const string following = "After public math table.";
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(fonts, mode, CachedMathGeometry(mode));
+            PdfPage implicitDefault = Render(style: null, contextual: true);
+            PdfPage explicitDefault = Render("Normal", contextual: true);
+            PdfPage disabled = Render("Normal", contextual: false);
+            PdfPage distinct = Render(distinctStyle, contextual: true);
+            TestAssert.Equal(implicitDefault.Content, explicitDefault.Content);
+            TestAssert.Equal(disabled.Content, distinct.Content);
+            AssertSourceLabelsPaint(explicitDefault, mode, [caption, "Inline box content.", following],
+                "contextual spacing beside a header text box");
+
+            var compactCaption = FindLine(explicitDefault, caption);
+            var ordinaryCaption = FindLine(disabled, caption);
+            double gap = compactCaption.Y - ordinaryCaption.Y;
+            TestAssert.True(gap > 0d, "Disabling contextual spacing advances the caption down.");
+            TestAssert.True(Math.Abs(FindLine(explicitDefault, following).Y - FindLine(disabled, following).Y - gap) < .004d,
+                "The next body line clears the changed header by exactly the same distance.");
+            TestAssert.Equal(FindLine(disabled, "Inline box content.").Y, FindLine(explicitDefault, "Inline box content.").Y);
+
+            PdfPage Render(string? style, bool contextual)
+            {
+                var document = ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+                {
+                    xml.Root!.Add(new XElement(w + "p", new XElement(w + "pPr",
+                        style is null ? null : new XElement(w + "pStyle", new XAttribute(w + "val", style)),
+                        new XElement(w + "spacing", new XAttribute(w + "before", "960"), new XAttribute(w + "after", "0")),
+                        new XElement(w + "contextualSpacing", new XAttribute(w + "val", contextual ? "1" : "0"))),
+                        new XElement(w + "r", new XElement(w + "t", caption))));
+                }, partOverride: headerPart, packageChange: style == distinctStyle ? archive =>
+                {
+                    var entry = archive.GetEntry("word/styles.xml")!;
+                    XDocument styles;
+                    using (var stream = entry.Open()) styles = XDocument.Load(stream);
+                    var w = styles.Root!.Name.Namespace;
+                    styles.Root.Add(new XElement(w + "style", new XAttribute(w + "type", "paragraph"),
+                        new XAttribute(w + "styleId", distinctStyle), new XAttribute(w + "customStyle", "1"),
+                        new XElement(w + "name", new XAttribute(w + "val", "Independent caption identity")),
+                        new XElement(w + "basedOn", new XAttribute(w + "val", "Normal"))));
+                    entry.Delete();
+                    using var output = archive.CreateEntry("word/styles.xml").Open();
+                    styles.Save(output);
+                } : null);
+                return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+            }
+        }
+
+        static (double X, double Y) FindLine(PdfPage page, string phrase)
+        {
+            var show = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                .Single(item => item.Text.Trim() == phrase);
+            return (show.X, show.Y);
+        }
+    }
+
     public static void DocxStaticFooterContextualSpacingPreservesPictureAndBodyPageOwnership()
     {
         const string fixture = "CompositionProbes/composed-static-picture-report";

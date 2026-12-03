@@ -469,7 +469,8 @@ internal sealed partial class DocxLayoutEngine
         bool plainBoundary = resolveContextualContributions && previousParagraph is not null &&
             IsPlainContextualSpacingParagraph(previousParagraph, allowSourceAffinedImages) &&
             IsPlainContextualSpacingParagraph(paragraph, allowSourceAffinedImages);
-        bool sameStyle = HasSameContextualSpacingStyle(previousParagraph, paragraph, resolveDefaultStyle: plainBoundary);
+        bool sameStyle = HasSameContextualSpacingStyle(previousParagraph, paragraph,
+            resolveDefaultStyle: resolveContextualContributions);
         bool suppressBefore = sameStyle && effective.Spacing.ContextualSpacing == true;
         bool suppressAfter = sameStyle && previousParagraph!.Spacing.ContextualSpacing == true;
         bool admitted = plainBoundary && sameStyle;
