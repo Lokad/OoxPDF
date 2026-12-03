@@ -381,23 +381,31 @@ internal sealed record DocxParagraphSpacing(
 {
     public static DocxParagraphSpacing Empty { get; } = new(null, null, null, null, null, null, null, null, null);
 
-    public DocxParagraphSpacing Merge(DocxParagraphSpacing other)
+    public DocxParagraphSpacing Merge(DocxParagraphSpacing other, out bool replaceBefore, out bool replaceAfter)
     {
-        bool hasOtherBeforeSide = HasBeforeSpacingSide(other);
-        bool hasOtherAfterSide = HasAfterSpacingSide(other);
+        replaceBefore = HasBeforeSpacingSide(other) && !KeepInheritedLineSpacing(BeforeLinesValue, BeforeAutoSpacingValue,
+            other.BeforeLinesValue, other.BeforeAutoSpacingValue);
+        replaceAfter = HasAfterSpacingSide(other) && !KeepInheritedLineSpacing(AfterLinesValue, AfterAutoSpacingValue,
+            other.AfterLinesValue, other.AfterAutoSpacingValue);
         return new DocxParagraphSpacing(
-            hasOtherBeforeSide ? other.BeforeValue : BeforeValue,
-            hasOtherAfterSide ? other.AfterValue : AfterValue,
-            hasOtherBeforeSide ? other.BeforeLinesValue : BeforeLinesValue,
-            hasOtherAfterSide ? other.AfterLinesValue : AfterLinesValue,
-            hasOtherBeforeSide ? other.BeforeAutoSpacingValue : BeforeAutoSpacingValue,
-            hasOtherAfterSide ? other.AfterAutoSpacingValue : AfterAutoSpacingValue,
+            replaceBefore ? other.BeforeValue : BeforeValue,
+            replaceAfter ? other.AfterValue : AfterValue,
+            replaceBefore ? other.BeforeLinesValue : BeforeLinesValue,
+            replaceAfter ? other.AfterLinesValue : AfterLinesValue,
+            replaceBefore ? other.BeforeAutoSpacingValue : BeforeAutoSpacingValue,
+            replaceAfter ? other.AfterAutoSpacingValue : AfterAutoSpacingValue,
             other.LineValue ?? LineValue,
             // A local numeric line value with no rule uses automatic spacing.
             // A rule-only override reinterprets the inherited numeric value.
             other.LineValue is not null ? other.LineRuleValue : other.LineRuleValue ?? LineRuleValue,
             other.ContextualSpacing ?? ContextualSpacing);
     }
+
+    // Word keeps an earlier effective nonzero line value against a later absolute-only declaration.
+    private static bool KeepInheritedLineSpacing(string? earlierLines, string? earlierAutomatic,
+        string? laterLines, string? laterAutomatic) =>
+        laterLines is null && laterAutomatic is null && !OoxBoolean.IsTrue(earlierAutomatic) &&
+        int.TryParse(earlierLines, NumberStyles.Integer, CultureInfo.InvariantCulture, out int hundredths) && hundredths != 0;
 
     internal static bool HasBeforeSpacingSide(DocxParagraphSpacing spacing)
     {

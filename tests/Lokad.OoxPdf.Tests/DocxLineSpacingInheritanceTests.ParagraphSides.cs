@@ -63,13 +63,43 @@ internal static partial class DocxLineSpacingInheritanceTests
         }
     }
 
+    public static void DocxInheritedLineUnitSpacingSurvivesLaterAbsoluteSpacing()
+    {
+        const string lineUnits = """w:beforeLines="100" w:afterLines="100" """;
+        const string absolute = """w:before="4800" w:after="240" """;
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (var (inherited, direct, before, after) in new[]
+        {
+            (lineUnits, absolute, 15d, 15d),
+            (lineUnits, absolute + """w:beforeLines="0" """, 0d, 15d),
+            (lineUnits, absolute + """w:beforeAutospacing="1" """, 14d, 15d),
+            ("""w:beforeLines="0" w:afterLines="invalid" """, absolute, 240d, 12d)
+        })
+        {
+            var source = ReadParagraphSideProbe(direct, "direct", mode, compose: true, inheritedStyleAttributes: inherited);
+            DocxParagraph[] paragraphs =
+            [
+                source.BodyElements.OfType<DocxParagraphElement>().ElementAt(1).Paragraph,
+                source.Tables.Single().Rows.Single().Cells.Single().Paragraphs.Single(),
+                source.HeaderParagraphs.Single()
+            ];
+            foreach (var paragraph in paragraphs)
+            {
+                TestAssert.Equal(before, paragraph.SpacingBeforePoints);
+                TestAssert.Equal(after, paragraph.SpacingAfterPoints);
+            }
+        }
+    }
+
     private static DocxDocument ReadParagraphSideProbe(string attributes, string origin,
-        OoxPdfDocxMarkupMode mode, bool compose)
+        OoxPdfDocxMarkupMode mode, bool compose, string? inheritedStyleAttributes = null)
     {
         const string relationships = "http://schemas.openxmlformats.org/package/2006/relationships";
         const string office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         string spacing = "<w:spacing " + attributes + "/>";
-        string properties = origin == "direct" ? spacing : origin == "style" ? "<w:pStyle w:val=\"SideStyle\"/>" : "";
+        bool hasStyle = origin == "style" || inheritedStyleAttributes is not null;
+        string properties = (hasStyle ? "<w:pStyle w:val=\"SideStyle\"/>" : "") + (origin == "direct" ? spacing : "");
+        string styleSpacing = inheritedStyleAttributes is not null ? "<w:spacing " + inheritedStyleAttributes + "/>" : spacing;
         string Paragraph(string word, bool styled) => "<w:p><w:pPr>" + (styled ? properties : "") +
             "</w:pPr><w:r><w:t>" + word + "</w:t></w:r></w:p>";
         string body = Paragraph("FIRST", false) + Paragraph("MIDDLE", true) + Paragraph("LAST", false);
@@ -83,7 +113,7 @@ internal static partial class DocxLineSpacingInheritanceTests
             ["word/_rels/document.xml.rels"] = $"<Relationships xmlns=\"{relationships}\"><Relationship Id=\"styles\" Type=\"{office}/styles\" Target=\"styles.xml\"/>" +
                 (compose ? $"<Relationship Id=\"header\" Type=\"{office}/header\" Target=\"header.xml\"/>" : "") + "</Relationships>",
             ["word/styles.xml"] = $"<w:styles xmlns:w=\"{Word}\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"DejaVu Sans\" w:hAnsi=\"DejaVu Sans\"/><w:sz w:val=\"24\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:line=\"300\" w:lineRule=\"auto\" {(origin == "default" ? attributes : "")}/></w:pPr></w:pPrDefault></w:docDefaults>" +
-                (origin == "style" ? "<w:style w:type=\"paragraph\" w:styleId=\"SideStyle\"><w:pPr>" + spacing + "</w:pPr></w:style>" : "") + "</w:styles>",
+                (hasStyle ? "<w:style w:type=\"paragraph\" w:styleId=\"SideStyle\"><w:pPr>" + styleSpacing + "</w:pPr></w:style>" : "") + "</w:styles>",
             ["word/document.xml"] = $"<w:document xmlns:w=\"{Word}\" xmlns:r=\"{office}\"><w:body>{body}<w:sectPr>" +
                 (compose ? "<w:headerReference w:type=\"default\" r:id=\"header\"/>" : "") +
                 "<w:pgSz w:w=\"12240\" w:h=\"7200\"/><w:pgMar w:top=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:right=\"1440\"/></w:sectPr></w:body></w:document>"

@@ -696,15 +696,14 @@ internal sealed partial class DocxReader
 
         public DocxResolvedParagraphProperties Merge(DocxResolvedParagraphProperties other)
         {
-            bool hasOtherBeforeSide = DocxParagraphSpacing.HasBeforeSpacingSide(other.Spacing);
-            bool hasOtherAfterSide = DocxParagraphSpacing.HasAfterSpacingSide(other.Spacing);
+            var spacing = Spacing.Merge(other.Spacing, out bool replaceBefore, out bool replaceAfter);
             return new DocxResolvedParagraphProperties(
                 other.Alignment ?? Alignment,
                 other.AlignmentValue ?? AlignmentValue,
-                hasOtherBeforeSide ? other.SpacingBeforePoints : other.SpacingBeforePoints ?? SpacingBeforePoints,
-                hasOtherAfterSide ? other.SpacingAfterPoints : other.SpacingAfterPoints ?? SpacingAfterPoints,
+                replaceBefore ? other.SpacingBeforePoints : SpacingBeforePoints,
+                replaceAfter ? other.SpacingAfterPoints : SpacingAfterPoints,
                 other.LineSpacing ?? LineSpacing,
-                Spacing.Merge(other.Spacing),
+                spacing,
                 KeepRules.Merge(other.KeepRules),
                 Indent.Merge(other.Indent),
                 MergeTabStops(TabStops, other.TabStops),
