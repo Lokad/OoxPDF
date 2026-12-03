@@ -2991,6 +2991,7 @@ internal sealed partial class DocxLayoutEngine
         double fullRowHeight = rowHeights[rowIndex];
         double fragmentOffsetFromRowTop = logicalRowTopY - cursorY;
         double cellX = tableContext.TableX + effectiveColumns.Take(row.GridBefore).Sum() * scale;
+        double cellSpacing = (table.ResolveCellSpacing(row) ?? 0d) * paragraphSpacingScale;
         double cellY = cursorY - rowHeight;
         var cells = new List<DocxTableCellLayout>(row.Cells.Count);
         int gridColumnIndex = row.GridBefore;
@@ -3188,7 +3189,7 @@ internal sealed partial class DocxLayoutEngine
                 WrapSourceTopOffset = appliedWrap?.FromFragmentedRow == true
                     ? contentY + contentHeight - cursorY + fragmentBaselineCorrection : 0d
             });
-            cellX += cellWidth + (table.CellSpacingPoints ?? 0d) * paragraphSpacingScale;
+            cellX += cellWidth + cellSpacing;
             gridColumnIndex += Math.Max(1, cell.GridSpan);
         }
 

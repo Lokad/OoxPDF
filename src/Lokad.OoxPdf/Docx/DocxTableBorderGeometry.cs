@@ -119,9 +119,9 @@ internal static class DocxTableBorderGeometry
 
     public static DocxTable ResolveUniformDoubleBodyTable(DocxTable table, double scale, double availableWidth)
     {
-        if (scale != 1d || table.UseLegacyTableGrid || table.CellSpacingPoints is > 0d ||
+        if (scale != 1d || table.UseLegacyTableGrid ||
             table.Revisions.Count != 0 || table.ColumnWidthsPoints.Sum() > availableWidth ||
-            table.Rows.Any(row => row.Revisions.Count != 0 || row.Cells.Any(cell =>
+            table.Rows.Any(row => table.ResolveCellSpacing(row) is > 0d || row.Revisions.Count != 0 || row.Cells.Any(cell =>
                 cell.Revisions.Count != 0 || cell.GridSpan != 1 || cell.ParticipatesInVerticalMerge ||
                 cell.BodyElements.Any(element => element is DocxTableElement)))) return table;
         var borders = table.Rows.SelectMany(row => row.Cells).SelectMany(cell => cell.Borders)

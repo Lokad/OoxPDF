@@ -10,7 +10,7 @@ internal sealed partial class DocxRenderer
             cancellationToken.ThrowIfCancellationRequested();
             if (document.BodyElements[blockIndex] is not DocxTableElement { Table: var table } ||
                 table.Rows.Count != 1 || table.Rows[0].Cells.Count != 1 || table.Revisions.Count != 0 ||
-                table.CellSpacingPoints is > 0d || table.UseLegacyTableGrid)
+                table.ResolveCellSpacing(table.Rows[0]) is > 0d || table.UseLegacyTableGrid)
                 continue;
             DocxTableRow sourceRow = table.Rows[0];
             DocxTableCell sourceCell = sourceRow.Cells[0];

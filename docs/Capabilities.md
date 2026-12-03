@@ -79,6 +79,9 @@ The first row's width exception sets the table's preferred width. A zero
 preferred width uses automatic sizing.
 Standalone tables also apply the first row's indent and fixed-layout exceptions
 to the whole grid.
+Horizontal cell spacing follows the row properties, then the table-property
+exception, then the table or style default. Vertical spacing and the exact
+border interactions remain approximate.
 An authored row height without a rule is a minimum height.
 In an ordinary unmerged cell, direct `w:hideMark` suppresses the empty
 final line and preserves preceding text and spacing, cell padding, and row

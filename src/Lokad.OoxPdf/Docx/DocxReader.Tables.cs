@@ -433,7 +433,9 @@ internal sealed partial class DocxReader
                     {
                         Revisions = rowRevisions,
                         GridBefore = gridBefore,
-                        BookmarkAnchors = bookmarks
+                        BookmarkAnchors = bookmarks,
+                        CellSpacingOverridePoints = ReadTableCellSpacingPoints(rowProperties?.Element(WordprocessingNamespace + "tblCellSpacing"))
+                            ?? ReadTableCellSpacingPoints(rowExceptions?.Element(WordprocessingNamespace + "tblCellSpacing"))
                     });
                     leadingBookmarks = null;
                 }
@@ -570,7 +572,7 @@ internal sealed partial class DocxReader
     private static double? ReadTableCellSpacingPoints(XElement? spacing)
     {
         string? type = (string?)spacing?.Attribute(WordprocessingNamespace + "type");
-        // Word uses zero for these table-default widths, including in an inherited style.
+        // Word uses zero for these widths at the table, exception and row levels.
         return string.Equals(type, "auto", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(type, "pct", StringComparison.OrdinalIgnoreCase)
             ? 0d : ReadDxaWidth(spacing);

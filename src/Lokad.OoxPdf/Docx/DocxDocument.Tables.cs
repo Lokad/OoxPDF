@@ -31,6 +31,8 @@ internal sealed record DocxTable(
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
     public DocxTextAlignment Alignment { get; init; }
 
+    public double? ResolveCellSpacing(DocxTableRow row) => row.CellSpacingOverridePoints ?? CellSpacingPoints;
+
     public (DocxTableWidthKind Kind, double? Points) EffectivePreferredWidth
     {
         get
@@ -136,6 +138,7 @@ internal sealed record DocxTableRow(
 
     public int GridBefore { get; init; }
     public IReadOnlyList<DocxBookmarkAnchor>? BookmarkAnchors { get; init; }
+    public double? CellSpacingOverridePoints { get; init; }
 
     public bool PageBreakBefore
     {
