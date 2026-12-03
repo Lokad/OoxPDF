@@ -666,18 +666,19 @@ internal sealed partial class DocxReader
         XElement? pageMargins = sectionProperties?.Element(WordprocessingNamespace + "pgMar");
         XElement? titlePage = sectionProperties?.Element(WordprocessingNamespace + "titlePg");
         XElement? pageNumbering = sectionProperties?.Element(WordprocessingNamespace + "pgNumType");
-        DocxCounterFormat? numberingFormat = pageNumbering?.Attribute(WordprocessingNamespace + "chapStyle") is null
-            ? ((string?)pageNumbering?.Attribute(WordprocessingNamespace + "fmt")) switch
-            {
-                null or "decimal" => DocxCounterFormat.Decimal,
-                "upperRoman" => DocxCounterFormat.RomanUpper,
-                "lowerRoman" => DocxCounterFormat.RomanLower,
-                _ => null
-            }
-            : null;
-        int? pageNumberStart = numberingFormat is not null &&
+        bool standaloneNumbering = pageNumbering?.Attribute(WordprocessingNamespace + "chapStyle") is null;
+        // A section restart selects the static story even when its folio format is unsupported.
+        int? pageNumberStart = standaloneNumbering &&
             int.TryParse((string?)pageNumbering?.Attribute(WordprocessingNamespace + "start"),
                 NumberStyles.Integer, CultureInfo.InvariantCulture, out int start) && start >= 0 ? start : null;
+        DocxCounterFormat numberingFormat = standaloneNumbering
+            ? ((string?)pageNumbering?.Attribute(WordprocessingNamespace + "fmt")) switch
+            {
+                "upperRoman" => DocxCounterFormat.RomanUpper,
+                "lowerRoman" => DocxCounterFormat.RomanLower,
+                _ => DocxCounterFormat.Decimal
+            }
+            : DocxCounterFormat.Decimal;
         // Office A/B (w53 even-pages probe, Word-COM rendered): Word honors the
         // section-level flag; settings.xml stays as a fallback for packages that carry
         // it there (mirrors the titlePg section lookup above).
@@ -700,7 +701,7 @@ internal sealed partial class DocxReader
             GutterDistanceValue = (string?)pageMargins?.Attribute(WordprocessingNamespace + "gutter"),
             GutterOnRight = ReadOnOff(sectionProperties?.Element(WordprocessingNamespace + "rtlGutter")) == true,
             PageNumberStart = pageNumberStart,
-            PageNumberFormat = numberingFormat ?? DocxCounterFormat.Decimal,
+            PageNumberFormat = numberingFormat,
             FootnoteReferenceSettings = ReadNoteReferenceSettings(sectionProperties?.Element(WordprocessingNamespace + "footnotePr")),
             EndnoteReferenceSettings = ReadNoteReferenceSettings(sectionProperties?.Element(WordprocessingNamespace + "endnotePr"))
         };

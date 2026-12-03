@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 
 namespace Lokad.OoxPdf.Tests;
@@ -257,6 +258,60 @@ internal static partial class DocxInlineCompositionTests
         static string HeaderText(Lokad.OoxPdf.Pdf.PdfPage page) =>
             NormalizeNoteMathFieldText(string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
                 .Where(show => page.Height - show.Y < 60d).Select(show => show.Text)));
+    }
+
+    public static void DocxDecimalZeroSectionStartSelectsEvenFooterInBothViews()
+    {
+        const string fixture = "CompositionProbes/minimum-inactive-even-footer";
+        const string footerPart = "/word/inactive-even-footer.xml";
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(resolver, mode, CachedMathGeometry(mode));
+            var (control, controlDiagnostics) = Render("decimal", 2);
+            var (candidate, candidateDiagnostics) = Render("decimalZero", 2);
+            var (odd, oddDiagnostics) = Render("decimalZero", null);
+            string activeText = SectionCounterPageText(control);
+            TestAssert.Contains("Beforeinline", activeText);
+            TestAssert.Contains("x+2y", activeText);
+            TestAssert.Contains("afterequation.", activeText);
+            TestAssert.DoesNotContain("Publicpassivefooter.", activeText);
+            TestAssert.Equal(control.Content, candidate.Content);
+            TestAssert.Equal(activeText, SectionCounterPageText(candidate));
+            TestAssert.Equal(control.Width, candidate.Width);
+            TestAssert.Equal(control.Height, candidate.Height);
+            TestAssert.True(controlDiagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_EQUATION" && d.PartName == footerPart),
+                "The selected even footer paints its equation.");
+            TestAssert.True(controlDiagnostics.SequenceEqual(candidateDiagnostics),
+                "The selected footer has the same diagnostics for both folio formats.");
+            string oddText = SectionCounterPageText(odd);
+            TestAssert.Contains("Publicpassivefooter.", oddText);
+            TestAssert.DoesNotContain("Beforeinline", oddText);
+            TestAssert.True(oddDiagnostics.All(d => d.PartName != footerPart),
+                "Without a restart, physical page one selects the default footer.");
+
+            (Lokad.OoxPdf.Pdf.PdfPage, List<OoxPdfDiagnostic>) Render(string format, int? start)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var document = ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+                {
+                    xml.Descendants(w + "sectPr").Single().Add(new XElement(w + "pgNumType",
+                        new XAttribute(w + "fmt", format), start is { } value ? new XAttribute(w + "start", value) : null));
+                }, diagnosticSink: diagnostics.Add, packageChange: zip =>
+                {
+                    var entry = zip.GetEntry("word/settings.xml")!;
+                    XDocument settings;
+                    using (var stream = entry.Open()) settings = XDocument.Load(stream);
+                    XElement root = settings.Root!;
+                    root.Add(new XElement(root.Name.Namespace + "evenAndOddHeaders"));
+                    entry.Delete();
+                    using var output = zip.CreateEntry("word/settings.xml").Open();
+                    settings.Save(output);
+                });
+                var page = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
+                return (page, diagnostics);
+            }
+        }
     }
 
     public static void DocxPageSeparatedSectionStartsBindSharedStoriesAndPhysicalDestinations()
