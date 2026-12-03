@@ -51,6 +51,11 @@ internal readonly record struct PptxSceneBackground(
 {
     public bool HasUnsupportedGradient { get; init; }
     public bool HasUnsupportedStyleReference { get; init; }
+    public RgbColor SolidOrWhiteColor => HasFill ? Color : new(255, 255, 255);
+    public PptxSceneFillStyle? OpaqueShapeFill =>
+        GradientFill is null && !HasUnsupportedGradient && !HasUnsupportedStyleReference && (!HasFill || Alpha == 1d)
+            ? new PptxSceneFillStyle(true, SolidOrWhiteColor, 1d)
+            : null;
 }
 
 // Scene creation and image preparation validate kind/payload combinations through
@@ -213,7 +218,10 @@ internal sealed record PptxSceneShape(
     PptxSceneEffectFamily Effects,
     PptxSceneLineStyle Line,
     PptxSceneLineEnd HeadEnd,
-    PptxSceneLineEnd TailEnd);
+    PptxSceneLineEnd TailEnd)
+{
+    public bool UsesSlideBackgroundFill { get; init; }
+}
 
 internal sealed record PptxSceneCustomGeometry(
     bool HasGeometry,

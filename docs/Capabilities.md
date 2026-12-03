@@ -190,6 +190,7 @@ Decimal starts at zero work under the ordinary section rules. The special
   authored masks. Source cropping and the picture frame retain their own bounds.
   Source outsets leave space beyond the sampled image. An authored solid shape
   fill paints beneath the picture within the same mask.
+  Shapes can use the selected opaque solid slide background as their fill.
   Shape-local stretched picture fills honor `rotWithShape="0"` at quarter
   and half turns. The clip rotates with the shape while the fill keeps its
   orientation in the enclosing frame.

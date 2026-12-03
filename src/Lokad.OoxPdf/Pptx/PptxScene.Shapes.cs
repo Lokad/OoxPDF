@@ -72,7 +72,11 @@ internal sealed partial class PptxSceneBuilder
             ReadEffects(shapeProperties),
             line,
             ReadLineEnd(explicitLine, lineReference.Style, "headEnd"),
-            ReadLineEnd(explicitLine, lineReference.Style, "tailEnd"));
+            ReadLineEnd(explicitLine, lineReference.Style, "tailEnd"))
+        {
+            UsesSlideBackgroundFill = shape.Name == PresentationNamespace + "sp" &&
+                OoxBoolean.IsXmlTrue((string?)shape.Attribute("useBgFill"))
+        };
     }
 
     internal static bool HasUnsupportedAlpha(XContainer? container, Func<XElement, bool>? includeColor = null)

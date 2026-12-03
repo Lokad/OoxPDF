@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Pdf;
 using Lokad.OoxPdf.Pptx;
 using static Lokad.OoxPdf.Tests.PptxInheritanceFixture;
 
@@ -61,6 +62,79 @@ internal static class PptxMasterThemeTests
             TestAssert.Contains("1 0 0 rg", pages[0].Content);
             TestAssert.Contains("0 0 1 rg", pages[1].Content);
         });
+    }
+
+    public static void PptxShapeUsesTheSelectedOpaqueSlideBackground()
+    {
+        const string inputHash = "E7673487BEC8F045D936249E144BC7D86EDF5EC76CB6F3DFA386331C6F7E44F4";
+        const string inherited = "315EA8";
+        const string uri = "https://example.invalid/background-shape";
+        XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        var source = ReadParts(Case("pptx-ladder-08-composite-port-a.pptx"), inputHash);
+        Edit(source, "ppt/presentation.xml", xml =>
+        {
+            XElement[] slides = xml.Root!.Element(P + "sldIdLst")!.Elements(P + "sldId").ToArray();
+            slides.Where((_, index) => index != 2).Remove();
+        });
+        Edit(source, "ppt/slides/_rels/slide3.xml.rels", xml =>
+        {
+            XElement root = xml.Root!;
+            root.Add(new XElement(root.Name.Namespace + "Relationship", new XAttribute("Id", "backgroundShape"),
+                new XAttribute("Type", r.NamespaceName + "/hyperlink"), new XAttribute("Target", uri),
+                new XAttribute("TargetMode", "External")));
+        });
+        var fonts = new PortableRenderingTests.PinnedResolver();
+
+        PdfPage inheritedPaint = Render("1", inherited);
+        PdfPage explicitSolid = Render(null, inherited, localColor: inherited);
+        PdfPage transparentShape = Render(null, inherited);
+        TestAssert.Equal(explicitSolid.Content, inheritedPaint.Content);
+        TestAssert.Equal(inheritedPaint.Content, Render("1", inherited, localColor: "FF00FF").Content);
+        TestAssert.True(inheritedPaint.Content != transparentShape.Content,
+            "The inherited solid covers the underlying rectangle in the text box frame.");
+        TestAssert.Equal(uri, inheritedPaint.Annotations.Single().Uri);
+        TestAssert.Equal(explicitSolid.Annotations.Single(), inheritedPaint.Annotations.Single());
+        TestAssert.Equal(transparentShape.Annotations.Single(), inheritedPaint.Annotations.Single());
+        PortableRenderingTests.ReadPaintedSourceLabels(inheritedPaint,
+            ["Overlaid Title", "Body text overlaid on a rectangle shape"]);
+
+        TestAssert.Equal(Render(null, null, localColor: "FFFFFF").Content, Render("true", null).Content);
+        TestAssert.Equal(transparentShape.Content, Render("0", inherited).Content);
+        TestAssert.Equal(Render(null, inherited, alpha: 50000).Content, Render("1", inherited, alpha: 50000).Content);
+
+        PdfPage Render(string? selector, string? masterColor, string? localColor = null, int? alpha = null)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            Edit(parts, "ppt/slideMasters/slideMaster1.xml", xml =>
+            {
+                XElement common = xml.Root!.Element(P + "cSld")!;
+                common.Element(P + "bg")?.Remove();
+                if (masterColor is not null)
+                    common.AddFirst(new XElement(P + "bg", new XElement(P + "bgPr", SolidFill(masterColor, alpha))));
+            });
+            Edit(parts, "ppt/slides/slide3.xml", xml =>
+            {
+                XElement shape = xml.Descendants(P + "sp").Single(e =>
+                    (string?)e.Element(P + "nvSpPr")?.Element(P + "cNvPr")?.Attribute("name") == "TextBox 2");
+                shape.SetAttributeValue("useBgFill", selector);
+                shape.Element(P + "nvSpPr")!.Element(P + "cNvPr")!
+                    .AddFirst(new XElement(A + "hlinkClick", new XAttribute(r + "id", "backgroundShape")));
+                XElement oldFill = shape.Element(P + "spPr")!.Element(A + "noFill")!;
+                if (localColor is not null) oldFill.ReplaceWith(SolidFill(localColor));
+                else oldFill.Remove();
+            });
+
+            PdfPage? output = null;
+            WithDeck(parts, (document, package) => output = new PptxRenderer(fonts)
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single());
+            PdfPage page = output ?? throw new InvalidOperationException("Expected the overlay slide to render.");
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return page;
+        }
+
+        static XElement SolidFill(string rgb, int? alpha = null) =>
+            new(A + "solidFill", new XElement(A + "srgbClr", new XAttribute("val", rgb),
+                alpha is int value ? new XElement(A + "alpha", new XAttribute("val", value)) : null));
     }
 
     public static void PptxMasterThemesShareActualPartsAndKeepFallbacks()

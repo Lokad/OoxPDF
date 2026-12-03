@@ -36,7 +36,7 @@ internal sealed partial class PptxRenderer
     {
         // Backgrounds are inherited alternatives, not composited source layers.
         // A transparent override must not reveal the overridden master/layout.
-        PptxSceneBackground background = context.SceneSlide.BackgroundCandidates().Last().Background;
+        PptxSceneBackground background = context.Background;
         graphics.SaveState();
         ClipSlideBoundsEvenOdd(context.Document, graphics);
         double width = context.Document.SlideWidthPoints;
@@ -47,19 +47,12 @@ internal sealed partial class PptxRenderer
         }
         else
         {
-            if (background.HasFill)
+            if (background.HasFill && background.Alpha < 0.999d)
             {
-                if (background.Alpha < 0.999d)
-                {
-                    graphics.SetAlpha(background.Alpha, 1d);
-                }
-
-                graphics.SetFillRgb(background.Color.Red, background.Color.Green, background.Color.Blue);
+                graphics.SetAlpha(background.Alpha, 1d);
             }
-            else
-            {
-                graphics.SetFillRgb(255, 255, 255);
-            }
+            RgbColor color = background.SolidOrWhiteColor;
+            graphics.SetFillRgb(color.Red, color.Green, color.Blue);
             graphics.FillRectangleEvenOdd(0, 0, width, height);
         }
         graphics.RestoreState();
@@ -73,7 +66,8 @@ internal sealed partial class PptxRenderer
         List<PdfImageResource>? images,
         Dictionary<string, RasterPicture>? imageCache,
         ref int imageIndex,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        PptxSceneFillStyle? backgroundFill)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (shape.Shape is null || shape.Source.Element(PresentationNamespace + "spPr") is not { } properties)
@@ -107,10 +101,10 @@ internal sealed partial class PptxRenderer
             shape.Shape.PresetAdjustments,
             shape.Shape.HasCustomGeometry,
             shape.Shape.CustomGeometry,
-            shape.Shape.Fill,
-            ToGradientFill(shape.Shape.GradientFill),
-            shape.Shape.PatternFill,
-            ToShapePictureFill(shape.Shape.PictureFill),
+            backgroundFill ?? shape.Shape.Fill,
+            backgroundFill is null ? ToGradientFill(shape.Shape.GradientFill) : null,
+            backgroundFill is null ? shape.Shape.PatternFill : default,
+            backgroundFill is null ? ToShapePictureFill(shape.Shape.PictureFill) : null,
             ToGlow(shape.Shape.Glow),
             ToOuterShadow(shape.Shape.OuterShadow),
             ToLineStyle(shape.Shape.Line),

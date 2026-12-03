@@ -160,7 +160,12 @@ internal sealed partial class PptxRenderer
             case PptxSceneNodeKind.Shape:
                 if (ShouldRenderSceneNode(node, renderPlaceholders))
                 {
-                    var shapeLinkBounds = HasDrawableShape() ? PaintClippedShape(ref imageIndex) : null;
+                    PptxSceneFillStyle? backgroundFill = node.Shape is { UsesSlideBackgroundFill: true }
+                        ? context.Background.OpaqueShapeFill
+                        : null;
+                    var shapeLinkBounds = backgroundFill is not null || HasDrawableShape()
+                        ? PaintClippedShape(ref imageIndex, backgroundFill)
+                        : null;
 
                     // Node-level links go first so run-level links sit above them.
                     AddNodeHyperlinkAnnotation(node, context, sourcePartName, transform, linkAnnotations, reportedHyperlinkIds, shapeLinkBounds);
@@ -211,7 +216,7 @@ internal sealed partial class PptxRenderer
 
         }
 
-        PdfRectangle? PaintClippedShape(ref int nextImageIndex)
+        PdfRectangle? PaintClippedShape(ref int nextImageIndex, PptxSceneFillStyle? backgroundFill = null)
         {
             BeginSlideNodeClip(context, graphics);
             PdfRectangle? linkBounds = RenderShape(
@@ -222,7 +227,8 @@ internal sealed partial class PptxRenderer
                 images,
                 context.ImageCache,
                 ref nextImageIndex,
-                cancellationToken);
+                cancellationToken,
+                backgroundFill);
             EndSlideNodeClip(graphics);
             return linkBounds;
         }

@@ -27,6 +27,8 @@ internal sealed record PptxRenderContext(
 
     public PptxTheme Theme => SceneSlide.Theme;
 
+    public PptxSceneBackground Background { get; } = SceneSlide.BackgroundCandidates().Last().Background;
+
     // Hidden master paint still contributes placeholder defaults before the layout.
     public IReadOnlyList<XDocument> InheritedXml { get; } = (SceneSlide.MasterXml, SceneSlide.LayoutXml) switch
     {
