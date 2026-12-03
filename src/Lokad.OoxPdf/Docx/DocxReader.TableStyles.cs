@@ -93,9 +93,7 @@ internal sealed partial class DocxReader
     private sealed record DocxTableCellStyle(
         DocxResolvedParagraphProperties Paragraph,
         DocxResolvedRunProperties Run,
-        string? FillHex,
-        string? ShadingValue,
-        string? ShadingColor,
+        (string? FillHex, string? Value, string? Color)? Shading,
         string? VerticalAlignmentValue,
         IReadOnlyList<DocxTableCellBorder> Borders,
         DocxTableCellMargins Margins,
@@ -105,16 +103,14 @@ internal sealed partial class DocxReader
         string? FitTextValue,
         string? TextDirectionValue)
     {
-        public static DocxTableCellStyle Empty { get; } = new(DocxResolvedParagraphProperties.Empty, DocxResolvedRunProperties.Empty, null, null, null, null, [], DocxTableCellMargins.Empty, null, null, null, null, null);
+        public static DocxTableCellStyle Empty { get; } = new(DocxResolvedParagraphProperties.Empty, DocxResolvedRunProperties.Empty, null, null, [], DocxTableCellMargins.Empty, null, null, null, null, null);
 
         public DocxTableCellStyle Merge(DocxTableCellStyle other)
         {
             return new DocxTableCellStyle(
                 Paragraph.Merge(other.Paragraph),
                 Run.Merge(other.Run),
-                other.FillHex ?? FillHex,
-                other.ShadingValue ?? ShadingValue,
-                other.ShadingColor ?? ShadingColor,
+                other.Shading ?? Shading,
                 other.VerticalAlignmentValue ?? VerticalAlignmentValue,
                 other.Borders.Count == 0 ? Borders : other.Borders,
                 other.Margins.Merge(Margins),
@@ -277,15 +273,12 @@ internal sealed partial class DocxReader
         XElement? runProperties,
         IReadOnlyDictionary<string, string>? runThemeColors)
     {
-        XElement? shading = cellProperties?.Element(WordprocessingNamespace + "shd");
         XElement? noWrap = cellProperties?.Element(WordprocessingNamespace + "noWrap");
         XElement? fitText = cellProperties?.Element(WordprocessingNamespace + "tcFitText");
         return new DocxTableCellStyle(
             ReadParagraphProperties(paragraphProperties, runThemeColors),
             ReadRunProperties(runProperties, runThemeColors),
-            ReadShadingFill(shading, runThemeColors),
-            (string?)shading?.Attribute(WordprocessingNamespace + "val"),
-            (string?)shading?.Attribute(WordprocessingNamespace + "color"),
+            ReadTableCellShading(cellProperties, runThemeColors),
             (string?)cellProperties
                 ?.Element(WordprocessingNamespace + "vAlign")
                 ?.Attribute(WordprocessingNamespace + "val"),
@@ -298,6 +291,17 @@ internal sealed partial class DocxReader
             (string?)cellProperties
                 ?.Element(WordprocessingNamespace + "textDirection")
                 ?.Attribute(WordprocessingNamespace + "val"));
+    }
+
+    private static (string? FillHex, string? Value, string? Color)? ReadTableCellShading(
+        XElement? cellProperties, IReadOnlyDictionary<string, string>? themeColors)
+    {
+        // A declared shading owns its colors, including the automatic defaults.
+        // Only the absence of the entire declaration inherits lower-layer shading.
+        XElement? shading = cellProperties?.Element(WordprocessingNamespace + "shd");
+        return shading is null ? null : (ReadShadingFill(shading, themeColors),
+            (string?)shading.Attribute(WordprocessingNamespace + "val"),
+            (string?)shading.Attribute(WordprocessingNamespace + "color"));
     }
 
     private static DocxTableRowStyle ReadTableRowStyle(XElement? rowProperties)

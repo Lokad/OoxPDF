@@ -27,6 +27,76 @@ internal static class DocxConditionalTableStyleTests
         }
     }
 
+    public static void DocxConditionalTableShadingTreatsOmittedFillAsAuto()
+    {
+        string source = TestFixtures.PublicCasePath("docx-tables.docx");
+        TestAssert.Equal("9B0EB89F7B7CCE7B5BF3B89E0F5DE0DE186B4364FECA3F113EDDC800FCC6473A",
+            Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(source))));
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(fonts, mode, geometry);
+            var implicitDirect = ReadSource(inStyle: false, null);
+            var implicitStyle = ReadSource(inStyle: true, null);
+            PdfPage auto = Render(ReadSource(inStyle: false, "auto"));
+            PdfPage inherited = Render(ReadSource(inStyle: false, null, hasShading: false));
+            TestAssert.Equal(auto.Content, Render(ReadSource(inStyle: true, "auto")).Content);
+            foreach (var document in new[] { implicitDirect, implicitStyle })
+            {
+                var cell = document.Tables.SelectMany(table => table.Rows).SelectMany(row => row.Cells)
+                    .Single(item => DocxTests.GetCellText(item) == "Region");
+                TestAssert.Equal("clear", cell.ShadingValue);
+                TestAssert.True(cell.FillHex is null && cell.ShadingColor is null,
+                    "The selected declaration keeps its automatic defaults instead of borrowing the lower-layer colors.");
+                TestAssert.Equal(auto.Content, Render(document).Content);
+            }
+
+            var label = DocxCommentsTests.ReadEmbeddedGlyphTextShows(auto, usePageCoordinates: true)
+                .Single(show => show.Text == "Region");
+            TestAssert.True(HasBlackBacking(inherited) && !HasBlackBacking(auto),
+                "Only the absent shading element inherits the black backing behind the black Region label.");
+
+            bool HasBlackBacking(PdfPage page) => DocxParagraphShadingTests.ReadRectangles(page.Content)
+                .Any(fill => fill.Color == "000000" && fill.X <= label.X && fill.X + fill.Width > label.X &&
+                    fill.Y <= label.Y && fill.Y + fill.Height > label.Y);
+
+            PdfPage Render(DocxDocument document) =>
+                renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+
+            DocxDocument ReadSource(bool inStyle, string? fill, bool hasShading = true) => Read(source, (document, styles) =>
+            {
+                const string styleId = "AutoShadingProbe";
+                var region = document.Descendants(W + "tc")
+                    .Single(cell => string.Concat(cell.Descendants(W + "t").Select(text => text.Value)) == "Region");
+                var table = region.Ancestors(W + "tbl").First();
+                var properties = table.Element(W + "tblPr")!;
+                properties.AddFirst(new XElement(W + "tblStyle", new XAttribute(W + "val", styleId)));
+                var look = properties.Element(W + "tblLook")!;
+                look.SetAttributeValue(W + "val", "00A0");
+                look.SetAttributeValue(W + "firstRow", "1");
+                look.SetAttributeValue(W + "firstColumn", "1");
+                foreach (var color in region.Descendants(W + "color"))
+                    color.SetAttributeValue(W + "val", "000000");
+                var cellProperties = region.Element(W + "tcPr")!;
+                cellProperties.Element(W + "shd")!.Remove();
+                if (hasShading && !inStyle) cellProperties.Add(Shading(fill));
+                styles.Root!.Add(new XElement(W + "style", new XAttribute(W + "type", "table"),
+                    new XAttribute(W + "styleId", styleId), new XAttribute(W + "customStyle", "1"),
+                    new XElement(W + "tblStylePr", new XAttribute(W + "type", "firstRow"),
+                        new XElement(W + "tcPr", Shading("000000", color: "FF00FF"))),
+                    hasShading && inStyle ? new XElement(W + "tblStylePr", new XAttribute(W + "type", "nwCell"),
+                        new XElement(W + "tcPr", Shading(fill))) : null));
+            }, mode);
+        }
+
+        static XElement Shading(string? fill, string? color = null) =>
+            new(W + "shd", new XAttribute(W + "val", "clear"),
+                fill is null ? null : new XAttribute(W + "fill", fill),
+                color is null ? null : new XAttribute(W + "color", color));
+    }
+
     public static void DocxConditionalTableStylesRetainCascadeAcrossInheritanceAndSourceOrder()
     {
         using var references = JsonDocument.Parse(File.ReadAllText(Path.Combine(Cases, "office.json")));
