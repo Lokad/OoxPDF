@@ -721,7 +721,7 @@ internal sealed partial class PptxRenderer
     {
         var explosions = new Dictionary<int, double>();
         if (plot.Series.FirstOrDefault() is not { } series) return explosions;
-        if (series.Explosion is { } seriesExplosion)
+        if (series.Explosion is { } seriesExplosion && seriesExplosion > 0d)
         {
             double fraction = Math.Clamp(seriesExplosion / 100d, 0d, 1d);
             int ResolveSceneChartSeriesPointCount()
@@ -754,7 +754,11 @@ internal sealed partial class PptxRenderer
         {
             if (point.Explosion is { } explosion)
             {
-                explosions[point.Index] = Math.Clamp(explosion / 100d, 0d, 1d);
+                double fraction = Math.Clamp(explosion / 100d, 0d, 1d);
+                if (fraction == 0d)
+                    explosions.Remove(point.Index);
+                else
+                    explosions[point.Index] = fraction;
             }
         }
 

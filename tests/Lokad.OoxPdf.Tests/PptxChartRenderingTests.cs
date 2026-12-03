@@ -621,6 +621,44 @@ internal static class PptxChartRenderingTests
         }
     }
 
+    public static void PptxDoughnutZeroExplosionKeepsRightLegendClear()
+    {
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-11-chart-doughnut-portrait-probe.pptx"),
+            "7C3D4A299B04DE8ED04D917596012D8C0E7A70002D2EE0152ABB304A47A86CF0");
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        using var literalInput = TestFixtures.CreateZipPackage(source);
+        PdfPage literal = PptxTests.RenderSingleSlidePage(literalInput, fonts);
+        TestAssert.Equal(literal.Content, Render(0).Content);
+        TestAssert.Equal(literal.Content, Render(null, (0, 0)).Content);
+        PortableRenderingTests.ReadPaintedSourceLabels(literal, ["Status", "Complete", "In Progress", "Not Started"]);
+
+        PdfPage pointOverride = Render(25, (0, 0));
+        TestAssert.Equal(Render(null, (1, 25), (2, 25)).Content, pointOverride.Content);
+        TestAssert.True(Render(25).Content != pointOverride.Content && literal.Content != pointOverride.Content,
+            "The point override cancels only its own slice displacement.");
+
+        PdfPage Render(int? seriesExplosion, params (int Index, int Explosion)[] points)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, "ppt/charts/chart1.xml", xml =>
+            {
+                XNamespace c = OoxNamespaces.ChartNamespace;
+                XElement series = xml.Descendants(c + "doughnutChart").Single().Elements(c + "ser").Single();
+                XElement categories = series.Element(c + "cat")!;
+                if (seriesExplosion is { } amount)
+                    categories.AddBeforeSelf(new XElement(c + "explosion", new XAttribute("val", amount)));
+                foreach (var (index, explosion) in points)
+                {
+                    categories.AddBeforeSelf(new XElement(c + "dPt",
+                        new XElement(c + "idx", new XAttribute("val", index)),
+                        new XElement(c + "explosion", new XAttribute("val", explosion))));
+                }
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, fonts);
+        }
+    }
+
     public static void PptxSyntheticAreaScatterRadarAndDoughnutChartsRenderNativeCharts()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, byte[]>
