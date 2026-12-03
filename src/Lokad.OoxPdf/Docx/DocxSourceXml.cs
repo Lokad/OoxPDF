@@ -92,7 +92,7 @@ internal static class DocxSourceXml
             if (ReferenceEquals(child, end))
                 return !hasOwner ? DocxInlineMoveOwnership.Unresolved :
                     hasOtherContent ? DocxInlineMoveOwnership.Partial : DocxInlineMoveOwnership.Complete;
-            if (IsNonPrintingMarker(child) || IsBookmarkMarker(child) || IsCommentBoundary(child)) continue;
+            if (IsNonPrintingMarker(child) || IsBookmarkOrCommentBoundary(child)) continue;
 
             if (child.Name == name && IsPairedMoveOwner(child, start, authoredStory, ref pairedOwners, token))
                 hasOwner = true;
@@ -297,6 +297,9 @@ internal static class DocxSourceXml
         element.Name.Namespace == WordprocessingNamespace &&
         element.Name.LocalName is "commentRangeStart" or "commentRangeEnd" &&
         !element.HasElements && string.IsNullOrWhiteSpace(element.Value);
+
+    public static bool IsBookmarkOrCommentBoundary(XElement element) =>
+        IsBookmarkMarker(element) || IsCommentBoundary(element);
 
     private static bool IsEmptyRunControl(XElement element) =>
         !element.HasElements && string.IsNullOrWhiteSpace(element.Value) &&

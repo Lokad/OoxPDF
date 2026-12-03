@@ -351,7 +351,7 @@ internal static partial class DocxMathParser
         DocxSourceXml.StoredChildren(element).Where(child => !IsProperty(child) && !IsNonPrintingSourceMarker(child) &&
             (visitCellBookmarks || !DocxSourceXml.IsBookmarkMarker(child)));
     private static IEnumerable<XElement> NonMarkerChildren(XElement element) =>
-        DocxSourceXml.StoredChildren(element).Where(child => !IsNonPrintingSourceMarker(child) && !DocxSourceXml.IsBookmarkMarker(child) && !DocxSourceXml.IsCommentBoundary(child));
+        DocxSourceXml.StoredChildren(element).Where(child => !IsNonPrintingSourceMarker(child) && !DocxSourceXml.IsBookmarkOrCommentBoundary(child));
     private static IEnumerable<XElement> ContentChildren(XElement element) =>
         NonMarkerChildren(element).Where(child => !IsProperty(child));
     private static bool HasOnlyRoles(XElement element, params string[] roles)

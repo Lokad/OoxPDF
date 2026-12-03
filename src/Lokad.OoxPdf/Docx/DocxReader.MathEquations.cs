@@ -67,15 +67,12 @@ internal sealed partial class DocxReader
 
         static bool IsBoundary(XElement element) =>
             DocxMathParser.IsNonPrintingSourceMarker(element) ||
-            IsMathRangeBoundary(element) ||
+            DocxSourceXml.IsBookmarkOrCommentBoundary(element) ||
             (element.Name == MathNamespace + "r" &&
              element.Attributes().All(attribute => attribute.IsNamespaceDeclaration) &&
              element.Elements().All(DocxSourceXml.IsNonPrintingMathRunControl) &&
              HasOnlyWhitespaceRunText(element));
     }
-
-    private static bool IsMathRangeBoundary(XElement element) =>
-        DocxSourceXml.IsBookmarkMarker(element) || DocxSourceXml.IsCommentBoundary(element);
 
     private static DisplayMathRunLayout ClassifyDisplayMathRun(XElement run, CancellationToken token, bool insideEquation = false)
     {
@@ -153,7 +150,7 @@ internal sealed partial class DocxReader
         foreach (var source in EnumerateDrawingEquationSources(equation, mode, token, authoredStory))
         {
             XElement child = source.Element;
-            if (IsMathRangeBoundary(child) || DocxMathParser.IsNonPrintingSourceMarker(child)) continue;
+            if (DocxSourceXml.IsBookmarkOrCommentBoundary(child) || DocxMathParser.IsNonPrintingSourceMarker(child)) continue;
             if (child.Name == MathNamespace + "r" && child.Element(WordprocessingNamespace + "drawing") is not null)
             {
                 var layout = ClassifyDisplayMathRun(child, token, insideEquation: true);
@@ -248,7 +245,7 @@ internal sealed partial class DocxReader
             XElement child = source.Element;
             if (DocxMathParser.IsNonPrintingSourceMarker(child)) continue;
             if (!source.KeepsMath) continue;
-            if (IsMathRangeBoundary(child))
+            if (DocxSourceXml.IsBookmarkOrCommentBoundary(child))
             {
                 // A comment ending just after Wordprocessing content closes
                 // at that inline boundary, before a later math group begins.

@@ -14027,6 +14027,7 @@
   ],
   "docx-nested-report": [
     "=DocxNestedCellFitTextKeepsLaterParagraphMathPictureAndLink",
+    "=DocxNestedCellFitTextKeepsLaterParagraphsAcrossCommentRanges",
     "DocxInlineCompositionNestedReport",
     "PortableRenderingNestedReport"
   ],
