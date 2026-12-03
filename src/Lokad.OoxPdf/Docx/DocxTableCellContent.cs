@@ -22,7 +22,7 @@ internal static class DocxTableCellContent
     public static DocxParagraph? GetHiddenEndCellMark(DocxTableCell cell, IReadOnlyList<DocxBodyElement> elements,
         CancellationToken token)
     {
-        if (!cell.HideEndCellMark || cell.HasVerticalMerge || cell.GridSpan != 1 || !cell.HasHorizontalTextDirection ||
+        if (!cell.HideEndCellMark || cell.HasVerticalMerge || !cell.HasHorizontalTextDirection ||
             cell.Revisions.Count != 0 || elements.Count == 0 ||
             elements[^1] is not DocxParagraphElement { Paragraph: var paragraph } ||
             paragraph.PageBreakBefore || paragraph.LineSpacingPoints is not null ||

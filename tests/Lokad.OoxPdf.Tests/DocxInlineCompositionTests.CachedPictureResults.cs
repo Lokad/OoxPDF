@@ -164,6 +164,22 @@ internal static partial class DocxInlineCompositionTests
             TestAssert.Equal(1, smallMark.Length);
             TestAssert.True(hiddenMark.Length == 1, $"A hidden bookmark-only marker must keep the following prose on page one in {mode}.");
             var actual = hiddenMark[0];
+            PdfPage[] spanned = RenderEndCellMarker(renderer, mode, 168, true, withBookmark: true,
+                out var spanDiagnostics, (marker, w) =>
+                {
+                    var width = marker.Ancestors(w + "tbl").Single().Element(w + "tblGrid")!
+                        .Elements(w + "gridCol").Last();
+                    width.SetAttributeValue(w + "w", 720);
+                    width.AddAfterSelf(new XElement(width));
+                    marker.Parent!.Element(w + "tcPr")!.Element(w + "tcW")!
+                        .AddAfterSelf(new XElement(w + "gridSpan", new XAttribute(w + "val", 2)));
+                });
+            TestAssert.Equal(1, spanned.Length);
+            TestAssert.True(ReadPaint(actual).SequenceEqual(ReadPaint(spanned[0])) &&
+                actual.Annotations.SequenceEqual(spanned[0].Annotations),
+                $"Subdividing the cell's grid preserves visible content and navigation in {mode}.");
+            TestAssert.Equal(ReadPictureBounds(actual).Single().Bounds, ReadPictureBounds(spanned[0]).Single().Bounds);
+            TestAssert.True(spanDiagnostics.SequenceEqual(hiddenDiagnostics), "The equivalent grid has the same diagnostics.");
             TestAssert.Contains(following, DocxPageFootnoteNumberingTests.DecodeText(actual));
             TestAssert.True(ReadPaint(plainHiddenMark).SequenceEqual(ReadPaint(actual)),
                 $"Both fractions and the following prose retain their visible positions in {mode}.");
