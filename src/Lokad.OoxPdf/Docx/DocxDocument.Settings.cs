@@ -45,6 +45,11 @@ internal sealed record DocxNoteReferenceSettings(
     internal bool PlacesSectionFootnotesAtPageBottom => PositionValue is null or "pageBottom";
     internal bool HasKnownNumberRestart => NumberRestartValue is null or "continuous" or "eachSect" or "eachPage";
     internal bool HasSupportedNumberStart => NumberStart is > 0 and <= 32767;
+
+    // Word uses decimal for bullet numbering in either note kind (MS-OE376 §2.1.310–311).
+    internal string? EffectiveNumberFormat => NumberFormatValue == "bullet" ? "decimal" : NumberFormatValue;
+    internal bool HasSupportedNumberFormat => EffectiveNumberFormat is
+        "decimal" or "decimalZero" or "lowerRoman" or "upperRoman" or "lowerLetter" or "upperLetter";
 }
 
 internal sealed record DocxPageSettings(

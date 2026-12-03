@@ -121,6 +121,12 @@ internal static partial class DocxFootnotesTests
                 TestAssert.Equal(canonical.Content, normalized.Content);
                 TestAssert.Equal(1, normalized.Images.Count);
 
+                var decimalFormats = Render(noteKind, firstFormat: "decimal", secondFormat: "decimal").Single();
+                var bulletFormat = Render(noteKind, firstFormat: "decimal", secondFormat: "bullet").Single();
+                TestAssert.Equal(decimalFormats.Content, bulletFormat.Content);
+                TestAssert.Equal(1, bulletFormat.Images.Count);
+                AssertPageBreak(Render(noteKind, firstFormat: "decimal", secondFormat: "lowerRoman"));
+
                 AssertPageBreak(Render(noteKind, "eachSect"));
                 AssertPageBreak(Render(noteKind, firstStart: "1", secondStart: "2"));
                 AssertPageBreak(Render(noteKind, firstStart: "1", secondStart: "bad"));
@@ -144,7 +150,8 @@ internal static partial class DocxFootnotesTests
             }
 
             PdfPage[] Render(string? noteKind = null, string? documentRestart = null,
-                string? firstStart = null, string? secondStart = null, string? sectionPosition = null)
+                string? firstStart = null, string? secondStart = null, string? sectionPosition = null,
+                string? firstFormat = null, string? secondFormat = null)
             {
                 var settings = noteKind is not null && documentRestart is not null
                     ? new XElement(w + "settings", NoteProperties(noteKind, documentRestart)) : null;
@@ -157,10 +164,10 @@ internal static partial class DocxFootnotesTests
                         incoming.Add(SectionColumns(2));
                         if (noteKind is not null)
                         {
-                            if (firstStart is not null)
-                                preceding.AddFirst(NoteProperties(noteKind, start: firstStart));
+                            if (firstStart is not null || firstFormat is not null)
+                                preceding.AddFirst(NoteProperties(noteKind, start: firstStart, format: firstFormat));
                             incoming.AddFirst(sectionPosition is null
-                                ? NoteProperties(noteKind, "continuous", secondStart)
+                                ? NoteProperties(noteKind, "continuous", secondStart, secondFormat)
                                 : new XElement(w + noteKind,
                                     new XElement(w + "pos", new XAttribute(w + "val", sectionPosition))));
                         }
@@ -169,7 +176,8 @@ internal static partial class DocxFootnotesTests
             }
         }
 
-        XElement NoteProperties(string noteKind, string? restart = null, string? start = null) => new(w + noteKind,
+        XElement NoteProperties(string noteKind, string? restart = null, string? start = null, string? format = null) => new(w + noteKind,
+            format is null ? null : new XElement(w + "numFmt", new XAttribute(w + "val", format)),
             start is null ? null : new XElement(w + "numStart", new XAttribute(w + "val", start)),
             restart is null ? null : new XElement(w + "numRestart", new XAttribute(w + "val", restart)));
 

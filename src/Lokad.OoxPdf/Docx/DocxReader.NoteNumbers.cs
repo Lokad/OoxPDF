@@ -164,8 +164,7 @@ internal sealed partial class DocxReader
                 DocxNoteReferenceSettings section = ReadNoteReferenceSettings(s.Properties?.Element(word + name));
                 return (section.NumberRestartValue is null or "continuous" or "eachSect") &&
                     (section.NumberStartValue is null || section.HasSupportedNumberStart) &&
-                    (section.NumberFormatValue is null or "decimal" or "decimalZero" or
-                        "lowerRoman" or "upperRoman" or "lowerLetter" or "upperLetter");
+                    (section.NumberFormatValue is null || section.HasSupportedNumberFormat);
             });
 
         DocxNoteReferenceSettings Effective(XElement? properties, string name, DocxNoteReferenceSettings authored)
@@ -208,8 +207,7 @@ internal sealed partial class DocxReader
                 return authored;
             }
             bool hasStart = section.NumberStart is > 0;
-            bool hasFormat = section.NumberFormatValue is "decimal" or "decimalZero" or
-                "lowerRoman" or "upperRoman" or "lowerLetter" or "upperLetter";
+            bool hasFormat = section.HasSupportedNumberFormat;
             // Admit omitted or supported section properties only. Malformed starts,
             // unsupported formats and document restart requests keep the previous
             // partial override behavior, including its authored-property fallback.

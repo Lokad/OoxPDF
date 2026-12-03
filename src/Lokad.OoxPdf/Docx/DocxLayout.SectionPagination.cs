@@ -80,6 +80,9 @@ internal sealed partial class DocxLayoutEngine
             current.HasSupportedNumberStart && current.NumberStart == next.NumberStart)
             current = current with { NumberStartValue = next.NumberStartValue };
 
+        if (current.NumberFormatValue != next.NumberFormatValue && current.EffectiveNumberFormat == next.EffectiveNumberFormat)
+            current = current with { NumberFormatValue = next.NumberFormatValue };
+
         if (current == next) return true;
         // An omitted section restart uses the document setting. With the
         // default document restart, omission and explicit continuous agree.

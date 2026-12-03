@@ -15,7 +15,19 @@ internal static partial class DocxInlineCompositionTests
         foreach (string container in new[] { "body", "cell" })
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
-            var document = ReadMutation("CompositionProbes/math-section-notes-" + kind + "-" + container, mode, true, true);
+            string fixture = "CompositionProbes/math-section-notes-" + kind + "-" + container;
+            AssertOwners(ReadMutation(fixture, mode, true, true));
+            if (container == "cell")
+            {
+                var bullet = ReadMutation(fixture, mode, true, true, (xml, w, _) =>
+                    xml.Descendants(w + "sectPr").First().Element(w + (kind + "Pr"))!
+                        .Element(w + "numFmt")!.SetAttributeValue(w + "val", "bullet"));
+                AssertOwners(bullet);
+            }
+        }
+
+        static void AssertOwners(DocxDocument document)
+        {
             var paragraphs = DocxBlockTraversal.EnumerateBodyParagraphs(document.BodyElements)
                 .Where(paragraph => paragraph.Equations.Count != 0).ToArray();
             TestAssert.Equal(4, paragraphs.Length);

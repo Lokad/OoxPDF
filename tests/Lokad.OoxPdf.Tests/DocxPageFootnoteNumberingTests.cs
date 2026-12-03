@@ -13,7 +13,7 @@ internal static partial class DocxPageFootnoteNumberingTests
     public static void DocxPageFootnoteNumbersRestartWithoutChangingAuthoredDigits()
     {
         foreach (bool runBreak in new[] { false, true })
-        foreach ((string format, int start) in new[] { ("decimal", 1), ("decimal", 4), ("decimalZero", 9) })
+        foreach ((string format, int start) in new[] { ("decimal", 1), ("decimal", 4), ("decimalZero", 9), ("bullet", 4) })
         {
             DocxDocument source = ReadFixture(runBreak, format, start);
             DocxLayout first = CreateLayout(source);

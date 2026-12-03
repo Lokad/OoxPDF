@@ -56,7 +56,7 @@ internal static class DocxPageFootnoteNumbering
         var settings = document.FinalSectionBreak.PageSettings.FootnoteReferenceSettings;
         return (settings.NumberRestartValue == "eachPage" || includeContinuousRestart &&
                 settings.NumberRestartValue is "continuous" or "eachSect") &&
-            settings.NumberFormatValue is null or "decimal" or "decimalZero" &&
+            settings.EffectiveNumberFormat is null or "decimal" or "decimalZero" &&
             (settings.NumberStartValue is null || settings.HasSupportedNumberStart) &&
             settings.PlacesSectionFootnotesAtPageBottom &&
             document.RelatedStories.All(s => s.Kind == DocxRelatedStoryKind.Footnote &&
@@ -95,7 +95,7 @@ internal static class DocxPageFootnoteNumbering
                 counts.TryGetValue(page, out int count);
                 int value = checked((settings.NumberStart ?? 1) + count);
                 counts[page] = count + 1;
-                string label = value.ToString(settings.NumberFormatValue == "decimalZero" ? "D2" : "D", CultureInfo.InvariantCulture);
+                string label = value.ToString(settings.EffectiveNumberFormat == "decimalZero" ? "D2" : "D", CultureInfo.InvariantCulture);
                 runLabels.Add(reference.DisplayRun!, label);
                 references.Add(reference with { DisplayText = label });
                 labels.Add(reference.Id!, (reference.DisplayText!, label));

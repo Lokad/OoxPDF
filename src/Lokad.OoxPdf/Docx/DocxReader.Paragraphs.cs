@@ -2440,7 +2440,7 @@ internal sealed partial class DocxReader
             int next = inlineReferenceCounters.Next(kind, settings);
             // RV06 endnote probe: ECMA-376 defaults differ by kind (decimal footnotes,
             // lowerRoman endnotes); Office numbers the first style-less endnote "i".
-            string? numberFormat = settings.NumberFormatValue
+            string numberFormat = settings.EffectiveNumberFormat
                 ?? (kind == DocxRelatedStoryKind.Endnote ? "lowerRoman" : "decimal");
             return FormatNumberingCounter(next, numberFormat);
         }
