@@ -148,12 +148,7 @@ internal sealed partial class PptxRenderer
     private static TextInsets ReadPresetTextRectInsets(XElement shape, double width, double height)
     {
         XElement? shapeProperties = shape.Element(PresentationNamespace + "spPr");
-        string? preset = shapeProperties
-            ?.Element(DrawingNamespace + "prstGeom")
-            ?.Attribute("prst")
-            ?.Value;
-
-        return preset switch
+        return OoxXml.ReadDrawingShapePreset(shapeProperties) switch
         {
             "ellipse" => new TextInsets(
                 width * PptxTextMetricRules.EllipseTextRectInsetRatio,

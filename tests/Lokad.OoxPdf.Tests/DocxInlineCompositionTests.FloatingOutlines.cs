@@ -22,7 +22,8 @@ internal static partial class DocxInlineCompositionTests
             PdfPage opaque = Render(alpha: "100000");
             PdfPage translucent = Render(alpha: "60000");
             TestAssert.Equal(absent.Content, Render(alpha: "0").Content);
-            TestAssert.Equal(absent.Content, Render(alpha: "100000", rectangle: false).Content);
+            TestAssert.Equal(absent.Content, Render(alpha: "100000", preset: "ellipse").Content);
+            TestAssert.Equal(opaque.Content, Render(alpha: "100000", preset: " \trect\r\n").Content);
             TestAssert.True(translucent.ExtGStates.Any(state => state.FillAlpha == .6d && state.StrokeAlpha == 1d),
                 "The translucent frame keeps fill opacity independent of its outline.");
             // This source nests an inline box in the anchored box's table.
@@ -43,14 +44,14 @@ internal static partial class DocxInlineCompositionTests
                     "solid box backing");
             }
 
-            PdfPage Render(string? alpha, bool rectangle = true)
+            PdfPage Render(string? alpha, string? preset = null)
             {
                 var source = ReadMutation("TableGridOrigins/Containers/floating-cell-inline-box", mode, false, false,
                     (xml, w, _) =>
                     {
                         foreach (var shape in xml.Descendants(wps + "spPr"))
                         {
-                            if (!rectangle) shape.Element(a + "prstGeom")!.SetAttributeValue("prst", "ellipse");
+                            if (preset is not null) shape.Element(a + "prstGeom")!.SetAttributeValue("prst", preset);
                             XElement fill = alpha is null
                                 ? new XElement(a + "noFill")
                                 : new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "336699"),

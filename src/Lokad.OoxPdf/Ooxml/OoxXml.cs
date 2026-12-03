@@ -8,6 +8,16 @@ namespace Lokad.OoxPdf.Ooxml;
 // the caller's default. Boolean readers delegate to the shared OOXML vocabulary.
 internal static class OoxXml
 {
+    public static string? ReadDrawingShapePreset(XElement? shapeProperties)
+    {
+        string? value = (string?)shapeProperties?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst");
+        if (value is null) return null;
+
+        // Preset names are XML tokens. Valid names have no internal whitespace.
+        ReadOnlySpan<char> token = value.AsSpan().Trim(" \t\r\n".AsSpan());
+        return token.Length == value.Length ? value : token.ToString();
+    }
+
     // Numeric identities compare by their integer value. Opaque identifiers
     // have separate comparison rules, and malformed decimal spellings stay intact.
     public static string? NormalizeDecimalId(string? value)

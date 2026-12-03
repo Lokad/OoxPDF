@@ -65,7 +65,7 @@ internal sealed partial class PptxSceneBuilder
         XElement? explicitLine = shapeProperties?.Element(DrawingNamespace + "ln");
         PptxSceneLineStyle line = ReadShapeLine(explicitLine, theme, colorMap, lineReference, widthSpecifiedByDefault: true);
         return new PptxSceneShape(
-            ReadPresetGeometry(shapeProperties),
+            OoxXml.ReadDrawingShapePreset(shapeProperties) ?? "rect",
             ReadPresetAdjustments(shapeProperties),
             shapeProperties?.Element(DrawingNamespace + "custGeom") is not null,
             ReadCustomGeometry(shapeProperties),
@@ -145,9 +145,6 @@ internal sealed partial class PptxSceneBuilder
             owner?.Name == DrawingNamespace + "effectLst";
         return !supportedShapeFill && !supportedBackgroundFill && !supportedShapeLine && !supportedTextFill && !supportedTableCellFill && !supportedTableBorder && !supportedOuterShadow && !supportedGlow;
     }
-
-    private static string ReadPresetGeometry(XElement? shapeProperties) =>
-        (string?)shapeProperties?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst") ?? "rect";
 
     private static IReadOnlyDictionary<string, double> ReadPresetAdjustments(XElement? shapeProperties)
     {

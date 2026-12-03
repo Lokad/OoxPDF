@@ -2180,9 +2180,15 @@ internal static partial class PptxShapesTests
         PdfContentValidator.ValidatePage(page, 0, default);
 
         XNamespace a = OoxNamespaces.DrawingNamespace;
+        const string paddedPreset = " \tleftBrace\r\n";
+        PptxInheritanceFixture.Edit(source, "ppt/slides/slide1.xml", slide =>
+            slide.Descendants(a + "prstGeom").First(geometry => (string?)geometry.Attribute("prst") == "leftBrace")
+                .SetAttributeValue("prst", paddedPreset));
+        TestAssert.Equal(page.Content, Render().Content);
+
         PptxInheritanceFixture.Edit(source, "ppt/slides/slide1.xml", slide =>
         {
-            var guides = slide.Descendants(a + "prstGeom").First(geometry => (string?)geometry.Attribute("prst") == "leftBrace")
+            var guides = slide.Descendants(a + "prstGeom").First(geometry => (string?)geometry.Attribute("prst") == paddedPreset)
                 .Descendants(a + "gd").ToArray();
             guides.Single(guide => (string?)guide.Attribute("name") == "adj1").Remove();
             guides.Single(guide => (string?)guide.Attribute("name") == "adj2").SetAttributeValue("fmla", "val 2000");

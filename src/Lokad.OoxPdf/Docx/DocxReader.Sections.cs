@@ -346,7 +346,7 @@ internal sealed partial class DocxReader
         XElement? textBoxContent, IReadOnlyDictionary<string, string>? themeColors)
     {
         XElement? shape = ReadTextBoxShapeProperties(textBoxContent);
-        if ((string?)shape?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst") != "rect" ||
+        if (OoxXml.ReadDrawingShapePreset(shape) != "rect" ||
             OoxXml.ReadOptionalDouble(shape?.Element(DrawingNamespace + "xfrm"), "rot", 0d) % 21600000d != 0d)
             return null;
         return ReadRectangularDrawingBacking(shape, themeColors);
@@ -368,7 +368,7 @@ internal sealed partial class DocxReader
         XElement? shape, IReadOnlyDictionary<string, string>? themeColors)
     {
         if (shape is null || shape.Element(DrawingNamespace + "custGeom") is not null ||
-            shape.Element(DrawingNamespace + "prstGeom") is { } geometry && (string?)geometry.Attribute("prst") != "rect" ||
+            shape.Element(DrawingNamespace + "prstGeom") is not null && OoxXml.ReadDrawingShapePreset(shape) != "rect" ||
             shape.Element(DrawingNamespace + "noFill") is not null ||
             shape.Element(DrawingNamespace + "solidFill") is not { } fill)
             return null;

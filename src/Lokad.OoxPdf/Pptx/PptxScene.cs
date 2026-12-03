@@ -485,7 +485,7 @@ internal sealed partial class PptxSceneBuilder
             sampling.HasTile,
             line,
             ReadDrawingOuterShadow(picture, shapeProperties, theme, colorMap),
-            ReadPresetGeometry(shapeProperties),
+            OoxXml.ReadDrawingShapePreset(shapeProperties) ?? "rect",
             ReadPresetAdjustments(shapeProperties),
             shapeProperties?.Element(DrawingNamespace + "custGeom") is not null)
         {
