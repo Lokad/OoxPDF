@@ -57,8 +57,11 @@ internal sealed partial class DocxLayoutEngine
         current.ColumnFrames.SequenceEqual(next.ColumnFrames) &&
         HasMatchingSectionNoteSettings(current.PageSettings.FootnoteReferenceSettings,
             next.PageSettings.FootnoteReferenceSettings, documentSettings.FootnoteReferenceSettings) &&
-        HasMatchingSectionNoteSettings(current.PageSettings.EndnoteReferenceSettings,
-            next.PageSettings.EndnoteReferenceSettings, documentSettings.EndnoteReferenceSettings) &&
+        // Only the document-wide endnote position controls placement (§17.11.22).
+        HasMatchingSectionNoteSettings(
+            current.PageSettings.EndnoteReferenceSettings with { PositionValue = null },
+            next.PageSettings.EndnoteReferenceSettings with { PositionValue = null },
+            documentSettings.EndnoteReferenceSettings) &&
         HasMatchingStaticFrames(current.PageSettings, next.PageSettings, pageNumber, currentSectionFirstPage);
 
     private static bool HasMatchingSectionNoteSettings(DocxNoteReferenceSettings current,

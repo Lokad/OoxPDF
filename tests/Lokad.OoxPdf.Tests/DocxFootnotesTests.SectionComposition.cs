@@ -126,6 +126,11 @@ internal static partial class DocxFootnotesTests
                 AssertPageBreak(Render(noteKind, firstStart: "1", secondStart: "bad"));
             }
 
+            var ignoredEndnotePosition = Render("endnotePr", sectionPosition: "sectEnd").Single();
+            TestAssert.Equal(baseline.Content, ignoredEndnotePosition.Content);
+            TestAssert.Equal(1, ignoredEndnotePosition.Images.Count);
+            AssertPageBreak(Render("footnotePr", sectionPosition: "beneathText"));
+
             void AssertPageBreak(PdfPage[] pages)
             {
                 TestAssert.Equal(2, pages.Length);
@@ -136,7 +141,7 @@ internal static partial class DocxFootnotesTests
             }
 
             PdfPage[] Render(string? noteKind = null, string? documentRestart = null,
-                string? firstStart = null, string? secondStart = null)
+                string? firstStart = null, string? secondStart = null, string? sectionPosition = null)
             {
                 var settings = noteKind is not null && documentRestart is not null
                     ? new XElement(w + "settings", NoteProperties(noteKind, documentRestart)) : null;
@@ -151,7 +156,10 @@ internal static partial class DocxFootnotesTests
                         {
                             if (firstStart is not null)
                                 preceding.AddFirst(NoteProperties(noteKind, start: firstStart));
-                            incoming.AddFirst(NoteProperties(noteKind, "continuous", secondStart));
+                            incoming.AddFirst(sectionPosition is null
+                                ? NoteProperties(noteKind, "continuous", secondStart)
+                                : new XElement(w + noteKind,
+                                    new XElement(w + "pos", new XAttribute(w + "val", sectionPosition))));
                         }
                     }, settings: settings);
                 return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
