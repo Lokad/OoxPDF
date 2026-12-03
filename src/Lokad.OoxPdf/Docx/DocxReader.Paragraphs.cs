@@ -2071,23 +2071,48 @@ internal sealed partial class DocxReader
         // A bookmark-only instruction may spell out its empty file operand.
         if (argument.Length > 2 && argument.StartsWith("\"\"", StringComparison.Ordinal) && char.IsWhiteSpace(argument[2]))
             argument = argument[2..].TrimStart();
-        if (argument.Length <= 2 || !argument.StartsWith("\\l", StringComparison.OrdinalIgnoreCase) ||
-            !char.IsWhiteSpace(argument[2])) return null;
 
-        ReadOnlySpan<char> bookmark = argument[2..].Trim();
-        int switchIndex = bookmark.IndexOf('\\');
-        if (switchIndex > 0 && char.IsWhiteSpace(bookmark[switchIndex - 1]))
+        // Field-specific switches are unordered. A ScreenTip decorates the
+        // existing bookmark target without changing its PDF destination.
+        string? bookmark = null;
+        bool hasScreenTip = false;
+        while (!argument.IsEmpty)
         {
-            // A trailing ScreenTip decorates the link without changing its target.
-            ReadOnlySpan<char> option = bookmark[switchIndex..];
-            if (option.Length <= 2 || !option.StartsWith(@"\o", StringComparison.OrdinalIgnoreCase) ||
-                !char.IsWhiteSpace(option[2])) return null;
-            ReadOnlySpan<char> tip = option[2..].TrimStart();
-            if (tip.Length < 2 || tip[0] != '"' || tip[^1] != '"' || tip[1..^1].IndexOfAny('"', '\\') >= 0)
+            if (argument.Length <= 2 || argument[0] != '\\' || !char.IsWhiteSpace(argument[2]))
                 return null;
-            bookmark = bookmark[..switchIndex].TrimEnd();
+            char option = argument[1];
+            argument = argument[2..].TrimStart();
+            if (argument.IsEmpty) return null;
+
+            bool quoted = argument[0] == '"';
+            int end;
+            if (quoted)
+            {
+                int closing = argument[1..].IndexOf('"');
+                if (closing < 0) return null;
+                end = closing + 2;
+                if (end < argument.Length && !char.IsWhiteSpace(argument[end])) return null;
+            }
+            else
+            {
+                end = 0;
+                while (end < argument.Length && !char.IsWhiteSpace(argument[end])) end++;
+            }
+
+            ReadOnlySpan<char> operand = argument[..end];
+            if ((option is 'l' or 'L') && bookmark is null)
+            {
+                bookmark = ReadFieldBookmarkOperand(operand);
+                if (bookmark is null) return null;
+            }
+            else if ((option is 'o' or 'O') && !hasScreenTip && quoted && operand.IndexOf('\\') < 0)
+            {
+                hasScreenTip = true;
+            }
+            else return null;
+            argument = argument[end..].TrimStart();
         }
-        return ReadFieldBookmarkOperand(bookmark);
+        return bookmark;
     }
 
     private static string? ReadRefFieldBookmark(string? instruction)

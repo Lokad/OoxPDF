@@ -144,8 +144,9 @@ Floating charts, SmartArt, OLE, macros, external images and general Word field
 execution are unsupported. Supported counters are computed; other fields retain
 usable stored results rather than executing arbitrary instructions.
 Bookmark-only `HYPERLINK` and `REF <bookmark> \h` fields can link stored text
-to an internal target. Bookmark-only HYPERLINK fields accept a trailing
-quoted `\o` ScreenTip. A REF link can include one `\* MERGEFORMAT` switch.
+to an internal target. Bookmark-only HYPERLINK fields accept one quoted
+`\o` ScreenTip before or after the bookmark switch. A REF link can include
+one `\* MERGEFORMAT` switch.
 Complex fields require complete result runs within a paragraph. Other hyperlink
 instructions keep their stored results.
 An external hyperlink includes its authored anchor as a URI fragment.
