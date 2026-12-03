@@ -263,7 +263,8 @@ internal static partial class DocxMathParser
         string? value = (string?)property.Attribute(WordprocessingNamespace + "val");
         bool neutral = property.Name.LocalName switch
         {
-            "noProof" or "webHidden" => HasBooleanValue(value),
+            // The Word oMath flag affects paragraph marks. Math controls do not own one.
+            "noProof" or "webHidden" or "oMath" => HasBooleanValue(value),
             "outline" or "shadow" or "emboss" or "imprint" or "strike" or "dstrike" or "rtl" or "cs" or
                 "snapToGrid" or "specVanish" => OoxBoolean.IsOff(value),
             "effect" or "em" or "u" or "highlight" => value == "none",

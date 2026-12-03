@@ -20,14 +20,14 @@ internal static partial class DocxInlineCompositionTests
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
             var renderer = MathContentControlRenderer(mode);
-            var ordinary = Render(null);
-            TestAssert.Equal("x+2y", MathText(ordinary.Page));
+            var ordinary = RenderFractionControl(fixture, mode, renderer);
+            TestAssert.Equal("x+2y", ReadFractionControlMath(ordinary.Page));
             TestAssert.True(ordinary.Page.Annotations.Single().Destination is not null,
                 "The adjacent text must link to the calculation bookmark.");
 
             foreach (string value in new[] { "0", "false", "off" })
             {
-                var disabled = Render(value);
+                var disabled = RenderFractionControl(fixture, mode, renderer, "specVanish", value);
                 AssertMathContentControlPages([ordinary.Page], [disabled.Page]);
                 TestAssert.True(ordinary.Diagnostics.SequenceEqual(disabled.Diagnostics),
                     "Disabling the paragraph-mark flag preserves the fraction's diagnostic disposition.");
@@ -35,30 +35,61 @@ internal static partial class DocxInlineCompositionTests
 
             foreach (string value in new[] { "1", "unknown" })
             {
-                var fallback = Render(value);
-                TestAssert.Equal(string.Empty, MathText(fallback.Page));
+                var fallback = RenderFractionControl(fixture, mode, renderer, "specVanish", value);
+                TestAssert.Equal(string.Empty, ReadFractionControlMath(fallback.Page));
                 TestAssert.True(fallback.Diagnostics.Any(item => item.Id == "DOCX_UNSUPPORTED_EQUATION"),
                     "Active and malformed controls retain their existing fallback.");
             }
-
-            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string? value)
-            {
-                var diagnostics = new List<OoxPdfDiagnostic>();
-                var document = ReadMutation(fixture, mode, false, false, (xml, w, m) =>
-                {
-                    var flag = value is null ? null : new XElement(w + "specVanish", new XAttribute(w + "val", value));
-                    xml.Descendants(m + "f").Single().AddFirst(new XElement(m + "fPr",
-                        new XElement(m + "ctrlPr", new XElement(w + "rPr", flag))));
-                }, diagnosticSink: diagnostics.Add);
-                var page = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
-                return (page, diagnostics);
-            }
         }
-
-        static string MathText(PdfPage page) => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
-            usePageCoordinates: true, honorActualText: false, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
-            .Select(show => show.Text)).Normalize(NormalizationForm.FormKC);
     }
+
+    public static void DocxMathRunParagraphFlagPreservesMixedFractionAndPicture()
+    {
+        const string fixture = "CompositionProbes/math-control-revision-script";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var ordinary = RenderFractionControl(fixture, mode, renderer);
+            string math = ReadFractionControlMath(ordinary.Page);
+            TestAssert.Contains("x+2y", math);
+            TestAssert.Contains("a+b=c", math);
+            TestAssert.Equal(1, ordinary.Page.Images.Count);
+
+            foreach (string? value in new[] { "0", "1", null })
+            {
+                var present = RenderFractionControl(fixture, mode, renderer, "oMath", value);
+                AssertMathContentControlPages([ordinary.Page], [present.Page]);
+                TestAssert.True(ordinary.Diagnostics.SequenceEqual(present.Diagnostics),
+                    "A Word paragraph-mark flag inside an equation control preserves diagnostic disposition.");
+            }
+
+            var fallback = RenderFractionControl(fixture, mode, renderer, "oMath", "unknown");
+            TestAssert.DoesNotContain("x+2y", ReadFractionControlMath(fallback.Page));
+            TestAssert.Contains("a+b=c", ReadFractionControlMath(fallback.Page));
+            TestAssert.Equal(ordinary.Page.Images.Count, fallback.Page.Images.Count);
+            TestAssert.True(fallback.Diagnostics.Any(item => item.Id == "DOCX_UNSUPPORTED_EQUATION"),
+                "A malformed flag retains the existing fallback.");
+        }
+    }
+
+    private static (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) RenderFractionControl(string fixture,
+        OoxPdfDocxMarkupMode mode, DocxRenderer renderer, string? property = null, string? value = null)
+    {
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        var document = ReadMutation(fixture, mode, false, false, (xml, w, m) =>
+        {
+            var flag = property is null ? null : new XElement(w + property,
+                value is null ? null : new XAttribute(w + "val", value));
+            xml.Descendants(m + "f").Single().AddFirst(new XElement(m + "fPr",
+                new XElement(m + "ctrlPr", new XElement(w + "rPr", flag))));
+        }, diagnosticSink: diagnostics.Add);
+        var page = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
+        return (page, diagnostics);
+    }
+
+    private static string ReadFractionControlMath(PdfPage page) => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
+        usePageCoordinates: true, honorActualText: false, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
+        .Select(show => show.Text)).Normalize(NormalizationForm.FormKC);
 
     public static void DocxMathExplicitNoHighlightPreservesComposedFooterFractions()
     {
