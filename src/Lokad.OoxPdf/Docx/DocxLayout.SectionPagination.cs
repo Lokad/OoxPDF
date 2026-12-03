@@ -64,6 +64,12 @@ internal sealed partial class DocxLayoutEngine
     private static bool HasMatchingSectionNoteSettings(DocxNoteReferenceSettings current,
         DocxNoteReferenceSettings next, DocxNoteReferenceSettings document)
     {
+        // The spelling is retained for inspection. Section admission uses the
+        // same supported starting number as note numbering.
+        if (current.NumberStartValue != next.NumberStartValue &&
+            current.HasSupportedNumberStart && current.NumberStart == next.NumberStart)
+            current = current with { NumberStartValue = next.NumberStartValue };
+
         if (current == next) return true;
         // An omitted section restart uses the document setting. With the
         // default document restart, omission and explicit continuous agree.

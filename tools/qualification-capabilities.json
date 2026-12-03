@@ -1574,7 +1574,7 @@
     "=DocxParityStartsFollowInsertedEndnotePages",
     "=DocxParityStartsFollowInFlightFootnoteContinuations",
     "DocxNextColumnSectionStartsKeepTextInItsColumnAndPage",
-    "=DocxNextColumnSharesEquivalentSectionNoteRestarts",
+    "=DocxNextColumnSharesEquivalentSectionNoteSettings",
     "DocxNextColumnSharesOnlyCompatibleStaticFrames",
     "=DocxNextColumnFallbackRestartsOwnedPageNumber",
     "=DocxSharedSectionPagesAdoptIncomingGridAndDefaultStories",

@@ -92,7 +92,7 @@ internal static partial class DocxFootnotesTests
             PhysicalSectionGlyphs(page).Single(glyphs => glyphs.Text == label);
     }
 
-    public static void DocxNextColumnSharesEquivalentSectionNoteRestarts()
+    public static void DocxNextColumnSharesEquivalentSectionNoteSettings()
     {
         XNamespace w = NoteWord;
         const string first = "FIRST SECTION WORDS";
@@ -115,33 +115,52 @@ internal static partial class DocxFootnotesTests
                     TestAssert.Equal(1, actual.Images.Count);
                 }
 
-                var paged = Render(noteKind, "eachSect");
-                TestAssert.Equal(2, paged.Length);
-                TestAssert.Equal(firstGlyphs.X, Find(paged[1], second).X);
-                TestAssert.True(PhysicalSectionGlyphs(paged[0]).All(glyphs => glyphs.Text != second),
-                    "The document-wide non-default restart keeps the incoming section on the following page.");
-                TestAssert.Equal(1, paged[0].Images.Count);
+                var canonical = Render(noteKind, firstStart: "1", secondStart: "1").Single();
+                string equivalent = noteKind == "footnotePr" ? "+1" : "01";
+                var normalized = Render(noteKind, firstStart: "1", secondStart: equivalent).Single();
+                TestAssert.Equal(canonical.Content, normalized.Content);
+                TestAssert.Equal(1, normalized.Images.Count);
+
+                AssertPageBreak(Render(noteKind, "eachSect"));
+                AssertPageBreak(Render(noteKind, firstStart: "1", secondStart: "2"));
+                AssertPageBreak(Render(noteKind, firstStart: "1", secondStart: "bad"));
             }
 
-            PdfPage[] Render(string? noteKind = null, string? documentRestart = null)
+            void AssertPageBreak(PdfPage[] pages)
+            {
+                TestAssert.Equal(2, pages.Length);
+                TestAssert.Equal(firstGlyphs.X, Find(pages[1], second).X);
+                TestAssert.True(PhysicalSectionGlyphs(pages[0]).All(glyphs => glyphs.Text != second),
+                    "Distinct note settings keep the incoming section on the following page.");
+                TestAssert.Equal(1, pages[0].Images.Count);
+            }
+
+            PdfPage[] Render(string? noteKind = null, string? documentRestart = null,
+                string? firstStart = null, string? secondStart = null)
             {
                 var settings = noteKind is not null && documentRestart is not null
-                    ? new XElement(w + "settings", NoteRestart(noteKind, documentRestart)) : null;
+                    ? new XElement(w + "settings", NoteProperties(noteKind, documentRestart)) : null;
                 var source = ReadComposedSections("nextPage", "nextColumn", "picture", mode,
                     editBody: body =>
                     {
-                        body.Descendants(w + "sectPr").First().Add(SectionColumns(2));
+                        var preceding = body.Descendants(w + "sectPr").First();
+                        preceding.Add(SectionColumns(2));
                         var incoming = body.Element(w + "sectPr")!;
                         incoming.Add(SectionColumns(2));
                         if (noteKind is not null)
-                            incoming.AddFirst(NoteRestart(noteKind, "continuous"));
+                        {
+                            if (firstStart is not null)
+                                preceding.AddFirst(NoteProperties(noteKind, start: firstStart));
+                            incoming.AddFirst(NoteProperties(noteKind, "continuous", secondStart));
+                        }
                     }, settings: settings);
                 return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
             }
         }
 
-        XElement NoteRestart(string noteKind, string restart) => new(w + noteKind,
-            new XElement(w + "numRestart", new XAttribute(w + "val", restart)));
+        XElement NoteProperties(string noteKind, string? restart = null, string? start = null) => new(w + noteKind,
+            start is null ? null : new XElement(w + "numStart", new XAttribute(w + "val", start)),
+            restart is null ? null : new XElement(w + "numRestart", new XAttribute(w + "val", restart)));
 
         static (string Text, double Size, double X, double Y) Find(PdfPage page, string label) =>
             PhysicalSectionGlyphs(page).Single(glyphs => glyphs.Text == label);

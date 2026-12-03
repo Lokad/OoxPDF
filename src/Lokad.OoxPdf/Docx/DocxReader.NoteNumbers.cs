@@ -157,7 +157,7 @@ internal sealed partial class DocxReader
             {
                 DocxNoteReferenceSettings section = ReadNoteReferenceSettings(s.Properties.Element(word + name));
                 return (section.NumberRestartValue is null or "continuous" or "eachSect") &&
-                    (section.NumberStartValue is null || section.NumberStart is > 0 and <= 32767) &&
+                    (section.NumberStartValue is null || section.HasSupportedNumberStart) &&
                     (section.NumberFormatValue is null or "decimal" or "decimalZero" or
                         "lowerRoman" or "upperRoman" or "lowerLetter" or "upperLetter");
             });
