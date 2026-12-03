@@ -176,7 +176,8 @@ Explicit `\* ALPHABETIC` and `\* alphabetic` use the same repeated-letter
 rule for live `PAGE` and `NUMPAGES` values from 1 through 832.
 `PAGE \* ArabicDash` formats a number such as `- 21 -`.
 Computed fields preserve footnote and endnote references while replacing the
-stored text. An attached custom mark consisting of one Unicode character
+stored text. Automatic note marks can link to placed notes containing only
+an inline picture. An attached custom mark consisting of one Unicode character
 stays visible and can link to its note when the renderer identifies its
 source run and resolves a font with that character. Explicit Word symbols
 retain their selected font.

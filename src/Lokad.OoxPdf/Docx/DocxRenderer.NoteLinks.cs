@@ -17,9 +17,8 @@ internal sealed partial class DocxRenderer
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 DocxRelatedStory story = placed.StoryLayout.Story;
-                if (story.Kind is not (DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote) ||
-                    !story.IsNormalStoryType || story.Id is null ||
-                    placed.TextLines.Count == 0 && placed.TableRows.Count == 0)
+                if (!IsNormalNoteStory(story) || story.Id is null ||
+                    placed.TextLines.Count == 0 && placed.TableRows.Count == 0 && placed.InlineImages.Count == 0)
                 {
                     continue;
                 }
