@@ -816,7 +816,10 @@ internal sealed record PptxSceneChartLegend(
     PptxSceneChartShapeStyle ShapeStyle,
     PptxSceneChartTextBodyProperties TextBodyProperties,
     PptxSceneChartTextStyleOverride TextStyle,
-    IReadOnlySet<int>? DeletedEntryIndices = null);
+    IReadOnlySet<int>? DeletedEntryIndices = null)
+{
+    public IReadOnlyDictionary<int, (RgbColor Color, double Alpha)>? EntryTextPaints { get; init; }
+}
 
 internal enum PptxSceneChartLegendPosition
 {

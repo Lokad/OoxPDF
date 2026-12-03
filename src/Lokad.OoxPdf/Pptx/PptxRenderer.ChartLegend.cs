@@ -9,14 +9,16 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
-    private static bool RemoveDeletedSeriesLegendEntries(PptxSceneChart chart, List<ChartLegendEntry> entries,
+    private static bool ApplySeriesLegendEntryOverrides(PptxSceneChart chart, List<ChartLegendEntry> entries,
         PptxSceneChartPlot? scatterPlot, CancellationToken cancellationToken)
     {
-        if (chart.Legend.DeletedEntryIndices is not { } deletions) return false;
+        var deletions = chart.Legend.DeletedEntryIndices;
+        var textPaints = chart.Legend.EntryTextPaints;
+        if (deletions is null && textPaints is null) return false;
 
         // PowerPoint writes the completed legend's display slot. Mixed plots
         // assemble bar, line and independently placed scatter groups in that order.
-        // Apply deletions only when authored and assembled order agree.
+        // Apply indexed overrides when authored and assembled order agree.
         var ns = OoxNamespaces.ChartNamespace;
         int sourceCount = 0;
         int previousGroup = -1;
@@ -47,8 +49,17 @@ internal sealed partial class PptxRenderer
         }
 
         if (sourceCount != entries.Count) return false;
+        if (textPaints is not null)
+        {
+            foreach (var (index, paint) in textPaints)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (index < entries.Count) entries[index] = entries[index] with { TextPaint = paint };
+            }
+        }
+
         int slot = 0;
-        return entries.RemoveAll(_ => deletions.Contains(slot++)) != 0;
+        return deletions is not null && entries.RemoveAll(_ => deletions.Contains(slot++)) != 0;
     }
 
     private static IReadOnlyList<ChartLegendEntry> BuildFillLegendEntries(PptxTheme theme, PptxColorMap colorMap, ChartColorPalette chartPalette, PptxSceneChartPlot plot, IReadOnlyList<ChartSeriesFill?> seriesFills, IReadOnlyList<ChartSeriesStroke?>? seriesStrokes, int paletteOffset, ChartWorkbookData? workbook, bool reverseOrder = false)
@@ -416,7 +427,8 @@ internal sealed partial class PptxRenderer
                 }
             }
 
-            if (style.Alpha <= 0d) continue;
+            var (color, alpha) = entry.TextPaint ?? (style.Color, style.Alpha);
+            if (alpha <= 0d) continue;
 
             // The entry stride includes padding or an equal-cell allocation. The
             // text run only owns the advance measured for its name.
@@ -435,8 +447,8 @@ internal sealed partial class PptxRenderer
                 style.FontSize,
                 style.CharacterSpacing,
                 0d,
-                style.Color,
-                style.Alpha,
+                color,
+                alpha,
                 null,
                 Bold: style.Bold,
                 Italic: style.Italic,

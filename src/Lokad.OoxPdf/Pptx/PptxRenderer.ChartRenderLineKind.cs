@@ -64,7 +64,7 @@ internal sealed partial class PptxRenderer
                     ? BuildLinePointLegendEntries(linePlot, workbook, plotVisibleOnly, lineSeriesVectors[0].DensePointCount(), lineStyleId, pointAppearance)
                     : BuildLineSeriesLegendEntries(linePlot, workbook, seriesAppearance, sourceSeries, themeLineWidth, lineOptions.Stacked, lineStyleId);
                 ChartLegendLayout? legendOverride = !pointLegend && sceneChart.Plots.Count == 1 &&
-                    RemoveDeletedSeriesLegendEntries(sceneChart, legendEntries, scatterPlot: null, context.CancellationToken) && legendEntries.Count == 0
+                    ApplySeriesLegendEntryOverrides(sceneChart, legendEntries, scatterPlot: null, context.CancellationToken) && legendEntries.Count == 0
                     ? ChartLegendLayout.Hidden
                     : null;
                 ChartLayout chartLayout = await GetCartesianChartLayoutAsync(document, theme, bounds, sceneChart, workbook,

@@ -541,7 +541,10 @@ internal sealed partial class PptxRenderer
     }
 
     private readonly record struct ChartLegendEntry(string Name, ChartSeriesFill? Fill, ChartSeriesStroke? Stroke,
-        ChartMarkerStyle? Marker, bool IsSeriesKey, bool LineHidden, int? ChartStyleId = null, RgbColor? MarkerColor = null);
+        ChartMarkerStyle? Marker, bool IsSeriesKey, bool LineHidden, int? ChartStyleId = null, RgbColor? MarkerColor = null)
+    {
+        public (RgbColor Color, double Alpha)? TextPaint { get; init; }
+    }
 
     private enum ChartLegendPlacement
     {

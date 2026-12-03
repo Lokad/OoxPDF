@@ -267,10 +267,11 @@ Decimal starts at zero work under the ordinary section rules. The special
 - Measured automatic legend/label placement preserves supported names and keys.
   Left and right radar legends render when their entries fit inside the chart frame.
   Non-overlay legends need a separate band, and an authored plot stays in place.
-  Per-entry deletions use legend display order for ordinary line, bar and
-  column series when the source order agrees. This includes bar and column
-  combinations with ordinary line plots and a scatter plot with its own top
-  and right numeric axes.
+  Per-entry deletion, text color and opacity use legend display order for
+  ordinary line, bar and column series when the source order agrees. This
+  includes bar and column combinations with ordinary line plots and a scatter
+  plot with its own top and right numeric axes. Text metrics use the shared
+  legend style.
   Automatic right bar legends reserve plot space when their names would cross the
   physical page and the chart itself fits. Authored manual, overlay and off-page
   placement retain their constraints and clipping.

@@ -86,16 +86,20 @@ internal static partial class PptxChartLegendsTests
         PdfPage opaque = Render("");
         AssertStyledChartLabels(opaque, "CL", 11.52d, "0.141 0.408 0.675", label);
         TestAssert.Equal(opaque.Content, Render(noFill, opaqueFill).Content);
+        TestAssert.Equal(opaque.Content, Render(noFill, entryPaint: opaqueFill).Content);
 
         PdfPage clear = Render(noFill);
         TestAssert.Equal(clear.Content, Render("", noFill).Content);
         TestAssert.Equal(clear.Content, Render(clearFill).Content);
         TestAssert.Equal(clear.Content, Render("", clearFill).Content);
+        TestAssert.Equal(clear.Content, Render("", entryPaint: noFill).Content);
+        TestAssert.Equal(clear.Content, Render(noFill, entryPaint: opaqueFill, entryIndex: 1).Content);
         TestAssert.True(!clear.Fonts.Any(font => font.ResourceName.StartsWith("CL", StringComparison.Ordinal)),
             "Fully transparent captions should emit neither glyphs nor their font resource.");
 
         PdfPage translucent = Render(halfFill);
         TestAssert.Equal(translucent.Content, Render("", halfFill).Content);
+        TestAssert.Equal(translucent.Content, Render("", entryPaint: halfFill).Content);
         var alpha = translucent.ExtGStates.Single(state => state.FillAlpha == 0.5d);
         TestAssert.Contains($"/{alpha.ResourceName} gs", translucent.Content);
 
@@ -110,16 +114,20 @@ internal static partial class PptxChartLegendsTests
             Regex.Matches(page.Content, @"(?m)^[-0-9. ]+ m\r?\n[-0-9. ]+ l\r?\nS\r?$")
                 .Select(match => match.Value).ToArray();
 
-        PdfPage Render(string rolePaint, string? localPaint = null)
+        static string TextProperties(string? paint) => paint is null ? "" :
+            $"<c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr>{paint}</a:defRPr></a:pPr></a:p></c:txPr>";
+
+        PdfPage Render(string rolePaint, string? localPaint = null, string? entryPaint = null, int entryIndex = 0)
         {
-            string local = localPaint is null ? "" :
-                $"<c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr>{localPaint}</a:defRPr></a:pPr></a:p></c:txPr>";
+            string entry = entryPaint is null ? "" :
+                $"<c:legendEntry><c:idx val='{entryIndex}'/>{TextProperties(entryPaint)}</c:legendEntry>";
             string chart = $$"""
                 <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
                               xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
                   <c:chart>
-                    <c:legend><c:legendPos val="r"/>{{local}}</c:legend>
+                    <c:legend><c:legendPos val="r"/>{{entry}}{{TextProperties(localPaint)}}</c:legend>
                     <c:plotArea><c:lineChart><c:varyColors val="0"/><c:ser>
+                      <c:idx val="0"/><c:order val="0"/>
                       <c:tx><c:v>{{label}}</c:v></c:tx>
                       <c:val><c:numLit><c:pt idx="0"><c:v>2</c:v></c:pt><c:pt idx="1"><c:v>4</c:v></c:pt></c:numLit></c:val>
                     </c:ser></c:lineChart></c:plotArea>

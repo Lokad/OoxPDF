@@ -40,6 +40,7 @@ internal static partial class PptxLegendRowsTests
         TestAssert.Equal("61C8A00DF69BF961D9D8EF808D741415FC890A6DB17166CBC0801E3210720EC5",
             Convert.ToHexString(SHA256.HashData(source)));
         XNamespace c = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
         foreach (bool combo in new[] { false, true })
         {
@@ -54,6 +55,16 @@ internal static partial class PptxLegendRowsTests
             Check(Render(combo, [Entry(1, "1")]), [first], combo);
             Check(Render(combo, [Entry(0, null)]), [second], combo);
             Check(Render(combo, [Entry(0, "true"), Entry(1, "1")]), [], combo);
+
+            var captionPaint = new XElement(c + "legendEntry", new XElement(c + "idx", new XAttribute("val", 1)),
+                new XElement(c + "txPr", new XElement(a + "bodyPr"),
+                    new XElement(a + "p", new XElement(a + "pPr", new XElement(a + "defRPr",
+                        new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "123456"))))))));
+            PdfPage painted = Render(combo, [Entry(0, "1"), captionPaint]);
+            Check(painted, [second], combo);
+            string caption = Regex.Matches(painted.Content, @"(?s)BT\s+.*?\s+ET")
+                .Single(block => Regex.IsMatch(block.Value, @"/CL[0-9]+ [0-9.]+ Tf")).Value;
+            TestAssert.Contains("0.071 0.204 0.337 rg", caption);
         }
         TestAssert.Equal(Render(false, [], reverseSource: true).Content,
             Render(false, [Entry(0, "1")], reverseSource: true).Content);

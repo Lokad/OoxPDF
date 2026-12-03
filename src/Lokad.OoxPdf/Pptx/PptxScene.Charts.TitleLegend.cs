@@ -105,15 +105,21 @@ internal sealed partial class PptxSceneBuilder
         string position = ReadOptionalChartValueAttribute(legend.Element(ChartNamespace + "legendPos")) ?? "r";
         bool? isDeleted = ReadOptionalChartBoolean(legend, "delete");
         HashSet<int>? deletedEntryIndices = null;
+        Dictionary<int, (RgbColor Color, double Alpha)>? entryTextPaints = null;
         if (isDeleted != true)
         {
             foreach (XElement entry in legend.Elements(ChartNamespace + "legendEntry"))
             {
-                if (IsOoxmlBooleanElementEnabled(entry.Element(ChartNamespace + "delete")) &&
-                    TryReadChartNonNegativeIndex(entry, out int index))
+                if (!TryReadChartNonNegativeIndex(entry, out int index)) continue;
+                if (IsOoxmlBooleanElementEnabled(entry.Element(ChartNamespace + "delete")))
                 {
                     (deletedEntryIndices ??= []).Add(index);
+                    continue;
                 }
+
+                var style = ReadChartTextStyleOverride(entry, theme, colorMap);
+                if (style.Color is { } color && style.Alpha is { } alpha)
+                    (entryTextPaints ??= []).TryAdd(index, (color, alpha));
             }
         }
 
@@ -127,6 +133,9 @@ internal sealed partial class PptxSceneBuilder
             ReadChartShapeStyle(legend.Element(ChartNamespace + "spPr"), theme, colorMap),
             ReadChartTextBodyProperties(legend),
             ReadChartTextStyleOverride(legend, theme, colorMap),
-            deletedEntryIndices);
+            deletedEntryIndices)
+        {
+            EntryTextPaints = entryTextPaints
+        };
     }
 }
