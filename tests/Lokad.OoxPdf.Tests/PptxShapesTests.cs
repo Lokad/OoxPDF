@@ -1460,6 +1460,76 @@ internal static partial class PptxShapesTests
         TestAssert.True(pdf.AsSpan().Count("[] 0 d") == dashValues.Length - 1, "Each dashed line should reset the dash pattern; solid must not set a dash pattern.");
     }
 
+    public static void PptxAuthoredConnectorCustomDashKeepsPresetGaps()
+    {
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-dash-dot-connector.pptx"),
+            "C09298310ED99AE5694E72E16CCAFAA8422CCB9712E525F5159D3AF283853B91");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        XElement preset = new(a + "prstDash", new XAttribute("val", "dashDot"));
+        XElement custom = new(a + "custDash", Stop("400000", "300000"), Stop("100000", "300000"));
+        XElement percentages = new(a + "custDash", Stop("400%", "300%"), Stop("100%", "300%"));
+        string expected = Render(preset);
+        TestAssert.Contains("[18 13.5 4.5 13.5 ] 0 d", expected);
+        TestAssert.Equal(expected, Render(custom));
+        TestAssert.Equal(expected, Render(percentages));
+
+        XElement inherited = new(a + "prstDash", new XAttribute("val", "dash"));
+        TestAssert.Contains("[18 13.5 ] 0 d", Render(null, inherited));
+        TestAssert.Contains("[18 13.5 4.5 13.5 ] 0 d", Render(custom, inherited));
+        TestAssert.Contains("[18 13.5 4.5 13.5 ] 0 d", Render(null, custom));
+
+        var solid = new XElement(a + "prstDash", new XAttribute("val", "solid"));
+        string solidContent = Render(solid, inherited);
+        foreach (XElement invalid in new[]
+                 {
+                     new XElement(a + "custDash"),
+                     new XElement(a + "custDash", Stop("400000", "300000"), Stop("100000", "0")),
+                     new XElement(a + "custDash", Stop("bad", "300000")),
+                     new XElement(a + "custDash", Stop("1", "1"))
+                 })
+        {
+            TestAssert.Equal(solidContent, Render(invalid, inherited));
+        }
+
+        XElement Stop(string dash, string space) => new(a + "ds", new XAttribute("d", dash), new XAttribute("sp", space));
+
+        string Render(XElement? local, XElement? themeDash = null)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
+            {
+                XElement shape = slide.Descendants(p + "sp").Single();
+                XElement shapeProperties = shape.Element(p + "spPr")!;
+                XElement presetDash = shapeProperties.Element(a + "ln")!.Element(a + "prstDash")!;
+                if (local is null) presetDash.Remove();
+                else presetDash.ReplaceWith(new XElement(local));
+                if (themeDash is not null)
+                {
+                    shapeProperties.AddAfterSelf(new XElement(p + "style",
+                        new XElement(a + "lnRef", new XAttribute("idx", 1), new XElement(a + "schemeClr", new XAttribute("val", "accent1"))),
+                        new XElement(a + "fillRef", new XAttribute("idx", 0)),
+                        new XElement(a + "effectRef", new XAttribute("idx", 0)),
+                        new XElement(a + "fontRef", new XAttribute("idx", "none"))));
+                }
+            });
+            if (themeDash is not null)
+            {
+                PptxInheritanceFixture.Edit(parts, "ppt/theme/theme1.xml", theme => theme.Descendants(a + "lnStyleLst").Single()
+                    .Elements(a + "ln").First().Element(a + "prstDash")!.ReplaceWith(new XElement(themeDash)));
+            }
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage page = new PptxRenderer(resolver).RenderPagesAsync(new PptxReader().Read(package, default), package,
+                diagnostics.Add, default).ToBlockingEnumerable().Single();
+            TestAssert.Equal(0, diagnostics.Count);
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return page.Content;
+        }
+    }
+
     public static void PptxSyntheticOuterShadowRendersOffsetShape()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>

@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using Lokad.OoxPdf.Ooxml;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
 namespace Lokad.OoxPdf.Pptx;
@@ -70,14 +71,16 @@ internal sealed partial class PptxSceneBuilder
     {
         // Resolve the dash choice before scaling its segments to the effective width.
         XElement? dash = line?.Element(DrawingNamespace + "prstDash");
-        if (dash is null && line?.Element(DrawingNamespace + "custDash") is null)
+        XElement? customDash = line?.Element(DrawingNamespace + "custDash");
+        if (dash is null && customDash is null)
         {
             dash = themeLine?.Element(DrawingNamespace + "prstDash");
+            customDash = themeLine?.Element(DrawingNamespace + "custDash");
         }
 
         string? presetDash = (string?)dash?.Attribute("val");
         double w = Math.Max(lineWidth, MinimumStrokeWidth);
-        IReadOnlyList<double> dashPattern = presetDash switch
+        IReadOnlyList<double> dashPattern = dash is null && customDash is not null ? ReadCustomDashPattern(customDash, w) : presetDash switch
         {
             "dot" or "sysDot" => [w, w * 2d],
             "dash" or "sysDash" => [w * 4d, w * 3d],
@@ -113,6 +116,29 @@ internal sealed partial class PptxSceneBuilder
             owner?.Element(DrawingNamespace + "round") is not null ? (1, "round") :
             owner?.Element(DrawingNamespace + "bevel") is not null ? (2, "bevel") :
             owner?.Element(DrawingNamespace + "miter") is not null ? (0, "miter") : null;
+    }
+
+    private static IReadOnlyList<double> ReadCustomDashPattern(XElement customDash, double lineWidth)
+    {
+        var lengths = new List<double>();
+        double longest = 0d;
+        foreach (XElement stop in customDash.Elements(DrawingNamespace + "ds"))
+        {
+            if (!OoxXml.TryParsePercentage((string?)stop.Attribute("d"), out double dash) || dash <= 0d ||
+                !OoxXml.TryParsePercentage((string?)stop.Attribute("sp"), out double space) || space <= 0d)
+            {
+                return [];
+            }
+
+            double dashLength = dash * lineWidth;
+            double spaceLength = space * lineWidth;
+            lengths.Add(dashLength);
+            lengths.Add(spaceLength);
+            longest = Math.Max(longest, Math.Max(dashLength, spaceLength));
+        }
+
+        // A PDF dash array cannot round to all zero lengths at serialization precision.
+        return Math.Round(longest, 3, MidpointRounding.AwayFromZero) > 0d ? lengths : [];
     }
 
     private static PptxSceneLineEnd ReadLineEnd(XElement? line, XElement? themeLine, string elementName)
