@@ -39,10 +39,12 @@ internal static partial class PptxChartLabelDefaultsTests
                     .Select(match => double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)).ToArray();
                 TestAssert.Equal(8, markerX.Length);
                 TestAssert.Equal(markerX.Length, values.Length);
-                var labels = PortableRenderingTests.ReadPaintedSourceLabels(page, values, fontPrefix: "CLD");
+                var labels = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false,
+                    fontResourceFilter: name => name.StartsWith("CLD", StringComparison.Ordinal));
                 for (int i = 0; i < values.Length; i++)
                 {
-                    double labelX = (labels[i].Min(glyph => glyph.Ink.X) + labels[i].Max(glyph => glyph.Ink.X + glyph.Ink.Width)) / 2d;
+                    var label = labels.Single(show => show.Text == values[i]);
+                    double labelX = label.X + label.Font.MeasureTextPoints(label.Text, label.Size) / 2d;
                     TestAssert.True(Math.Abs(labelX - markerX[i]) < 1d,
                         $"The visible value {values[i]} is centered on its line marker in {source}.");
                 }
