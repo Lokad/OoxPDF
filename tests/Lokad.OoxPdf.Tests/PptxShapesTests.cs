@@ -1577,6 +1577,53 @@ internal static partial class PptxShapesTests
         XElement Point(string name, int x, int y) => new(a + name, new XElement(a + "pt", new XAttribute("x", x), new XAttribute("y", y)));
     }
 
+    public static void PptxSolidInsetRectangleKeepsTheFillFrameAndStrokeOpacity()
+    {
+        const string frame = "270 210 300 180";
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-12-line-alpha.pptx"),
+            "9EDD32B407AA7346F9AFEB2715823A482726D4C9056F5A05601904B296DFC147");
+
+        var centered = Render("ctr");
+        var inset = Render("in");
+        TestAssert.Contains(frame + " re S", centered.Content);
+        TestAssert.DoesNotContain(frame + " re W n", centered.Content);
+        TestAssert.Contains(frame + " re W n", inset.Content);
+        TestAssert.Contains("36 w", inset.Content);
+        TestAssert.Contains(frame + " re S", inset.Content);
+        TestAssert.True(centered.ExtGStates.SequenceEqual(inset.ExtGStates), "Inset paint keeps the authored stroke opacity.");
+        TestAssert.Equal(inset.Content, Render(null, themeInset: true).Content);
+        TestAssert.Equal(centered.Content, Render("ctr", themeInset: true).Content);
+        TestAssert.Equal(Render("ctr", dashed: true).Content, Render("in", dashed: true).Content);
+        TestAssert.Contains(frame + " re f", Render("in", filled: true).Content);
+
+        PdfPage Render(string? alignment, bool themeInset = false, bool dashed = false, bool filled = false)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
+            {
+                var shape = slide.Descendants(p + "sp").Single(item =>
+                    (string?)item.Element(p + "nvSpPr")?.Element(p + "cNvPr")?.Attribute("id") == "3");
+                XElement properties = shape.Element(p + "spPr")!;
+                XElement line = properties.Element(a + "ln")!;
+                line.SetAttributeValue("algn", alignment);
+                if (dashed) line.Element(a + "prstDash")!.SetAttributeValue("val", "dash");
+                if (filled) properties.Element(a + "noFill")!.ReplaceWith(new XElement(a + "solidFill",
+                    new XElement(a + "srgbClr", new XAttribute("val", "FFFFFF"))));
+            });
+            if (themeInset)
+            {
+                PptxInheritanceFixture.Edit(parts, "ppt/theme/theme1.xml", theme => theme.Descendants(a + "lnStyleLst").Single()
+                    .Elements(a + "ln").ElementAt(1).SetAttributeValue("algn", "in"));
+            }
+            using var input = TestFixtures.CreateZipPackage(parts);
+            PdfPage page = PptxTests.RenderSingleSlidePage(input);
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return page;
+        }
+    }
+
     public static void PptxSyntheticShapeStrokeDashPresetVariantsRender()
     {
         string[] dashValues = ["dot", "sysDot", "dash", "sysDash", "lgDash", "dashDot", "sysDashDot", "lgDashDot", "lgDashDotDot", "sysDashDotDot", "solid"];

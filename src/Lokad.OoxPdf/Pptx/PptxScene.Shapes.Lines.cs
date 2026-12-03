@@ -111,7 +111,10 @@ internal sealed partial class PptxSceneBuilder
 
         return new PptxSceneLineStyle(true, color, lineWidth, alpha, dashPattern, presetDash,
             compound, compoundValue, cap, capValue, join?.Number, join?.Token, widthSpecified)
-        { MiterLimit = join?.Limit };
+        {
+            MiterLimit = join?.Limit,
+            Inset = (string?)(line?.Attribute("algn") ?? themeLine?.Attribute("algn")) == "in"
+        };
 
         static (int Number, string Token, double? Limit)? ReadJoin(XElement? owner)
         {

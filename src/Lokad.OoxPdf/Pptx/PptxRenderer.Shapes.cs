@@ -519,15 +519,22 @@ internal sealed partial class PptxRenderer
                 lineCap is null &&
                 headEnd.IsNone &&
                 tailEnd.Kind is PptxSceneLineEndKind.Triangle or PptxSceneLineEndKind.Arrow or PptxSceneLineEndKind.Stealth;
+            bool insetRectangle = line.Inset && preset == "rect" && !hasCustomGeometry && !hasDash &&
+                width > 0d && height > 0d && lineWidth > 0d;
             bool transparentStroke = strokeAlpha < 0.999d;
+            if (insetRectangle || transparentStroke)
+                graphics.SaveState();
+            if (insetRectangle)
+                graphics.ClipRectangle(x, y, width, height);
             if (transparentStroke)
             {
-                graphics.SaveState();
                 graphics.SetAlpha(useFilledLineEndOutline ? strokeAlpha : 1d, strokeAlpha);
             }
 
+            // The interior half of the doubled stroke supplies the authored width.
+            // Its original frame remains the owner of the fill and text.
             graphics.SetStrokeRgb(stroke.Red, stroke.Green, stroke.Blue);
-            graphics.SetLineWidth(lineWidth);
+            graphics.SetLineWidth(insetRectangle ? 2d * lineWidth : lineWidth);
             if (hasDash)
             {
                 graphics.SetLineDash(dashPattern);
@@ -579,7 +586,7 @@ internal sealed partial class PptxRenderer
                 graphics.SetLineJoin(0);
             }
 
-            if (transparentStroke)
+            if (insetRectangle || transparentStroke)
             {
                 graphics.RestoreState();
             }

@@ -539,6 +539,7 @@ internal sealed partial class PptxRenderer
         IReadOnlyList<double> DashPattern, int? Cap, int? Join, double? MiterLimit)
     {
         public bool HasDash => DashPattern is { Count: > 0 };
+        public bool Inset { get; init; }
     }
 
     private sealed record GradientFill(double AngleDegrees, IReadOnlyList<GradientStop> Stops);
@@ -613,6 +614,6 @@ internal sealed partial class PptxRenderer
     private static LineStyle ToLineStyle(PptxSceneLineStyle line)
     {
         return new LineStyle(line.HasLine, line.Color, line.Width, line.Alpha, line.DashPattern ?? [],
-            line.Cap, line.Join, line.MiterLimit);
+            line.Cap, line.Join, line.MiterLimit) { Inset = line.Inset };
     }
 }

@@ -220,6 +220,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   seams with approximate face shading.
 - Shapes resolve supported linear gradients from theme fill styles. Authored
   local fills take precedence.
+- Solid rectangle outlines honor centered and inset pen alignment. Inset
+  alignment keeps the original fill and text frame.
 - Right-arrow fills, outlines, clips and shadows use the authored shaft and
   head adjustments. Chevron, cross and trapezoid contours use their authored
   insets, triangle contours use their authored apex position, and pentagons

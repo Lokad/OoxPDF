@@ -339,6 +339,7 @@ internal readonly record struct PptxSceneLineStyle(
 {
     public bool HasDash => DashPattern is { Count: > 0 };
     public double? MiterLimit { get; init; }
+    public bool Inset { get; init; }
 }
 
 internal enum PptxSceneLineCompound
