@@ -1126,7 +1126,8 @@ internal static class DocxTablesLayoutTests
 
             // Authored whitespace still separates this case from a break-only paragraph.
             var space = Read("""<w:t xml:space="preserve"> </w:t>""", mode);
-            TestAssert.True(!space.Tables.Single().Rows.Single().Cells.Single().BodyElements.OfType<DocxPageBreakElement>().Any());
+            TestAssert.True(!space.Tables.Single().Rows.Single().Cells.Single().BodyElements.OfType<DocxPageBreakElement>().Any(),
+                "A preserved space keeps the run out of the break-only path.");
         }
 
         static DocxDocument Read(string text, OoxPdfDocxMarkupMode mode)
