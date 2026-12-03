@@ -569,6 +569,7 @@ internal static class DocxFieldInstructionTests
         const string bookmarkCode = " HYPERLINK \\l \"RowCalculation\" ";
         const string externalCode = " HYPERLINK \"https://example.org/other.docx\" \\l \"RowCalculation\" ";
         const string screenTip = "\\o \"Open the calculation\" ";
+        const string mergeFormat = "\\* MERGEFORMAT ";
         (string Instruction, bool Links, bool Closed)[] encodingControls = complex
             ? [(bookmarkCode, false, false)]
             : [(" hyperlink \"\" \\L RowCalculation ", true, true), (bookmarkCode + "\\t \"_blank\" ", false, true)];
@@ -576,6 +577,8 @@ internal static class DocxFieldInstructionTests
         [
             (bookmarkCode, true, true),
             (bookmarkCode + screenTip, true, true),
+            (bookmarkCode + mergeFormat, true, true),
+            (" HYPERLINK \\*\tmergeformat " + screenTip + "\\l \"RowCalculation\" ", true, true),
             (" hyperlink \"\" \\L RowCalculation \\O \"Open the calculation\" ", true, true),
             (" hyperlink \"\" \\O \"Open the calculation\" \\L RowCalculation ", true, true),
             (" HYPERLINK " + screenTip + "\\l \"RowCalculation\" ", true, true),
@@ -584,8 +587,12 @@ internal static class DocxFieldInstructionTests
             (" HYPERLINK " + screenTip + "\\l \"RowCalculation\" \\l \"Other\" ", false, true),
             (" HYPERLINK " + screenTip, false, true),
             (bookmarkCode + "\\o \"Incomplete tip ", false, true),
+            (bookmarkCode + mergeFormat + mergeFormat, false, true),
+            (bookmarkCode + "\\* \"MERGEFORMAT\" ", false, true),
+            (bookmarkCode + "\\* MERGEFORMATX ", false, true),
             (externalCode, false, true),
             (externalCode + screenTip, false, true),
+            (externalCode + mergeFormat, false, true),
             .. encodingControls
         ];
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })

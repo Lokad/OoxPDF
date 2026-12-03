@@ -2079,10 +2079,11 @@ internal sealed partial class DocxReader
         if (argument.Length > 2 && argument.StartsWith("\"\"", StringComparison.Ordinal) && char.IsWhiteSpace(argument[2]))
             argument = argument[2..].TrimStart();
 
-        // Field-specific switches are unordered. A ScreenTip decorates the
-        // existing bookmark target without changing its PDF destination.
+        // A ScreenTip decorates the bookmark and MERGEFORMAT preserves its
+        // cached formatting on update. Neither changes the PDF destination.
         string? bookmark = null;
         bool hasScreenTip = false;
+        bool hasMergeFormat = false;
         while (!argument.IsEmpty)
         {
             if (argument.Length <= 2 || argument[0] != '\\' || !char.IsWhiteSpace(argument[2]))
@@ -2115,6 +2116,11 @@ internal sealed partial class DocxReader
             else if ((option is 'o' or 'O') && !hasScreenTip && quoted && operand.IndexOf('\\') < 0)
             {
                 hasScreenTip = true;
+            }
+            else if (option == '*' && !hasMergeFormat && !quoted &&
+                operand.Equals("MERGEFORMAT", StringComparison.OrdinalIgnoreCase))
+            {
+                hasMergeFormat = true;
             }
             else return null;
             argument = argument[end..].TrimStart();
