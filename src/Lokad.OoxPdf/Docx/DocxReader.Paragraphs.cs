@@ -928,11 +928,11 @@ internal sealed partial class DocxReader
             }
 
             bool hasSource;
-            if (hasCachedResult && ReadSimpleHyperlinkFieldBookmark(field, instruction,
-                insideComplexField: CurrentComplexField() is not null, cancellationToken) is { } bookmark)
+            if (hasCachedResult && ReadSimpleFieldLink(field, instruction,
+                insideComplexField: CurrentComplexField() is not null, cancellationToken) is { } destination)
             {
                 hasSource = AddHyperlinkContainer(field, revision, AddInlineContainerChild, GetInlineItemCount,
-                    ref sourceRunIndex, runs, hyperlinkSpans, relationships, bookmark);
+                    ref sourceRunIndex, runs, hyperlinkSpans, relationships, destination);
             }
             else
             {
@@ -1518,23 +1518,23 @@ internal sealed partial class DocxReader
                 if (field is not null)
                 {
                     EmitPendingFieldPlaceholder(field, currentSourceRunIndex, position.Offset, position.Order);
-                    field.BookmarkResult = null;
+                    field.LinkResult = null;
                     if (!field.HasSeparate && field.NestingDepth == 0 && !field.PlaceholderEmitted)
                     {
                         string instruction = field.Instruction.ToString();
-                        string? hyperlink = ReadHyperlinkFieldBookmark(instruction);
-                        string? bookmark = hyperlink;
+                        FieldLink? hyperlink = ReadHyperlinkField(instruction);
+                        FieldLink? destination = hyperlink;
                         if (hyperlink is not null && HasEnclosingFieldLinkOwner(fieldChar, cancellationToken, includeSimpleField: false))
-                            bookmark = null;
-                        if (bookmark is null && field.RefBookmarkBegin is { } begin &&
+                            destination = null;
+                        if (destination is null && field.RefBookmarkBegin is { } begin &&
                             ReadCrossReferenceFieldBookmark(instruction) is { } target &&
                             HasIndependentComplexBookmarkOwner(begin, fieldChar, cancellationToken))
-                            bookmark = target;
-                        if (bookmark is not null)
+                            destination = new FieldLink(target);
+                        if (destination is { } link)
                         {
                             bool startsAtRunBoundary = fieldChar.ElementsBeforeSelf()
                                 .All(child => child.Name == WordprocessingNamespace + "rPr");
-                            field.BookmarkResult = (bookmark, currentSourceRunIndex, startsAtRunBoundary,
+                            field.LinkResult = (link, currentSourceRunIndex, startsAtRunBoundary,
                                 runs.Count, hyperlinkSpans.Count, fieldReferences.Count, IsRef: hyperlink is null);
                         }
                     }
@@ -1556,16 +1556,16 @@ internal sealed partial class DocxReader
 
                 EmitPendingFieldPlaceholder(field, currentSourceRunIndex, position.Offset, position.Order);
                 complexFieldStack.RemoveAt(complexFieldStack.Count - 1);
-                AddComplexBookmarkResult(field, fieldChar, currentSourceRunIndex);
+                AddComplexLinkResult(field, fieldChar, currentSourceRunIndex);
                 AddComplexFieldReference(field, null, null, hasClosedLockedResult:
                     field.HasLockedResult && field.HasSeparate && field.NestingDepth == 0 &&
                     !field.BeganInPreviousFragment && field.ResultRunCount == 0);
             }
         }
 
-        void AddComplexBookmarkResult(DocxComplexFieldState field, XElement endMarker, int endRun)
+        void AddComplexLinkResult(DocxComplexFieldState field, XElement endMarker, int endRun)
         {
-            if (field.BookmarkResult is not { } result || field.ResultRunCount == 0 ||
+            if (field.LinkResult is not { } result || field.ResultRunCount == 0 ||
                 field.PublishedReference is not null || hyperlinkSpans.Count != result.LinkCount ||
                 fieldReferences.Count != result.FieldCount || runs.Count - result.FirstTextRun != field.ResultRunCount)
                 return;
@@ -1584,7 +1584,7 @@ internal sealed partial class DocxReader
             if (!result.IsRef && HasEnclosingFieldLinkOwner(endMarker, cancellationToken, includeSimpleField: false))
                 return;
             AddHyperlinkSpan(endMarker, first, last - first + 1, result.FirstTextRun, field.ResultRunCount,
-                null, null, hyperlinkSpans, relationships, bookmark: result.Bookmark);
+                null, null, hyperlinkSpans, relationships, destination: result.Destination);
         }
 
         void ExcludeComplexRefBookmark()
@@ -2029,14 +2029,14 @@ internal sealed partial class DocxReader
         });
     }
 
-    private static string? ReadSimpleHyperlinkFieldBookmark(XElement field, string? instruction, bool insideComplexField, CancellationToken token)
+    private static FieldLink? ReadSimpleFieldLink(XElement field, string? instruction, bool insideComplexField, CancellationToken token)
     {
-        string? bookmark = ReadHyperlinkFieldBookmark(instruction);
-        bool isCrossReference = bookmark is null;
+        FieldLink? destination = ReadHyperlinkField(instruction);
+        bool isCrossReference = destination is null;
         if (isCrossReference)
         {
             if (insideComplexField || ReadCrossReferenceFieldBookmark(instruction) is not { } target) return null;
-            bookmark = target;
+            destination = new FieldLink(target);
         }
         // An explicit hyperlink can publish its span after the inner field.
         // Its saved text already has a navigation owner in the source.
@@ -2051,7 +2051,7 @@ internal sealed partial class DocxReader
                 isCrossReference && IsNonTextFieldLinkResult(child))
                 return null;
         }
-        return bookmark;
+        return destination;
     }
 
     private static bool HasEnclosingFieldLinkOwner(XElement element, CancellationToken token, bool includeSimpleField = true)
@@ -2075,15 +2075,29 @@ internal sealed partial class DocxReader
     private static bool IsNonTextFieldLinkResult(XElement child) =>
         child.Name.Namespace == MathNamespace || IsCachedFieldDrawing(child) || ResolveInlineReferenceKind(child) is not null;
 
-    private static string? ReadHyperlinkFieldBookmark(string? instruction)
+    private readonly record struct FieldLink(string? Anchor, string? Address = null);
+
+    private static FieldLink? ReadHyperlinkField(string? instruction)
     {
         ReadOnlySpan<char> argument = ReadSpacedFieldArgument(instruction, "HYPERLINK");
-        // A bookmark-only instruction may spell out its empty file operand.
-        if (argument.Length > 2 && argument.StartsWith("\"\"", StringComparison.Ordinal) && char.IsWhiteSpace(argument[2]))
-            argument = argument[2..].TrimStart();
+        string? address = null;
+        if (!argument.IsEmpty && argument[0] != '\\')
+        {
+            int length = ReadLinkOperandLength(argument);
+            if (length == 0) return null;
+            ReadOnlySpan<char> operand = argument[..length];
+            if (operand[0] == '"') operand = operand[1..^1];
+            if (!operand.IsEmpty)
+            {
+                address = operand.ToString();
+                if (!Uri.TryCreate(address, UriKind.Absolute, out Uri? uri) ||
+                    uri.Scheme is not ("http" or "https") || uri.Host.Length == 0 ||
+                    !uri.IsWellFormedOriginalString()) return null;
+            }
+            argument = argument[length..].TrimStart();
+        }
 
-        // ScreenTips, HTML target frames and MERGEFORMAT leave the
-        // bookmark destination intact in a PDF.
+        // ScreenTips, HTML target frames and MERGEFORMAT preserve the link destination.
         string? bookmark = null;
         bool hasScreenTip = false;
         bool hasTargetFrame = false;
@@ -2094,24 +2108,11 @@ internal sealed partial class DocxReader
                 return null;
             char option = argument[1];
             argument = argument[2..].TrimStart();
-            if (argument.IsEmpty) return null;
-
-            bool quoted = argument[0] == '"';
-            int end;
-            if (quoted)
-            {
-                int closing = argument[1..].IndexOf('"');
-                if (closing < 0) return null;
-                end = closing + 2;
-                if (end < argument.Length && !char.IsWhiteSpace(argument[end])) return null;
-            }
-            else
-            {
-                end = 0;
-                while (end < argument.Length && !char.IsWhiteSpace(argument[end])) end++;
-            }
+            int end = ReadLinkOperandLength(argument);
+            if (end == 0) return null;
 
             ReadOnlySpan<char> operand = argument[..end];
+            bool quoted = operand[0] == '"';
             if ((option is 'l' or 'L') && bookmark is null)
             {
                 bookmark = ReadFieldBookmarkOperand(operand);
@@ -2134,7 +2135,22 @@ internal sealed partial class DocxReader
             else return null;
             argument = argument[end..].TrimStart();
         }
-        return bookmark;
+        return bookmark is not null || address is not null ? new FieldLink(bookmark, address) : null;
+
+        static int ReadLinkOperandLength(ReadOnlySpan<char> source)
+        {
+            if (source.IsEmpty) return 0;
+            if (source[0] == '"')
+            {
+                int closing = source[1..].IndexOf('"');
+                if (closing < 0) return 0;
+                int end = closing + 2;
+                return end == source.Length || char.IsWhiteSpace(source[end]) ? end : 0;
+            }
+            int index = 0;
+            while (index < source.Length && !char.IsWhiteSpace(source[index])) index++;
+            return index;
+        }
     }
 
     private static string? ReadCrossReferenceFieldBookmark(string? instruction)
@@ -2201,18 +2217,18 @@ internal sealed partial class DocxReader
         int? inlineEnd,
         List<DocxHyperlinkSpan> hyperlinkSpans,
         IReadOnlyDictionary<string, OoxRelationship> relationships, bool mathContent = false,
-        string? bookmark = null)
+        FieldLink? destination = null)
     {
         OoxRelationship? relationship = null;
-        if (bookmark is null)
+        if (destination is null)
         {
             string? relationshipId = (string?)hyperlink.Attribute(RelationshipsNamespace + "id");
             relationships.TryGetValue(relationshipId ?? string.Empty, out relationship);
         }
         var span = new DocxHyperlinkSpan(
-            bookmark ?? (string?)hyperlink.Attribute(WordprocessingNamespace + "anchor"),
-            relationship?.Target,
-            relationship?.TargetMode,
+            destination is { } fieldLink ? fieldLink.Anchor : (string?)hyperlink.Attribute(WordprocessingNamespace + "anchor"),
+            destination?.Address ?? relationship?.Target,
+            destination?.Address is not null ? "External" : relationship?.TargetMode,
             relationship?.ResolvedTarget,
             sourceRunStartIndex,
             sourceRunCount,
@@ -2237,7 +2253,7 @@ internal sealed partial class DocxReader
         List<DocxTextRun> runs,
         List<DocxHyperlinkSpan> hyperlinkSpans,
         IReadOnlyDictionary<string, OoxRelationship> relationships,
-        string? bookmark = null)
+        FieldLink? destination = null)
     {
         int sourceRunStartIndex = sourceRunIndex;
         int textRunStartIndex = runs.Count;
@@ -2258,7 +2274,7 @@ internal sealed partial class DocxReader
             getInlineItemCount(),
             hyperlinkSpans,
             relationships,
-            bookmark: bookmark);
+            destination: destination);
         return hasSource;
     }
 

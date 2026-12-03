@@ -601,7 +601,9 @@ internal static class DocxFieldInstructionTests
         const string fixture = "CompositionProbes/math-authored-row-linked-prose-cell";
         const string bookmark = "RowCalculation";
         const string bookmarkCode = " HYPERLINK \\l \"RowCalculation\" ";
-        const string externalCode = " HYPERLINK \"https://example.org/other.docx\" \\l \"RowCalculation\" ";
+        const string address = "https://example.org/other.docx";
+        const string externalCode = " HYPERLINK \"" + address + "\" ";
+        const string externalBookmark = "\\l \"RowCalculation\" ";
         const string screenTip = "\\o \"Open the calculation\" ";
         const string targetFrame = "\\t \"_blank\" ";
         const string mergeFormat = "\\* MERGEFORMAT ";
@@ -631,10 +633,10 @@ internal static class DocxFieldInstructionTests
             (bookmarkCode + mergeFormat + mergeFormat, false, true),
             (bookmarkCode + "\\* \"MERGEFORMAT\" ", false, true),
             (bookmarkCode + "\\* MERGEFORMATX ", false, true),
-            (externalCode, false, true),
-            (externalCode + screenTip, false, true),
-            (externalCode + targetFrame, false, true),
-            (externalCode + mergeFormat, false, true),
+            (" HYPERLINK \"other.docx\" " + externalBookmark, false, true),
+            (" HYPERLINK \"file:///reports/other.docx\" " + externalBookmark, false, true),
+            (" HYPERLINK \"https://example.org/bad address\" " + externalBookmark, false, true),
+            (externalCode + externalBookmark + externalBookmark, false, true),
             .. encodingControls
         ];
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
@@ -666,9 +668,25 @@ internal static class DocxFieldInstructionTests
                 else TestAssert.Equal(0, result.Page.Annotations.Count);
             }
 
+            foreach (var (instruction, uri) in new[]
+            {
+                (externalCode, address),
+                (" HYPERLINK " + address + " ", address),
+                (externalCode + externalBookmark, address + "#RowCalculation"),
+                (externalCode + externalBookmark + screenTip + targetFrame + mergeFormat, address + "#RowCalculation"),
+            })
+            {
+                var result = Render(instruction);
+                TestAssert.Equal(baseline.Page.Content, result.Page.Content);
+                TestAssert.Equal(PdfLinkAnnotation.ToUri(expected.X, expected.Y, expected.Width, expected.Height, uri),
+                    result.Page.Annotations.Single());
+                TestAssert.True(baseline.Diagnostics.SequenceEqual(result.Diagnostics),
+                    "The field preserves the cached label and its diagnostic context.");
+            }
+
             const string missingBookmark = "\\l \"NotAnInternalBookmark\" ";
             foreach (string instruction in new[] { " HYPERLINK " + screenTip + missingBookmark,
-                " HYPERLINK " + missingBookmark + screenTip })
+                " HYPERLINK " + missingBookmark + screenTip, externalCode })
             {
                 var nested = Render(instruction, preserveOuterLink: true);
                 TestAssert.Equal(baseline.Page.Content, nested.Page.Content);

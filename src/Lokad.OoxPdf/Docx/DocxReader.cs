@@ -62,14 +62,14 @@ internal sealed partial class DocxReader
         public int InstructionRunCount { get; set; }
         public int ResultRunCount { get; set; }
         public XElement? RefBookmarkBegin { get; set; }
-        public (string Bookmark, int SeparatorRun, bool StartsAtRunBoundary, int FirstTextRun, int LinkCount, int FieldCount, bool IsRef)?
-            BookmarkResult { get; set; }
+        public (FieldLink Destination, int SeparatorRun, bool StartsAtRunBoundary, int FirstTextRun, int LinkCount, int FieldCount, bool IsRef)?
+            LinkResult { get; set; }
         public (IList<DocxFieldReference> References, int Index)? PublishedReference { get; set; }
 
         public void ContinueInNextFragment()
         {
             BeganInPreviousFragment = true;
-            BookmarkResult = null;
+            LinkResult = null;
             RefBookmarkBegin = null;
             if (PublishedReference is not null) return;
             // These positions belong to the new fragment. Keep the pending

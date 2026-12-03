@@ -49,7 +49,8 @@ External picture clicks can use the drawing frame or the selected picture's
 nonvisual properties. Click regions follow the supported painted frame.
 Stretched DrawingML pictures map their source crop into the authored fill
 rectangle and clip paint to the picture frame. Rectangular drawings accept a
-solid sRGB, scRGB, preset or HSL backing with opacity independent of the image.
+solid sRGB, scRGB, preset, HSL or document theme backing with opacity independent
+of the image.
 Solid paragraph shading uses its explicit foreground color.
 Simple inline VML shapes and rectangles can display a stored picture. Grouped
 VML rectangles and authored outlines on rectangles use the unsupported fallback.
@@ -145,9 +146,11 @@ fonts and coverage matter.
 Floating charts, SmartArt, OLE, macros, external images and general Word field
 execution are unsupported. Supported counters are computed; other fields retain
 usable stored results rather than executing arbitrary instructions.
-Bookmark-only `HYPERLINK` and `REF <bookmark> \h` fields can link stored text
-to an internal target. Both accept one `\* MERGEFORMAT` switch. Bookmark-only
-`HYPERLINK` fields also accept one quoted `\o` ScreenTip.
+Stored `HYPERLINK` fields can link to internal bookmarks or absolute HTTP
+and HTTPS addresses. An authored address can carry a `\l` fragment.
+`REF <bookmark> \h` can link stored text to an internal target.
+These fields accept one `\* MERGEFORMAT` switch. `HYPERLINK` also accepts one
+quoted `\o` ScreenTip and one `\t` target frame.
 Complex fields require complete result runs within a paragraph. Other hyperlink
 instructions keep their stored results.
 An external hyperlink includes its authored anchor as a URI fragment.
