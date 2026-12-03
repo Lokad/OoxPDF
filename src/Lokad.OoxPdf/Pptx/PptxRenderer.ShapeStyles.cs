@@ -44,6 +44,9 @@ internal sealed partial class PptxRenderer
         return style.Kind is PptxSceneLineEndKind.Arrow or PptxSceneLineEndKind.Triangle;
     }
 
+    private static bool HasPresetPolygonContour(string preset) =>
+        ResolveAdjustedPresetPolygonFactory(preset) is not null || ResolvePresetPolygonFactory(preset) is not null;
+
     private static bool TryCreatePresetPolygonPoints(string preset, double x, double y, double width, double height,
         IReadOnlyDictionary<string, double>? adjustments, out (double X, double Y)[] points)
     {

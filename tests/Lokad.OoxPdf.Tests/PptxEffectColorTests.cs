@@ -228,6 +228,31 @@ internal static class PptxEffectColorTests
         TestAssert.Contains(fill, hard.Content);
     }
 
+    public static void PptxPolygonShadowBlursItsAuthoredContour()
+    {
+        const string black = "<a:srgbClr val=\"000000\"/>";
+        foreach (var (preset, recessX, recessY) in new[]
+        {
+            ("rightArrow", .12d, .12d),
+            ("chevron", .14d, .50d)
+        })
+        {
+            PdfPage page = Render("shape-shadow", black, blurRadius: 50800, presetName: preset);
+            PdfImageResource resource = page.Images.Single();
+            PdfImageXObject raster = resource.Image;
+            byte[] alpha = TestFixtures.InflateZlib(TestAssert.NotNull(raster.Alpha));
+            int recess = (int)(raster.Height * recessY) * raster.Width + (int)(raster.Width * recessX);
+            TestAssert.Equal((byte)0, alpha[recess]);
+            TestAssert.Equal((byte)255, alpha[raster.Height / 2 * raster.Width + raster.Width / 2]);
+            TestAssert.True(alpha.Any(sample => sample is > 0 and < 255), "The polygon shadow has a visible soft edge.");
+            int shadow = page.Content.IndexOf("/" + resource.ResourceName + " Do", StringComparison.Ordinal);
+            int shape = page.Content.IndexOf("0 0 1 rg", StringComparison.Ordinal);
+            TestAssert.True(shadow >= 0 && shadow < shape, "The shadow paints behind the shape.");
+            PdfPage hard = Render("shape-shadow", black, blurRadius: 0, presetName: preset);
+            TestAssert.Equal(0, hard.Images.Count);
+        }
+    }
+
     public static void PptxEffectRasterStorageRefundsOnCompletionRefusalAndCancellation()
     {
         const string color = "<a:srgbClr val=\"A627D6\"/>";
@@ -281,14 +306,14 @@ internal static class PptxEffectColorTests
     }
 
     private static PdfPage Render(string owner, string? color, CancellationToken cancellationToken = default,
-        int? roundRectangleAdjustment = null, int blurRadius = 12700)
+        int? roundRectangleAdjustment = null, int blurRadius = 12700, string presetName = "rect")
     {
         string effect = color is null ? "" : owner == "shape-glow"
             ? $"<a:effectLst><a:glow rad=\"38100\">{color}</a:glow></a:effectLst>"
             : $"<a:effectLst><a:outerShdw dist=\"76200\" dir=\"0\" blurRad=\"{blurRadius}\">{color}</a:outerShdw></a:effectLst>";
         string preset = roundRectangleAdjustment is int adjustment
             ? $"<a:prstGeom prst=\"roundRect\"><a:avLst><a:gd name=\"adj\" fmla=\"val {adjustment}\"/></a:avLst></a:prstGeom>"
-            : "<a:prstGeom prst=\"rect\"/>";
+            : $"<a:prstGeom prst=\"{presetName}\"/>";
         string geometry = "<a:xfrm><a:off x=\"914400\" y=\"914400\"/><a:ext cx=\"914400\" cy=\"457200\"/></a:xfrm>" + preset;
         string node = owner == "picture-shadow"
             ? $"<p:pic><p:blipFill><a:blip r:embed=\"image\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>{geometry}{effect}</p:spPr></p:pic>"

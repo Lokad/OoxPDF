@@ -202,9 +202,8 @@ internal sealed partial class PptxRenderer
             preset is not ("line" or "straightConnector1" or "curvedConnector2" or "curvedConnector3") &&
             sceneCustomGeometry is null && !hasCustomGeometry)
         {
-            if (outerShadow.BlurRadius > 0d &&
-                preset is "rect" or "roundRect" &&
-                images is not null)
+            if (outerShadow.BlurRadius > 0d && images is not null &&
+                (preset is "rect" or "roundRect" || HasPresetPolygonContour(preset)))
             {
                 DrawRasterOuterShadow(graphics, x, y, width, height, outerShadow, images, ref imageIndex,
                     preset, presetAdjustments, cancellationToken);
