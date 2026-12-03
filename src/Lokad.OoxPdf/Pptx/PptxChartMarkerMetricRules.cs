@@ -87,7 +87,8 @@ internal static class PptxChartMarkerMetricRules
         if (sizeValue is not null &&
             double.TryParse(sizeValue, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
         {
-            return Math.Clamp(parsed, 2d, 30d);
+            // DrawingML ST_MarkerSize permits 2 through 72 points.
+            return Math.Clamp(parsed, 2d, 72d);
         }
 
         if (plotKind == PptxSceneChartPlotKind.Scatter && !markerDefined)

@@ -11,6 +11,65 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class PptxLinePointStyleTests
 {
+    public static void PptxAuthoredLinePointMarkerKeepsDrawingMlSizeRange()
+    {
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-11-chart-line-markers-port.pptx"),
+            "A8160F9500F58632CF6E9D77FA2DA72C217CFE556B089B9B7DFD7F8516403C87");
+        PdfPage original = RenderMarker(null);
+        var target = new RgbColor(255, 0, 170);
+        var neighbor = new RgbColor(192, 80, 77);
+        var neighborMarkers = PptxChartLabelDefaultsTests.MarkerRectangles(original, neighbor);
+        TestAssert.Equal(9, neighborMarkers.Length);
+        var originalSegments = SeriesStrokes(original);
+        TestAssert.Equal(14, originalSegments.Length);
+        var markerCenter = originalSegments.Where(segment => segment.Color == new RgbColor(74, 126, 187)).ElementAt(3).End;
+        string[] labels = LabelText(original);
+        TestAssert.True(labels.Contains("W5") && labels.Contains("Actual") && labels.Contains("Target"),
+            "The category and both series keys are visible in the original chart.");
+
+        foreach (var (size, expected) in new[] { (30, 30d), (60, 60d), (72, 72d), (73, 72d) })
+        {
+            PdfPage page = RenderMarker(size);
+            var square = PptxChartLabelDefaultsTests.MarkerRectangles(page, target).Single();
+            TestAssert.Equal(expected, square.Width);
+            TestAssert.Equal(expected, square.Height);
+            var center = (X: square.X + square.Width / 2d, Y: square.Y + square.Height / 2d);
+            TestAssert.True(Math.Abs(markerCenter.X - center.X) < .002d &&
+                Math.Abs(markerCenter.Y - center.Y) < .002d, "Size changes preserve the W5 point center.");
+            TestAssert.True(SeriesStrokes(page).SequenceEqual(originalSegments), "Both plotted series lines retain their geometry.");
+            TestAssert.True(PptxChartLabelDefaultsTests.MarkerRectangles(page, neighbor).SequenceEqual(neighborMarkers),
+                "The other series retains its square marker paint and geometry.");
+            TestAssert.True(LabelText(page).SequenceEqual(labels), "The chart labels and series keys retain their text.");
+            PdfContentValidator.ValidatePage(page, 0, default);
+        }
+
+        PdfPage RenderMarker(int? size)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            if (size is { } value)
+            {
+                var fill = new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "FF00AA")));
+                var marker = new XElement(c + "marker",
+                    new XElement(c + "symbol", new XAttribute("val", "square")),
+                    new XElement(c + "size", new XAttribute("val", value)), new XElement(c + "spPr", fill));
+                var point = new XElement(c + "dPt", new XElement(c + "idx", new XAttribute("val", 4)), marker);
+                PptxInheritanceFixture.Edit(parts, "ppt/charts/chart1.xml", xml => xml.Descendants(c + "lineChart").Single()
+                    .Elements(c + "ser").First().Element(c + "cat")!.AddBeforeSelf(point));
+            }
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            return Render(package);
+        }
+
+        static string[] LabelText(PdfPage page) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false)
+            .Select(show => show.Text).ToArray();
+
+        static StrokeSegment[] SeriesStrokes(PdfPage page) => NativeSegments(page)
+            .Select(segment => segment with { PathIndex = 0 }).ToArray();
+    }
+
     public static void PptxSyntheticChartSeriesLineUsesRoundCapsAndJoins()
     {
         var series = NativeSegments(RenderSeries(string.Empty)).Single();
