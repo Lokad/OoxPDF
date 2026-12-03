@@ -464,11 +464,7 @@ internal sealed partial class PptxRenderer
             "+-" when parts.Length >= 4 => ReadCustomGeometryValue(parts[1], guides) +
                 ReadCustomGeometryValue(parts[2], guides) -
                 ReadCustomGeometryValue(parts[3], guides),
-            "*/" when parts.Length >= 4 => ReadCustomGeometryValue(parts[3], guides) == 0d
-                ? 0d
-                : ReadCustomGeometryValue(parts[1], guides) *
-                    ReadCustomGeometryValue(parts[2], guides) /
-                    ReadCustomGeometryValue(parts[3], guides),
+            "*/" or "+/" when parts.Length >= 4 => EvaluateQuotient(),
             "abs" when parts.Length >= 2 => Math.Abs(ReadCustomGeometryValue(parts[1], guides)),
             "min" when parts.Length >= 3 => Math.Min(ReadCustomGeometryValue(parts[1], guides), ReadCustomGeometryValue(parts[2], guides)),
             "max" when parts.Length >= 3 => Math.Max(ReadCustomGeometryValue(parts[1], guides), ReadCustomGeometryValue(parts[2], guides)),
@@ -481,6 +477,20 @@ internal sealed partial class PptxRenderer
                 Math.Cos(DegreesToRadians(ReadCustomGeometryValue(parts[2], guides) / 60000d)),
             _ => 0d
         };
+
+        double EvaluateQuotient()
+        {
+            double divisor = ReadCustomGeometryValue(parts[3], guides);
+            if (divisor == 0d)
+            {
+                return 0d;
+            }
+
+            double left = ReadCustomGeometryValue(parts[1], guides);
+            double right = ReadCustomGeometryValue(parts[2], guides);
+            double numerator = parts[0] == "*/" ? left * right : left + right;
+            return numerator / divisor;
+        }
     }
 
     private static double ReadCustomGeometryValue(string? value, IReadOnlyDictionary<string, double> guides,

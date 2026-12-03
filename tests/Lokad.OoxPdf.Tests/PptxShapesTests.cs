@@ -780,6 +780,58 @@ internal static partial class PptxShapesTests
         }
     }
 
+    public static void PptxAuthoredCustomGeometryAddDivideKeepsPaintContour()
+    {
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-custom-geometry-default-fill.pptx"),
+            "1C976211873B63D5F3A29FA4BE87AE141A13F3A95779CF62BECEE8BD0DEE7155");
+        string literal = Render();
+        TestAssert.Contains("0.502 g\n464.567 406.929 m\n528.346 445.512 l\n606.299 417.953 l", literal);
+        TestAssert.Contains("606.299 417.953 l\n577.953 335.276 l\n492.913 351.811 l\nh\nS", literal);
+        TestAssert.Equal(literal, Render(formula: "*/ 200 1 2"));
+        TestAssert.Equal(literal, Render(formula: "+/ 125 75 2"));
+        TestAssert.Equal(literal, Render(formula: "+/ leftTerm rightTerm divisor", operands:
+            [Guide("leftTerm", "abs -125"), Guide("rightTerm", "max 70 75"), Guide("divisor", "min 2 4")]));
+
+        string zero = Render(literalX: "0");
+        TestAssert.Contains("464.567 417.953 l", zero);
+        foreach (string unresolved in new[] { "*/ 200 1 0", "+/ 125 75 0", "+/ 125 75 missingGuide", "+/ 125 75" })
+            TestAssert.Equal(zero, Render(formula: unresolved));
+
+        XElement Guide(string name, string formula) => new(a + "gd", new XAttribute("name", name), new XAttribute("fmla", formula));
+
+        string Render(string? literalX = null, string? formula = null, XElement[]? operands = null)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            if (literalX is not null || formula is not null)
+            {
+                PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
+                {
+                    XElement shape = slide.Descendants(p + "sp").Single(item =>
+                        (string?)item.Element(p + "nvSpPr")?.Element(p + "cNvPr")?.Attribute("id") == "4");
+                    XElement geometry = shape.Element(p + "spPr")!.Element(a + "custGeom")!;
+                    XElement vertex = geometry.Descendants(a + "pt").Single(point =>
+                        (string?)point.Attribute("x") == "100" && (string?)point.Attribute("y") == "25");
+                    vertex.SetAttributeValue("x", formula is null ? literalX : "rightVertex");
+                    if (formula is not null)
+                    {
+                        var guides = new XElement(a + "gdLst", operands, Guide("rightVertex", formula));
+                        geometry.Element(a + "avLst")!.AddAfterSelf(guides);
+                    }
+                });
+            }
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage page = new PptxRenderer(fontResolver: null).RenderPagesAsync(new PptxReader().Read(package, default), package,
+                diagnostics.Add, default).ToBlockingEnumerable().Single();
+            TestAssert.Equal(0, diagnostics.Count);
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return page.Content.ReplaceLineEndings("\n");
+        }
+    }
+
     public static void PptxSyntheticCustomGeometryCubicPathRendersCurve()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>
