@@ -1577,6 +1577,29 @@ internal static partial class PptxShapesTests
         XElement Point(string name, int x, int y) => new(a + name, new XElement(a + "pt", new XAttribute("x", x), new XAttribute("y", y)));
     }
 
+    public static void PptxFlowChartDecisionUsesTheDiamondContour()
+    {
+        XNamespace drawing = OoxNamespaces.DrawingNamespace;
+        XNamespace presentation = OoxNamespaces.PresentationNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-basic-polygons.pptx"),
+            "875D82C2EBB25396E120E50D94556D70290E4A0A4DF48D470C218C12C64BEF24");
+        using var diamond = TestFixtures.CreateZipPackage(source);
+        PdfPage expected = PptxTests.RenderSingleSlidePage(diamond);
+
+        PptxInheritanceFixture.Edit(source, "ppt/slides/slide1.xml", slide =>
+        {
+            XElement shape = slide.Descendants(presentation + "sp").Single(item =>
+                (string?)item.Element(presentation + "nvSpPr")?.Element(presentation + "cNvPr")?.Attribute("id") == "3");
+            XElement geometry = shape.Element(presentation + "spPr")!.Element(drawing + "prstGeom")!;
+            TestAssert.Equal("diamond", (string?)geometry.Attribute("prst"));
+            geometry.SetAttributeValue("prst", "flowChartDecision");
+        });
+        using var decision = TestFixtures.CreateZipPackage(source);
+        PdfPage actual = PptxTests.RenderSingleSlidePage(decision);
+        TestAssert.Equal(expected.Content, actual.Content);
+        PdfContentValidator.ValidatePage(actual, 0, default);
+    }
+
     public static void PptxSolidInsetRectangleKeepsTheFillFrameAndStrokeOpacity()
     {
         const string frame = "270 210 300 180";

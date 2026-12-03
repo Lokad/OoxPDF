@@ -226,6 +226,7 @@ Decimal starts at zero work under the ordinary section rules. The special
   head adjustments. Chevron, cross and trapezoid contours use their authored
   insets, triangle contours use their authored apex position, and pentagons
   use the authored horizontal guide with the preset vertical proportions.
+  Decision flowchart shapes use the diamond contour.
   Five-point star contours use the authored inner radius and the preset scale
   ratios. Crescents use the authored thickness for vector fill and outline.
   Left braces retain their authored notch and open outline.

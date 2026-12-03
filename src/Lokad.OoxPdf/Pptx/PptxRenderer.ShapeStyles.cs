@@ -81,7 +81,7 @@ internal sealed partial class PptxRenderer
         return preset switch
         {
             "rtTriangle" => CreateRightTrianglePoints,
-            "diamond" => CreateDiamondPoints,
+            "diamond" or "flowChartDecision" => CreateDiamondPoints,
             "hexagon" => CreateHexagonPoints,
             "octagon" => CreateOctagonPoints,
             "star4" => CreateStar4Points,
