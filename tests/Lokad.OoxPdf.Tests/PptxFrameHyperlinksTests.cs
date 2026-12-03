@@ -89,7 +89,8 @@ internal static class PptxFrameHyperlinksTests
         }
 
         PdfPage translucent = Render("tx", fill: halfRed);
-        TestAssert.Equal("Cell|Shape", TextWithPaint(translucent, "1 0 0 rg"));
+        TestAssert.True(translucent.Content.Split('\n').Count(line => line.TrimEnd('\r') == "1 0 0 rg") == 4,
+            "The two translucent glyph outlines and their underlines carry the authored red paint.");
         TestAssert.True(translucent.ExtGStates.Any(state => state.FillAlpha == 0.5d),
             "Selected text paint carries its authored opacity.");
         TestAssert.True(defaultPage.Annotations.SequenceEqual(translucent.Annotations),
