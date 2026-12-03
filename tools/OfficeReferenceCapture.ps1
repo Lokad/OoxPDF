@@ -32,7 +32,7 @@ function Test-OfficeImageReference([string] $Directory, [string] $InputSha256, [
         $height=$header[20]*16777216L+$header[21]*65536L+$header[22]*256L+$header[23]
         if ($width -ne $page.Width -or $height -ne $page.Height) { throw 'Office image PNG dimensions differ' }
         if ($page.Emf -and ($page.Emf -cne ('page-{0:000}.emf' -f ($index+1)) -or
-            (Get-FileHash (Join-Path $Directory $page.Emf)).Hash -ne $page.EmfSha256)) { throw 'Office EMF identity differs' }
+            (Get-FileHash -LiteralPath (Join-Path $Directory $page.Emf)).Hash -ne $page.EmfSha256)) { throw 'Office EMF identity differs' }
     }
     return $metadata
 }
@@ -75,7 +75,7 @@ function Export-OfficeSlideImages($Presentation, [string] $Directory, [int] $Dpi
             $name = 'page-{0:000}.png' -f $index
             $path = Join-Path $Directory $name
             [void]$slide.Export($path, 'PNG', $width, $height)
-            $rows += [ordered]@{Page=$index;File=$name;Sha256=(Get-FileHash $path).Hash;
+            $rows += [ordered]@{Page=$index;File=$name;Sha256=(Get-FileHash -LiteralPath $path).Hash;
                 Width=$width;Height=$height;WidthPoints=$widthPoints;HeightPoints=$heightPoints}
         }
         finally { Release-ComObject $slide }
@@ -116,9 +116,9 @@ function Export-OfficeWordImages($Document, [string] $Directory, [int] $Dpi) {
                 $name='page-{0:000}.png' -f $index
                 $path=Join-Path $Directory $name
                 $bitmap.Save($path,[Drawing.Imaging.ImageFormat]::Png)
-                $rows += [ordered]@{Page=$index;File=$name;Sha256=(Get-FileHash $path).Hash;
+                $rows += [ordered]@{Page=$index;File=$name;Sha256=(Get-FileHash -LiteralPath $path).Hash;
                     Width=$width;Height=$height;WidthPoints=$widthPoints;HeightPoints=$heightPoints;
-                    Emf=$emfName;EmfSha256=(Get-FileHash $emfPath).Hash;
+                    Emf=$emfName;EmfSha256=(Get-FileHash -LiteralPath $emfPath).Hash;
                     EmfBounds=@($header.Bounds.X,$header.Bounds.Y,$header.Bounds.Width,$header.Bounds.Height);
                     EmfDpi=@($header.DpiX,$header.DpiY)}
             }

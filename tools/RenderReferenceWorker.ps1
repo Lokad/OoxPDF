@@ -56,13 +56,13 @@ function Write-Status([string] $Status, [string] $Stage, [string] $OfficeApp, [s
 function Write-ImageReferenceMetadata($Capture, $Application, [string] $Executable) {
     $metadata = [ordered]@{
         Schema=1;ReferenceKind='OfficeImage';CalibrationStatus='Uncalibrated; compare with the visible application before adopting'
-        InputSha256=(Get-FileHash $inputFull).Hash;SecondaryPdfSha256=(Get-FileHash $referencePdf).Hash
+        InputSha256=$inputSha256;SecondaryPdfSha256=(Get-FileHash -LiteralPath $referencePdf).Hash
         OfficeVersion=[string]$Application.Version
         OfficeBuild=[Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path ([string]$Application.Path) $Executable)).FileVersion
         Dpi=$Dpi;Capture=$Capture;OfficeView=$wordViewInfo;FontIdentity=$env:OOXPDF_REFERENCE_FONT_IDENTITY
         OsVersion=[Environment]::OSVersion.VersionString;PowerShellVersion=$PSVersionTable.PSVersion.ToString()
-        WorkerSha256=(Get-FileHash $PSCommandPath).Hash
-        CaptureToolSha256=(Get-FileHash (Join-Path $PSScriptRoot 'OfficeReferenceCapture.ps1')).Hash
+        WorkerSha256=(Get-FileHash -LiteralPath $PSCommandPath).Hash
+        CaptureToolSha256=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'OfficeReferenceCapture.ps1')).Hash
         FieldsPolicy='No explicit Fields.Update; automatic Office updates are not suppressed'
     }
     if ($Executable -eq 'WINWORD.EXE') {
@@ -71,7 +71,7 @@ function Write-ImageReferenceMetadata($Capture, $Application, [string] $Executab
         $metadata.UpdateLinksAtPrint=[bool]$Application.Options.UpdateLinksAtPrint
         $metadata.CompatibilityMode=[int]$document.CompatibilityMode
     }
-    $metadata | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $workFull 'reference-image-metadata.json') -Encoding utf8
+    $metadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $workFull 'reference-image-metadata.json') -Encoding utf8
 }
 
 function Release-ComObject($value) {
@@ -111,7 +111,8 @@ try {
     $copyDirectory = New-Item -ItemType Directory -Path (Join-Path $workFull 'reference-input')
     $referenceInput = Join-Path $copyDirectory.FullName ([IO.Path]::GetFileName($inputFull))
     Copy-Item -LiteralPath $inputFull -Destination $referenceInput
-    if ((Get-FileHash -LiteralPath $inputFull).Hash -ne (Get-FileHash -LiteralPath $referenceInput).Hash) { throw 'Office input copy differs' }
+    $inputSha256 = (Get-FileHash -LiteralPath $referenceInput).Hash
+    if ((Get-FileHash -LiteralPath $inputFull).Hash -ne $inputSha256) { throw 'Office input copy differs' }
     $ownership.InputCopy = $referenceInput
     $referencePdf = Join-Path $workFull "reference.pdf"
 

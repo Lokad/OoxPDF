@@ -14,14 +14,14 @@ function New-Control([string] $Name) {
     [IO.File]::WriteAllBytes((Join-Path $directory 'page-001.png'),$png)
     [IO.File]::WriteAllText((Join-Path $directory 'reference.pdf'),"%PDF-1.4`n%%EOF")
     $metadata=@{Schema=1;ReferenceKind='OfficeImage';InputSha256=$hash;OfficeBuild='managed control';
-        SecondaryPdfSha256=(Get-FileHash (Join-Path $directory 'reference.pdf')).Hash;
+        SecondaryPdfSha256=(Get-FileHash -LiteralPath (Join-Path $directory 'reference.pdf')).Hash;
         Capture=@{Method='managed test';Pages=@(@{Page=1;File='page-001.png';Width=1;Height=1;
-            WidthPoints=0.5;HeightPoints=0.5;Sha256=(Get-FileHash (Join-Path $directory 'page-001.png')).Hash})}}
-    $metadata | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $directory 'reference-image-metadata.json')
+            WidthPoints=0.5;HeightPoints=0.5;Sha256=(Get-FileHash -LiteralPath (Join-Path $directory 'page-001.png')).Hash})}}
+    $metadata | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $directory 'reference-image-metadata.json')
     return $directory
 }
 function Save-Metadata([string] $Directory, $Metadata) {
-    $Metadata | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $Directory 'reference-image-metadata.json')
+    $Metadata | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Directory 'reference-image-metadata.json')
 }
 $valid=New-Control 'valid'
 $null=Test-OfficeImageReference $valid $hash
@@ -29,6 +29,17 @@ $checks+='valid reference'
 $observedPdfSha256=(Get-FileHash -LiteralPath (Join-Path $valid 'reference.pdf')).Hash
 $null=Test-OfficeImageReference $valid $hash -ObservedPdfSha256 $observedPdfSha256
 $checks+='valid shared PDF observation'
+$bracketed=New-Control 'valid [e]'
+$decoy=New-Control 'valid e'
+$emf=Join-Path $bracketed 'page-001.emf'
+[IO.File]::WriteAllText($emf,'cached EMF bytes')
+[IO.File]::WriteAllText((Join-Path $decoy 'page-001.emf'),'wildcard lookalike')
+$metadata=Get-Content -LiteralPath (Join-Path $bracketed 'reference-image-metadata.json') -Raw | ConvertFrom-Json -AsHashtable
+$metadata.Capture.Pages[0].Emf='page-001.emf'
+$metadata.Capture.Pages[0].EmfSha256=(Get-FileHash -LiteralPath $emf).Hash
+Save-Metadata $bracketed $metadata
+$null=Test-OfficeImageReference $bracketed $hash
+$checks+='literal cached EMF path'
 foreach ($fault in @('page-bytes','dimensions','page-index','extra-page','secondary-pdf','secondary-pin','input','kind','emf-path')) {
     $directory=New-Control $fault
     $metadata=Get-Content (Join-Path $directory 'reference-image-metadata.json') -Raw | ConvertFrom-Json -AsHashtable

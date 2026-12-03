@@ -210,7 +210,13 @@ try {
         throw 'Worker did not produce the requested Office image reference'
     }
     if ($ReferenceKind -eq 'OfficeImage') {
-        $null=Test-OfficeImageReference $workerWorkDir (Get-FileHash $inputFull).Hash
+        try {
+            $null=Test-OfficeImageReference $workerWorkDir (Get-FileHash -LiteralPath $inputFull).Hash
+        }
+        catch {
+            Write-OutputStatus 'export-failed' 'verify' $_.Exception.Message $false
+            throw
+        }
     }
     if (-not (Test-Path -LiteralPath $stagedPdf) -or (Get-Item -LiteralPath $stagedPdf).Length -lt 8) {
         Write-OutputStatus "export-failed" "verify" "Worker reported success but reference.pdf is missing or truncated." $false

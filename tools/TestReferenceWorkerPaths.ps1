@@ -92,6 +92,8 @@ finally {if(!$sentinel.HasExited) {$sentinel.Kill();$null=$sentinel.WaitForExit(
 $actualWorkerSource=Get-Content (Join-Path $PSScriptRoot 'RenderReferenceWorker.ps1') -Raw
 Copy-Item (Join-Path $PSScriptRoot 'OfficeReferenceOwnership.ps1') -Destination $root
 Copy-Item (Join-Path $PSScriptRoot 'OfficeReferenceCapture.ps1') -Destination $root
+# Supply version data to the managed PowerPoint stand-in.
+Copy-Item -LiteralPath (Join-Path $PSHOME 'Microsoft.PowerShell.ConsoleHost.dll') -Destination (Join-Path $root 'POWERPNT.EXE')
 $activationStub=@'
 function Enter-Operation([string] $Name) {
     if ($script:failureStage -eq ('delay-'+$Name)) {
@@ -111,6 +113,7 @@ function New-Object {
         Enter-Operation 'export'
         if ($script:failureStage -eq 'export') {throw 'Controlled export failure'}
         [IO.File]::WriteAllText($Path,'%PDF-control:'+$InputPath)
+        if ($script:failureStage -eq 'changed-image [r]') { [IO.File]::AppendAllText($InputPath,'changed after copy') }
     }
     $script:probeDocument | Add-Member ScriptMethod SaveAs $save
     $script:probeDocument | Add-Member ScriptMethod SaveAs2 $save
@@ -127,7 +130,17 @@ function New-Object {
     }
     $documents | Add-Member ScriptMethod Open $open
     $documents | Add-Member ScriptMethod OpenNoRepairDialog $open
-    $application=[pscustomobject]@{Version='control';DisplayAlerts=0;Visible=$false;Presentations=$documents;Documents=$documents}
+    $application=[pscustomobject]@{Version='control';Path=$PSScriptRoot;DisplayAlerts=0;Visible=$false;Presentations=$documents;Documents=$documents}
+    if ($env:OOXPDF_REFERENCE_KIND -eq 'OfficeImage') {
+        $slide=[pscustomobject]@{}
+        $slide | Add-Member ScriptMethod Export { param($Path)
+            [IO.File]::WriteAllBytes($Path,[Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9WQAAAAASUVORK5CYII='))
+        }
+        $slides=[pscustomobject]@{Count=1;Probe=$slide}
+        $slides | Add-Member ScriptMethod Item { $this.Probe }
+        $script:probeDocument | Add-Member NoteProperty Slides $slides
+        $script:probeDocument | Add-Member NoteProperty PageSetup ([pscustomobject]@{SlideWidth=0.5;SlideHeight=0.5})
+    }
     $application | Add-Member ScriptMethod Quit { throw 'Unknown/shared Office process must not be quit' }
     return $application
 }
@@ -206,5 +219,32 @@ foreach($extension in @('pptx','docx')) {
     if ($actual.SkipBuild -ne $skip) {throw 'Actual worker did not forward rasterizer build selection'}
     $rasterChecks+=@{Format=$extension;SkipBuild=$skip;Forwarded=$actual.SkipBuild}
 }
-@{Checks=$checks;ActualWorkerStageChecks=$stageChecks;ForeignDocumentChecks=$foreignChecks;TimeoutStageChecks=$timeoutChecks;RasterBuildChecks=$rasterChecks;Builds=0;OfficeExports=0} | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $root 'evidence.json') -Encoding utf8
-"Reference worker: $($checks.Count) supervision, $($stageChecks.Count) exception, $($foreignChecks.Count) ownership, $($timeoutChecks.Count) timeout and $($rasterChecks.Count) raster forwarding checks pass; no build or Office."
+$imageChecks=@()
+foreach ($case in @('image','changed-image')) {
+    $folder=(New-Item -ItemType Directory -Path (Join-Path $root $case)).FullName
+    $inputFile=Join-Path $folder ($case+' [r].pptx')
+    [IO.File]::WriteAllText($inputFile,'controlled input; COM never runs')
+    [IO.File]::WriteAllText((Join-Path $folder ($case+' r.pptx')),'wildcard lookalike')
+    $inputSha256=(Get-FileHash -LiteralPath $inputFile).Hash
+    $output=Join-Path $folder 'output'
+    $errorText=$null
+    try { & (Join-Path $PSScriptRoot 'RenderReference.ps1') -InputPath $inputFile -OutputDirectory $output -WorkerScript $actualWorker -ReferenceKind OfficeImage -TimeoutSeconds 20 *> (Join-Path $folder 'supervisor.log') }
+    catch { $errorText=$_.Exception.Message }
+    $status=Get-Content -LiteralPath (Join-Path $output 'reference-status.json') -Raw | ConvertFrom-Json
+    $metadataPath=Join-Path $output 'reference-image-metadata.json'
+    if ($case -eq 'changed-image') {
+        if (!$errorText -or $status.Status -ne 'export-failed' -or $status.Stage -ne 'verify' -or
+            $status.Error -cne 'Office image reference provenance differs' -or (Test-Path -LiteralPath $metadataPath) -or
+            (Test-Path -LiteralPath (Join-Path $output 'reference.pdf')) -or (Test-Path -LiteralPath (Join-Path $output 'page-001.png'))) {
+            throw 'An image from an earlier copy was published after its source changed'
+        }
+    }
+    else {
+        if ($errorText -or $status.Status -ne 'ok') {throw ('Literal image input failed: '+$errorText)}
+        $metadata=Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
+        if ($metadata.InputSha256 -cne $inputSha256) {throw 'Image metadata hashed a different input'}
+    }
+    $imageChecks+=@{Case=$case;Status=$status.Status;Stage=$status.Stage;InputBefore=$inputSha256;InputAfter=(Get-FileHash -LiteralPath $inputFile).Hash}
+}
+@{Checks=$checks;ActualWorkerStageChecks=$stageChecks;ForeignDocumentChecks=$foreignChecks;TimeoutStageChecks=$timeoutChecks;RasterBuildChecks=$rasterChecks;ImageProvenanceChecks=$imageChecks;Builds=0;OfficeExports=0} | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $root 'evidence.json') -Encoding utf8
+"Reference worker: $($checks.Count) supervision, $($stageChecks.Count) exception, $($foreignChecks.Count) ownership, $($timeoutChecks.Count) timeout, $($rasterChecks.Count) raster forwarding and $($imageChecks.Count) image provenance checks pass; no build or Office."
