@@ -96,6 +96,42 @@ internal static partial class DocxInlineCompositionTests
             source.BodyElements.OfType<DocxTableElement>().Select(item => item.Table).ToArray();
     }
 
+    public static void DocxEmptyTablePositionPreservesAdjacentTablePaint()
+    {
+        const string fixture = "AdjacentTables/boundary-frame-both-fixed";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var control = ReadMutation(fixture, mode, false, false);
+            TestAssert.Equal(3, control.BodyElements.OfType<DocxTableElement>().Single().Table.Rows.Count);
+            PdfPage expected = renderer.RenderPagesAsync(control, null, default).ToBlockingEnumerable().Single();
+            TestAssert.Equal(1, expected.Images.Count);
+            TestAssert.True(expected.Annotations.Any(annotation => annotation.Destination.HasValue),
+                "The linked content in the nested table has a destination on the rendered page.");
+            TestAssert.Equal(4, PortableRenderingTests.ReadPaintedSourceLabel(expected, "x+2y", mathOnly: true).Count);
+            PortableRenderingTests.ReadPaintedSourceLabels(expected, ["Observed series", "Calculation summary", "Following tables."]);
+
+            var firstEmpty = AddTablePosition(0, _ => null);
+            var secondNamespaceOnly = AddTablePosition(1, _ => new XAttribute(XNamespace.Xmlns + "unused", "urn:public:unused"));
+            foreach (var candidate in new[] { firstEmpty, secondNamespaceOnly })
+            {
+                TestAssert.Equal(3, candidate.BodyElements.OfType<DocxTableElement>().Single().Table.Rows.Count);
+                PdfPage actual = renderer.RenderPagesAsync(candidate, null, default).ToBlockingEnumerable().Single();
+                AssertMathContentControlPages([expected], [actual]);
+            }
+
+            var unknownPosition = AddTablePosition(1, w => new XElement(w + "unrecognizedPosition"));
+            TestAssert.Equal(2, unknownPosition.BodyElements.OfType<DocxTableElement>().Count());
+
+            DocxDocument AddTablePosition(int tableIndex, Func<XNamespace, XObject?> content) =>
+                ReadMutation(fixture, mode, false, false, (source, w, _) =>
+                {
+                    var table = source.Root!.Element(w + "body")!.Elements(w + "tbl").ElementAt(tableIndex);
+                    table.Element(w + "tblPr")!.AddFirst(new XElement(w + "tblpPr", content(w)));
+                });
+        }
+    }
+
     public static void DocxInlineCompositionTableFrameChainMatchesIndependentWordGapsAndFollowingFlow()
     {
         if (!OperatingSystem.IsWindows()) TestAssert.Skip("Independent mixed-font table-frame controls use installed Windows fonts.");

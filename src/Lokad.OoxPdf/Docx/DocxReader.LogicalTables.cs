@@ -150,9 +150,8 @@ internal sealed partial class DocxReader
         if (first.Name != WordprocessingNamespace + "tbl" || second.Name != first.Name) return false;
         var firstProperties = first.Element(WordprocessingNamespace + "tblPr");
         var secondProperties = second.Element(WordprocessingNamespace + "tblPr");
-        // Word keeps positioned tables distinct even without a paragraph boundary.
-        if (firstProperties?.Element(WordprocessingNamespace + "tblpPr") is not null ||
-            secondProperties?.Element(WordprocessingNamespace + "tblpPr") is not null) return false;
+        // Word keeps positioned tables distinct and ignores an empty position.
+        if (HasTablePosition(firstProperties) || HasTablePosition(secondProperties)) return false;
         var (styleId, style) = SelectTableStyle(ReadTableStyleId(firstProperties), styles);
         var (secondStyleId, _) = SelectTableStyle(ReadTableStyleId(secondProperties), styles);
         if (!string.Equals(styleId, secondStyleId, StringComparison.Ordinal)) return false;
@@ -160,6 +159,11 @@ internal sealed partial class DocxReader
         // including differing widths and nested content (independent controls).
         string? inheritedLayout = style?.Table.LayoutValue;
         return HasFixedLayout(first, firstProperties) == HasFixedLayout(second, secondProperties);
+
+        static bool HasTablePosition(XElement? properties) =>
+            properties?.Element(WordprocessingNamespace + "tblpPr") is { } position &&
+            (position.HasElements || position.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
+                !string.IsNullOrWhiteSpace(position.Value));
 
         bool HasFixedLayout(XElement table, XElement? properties)
         {
