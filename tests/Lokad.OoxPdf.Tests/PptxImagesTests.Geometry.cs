@@ -24,6 +24,30 @@ internal static partial class PptxImagesTests
         TestAssert.Contains("/GS60000F100000S gs\n" + orange + "\n372 225 m\n588 225 l\n588 63 l\n372 63 l\nh\nf", content);
         TestAssert.Equal(0, root.Diagnostics.Count);
         AssertEquivalent(root, Render(rectangle => Viewport(rectangle, explicitOrigin: true)));
+        AssertEquivalent(root, Render(rectangle =>
+        {
+            rectangle.SetAttributeValue("rx", "0%");
+            return Viewport(rectangle);
+        }));
+
+        var rounded = Render(rectangle =>
+        {
+            rectangle.SetAttributeValue("rx", 10);
+            rectangle.SetAttributeValue("ry", 15);
+            return Viewport(rectangle);
+        });
+        TestAssert.True(rounded.Page.Content != root.Page.Content, "The literal radii round the corners.");
+        AssertEquivalent(rounded, Render(rectangle =>
+        {
+            rectangle.SetAttributeValue("rx", "10%");
+            rectangle.SetAttributeValue("ry", "15%");
+            return Viewport(Viewport(rectangle));
+        }));
+        AssertEquivalent(rounded, Render(rectangle =>
+        {
+            rectangle.SetAttributeValue("style", "rx:10%;ry:15%");
+            return Viewport(rectangle);
+        }));
 
         var translated = Render(rectangle => Translate(rectangle));
         TestAssert.Contains(orange, translated.Page.Content);

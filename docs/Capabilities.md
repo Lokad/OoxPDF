@@ -388,6 +388,8 @@ An SVG `font-size` reset restores the default for the label and its relative des
 An explicit `font-stretch` of `100%` preserves the label at its normal width.
 Equivalent numeric spellings of integer SVG font weights from 100 through 900 keep the same face.
 Basic shape geometry, stroke widths, dash lengths and dash offsets accept viewport percentages.
+Rectangle coordinates, dimensions and corner radii also accept percentages in
+supported nested viewports that coincide with the outer one.
 These lengths and fixed viewport dimensions also accept absolute CSS units.
 Rectangle, circle and ellipse geometry accepts these lengths in inline styles.
 For an SVG root without a viewBox, a fixed width or height attribute can supply

@@ -3612,12 +3612,12 @@ internal sealed partial class PptxRenderer
     }
 
     private static bool TryReadSvgPairedRadii(XElement element, IReadOnlyDictionary<string, string> style,
-        double viewWidth, double viewHeight, out double rx, out double ry)
+        double viewWidth, double viewHeight, out double rx, out double ry, bool allowNestedPercentage = false)
     {
         rx = 0d;
         ry = 0d;
-        if (!TryReadSvgGeometryLength(element, "rx", viewWidth, style, out double? horizontal) || horizontal is < 0d ||
-            !TryReadSvgGeometryLength(element, "ry", viewHeight, style, out double? vertical) || vertical is < 0d)
+        if (!TryReadSvgGeometryLength(element, "rx", viewWidth, style, out double? horizontal, allowNestedPercentage) || horizontal is < 0d ||
+            !TryReadSvgGeometryLength(element, "ry", viewHeight, style, out double? vertical, allowNestedPercentage) || vertical is < 0d)
         {
             return false;
         }
@@ -3643,7 +3643,7 @@ internal sealed partial class PptxRenderer
         {
             return null;
         }
-        if (!TryReadSvgPairedRadii(element, style, viewWidth, viewHeight, out double rx, out double ry))
+        if (!TryReadSvgPairedRadii(element, style, viewWidth, viewHeight, out double rx, out double ry, allowNestedPercentage))
         {
             return null;
         }
