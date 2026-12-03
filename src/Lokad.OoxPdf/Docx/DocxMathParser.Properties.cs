@@ -11,16 +11,19 @@ internal static partial class DocxMathParser
         Func<XElement, string, DocxTextRun> readRun, DocxHyperlinkSpan? hyperlink, CancellationToken token)
     {
         bool valid = ReadPropertyOwner(element, "fPr", out XElement? owner, out XElement[] children);
+        string? type = PropertyValue(owner, "type");
+        // The horizontal rule has no glyph pair, and its control formatting
+        // applies to neither operand.
+        bool hasHorizontalRule = type is null or "bar";
         foreach (XElement property in children)
         {
             token.ThrowIfCancellationRequested();
-            valid &= property.Name == MathNamespace + "ctrlPr" ? HasKnownControl(property) :
+            valid &= property.Name == MathNamespace + "ctrlPr" ? HasKnownControl(property, hasHorizontalRule) :
                 property.Name == MathNamespace + "type" && HasKnownValueProperty(property);
         }
         XElement? control = owner?.Element(MathNamespace + "ctrlPr");
         DocxTextRun text = readRun(control ?? element, string.Empty);
         string? family = ControlFontFamily(control, text);
-        string? type = PropertyValue(owner, "type");
         if (valid && type == "lin" && numerator.Children.Count != 0 && denominator.Children.Count != 0)
         {
             var separator = new DocxMathRun(text with { Text = "/" }, null, null)
@@ -69,13 +72,25 @@ internal static partial class DocxMathParser
         { HasUnsupportedProperties = !valid, ControlText = text, ControlFontFamily = ControlFontFamily(control, text) };
     }
 
-    private static bool HasKnownControl(XElement control) =>
+    private static bool HasKnownControl(XElement control) => HasKnownControl(control, allowRuleKerning: false);
+
+    private static bool HasKnownControl(XElement control, bool allowRuleKerning) =>
         control.Attributes().All(a => a.IsNamespaceDeclaration) &&
         HasOnlyWhitespaceText(control) && control.Elements().Count() <= 1 &&
         control.Elements().All(p => p.Name == WordprocessingNamespace + "rPr" &&
             p.Attributes().All(a => a.IsNamespaceDeclaration) && HasOnlyWhitespaceText(p) &&
             !p.Elements(WordprocessingNamespace + "rPrChange").Skip(1).Any() &&
-            p.Elements().All(HasKnownControlProperty));
+            !p.Elements(WordprocessingNamespace + "kern").Skip(1).Any() &&
+            p.Elements().All(property => HasKnownControlProperty(property) ||
+                allowRuleKerning && IsValidRuleKerning(property)));
+
+    private static bool IsValidRuleKerning(XElement property) =>
+        property.Name == WordprocessingNamespace + "kern" && !property.HasElements &&
+        HasOnlyWhitespaceText(property) &&
+        property.Attributes().All(attribute => attribute.IsNamespaceDeclaration ||
+            attribute.Name == WordprocessingNamespace + "val") &&
+        property.Attribute(WordprocessingNamespace + "val") is { } value &&
+        DocxKerningThreshold.TryGetMinimum(value.Value, out _);
 
     private static bool HasPrintNeutralControl(XElement control) =>
         HasKnownControl(control) &&

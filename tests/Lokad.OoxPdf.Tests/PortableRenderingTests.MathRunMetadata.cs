@@ -519,6 +519,58 @@ internal static partial class PortableRenderingTests
         }
     }
 
+    public static void PortableRenderingMathFractionBarKerningPreservesComposedContent()
+    {
+        const string fixture = "Composition/composed-structured-cell-specification";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PinnedResolver(mathFont: true), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var baseline = Render(null);
+            TestAssert.Equal(3, baseline.Pages.Length);
+            TestAssert.Equal(1, baseline.Pages.Sum(page => page.Images.Count));
+            TestAssert.Contains("(x+ab+c2+y)", ReadPortableEquationGlyphs(baseline.Pages[0])
+                .Replace(" ", "", StringComparison.Ordinal));
+            TestAssert.True(baseline.Diagnostics.All(note => note.Id != "DOCX_UNSUPPORTED_EQUATION"),
+                "The source equation is supported.");
+
+            foreach (string threshold in new[] { "0", "8", "72" })
+            {
+                var formatted = Render(threshold);
+                TestAssert.Equal(baseline.Pages.Length, formatted.Pages.Length);
+                for (int page = 0; page < baseline.Pages.Length; page++)
+                {
+                    TestAssert.Equal(baseline.Pages[page].Content, formatted.Pages[page].Content);
+                    TestAssert.Equal(baseline.Pages[page].Images.Count, formatted.Pages[page].Images.Count);
+                    TestAssert.True(baseline.Pages[page].Annotations.SequenceEqual(formatted.Pages[page].Annotations),
+                        "Kerning on a fraction bar preserves links and page ownership.");
+                }
+                TestAssert.True(baseline.Diagnostics.SequenceEqual(formatted.Diagnostics),
+                    "Valid bar formatting preserves the equation diagnostics.");
+            }
+
+            var malformed = Render("bad");
+            TestAssert.True(malformed.Diagnostics.Any(note => note.Id == "DOCX_UNSUPPORTED_EQUATION"),
+                "An invalid threshold retains the unsupported-equation fallback.");
+
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(string? threshold)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var document = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (xml, w, m) =>
+                {
+                    var paragraph = xml.Descendants(w + "p").Single(p => p.Descendants(w + "t")
+                        .Any(text => text.Value.StartsWith("The trend marker ", StringComparison.Ordinal)));
+                    var fraction = paragraph.Descendants(m + "f").Single();
+                    var properties = fraction.Element(m + "fPr")!.Element(m + "ctrlPr")!.Element(w + "rPr")!;
+                    if (threshold is not null)
+                        properties.Element(w + "sz")!.AddBeforeSelf(new XElement(w + "kern", new XAttribute(w + "val", threshold)));
+                }, diagnosticSink: diagnostics.Add);
+                return (renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray(), diagnostics);
+            }
+        }
+    }
+
     public static void PortableRenderingMathRunPaginationHintsKeepComposedContent()
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })

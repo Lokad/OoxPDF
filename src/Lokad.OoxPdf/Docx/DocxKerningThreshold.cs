@@ -10,10 +10,13 @@ internal static class DocxKerningThreshold
     internal static bool IsMet(double minimum, double nominalFontSize) =>
         minimum > 0 && nominalFontSize * 2d >= minimum;
 
-    internal static bool TryGetMinimum(DocxTextRun run, out double minimum)
+    internal static bool TryGetMinimum(DocxTextRun run, out double minimum) =>
+        TryGetMinimum(run.KerningMinimumHalfPointsValue, out minimum);
+
+    internal static bool TryGetMinimum(string? token, out double minimum)
     {
         minimum = 0;
-        if (run.KerningMinimumHalfPointsValue is not { } token) return true;
+        if (token is null) return true;
         if (ushort.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out ushort halfPoints))
         {
             minimum = halfPoints;
