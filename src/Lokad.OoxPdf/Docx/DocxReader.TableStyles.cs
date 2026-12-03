@@ -353,11 +353,13 @@ internal sealed partial class DocxReader
         int cellCount,
         bool leadingRowEmphasis,
         out string? conditionalVerticalAlignment,
-        out DocxTableCellMargins conditionalMargins)
+        out DocxTableCellMargins conditionalMargins,
+        out DocxTableRowFlag? conditionalNoWrap)
     {
         DocxTableCellStyle resolved = tableStyle.Cell;
         conditionalVerticalAlignment = null;
         conditionalMargins = DocxTableCellMargins.Empty;
+        conditionalNoWrap = null;
         IEnumerable<string> regions = conditionalFormat?.IsDefined == true
             ? EnumerateTableStyleRegions(conditionalFormat)
             : EnumerateTableStyleRegions(tableLook, tableStyle.Table.RowBandSize, tableStyle.Table.ColumnBandSize, rowIndex, cellIndex, rowCount, cellCount, tableStyle.ConditionalRegions.ContainsKey("firstRow"), tableStyle.ConditionalRegions.ContainsKey("firstCol"), tableStyle.ConditionalRegions.ContainsKey("lastRow"), tableStyle.ConditionalRegions.ContainsKey("lastCol"), leadingRowEmphasis);
@@ -376,6 +378,8 @@ internal sealed partial class DocxReader
                 conditionalVerticalAlignment = style.Cell.VerticalAlignmentValue ?? conditionalVerticalAlignment;
                 if (style.Cell.Margins != DocxTableCellMargins.Empty)
                     conditionalMargins = style.Cell.Margins.Merge(conditionalMargins);
+                if (style.Cell.NoWrap is { } noWrap)
+                    conditionalNoWrap = new(noWrap, style.Cell.NoWrapValue);
             }
         }
 

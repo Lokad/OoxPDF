@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
@@ -260,6 +261,141 @@ internal static class DocxConditionalTableStyleTests
             count++;
         }
         TestAssert.Equal(expected.EnumerateObject().Count(), count);
+    }
+
+    public static void DocxConditionalTableNoWrapRestoresAutofitPeerPictureAndPageOwnership()
+    {
+        const string fixture = "docx-omml-table-frame-align-center";
+        const string uri = "https://example.test/no-wrap-table-peer";
+        const double pictureWidth = 118d;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace r = OoxNamespaces.RelationshipsNamespace;
+        XNamespace pic = OoxNamespaces.PictureNamespace;
+        TestAssert.Equal("0E7BB19F6A84C071CD5FF1F7332496AA1452965393A125E9FB2B8A0D50219AFF",
+            Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(TestFixtures.PublicCasePath(fixture + ".docx")))));
+        using var bitmapDonor = ZipFile.OpenRead(TestFixtures.PublicCasePath("Composition/composed-static-cell-report.docx"));
+        using var bitmap = new MemoryStream();
+        using (var input = bitmapDonor.GetEntry("word/media/static-cell-image.png")!.Open()) input.CopyTo(bitmap);
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode, geometry);
+            foreach (bool peerOff in new[] { false, true })
+            {
+                PdfPage[] direct = Render(firstCol: null, directPeer: peerOff ? "0" : "1");
+                PdfPage[] style = Render(firstCol: "1", directPeer: peerOff ? "0" : null);
+                TestAssert.Equal(peerOff ? 1 : 2, direct.Length);
+                TestAssert.Equal(direct.Length, style.Length);
+                foreach (var (expected, actual) in direct.Zip(style))
+                {
+                    TestAssert.Equal(expected.Content, actual.Content);
+                    TestAssert.True(expected.Annotations.SequenceEqual(actual.Annotations),
+                        "The styled and directly formatted cells must produce the same navigation.");
+                }
+                var link = style[0].Annotations.Single(link => link.Uri == uri);
+                TestAssert.True(Math.Abs(link.Width - (peerOff ? 79.2d : pictureWidth)) < .01d,
+                    "Only explicit off leaves the peer's picture and link reduced to the narrow cell.");
+                TestAssert.Equal(1, style[0].Images.Count);
+                string math = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(style[0], usePageCoordinates: true,
+                    honorActualText: false, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
+                    .Select(show => show.Text)).Normalize(NormalizationForm.FormKC).Replace(" ", string.Empty, StringComparison.Ordinal);
+                TestAssert.Equal("x+2y", math);
+                string following = DocxPageFootnoteNumberingTests.DecodeText(style[^1]);
+                TestAssert.Contains("After public math table.", following);
+            }
+
+            PdfPage[] Render(string? firstCol, string? directPeer) =>
+                renderer.RenderPagesAsync(ReadSource(mode, firstCol, directPeer), null, default)
+                    .ToBlockingEnumerable().ToArray();
+        }
+
+        var fallback = ReadSource(OoxPdfDocxMarkupMode.Final, "1", null, lastCol: "0", leftOff: false).Tables.Single().Rows.Single().Cells;
+        TestAssert.True(fallback[0].NoWrap && !fallback[1].NoWrap,
+            "Conflicting conditional flags retain their respective cell settings.");
+        var inherited = ReadSource(OoxPdfDocxMarkupMode.Final, "0", null, baseFlag: "1").Tables.Single().Rows.Single().Cells;
+        TestAssert.True(!inherited[1].NoWrap, "A conditional row flag overrides an inherited table-wide flag.");
+        var malformed = ReadSource(OoxPdfDocxMarkupMode.Final, "invalid", null, baseFlag: "1", leftOff: false).Tables.Single().Rows.Single().Cells;
+        TestAssert.True(!malformed[0].NoWrap && malformed[1].NoWrap,
+            "A malformed conditional flag retains its old per-cell fallback without changing its peer.");
+
+        DocxDocument ReadSource(OoxPdfDocxMarkupMode mode, string? firstCol, string? directPeer,
+            string? lastCol = null, string? baseFlag = null, bool leftOff = true) =>
+            DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+            {
+                var table = xml.Descendants(w + "tbl").Single();
+                var properties = table.Element(w + "tblPr")!;
+                properties.AddFirst(new XElement(w + "tblStyle", new XAttribute(w + "val", "NoWrapPeer")));
+                properties.Element(w + "tblW")!.SetAttributeValue(w + "w", "3600");
+                properties.Element(w + "tblLayout")!.SetAttributeValue(w + "type", "autofit");
+                properties.Add(new XElement(w + "tblLook", new XAttribute(w + "firstColumn", "1"),
+                    new XAttribute(w + "lastColumn", lastCol is null ? "0" : "1"),
+                    new XAttribute(w + "firstRow", "0"), new XAttribute(w + "lastRow", "0"),
+                    new XAttribute(w + "noHBand", "1"), new XAttribute(w + "noVBand", "1")));
+                foreach (var column in table.Element(w + "tblGrid")!.Elements(w + "gridCol"))
+                    column.SetAttributeValue(w + "w", "2600");
+                var cells = table.Element(w + "tr")!.Elements(w + "tc").ToArray();
+                var left = cells[0].Element(w + "tcPr")!;
+                var right = cells[1].Element(w + "tcPr")!;
+                left.Element(w + "tcW")!.Remove();
+                if (leftOff) left.Add(Flag("0"));
+                right.Element(w + "tcW")!.SetAttributeValue(w + "w", "2600");
+                if (directPeer is not null) right.Add(Flag(directPeer));
+
+                var picture = XElement.Parse($"""
+                    <w:p xmlns:w="{w}" xmlns:wp="{wp}" xmlns:a="{a}" xmlns:r="{r}" xmlns:pic="{pic}">
+                      {TestFixtures.DocxInlinePngRun}
+                    </w:p>
+                    """);
+                var drawing = picture.Descendants(wp + "inline").Single();
+                var extent = drawing.Element(wp + "extent")!;
+                extent.SetAttributeValue("cx", "1498600");
+                extent.SetAttributeValue("cy", "749300");
+                extent.AddAfterSelf(new XElement(wp + "docPr", new XAttribute("id", "42"), new XAttribute("name", "Peer picture"),
+                    new XElement(a + "hlinkClick", new XAttribute(r + "id", "rProbeUri"))));
+                cells[1].Add(picture);
+            }, packageChange: zip =>
+            {
+                RewriteXml(zip, "word/styles.xml", root =>
+                {
+                    if (baseFlag is not null)
+                        root.Add(new XElement(W + "style", new XAttribute(W + "type", "table"),
+                            new XAttribute(W + "styleId", "NoWrapBase"), new XElement(W + "tcPr", Flag(baseFlag))));
+                    root.Add(new XElement(W + "style", new XAttribute(W + "type", "table"),
+                        new XAttribute(W + "styleId", "NoWrapPeer"), new XAttribute(W + "customStyle", "1"),
+                        baseFlag is null ? null : new XElement(W + "basedOn", new XAttribute(W + "val", "NoWrapBase")),
+                        firstCol is null ? null : Region("firstCol", firstCol),
+                        lastCol is null ? null : Region("lastCol", lastCol)));
+                });
+                RewriteXml(zip, "[Content_Types].xml", root => root.Add(
+                    new XElement(root.Name.Namespace + "Default", new XAttribute("Extension", "png"),
+                        new XAttribute("ContentType", "image/png"))));
+                RewriteXml(zip, "word/_rels/document.xml.rels", root => root.Add(
+                    new XElement(root.Name.Namespace + "Relationship", new XAttribute("Id", "rIdImage1"),
+                        new XAttribute("Type", r.NamespaceName + "/image"), new XAttribute("Target", "media/peer.png")),
+                    new XElement(root.Name.Namespace + "Relationship", new XAttribute("Id", "rProbeUri"),
+                        new XAttribute("Type", r.NamespaceName + "/hyperlink"), new XAttribute("Target", uri),
+                        new XAttribute("TargetMode", "External"))));
+                using var output = zip.CreateEntry("word/media/peer.png").Open();
+                bitmap.WriteTo(output);
+            });
+
+        static XElement Flag(string value) => new(W + "noWrap", new XAttribute(W + "val", value));
+        static XElement Region(string name, string value) =>
+            new(W + "tblStylePr", new XAttribute(W + "type", name), new XElement(W + "tcPr", Flag(value)));
+
+        static void RewriteXml(ZipArchive zip, string part, Action<XElement> change)
+        {
+            var entry = zip.GetEntry(part)!;
+            XDocument document;
+            using (var input = entry.Open()) document = XDocument.Load(input);
+            change(document.Root!);
+            entry.Delete();
+            using var output = zip.CreateEntry(part).Open();
+            document.Save(output);
+        }
     }
 
     private static DocxDocument Read(string path, Action<XDocument, XDocument>? transform = null,

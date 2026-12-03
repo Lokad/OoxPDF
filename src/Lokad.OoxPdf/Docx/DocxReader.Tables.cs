@@ -177,6 +177,8 @@ internal sealed partial class DocxReader
                 int followingCell = 0;
                 string? rowConditionalVerticalAlignment = null;
                 bool conflictingConditionalVerticalAlignment = false;
+                DocxTableRowFlag? rowConditionalNoWrap = null;
+                bool conflictingConditionalNoWrap = false;
                 (double? Points, string? Value, bool Conflict) conditionalTop = default, conditionalRight = default,
                     conditionalBottom = default, conditionalLeft = default;
                 (DocxTableCellMargins Margins, DocxTableCellMargins? GridAnchor) ResolveCellMargins(XElement? properties)
@@ -221,11 +223,19 @@ internal sealed partial class DocxReader
                     DocxTableCellConditionalFormat? conditionalFormat = ReadTableConditionalFormat(cellProperties);
                     DocxTableCellStyle conditionalStyle = ResolveTableCellStyle(tableStyle, rowLook, conditionalFormat,
                         rowIndex, cellIndex, rowCount, cellElements.Count, leadingRowEmphasis,
-                        out string? conditionalVerticalAlignment, out DocxTableCellMargins conditionalMargins);
+                        out string? conditionalVerticalAlignment, out DocxTableCellMargins conditionalMargins,
+                        out DocxTableRowFlag? conditionalNoWrap);
                     if (conditionalVerticalAlignment is not null)
                     {
                         rowConditionalVerticalAlignment ??= conditionalVerticalAlignment;
                         conflictingConditionalVerticalAlignment |= rowConditionalVerticalAlignment != conditionalVerticalAlignment;
+                    }
+                    if (conditionalNoWrap is { } noWrapFlag)
+                    {
+                        rowConditionalNoWrap ??= noWrapFlag;
+                        conflictingConditionalNoWrap |=
+                            (!noWrapFlag.Enabled && !OoxBoolean.IsOff(noWrapFlag.Value)) ||
+                            rowConditionalNoWrap.Value.Enabled != noWrapFlag.Enabled;
                     }
                     if (conditionalMargins != DocxTableCellMargins.Empty)
                     {
@@ -340,7 +350,7 @@ internal sealed partial class DocxReader
                     });
                 }
 
-                // Word applies conditional tcMar and vAlign to the entire row.
+                // Word applies conditional tcMar, vAlign and noWrap to the entire row.
                 // Where cells disagree, keep the existing fallback for that property.
                 bool applyConditionalMargins = conditionalTop.Points.HasValue || conditionalRight.Points.HasValue ||
                     conditionalBottom.Points.HasValue || conditionalLeft.Points.HasValue;
@@ -353,7 +363,8 @@ internal sealed partial class DocxReader
                 }
                 bool applyConditionalAlignment = !conflictingConditionalVerticalAlignment && cells.Count > 1 &&
                     rowConditionalVerticalAlignment is "top" or "center" or "bottom";
-                if (applyConditionalMargins || applyConditionalAlignment)
+                DocxTableRowFlag? appliedNoWrap = conflictingConditionalNoWrap ? null : rowConditionalNoWrap;
+                if (applyConditionalMargins || applyConditionalAlignment || appliedNoWrap.HasValue)
                 {
                     for (int cellIndex = 0; cellIndex < cells.Count; cellIndex++)
                     {
@@ -363,6 +374,8 @@ internal sealed partial class DocxReader
                         if (applyConditionalAlignment && cell.VerticalAlignmentValue != rowConditionalVerticalAlignment &&
                             ReadDirectCellVerticalAlignment(properties) is null)
                             cell = cell with { VerticalAlignmentValue = rowConditionalVerticalAlignment };
+                        if (appliedNoWrap is { } noWrap && properties?.Element(WordprocessingNamespace + "noWrap") is null)
+                            cell = cell with { NoWrap = noWrap.Enabled, NoWrapValue = noWrap.Value };
                         if (applyConditionalMargins)
                         {
                             var (margins, gridAnchorMargins) = ResolveCellMargins(properties);

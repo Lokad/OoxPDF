@@ -73,6 +73,8 @@ Direct cell alignment takes precedence. Conflicting conditions resolve per cell.
 Conditional cell margins also apply across their row when the selected styles
 agree for that side. Direct margins take precedence, including explicit zero.
 Competing conditional values fall back to the row's existing margin for that side.
+An agreed conditional no-wrap flag applies across its row. Cell flags take
+precedence, and conflicting conditional flags resolve per cell.
 The first row's width exception sets the table's preferred width. A zero
 preferred width uses automatic sizing.
 Standalone tables also apply the first row's indent and fixed-layout exceptions
