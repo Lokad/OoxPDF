@@ -146,9 +146,8 @@ Floating charts, SmartArt, OLE, macros, external images and general Word field
 execution are unsupported. Supported counters are computed; other fields retain
 usable stored results rather than executing arbitrary instructions.
 Bookmark-only `HYPERLINK` and `REF <bookmark> \h` fields can link stored text
-to an internal target. Bookmark-only HYPERLINK fields accept one quoted
-`\o` ScreenTip before or after the bookmark switch. A REF link can include
-one `\* MERGEFORMAT` switch.
+to an internal target. Both accept one `\* MERGEFORMAT` switch. Bookmark-only
+`HYPERLINK` fields also accept one quoted `\o` ScreenTip.
 Complex fields require complete result runs within a paragraph. Other hyperlink
 instructions keep their stored results.
 An external hyperlink includes its authored anchor as a URI fragment.
@@ -191,6 +190,9 @@ Decimal starts at zero work under the ordinary section rules. The special
   authored masks. Source cropping and the picture frame retain their own bounds.
   Source outsets leave space beyond the sampled image. An authored solid shape
   fill paints beneath the picture within the same mask.
+  Shape-local stretched picture fills honor `rotWithShape="0"` at quarter
+  and half turns. The clip rotates with the shape while the fill keeps its
+  orientation in the enclosing frame.
 - A picture without its own transform can use the frame from its matching
   indexed slide-layout placeholder. A slide shape with a local fill and no
   transform can paint in its inherited placeholder frame. Grouped shapes

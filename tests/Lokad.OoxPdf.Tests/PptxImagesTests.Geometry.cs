@@ -405,8 +405,70 @@ internal static partial class PptxImagesTests
         TestAssert.Equal(tiledControl.Content, tiled.Content);
     }
 
+    public static void PptxShapePictureFillKeepsTextureOrientationAtOrthogonalTurns()
+    {
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var png = TestFixtures.CreateRgbPng(4, 1, [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]);
+
+        PdfPage original = Render(0);
+        PdfPage fixedQuarterTurn = Render(90, "false");
+        TestAssert.Equal(ImagePaint(original).Transform, ImagePaint(fixedQuarterTurn).Transform);
+        TestAssert.Contains("216 396 m", NormalizeGeometryContent(fixedQuarterTurn.Content));
+        TestAssert.Contains("h W n", NormalizeGeometryContent(fixedQuarterTurn.Content));
+        PdfPage rotating = Render(90);
+        TestAssert.True(ImagePaint(rotating).Transform.M12 < -143d,
+            "The default rotates the directional image clockwise through the circle.");
+        TestAssert.Equal(rotating.Content, Render(90, "true").Content);
+        TestAssert.Equal(rotating.Content, Render(90, "invalid").Content);
+        TestAssert.Equal(Render(45).Content, Render(45, "false").Content);
+
+        TestAssert.Equal(ImagePaint(original).Transform, ImagePaint(Render(180, "0")).Transform);
+        var fixedRectangle = ImagePaint(Render(270, "0", rectangle: true, flip: true));
+        var literalRectangle = ImagePaint(Render(0, rectangle: true, flip: true, verticalFrame: true));
+        TestAssert.Equal(literalRectangle.Transform, fixedRectangle.Transform);
+        TestAssert.Equal(literalRectangle.Clip, fixedRectangle.Clip);
+        TestAssert.True(fixedRectangle.Transform.M11 < 0d,
+            "The cropped image keeps its leaf reflection in the quarter-turned physical frame.");
+
+        PdfPage Render(int degrees, string? rotateWithShape = null, bool rectangle = false,
+            bool flip = false, bool verticalFrame = false)
+        {
+            XElement? inset = rectangle ? new XElement(a + "fillRect", new XAttribute("l", "25000"),
+                new XAttribute("b", "12500")) : null;
+            XElement? crop = rectangle ? new XElement(a + "srcRect", new XAttribute("r", "25000")) : null;
+            PdfPage page = RenderPictureWithSampling(SyntheticPngPictureParts(png), new XElement(a + "stretch", inset),
+                crop, shapeFill: true, editProperties: properties =>
+                {
+                    XElement transform = properties.Element(a + "xfrm")!;
+                    transform.SetAttributeValue("rot", degrees * 60000);
+                    transform.SetAttributeValue("flipH", flip ? "1" : null);
+                    XElement extents = transform.Element(a + "ext")!;
+                    if (!rectangle)
+                    {
+                        properties.Element(a + "prstGeom")!.SetAttributeValue("prst", "ellipse");
+                        extents.SetAttributeValue("cy", 1828800);
+                    }
+                    if (verticalFrame)
+                    {
+                        XElement offset = transform.Element(a + "off")!;
+                        offset.SetAttributeValue("x", 1371600);
+                        offset.SetAttributeValue("y", 457200);
+                        extents.SetAttributeValue("cx", 914400);
+                        extents.SetAttributeValue("cy", 1828800);
+                    }
+                    properties.Element(a + "blipFill")!.SetAttributeValue("rotWithShape", rotateWithShape);
+                });
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return page;
+        }
+
+        static DocxNoteClippingTests.PhysicalPaintFrame ImagePaint(PdfPage page) =>
+            DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+                .Single(frame => frame.Block == "/" + page.Images.Single().ResourceName + " Do");
+    }
+
     private static PdfPage RenderPictureWithSampling(Dictionary<string, byte[]> parts, XElement sampling,
-        XElement? crop = null, bool shapeFill = false, long? xOffsetEmu = null)
+        XElement? crop = null, bool shapeFill = false, long? xOffsetEmu = null, Action<XElement>? editProperties = null)
     {
         const string slidePart = "ppt/slides/slide1.xml";
         XNamespace p = OoxNamespaces.PresentationNamespace;
@@ -428,6 +490,7 @@ internal static partial class PptxImagesTests
         }
         if (xOffsetEmu is { } x)
             properties.Element(a + "xfrm")!.Element(a + "off")!.SetAttributeValue("x", x);
+        editProperties?.Invoke(properties);
         parts[slidePart] = TestFixtures.Utf8(slide.ToString(SaveOptions.DisableFormatting));
         using var package = TestFixtures.CreateZipPackage(parts);
         return PptxTests.RenderSingleSlidePage(package);

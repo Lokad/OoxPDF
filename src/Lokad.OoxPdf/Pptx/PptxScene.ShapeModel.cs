@@ -288,6 +288,7 @@ internal readonly record struct PptxSceneShapePictureFill(
     string? AlphaValue,
     bool HasTile)
 {
+    public bool KeepTextureOrientation { get; init; }
     public PptxSceneImageRecolor Recolor { get; init; }
 }
 

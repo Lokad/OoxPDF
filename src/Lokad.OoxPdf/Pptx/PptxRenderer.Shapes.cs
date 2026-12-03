@@ -221,7 +221,7 @@ internal sealed partial class PptxRenderer
                 pictureFillOverride is { } customFill && images is not null)
             {
                 RenderShapePictureFill(graphics, images, pictureResource, customFill, preset,
-                    x, y, width, height, presetAdjustments, (sceneCustomGeometry, customPictureMask));
+                    x, y, width, height, presetAdjustments, rawBounds, (sceneCustomGeometry, customPictureMask));
                 paintSolidFill = false;
             }
 
@@ -455,7 +455,7 @@ internal sealed partial class PptxRenderer
         else if (pictureResource is not null && pictureFillOverride is { } presetFill && images is not null)
         {
             RenderShapePictureFill(graphics, images, pictureResource, presetFill, preset,
-                x, y, width, height, presetAdjustments);
+                x, y, width, height, presetAdjustments, rawBounds);
         }
         else if (patternFill.HasPattern)
         {

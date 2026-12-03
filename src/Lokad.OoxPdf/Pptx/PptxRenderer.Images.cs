@@ -683,8 +683,11 @@ internal sealed partial class PptxRenderer
     }
 
     private static (double X, double Y, double Width, double Height) ResolvePresetPictureDestination(
-        FillRect fill, string? preset, double x, double y, double width, double height)
+        FillRect fill, string? preset, double x, double y, double width, double height,
+        double frameRotation = 0d)
     {
+        double centerX = x + width / 2d;
+        double centerY = y + height / 2d;
         if (preset == "heart")
         {
             // The cubic extrema define the bounding box used by a:fillRect.
@@ -694,6 +697,13 @@ internal sealed partial class PptxRenderer
             x -= sideOutset;
             width += 2d * sideOutset;
             height *= 1d - topInsetFraction;
+        }
+
+        if (frameRotation != 0d)
+        {
+            PdfRectangle frame = TransformedRectangleBounds(new PdfRectangle(x, y, width, height),
+                CenteredTransformMatrix(frameRotation, centerX, centerY, false, false));
+            return fill.ResolveDestination(frame.X, frame.Y, frame.Width, frame.Height);
         }
 
         return fill.ResolveDestination(x, y, width, height);
@@ -707,10 +717,17 @@ internal sealed partial class PptxRenderer
         string preset,
         double x, double y, double width, double height,
         IReadOnlyDictionary<string, double>? adjustments,
+        ShapeBounds sourceBounds,
         (PptxSceneCustomGeometry Geometry, PptxSceneCustomPath Path)? customMask = null)
     {
+        double localRotation = sourceBounds.RotationDegrees % 360d;
+        // The inverse turn runs after the shape's flips in its local frame.
+        // A single local reflection reverses the sign of that turn.
+        double undoTextureRotation = fill.KeepTextureOrientation && localRotation % 90d == 0d
+            ? (sourceBounds.FlipHorizontal != sourceBounds.FlipVertical ? localRotation : -localRotation)
+            : 0d;
         var (imageX, imageY, imageWidth, imageHeight) = ResolvePresetPictureDestination(
-            fill.Fill, customMask is null ? preset : null, x, y, width, height);
+            fill.Fill, customMask is null ? preset : null, x, y, width, height, -undoTextureRotation);
         bool transparent = fill.Alpha < 0.999d;
         if (transparent)
         {
@@ -718,7 +735,7 @@ internal sealed partial class PptxRenderer
             graphics.SetAlpha(fill.Alpha, 1d);
         }
 
-        bool clippedToShape = customMask is not null || preset != "rect" || fill.Fill.HasOutset;
+        bool clippedToShape = customMask is not null || preset != "rect" || fill.Fill.HasOutset || undoTextureRotation != 0d;
         if (clippedToShape)
         {
             graphics.SaveState();
@@ -731,6 +748,14 @@ internal sealed partial class PptxRenderer
             {
                 ClipToPresetShape(graphics, preset, x, y, width, height, adjustments);
             }
+        }
+
+        // The clip already exists in physical coordinates. The texture gets
+        // its own basis while the enclosing shape and group keep their turns.
+        if (undoTextureRotation != 0d)
+        {
+            var (a, b, c, d, e, f) = CenteredTransformMatrix(undoTextureRotation, x + width / 2d, y + height / 2d, false, false);
+            graphics.Transform(a, b, c, d, e, f);
         }
 
         DrawImageFill(graphics, resource.ResourceName, imageX, imageY, imageWidth, imageHeight, fill.Crop);

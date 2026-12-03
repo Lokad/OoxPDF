@@ -15,10 +15,13 @@ internal sealed partial class PptxSceneBuilder
         var (style, relationshipId, samplingBlip) = ReadDrawingPictureFill(shapeProperties);
         if (!style.HasPicture) return style;
         string? targetPartName = ResolveRelationshipTarget(relationshipId, relationships);
+        XElement? blipFill = shapeProperties?.Element(DrawingNamespace + "blipFill");
         return style with
         {
             TargetPartName = targetPartName,
             Resource = ReadImageResource(package, targetPartName),
+            KeepTextureOrientation = !style.HasTile && blipFill?.Element(DrawingNamespace + "stretch") is not null &&
+                OoxBoolean.IsXmlFalse((string?)blipFill.Attribute("rotWithShape"), StringComparison.Ordinal),
             Recolor = ReadImageRecolor(samplingBlip, theme, colorMap)
         };
     }

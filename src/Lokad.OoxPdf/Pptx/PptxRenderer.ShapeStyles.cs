@@ -22,7 +22,8 @@ internal sealed partial class PptxRenderer
         if (!fill.HasPicture)
             return null;
         var (crop, destination) = FitSourceIntersection(ToCropRect(fill.Crop), ToFillRect(fill.Fill));
-        return new ShapePictureFill(fill.TargetPartName, fill.Resource, crop, destination, fill.Alpha, fill.Recolor);
+        return new ShapePictureFill(fill.TargetPartName, fill.Resource, crop, destination, fill.Alpha, fill.Recolor,
+            fill.KeepTextureOrientation);
     }
 
     private static Glow? ToGlow(PptxSceneGlow glow)
@@ -565,7 +566,8 @@ internal sealed partial class PptxRenderer
         CropRect Crop,
         FillRect Fill,
         double Alpha,
-        PptxSceneImageRecolor Recolor);
+        PptxSceneImageRecolor Recolor,
+        bool KeepTextureOrientation);
 
     private readonly record struct Glow(RgbColor Color, double Alpha, double Radius);
 
