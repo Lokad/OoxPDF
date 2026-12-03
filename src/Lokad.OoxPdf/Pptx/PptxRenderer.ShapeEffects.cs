@@ -104,16 +104,23 @@ internal sealed partial class PptxRenderer
                         distance = Math.Max(0d, Math.Sqrt(ox * ox + oy * oy) + Math.Min(Math.Max(qx, qy), 0d) - cornerRadius);
                     }
                     else if (polygon.Length != 0)
-                        distance = DistanceToShadowPolygon(localX, height - localY, polygon);
+                        distance = SignedDistanceToShadowPolygon(localX, height - localY, polygon);
                     else distance = Math.Sqrt(dx * dx + dy * dy);
-                    double t = Math.Clamp(distance / shadow.BlurRadius, 0d, 1d);
-                    alpha[pixelY * pixelWidth + pixelX] = RasterEffectFalloff(t);
+                    double t = Math.Clamp(Math.Abs(distance) / shadow.BlurRadius, 0d, 1d);
+                    byte coverage = RasterEffectFalloff(t);
+                    if (polygon.Length != 0)
+                    {
+                        // Blur crosses both sides of the polygon edge. Mirror
+                        // the falloff about the half-covered boundary sample.
+                        coverage = (byte)(distance < 0d ? 255 - coverage / 2 : (coverage + 1) / 2);
+                    }
+                    alpha[pixelY * pixelWidth + pixelX] = coverage;
                 }
             }
         }
     }
 
-    private static double DistanceToShadowPolygon(double x, double y, ReadOnlySpan<(double X, double Y)> points)
+    private static double SignedDistanceToShadowPolygon(double x, double y, ReadOnlySpan<(double X, double Y)> points)
     {
         bool inside = false;
         double nearestSquared = double.PositiveInfinity;
@@ -129,7 +136,8 @@ internal sealed partial class PptxRenderer
                 inside = !inside;
             start = end;
         }
-        return inside ? 0d : Math.Sqrt(nearestSquared);
+        double distance = Math.Sqrt(nearestSquared);
+        return inside ? -distance : distance;
     }
 
     private static void DrawPresetFill(

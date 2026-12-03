@@ -245,6 +245,15 @@ internal static class PptxEffectColorTests
             TestAssert.Equal((byte)0, alpha[recess]);
             TestAssert.Equal((byte)255, alpha[raster.Height / 2 * raster.Width + raster.Width / 2]);
             TestAssert.True(alpha.Any(sample => sample is > 0 and < 255), "The polygon shadow has a visible soft edge.");
+            if (preset == "rightArrow")
+            {
+                // The center of the arrow's left edge lies at the transition
+                // from the allocation's blur padding to the 72pt shape.
+                int leftEdge = (raster.Width - 72) / 2;
+                int row = raster.Height / 2 * raster.Width;
+                TestAssert.True(alpha[row + leftEdge - 1] is > 0 and < 128, "Outside paint approaches half opacity.");
+                TestAssert.True(alpha[row + leftEdge] is > 128 and < 255, "Inside paint fades toward the same edge.");
+            }
             int shadow = page.Content.IndexOf("/" + resource.ResourceName + " Do", StringComparison.Ordinal);
             int shape = page.Content.IndexOf("0 0 1 rg", StringComparison.Ordinal);
             TestAssert.True(shadow >= 0 && shadow < shape, "The shadow paints behind the shape.");
