@@ -603,14 +603,18 @@ internal static class DocxFieldInstructionTests
         const string bookmarkCode = " HYPERLINK \\l \"RowCalculation\" ";
         const string externalCode = " HYPERLINK \"https://example.org/other.docx\" \\l \"RowCalculation\" ";
         const string screenTip = "\\o \"Open the calculation\" ";
+        const string targetFrame = "\\t \"_blank\" ";
         const string mergeFormat = "\\* MERGEFORMAT ";
         (string Instruction, bool Links, bool Closed)[] encodingControls = complex
             ? [(bookmarkCode, false, false)]
-            : [(" hyperlink \"\" \\L RowCalculation ", true, true), (bookmarkCode + "\\t \"_blank\" ", false, true)];
+            : [(" hyperlink \"\" \\L RowCalculation ", true, true)];
         (string Instruction, bool Links, bool Closed)[] cases =
         [
             (bookmarkCode, true, true),
             (bookmarkCode + screenTip, true, true),
+            (bookmarkCode + targetFrame, true, true),
+            (" HYPERLINK \\T \"_self\" \\l \"RowCalculation\" ", true, true),
+            (bookmarkCode + screenTip + targetFrame + mergeFormat, true, true),
             (bookmarkCode + mergeFormat, true, true),
             (" HYPERLINK \\*\tmergeformat " + screenTip + "\\l \"RowCalculation\" ", true, true),
             (" hyperlink \"\" \\L RowCalculation \\O \"Open the calculation\" ", true, true),
@@ -621,11 +625,15 @@ internal static class DocxFieldInstructionTests
             (" HYPERLINK " + screenTip + "\\l \"RowCalculation\" \\l \"Other\" ", false, true),
             (" HYPERLINK " + screenTip, false, true),
             (bookmarkCode + "\\o \"Incomplete tip ", false, true),
+            (bookmarkCode + targetFrame + targetFrame, false, true),
+            (bookmarkCode + "\\t ", false, true),
+            (bookmarkCode + "\\t \"\" ", false, true),
             (bookmarkCode + mergeFormat + mergeFormat, false, true),
             (bookmarkCode + "\\* \"MERGEFORMAT\" ", false, true),
             (bookmarkCode + "\\* MERGEFORMATX ", false, true),
             (externalCode, false, true),
             (externalCode + screenTip, false, true),
+            (externalCode + targetFrame, false, true),
             (externalCode + mergeFormat, false, true),
             .. encodingControls
         ];
