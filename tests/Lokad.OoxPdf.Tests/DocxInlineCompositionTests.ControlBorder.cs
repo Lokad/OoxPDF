@@ -15,7 +15,7 @@ internal static partial class DocxInlineCompositionTests
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
         var neutralProperties = new[]
         {
-            Border("nil", "24", "5", "7E2544"), Position("0"), Position("0pt"), Position("-0mm"), Scale("100%")
+            Border("nil", "24", "5", "7E2544"), Position("0"), Position("0pt"), Position("-0mm"), Scale("100%"), SnapToGrid("0")
         };
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
@@ -67,7 +67,14 @@ internal static partial class DocxInlineCompositionTests
             (Scale("+100%"), false),
             (Scale("100.0%"), false),
             (Scale("bad"), false),
-            (Scale("100", extra: true), false)
+            (Scale("100", extra: true), false),
+            (SnapToGrid("0"), true),
+            (SnapToGrid("false"), true),
+            (SnapToGrid("off"), true),
+            (SnapToGrid("1"), false),
+            (SnapToGrid(null), false),
+            (SnapToGrid("bad"), false),
+            (SnapToGrid("0", extra: true), false)
         })
         {
             var sourcePart = Read(OoxPdfDocxMarkupMode.Final, property).EquationParts.Single(source => source.PartName == "/" + part);
@@ -93,6 +100,10 @@ internal static partial class DocxInlineCompositionTests
 
         XElement Scale(string? value, bool extra = false) =>
             new(w + "w", value is null ? null : new XAttribute(w + "val", value),
+                extra ? new XAttribute(w + "unrecognized", "1") : null);
+
+        XElement SnapToGrid(string? value, bool extra = false) =>
+            new(w + "snapToGrid", value is null ? null : new XAttribute(w + "val", value),
                 extra ? new XAttribute(w + "unrecognized", "1") : null);
 
         static DocxDocument Read(OoxPdfDocxMarkupMode mode, XElement? property = null) =>
