@@ -611,7 +611,8 @@ internal sealed partial class DocxReader
         {
             token.ThrowIfCancellationRequested();
             if (child.Name == WordprocessingNamespace + "p") ++directParagraphs;
-            else if (child.Name != WordprocessingNamespace + "tcPr") return false;
+            // Block bookmark boundaries attach metadata to existing paragraphs.
+            else if (child.Name != WordprocessingNamespace + "tcPr" && !DocxSourceXml.IsBookmarkMarker(child)) return false;
         }
         return directParagraphs == paragraphCount;
     }

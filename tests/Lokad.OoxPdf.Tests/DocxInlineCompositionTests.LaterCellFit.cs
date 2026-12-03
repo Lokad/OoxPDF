@@ -15,10 +15,14 @@ internal static partial class DocxInlineCompositionTests
         var renderer = MathContentControlRenderer(mode);
         var ordinaryDiagnostics = new List<OoxPdfDiagnostic>();
         var fittedDiagnostics = new List<OoxPdfDiagnostic>();
+        var bookmarkedDiagnostics = new List<OoxPdfDiagnostic>();
         var direct = Render(Read(fit: false), ordinaryDiagnostics);
         var fitted = Render(Read(fit: true), fittedDiagnostics);
+        var bookmarked = Render(Read(fit: true, bookmarkLeadingParagraph: true), bookmarkedDiagnostics);
         AssertMathContentControlPages(direct, fitted);
+        AssertMathContentControlPages(fitted, bookmarked);
         TestAssert.True(ordinaryDiagnostics.SequenceEqual(fittedDiagnostics), "The later paragraph retains its ordinary diagnostics.");
+        TestAssert.True(fittedDiagnostics.SequenceEqual(bookmarkedDiagnostics), "A block bookmark does not change cell fitting.");
 
         string math = string.Concat(fitted.SelectMany(page => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
                 usePageCoordinates: true, honorActualText: false,
@@ -41,7 +45,7 @@ internal static partial class DocxInlineCompositionTests
         PdfPage[] Render(DocxDocument source, List<OoxPdfDiagnostic> messages) =>
             renderer.RenderPagesAsync(source, messages.Add, default).ToBlockingEnumerable().ToArray();
 
-        static DocxDocument Read(bool fit, bool leadingParagraph = true, bool leadingDeletion = false) =>
+        static DocxDocument Read(bool fit, bool leadingParagraph = true, bool leadingDeletion = false, bool bookmarkLeadingParagraph = false) =>
             ReadMutation("Composition/composed-nested-navigation-report", mode, false, false, (xml, w, m) =>
             {
                 var paragraph = xml.Descendants(w + "tc").SelectMany(cell => cell.Elements(w + "p")).Single(p =>
@@ -50,7 +54,16 @@ internal static partial class DocxInlineCompositionTests
                 TestAssert.Equal(2, paragraph.Ancestors(w + "tbl").Count());
                 TestAssert.Equal(1, paragraph.Parent!.Elements(w + "p").Count());
                 if (fit) paragraph.Parent!.Element(w + "tcPr")!.Add(new XElement(w + "tcFitText"));
-                if (leadingParagraph) paragraph.AddBeforeSelf(new XElement(w + "p"));
+                if (leadingParagraph)
+                {
+                    var first = new XElement(w + "p");
+                    paragraph.AddBeforeSelf(first);
+                    if (bookmarkLeadingParagraph)
+                    {
+                        first.AddBeforeSelf(new XElement(w + "bookmarkStart", new XAttribute(w + "id", "705"), new XAttribute(w + "name", "CellFitMark")));
+                        first.AddAfterSelf(new XElement(w + "bookmarkEnd", new XAttribute(w + "id", "705")));
+                    }
+                }
                 if (leadingDeletion) paragraph.Parent!.Element(w + "tcPr")!.AddAfterSelf(new XElement(w + "del",
                     new XAttribute(w + "id", "72"), new XAttribute(w + "author", "Public author"), new XElement(w + "p")));
             });
