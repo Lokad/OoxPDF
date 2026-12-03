@@ -594,13 +594,15 @@ internal static partial class PptxImagesTests
             var shadow = page.Images[0].Image;
             byte[] alpha = InflateShadowAlpha(shadow);
             TestAssert.True(shadow.Width <= 2048 && shadow.Height <= 2048, "Polygon shadows retain existing raster bounds.");
-            TestAssert.Equal((byte)255, SampleShadowAlpha(shadow, alpha, .5d, .5d));
             TestAssert.Contains("144 376 20 20 re f*", NormalizeGeometryContent(page.Content));
             if (i == 0)
             {
+                TestAssert.True(SampleShadowAlpha(shadow, alpha, .5d, .5d) is > 0 and < 255,
+                    "The center falls on the triangle's diagonal and keeps partial shadow paint.");
                 TestAssert.Equal((byte)255, SampleShadowAlpha(shadow, alpha, .1d, .2d));
                 TestAssert.Equal((byte)0, SampleShadowAlpha(shadow, alpha, .9d, .2d));
             }
+            else TestAssert.Equal((byte)255, SampleShadowAlpha(shadow, alpha, .5d, .5d));
         }
     }
 
