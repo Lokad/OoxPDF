@@ -120,7 +120,7 @@ internal sealed partial class DocxReader
 
     private static DocxCounterFormat? ResolveCounterFormat(string? instruction, DocxFieldKind kind)
     {
-        // Recognize one Roman switch and the optional MERGEFORMAT. Other
+        // Recognize one numeric format switch and the optional MERGEFORMAT. Other
         // switch sets retain the existing field result and formatting policy.
         ReadOnlySpan<char> code = instruction.AsSpan();
         int switchIndex = code.IndexOf('\\');
@@ -149,6 +149,7 @@ internal sealed partial class DocxReader
             {
                 "ROMAN" or "Roman" => DocxCounterFormat.RomanUpper,
                 "roman" => DocxCounterFormat.RomanLower,
+                _ when kind == DocxFieldKind.Page && token.Equals("ArabicDash", StringComparison.OrdinalIgnoreCase) => DocxCounterFormat.NumberInDash,
                 _ when token.Equals("Arabic", StringComparison.OrdinalIgnoreCase) => DocxCounterFormat.Decimal,
                 _ => null
             };

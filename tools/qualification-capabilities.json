@@ -2905,7 +2905,8 @@
   ],
   "docx-empty-field-results": [
     "=DocxDynamicFieldRomanSwitchesUpdateFooterTableCounters",
-    "=DocxFieldInstructionSplitRomanSwitchKeepsPublishedOwner",
+    "=DocxFieldInstructionSplitNumericSwitchKeepsPublishedOwner",
+    "=DocxDashedSectionNumbersKeepInheritedFooterAndPhysicalPageOwners",
     "=DocxComplexCounterReferencesFollowDeletedParagraphMarks",
     "=DocxComplexCountersKeepCachedTextAtFlowBoundaries",
     "=DocxComplexCountersOwnStoredResultsAcrossAuthoredParagraphs",

@@ -6,7 +6,7 @@ namespace Lokad.OoxPdf.Docx;
 [Flags]
 internal enum DocxCounterDependencies { None = 0, PageNumber = 1, PageCount = 2 }
 
-internal enum DocxCounterFormat { Decimal, RomanUpper, RomanLower, AlphabeticUpper, AlphabeticLower }
+internal enum DocxCounterFormat { Decimal, RomanUpper, RomanLower, AlphabeticUpper, AlphabeticLower, NumberInDash }
 
 // PAGE uses the section's numbering. Layout geometry and navigation use the
 // one-based physical ordinal, even when the two values differ.
@@ -98,6 +98,7 @@ internal static class DocxFieldText
         (>= 1 and <= 3999, DocxCounterFormat.RomanLower) => OoxNumbering.ToRomanUpper((int)value).ToLowerInvariant(),
         (>= 1 and <= MaxAlphabeticFolio, DocxCounterFormat.AlphabeticUpper) => OoxNumbering.ToRepeatedAlphabetic((int)value, upper: true),
         (>= 1 and <= MaxAlphabeticFolio, DocxCounterFormat.AlphabeticLower) => OoxNumbering.ToRepeatedAlphabetic((int)value, upper: false),
+        (_, DocxCounterFormat.NumberInDash) => string.Create(CultureInfo.InvariantCulture, $"- {value} -"),
         _ => value.ToString(CultureInfo.InvariantCulture)
     };
 
@@ -114,6 +115,7 @@ internal static class DocxFieldText
         DocxCounterFormat.RomanLower => "cdilmvx",
         DocxCounterFormat.AlphabeticUpper => "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
         DocxCounterFormat.AlphabeticLower => "abcdefghijklmnopqrstuvwxyz",
+        DocxCounterFormat.NumberInDash => "-",
         _ => string.Empty
     };
 }

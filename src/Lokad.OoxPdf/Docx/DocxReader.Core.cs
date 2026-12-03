@@ -679,6 +679,7 @@ internal sealed partial class DocxReader
                 "lowerRoman" => DocxCounterFormat.RomanLower,
                 "upperLetter" => DocxCounterFormat.AlphabeticUpper,
                 "lowerLetter" => DocxCounterFormat.AlphabeticLower,
+                "numberInDash" => DocxCounterFormat.NumberInDash,
                 _ => DocxCounterFormat.Decimal
             }
             : DocxCounterFormat.Decimal;

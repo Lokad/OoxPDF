@@ -173,6 +173,9 @@ internal static class DocxSectionNavigationTests
     public static void DocxAlphabeticSectionNumbersKeepInheritedFooterAndPhysicalPageOwners() =>
         CheckFormattedSectionNumbers(("lowerLetter", 28, "bb"), ("upperLetter", 52, "ZZ"));
 
+    public static void DocxDashedSectionNumbersKeepInheritedFooterAndPhysicalPageOwners() =>
+        CheckFormattedSectionNumbers(("decimal", 3, "3"), ("numberInDash", 21, "- 21 -"));
+
     public static void DocxAlphabeticPageFieldsKeepRepeatedFolioLengthBounded()
     {
         var field = new DocxTextRun("{PAGE}", 11, null, false, false, false, null, null)

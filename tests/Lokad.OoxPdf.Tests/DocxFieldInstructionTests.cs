@@ -739,7 +739,7 @@ internal static class DocxFieldInstructionTests
         TestAssert.True(closed.FieldReferences.Single().UsesPlaceholder, "The closed field retains its dynamic identity.");
     }
 
-    public static void DocxFieldInstructionSplitRomanSwitchKeepsPublishedOwner()
+    public static void DocxFieldInstructionSplitNumericSwitchKeepsPublishedOwner()
     {
         foreach (var mode in Modes)
         foreach ((string switchText, bool locked, string expected) in new[]
@@ -750,7 +750,9 @@ internal static class DocxFieldInstructionTests
             (@"\* rOmAn", false, "4"),
             (@"\* ROMAN \* roman", false, "4"),
             (@"\* ROMAN \* Ordinal", false, "4"),
-            (@"\* ROMAN", true, "stored")
+            (@"\* ROMAN", true, "stored"),
+            (@"\* ArabicDash", false, "- 4 -"),
+            (@"\* ArabicDash", true, "stored")
         })
         {
             var field = Field([" PAGE ", @"\* MERGEFORMAT ", switchText + " "], "stored").ToArray();
