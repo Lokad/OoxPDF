@@ -122,14 +122,15 @@ internal sealed partial class PptxRenderer
     {
         return Math.Max(0d, ringRightUnshrunk - legendBoxLeft + PptxChartMetricRules.DoughnutExplodedLegendClearance);
     }
-    private static ChartLayout GetPolarChartLayout(PptxDocument document, ShapeBounds bounds, PptxSceneChart sceneChart)
+    private static ChartLayout GetPolarChartLayout(PptxDocument document, ShapeBounds bounds, PptxSceneChart sceneChart,
+        bool hasLegendEntries)
     {
         ChartFrameBox frame = GetChartFrameBox(document, bounds);
         ChartPlotBox defaultPlotBox = new(frame.X, frame.Y, frame.Width, frame.Height);
         bool manual = TryBuildManualPlotLayout(sceneChart.PlotAreaLayout, frame, defaultPlotBox, out ChartPlotLayout manualPlotLayout);
         ChartPlotBox plot = manual ? manualPlotLayout.PlotBox : defaultPlotBox;
         return new ChartLayout(frame, new ChartLayoutBox(plot.X, plot.Y, plot.Width, plot.Height), plot,
-            manual, sceneChart.Title.Text, ReadSceneChartLegendLayout(sceneChart));
+            manual, sceneChart.Title.Text, hasLegendEntries ? ReadSceneChartLegendLayout(sceneChart) : ChartLegendLayout.Hidden);
     }
 
     private static ChartLayout GetAutomaticPolarFrame(ChartLayout source) => source with

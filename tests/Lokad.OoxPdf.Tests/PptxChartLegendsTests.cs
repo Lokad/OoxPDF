@@ -163,12 +163,20 @@ internal static partial class PptxChartLegendsTests
 
             var clear = Entry(0, TextProperties("<a:noFill/>"));
             PdfPage selective = Render(plot, clear);
-            var text = DocxCommentsTests.ReadEmbeddedGlyphTextShows(selective, usePageCoordinates: false,
-                fontResourceFilter: name => name.StartsWith("CL", StringComparison.Ordinal));
-            TestAssert.Equal("South", string.Concat(text.Select(show => show.Text)).Replace(" ", ""));
+            TestAssert.Equal("South", ReadLegendText(selective));
+
+            var delete = Entry(0, "<c:delete val='1'/>");
+            PdfPage reduced = Render(plot, delete + Entry(1, white));
+            TestAssert.Equal("South", ReadLegendText(reduced));
+            TestAssert.True(Regex.IsMatch(reduced.Content, @"(?m)^BT\r?\n1 g\r?$"),
+                "The surviving label keeps the paint authored for its original slot.");
+            TestAssert.Equal(Render(plot, includeLegend: false).Content,
+                Render(plot, delete + Entry(1, "<c:delete/>")).Content);
+            TestAssert.Equal(control.Content, Render(plot, Entry(0, "<c:delete val='0'/>") +
+                Entry(8, "<c:delete val='1'/>"), legendText: white).Content);
 
             PdfPage sparse = Render(plot, secondIndex: 2);
-            TestAssert.Equal(sparse.Content, Render(plot, clear, secondIndex: 2).Content);
+            TestAssert.Equal(sparse.Content, Render(plot, clear + Entry(2, "<c:delete/>"), secondIndex: 2).Content);
         }
 
         static string TextProperties(string paint) =>
@@ -176,8 +184,17 @@ internal static partial class PptxChartLegendsTests
 
         static string Entry(int index, string text) => $"<c:legendEntry><c:idx val='{index}'/>{text}</c:legendEntry>";
 
-        PdfPage Render(string plot, string entries = "", string legendText = "", int secondIndex = 1)
+        static string ReadLegendText(PdfPage page) => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(
+            page, usePageCoordinates: false, fontResourceFilter: name => name.StartsWith("CL", StringComparison.Ordinal))
+            .Select(show => show.Text)).Replace(" ", "");
+
+        PdfPage Render(string plot, string entries = "", string legendText = "", int secondIndex = 1, bool includeLegend = true)
         {
+            string legend = includeLegend ? $$"""
+                <c:legend><c:legendPos val="b"/>{{entries}}<c:overlay val="0"/>
+                  <c:spPr><a:solidFill><a:srgbClr val="000000"/></a:solidFill></c:spPr>{{legendText}}
+                </c:legend>
+                """ : "";
             string chart = $$"""
                 <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
                               xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
@@ -189,9 +206,7 @@ internal static partial class PptxChartLegendsTests
                       <c:val><c:numLit><c:pt idx="0"><c:v>2</c:v></c:pt>
                         <c:pt idx="{{secondIndex}}"><c:v>4</c:v></c:pt></c:numLit></c:val>
                     </c:ser></c:{{plot}}></c:plotArea>
-                    <c:legend><c:legendPos val="b"/>{{entries}}<c:overlay val="0"/>
-                      <c:spPr><a:solidFill><a:srgbClr val="000000"/></a:solidFill></c:spPr>{{legendText}}
-                    </c:legend>
+                    {{legend}}
                   </c:chart>
                 </c:chartSpace>
                 """;

@@ -12,9 +12,7 @@ internal sealed partial class PptxRenderer
     private static bool ApplySeriesLegendEntryOverrides(PptxSceneChart chart, List<ChartLegendEntry> entries,
         PptxSceneChartPlot? scatterPlot, CancellationToken cancellationToken)
     {
-        var deletions = chart.Legend.DeletedEntryIndices;
-        var textPaints = chart.Legend.EntryTextPaints;
-        if (deletions is null && textPaints is null) return false;
+        if (chart.Legend.DeletedEntryIndices is null && chart.Legend.EntryTextPaints is null) return false;
 
         // PowerPoint writes the completed legend's display slot. Mixed plots
         // assemble bar, line and independently placed scatter groups in that order.
@@ -48,22 +46,24 @@ internal sealed partial class PptxRenderer
             }
         }
 
-        if (sourceCount != entries.Count) return false;
-        ApplyLegendEntryTextPaint(entries, textPaints, cancellationToken);
-
-        int slot = 0;
-        return deletions is not null && entries.RemoveAll(_ => deletions.Contains(slot++)) != 0;
+        return sourceCount == entries.Count && ApplyLegendEntryOverrides(entries, chart.Legend, cancellationToken);
     }
 
-    private static void ApplyLegendEntryTextPaint(List<ChartLegendEntry> entries,
-        IReadOnlyDictionary<int, (RgbColor Color, double Alpha)>? paints, CancellationToken cancellationToken)
+    private static bool ApplyLegendEntryOverrides(List<ChartLegendEntry> entries,
+        PptxSceneChartLegend legend, CancellationToken cancellationToken)
     {
-        if (paints is null) return;
-        foreach (var (index, paint) in paints)
+        // Paint uses the original display slot before deletions compact the legend.
+        if (legend.EntryTextPaints is { } paints)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (index < entries.Count) entries[index] = entries[index] with { TextPaint = paint };
+            foreach (var (index, paint) in paints)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (index < entries.Count) entries[index] = entries[index] with { TextPaint = paint };
+            }
         }
+
+        int slot = 0;
+        return legend.DeletedEntryIndices is { } deletions && entries.RemoveAll(_ => deletions.Contains(slot++)) != 0;
     }
 
     private static IReadOnlyList<ChartLegendEntry> BuildFillLegendEntries(PptxTheme theme, PptxColorMap colorMap, ChartColorPalette chartPalette, PptxSceneChartPlot plot, IReadOnlyList<ChartSeriesFill?> seriesFills, IReadOnlyList<ChartSeriesStroke?>? seriesStrokes, int paletteOffset, ChartWorkbookData? workbook, bool reverseOrder = false)
@@ -106,7 +106,7 @@ internal sealed partial class PptxRenderer
         ChartColorPalette chartPalette, PptxSceneChartPlot plot, IReadOnlyDictionary<int, ChartSeriesFill> pointFills,
         ChartWorkbookData? workbook, bool plotVisibleOnly, int valuePointCount, IEnumerable<int> valuePointIndices,
         Func<int, ChartSeriesFill>? resolveFill = null, Func<int, ChartSeriesStroke?>? resolveStroke = null,
-        IReadOnlyDictionary<int, (RgbColor Color, double Alpha)>? entryTextPaints = null,
+        PptxSceneChartLegend? authoredLegend = null,
         CancellationToken cancellationToken = default)
     {
         IReadOnlyList<ChartIndexedTextPoint> points = ReadSharedCategoryLabels(plot, workbook, plotVisibleOnly)
@@ -147,9 +147,9 @@ internal sealed partial class PptxRenderer
             entries.Add(new ChartLegendEntry(string.Empty, valueFill, resolveStroke?.Invoke(valueIndex), null, IsSeriesKey: false, LineHidden: false));
         }
 
-        // A category index identifies the same caption as its display slot in this order.
-        if (indicesMatchDisplaySlots)
-            ApplyLegendEntryTextPaint(entries, entryTextPaints, cancellationToken);
+        // A category index identifies the same legend entry as its display slot in this order.
+        if (indicesMatchDisplaySlots && authoredLegend is not null)
+            ApplyLegendEntryOverrides(entries, authoredLegend, cancellationToken);
         return entries;
     }
 

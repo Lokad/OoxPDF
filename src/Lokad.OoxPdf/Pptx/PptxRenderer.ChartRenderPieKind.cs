@@ -43,13 +43,13 @@ internal sealed partial class PptxRenderer
                     ReadSceneSeriesDataLabelOptions(sceneChart, piePlot),
                     seriesIndex: 0);
                 ChartPolarPointOptions polarPoints = ReadSceneChartPolarPointOptions(piePlot, workbook);
-                ChartLayout sourceLayout = GetPolarChartLayout(document, bounds, sceneChart);
+                IReadOnlyList<ChartLegendEntry> legendEntries = BuildCategoryFillLegendEntries(theme, colorMap, chartPalette,
+                    piePlot, polarPoints.PointFills, workbook, plotVisibleOnly, pieSlices.Count, pieSlices.Select(slice => slice.Index),
+                    authoredLegend: sceneChart.Legend, cancellationToken: context.CancellationToken);
+                ChartLayout sourceLayout = GetPolarChartLayout(document, bounds, sceneChart, legendEntries.Count != 0);
                 ChartFrameBox frame = sourceLayout.Frame;
                 ChartLegendLayout legend = sourceLayout.Legend;
                 ChartPlotBox plotBox = sourceLayout.PlotBox;
-                IReadOnlyList<ChartLegendEntry> legendEntries = BuildCategoryFillLegendEntries(theme, colorMap, chartPalette,
-                    piePlot, polarPoints.PointFills, workbook, plotVisibleOnly, pieSlices.Count, pieSlices.Select(slice => slice.Index),
-                    entryTextPaints: sceneChart.Legend.EntryTextPaints, cancellationToken: context.CancellationToken);
                 ChartTextStyle legendStyle = ReadSceneChartLegendTextStyle(theme, sceneChart);
                 var prepared = await PreparePolarChartLayoutAsync(ChartPolarKind.Pie, sourceLayout, theme, sceneChart,
                     legendEntries, legendStyle, fontResolver, context).ConfigureAwait(false);
@@ -132,15 +132,15 @@ internal sealed partial class PptxRenderer
                     ReadSceneSeriesDataLabelOptions(sceneChart, doughnutPlot),
                     seriesIndex: 0);
                 ChartDoughnutPlotOptions doughnutOptions = ReadSceneChartDoughnutOptions(doughnutPlot, workbook);
-                ChartLayout sourceLayout = GetPolarChartLayout(document, bounds, sceneChart);
+                ChartPolarPointOptions polarPoints = doughnutOptions.PolarPoints;
+                IReadOnlyList<ChartLegendEntry> doughnutLegendEntries = BuildCategoryFillLegendEntries(theme, colorMap, chartPalette,
+                    doughnutPlot, polarPoints.PointFills, workbook, plotVisibleOnly, doughnutSlices.Count, doughnutSlices.Select(slice => slice.Index),
+                    authoredLegend: sceneChart.Legend, cancellationToken: context.CancellationToken);
+                ChartLayout sourceLayout = GetPolarChartLayout(document, bounds, sceneChart, doughnutLegendEntries.Count != 0);
                 ChartFrameBox frame = sourceLayout.Frame;
                 ChartLegendLayout legend = sourceLayout.Legend;
                 ChartPlotBox plotBox = sourceLayout.PlotBox;
                 RenderChartAreaStyle(graphics, document, bounds, sceneChart);
-                ChartPolarPointOptions polarPoints = doughnutOptions.PolarPoints;
-                IReadOnlyList<ChartLegendEntry> doughnutLegendEntries = BuildCategoryFillLegendEntries(theme, colorMap, chartPalette,
-                    doughnutPlot, polarPoints.PointFills, workbook, plotVisibleOnly, doughnutSlices.Count, doughnutSlices.Select(slice => slice.Index),
-                    entryTextPaints: sceneChart.Legend.EntryTextPaints, cancellationToken: context.CancellationToken);
                 ChartTextStyle doughnutLegendStyle = ReadSceneChartLegendTextStyle(theme, sceneChart);
                 var prepared = await PreparePolarChartLayoutAsync(ChartPolarKind.Doughnut, sourceLayout, theme, sceneChart,
                     doughnutLegendEntries, doughnutLegendStyle, fontResolver, context).ConfigureAwait(false);
