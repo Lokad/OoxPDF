@@ -144,6 +144,13 @@ internal static partial class PptxImagesTests
             TestAssert.Equal(inherited.Content, equivalent.Content);
             AssertPictureFrame(equivalent, 72);
         }
+        PdfPage emptyTransform = Render("42", null, editTransform: transform => transform.ReplaceWith(new XElement(a + "xfrm")));
+        TestAssert.Equal(inherited.Content, emptyTransform.Content);
+        AssertPictureFrame(emptyTransform, 72);
+        AssertNoPicture(Render("43", null, editTransform: transform => transform.ReplaceWith(new XElement(a + "xfrm"))));
+        AssertNoPicture(Render("42", null, editTransform: transform => transform.Element(a + "ext")!.Remove()));
+        AssertNoPicture(Render("42", null, editTransform: transform =>
+            transform.ReplaceWith(new XElement(a + "xfrm", new XAttribute("rot", 5400000)))));
         AssertPictureFrame(Render("42", 1143000), 90);
         AssertNoPicture(Render("43", null));
         AssertNoPicture(Render("invalid", null, "0"));
@@ -151,7 +158,8 @@ internal static partial class PptxImagesTests
         AssertNoPicture(Render("4294967295", null, "4294967295"));
         AssertNoPicture(Render(null, null, "0", hasSlidePlaceholder: false));
 
-        PdfPage Render(string? placeholderIndex, int? localX, string? layoutIndex = "42", bool hasSlidePlaceholder = true)
+        PdfPage Render(string? placeholderIndex, int? localX, string? layoutIndex = "42", bool hasSlidePlaceholder = true,
+            Action<XElement>? editTransform = null)
         {
             var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
             XDocument slide = ReadXml(slidePart);
@@ -169,6 +177,8 @@ internal static partial class PptxImagesTests
             parts[layoutPart] = TestFixtures.Utf8(layout.ToString());
             if (localX is { } x)
                 transform.Element(a + "off")!.SetAttributeValue("x", x);
+            else if (editTransform is not null)
+                editTransform(transform);
             else
                 transform.Remove();
             parts[slidePart] = TestFixtures.Utf8(slide.ToString());

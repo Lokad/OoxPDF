@@ -217,8 +217,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   Shape-local stretched picture fills honor `rotWithShape="0"` at quarter
   and half turns. The clip rotates with the shape while the fill keeps its
   orientation in the enclosing frame.
-- A picture without its own transform can use the frame from its matching
-  indexed slide-layout placeholder. A slide shape with a local fill and no
+- A picture with an omitted or empty transform can use the frame from its
+  matching indexed slide-layout placeholder. A slide shape with a local fill and no
   transform can paint in its inherited placeholder frame. Grouped shapes
   honor inherited solid fill and explicit no-fill. Two explicitly zero child
   extents use unit scale and preserve the group's position, rotation and flip.
