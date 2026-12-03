@@ -38,9 +38,9 @@ internal static partial class PptxAuthoredColorTests
 
     public static void PptxPercentageColorsAndCropsKeepTypedSourceSemantics()
     {
-        TestAssert.Equal(new RgbColor(188, 137, 0), ReadScRgbColor("<a:scrgbClr r=\"50%\" g=\"25%\" b=\"0%\"/>").Color);
-        TestAssert.Equal(new RgbColor(0, 255, 0), ReadScRgbColor("<a:hslClr hue=\"7200000\" sat=\"100%\" lum=\"50%\"/>").Color);
-        TestAssert.Equal(new RgbColor(0, 0, 188), ReadScRgbColor("<a:srgbClr val=\"0000FF\"><a:shade val=\"50%\"/></a:srgbClr>").Color);
+        TestAssert.Equal(new RgbColor(188, 137, 0), ReadColor("<a:scrgbClr r=\"50%\" g=\"25%\" b=\"0%\"/>").Color);
+        TestAssert.Equal(new RgbColor(0, 255, 0), ReadColor("<a:hslClr hue=\"7200000\" sat=\"100%\" lum=\"50%\"/>").Color);
+        TestAssert.Equal(new RgbColor(0, 0, 188), ReadColor("<a:srgbClr val=\"0000FF\"><a:shade val=\"50%\"/></a:srgbClr>").Color);
         XNamespace a = OoxNamespaces.DrawingNamespace;
         XNamespace p = OoxNamespaces.PresentationNamespace;
         var picture = new XElement(p + "pic", new XElement(p + "blipFill",
@@ -79,7 +79,7 @@ internal static partial class PptxAuthoredColorTests
             ("<a:alpha val=\"bad\"/>", 1d)
         })
         {
-            var color = ReadScRgbColor("<a:srgbClr val=\"FF0000\">" + transforms + "</a:srgbClr>");
+            var color = ReadColor("<a:srgbClr val=\"FF0000\">" + transforms + "</a:srgbClr>");
             TestAssert.Equal(new RgbColor(255, 0, 0), color.Color);
             TestAssert.Equal(expected, color.Alpha);
         }

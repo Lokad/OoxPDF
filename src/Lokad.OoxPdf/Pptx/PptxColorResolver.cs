@@ -211,6 +211,10 @@ internal static class PptxColorResolver
                     green = 255d - green;
                     blue = 255d - blue;
                     break;
+                case "lum" when transform.Name.Namespace == DrawingNamespace &&
+                    OoxXml.TryParsePercentage((string?)transform.Attribute("val"), out double luminance):
+                    (red, green, blue) = SetLuminance(red, green, blue, luminance);
+                    break;
                 case "lumMod":
                     red *= value;
                     green *= value;
@@ -255,6 +259,26 @@ internal static class PptxColorResolver
         // transforms so authored order is preserved without intermediate rounding.
         static double TransformLinearLight(double channel, double scale, double offset) =>
             255d * LinearLightColor.ToSrgb(LinearLightColor.ToLinear(channel) * scale + offset);
+    }
+
+    private static (double Red, double Green, double Blue) SetLuminance(double red, double green, double blue, double luminance)
+    {
+        red = Math.Clamp(red, 0d, 255d);
+        green = Math.Clamp(green, 0d, 255d);
+        blue = Math.Clamp(blue, 0d, 255d);
+        double maximum = Math.Max(red, Math.Max(green, blue));
+        double minimum = Math.Min(red, Math.Min(green, blue));
+        double target = 255d * Math.Clamp(luminance, 0d, 1d);
+        if (maximum == minimum)
+        {
+            return (target, target, target);
+        }
+
+        // Keep hue and saturation by preserving the channel offsets relative to the HSL range.
+        double midpoint = (maximum + minimum) / 2d;
+        double scale = Math.Min(target, 255d - target) / Math.Min(midpoint, 255d - midpoint);
+        return (target + (red - midpoint) * scale,
+            target + (green - midpoint) * scale, target + (blue - midpoint) * scale);
     }
 
     private static byte ReadLinearChannelByte(XElement element, string attributeName)

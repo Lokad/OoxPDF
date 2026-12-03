@@ -12,6 +12,25 @@ internal static partial class PptxAuthoredColorTests
 
     public static void PptxAuthoredTintShadeShapesMatchOfficeAndPreserveOrder() => Check("Shapes");
 
+    public static void PptxAbsoluteLuminancePreservesHueSaturationAndAlpha()
+    {
+        foreach (var (source, transforms, expected) in new[]
+        {
+            ("FFFFFF", "<a:lum val=\"0\"/>", "000000"),
+            ("000000", "<a:lum val=\"100%\"/>", "FFFFFF"),
+            ("800040", "<a:lum val=\"40000\"/>", "CC0066"),
+            ("336699", "<a:lum val=\"60%\"/>", "6699CC"),
+            ("336699", "<a:lum val=\"0\"/><a:inv/>", "FFFFFF"),
+            ("336699", "<a:inv/><a:lum val=\"0\"/>", "000000"),
+            ("336699", "<a:lum/>", "336699"),
+        })
+        {
+            var actual = ReadColor($"<a:srgbClr val=\"{source}\">{transforms}<a:alpha val=\"40000\"/></a:srgbClr>");
+            var literal = ReadColor($"<a:srgbClr val=\"{expected}\"><a:alpha val=\"40000\"/></a:srgbClr>");
+            TestAssert.Equal(literal, actual);
+        }
+    }
+
     private static void Check(string kind)
     {
         string directory = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "AuthoredColorTransforms"));

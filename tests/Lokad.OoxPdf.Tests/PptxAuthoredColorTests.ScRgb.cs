@@ -18,25 +18,25 @@ internal static partial class PptxAuthoredColorTests
             (long.MinValue, (byte)0), (long.MaxValue, (byte)255) })
         {
             string value = channel.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var actual = ReadScRgbColor($"<a:scrgbClr r=\"{value}\" g=\"{value}\" b=\"{value}\"/>");
+            var actual = ReadColor($"<a:scrgbClr r=\"{value}\" g=\"{value}\" b=\"{value}\"/>");
             TestAssert.Equal(new RgbColor(expected, expected, expected), actual.Color);
             TestAssert.Equal(1d, actual.Alpha);
         }
-        TestAssert.Equal(new RgbColor(188, 137, 0), ReadScRgbColor("<a:scrgbClr r=\"50000\" g=\"25000\" b=\"0\"/>").Color);
-        TestAssert.Equal(new RgbColor(0, 0, 255), ReadScRgbColor("<a:scrgbClr r=\"bad\" b=\"100000\"/>").Color);
+        TestAssert.Equal(new RgbColor(188, 137, 0), ReadColor("<a:scrgbClr r=\"50000\" g=\"25000\" b=\"0\"/>").Color);
+        TestAssert.Equal(new RgbColor(0, 0, 255), ReadColor("<a:scrgbClr r=\"bad\" b=\"100000\"/>").Color);
     }
 
     public static void PptxScRgbPreservesAlphaAndExistingTransformOrder()
     {
-        var actual = ReadScRgbColor("<a:scrgbClr r=\"50000\" g=\"25000\" b=\"0\"><a:alpha val=\"40000\"/><a:lumMod val=\"50000\"/></a:scrgbClr>");
+        var actual = ReadColor("<a:scrgbClr r=\"50000\" g=\"25000\" b=\"0\"><a:alpha val=\"40000\"/><a:lumMod val=\"50000\"/></a:scrgbClr>");
         TestAssert.Equal(new RgbColor(94, 68, 0), actual.Color);
         TestAssert.Equal(.4d, actual.Alpha);
         foreach (string transforms in new[] {
             "<a:tint val=\"35000\"/><a:shade val=\"60000\"/>",
             "<a:shade val=\"60000\"/><a:tint val=\"35000\"/>" })
         {
-            var linear = ReadScRgbColor("<a:scrgbClr r=\"50000\" g=\"25000\" b=\"0\">" + transforms + "</a:scrgbClr>");
-            var encoded = ReadScRgbColor("<a:srgbClr val=\"BC8900\">" + transforms + "</a:srgbClr>");
+            var linear = ReadColor("<a:scrgbClr r=\"50000\" g=\"25000\" b=\"0\">" + transforms + "</a:scrgbClr>");
+            var encoded = ReadColor("<a:srgbClr val=\"BC8900\">" + transforms + "</a:srgbClr>");
             TestAssert.Equal(encoded, linear);
         }
     }
@@ -67,7 +67,7 @@ internal static partial class PptxAuthoredColorTests
         TestAssert.Equal(encoded.Content, linear.Content);
     }
 
-    private static (RgbColor Color, double Alpha) ReadScRgbColor(string color)
+    private static (RgbColor Color, double Alpha) ReadColor(string color)
     {
         var source = XElement.Parse("<a:solidFill xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">" + color + "</a:solidFill>");
         TestAssert.True(PptxColorResolver.TryReadSolidColorWithAlpha(source, PptxTheme.Empty, out var rgb, out double alpha),
