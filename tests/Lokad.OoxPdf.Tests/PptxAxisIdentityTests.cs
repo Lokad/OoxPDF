@@ -12,6 +12,60 @@ internal static class PptxAxisIdentityTests
 {
     private static readonly XNamespace C = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 
+    public static void PptxNonstackedColumnLabelsRespectAuthoredValueLimits()
+    {
+        byte[] source = File.ReadAllBytes(TestFixtures.PublicCasePath("pptx-ladder-11-chart-data-label-legend-keys-probe.pptx"));
+        TestAssert.Equal("CEE3A9B2E3DCDA71822AD212388C4935196CE179A99BF31D75668A7736664E6A",
+            Convert.ToHexString(SHA256.HashData(source)));
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        var demandColor = new RgbColor(68, 114, 196);
+        foreach (var (bound, limit, point, outside, boundary) in new[]
+        {
+            ("max", 11, 3, "12", "11"),
+            ("min", 5, 0, "4", "5")
+        })
+        {
+            PdfPage show = RenderVariant("1");
+            PdfPage hide = RenderVariant("false");
+            PdfPage deleted = RenderVariant("1", delete: true);
+            TestAssert.Equal(deleted.Content, hide.Content);
+            if (point == 3)
+                TestAssert.Equal(show.Content, RenderVariant(null).Content);
+
+            string[] shownLabels = PointLabels(show);
+            string[] hiddenLabels = PointLabels(hide);
+            TestAssert.Equal(8, shownLabels.Length);
+            TestAssert.Equal(7, hiddenLabels.Length);
+            TestAssert.True(hiddenLabels.Contains(boundary) && shownLabels.Contains(outside) &&
+                hiddenLabels.SequenceEqual(shownLabels.Where(label => label != outside)),
+                "Only the out-of-range point label is suppressed. A point on the limit still has a label.");
+            var shownPaints = PptxChartPaletteTests.ReadColoredPaints(show.Content).ToArray();
+            var hiddenPaints = PptxChartPaletteTests.ReadColoredPaints(hide.Content).ToArray();
+            TestAssert.Equal(shownPaints.Length - 1, hiddenPaints.Length);
+            TestAssert.Equal(shownPaints.Count(color => color == demandColor) - 1,
+                hiddenPaints.Count(color => color == demandColor));
+            PdfContentValidator.ValidatePage(hide, 0, default);
+
+            PdfPage RenderVariant(string? flag, bool delete = false) => Render(source, xml =>
+            {
+                XElement chart = xml.Root!.Element(C + "chart")!;
+                XElement showOutside = chart.Element(C + "showDLblsOverMax")!;
+                if (flag is null) showOutside.Remove();
+                else showOutside.SetAttributeValue("val", flag);
+                XElement plot = chart.Element(C + "plotArea")!;
+                plot.Element(C + "valAx")!.Element(C + "scaling")!.Element(C + bound)!.SetAttributeValue("val", limit);
+                if (delete)
+                    plot.Element(C + "barChart")!.Elements(C + "ser").First().Element(C + "dLbls")!.AddFirst(
+                        new XElement(C + "dLbl", new XElement(C + "idx", new XAttribute("val", point)),
+                            new XElement(C + "delete", new XAttribute("val", 1))));
+            }, resolver).Page;
+        }
+
+        static string[] PointLabels(PdfPage page) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
+            usePageCoordinates: false, fontResourceFilter: name => name.StartsWith("CLD", StringComparison.Ordinal))
+            .Select(show => show.Text).ToArray();
+    }
+
     public static void PptxChartAxisNumericSpellingsPreserveScaleAndGeometry()
     {
         string cases = Cases();

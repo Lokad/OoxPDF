@@ -58,7 +58,8 @@ internal readonly record struct PptxSceneChartExternalData
 internal readonly record struct PptxSceneChartOptions(
     bool? Date1904,
     bool? PlotVisibleOnly,
-    PptxSceneChartDisplayBlanksAs DisplayBlanksAsKind);
+    PptxSceneChartDisplayBlanksAs DisplayBlanksAsKind,
+    bool HideDataLabelsOutsideValueAxis);
 
 internal enum PptxSceneChartDisplayBlanksAs
 {

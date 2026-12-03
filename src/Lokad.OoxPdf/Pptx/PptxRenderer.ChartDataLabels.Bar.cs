@@ -119,6 +119,8 @@ internal sealed partial class PptxRenderer
         List<ChartTextRunLink>? labelLinks = chart?.Relationships is null ? null : new List<ChartTextRunLink>();
         bool stacked = IsStackedChartGrouping(grouping);
         bool percentStacked = IsPercentStackedChartGrouping(grouping);
+        bool hideOutOfRangeLabels = !stacked && chart?.Options.HideDataLabelsOutsideValueAxis == true;
+        bool HideLabelForValue(double value) => hideOutOfRangeLabels && (value < extents.Min || value > extents.Max);
         double[] positiveValues = stacked ? new double[categoryCount] : [];
         double[] negativeValues = stacked ? new double[categoryCount] : [];
         BarCategoryTotals[] percentTotals = percentStacked ? ReadPercentBarCategoryTotals(denseValueSeries, categoryCount) : [];
@@ -141,7 +143,7 @@ internal sealed partial class PptxRenderer
                 for (int seriesIndex = 0; seriesIndex < denseValueSeries.Count; seriesIndex++)
                 {
                     IReadOnlyList<double?> values = denseValueSeries[seriesIndex];
-                    if (category >= values.Count || values[category] is not double value)
+                    if (category >= values.Count || values[category] is not double value || HideLabelForValue(value))
                     {
                         continue;
                     }
@@ -251,7 +253,7 @@ internal sealed partial class PptxRenderer
                 for (int seriesIndex = 0; seriesIndex < denseValueSeries.Count; seriesIndex++)
                 {
                     IReadOnlyList<double?> values = denseValueSeries[seriesIndex];
-                    if (category >= values.Count || values[category] is not double value)
+                    if (category >= values.Count || values[category] is not double value || HideLabelForValue(value))
                     {
                         continue;
                     }

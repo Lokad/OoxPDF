@@ -101,7 +101,8 @@ internal sealed partial class PptxSceneBuilder
         return new(
             ReadOptionalChartBoolean(chartSpace, "date1904"),
             ReadOptionalChartBoolean(chart, "plotVisOnly"),
-            ParseChartDisplayBlanksAs(ReadChartElementValue(chart, "dispBlanksAs")));
+            ParseChartDisplayBlanksAs(ReadChartElementValue(chart, "dispBlanksAs")),
+            OoxBoolean.IsXmlFalse(ReadChartElementValue(chart, "showDLblsOverMax"), StringComparison.OrdinalIgnoreCase));
     }
 
     private static IReadOnlyList<PptxSceneChartPlot> ReadChartPlots(XElement? plotArea, PptxTheme theme, PptxColorMap colorMap)
