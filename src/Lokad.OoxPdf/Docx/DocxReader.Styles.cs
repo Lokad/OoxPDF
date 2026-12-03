@@ -387,15 +387,19 @@ internal sealed partial class DocxReader
     private static DocxParagraphIndent ReadParagraphIndent(XElement? properties)
     {
         XElement? indent = properties?.Element(WordprocessingNamespace + "ind");
+        XName hanging = WordprocessingNamespace + "hanging";
+        // On one indentation element, an explicit hanging value owns the first line.
+        bool hasHanging = indent?.Attribute(hanging) is not null;
+        XName firstLine = WordprocessingNamespace + "firstLine";
         return new DocxParagraphIndent(
             ReadLogicalStartTwips(indent),
             ReadLogicalEndTwips(indent),
-            ReadTwipsAttribute(indent, WordprocessingNamespace + "firstLine"),
-            ReadTwipsAttribute(indent, WordprocessingNamespace + "hanging"),
+            hasHanging ? null : ReadTwipsAttribute(indent, firstLine),
+            ReadTwipsAttribute(indent, hanging),
             ReadLogicalStartValue(indent),
             ReadLogicalEndValue(indent),
-            (string?)indent?.Attribute(WordprocessingNamespace + "firstLine"),
-            (string?)indent?.Attribute(WordprocessingNamespace + "hanging"));
+            hasHanging ? null : (string?)indent?.Attribute(firstLine),
+            (string?)indent?.Attribute(hanging));
     }
 
     private static string? ReadAlignmentValue(XElement? properties)

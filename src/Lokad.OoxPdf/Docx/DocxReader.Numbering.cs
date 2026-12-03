@@ -539,7 +539,7 @@ internal sealed partial class DocxReader
     private static DocxNumberingIndent ReadNumberingIndent(XElement level)
     {
         XElement? properties = level.Element(WordprocessingNamespace + "pPr");
-        XElement? indent = properties?.Element(WordprocessingNamespace + "ind");
+        DocxParagraphIndent indent = ReadParagraphIndent(properties);
         XElement? numberingTab = properties
             ?.Element(WordprocessingNamespace + "tabs")
             ?.Elements(WordprocessingNamespace + "tab")
@@ -548,14 +548,14 @@ internal sealed partial class DocxReader
                 "num",
                 StringComparison.OrdinalIgnoreCase));
         return new DocxNumberingIndent(
-            ReadLogicalStartTwips(indent),
-            ReadLogicalEndTwips(indent),
-            ReadTwipsAttribute(indent, WordprocessingNamespace + "firstLine"),
-            ReadTwipsAttribute(indent, WordprocessingNamespace + "hanging"),
+            indent.LeftPoints,
+            indent.RightPoints,
+            indent.FirstLinePoints,
+            indent.HangingPoints,
             ReadTwipsAttribute(numberingTab, WordprocessingNamespace + "pos", allowNegativeMeasure: true),
-            ReadLogicalStartValue(indent),
-            ReadLogicalEndValue(indent),
-            (string?)indent?.Attribute(WordprocessingNamespace + "firstLine"),
-            (string?)indent?.Attribute(WordprocessingNamespace + "hanging"));
+            indent.LeftValue,
+            indent.RightValue,
+            indent.FirstLineValue,
+            indent.HangingValue);
     }
 }

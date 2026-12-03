@@ -77,6 +77,10 @@ internal static partial class PortableRenderingTests
         AssertListIndentPaint(firstLine, Paint(FirstLine, Hanging), "A level first line wins over a styled hanging indent");
         AssertListIndentPaint(reset, Paint(FirstLine, Hanging, Reset), "Direct zero replaces the complete first-line choice");
         AssertListIndentPaint(firstLine, Paint("", FirstLine), "The style supplies a missing level choice");
+        string conflictingIndent = Hanging + " " + FirstLine;
+        AssertListIndentPaint(hanging, Paint(conflictingIndent), "Hanging wins on the same level indent");
+        AssertListIndentPaint(Paint("", Hanging), Paint("", conflictingIndent), "Hanging wins on the same style indent");
+        AssertListIndentPaint(reset, Paint(FirstLine, Hanging, Reset + " " + FirstLine), "Direct hanging zero wins on the same indent");
     }
 
     private static void AssertListIndentPaint(ListIndentPaint[][] expected, ListIndentPaint[][] actual, string rule)
