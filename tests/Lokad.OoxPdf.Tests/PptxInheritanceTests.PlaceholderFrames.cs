@@ -140,12 +140,19 @@ internal static partial class PptxInheritanceTests
             int inheritedX = layoutHasFrame ? 80 : 40;
             PdfPage inherited = RenderPlaceholderFrames(master, layout, PaintedSlide(""));
             PdfPage materialized = RenderPlaceholderFrames(master, layout, PaintedSlide(PlaceholderFrame(inheritedX)));
+            PdfPage emptyTransform = RenderPlaceholderFrames(master, layout, PaintedSlide("<a:xfrm/>"));
 
             AssertPaint(inherited, inheritedX);
             TestAssert.Equal(materialized.Content, inherited.Content);
             TestAssert.Equal(materialized.Annotations.Single(), inherited.Annotations.Single());
+            TestAssert.Equal(inherited.Content, emptyTransform.Content);
+            TestAssert.Equal(inherited.Annotations.Single(), emptyTransform.Annotations.Single());
             AssertPaint(RenderPlaceholderFrames(master, layout, PaintedSlide(PlaceholderFrame(120))), 120);
         }
+
+        PdfPage partial = RenderPlaceholderFrames(master, "", PaintedSlide("<a:xfrm><a:off x='0' y='0'/></a:xfrm>"));
+        TestAssert.DoesNotContain("0 1 0 rg", partial.Content);
+        TestAssert.Equal("INHERITED".Length, PortableRenderingTests.ReadPaintedSourceLabel(partial, "INHERITED").Count);
 
         static string PaintedSlide(string frame) => PlaceholderShape("1", frame, "INHERITED", link: true, fill: "00FF00");
 

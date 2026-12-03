@@ -421,8 +421,7 @@ internal sealed partial class PptxSceneBuilder
             element.Element(PresentationNamespace + "grpSpPr")?
                 .Element(DrawingNamespace + "xfrm") ??
             element.Element(PresentationNamespace + "xfrm");
-        if (element.Name == PresentationNamespace + "pic" &&
-            (transform is null || IsEmptyPictureTransform(transform)))
+        if (element.Name == PresentationNamespace + "pic" && IsAbsentOrEmptyTransform(transform))
         {
             XElement? layoutPlaceholder = PptxPlaceholderMatcher.FindPictureLayoutPlaceholder(element, placeholderSources);
             transform = layoutPlaceholder?.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "xfrm");
@@ -447,11 +446,11 @@ internal sealed partial class PptxSceneBuilder
             transform.Attribute("rot") is { } rotation ? long.Parse(rotation.Value, CultureInfo.InvariantCulture) / 60000d : 0d,
             OoxXml.ReadBool(transform, "flipH"),
             OoxXml.ReadBool(transform, "flipV"));
-
-        static bool IsEmptyPictureTransform(XElement value) =>
-            !value.HasElements && string.IsNullOrWhiteSpace(value.Value) &&
-            value.Attributes().All(attribute => attribute.IsNamespaceDeclaration);
     }
+
+    internal static bool IsAbsentOrEmptyTransform(XElement? value) =>
+        value is null || (!value.HasElements && string.IsNullOrWhiteSpace(value.Value) &&
+            value.Attributes().All(attribute => attribute.IsNamespaceDeclaration));
 
     private static PptxScenePicture ReadPicture(
         XElement picture,

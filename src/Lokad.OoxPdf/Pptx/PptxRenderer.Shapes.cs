@@ -91,7 +91,7 @@ internal sealed partial class PptxRenderer
 
         ShapeBounds? bounds = shape.Bounds is { } direct ? ToShapeBounds(direct) : null;
         if (bounds is null && shape.Kind == PptxSceneNodeKind.Shape && shape.IsPlaceholder &&
-            properties.Element(DrawingNamespace + "xfrm") is null)
+            PptxSceneBuilder.IsAbsentOrEmptyTransform(properties.Element(DrawingNamespace + "xfrm")))
         {
             // Only the frame comes from the same placeholder owner as the text.
             bounds = ReadInheritedSceneShapeBounds(shape, context);
