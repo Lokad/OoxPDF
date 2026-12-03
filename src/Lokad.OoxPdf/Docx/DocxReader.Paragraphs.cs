@@ -1521,6 +1521,8 @@ internal sealed partial class DocxReader
                         string instruction = field.Instruction.ToString();
                         string? hyperlink = ReadHyperlinkFieldBookmark(instruction);
                         string? bookmark = hyperlink;
+                        if (hyperlink is not null && HasEnclosingFieldLinkOwner(fieldChar, cancellationToken, includeSimpleField: false))
+                            bookmark = null;
                         if (bookmark is null && field.RefBookmarkBegin is { } begin &&
                             ReadRefFieldBookmark(instruction) is { } target &&
                             HasIndependentComplexBookmarkOwner(begin, fieldChar, cancellationToken))
@@ -1575,6 +1577,8 @@ internal sealed partial class DocxReader
                 return;
             if (result.IsRef && (field.RefBookmarkBegin is not { } begin ||
                 !HasIndependentComplexBookmarkOwner(begin, endMarker, cancellationToken)))
+                return;
+            if (!result.IsRef && HasEnclosingFieldLinkOwner(endMarker, cancellationToken, includeSimpleField: false))
                 return;
             AddHyperlinkSpan(endMarker, first, last - first + 1, result.FirstTextRun, field.ResultRunCount,
                 null, null, hyperlinkSpans, relationships, bookmark: result.Bookmark);
@@ -2028,10 +2032,12 @@ internal sealed partial class DocxReader
         bool isRef = bookmark is null;
         if (isRef)
         {
-            if (insideComplexField || ReadRefFieldBookmark(instruction) is not { } target ||
-                HasEnclosingFieldLinkOwner(field, token)) return null;
+            if (insideComplexField || ReadRefFieldBookmark(instruction) is not { } target) return null;
             bookmark = target;
         }
+        // An explicit hyperlink can publish its span after the inner field.
+        // Its saved text already has a navigation owner in the source.
+        if (HasEnclosingFieldLinkOwner(field, token, includeSimpleField: isRef)) return null;
 
         // Existing links and nested field results keep their own source owners.
         foreach (XElement child in field.Descendants())
@@ -2045,12 +2051,13 @@ internal sealed partial class DocxReader
         return bookmark;
     }
 
-    private static bool HasEnclosingFieldLinkOwner(XElement element, CancellationToken token)
+    private static bool HasEnclosingFieldLinkOwner(XElement element, CancellationToken token, bool includeSimpleField = true)
     {
         foreach (XElement parent in element.Ancestors().TakeWhile(parent => parent.Name != WordprocessingNamespace + "p"))
         {
             token.ThrowIfCancellationRequested();
-            if (parent.Name == WordprocessingNamespace + "hyperlink" || parent.Name == WordprocessingNamespace + "fldSimple")
+            if (parent.Name == WordprocessingNamespace + "hyperlink" ||
+                includeSimpleField && parent.Name == WordprocessingNamespace + "fldSimple")
                 return true;
         }
         return false;

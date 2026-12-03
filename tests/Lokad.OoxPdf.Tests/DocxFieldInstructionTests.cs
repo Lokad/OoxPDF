@@ -617,18 +617,31 @@ internal static class DocxFieldInstructionTests
                 else TestAssert.Equal(0, result.Page.Annotations.Count);
             }
 
-            (DocxDocument Source, PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string? instruction, bool closed = true)
+            const string missingBookmark = "\\l \"NotAnInternalBookmark\" ";
+            foreach (string instruction in new[] { " HYPERLINK " + screenTip + missingBookmark,
+                " HYPERLINK " + missingBookmark + screenTip })
+            {
+                var nested = Render(instruction, preserveOuterLink: true);
+                TestAssert.Equal(baseline.Page.Content, nested.Page.Content);
+                TestAssert.Equal(expected, nested.Page.Annotations.Single());
+                TestAssert.True(baseline.Diagnostics.SequenceEqual(nested.Diagnostics), "The explicit link owns its cached label.");
+            }
+
+            (DocxDocument Source, PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string? instruction,
+                bool closed = true, bool preserveOuterLink = false)
             {
                 var diagnostics = new List<OoxPdfDiagnostic>();
                 var source = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, instruction is null ? null : (xml, w, _) =>
                 {
                     var link = xml.Descendants(w + "hyperlink").Single(item => (string?)item.Attribute(w + "anchor") == bookmark);
+                    var content = link.Nodes().ToArray();
+                    Action<object?[]> replace = preserveOuterLink ? link.ReplaceNodes : link.ReplaceWith;
                     if (complex)
                     {
                         var markers = Field([instruction[..7], instruction[7..]], cached: null).ToArray();
-                        link.ReplaceWith(markers[..^1], link.Nodes(), closed ? markers[^1] : null);
+                        replace([markers[..^1], content, closed ? markers[^1] : null]);
                     }
-                    else link.ReplaceWith(new XElement(w + "fldSimple", new XAttribute(w + "instr", instruction), link.Nodes()));
+                    else replace([new XElement(w + "fldSimple", new XAttribute(w + "instr", instruction), content)]);
                 }, diagnosticSink: diagnostics.Add);
                 return (source, renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single(), diagnostics);
             }
