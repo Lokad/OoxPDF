@@ -56,11 +56,9 @@ internal sealed partial class DocxReader
         XName sectionChangeName = word + "sectPrChange";
         XName importedContentName = word + "altChunk";
         XElement? body = document.Root?.Element(word + "body");
-        XElement? terminal = body?.Elements().LastOrDefault();
-        if (body is null || terminal?.Name != sectionName)
-        {
-            return result;
-        }
+        if (body is null) return result;
+        XElement? terminal = body.Elements().LastOrDefault();
+        if (terminal?.Name != sectionName) terminal = null;
         HashSet<XElement>? revisedParagraphs = null;
         foreach (XElement element in body.Descendants())
         {
@@ -73,7 +71,7 @@ internal sealed partial class DocxReader
             (revisedParagraphs ??= []).Add(paragraph);
         }
 
-        var sections = new List<(XElement? First, XElement Properties)>();
+        var sections = new List<(XElement? First, XElement? Properties)>();
         XElement? first = null;
         // Use the same original block owners as body reading through transparent
         // containers. Unexpanded imports and section history retain the fallback.
@@ -94,15 +92,19 @@ internal sealed partial class DocxReader
             }
         }
         // A revised paragraph or section needs an actual body block owner.
-        if (revisedParagraphs is { Count: > 0 } ||
+        if (sections.Count == 0 || revisedParagraphs is { Count: > 0 } ||
             !document.Descendants(sectionName).SequenceEqual(sections.Select(s => s.Properties)))
         {
             return result;
         }
 
+        // An implicit final section has the same note defaults as an empty
+        // terminal sectPr. It never replaces an authored section in the census.
+        if (terminal is null && first is not null) sections.Add((first, null));
+
         bool footnotes = Admits("footnotePr", settings.FootnoteReferenceSettings);
         bool endnotes = Admits("endnotePr", settings.EndnoteReferenceSettings);
-        foreach ((XElement? start, XElement properties) in sections)
+        foreach ((XElement? start, XElement? properties) in sections)
         {
             if (start is null) continue;
             result.Add(start, new DocxNoteReferenceSection(settings with
@@ -155,16 +157,16 @@ internal sealed partial class DocxReader
             authored.HasKnownNumberRestart &&
             sections.All(s =>
             {
-                DocxNoteReferenceSettings section = ReadNoteReferenceSettings(s.Properties.Element(word + name));
+                DocxNoteReferenceSettings section = ReadNoteReferenceSettings(s.Properties?.Element(word + name));
                 return (section.NumberRestartValue is null or "continuous" or "eachSect") &&
                     (section.NumberStartValue is null || section.HasSupportedNumberStart) &&
                     (section.NumberFormatValue is null or "decimal" or "decimalZero" or
                         "lowerRoman" or "upperRoman" or "lowerLetter" or "upperLetter");
             });
 
-        DocxNoteReferenceSettings Effective(XElement properties, string name, DocxNoteReferenceSettings authored)
+        DocxNoteReferenceSettings Effective(XElement? properties, string name, DocxNoteReferenceSettings authored)
         {
-            DocxNoteReferenceSettings section = ReadNoteReferenceSettings(properties.Element(word + name));
+            DocxNoteReferenceSettings section = ReadNoteReferenceSettings(properties?.Element(word + name));
             return authored with
             {
                 NumberStartValue = section.NumberStartValue,

@@ -20,6 +20,45 @@ internal static partial class DocxFootnotesTests
         }
     }
 
+    public static void DocxSectionNoteNumbersKeepEarlierLabelsWithImplicitFinalSection()
+    {
+        foreach (string kind in new[] { "footnote", "endnote" })
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            string fixture = "CompositionProbes/math-section-notes-" + kind + "-cell";
+            string[] labels = kind == "footnote" ? ["3", "4", "3", "4"] : ["3", "4", "iii", "iv"];
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            PdfPage[] explicitFinal = Render(omit: false);
+            PdfPage[] implicitFinal = Render(omit: true);
+            TestAssert.Equal(2, explicitFinal.Length);
+            TestAssert.Equal(explicitFinal.Length, implicitFinal.Length);
+            TestAssert.Equal(4, implicitFinal.SelectMany(page => page.Annotations).Select(link => link.Destination).Distinct().Count());
+            for (int page = 0; page < explicitFinal.Length; page++)
+            {
+                TestAssert.Equal(explicitFinal[page].Content, implicitFinal[page].Content);
+                TestAssert.Equal(2, implicitFinal[page].Annotations.Count);
+                TestAssert.True(implicitFinal[page].Annotations.All(link => link.Destination?.PageIndex ==
+                    (kind == "footnote" ? page : 1)), "Both note links keep their physical destination page.");
+                TestAssert.True(explicitFinal[page].Annotations.SequenceEqual(implicitFinal[page].Annotations),
+                    "An implicit final section preserves all four placed note destinations.");
+            }
+
+            PdfPage[] Render(bool omit)
+            {
+                var source = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+                {
+                    XElement terminal = xml.Root!.Element(w + "body")!.Element(w + "sectPr")!;
+                    if (omit) terminal.Remove();
+                    else terminal.ReplaceWith(new XElement(w + "sectPr"));
+                });
+                CheckNoteLabels(source, labels);
+                return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+            }
+        }
+    }
+
     public static void DocxSectionNoteNumbersUseDocumentOccurrencesForContinuousStarts()
     {
         foreach (string kind in new[] { "footnote", "endnote" })
