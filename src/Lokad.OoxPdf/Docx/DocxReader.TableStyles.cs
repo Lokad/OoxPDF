@@ -277,9 +277,9 @@ internal sealed partial class DocxReader
         XElement? noWrap = cellProperties?.Element(WordprocessingNamespace + "noWrap");
         XElement? fitText = cellProperties?.Element(WordprocessingNamespace + "tcFitText");
         return new DocxTableCellStyle(
-            ReadParagraphProperties(paragraphProperties),
+            ReadParagraphProperties(paragraphProperties, runThemeColors),
             ReadRunProperties(runProperties, runThemeColors),
-            ReadCellShadingFill(shading, runThemeColors),
+            ReadShadingFill(shading, runThemeColors),
             (string?)shading?.Attribute(WordprocessingNamespace + "val"),
             (string?)shading?.Attribute(WordprocessingNamespace + "color"),
             (string?)cellProperties

@@ -32,7 +32,7 @@ internal sealed partial class DocxReader
             .Root?
             .Element(WordprocessingNamespace + "docDefaults")
             ?.Element(WordprocessingNamespace + "pPrDefault")
-            ?.Element(WordprocessingNamespace + "pPr"));
+            ?.Element(WordprocessingNamespace + "pPr"), runThemeColors);
 
         var paragraphStyles = new Dictionary<string, DocxStyle>(StringComparer.Ordinal);
         var characterStyles = new Dictionary<string, DocxStyle>(StringComparer.Ordinal);
@@ -54,7 +54,7 @@ internal sealed partial class DocxReader
             {
                 var parsed = new DocxStyle(
                     (string?)style.Element(WordprocessingNamespace + "basedOn")?.Attribute(WordprocessingNamespace + "val"),
-                    ReadParagraphProperties(style.Element(WordprocessingNamespace + "pPr"), includeNumberingLevel: false),
+                    ReadParagraphProperties(style.Element(WordprocessingNamespace + "pPr"), runThemeColors, includeNumberingLevel: false),
                     ReadRunProperties(style.Element(WordprocessingNamespace + "rPr"), runThemeColors));
                 if (type == "paragraph")
                 {
@@ -280,7 +280,8 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static DocxResolvedParagraphProperties ReadParagraphProperties(XElement? properties, bool includeNumberingLevel = true)
+    private static DocxResolvedParagraphProperties ReadParagraphProperties(XElement? properties,
+        IReadOnlyDictionary<string, string>? themeColors, bool includeNumberingLevel = true)
     {
         string? alignmentValue = ReadAlignmentValue(properties);
         DocxTextAlignment? alignment = ReadAlignment(alignmentValue);
@@ -350,7 +351,7 @@ internal sealed partial class DocxReader
             // (independent ParagraphShading flow/cell controls). Other declarations
             // replace the complete shading value rather than mixing its attributes.
             Shading = shading is null || string.Equals((string?)shading.Attribute(WordprocessingNamespace + "val"), "nil", StringComparison.OrdinalIgnoreCase)
-                ? null : new((string?)shading.Attribute(WordprocessingNamespace + "fill"),
+                ? null : new(ReadShadingFill(shading, themeColors),
                     (string?)shading.Attribute(WordprocessingNamespace + "val"),
                     (string?)shading.Attribute(WordprocessingNamespace + "color"))
         };

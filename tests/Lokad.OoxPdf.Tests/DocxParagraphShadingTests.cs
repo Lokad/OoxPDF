@@ -1,7 +1,9 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Pdf;
 
@@ -22,6 +24,84 @@ internal static partial class DocxParagraphShadingTests
         TestAssert.Equal("222222", paragraphs["CLEAR"].Shading!.Value.FillHex);
         TestAssert.True(paragraphs["EMPTY_BEFORE"].Shading is null, "Unshaded paragraphs keep the containing background.");
         TestAssert.Equal(paragraphs["INHERITED"].Shading, paragraphs["INHERITED"].EffectiveProperties.Shading);
+    }
+
+    public static void DocxParagraphThemeFillRetainsFooterInkAndPictures()
+    {
+        const string themePart = "word/theme/theme1.xml";
+        const string styleId = "Inherited";
+        XNamespace drawing = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        XDocument theme;
+        using (var donor = ZipFile.OpenRead(Path.Combine(Cases, "..", "docx-tables.docx")))
+        using (var stream = donor.GetEntry(themePart)!.Open())
+            theme = XDocument.Load(stream);
+        theme.Descendants(drawing + "clrScheme").Single().Element(drawing + "accent1")!
+            .Element(drawing + "srgbClr")!.SetAttributeValue("val", "222222");
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            PdfPage literal = Paint(Read(mode));
+            TestAssert.Equal(4, ImagePaintCount(literal));
+            TestAssert.Equal(Paint(DocxTests.ReadDocx(Path.Combine(Cases, "objects.docx"), mode)).Content, literal.Content);
+            TestAssert.Equal(literal.Content, Paint(Read(mode, "accent1")).Content);
+            TestAssert.Equal(literal.Content, Paint(Read(mode, "accent1", inherited: true)).Content);
+            TestAssert.Equal(literal.Content, Paint(Read(mode, "accent2", tint: "80")).Content);
+
+            PdfPage Paint(DocxDocument document) =>
+                renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+        }
+
+        DocxDocument Read(OoxPdfDocxMarkupMode mode, string? role = null, bool inherited = false, string? tint = null) =>
+            DocxInlineCompositionTests.ReadMutation("ParagraphShading/objects", mode, false, false, (footer, _, _) =>
+            {
+                var paragraph = footer.Root!.Element(w + "p")!;
+                paragraph.Element(w + "r")!.Element(w + "rPr")!.Element(w + "color")!.SetAttributeValue(w + "val", "FFFFFF");
+                var properties = paragraph.Element(w + "pPr")!;
+                var shading = properties.Element(w + "shd")!;
+                if (inherited)
+                {
+                    properties.AddFirst(new XElement(w + "pStyle", new XAttribute(w + "val", styleId)));
+                    shading.ReplaceWith(new XElement(w + "shd", new XAttribute(w + "val", "nil")));
+                }
+                else SetShading(shading, role, tint);
+            }, partOverride: "word/footer1.xml", packageChange: zip =>
+            {
+                EditPart(zip, "word/_rels/document.xml.rels", root => root.Add(
+                    new XElement(root.Name.Namespace + "Relationship", new XAttribute("Id", "rIdPublicTheme"),
+                        new XAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme"),
+                        new XAttribute("Target", "theme/theme1.xml"))));
+                EditPart(zip, "[Content_Types].xml", root => root.Add(
+                    new XElement(root.Name.Namespace + "Override", new XAttribute("PartName", "/" + themePart),
+                        new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.theme+xml"))));
+                if (inherited)
+                    EditPart(zip, "word/styles.xml", root => SetShading(root.Elements(w + "style")
+                        .Single(style => (string?)style.Attribute(w + "styleId") == "Dark").Element(w + "pPr")!
+                        .Element(w + "shd")!, role, tint));
+                using var output = zip.CreateEntry(themePart).Open();
+                theme.Save(output);
+            });
+
+        void SetShading(XElement shading, string? role, string? tint)
+        {
+            shading.SetAttributeValue(w + "fill", role == "accent1" ? "FFFFFF" : "222222");
+            shading.SetAttributeValue(w + "themeFill", role);
+            shading.SetAttributeValue(w + "themeFillTint", tint);
+        }
+
+        static void EditPart(ZipArchive zip, string name, Action<XElement> edit)
+        {
+            ZipArchiveEntry entry = zip.GetEntry(name)!;
+            XDocument document;
+            using (var input = entry.Open()) document = XDocument.Load(input);
+            edit(document.Root!);
+            entry.Delete();
+            using var output = zip.CreateEntry(name).Open();
+            document.Save(output);
+        }
     }
 
     public static void DocxParagraphShadingPaintsWordColorsAcrossFlowCellsStaticAndMath()

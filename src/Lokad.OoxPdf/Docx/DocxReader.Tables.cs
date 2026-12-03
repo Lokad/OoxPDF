@@ -230,7 +230,7 @@ internal sealed partial class DocxReader
                         projectCommentSelections);
                     IReadOnlyList<DocxParagraph> paragraphs = DocxBlockTraversal.EnumerateDirectParagraphs(cellBodyElements).ToArray();
                     XElement? shading = cellProperties?.Element(WordprocessingNamespace + "shd");
-                    string? fill = ReadCellShadingFill(shading, styles.RunThemeColors) ?? conditionalStyle.FillHex;
+                    string? fill = ReadShadingFill(shading, styles.RunThemeColors) ?? conditionalStyle.FillHex;
                     string? shadingValue = (string?)shading?.Attribute(WordprocessingNamespace + "val") ?? conditionalStyle.ShadingValue;
                     string? shadingColor = (string?)shading?.Attribute(WordprocessingNamespace + "color") ?? conditionalStyle.ShadingColor;
                     string? verticalAlignment = ReadDirectCellVerticalAlignment(cellProperties) ?? conditionalStyle.VerticalAlignmentValue;
@@ -687,7 +687,8 @@ internal sealed partial class DocxReader
                 {
                     XElement? paragraphProperties = child.Element(WordprocessingNamespace + "pPr");
                     string? paragraphStyleId = ReadEffectiveParagraphStyleId(paragraphProperties, styles);
-                    var resolvedParagraph = ResolveParagraphProperties(ReadParagraphProperties(paragraphProperties), paragraphStyleId, styles, tableCellStyle.Paragraph);
+                    var resolvedParagraph = ResolveParagraphProperties(
+                        ReadParagraphProperties(paragraphProperties, styles.RunThemeColors), paragraphStyleId, styles, tableCellStyle.Paragraph);
                     var sourceNumbering = ResolveParagraphNumbering(paragraphProperties, resolvedParagraph, paragraphStyleId, styles, numbering, cancellationToken);
                     bool hasListMarker = sourceNumbering is { } source && !string.IsNullOrWhiteSpace(source.Definition.Text);
                     // Put a consumed boundary before the break, exactly as an

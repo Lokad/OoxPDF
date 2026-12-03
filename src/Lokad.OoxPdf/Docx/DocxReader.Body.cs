@@ -77,7 +77,7 @@ internal sealed partial class DocxReader
                 XElement? paragraphProperties = element.Element(WordprocessingNamespace + "pPr");
                 string? paragraphStyleId = ReadEffectiveParagraphStyleId(paragraphProperties, styles);
                 DocxResolvedParagraphProperties resolvedParagraph = ResolveParagraphProperties(
-                    ReadParagraphProperties(paragraphProperties),
+                    ReadParagraphProperties(paragraphProperties, styles.RunThemeColors),
                     paragraphStyleId,
                     styles,
                     null);

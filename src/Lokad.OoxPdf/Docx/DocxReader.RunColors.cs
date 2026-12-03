@@ -51,7 +51,7 @@ internal sealed partial class DocxReader
         ReadUnadjustedThemeColor(element, themeColors, "themeColor", "themeTint", "themeShade") ??
         (string?)element?.Attribute(WordprocessingNamespace + "val");
 
-    private static string? ReadCellShadingFill(XElement? element, IReadOnlyDictionary<string, string>? themeColors) =>
+    private static string? ReadShadingFill(XElement? element, IReadOnlyDictionary<string, string>? themeColors) =>
         ReadUnadjustedThemeColor(element, themeColors, "themeFill", "themeFillTint", "themeFillShade") ??
         (string?)element?.Attribute(WordprocessingNamespace + "fill");
 
