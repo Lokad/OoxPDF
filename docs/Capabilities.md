@@ -201,6 +201,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   Numbered clicks follow the authored slide numbers, including gaps for
   hidden slides. Missing targets, Last Slide Viewed and End Show report
   an unsupported hyperlink action.
+- Decimal list markers in slide shapes support plain digits, periods and
+  parentheses. Nested lists keep a separate sequence for each level.
 - Signed stretch offsets move raster and SVG picture fills within their
   authored masks. Source cropping and the picture frame retain their own bounds.
   Source outsets leave space beyond the sampled image. An authored solid shape

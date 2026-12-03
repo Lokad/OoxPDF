@@ -348,11 +348,19 @@ internal sealed partial class PptxRenderer
         return bullet.Kind == PptxParagraphBulletKind.AutoNumber &&
             level is >= 0 and <= 8 && (bullet.AutoNumberStartAt ?? 1) is >= 1 and <= 32767 &&
             (bullet.AutoNumberStartAtValue is null || bullet.AutoNumberStartAt.HasValue) &&
-            (type is "arabicPeriod" or "arabicParenBoth" or "arabicParenR" ||
-             ReadLetterAutoNumberScheme(type) is not null);
+            (ReadDecimalAutoNumberScheme(type) is not null || ReadLetterAutoNumberScheme(type) is not null);
     }
 
-    private static (bool Roman, bool Upper, string Prefix, string Suffix)? ReadLetterAutoNumberScheme(string? type) => type switch
+    private static (string Prefix, string Suffix)? ReadDecimalAutoNumberScheme(string type) => type switch
+    {
+        "arabicPlain" => ("", ""),
+        "arabicPeriod" => ("", "."),
+        "arabicParenBoth" => ("(", ")"),
+        "arabicParenR" => ("", ")"),
+        _ => null
+    };
+
+    private static (bool Roman, bool Upper, string Prefix, string Suffix)? ReadLetterAutoNumberScheme(string type) => type switch
     {
         "alphaLcPeriod" => (false, false, "", "."),
         "alphaUcPeriod" => (false, true, "", "."),
@@ -410,23 +418,14 @@ internal sealed partial class PptxRenderer
         {
             sequences.Clear();
         }
-        return FormatAutoNumber(number, bullet.AutoNumberType);
-
-        string FormatAutoNumber(int value, string? type)
+        if (ReadLetterAutoNumberScheme(type) is { } letter)
         {
-            if (ReadLetterAutoNumberScheme(type) is { } scheme)
-            {
-                string text = scheme.Roman ? FormatRomanNumber(value, scheme.Upper) : FormatAlphaNumber(value, scheme.Upper, useSequence);
-                return scheme.Prefix + text + scheme.Suffix;
-            }
-
-            return type switch
-            {
-                "arabicParenBoth" => $"({value})",
-                "arabicParenR" => $"{value})",
-                _ => $"{value}."
-            };
+            string text = letter.Roman ? FormatRomanNumber(number, letter.Upper) : FormatAlphaNumber(number, letter.Upper, useSequence);
+            return letter.Prefix + text + letter.Suffix;
         }
+
+        var (prefix, suffix) = ReadDecimalAutoNumberScheme(type) ?? ("", ".");
+        return prefix + number.ToString(CultureInfo.InvariantCulture) + suffix;
     }
 
     private static bool IsSymbolBulletFont(XElement? bulletFont)

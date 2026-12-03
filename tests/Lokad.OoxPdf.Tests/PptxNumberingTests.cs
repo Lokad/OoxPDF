@@ -9,6 +9,8 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class PptxNumberingTests
 {
+    private const string UnsupportedNumberingScheme = "circleNumDbPlain";
+
     public static void PptxNumberingContinuesEqualSettingsAndRestartsChangedSettings()
     {
         AssertLabels(["9.", "10.", "11."], Paragraph(9) + Paragraph(9) + Paragraph(9));
@@ -36,6 +38,12 @@ internal static class PptxNumberingTests
         {
             AssertLabels(["1.", "1.", "2.", "2.", "1."], Paragraph() + Paragraph(level: child) + Paragraph(level: child) + Paragraph() + Paragraph(level: child));
         }
+        const string plain = "arabicPlain";
+        AssertLabels(["1", "1", "2", "2", "1", "1", "3"],
+            Paragraph(kind: plain) + Paragraph(kind: plain, level: 1) + Paragraph(kind: plain, level: 1) +
+            Paragraph(kind: plain) + Paragraph(kind: plain, level: 1) + Paragraph(kind: plain, level: 2) + Paragraph(kind: plain));
+        AssertLabels(["9", "10", "11"], Paragraph(numbering: false) + Paragraph(numbering: false) + Paragraph(numbering: false),
+            listStyle: "<a:lvl1pPr><a:buAutoNum type=\"arabicPlain\" startAt=\"9\"/></a:lvl1pPr>");
         AssertLabels(["9.", "1.", "1."], Paragraph(9) + Paragraph(level: 1) + Paragraph());
         string inherited = "<a:lvl1pPr><a:buAutoNum type=\"arabicPeriod\" startAt=\"9\"/></a:lvl1pPr>";
         AssertLabels(["9.", "10.", "11."], Paragraph(numbering: false) + Paragraph(numbering: false) + Paragraph(numbering: false), listStyle: inherited);
@@ -88,7 +96,8 @@ internal static class PptxNumberingTests
             double expected = marker.Contains("buSzPct", StringComparison.Ordinal) ? 162d : 138d;
             TestAssert.Equal(expected, Read(Paragraph(100, marker: marker)).Single(s => s.Run.Text == "PublicItem").Run.X);
         }
-        AssertLabels(["9.", "10.", "11."], Paragraph(9, "arabicPlain") + Paragraph(kind: "arabicPlain") + Paragraph(kind: "arabicPlain"));
+        AssertLabels(["9.", "10.", "11."], Paragraph(9, UnsupportedNumberingScheme) +
+            Paragraph(kind: UnsupportedNumberingScheme) + Paragraph(kind: UnsupportedNumberingScheme));
         TestAssert.Equal(108d, Read(Paragraph(100, hanging: 18)).Single(s => s.Run.Text == "PublicItem").Run.X);
         TestAssert.Equal(108d, Read(Paragraph(100), body: "wrap=\"none\" numCol=\"2\"").Single(s => s.Run.Text == "PublicItem").Run.X);
         TestAssert.Equal(108d, Read(Paragraph(100), autofit: "<a:normAutofit/>").Single(s => s.Run.Text == "PublicItem").Run.X);
@@ -261,7 +270,7 @@ internal static class PptxNumberingTests
             Read(Paragraph(100, marker: marker), shape: "rot=\"900000\""),
             // The short label fits, but the first body fragment does not.
             Read(Paragraph(1, marker: marker), width: 56),
-            Read(Paragraph(100, "arabicPlain", marker: marker)),
+            Read(Paragraph(100, UnsupportedNumberingScheme, marker: marker)),
             Read(Paragraph(numbering: false, marker: marker + "<a:buChar char=\"*\"/>"))
         };
         foreach (var spans in variants)
@@ -334,7 +343,7 @@ internal static class PptxNumberingTests
             Read(Paragraph(1, marker: marker, text: text), width: 104, shape: "rot=\"900000\""),
             Read(Paragraph(1, marker: marker, text: text), width: 104, shape: "flipH=\"1\""),
             Read(Paragraph(1, marker: marker, text: text), width: 104, shape: "flipV=\"1\""),
-            Read(Paragraph(1, "arabicPlain", marker: marker, text: text), width: 104),
+            Read(Paragraph(1, UnsupportedNumberingScheme, marker: marker, text: text), width: 104),
             Read(Paragraph(1, marker: marker + "<a:tabLst><a:tab pos=\"914400\" algn=\"l\"/></a:tabLst>", text: text), width: 104),
             Read(Paragraph(1, marker: marker, text: "AA\u00a0BB"), width: 104),
             Read(Paragraph(1, marker: marker, text: text, suffix: "<a:br/><a:r><a:rPr sz=\"2400\"><a:latin typeface=\"TestFont\"/></a:rPr><a:t>Continuation</a:t></a:r>"), width: 104)
