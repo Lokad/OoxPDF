@@ -425,6 +425,11 @@ internal sealed partial class DocxLayoutEngine
     // measured normally; callers retain their content/clip/ownership contracts.
     internal static bool IsPlainContextualSpacingParagraph(DocxParagraph paragraph,
         bool allowSourceAffinedImages = false, bool measuredTextInsertions = false) =>
+        paragraph.InlineTextBoxes.Count == 0 &&
+        HasStableContextualSpacingSource(paragraph, allowSourceAffinedImages, measuredTextInsertions);
+
+    private static bool HasStableContextualSpacingSource(DocxParagraph paragraph,
+        bool allowSourceAffinedImages, bool measuredTextInsertions = false) =>
         HasDistanceBasedParagraphSpacing(paragraph) &&
         // Source-affined pictures own spacing without requiring adjacent text.
         // Measured-content callers still prove the complete painted frames.
@@ -432,7 +437,6 @@ internal sealed partial class DocxLayoutEngine
             paragraph.Images.All(i => i.SourceRunIndex >= 0 && i.Revisions.Count == 0 &&
                 double.IsFinite(i.WidthPoints) && i.WidthPoints > 0d &&
                 double.IsFinite(i.HeightPoints) && i.HeightPoints > 0d)) &&
-        paragraph.InlineTextBoxes.Count == 0 &&
         DocxInlineContent.HasCounterFieldResults(paragraph.FieldReferences, paragraph.Runs) &&
         paragraph.CommentRanges.Count == 0 && (paragraph.Revisions.Count == 0 || measuredTextInsertions) &&
         !DocxInlineContent.HasContentRevisionRanges(paragraph) &&
@@ -466,14 +470,17 @@ internal sealed partial class DocxLayoutEngine
         bool allowSourceAffinedImages = false)
     {
         DocxEffectiveParagraphProperties effective = paragraph.EffectiveProperties;
-        bool plainBoundary = resolveContextualContributions && previousParagraph is not null &&
-            IsPlainContextualSpacingParagraph(previousParagraph, allowSourceAffinedImages) &&
-            IsPlainContextualSpacingParagraph(paragraph, allowSourceAffinedImages);
+        // Inline boxes keep their existing spacing arithmetic. Their presence
+        // does not change the resolved paragraph style at a stable boundary.
+        bool stableBoundary = resolveContextualContributions && previousParagraph is not null &&
+            HasStableContextualSpacingSource(previousParagraph, allowSourceAffinedImages) &&
+            HasStableContextualSpacingSource(paragraph, allowSourceAffinedImages);
         bool sameStyle = HasSameContextualSpacingStyle(previousParagraph, paragraph,
-            resolveDefaultStyle: resolveContextualContributions);
+            resolveDefaultStyle: stableBoundary);
         bool suppressBefore = sameStyle && effective.Spacing.ContextualSpacing == true;
         bool suppressAfter = sameStyle && previousParagraph!.Spacing.ContextualSpacing == true;
-        bool admitted = plainBoundary && sameStyle;
+        bool admitted = stableBoundary && sameStyle &&
+            previousParagraph!.InlineTextBoxes.Count == 0 && paragraph.InlineTextBoxes.Count == 0;
         double spacingBefore = effective.SpacingBeforePoints * spacingScale;
         double spacingAfter = effective.SpacingAfterPoints * spacingScale;
         // Word collapses the ordinary gap before suppressing each paragraph's
