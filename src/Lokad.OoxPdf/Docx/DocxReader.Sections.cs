@@ -162,7 +162,7 @@ internal sealed partial class DocxReader
         foreach (XElement inline in EnumerateRunOwnedDrawings(run, WordprocessingDrawingNamespace + "inline", cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (ReadDrawingImage(inline, package, relationships, revision, cancellationToken) is { } image)
+            if (ReadDrawingImage(inline, package, relationships, styles.RunThemeColors, revision, cancellationToken) is { } image)
             {
                 AddImage(inline, image);
                 continue;
@@ -260,7 +260,8 @@ internal sealed partial class DocxReader
         XElement drawing,
         OoxPackage package,
         IReadOnlyDictionary<string, OoxRelationship> relationships,
-        DocxRevisionInfo? revision, CancellationToken cancellationToken = default)
+        IReadOnlyDictionary<string, string>? themeColors,
+        DocxRevisionInfo? revision, CancellationToken cancellationToken)
     {
         XElement? extent = drawing.Element(WordprocessingDrawingNamespace + "extent");
         if (extent is null)
@@ -308,7 +309,7 @@ internal sealed partial class DocxReader
             OoxXml.ReadOptionalDouble(pictureTransform, "rot", double.NaN) / 60000d;
         return Create(imagePart) with
         {
-            BackingFill = ReadRectangularPictureBacking(picture?.Element(PictureNamespace + "spPr")),
+            BackingFill = ReadRectangularPictureBacking(picture?.Element(PictureNamespace + "spPr"), themeColors),
             RasterFallback = useVector && previewPart is not null && !ReferenceEquals(previewPart, vectorPart) &&
                 !previewPart.ContentType.Equals("image/svg+xml", StringComparison.OrdinalIgnoreCase) ? Create(previewPart) : null
         };
@@ -340,7 +341,8 @@ internal sealed partial class DocxReader
             !relationship.IsExternal && relationship.ResolvedTarget is { } target ? package.GetPart(target) : null;
     }
 
-    private static (RgbColor Color, double Alpha)? ReadRectangularPictureBacking(XElement? shape)
+    private static (RgbColor Color, double Alpha)? ReadRectangularPictureBacking(
+        XElement? shape, IReadOnlyDictionary<string, string>? themeColors)
     {
         if (shape is null || shape.Element(DrawingNamespace + "custGeom") is not null ||
             shape.Element(DrawingNamespace + "prstGeom") is { } geometry && (string?)geometry.Attribute("prst") != "rect" ||
@@ -353,9 +355,17 @@ internal sealed partial class DocxReader
         {
             declaration = fill.Elements().FirstOrDefault();
             if (declaration is null || declaration.Name.Namespace != DrawingNamespace ||
-                declaration.Name.LocalName is not ("scrgbClr" or "prstClr" or "hslClr") ||
+                declaration.Name.LocalName is not ("scrgbClr" or "prstClr" or "hslClr" or "schemeClr") ||
                 declaration.ElementsAfterSelf().Any())
                 return null;
+        }
+
+        if (declaration.Name == DrawingNamespace + "schemeClr")
+        {
+            var resolved = ReadDrawingThemeColor((string?)declaration.Attribute("val"), themeColors);
+            double schemeAlpha = PptxColorResolver.ReadAlpha(declaration);
+            return resolved is { } schemeColor && schemeAlpha > 0d
+                ? (PptxColorResolver.ApplyColorTransforms(declaration, schemeColor), schemeAlpha) : null;
         }
 
         return PptxColorResolver.TryReadColorDeclarationWithAlpha(declaration, PptxTheme.Empty, PptxColorMap.Default,

@@ -469,7 +469,7 @@ internal sealed partial class DocxReader
                 ReadEffectExtent(anchor.Element(WordprocessingDrawingNamespace + "effectExtent"))
             : null;
         string? relationshipId = ReadDrawingImageRelationshipId(anchor, cancellationToken);
-        DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, revision, cancellationToken);
+        DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, styles.RunThemeColors, revision, cancellationToken);
         XElement? textBoxBodyProperties = EnumerateDrawingOwnedElements(anchor, WordprocessingShapeNamespace + "bodyPr", cancellationToken)
             .FirstOrDefault();
         var (textBoxStrokeWidthEmuValue, textBoxStrokeColorHex) = ReadTextBoxOutline(anchor, cancellationToken);

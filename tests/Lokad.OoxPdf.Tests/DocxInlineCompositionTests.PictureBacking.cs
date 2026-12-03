@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
@@ -70,5 +71,75 @@ internal static partial class DocxInlineCompositionTests
                 shapeProperties.Add(noFill ? new XElement(a + "noFill") :
                     new XElement(a + "solidFill", precedingColor, declaration));
             });
+    }
+
+    public static void DocxRectangularSvgPictureBackingUsesMappedThemeAcrossViews()
+    {
+        XNamespace drawing = OoxNamespaces.DrawingNamespace;
+        XNamespace word = OoxNamespaces.WordprocessingNamespace;
+        XNamespace packageRelationships = OoxNamespaces.PackageRelationshipsNamespace;
+        XNamespace contentTypes = OoxNamespaces.ContentTypesNamespace;
+        var theme = new XElement(drawing + "theme", new XElement(drawing + "themeElements",
+            new XElement(drawing + "clrScheme", new XAttribute("name", "Picture"),
+                new XElement(drawing + "accent1", Color("srgbClr", "156082")),
+                new XElement(drawing + "accent2", Color("srgbClr", "FF00FF")))));
+        var settings = new XElement(word + "settings", new XElement(word + "clrSchemeMapping",
+            new XAttribute(word + "accent1", "accent2"), new XAttribute(word + "t1", "accent2")));
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            PdfPage literal = Render(Color("srgbClr", "00FF00", new XElement(drawing + "alpha", new XAttribute("val", "37500"))));
+            TestAssert.True(literal.ExtGStates.Any(state => state.FillAlpha == 0.375),
+                "The reference paints a partially transparent backing.");
+
+            foreach (string role in new[] { "accent1", "tx1" })
+            {
+                PdfPage mapped = Render(Color("schemeClr", role, new XElement(drawing + "inv"),
+                    new XElement(drawing + "alpha", new XAttribute("val", "37500"))));
+                TestAssert.Equal(literal.Content, mapped.Content);
+                TestAssert.True(literal.ExtGStates.SequenceEqual(mapped.ExtGStates),
+                    "The mapped and literal backings must use the same opacity.");
+            }
+
+            string unbacked = Render(null).Content;
+            TestAssert.Equal(unbacked, Render(Color("schemeClr", "phClr")).Content);
+            TestAssert.Equal(unbacked, Render(Color("schemeClr", "accent3")).Content);
+            TestAssert.Equal(unbacked, Render(Color("schemeClr", "accent1",
+                new XElement(drawing + "alpha", new XAttribute("val", "0")))).Content);
+
+            PdfPage Render(XElement? color)
+            {
+                var input = ReadMutation("docx-svg-alpha", mode, false, false, (xml, _, _) =>
+                {
+                    if (color is not null)
+                        xml.Descendants(OoxNamespaces.PictureNamespace + "spPr").Single()
+                            .Add(new XElement(drawing + "solidFill", new XElement(color)));
+                }, packageChange: AddTheme);
+                return renderer.RenderPagesAsync(input, null, default).ToBlockingEnumerable().Single();
+            }
+        }
+
+        XElement Color(string name, string value, params XElement[] transforms) =>
+            new(drawing + name, new XAttribute("val", value), transforms);
+
+        void AddTheme(ZipArchive zip)
+        {
+            const string themeName = "theme/theme1.xml";
+            const string settingsName = "settings.xml";
+            using (var stream = zip.CreateEntry("word/" + themeName).Open()) theme.Save(stream);
+            using (var stream = zip.CreateEntry("word/" + settingsName).Open()) settings.Save(stream);
+            EditPart(zip, "word/_rels/document.xml.rels", root => root.Add(
+                Relationship("theme", themeName), Relationship("settings", settingsName)));
+            EditPart(zip, "[Content_Types].xml", root => root.Add(
+                Override(themeName, "application/vnd.openxmlformats-officedocument.theme+xml"),
+                Override(settingsName, "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml")));
+
+            XElement Relationship(string type, string target) => new(packageRelationships + "Relationship",
+                new XAttribute("Id", type), new XAttribute("Type", OoxNamespaces.RelationshipsNamespace.NamespaceName + "/" + type),
+                new XAttribute("Target", target));
+            XElement Override(string target, string mime) => new(contentTypes + "Override",
+                new XAttribute("PartName", "/word/" + target), new XAttribute("ContentType", mime));
+        }
     }
 }
