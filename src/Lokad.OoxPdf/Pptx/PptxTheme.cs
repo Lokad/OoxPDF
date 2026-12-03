@@ -17,7 +17,8 @@ internal sealed class PptxTheme
         IReadOnlyList<XElement> fillStyles,
         IReadOnlyList<XElement> backgroundFillStyles,
         IReadOnlyList<XElement> lineStyles,
-        IReadOnlyList<XElement> effectStyles)
+        IReadOnlyList<XElement> effectStyles,
+        string? shapeTextAnchor = null)
     {
         Colors = colors;
         MajorLatinFont = majorLatinFont;
@@ -30,6 +31,7 @@ internal sealed class PptxTheme
         this.backgroundFillStyles = backgroundFillStyles;
         LineStyles = lineStyles;
         EffectStyles = effectStyles;
+        ShapeTextAnchor = shapeTextAnchor;
     }
 
     public IReadOnlyDictionary<string, RgbColor> Colors { get; }
@@ -53,6 +55,8 @@ internal sealed class PptxTheme
     public IReadOnlyList<XElement> LineStyles { get; }
 
     public IReadOnlyList<XElement> EffectStyles { get; }
+
+    public string? ShapeTextAnchor { get; }
 
     public static PptxTheme Empty { get; } = new(new Dictionary<string, RgbColor>(), null, null, null, null, null, null, [], [], [], []);
 
@@ -109,8 +113,10 @@ internal sealed class PptxTheme
             .Select(element => new XElement(element))
             .ToArray() ?? [];
 
+        string? shapeTextAnchor = (string?)document.Root?.Element(DrawingNamespace + "objectDefaults")?
+            .Element(DrawingNamespace + "spDef")?.Element(DrawingNamespace + "bodyPr")?.Attribute("anchor");
         return new PptxTheme(colors, majorLatin, majorEastAsian, majorComplexScript, minorLatin, minorEastAsian, minorComplexScript,
-            fillStyles, backgroundFillStyles, lineStyles, effectStyles);
+            fillStyles, backgroundFillStyles, lineStyles, effectStyles, shapeTextAnchor);
     }
 
     internal static IReadOnlyDictionary<string, RgbColor> ReadColors(XDocument document, CancellationToken cancellationToken)

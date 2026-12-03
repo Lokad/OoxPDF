@@ -9,7 +9,7 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
-    private static PptxTextBodyProperties ReadTextBodyProperties(XElement textBody, XElement? inheritedTextBody)
+    private static PptxTextBodyProperties ReadTextBodyProperties(XElement textBody, XElement? inheritedTextBody, string? themeShapeAnchor = null)
     {
         XElement? bodyProperties = textBody.Element(DrawingNamespace + "bodyPr");
         XElement? inheritedBodyProperties = inheritedTextBody?.Element(DrawingNamespace + "bodyPr");
@@ -31,7 +31,7 @@ internal sealed partial class PptxRenderer
         (double fontScale, PptxTextBodyPropertySource fontScaleSource, string? fontScaleValue) = ReadNormAutofitFontScale(autofit, autofitModeSource);
         (double lineSpacingScale, PptxTextBodyPropertySource lineSpacingScaleSource, string? lineSpacingReductionValue) = ReadNormAutofitLineSpacingScale(autofit, autofitModeSource);
         (string? orientation, PptxTextBodyPropertySource orientationSource) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "vert");
-        (string? verticalAnchor, PptxTextBodyPropertySource verticalAnchorSource) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "anchor");
+        (string? verticalAnchor, PptxTextBodyPropertySource verticalAnchorSource) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "anchor", themeShapeAnchor);
         (string? anchorCenter, PptxTextBodyPropertySource anchorCenterSource) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "anchorCtr");
         (string? wrap, PptxTextBodyPropertySource wrapSource) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "wrap");
         (string? verticalOverflow, PptxTextBodyPropertySource verticalOverflowSource) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "vertOverflow");
@@ -104,7 +104,8 @@ internal sealed partial class PptxRenderer
     private static (string? Value, PptxTextBodyPropertySource Source) ReadTextBodyAttributeWithSource(
         XElement? bodyProperties,
         XElement? inheritedBodyProperties,
-        string attributeName)
+        string attributeName,
+        string? themeValue = null)
     {
         if (bodyProperties?.Attribute(attributeName) is { } directAttribute)
         {
@@ -116,7 +117,9 @@ internal sealed partial class PptxRenderer
             return (inheritedAttribute.Value, PptxTextBodyPropertySource.InheritedBodyPr);
         }
 
-        return (null, PptxTextBodyPropertySource.DefaultValue);
+        return themeValue is null
+            ? (null, PptxTextBodyPropertySource.DefaultValue)
+            : (themeValue, PptxTextBodyPropertySource.ThemeBodyPr);
     }
 
     private static TextInsets? ReadCustomTextRectInsets(XElement shape, ShapeBounds localBounds, double width, double height)

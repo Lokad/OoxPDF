@@ -317,7 +317,8 @@ internal sealed partial class PptxRenderer
         InheritedBodyPr,
         TableCellProperties,
         TableCellStyle,
-        DefaultValue
+        DefaultValue,
+        ThemeBodyPr
     }
 
     internal readonly record struct TextInsetSources(

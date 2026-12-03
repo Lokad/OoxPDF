@@ -245,7 +245,10 @@ internal sealed partial class PptxRenderer
         double yTop = OoxUnits.EmuToPoints(bounds.Value.Y);
         double width = OoxUnits.EmuToPoints(bounds.Value.Width);
         double height = OoxUnits.EmuToPoints(bounds.Value.Height);
-        PptxTextBodyProperties bodyProperties = ReadTextBodyProperties(textBody, inheritedTextBody);
+        string? themeShapeAnchor = theme.ShapeTextAnchor is { } anchor && shape.Name == PresentationNamespace + "sp" &&
+            !OoxBoolean.IsTrue((string?)shape.Element(PresentationNamespace + "nvSpPr")?
+                .Element(PresentationNamespace + "cNvSpPr")?.Attribute("txBox")) ? anchor : null;
+        PptxTextBodyProperties bodyProperties = ReadTextBodyProperties(textBody, inheritedTextBody, themeShapeAnchor);
         TextInsets insets = bodyProperties.Insets;
         PptxTextOrientation orientation = bodyProperties.Orientation;
         double fontScale = bodyProperties.FontScale;

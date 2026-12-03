@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
@@ -11,6 +12,78 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class PptxSceneTextAgreementTests
 {
+    public static void PptxThemeShapeAnchorKeepsAuthoredTextPlacementAndPrecedence()
+    {
+        const string caption = "Theme Center";
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-04-fontref-centered-text.pptx"),
+            "B46B4CECB39F93209B42D8EA3E9EFF18B65121CFF55DA0AE74FC97E0E477862D");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        PdfPage direct = Render(source);
+        var directInk = PortableRenderingTests.ReadPaintedSourceLabel(direct, caption);
+
+        var omitted = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+        EditCaption(omitted, localAnchor: null);
+        PdfPage top = Render(omitted);
+        var topInk = PortableRenderingTests.ReadPaintedSourceLabel(top, caption);
+        TestAssert.True(Math.Abs(directInk[0].Origin.Y - topInk[0].Origin.Y) > 15d, "The omitted anchor has a distinct top placement.");
+
+        var themed = new Dictionary<string, byte[]>(omitted, StringComparer.Ordinal);
+        SetThemeShapeAnchor(themed);
+        PdfPage centered = Render(themed);
+        TestAssert.Equal(direct.Content, centered.Content);
+        TestAssert.True(directInk.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(centered, caption)),
+            "The theme-owned anchor keeps the complete caption at its authored placement.");
+
+        EditCaption(themed, localAnchor: "t");
+        TestAssert.Equal(top.Content, Render(themed).Content);
+
+        var lineDefaults = new Dictionary<string, byte[]>(omitted, StringComparer.Ordinal);
+        PptxInheritanceFixture.Edit(lineDefaults, "ppt/theme/theme1.xml", theme => theme.Root!.Element(DrawingNamespace + "objectDefaults")!
+            .Element(DrawingNamespace + "lnDef")!.Element(DrawingNamespace + "bodyPr")!.SetAttributeValue("anchor", "ctr"));
+        TestAssert.Equal(top.Content, Render(lineDefaults).Content);
+
+        EditCaption(omitted, localAnchor: null, textBox: true);
+        EditCaption(themed, localAnchor: null, textBox: true);
+        TestAssert.Equal(Render(omitted).Content, Render(themed).Content);
+
+        var placeholder = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-04-placeholder-inherit-matched.pptx"),
+            "F6ABD852ED5607A6F0281E9A8CF82555C7D8953600F4D93E55ED6BA20CA36B05");
+        PptxInheritanceFixture.Edit(placeholder, "ppt/slideLayouts/slideLayout3.xml", layout => layout.Descendants(PresentationNamespace + "sp")
+            .Single(shape => shape.Descendants(PresentationNamespace + "ph").Any(ph => (string?)ph.Attribute("idx") == "1"))
+            .Element(PresentationNamespace + "txBody")!.Element(DrawingNamespace + "bodyPr")!.SetAttributeValue("anchor", "b"));
+        var inheritedPlacement = PortableRenderingTests.ReadPaintedSourceLabel(Render(placeholder), "BodyText");
+        SetThemeShapeAnchor(placeholder);
+        TestAssert.True(inheritedPlacement.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(Render(placeholder), "BodyText")),
+            "A matched layout's authored anchor retains precedence over the theme default.");
+
+        static void SetThemeShapeAnchor(Dictionary<string, byte[]> parts) => PptxInheritanceFixture.Edit(parts, "ppt/theme/theme1.xml", theme =>
+            theme.Root!.Element(DrawingNamespace + "objectDefaults")!.AddFirst(new XElement(DrawingNamespace + "spDef",
+                new XElement(DrawingNamespace + "spPr"), new XElement(DrawingNamespace + "bodyPr", new XAttribute("anchor", "ctr")),
+                new XElement(DrawingNamespace + "lstStyle"))));
+
+        static void EditCaption(Dictionary<string, byte[]> parts, string? localAnchor, bool textBox = false) =>
+            PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
+            {
+                XElement shape = slide.Descendants(PresentationNamespace + "sp")
+                    .Single(item => (string?)item.Element(PresentationNamespace + "nvSpPr")?
+                        .Element(PresentationNamespace + "cNvPr")?.Attribute("id") == "3");
+                shape.Element(PresentationNamespace + "txBody")!.Element(DrawingNamespace + "bodyPr")!.SetAttributeValue("anchor", localAnchor);
+                if (textBox)
+                    shape.Element(PresentationNamespace + "nvSpPr")!.Element(PresentationNamespace + "cNvSpPr")!.SetAttributeValue("txBox", 1);
+            });
+
+        PdfPage Render(Dictionary<string, byte[]> parts)
+        {
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage page = new PptxRenderer(resolver).RenderPagesAsync(new PptxReader().Read(package, default), package,
+                diagnostics.Add, default).ToBlockingEnumerable().Single();
+            TestAssert.Equal(0, diagnostics.Count);
+            return page;
+        }
+    }
+
     public static void SceneParagraphRetainsCascadeDefaults()
     {
         // Source cascade metadata stays available; only the live renderer resolves styles.
