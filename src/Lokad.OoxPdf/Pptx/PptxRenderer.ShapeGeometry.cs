@@ -468,6 +468,7 @@ internal sealed partial class PptxRenderer
             "abs" when parts.Length >= 2 => Math.Abs(ReadCustomGeometryValue(parts[1], guides)),
             "min" when parts.Length >= 3 => Math.Min(ReadCustomGeometryValue(parts[1], guides), ReadCustomGeometryValue(parts[2], guides)),
             "max" when parts.Length >= 3 => Math.Max(ReadCustomGeometryValue(parts[1], guides), ReadCustomGeometryValue(parts[2], guides)),
+            "pin" when parts.Length >= 4 => EvaluatePin(),
             "?:" when parts.Length >= 4 => ReadCustomGeometryValue(parts[1], guides) > 0d
                 ? ReadCustomGeometryValue(parts[2], guides)
                 : ReadCustomGeometryValue(parts[3], guides),
@@ -477,6 +478,19 @@ internal sealed partial class PptxRenderer
                 Math.Cos(DegreesToRadians(ReadCustomGeometryValue(parts[2], guides) / 60000d)),
             _ => 0d
         };
+
+        double EvaluatePin()
+        {
+            double minimum = ReadCustomGeometryValue(parts[1], guides);
+            double value = ReadCustomGeometryValue(parts[2], guides);
+            if (value < minimum)
+            {
+                return minimum;
+            }
+
+            double maximum = ReadCustomGeometryValue(parts[3], guides);
+            return value > maximum ? maximum : value;
+        }
 
         double EvaluateQuotient()
         {

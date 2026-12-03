@@ -838,7 +838,7 @@ internal static partial class PptxShapesTests
         }
     }
 
-    public static void PptxAuthoredCustomGeometryAddDivideKeepsPaintContour()
+    public static void PptxAuthoredCustomGeometryGuideFormulasKeepPaintContour()
     {
         XNamespace a = OoxNamespaces.DrawingNamespace;
         XNamespace p = OoxNamespaces.PresentationNamespace;
@@ -851,6 +851,9 @@ internal static partial class PptxShapesTests
         TestAssert.Equal(literal, Render(formula: "+/ 125 75 2"));
         TestAssert.Equal(literal, Render(formula: "+/ leftTerm rightTerm divisor", operands:
             [Guide("leftTerm", "abs -125"), Guide("rightTerm", "max 70 75"), Guide("divisor", "min 2 4")]));
+        TestAssert.Equal(literal, Render(formula: "pin 0 170 100"));
+        TestAssert.Equal(literal, Render(formula: "pin 100 30 180"));
+        TestAssert.Equal(literal, Render(formula: "pin 0 100 180"));
 
         string zero = Render(literalX: "0");
         TestAssert.Contains("464.567 417.953 l", zero);
