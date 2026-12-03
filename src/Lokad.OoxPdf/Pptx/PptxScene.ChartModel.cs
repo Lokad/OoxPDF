@@ -14,7 +14,7 @@ internal sealed record PptxSceneChart(
     PptxSceneChartOptions Options,
     IReadOnlyList<RgbColor> PaletteColors,
     PptxSceneChartStyle StylePart,
-    string LegacyStyleValue,
+    int? LegacyStyleId,
     int? GalleryStyle,
     int? SeriesStyleId,
     IReadOnlyList<PptxSceneChartPlot> Plots,

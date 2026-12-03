@@ -972,14 +972,14 @@ internal static partial class PptxChartsTests
     {
         const string direct = """<c14:style xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart" val="118"/>""";
         const string legacy = """<c:style val="02"/>""";
-        foreach (var (declarations, legacyValue, gallery, series) in new (string, string, int?, int?)[]
+        foreach (var (declarations, legacyId, gallery, series) in new (string, int?, int?, int?)[]
         {
-            (direct + legacy, "02", 18, 118),
-            (GalleryStyleChoice(118).Replace("""<c:style val="18"/>""", legacy, StringComparison.Ordinal), "02", 18, 2),
-            (direct.Replace("118", "149", StringComparison.Ordinal) + legacy, "02", 2, 149),
-            (direct.Replace("118", "invalid", StringComparison.Ordinal) + legacy, "02", 2, null),
-            (legacy, "02", 2, 2),
-            (string.Empty, string.Empty, null, null)
+            (direct + legacy, 2, 18, 118),
+            (GalleryStyleChoice(118).Replace("""<c:style val="18"/>""", legacy, StringComparison.Ordinal), 2, 18, 2),
+            (direct.Replace("118", "149", StringComparison.Ordinal) + legacy, 2, 2, 149),
+            (direct.Replace("118", "invalid", StringComparison.Ordinal) + legacy, 2, 2, null),
+            (legacy, 2, 2, 2),
+            (string.Empty, null, null, null)
         })
         {
             PptxSceneChart chart = TestAssert.NotNull(PptxTests.BuildSingleChartScene($"""
@@ -987,7 +987,7 @@ internal static partial class PptxChartsTests
                   {declarations}<c:chart><c:plotArea/></c:chart>
                 </c:chartSpace>
                 """));
-            TestAssert.Equal(legacyValue, chart.LegacyStyleValue);
+            TestAssert.Equal(legacyId, chart.LegacyStyleId);
             TestAssert.Equal(gallery, chart.GalleryStyle);
             TestAssert.Equal(series, chart.SeriesStyleId);
         }
@@ -3500,17 +3500,14 @@ internal static partial class PptxChartsTests
 
     public static void PptxGalleryAxisFamilyDefaultNeedsStyleTwo()
     {
-        // Gallery style 2 without a style part renders unstyled axis-family strokes
-        // gray-0.537 at width1.0. A style part does not suppress that fallback;
-        // authored strokes/no-fill already retain precedence in the caller.
-        System.Reflection.MethodInfo gallery = typeof(PptxRenderer).GetMethod(
-            "ResolveGalleryAxisFamilyDefault",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static) ?? throw new InvalidOperationException("Expected gallery axis default.");
-        object styled = gallery.Invoke(null, ["2"]) ?? throw new InvalidOperationException("Expected gallery default stroke.");
-        TestAssert.Equal(new RgbColor(137, 137, 137), (RgbColor)styled.GetType().GetProperty("Color")?.GetValue(styled)!);
-        TestAssert.Equal(1d, (double)styled.GetType().GetProperty("Width")?.GetValue(styled)!);
-        TestAssert.True(gallery.Invoke(null, ["18"]) is null, "Gallery default must not touch other style ids.");
-        TestAssert.True(gallery.Invoke(null, [null]) is null, "Gallery default must not touch style-less charts.");
+        string styled = Render("2");
+        TestAssert.Contains("0.537 G", styled);
+        TestAssert.Equal(styled, Render("02"));
+        TestAssert.True(!Render("18").Contains("0.537 G", StringComparison.Ordinal), "Other style ids keep their axis paint.");
+        TestAssert.True(!Render(null).Contains("0.537 G", StringComparison.Ordinal), "A chart without a style keeps its axis paint.");
+
+        static string Render(string? style) => RenderLegendlessLineLayoutProbe(12, 360, 100,
+            galleryStyle: style is null ? null : $"<c:style val=\"{style}\"/>", barPlot: true);
     }
 
     public static void PptxBubbleFallbackRadiusKeepsLegacyGeometry()

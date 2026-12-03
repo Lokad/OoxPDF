@@ -218,11 +218,12 @@ internal sealed partial class PptxRenderer
                         fontResolver, context, preparedLegendBox, percentStacked ? "0%" : null).ConfigureAwait(false);
                 RenderChartAreaStyle(graphics, document, bounds, sceneChart);
                 ChartPlotBox plotBox = chartLayout.PlotBox;
-                // Gallery style 2 fills unstyled axis-family strokes on single-plot charts
-                // (multi-plot dual-axis charts keep legacy output); explicit styles win by
-                // construction since only null entries are replaced.
-                if (barPlots.Count == 1 && ResolveGalleryAxisFamilyDefault(sceneChart.LegacyStyleValue) is { } galleryAxisDefault)
+                // The retained single-plot bar and column references use a 1pt gray
+                // axis-family stroke for legacy style 2. Explicit and style-part
+                // strokes take precedence. Modern gallery roles are resolved separately.
+                if (barPlots.Count == 1 && sceneChart.LegacyStyleId == 2)
                 {
+                    var galleryAxisDefault = new ChartSeriesStroke(new RgbColor(137, 137, 137), 1d, 1d);
                     // SecondaryValueAxis stays untouched: its null-ness gates secondary-axis
                     // emission downstream, and filling it would conjure duplicate axis lines.
                     axesStyle = axesStyle with

@@ -511,22 +511,6 @@ internal sealed partial class PptxRenderer
         return sceneAxis?.OrientationKind == PptxSceneChartAxisOrientation.MaximumMinimum;
     }
 
-    // Gallery style 2 axis-family default (S05): single-plot bar/column charts carrying
-    // the built-in gallery style render unstyled axis-family strokes gray-0.537 at width
-    // 1.0 (three cached Office refs); style-part charts keep their role-driven output and
-    // multi-plot dual-axis charts keep legacy output for lack of axis-color evidence.
-    // This calibration uses the literal Transitional style token. The modern
-    // choice supplies the preferred gallery for the separately qualified roles.
-    private static ChartSeriesStroke? ResolveGalleryAxisFamilyDefault(string? galleryStyleId)
-    {
-        if (galleryStyleId != "2")
-        {
-            return null;
-        }
-
-        return new ChartSeriesStroke(new RgbColor(137, 137, 137), 1d, 1d);
-    }
-
     private static ChartGridlineStyle ReadSceneChartGridlineStyle(PptxSceneChartAxis? sceneAxis)
     {
         return new ChartGridlineStyle(

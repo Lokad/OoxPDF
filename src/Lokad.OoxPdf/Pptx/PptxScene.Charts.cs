@@ -50,20 +50,20 @@ internal sealed partial class PptxSceneBuilder
             XElement? plotArea = chartXml?.Descendants(ChartNamespace + "plotArea").FirstOrDefault();
             IReadOnlyList<PptxSceneChartPlot> plots = ReadChartPlots(plotArea, theme, colorMap);
             cancellationToken.ThrowIfCancellationRequested();
-            string legacyStyleValue = ReadChartElementValue(chartSpace, "style");
+            int? legacyStyleId = int.TryParse(ReadChartElementValue(chartSpace, "style"), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out int legacyStyle) ? legacyStyle : null;
             int? preferredGalleryStyle = OoxMarkupCompatibility.ReadPreferredChartGalleryStyle(chartSpace);
-            int? galleryStyle = preferredGalleryStyle - 100;
-            if (galleryStyle is null && int.TryParse(legacyStyleValue, NumberStyles.Integer,
-                    CultureInfo.InvariantCulture, out int legacyStyle) && legacyStyle is >= 1 and <= 48)
-            {
-                galleryStyle = legacyStyle;
-            }
+            int? galleryStyle = preferredGalleryStyle - 100 ?? (legacyStyleId is >= 1 and <= 48 ? legacyStyleId : null);
 
             // Series recipes use the selected tree. The preferred gallery may
             // instead come from an annotation on an unselected modern choice.
             XElement? directStyle = chartSpace?.Element(ChartStyle2010Namespace + "style");
-            string seriesStyleValue = directStyle is null ? legacyStyleValue : ReadChartValueAttribute(directStyle);
-            int? seriesStyleId = int.TryParse(seriesStyleValue, out int seriesStyle) ? seriesStyle : null;
+            int? seriesStyleId = legacyStyleId;
+            if (directStyle is not null)
+            {
+                seriesStyleId = int.TryParse(ReadChartValueAttribute(directStyle), NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out int seriesStyle) ? seriesStyle : null;
+            }
             IReadOnlyList<PptxSceneChartAxis> axes = ReadChartAxes(plotArea, theme, colorMap, stylePart, plots, preferredGalleryStyle);
             return result = new PptxSceneChart(
                 relationshipId,
@@ -74,7 +74,7 @@ internal sealed partial class PptxSceneBuilder
                 ReadChartOptions(chartXml),
                 paletteColors,
                 stylePart,
-                legacyStyleValue,
+                legacyStyleId,
                 galleryStyle,
                 seriesStyleId,
                 plots,
