@@ -105,19 +105,21 @@ try {
     }
     # Opening a private copy establishes document ownership even when Office
     # activation attaches to an existing interactive application.
-    if ($extension -in @('.pptx','.docx')) {
-        $copyDirectory = New-Item -ItemType Directory -Path (Join-Path $workFull 'reference-input')
-        $referenceInput = Join-Path $copyDirectory.FullName ([IO.Path]::GetFileName($inputFull))
-        Copy-Item -LiteralPath $inputFull -Destination $referenceInput
-        if ((Get-FileHash $inputFull).Hash -ne (Get-FileHash $referenceInput).Hash) { throw 'Office input copy differs' }
-        $ownership.InputCopy = $referenceInput
+    if ($extension -notin @('.pptx','.docx')) {
+        throw "Unsupported reference input extension '$extension'. Expected .pptx or .docx."
     }
+    $copyDirectory = New-Item -ItemType Directory -Path (Join-Path $workFull 'reference-input')
+    $referenceInput = Join-Path $copyDirectory.FullName ([IO.Path]::GetFileName($inputFull))
+    Copy-Item -LiteralPath $inputFull -Destination $referenceInput
+    if ((Get-FileHash -LiteralPath $inputFull).Hash -ne (Get-FileHash -LiteralPath $referenceInput).Hash) { throw 'Office input copy differs' }
+    $ownership.InputCopy = $referenceInput
+    $referencePdf = Join-Path $workFull "reference.pdf"
+
     if ($extension -eq ".pptx") {
         $officeApp = "PowerPoint"
         $exportSettings = "powerpoint-saveas-ppSaveAsPDF(32)"
         $powerPoint = $null
         $presentation = $null
-        $referencePdf = Join-Path $workFull "reference.pdf"
         $activationStarted = [DateTime]::UtcNow
         $existingProcesses = @(Get-Process -Name POWERPNT -ErrorAction SilentlyContinue | ForEach-Object Id)
         try {
@@ -179,24 +181,12 @@ try {
             # If cleanup itself throws, execution never restores the operation stage.
             $stage = $operationStage
         }
-
-        $stage = "rasterize"
-        Write-Stage $stage
-        if ($referenceKind -eq 'OfficePdf' -and !$skipRaster) {
-            & (Join-Path $PSScriptRoot "RasterizePdf.ps1") -Framework $Framework -InputPdf $referencePdf -OutputDirectory $workFull -Dpi $Dpi -SkipBuild:$SkipBuild -RasterizerPath $env:OOXPDF_REFERENCE_RASTERIZER
-        }
-        $stage = "done"
-        Write-Stage $stage
-        Write-Status "ok" $stage $officeApp $officeVersion $exportSettings ""
-        return
     }
-
-    if ($extension -eq ".docx") {
+    else {
         $officeApp = "Word"
         $exportSettings = "word-saveas2-wdFormatPDF(17)"
         $word = $null
         $document = $null
-        $referencePdf = Join-Path $workFull "reference.pdf"
         $activationStarted = [DateTime]::UtcNow
         $existingProcesses = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | ForEach-Object Id)
         try {
@@ -261,19 +251,17 @@ try {
 
             $stage = $operationStage
         }
-
-        $stage = "rasterize"
-        Write-Stage $stage
-        if ($referenceKind -eq 'OfficePdf' -and !$skipRaster) {
-            & (Join-Path $PSScriptRoot "RasterizePdf.ps1") -Framework $Framework -InputPdf $referencePdf -OutputDirectory $workFull -Dpi $Dpi -SkipBuild:$SkipBuild -RasterizerPath $env:OOXPDF_REFERENCE_RASTERIZER
-        }
-        $stage = "done"
-        Write-Stage $stage
-        Write-Status "ok" $stage $officeApp $officeVersion $exportSettings ""
-        return
     }
 
-    throw "Unsupported reference input extension '$extension'. Expected .pptx or .docx."
+    $stage = "rasterize"
+    Write-Stage $stage
+    if ($referenceKind -eq 'OfficePdf' -and !$skipRaster) {
+        & (Join-Path $PSScriptRoot "RasterizePdf.ps1") -Framework $Framework -InputPdf $referencePdf -OutputDirectory $workFull -Dpi $Dpi -SkipBuild:$SkipBuild -RasterizerPath $env:OOXPDF_REFERENCE_RASTERIZER
+    }
+    $stage = "done"
+    Write-Stage $stage
+    Write-Status "ok" $stage $officeApp $officeVersion $exportSettings ""
+    return
 }
 catch {
     $message = $_.Exception.Message

@@ -178,7 +178,9 @@ foreach($extension in @('pptx','docx')) {
 }
 $timeoutChecks=@();$rasterChecks=@()
 foreach($extension in @('pptx','docx')) {
-    foreach($stage in @('activation','open','export','cleanup','rasterize')) {
+    $stages=@('activation','open','export','cleanup')
+    if ($extension -eq 'docx') { $stages += 'rasterize' }
+    foreach($stage in $stages) {
         $folder=Join-Path $root ('delay-'+$extension+'-'+$stage)
         New-Item -ItemType Directory -Path $folder | Out-Null
         $inputFile=Join-Path $folder ('delay-'+$stage+'.'+$extension)
@@ -191,17 +193,18 @@ foreach($extension in @('pptx','docx')) {
             [IO.File]::ReadAllText($inputFile+'.entered') -cne $stage) {throw ('Active timeout stage differs: '+$extension+'/'+$stage)}
         $timeoutChecks+=@{Format=$extension;ActiveStage=$stage;ReportedStage=$status.Stage;Status=$status.Status}
     }
-    foreach($skip in @($false,$true)) {
-        $folder=Join-Path $root ('raster-'+$extension+'-'+$skip)
-        New-Item -ItemType Directory -Path $folder | Out-Null
-        $inputFile=Join-Path $folder ('success.'+$extension)
-        [IO.File]::WriteAllText($inputFile,'controlled input; COM never runs')
-        $output=Join-Path $folder 'output'
-        & (Join-Path $PSScriptRoot 'RenderReference.ps1') -InputPath $inputFile -OutputDirectory $output -WorkerScript $actualWorker -TimeoutSeconds 20 -SkipBuild:$skip *> (Join-Path $folder 'supervisor.log')
-        $actual=Get-Content (Join-Path $output 'raster-arguments.json') -Raw | ConvertFrom-Json
-        if ($actual.SkipBuild -ne $skip) {throw 'Actual worker did not forward rasterizer build selection'}
-        $rasterChecks+=@{Format=$extension;SkipBuild=$skip;Forwarded=$actual.SkipBuild}
-    }
+    # Each export reaches the shared raster stage. Together they exercise both build flags.
+    $skip=$extension -eq 'pptx'
+    $folder=Join-Path $root ('raster-'+$extension+'-'+$skip)
+    New-Item -ItemType Directory -Path $folder | Out-Null
+    $inputFile=Join-Path $folder ('success [r].'+$extension)
+    [IO.File]::WriteAllText($inputFile,'controlled input; COM never runs')
+    [IO.File]::WriteAllText((Join-Path $folder ('success r.'+$extension)),'wildcard lookalike; must not be hashed')
+    $output=Join-Path $folder 'output'
+    & (Join-Path $PSScriptRoot 'RenderReference.ps1') -InputPath $inputFile -OutputDirectory $output -WorkerScript $actualWorker -TimeoutSeconds 20 -SkipBuild:$skip *> (Join-Path $folder 'supervisor.log')
+    $actual=Get-Content (Join-Path $output 'raster-arguments.json') -Raw | ConvertFrom-Json
+    if ($actual.SkipBuild -ne $skip) {throw 'Actual worker did not forward rasterizer build selection'}
+    $rasterChecks+=@{Format=$extension;SkipBuild=$skip;Forwarded=$actual.SkipBuild}
 }
 @{Checks=$checks;ActualWorkerStageChecks=$stageChecks;ForeignDocumentChecks=$foreignChecks;TimeoutStageChecks=$timeoutChecks;RasterBuildChecks=$rasterChecks;Builds=0;OfficeExports=0} | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $root 'evidence.json') -Encoding utf8
 "Reference worker: $($checks.Count) supervision, $($stageChecks.Count) exception, $($foreignChecks.Count) ownership, $($timeoutChecks.Count) timeout and $($rasterChecks.Count) raster forwarding checks pass; no build or Office."
