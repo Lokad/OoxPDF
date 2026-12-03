@@ -156,7 +156,8 @@ internal static partial class PptxChartLegendsTests
             PdfPage control = Render(plot, legendText: white);
             PdfPage indexed = Render(plot, Entry(0, white) + Entry(1, white));
             TestAssert.Equal(control.Content, indexed.Content);
-            TestAssert.Contains("1 1 1 rg", indexed.Content);
+            TestAssert.True(Regex.IsMatch(indexed.Content, @"(?m)^BT\r?\n1 g\r?$"),
+                "The source-owned white label emits a white fill in its text object.");
             PortableRenderingTests.ReadPaintedSourceLabel(indexed, "North", fontPrefix: "CL");
             PortableRenderingTests.ReadPaintedSourceLabel(indexed, "South", fontPrefix: "CL");
 
