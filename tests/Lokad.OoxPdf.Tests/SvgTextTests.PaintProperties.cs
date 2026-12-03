@@ -952,6 +952,30 @@ internal static partial class SvgTextTests
         }, "0 0.502 0 rg", "1 0 0 RG", " d", "0 1 0 rg");
     }
 
+    public static void SvgGeometryDefaultsOverrideAuthoredShapeLengthsInBothFormats()
+    {
+        const string picture = """
+            <defs><g id="mark"><circle cx="5" cy="5" r="3" fill="#8822AA"/></g></defs>
+            <rect x="10" y="8" width="100" height="44" fill="#00AA66"/>
+            <path d="M10 8L110 8L60 52Z" fill="#2255CC"/>
+            """;
+        string literal = Svg(picture + """
+            <rect x="10" y="8" width="0" height="44" fill="white"/>
+            <circle cx="0" cy="51" r="6" fill="#FF6600"/>
+            <ellipse cx="109" cy="55" rx="8" ry="8" fill="#2266AA"/>
+            <use href="#mark" x="0" y="10"/>
+            <circle cx="60" cy="30" r="0" fill="black"/>
+            """);
+        string reset = Svg(picture + """
+            <rect x="10" y="8" width="100" height="44" fill="white" style="width:initial"/>
+            <circle cx="40" cy="51" r="6" fill="#FF6600" style="cx:15; cx:unset !important; cx:25"/>
+            <ellipse cx="109" cy="55" rx="2" ry="8" fill="#2266AA" style="rx:initial"/>
+            <use href="#mark" x="24" y="10" style="x:unset"/>
+            <circle cx="60" cy="30" r="12" fill="black" style="r:unset"/>
+            """);
+        AssertSvgPaintInBothFormats(literal, reset, "0 0.667 0.4 rg", "0.133 0.333 0.8 rg");
+    }
+
     public static void SvgPercentageStrokeWidthsMatchViewportUnitsInBothFormats()
     {
         // A 170 x 70 viewBox has a normalized diagonal of 130 user units.

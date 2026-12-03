@@ -3567,6 +3567,9 @@ internal sealed partial class PptxRenderer
         ReadOnlySpan<char> token = text.AsSpan().Trim();
         bool allowsAuto = name is "rx" or "ry" or "width" or "height";
         if (allowsAuto && token.Equals("auto", StringComparison.OrdinalIgnoreCase)) return true;
+        // Shape positions and r default to zero. Sizes and paired radii
+        // resolve their automatic defaults when no length is supplied.
+        if (fromDeclaration && element.Name.LocalName != "svg" && IsSvgNonInheritedDefault(token)) return true;
         bool rejectsNegative = fromDeclaration && name is ("rx" or "ry" or "width" or "height" or "r");
         // A percentage can own the dimension without a known basis to resolve it.
         if (percentageBasis is null && token.EndsWith('%'))
