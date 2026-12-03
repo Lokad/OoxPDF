@@ -344,13 +344,25 @@ internal sealed partial class PptxRenderer
 
     private static bool UsesOfficeAutoNumberSequence(PptxParagraphBulletModel bullet, int level)
     {
+        string type = bullet.AutoNumberType ?? "arabicPeriod";
         return bullet.Kind == PptxParagraphBulletKind.AutoNumber &&
             level is >= 0 and <= 8 && (bullet.AutoNumberStartAt ?? 1) is >= 1 and <= 32767 &&
             (bullet.AutoNumberStartAtValue is null || bullet.AutoNumberStartAt.HasValue) &&
-            (bullet.AutoNumberType ?? "arabicPeriod") is "arabicPeriod" or "arabicParenBoth" or "arabicParenR" or
-                "alphaLcPeriod" or "alphaUcPeriod" or "alphaLcParenR" or "alphaUcParenR" or
-                "romanLcPeriod" or "romanUcPeriod" or "romanLcParenR" or "romanUcParenR";
+            (type is "arabicPeriod" or "arabicParenBoth" or "arabicParenR" or
+                "alphaLcPeriod" or "alphaUcPeriod" or "alphaLcParenR" or "alphaUcParenR" ||
+             ReadRomanAutoNumberScheme(type) is not null);
     }
+
+    private static (bool Upper, string Prefix, string Suffix)? ReadRomanAutoNumberScheme(string? type) => type switch
+    {
+        "romanLcPeriod" => (false, "", "."),
+        "romanUcPeriod" => (true, "", "."),
+        "romanLcParenR" => (false, "", ")"),
+        "romanUcParenR" => (true, "", ")"),
+        "romanLcParenBoth" => (false, "(", ")"),
+        "romanUcParenBoth" => (true, "(", ")"),
+        _ => null
+    };
 
     private static string? ReadBulletText(PptxParagraphBulletModel bullet, int level, ref int autoNumberValue,
         Dictionary<int, (string Type, int Start, int Next)> sequences, bool useSequence, bool advanceSequence)
@@ -397,6 +409,9 @@ internal sealed partial class PptxRenderer
 
         string FormatAutoNumber(int value, string? type)
         {
+            if (ReadRomanAutoNumberScheme(type) is { } roman)
+                return roman.Prefix + FormatRomanNumber(value, roman.Upper) + roman.Suffix;
+
             return type switch
             {
                 "arabicParenBoth" => $"({value})",
@@ -405,10 +420,6 @@ internal sealed partial class PptxRenderer
                 "alphaUcPeriod" => $"{FormatAlphaNumber(value, upper: true, useSequence)}.",
                 "alphaLcParenR" => $"{FormatAlphaNumber(value, upper: false, useSequence)})",
                 "alphaUcParenR" => $"{FormatAlphaNumber(value, upper: true, useSequence)})",
-                "romanLcPeriod" => $"{FormatRomanNumber(value, upper: false)}.",
-                "romanUcPeriod" => $"{FormatRomanNumber(value, upper: true)}.",
-                "romanLcParenR" => $"{FormatRomanNumber(value, upper: false)})",
-                "romanUcParenR" => $"{FormatRomanNumber(value, upper: true)})",
                 _ => $"{value}."
             };
         }

@@ -14,6 +14,16 @@ internal static class PptxNumberingTests
         AssertLabels(["1.", "a.", "1."], Paragraph() + Paragraph(kind: "alphaLcPeriod") + Paragraph());
         AssertLabels(["aa.", "bb.", "cc."], Paragraph(27, "alphaLcPeriod") + Paragraph(27, "alphaLcPeriod") + Paragraph(27, "alphaLcPeriod"));
         AssertLabels(["iv.", "v.", "vi."], Paragraph(4, "romanLcPeriod") + Paragraph(4, "romanLcPeriod") + Paragraph(4, "romanLcPeriod"));
+        AssertLabels(["IV.", "I."], Paragraph(4, "romanUcPeriod") + Paragraph(kind: "romanUcPeriod"));
+        AssertLabels(["iv)", "i)"], Paragraph(4, "romanLcParenR") + Paragraph(kind: "romanLcParenR"));
+        AssertLabels(["IV)", "I)"], Paragraph(4, "romanUcParenR") + Paragraph(kind: "romanUcParenR"));
+        const string lowerRomanBoth = "romanLcParenBoth";
+        const string upperRomanBoth = "romanUcParenBoth";
+        AssertLabels(["(iv)", "(i)", "(ii)"],
+            Paragraph(4, lowerRomanBoth) + Paragraph(kind: lowerRomanBoth) + Paragraph(kind: lowerRomanBoth));
+        AssertLabels(["(IV)", "(V)", "(IX)", "(X)", "(I)"],
+            Paragraph(4, upperRomanBoth) + Paragraph(4, upperRomanBoth) +
+            Paragraph(9, upperRomanBoth) + Paragraph(9, upperRomanBoth) + Paragraph(kind: upperRomanBoth));
         AssertLabels(["(9)", "(1)", "(2)"], Paragraph(9, "arabicParenBoth") + Paragraph(kind: "arabicParenBoth") + Paragraph(kind: "arabicParenBoth"));
     }
 
