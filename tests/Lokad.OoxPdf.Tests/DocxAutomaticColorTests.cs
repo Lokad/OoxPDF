@@ -59,8 +59,10 @@ internal static class DocxAutomaticColorTests
             ["word/settings.xml"] = WordPart("settings", """<w:clrSchemeMapping w:accent1="accent2" w:t1="accent1"/>"""),
             ["word/styles.xml"] = WordPart("styles", """
                 <w:docDefaults><w:rPrDefault><w:rPr><w:color w:val="AAAAAA" w:themeColor="text1"/></w:rPr></w:rPrDefault></w:docDefaults>
-                <w:style w:type="character" w:styleId="C"><w:rPr><w:color w:val="FFFFFF" w:themeColor="accent1"/></w:rPr></w:style>
-                <w:style w:type="table" w:styleId="T"><w:rPr><w:color w:val="BBBBBB" w:themeColor="accent1"/></w:rPr></w:style>
+                <w:style w:type="character" w:styleId="C"><w:rPr><w:color w:val="FFFFFF" w:themeColor="accent1"/>
+                  <w:shd w:val="clear" w:fill="FFFFFF" w:themeFill="accent1"/></w:rPr></w:style>
+                <w:style w:type="table" w:styleId="T"><w:rPr><w:color w:val="BBBBBB" w:themeColor="accent1"/>
+                  <w:shd w:val="clear" w:fill="FFFFFF" w:themeFill="text1"/></w:rPr></w:style>
                 """),
             ["word/numbering.xml"] = WordPart("numbering", """
                 <w:abstractNum w:abstractNumId="7"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/>
@@ -69,13 +71,18 @@ internal static class DocxAutomaticColorTests
                 """),
             ["word/document.xml"] = WordPart("document", """
                 <w:body><w:p>
-                  <w:r><w:rPr><w:color w:val="FFFFFF" w:themeColor="accent1"/></w:rPr><w:t>Direct</w:t></w:r>
+                  <w:r><w:rPr><w:color w:val="FFFFFF" w:themeColor="accent1"/>
+                    <w:shd w:val="clear" w:fill="FFFFFF" w:themeFill="dark1"/></w:rPr><w:t>Direct</w:t></w:r>
                   <w:r><w:rPr><w:rStyle w:val="C"/></w:rPr><w:t>Styled</w:t></w:r>
                   <w:r><w:rPr><w:rStyle w:val="C"/><w:color w:val="ABCDEF"/></w:rPr><w:t>Override</w:t></w:r>
-                  <w:r><w:rPr><w:color w:val="123456" w:themeColor="none"/></w:rPr><w:t>Fallback</w:t></w:r>
-                  <w:r><w:rPr><w:color w:val="654321" w:themeColor="accent1" w:themeTint="80"/></w:rPr><w:t>Tint</w:t></w:r>
-                  <w:r><w:rPr><w:color w:val="432100" w:themeColor="accent1" w:themeShade="80"/></w:rPr><w:t>Shade</w:t></w:r>
-                  <w:r><w:rPr><w:color w:val="FFFFFF" w:themeColor="dark1"/></w:rPr><w:t>System</w:t></w:r>
+                  <w:r><w:rPr><w:color w:val="123456" w:themeColor="none"/>
+                    <w:shd w:val="clear" w:fill="102030" w:themeFill="none"/></w:rPr><w:t>Fallback</w:t></w:r>
+                  <w:r><w:rPr><w:color w:val="654321" w:themeColor="accent1" w:themeTint="80"/>
+                    <w:shd w:val="clear" w:fill="203040" w:themeFill="accent1" w:themeFillTint="80"/></w:rPr><w:t>Tint</w:t></w:r>
+                  <w:r><w:rPr><w:color w:val="432100" w:themeColor="accent1" w:themeShade="80"/>
+                    <w:shd w:val="clear" w:fill="304050" w:themeFill="accent1" w:themeFillShade="80"/></w:rPr><w:t>Shade</w:t></w:r>
+                  <w:r><w:rPr><w:color w:val="FFFFFF" w:themeColor="dark1"/>
+                    <w:shd w:val="nil" w:fill="405060" w:themeFill="dark1"/></w:rPr><w:t>System</w:t></w:r>
                   <w:r><w:t>Default</w:t></w:r>
                 </w:p>
                 <w:tbl><w:tblPr><w:tblStyle w:val="T"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>
@@ -90,12 +97,18 @@ internal static class DocxAutomaticColorTests
             var doc = Read(mode);
             TestAssert.Equal("FF6600,FF6600,ABCDEF,123456,654321,432100,030405,156082",
                 string.Join(',', doc.Paragraphs[0].Runs.Select(run => run.ColorHex)));
-            TestAssert.Equal("FF6600", doc.Tables.Single().Rows.Single().Cells.Single().Paragraphs.Single().Runs.Single().ColorHex);
+            TestAssert.Equal("030405,FF6600,FF6600,102030,203040,304050,405060,",
+                string.Join(',', doc.Paragraphs[0].Runs.Select(run => run.ShadingFillHex)));
+            var tableRun = doc.Tables.Single().Rows.Single().Cells.Single().Paragraphs.Single().Runs.Single();
+            TestAssert.Equal("FF6600", tableRun.ColorHex);
+            TestAssert.Equal("156082", tableRun.ShadingFillHex);
             TestAssert.Equal("FF6600", doc.Paragraphs.Last().ListLabel!.Style.ColorHex);
         }
 
         parts["word/_rels/document.xml.rels"] = parts["word/_rels/document.xml.rels"].Replace(themeLink, "", StringComparison.Ordinal);
-        TestAssert.Equal("FFFFFF", Read(OoxPdfDocxMarkupMode.Final).Paragraphs[0].Runs[0].ColorHex);
+        var fallback = Read(OoxPdfDocxMarkupMode.Final).Paragraphs[0].Runs[0];
+        TestAssert.Equal("FFFFFF", fallback.ColorHex);
+        TestAssert.Equal("FFFFFF", fallback.ShadingFillHex);
 
         DocxDocument Read(OoxPdfDocxMarkupMode mode)
         {

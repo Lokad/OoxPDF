@@ -451,8 +451,10 @@ internal sealed partial class DocxReader
             .Element(WordprocessingNamespace + "highlight")
             ?.Attribute(WordprocessingNamespace + "val");
         XElement? shading = properties?.Element(WordprocessingNamespace + "shd");
-        string? shadingFill = (string?)shading?.Attribute(WordprocessingNamespace + "fill");
         string? shadingValue = (string?)shading?.Attribute(WordprocessingNamespace + "val");
+        string? shadingFill = string.Equals(shadingValue, "clear", StringComparison.OrdinalIgnoreCase)
+            ? ReadShadingFill(shading, runThemeColors)
+            : (string?)shading?.Attribute(WordprocessingNamespace + "fill");
         string? shadingColor = (string?)shading?.Attribute(WordprocessingNamespace + "color");
         XElement? underlineElement = properties?.Element(WordprocessingNamespace + "u");
         string? underlineValue = (string?)underlineElement?.Attribute(WordprocessingNamespace + "val");
