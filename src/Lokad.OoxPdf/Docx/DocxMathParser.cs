@@ -252,6 +252,8 @@ internal static partial class DocxMathParser
             {
                 "rFonts" or "sz" or "szCs" or "color" or "i" or "iCs" or "b" or "bCs" or "lang" or "rStyle" or
                     "u" or "strike" or "dstrike" or "vanish" or "caps" or "smallCaps" or "vertAlign" or "spacing" or "highlight" or "shd" => true,
+                // Word ignores manual run fitting inside Math.
+                "fitText" => true,
                 _ => IsPrintNeutralControlProperty(property)
             });
     }

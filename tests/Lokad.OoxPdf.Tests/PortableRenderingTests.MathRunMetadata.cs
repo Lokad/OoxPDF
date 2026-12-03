@@ -430,18 +430,20 @@ internal static partial class PortableRenderingTests
                     OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
             var before = renderer.RenderPagesAsync(beforeSource, beforeDiagnostics.Add, default).ToBlockingEnumerable().ToArray();
 
-            foreach (string propertyName in new[] { "noProof", "webHidden" })
+            foreach (string propertyName in new[] { "noProof", "webHidden", "fitText" })
             {
                 var afterDiagnostics = new List<OoxPdfDiagnostic>();
                 var afterSource = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (xml, w, m) =>
                 {
                     var fractions = xml.Descendants(m + "f").ToArray();
                     TestAssert.Equal(3, fractions.Length);
-                    string?[] values = [null, "1", "0"];
+                    string?[] values = propertyName == "fitText" ? ["0", "1200", "31680"] : [null, "1", "0"];
                     for (int i = 0; i < values.Length; i++)
                     {
                         var property = new XElement(w + propertyName);
                         property.SetAttributeValue(w + "val", values[i]);
+                        if (propertyName == "fitText" && i != 0)
+                            property.SetAttributeValue(w + "id", "812");
                         fractions[i].AddFirst(new XElement(m + "fPr",
                             new XElement(m + "ctrlPr", new XElement(w + "rPr", property))));
                     }
