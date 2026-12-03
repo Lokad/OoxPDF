@@ -236,7 +236,7 @@ Decimal starts at zero work under the ordinary section rules. The special
   gradients use the inherited fallback and report a warning when selected.
 - Shapes and pictures can use the owning theme's outer shadow. An explicit
   local effect list or effect container takes precedence, including an empty list.
-  Blurred shadows follow supported polygon contours at bounded resolution.
+  Blurred shadows follow supported polygon and rounded rectangle contours at bounded resolution.
 - Highlights and explicit bullet colors retain supported DrawingML colors and
   opacity transforms. Follow-text bullet opacity retains the current opaque
   fallback; its Office behavior is uncalibrated.

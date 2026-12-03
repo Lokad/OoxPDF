@@ -511,7 +511,15 @@ internal static partial class PptxImagesTests
         var pages = RenderGeometryPages(PictureGeometryCase("picture-geometry-blur"), diagnostics);
         TestAssert.Equal(0, diagnostics.Count);
         TestAssert.Equal(4, pages.Length);
-        for (int i = 0; i < 3; i++) AssertBlurMask(pages[i]);
+        var rounded = pages[0].Images[0].Image;
+        byte[] roundedAlpha = AssertBlurMask(pages[0]);
+        int topEdge = (rounded.Height - 144) / 2;
+        int center = rounded.Width / 2;
+        TestAssert.True(roundedAlpha[(topEdge - 1) * rounded.Width + center] is > 0 and < 128,
+            "The shadow fades outside the picture edge.");
+        TestAssert.True(roundedAlpha[topEdge * rounded.Width + center] is > 128 and < 255,
+            "The inside fades toward the same edge.");
+        for (int i = 1; i < 3; i++) AssertBlurMask(pages[i]);
 
         var triangle = pages[3].Images[0].Image;
         byte[] triangleAlpha = AssertBlurMask(pages[3]);

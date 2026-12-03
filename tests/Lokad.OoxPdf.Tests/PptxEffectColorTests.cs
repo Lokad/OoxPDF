@@ -215,9 +215,12 @@ internal static class PptxEffectColorTests
         TestAssert.True(roundedMask[corner] < squareMask[corner], "The authored radius clears shadow paint near the corner.");
         int center = raster.Width / 2;
         TestAssert.Equal((byte)0, roundedMask[center]);
-        TestAssert.Equal((byte)255, roundedMask[raster.Height / 2 * raster.Width + center]);
-        TestAssert.True(Enumerable.Range(0, raster.Height).Any(y => roundedMask[y * raster.Width + center] is > 0 and < 255),
-            "The shadow fades outside its contour.");
+        int middleRow = raster.Height / 2 * raster.Width;
+        TestAssert.Equal((byte)255, roundedMask[middleRow + center]);
+        int leftEdge = (raster.Width - 72) / 2;
+        TestAssert.True(roundedMask[middleRow + leftEdge - 1] is > 0 and < 128, "The shadow fades outside its contour.");
+        TestAssert.True(roundedMask[middleRow + leftEdge] is > 128 and < 255, "The inside fades toward the same edge.");
+        TestAssert.Equal((byte)255, squareMask[middleRow + leftEdge]);
         string shadow = "/" + resource.ResourceName + " Do";
         string fill = "0 0 1 rg";
         TestAssert.Contains(shadow, rounded.Content);

@@ -69,6 +69,7 @@ internal sealed partial class PptxRenderer
         // run downward, so samples map back into that same geometry.
         TryCreatePresetPolygonPoints(preset, 0d, 0d, width, height, presetAdjustments, out var polygon);
         double cornerRadius = preset == "roundRect" ? ReadRoundRectangleRadius(presetAdjustments, width, height) : 0d;
+        bool fadeAcrossContour = cornerRadius > 0d || polygon.Length != 0;
 
         DrawRasterShapeEffect(graphics, bounds, shadow.Color, shadow.Alpha, images, ref imageIndex, SampleShadow, cancellationToken);
 
@@ -101,16 +102,17 @@ internal sealed partial class PptxRenderer
                         double qx = Math.Abs(localX - width / 2d) - (width / 2d - cornerRadius);
                         double qy = Math.Abs(localY - height / 2d) - (height / 2d - cornerRadius);
                         double ox = Math.Max(qx, 0d), oy = Math.Max(qy, 0d);
-                        distance = Math.Max(0d, Math.Sqrt(ox * ox + oy * oy) + Math.Min(Math.Max(qx, qy), 0d) - cornerRadius);
+                        distance = Math.Sqrt(ox * ox + oy * oy) + Math.Min(Math.Max(qx, qy), 0d) - cornerRadius;
                     }
                     else if (polygon.Length != 0)
                         distance = SignedDistanceToShadowPolygon(localX, height - localY, polygon);
                     else distance = Math.Sqrt(dx * dx + dy * dy);
-                    double t = Math.Clamp(Math.Abs(distance) / shadow.BlurRadius, 0d, 1d);
+                    double blurDistance = fadeAcrossContour ? Math.Abs(distance) : Math.Max(0d, distance);
+                    double t = Math.Clamp(blurDistance / shadow.BlurRadius, 0d, 1d);
                     byte coverage = RasterEffectFalloff(t);
-                    if (polygon.Length != 0)
+                    if (fadeAcrossContour)
                     {
-                        // Blur crosses both sides of the polygon edge. Mirror
+                        // Blur crosses both sides of the contour. Mirror
                         // the falloff about the half-covered boundary sample.
                         coverage = (byte)(distance < 0d ? 255 - coverage / 2 : (coverage + 1) / 2);
                     }
