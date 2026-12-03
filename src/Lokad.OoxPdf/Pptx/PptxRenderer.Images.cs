@@ -210,7 +210,7 @@ internal sealed partial class PptxRenderer
         {
             images.Add(new PdfImageResource(name, image));
         }
-        else if (preset != "rect" || !PictureRectangleOutlineIntersectsSlide(document, x, y, width, height, line))
+        else if ((hasTransform && preset != "rect") || !PictureOutlineMayIntersectSlide(document, x, y, width, height, line, preset))
         {
             // The backing already painted in the object frame, independently of the raster inset.
             return supportedGeometry && preset == "rect" && !hasTransform && hasBacking &&
@@ -218,21 +218,23 @@ internal sealed partial class PptxRenderer
         }
 
         StrokePictureFrame(document, graphics, transformedBounds, x, y, width, height, line, hasTransform, preset, geometry.PresetAdjustments);
-        return true;
+        // A nonrectangular outline's bounds can meet the slide without the
+        // actual path reaching it. Keep the existing hyperlink admission.
+        return paintImage || preset == "rect";
     }
 
-    private static bool PictureRectangleOutlineIntersectsSlide(
-        PptxDocument document, double x, double y, double width, double height, LineStyle line)
+    private static bool PictureOutlineMayIntersectSlide(
+        PptxDocument document, double x, double y, double width, double height, LineStyle line, string preset)
     {
         if (!line.HasLine || line.Alpha <= 0d)
             return false;
 
-        // The picture stroke surrounds its object rectangle. An inset image
-        // can miss the slide even when that outer band intersects it.
+        // An inset image can miss the slide while the picture outline reaches it.
+        // For rectangles, a slide wholly inside the frame misses its outer band.
         double stroke = line.Width;
         return TryIntersectWithSlideBounds(x - stroke, y - stroke, width + 2d * stroke, height + 2d * stroke, document,
                    out _, out _, out _, out _) &&
-            !(x <= 0d && y <= 0d && x + width >= document.SlideWidthPoints && y + height >= document.SlideHeightPoints);
+            (preset != "rect" || !(x <= 0d && y <= 0d && x + width >= document.SlideWidthPoints && y + height >= document.SlideHeightPoints));
     }
 
     private static void RenderPictureOuterShadow(

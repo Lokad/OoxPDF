@@ -482,7 +482,7 @@ internal static partial class PptxImagesTests
         var pages = RenderGeometryPages(PictureGeometryCase("picture-geometry-effects"), diagnostics);
         TestAssert.Equal(6, pages.Length);
         TestAssert.Equal(0, diagnostics.Count);
-        // Independent Word outline centerline bounds: x=142..434, y=250..398,
+        // Independent PowerPoint outline centerline bounds: x=142..434, y=250..398,
         // 4pt stroke around the authored x=144..432, y=252..396 image frame.
         string outline = NormalizeGeometryContent(pages[0].Content);
         TestAssert.Contains("434 324 m", outline);
@@ -503,6 +503,60 @@ internal static partial class PptxImagesTests
         TestAssert.True(pages.All(page => NormalizeGeometryContent(page.Content).Contains("144 376 20 20 re f*", StringComparison.Ordinal)),
             "Following corner markers remain painted after outlines, transforms and shadows.");
         AssertBlurMask(pages[5]);
+    }
+
+    public static void PptxPictureGeometryOutlineSurvivesAWhollyClippedRaster()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var parts = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        using (var archive = ZipFile.OpenRead(PictureGeometryCase("picture-geometry-effects")))
+        {
+            foreach (var entry in archive.Entries)
+            {
+                using var input = entry.Open();
+                using var bytes = new MemoryStream();
+                input.CopyTo(bytes);
+                parts.Add(entry.FullName, bytes.ToArray());
+            }
+        }
+        byte[] sourceSlide = parts[slidePart];
+
+        PdfPage cropped = Render(-1828800);
+        PdfPage transparent = Render(-1828800, transparentImage: true);
+        string expected = Outline(transparent);
+        TestAssert.True(expected.Length > 0, "The transparent-image control retains the 4pt ellipse outline.");
+        TestAssert.Equal(expected, Outline(cropped));
+        TestAssert.Equal(0, cropped.Images.Count);
+        TestAssert.Equal(1, transparent.Images.Count);
+        TestAssert.Contains("144 376 20 20 re f*", NormalizeGeometryContent(cropped.Content));
+        TestAssert.Equal("", Outline(Render(-1828800, noLine: true)));
+        TestAssert.Equal("", Outline(Render(-5486400)));
+
+        PdfPage Render(int x, bool transparentImage = false, bool noLine = false)
+        {
+            using var xml = new MemoryStream(sourceSlide);
+            var slide = XDocument.Load(xml);
+            var picture = slide.Descendants(p + "pic").Single();
+            var properties = picture.Element(p + "spPr")!;
+            var offset = properties.Element(a + "xfrm")!.Element(a + "off")!;
+            offset.SetAttributeValue("x", x);
+            offset.SetAttributeValue("y", 2286000);
+            var fill = picture.Element(p + "blipFill")!;
+            if (transparentImage)
+                fill.Element(a + "blip")!.AddFirst(new XElement(a + "alphaModFix", new XAttribute("amt", 0)));
+            else
+                fill.Element(a + "stretch")!.Element(a + "fillRect")!.SetAttributeValue("r", 75000);
+            if (noLine) properties.Element(a + "ln")!.ReplaceNodes(new XElement(a + "noFill"));
+            parts[slidePart] = TestFixtures.Utf8(slide.ToString(SaveOptions.DisableFormatting));
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            var document = new PptxReader().Read(package, default);
+            return new PptxRenderer(null).RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().First();
+        }
+
+        static string Outline(PdfPage page) => Regex.Match(NormalizeGeometryContent(page.Content), @"(?:^| )4 w -?[0-9.]+ -?[0-9.]+ m .*? c h S").Value;
     }
 
     public static void PptxPictureGeometryBlurMasksKeepCornersTransparent()
