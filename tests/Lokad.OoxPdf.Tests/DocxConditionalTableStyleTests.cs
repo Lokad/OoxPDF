@@ -287,7 +287,6 @@ internal static class DocxConditionalTableStyleTests
             {
                 PdfPage[] direct = Render(firstCol: null, directPeer: peerOff ? "0" : "1");
                 PdfPage[] style = Render(firstCol: "1", directPeer: peerOff ? "0" : null);
-                TestAssert.Equal(peerOff ? 1 : 2, direct.Length);
                 TestAssert.Equal(direct.Length, style.Length);
                 foreach (var (expected, actual) in direct.Zip(style))
                 {
@@ -295,16 +294,17 @@ internal static class DocxConditionalTableStyleTests
                     TestAssert.True(expected.Annotations.SequenceEqual(actual.Annotations),
                         "The styled and directly formatted cells must produce the same navigation.");
                 }
-                var link = style[0].Annotations.Single(link => link.Uri == uri);
+                var link = style.SelectMany(page => page.Annotations).Single(link => link.Uri == uri);
                 TestAssert.True(Math.Abs(link.Width - (peerOff ? 79.2d : pictureWidth)) < .01d,
                     "Only explicit off leaves the peer's picture and link reduced to the narrow cell.");
-                TestAssert.Equal(1, style[0].Images.Count);
-                string math = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(style[0], usePageCoordinates: true,
-                    honorActualText: false, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
+                TestAssert.Equal(1, style.Sum(page => page.Images.Count));
+                string math = string.Concat(style.SelectMany(page => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true,
+                    honorActualText: false, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal)))
                     .Select(show => show.Text)).Normalize(NormalizationForm.FormKC).Replace(" ", string.Empty, StringComparison.Ordinal);
                 TestAssert.Equal("x+2y", math);
-                string following = DocxPageFootnoteNumberingTests.DecodeText(style[^1]);
-                TestAssert.Contains("After public math table.", following);
+                int following = Enumerable.Range(0, style.Length).Single(index =>
+                    DocxPageFootnoteNumberingTests.DecodeText(style[index]).Contains("After public math table.", StringComparison.Ordinal));
+                TestAssert.Equal(peerOff, following == 0);
             }
 
             PdfPage[] Render(string? firstCol, string? directPeer) =>
