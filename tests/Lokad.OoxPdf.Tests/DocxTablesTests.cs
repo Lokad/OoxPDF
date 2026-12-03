@@ -2032,7 +2032,7 @@ internal static class DocxTablesTests
                   <w:style w:type="table" w:styleId="ConditionalTable">
                     <w:tblPr><w:tblStyleRowBandSize w:val="2"/><w:tblStyleColBandSize w:val="2"/></w:tblPr>
                     <w:tcPr><w:shd w:fill="DDDDDD"/></w:tcPr>
-                    <w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:fill="FF0000"/></w:tcPr></w:tblStylePr>
+                    <w:tblStylePr w:type="firstRow"><w:trPr><w:tblHeader/></w:trPr><w:tcPr><w:shd w:fill="FF0000"/></w:tcPr></w:tblStylePr>
                     <w:tblStylePr w:type="band1Horz"><w:tcPr><w:shd w:fill="00FF00"/></w:tcPr></w:tblStylePr>
                     <w:tblStylePr w:type="band2Horz"><w:tcPr><w:shd w:fill="0000FF"/></w:tcPr></w:tblStylePr>
                   </w:style>
@@ -2062,6 +2062,26 @@ internal static class DocxTablesTests
                         <w:tc><w:p><w:r><w:t>Next band</w:t></w:r></w:p></w:tc>
                       </w:tr>
                     </w:tbl>
+                    <w:p/>
+                    <w:tbl>
+                      <w:tblPr><w:tblStyle w:val="ConditionalTable"/><w:tblLook w:val="0000"/></w:tblPr>
+                      <w:tblGrid><w:gridCol w:w="1440"/></w:tblGrid>
+                      <w:tr>
+                        <w:trPr><w:cnfStyle w:val="100000000000"/></w:trPr>
+                        <w:tc><w:tcPr><w:cnfStyle w:val="000000010000"/></w:tcPr><w:p><w:r><w:t>Packed even band</w:t></w:r></w:p></w:tc>
+                      </w:tr>
+                    </w:tbl>
+                    <w:p/>
+                    <w:tbl>
+                      <w:tblPr><w:tblStyle w:val="ConditionalTable"/><w:tblLook w:val="0020"/></w:tblPr>
+                      <w:tblGrid><w:gridCol w:w="1440"/><w:gridCol w:w="1440"/><w:gridCol w:w="1440"/></w:tblGrid>
+                      <w:tr>
+                        <w:trPr><w:cnfStyle w:val="000000000000"/></w:trPr>
+                        <w:tc><w:tcPr><w:cnfStyle w:val="000000000000"/></w:tcPr><w:p><w:r><w:t>Cleared mask</w:t></w:r></w:p></w:tc>
+                        <w:tc><w:tcPr><w:cnfStyle w:val="10000000000x"/></w:tcPr><w:p><w:r><w:t>Malformed mask</w:t></w:r></w:p></w:tc>
+                        <w:tc><w:tcPr><w:cnfStyle w:val="100000000000" w:firstRow="0"/></w:tcPr><w:p><w:r><w:t>Named override</w:t></w:r></w:p></w:tc>
+                      </w:tr>
+                    </w:tbl>
                     <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>
                   </w:body>
                 </w:document>
@@ -2082,6 +2102,16 @@ internal static class DocxTablesTests
         TestAssert.Equal("00FF00", document.Tables[0].Rows[1].Cells[0].FillHex ?? string.Empty);
         TestAssert.Equal("00FF00", document.Tables[0].Rows[2].Cells[0].FillHex ?? string.Empty);
         TestAssert.Equal("0000FF", document.Tables[0].Rows[3].Cells[0].FillHex ?? string.Empty);
+
+        var packed = document.Tables[1].Rows.Single();
+        TestAssert.True(packed.IsHeader, "The packed first-row flag applies the conditional table heading.");
+        TestAssert.Equal("0000FF", packed.Cells.Single().FillHex);
+
+        var cleared = document.Tables[2].Rows.Single();
+        TestAssert.True(!cleared.IsHeader, "An all-zero mask clears positional heading membership.");
+        TestAssert.Equal("DDDDDD", cleared.Cells[0].FillHex);
+        TestAssert.Equal("FF0000", cleared.Cells[1].FillHex);
+        TestAssert.Equal("DDDDDD", cleared.Cells[2].FillHex);
     }
 
     public static void DocxReaderTableStyleBandsLeadingEdgeWithoutHeaderEmphasis()

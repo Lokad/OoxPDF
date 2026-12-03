@@ -922,7 +922,7 @@ internal sealed partial class DocxReader
             return null;
         }
 
-        return new DocxTableCellConditionalFormat(
+        var format = new DocxTableCellConditionalFormat(
             (string?)conditional.Attribute(WordprocessingNamespace + "val"),
             OoxBoolean.ParseOptionalAttribute(conditional, WordprocessingNamespace + "firstRow"),
             OoxBoolean.ParseOptionalAttribute(conditional, WordprocessingNamespace + "lastRow"),
@@ -936,6 +936,26 @@ internal sealed partial class DocxReader
             OoxBoolean.ParseOptionalAttribute(conditional, WordprocessingNamespace + "firstRowLastColumn"),
             OoxBoolean.ParseOptionalAttribute(conditional, WordprocessingNamespace + "lastRowFirstColumn"),
             OoxBoolean.ParseOptionalAttribute(conditional, WordprocessingNamespace + "lastRowLastColumn"));
+
+        // Word gives the named flags precedence over the Transitional mask.
+        if (format.IsDefined || format.Value is not { Length: 12 } mask || mask.AsSpan().IndexOfAnyExcept('0', '1') >= 0)
+            return format;
+
+        return format with
+        {
+            FirstRow = mask[0] == '1',
+            LastRow = mask[1] == '1',
+            FirstColumn = mask[2] == '1',
+            LastColumn = mask[3] == '1',
+            OddVerticalBand = mask[4] == '1',
+            EvenVerticalBand = mask[5] == '1',
+            OddHorizontalBand = mask[6] == '1',
+            EvenHorizontalBand = mask[7] == '1',
+            FirstRowLastColumn = mask[8] == '1',
+            FirstRowFirstColumn = mask[9] == '1',
+            LastRowLastColumn = mask[10] == '1',
+            LastRowFirstColumn = mask[11] == '1',
+        };
     }
 
     private static IReadOnlyList<DocxTableCellBorder> ReadBorderElements(XElement? borders)
