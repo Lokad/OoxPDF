@@ -19,6 +19,71 @@ internal static class DocxLockedFieldTests
     public static void DocxLockedFieldsPreserveEmptyResultsAndIndependentNestedCounters() =>
         CheckWord("locked-page-field-edges.docx");
 
+    public static void DocxEmptyLockedCountersKeepContinuousFootnotesOnTheirPages()
+    {
+        string input = Case(Path.Combine("..", "note-continuous-footnote.docx"));
+        using var package = ZipFile.OpenRead(input);
+        var parts = package.Entries.ToDictionary(entry => entry.FullName, entry =>
+        {
+            using var reader = new StreamReader(entry.Open());
+            return reader.ReadToEnd();
+        });
+        const string mainPart = "word/document.xml";
+        string original = parts[mainPart];
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
+            var control = renderer.RenderPagesAsync(DocxTests.ReadDocx(input, mode), null, default)
+                .ToBlockingEnumerable().ToArray();
+            TestAssert.Equal(2, control.Length);
+            for (int page = 0; page < control.Length; page++)
+            {
+                TestAssert.Equal(2, control[page].Annotations.Count);
+                TestAssert.True(control[page].Annotations.All(link => link.Destination?.PageIndex == page),
+                    "Each reference links to its own page's footnote.");
+            }
+
+            foreach (var (simple, closed, fieldLock, cached) in new (bool, bool, string?, string)[]
+            {
+                (true, true, "1", ""), (false, true, "1", ""),
+                (true, true, "1", "99"), (true, true, null, ""), (false, false, "1", "")
+            })
+            {
+                var field = Field("PAGE", cached, fieldLock, simple).ToArray();
+                if (cached.Length == 0)
+                {
+                    if (simple) field[0].RemoveNodes();
+                    else field = closed ? [.. field[..^2], field[^1]] : field[..^2];
+                }
+
+                var source = XDocument.Parse(original);
+                source.Root!.Element(W + "body")!.Elements(W + "p").First().Add(field);
+                parts[mainPart] = source.ToString();
+                string edited = TestFixtures.WriteTempPackage(".docx", parts);
+                try
+                {
+                    var document = DocxTests.ReadDocx(edited, mode);
+                    bool emptyLocked = closed && fieldLock is not null && cached.Length == 0;
+                    TestAssert.Equal(emptyLocked, document.Paragraphs[0].FieldReferences.Single().HasEmptyLockedCounterResult);
+                    var pages = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+                    TestAssert.Equal(emptyLocked ? 2 : 1, pages.Length);
+                    if (!emptyLocked) continue;
+
+                    for (int page = 0; page < pages.Length; page++)
+                    {
+                        TestAssert.Equal(control[page].Content, pages[page].Content);
+                        TestAssert.True(control[page].Annotations.SequenceEqual(pages[page].Annotations),
+                            "An empty locked result preserves the placed footnote links.");
+                    }
+                }
+                finally { File.Delete(edited); }
+            }
+        }
+    }
+
     public static void DocxLockedFieldsUseBooleanLocksAndStoredFormatting()
     {
         foreach (string? value in new string?[] { null, "0", "false", "off", "1", "true", "on" })
