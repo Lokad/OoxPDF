@@ -127,10 +127,12 @@ internal sealed partial class PptxRenderer
         XElement? rectangle = shape.Element(PresentationNamespace + "spPr")
             ?.Element(DrawingNamespace + "custGeom")
             ?.Element(DrawingNamespace + "rect");
-        // Literal edges use shape EMUs. Path viewports and guide formulas have separate coordinates.
+        // Resolve literal measurements to shape EMUs before applying text insets.
         if (rectangle is null ||
-            !ReadEdge(rectangle, "l", out long left) || !ReadEdge(rectangle, "t", out long top) ||
-            !ReadEdge(rectangle, "r", out long right) || !ReadEdge(rectangle, "b", out long bottom) ||
+            OoxUnits.ReadCoordinateEmus((string?)rectangle.Attribute("l")) is not { } left ||
+            OoxUnits.ReadCoordinateEmus((string?)rectangle.Attribute("t")) is not { } top ||
+            OoxUnits.ReadCoordinateEmus((string?)rectangle.Attribute("r")) is not { } right ||
+            OoxUnits.ReadCoordinateEmus((string?)rectangle.Attribute("b")) is not { } bottom ||
             left < 0 || top < 0 || right <= left || bottom <= top ||
             right > localBounds.Width || bottom > localBounds.Height)
         {
@@ -141,9 +143,6 @@ internal sealed partial class PptxRenderer
         double scaleY = height / localBounds.Height;
         return new TextInsets(left * scaleX, (localBounds.Width - right) * scaleX,
             top * scaleY, (localBounds.Height - bottom) * scaleY);
-
-        static bool ReadEdge(XElement rectangle, string name, out long value) =>
-            long.TryParse((string?)rectangle.Attribute(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
     }
 
     private static TextInsets ReadPresetTextRectInsets(XElement shape, double width, double height)

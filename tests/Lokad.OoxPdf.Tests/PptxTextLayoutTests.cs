@@ -1577,9 +1577,21 @@ internal static class PptxTextLayoutTests
         }
 
         PptxInheritanceFixture.Edit(parts, slidePart, xml =>
-            xml.Descendants(a + "custGeom").Single().Element(a + "rect")!.SetAttributeValue("b", 0));
-        PdfPage degenerate = Render();
-        PortableRenderingTests.ReadPaintedSourceLabel(degenerate, "Clip two");
+        {
+            XElement bounds = xml.Descendants(a + "custGeom").Single().Element(a + "rect")!;
+            bounds.SetAttributeValue("l", "0pt");
+            bounds.SetAttributeValue("t", "0pt");
+            bounds.SetAttributeValue("r", "216pt");
+            bounds.SetAttributeValue("b", "36pt");
+        });
+        TestAssert.Equal(custom.Content, Render().Content);
+
+        foreach (string edge in new[] { "0pt", "h" })
+        {
+            PptxInheritanceFixture.Edit(parts, slidePart, xml =>
+                xml.Descendants(a + "custGeom").Single().Element(a + "rect")!.SetAttributeValue("b", edge));
+            PortableRenderingTests.ReadPaintedSourceLabel(Render(), "Clip two");
+        }
 
         PdfPage Render()
         {
