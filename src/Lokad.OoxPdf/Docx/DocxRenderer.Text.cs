@@ -113,8 +113,7 @@ internal sealed partial class DocxRenderer
         cancellationToken.ThrowIfCancellationRequested();
         // A resolved rotation uses the whole paragraph line frame.
         var frame = new PdfRectangle(image.X, image.Y, image.Width, image.Height);
-        PdfRectangle? rotatedFrame = image.LineFrame is { IsUsable: true }
-            ? ResolveRotatedPictureFrame(image.Image, frame) : null;
+        PdfRectangle? rotatedFrame = ResolveInlineRotatedPictureFrame(image, frame);
         bool usesRotatedLineFrame = rotatedFrame.HasValue;
         bool clipped = !usesRotatedLineFrame && image.ClipBounds.HasValue;
         if (clipped) graphics.SaveState();
@@ -130,6 +129,9 @@ internal sealed partial class DocxRenderer
         // Review ink sits outside the picture clip, within its container's clip.
         RenderInsertedPictureIndicator(image, fontResources, graphics, markupContext);
     }
+
+    private static PdfRectangle? ResolveInlineRotatedPictureFrame(DocxInlineImageLayout image, PdfRectangle frame) =>
+        image.LineFrame is { IsUsable: true } ? ResolveRotatedPictureFrame(image.Image, frame) : null;
 
     private static void RenderInsertedPictureIndicator(DocxInlineImageLayout image, DocxFontResources fonts,
         PdfGraphicsBuilder graphics, DocxMarkupContext context)

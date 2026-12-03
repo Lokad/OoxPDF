@@ -2013,7 +2013,7 @@ internal sealed partial class DocxRenderer
             // retain glyph-only bounds rather than selecting an arbitrary frame.
             var frames = new Dictionary<DocxInlineImage, DocxInlineImageLayout?>(ReferenceEqualityComparer.Instance);
             foreach (var image in EnumerateLinkedPictureFrames(page, pageNumber.Physical, staticItems, paintedPictures,
-                markupContext, requested.Contains, cancellationToken))
+                markupContext, requested.Contains, cancellationToken, includeHalfTurns: true))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!frames.TryAdd(image.Image, image)) frames[image.Image] = null;

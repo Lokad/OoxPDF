@@ -126,6 +126,39 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxMixedPictureRangeKeepsTheSameHitboxForAHalfTurnAndTwoFlips()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = PictureRangeRenderer(mode);
+            PdfPage flipped = Render(halfTurn: false);
+            PdfPage rotated = Render(halfTurn: true);
+            TestAssert.Equal(1, flipped.Images.Count);
+            TestAssert.Equal(1, rotated.Images.Count);
+            var expected = flipped.Annotations.Single();
+            TestAssert.True(expected.Destination is not null && expected.Width > 36d,
+                "The mixed source link covers the picture and adjacent math.");
+            TestAssert.Equal(expected, rotated.Annotations.Single());
+            TestAssert.Equal(DocxPageFootnoteNumberingTests.DecodeText(flipped), DocxPageFootnoteNumberingTests.DecodeText(rotated));
+
+            PdfPage Render(bool halfTurn)
+            {
+                var source = ReadMutation("CompositionProbes/mixed-picture-equation-link-cell", mode, false, false, (xml, _, _) =>
+                {
+                    XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+                    var transform = xml.Descendants(a + "xfrm").Single();
+                    if (halfTurn) transform.SetAttributeValue("rot", "10800000");
+                    else
+                    {
+                        transform.SetAttributeValue("flipH", "1");
+                        transform.SetAttributeValue("flipV", "1");
+                    }
+                });
+                return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+            }
+        }
+    }
+
     public static void DocxPictureOnlySourceRangesRetainUnlinkedFallback()
     {
         foreach (string container in new[] { "body", "cell", "header", "footer" })

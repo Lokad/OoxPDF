@@ -47,25 +47,31 @@ internal sealed partial class DocxRenderer
             yield return PdfLinkAnnotation.ToUri(image.X, image.Y, image.Width, image.Height, image.Image.ClickTarget!);
     }
 
-    // Ordinary placement also provides bounds for mixed source ranges.
-    // Rotated drawing URIs use the actual paint frame instead.
+    // Mixed source ranges can also borrow the paint frame of a half-turn.
+    // Direct rotated drawing URIs already use the paint viewport.
     private static IEnumerable<DocxInlineImageLayout> EnumerateLinkedPictureFrames(DocxLayoutPage page, int pageNumber,
         IReadOnlyList<DocxLayoutItem> staticItems, IReadOnlySet<DocxInlineImage> paintedPictures,
         DocxMarkupContext context,
-        Func<DocxInlineImage, bool> select, CancellationToken token)
+        Func<DocxInlineImage, bool> select, CancellationToken token, bool includeHalfTurns = false)
     {
         if (paintedPictures.Count == 0) yield break;
         var pageClip = new PdfRectangle(0d, 0d, page.Width, page.Height);
         foreach (var (image, clip) in EnumeratePlacedPictureFrames(page, pageNumber, staticItems, context, select, token))
         {
             token.ThrowIfCancellationRequested();
-            if (image.Image.RotationDegrees != 0d || !paintedPictures.Contains(image.Image))
-                continue;
+            if (!paintedPictures.Contains(image.Image)) continue;
             var frame = new PdfRectangle(image.X, image.Y, image.Width, image.Height);
+            if (image.Image.RotationDegrees != 0d)
+            {
+                if (!includeHalfTurns || image.Image.RotationDegrees % 180d != 0d ||
+                    ResolveInlineRotatedPictureFrame(image, frame) is not { } rotated) continue;
+                frame = rotated;
+            }
             if (!ContainsPictureFrame(pageClip, frame) || !ContainsPictureFrame(clip, frame) ||
                 !ContainsInlinePictureFrame(image, frame, usesImageClip: true))
                 continue;
-            yield return image;
+            yield return image.Image.RotationDegrees == 0d ? image : image with
+                { X = frame.X, Y = frame.Y, Width = frame.Width, Height = frame.Height };
         }
     }
 
