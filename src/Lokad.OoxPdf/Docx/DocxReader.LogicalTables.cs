@@ -290,8 +290,8 @@ internal sealed partial class DocxReader
                     next.LeadingBookmarks is { Count: > 0 } || next.LeadingColumnBookmarks is { Length: > 0 } ||
                     !HasOnlyMergeProperty(continuation!, continuationMerge) ||
                     next.Element.HasAttributes || next.Element.Elements().Count() != 2 ||
-                    next.Element.Element(word + "p") is not { HasElements: false, HasAttributes: false } paragraph ||
-                    !string.IsNullOrWhiteSpace(paragraph.Value))
+                    next.Element.Element(word + "p") is not { HasElements: false } paragraph ||
+                    !string.IsNullOrWhiteSpace(paragraph.Value) || !paragraph.Attributes().All(IsParagraphSaveId))
                     return cells;
                 index++;
             }
@@ -303,6 +303,11 @@ internal sealed partial class DocxReader
         static bool HasOnlyMergeProperty(XElement properties, XElement merge) =>
             !properties.HasAttributes && properties.Elements().Count() == 1 && !merge.HasElements && string.IsNullOrWhiteSpace(merge.Value) &&
             merge.Attributes().All(attribute => attribute.Name == WordprocessingNamespace + "val");
+
+        // Word can stamp the empty continuation with editing-session metadata.
+        static bool IsParagraphSaveId(XAttribute attribute) => attribute.Name.Namespace == WordprocessingNamespace &&
+            attribute.Name.LocalName is "rsidR" or "rsidRDefault" or "rsidRPr" or "rsidP" or "rsidDel" &&
+            attribute.Value.Length == 8 && attribute.Value.All(char.IsAsciiHexDigit);
     }
 
     private static (double[] Grid, DocxTableSourceRow[] Rows) CompleteJoinedTableGrid(double[] grid,

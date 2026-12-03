@@ -30,6 +30,14 @@ internal static class DocxHorizontalMergeTests
         string baselinePaint = Paint(baseline).Content;
         TestAssert.Equal(baselinePaint, Paint(ordinary).Content);
 
+        var saved = ReadLegacy((_, cell, word) => cell.Element(word + "p")!.Add(
+            new[] { "rsidR", "rsidRDefault", "rsidRPr", "rsidP", "rsidDel" }
+                .Select(name => new XAttribute(word + name, "1234aBcD"))));
+        TestAssert.Equal(2, saved.Tables.Single().Rows[0].Cells.Single().GridSpan);
+        TestAssert.Equal(baselinePaint, Paint(saved).Content);
+        AssertRetainsBothCells(ReadLegacy((_, cell, word) => cell.Element(word + "p")!.SetAttributeValue(word + "rsidR", "wrong")));
+        AssertRetainsBothCells(ReadLegacy((_, cell, word) => cell.Element(word + "p")!.SetAttributeValue(word + "unknown", "1234ABCD")));
+
         var zero = ReadLegacy((head, _, word) =>
             head.Parent!.Element(word + "trPr")!.AddFirst(GridAfter(word, "0")));
         TestAssert.Equal(2, zero.Tables.Single().Rows[0].Cells.Single().GridSpan);
