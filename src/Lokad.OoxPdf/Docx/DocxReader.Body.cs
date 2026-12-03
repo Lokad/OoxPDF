@@ -53,10 +53,13 @@ internal sealed partial class DocxReader
         IReadOnlyDictionary<XElement, DocxNoteReferenceSection> noteSections = ResolveSectionNoteReferenceSettings(
             document, authoredSettings, documentSettings, markupMode, cancellationToken);
         IEnumerable<XElement> bodyChildren = document.Descendants(WordprocessingNamespace + "body").Elements();
+        bool followsOrdinarySeparator = false;
         foreach (var (scopedElement, tableFragments) in EnumerateLogicalTableBlocks(
             bodyChildren, styles, markupMode, cancellationToken, readCommentBoundaries: projectCommentSelections))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            bool canConsumeStyleSeparator = followsOrdinarySeparator;
+            followsOrdinarySeparator = false;
             XElement element = scopedElement.Element;
             if (noteSections.TryGetValue(element, out DocxNoteReferenceSection? noteSection))
             {
@@ -212,7 +215,12 @@ internal sealed partial class DocxReader
                     leadingInlineCommentBoundaries: inlineCommentBoundaries);
                 if (paragraph is not null)
                 {
-                    int blockIndex = AppendFlowParagraph(elements, paragraph, mergeDeletedMarks, flowFields, cancellationToken, comments);
+                    bool allowStyleSeparator = !hasVisibleBreak && inheritedRevision is null &&
+                        paragraphProperties?.Element(WordprocessingNamespace + "sectPr") is null &&
+                        scopedElement.LeadingCommentBoundaries is not { Count: > 0 };
+                    int blockIndex = AppendFlowParagraph(elements, paragraph, mergeDeletedMarks, flowFields, cancellationToken,
+                        comments, allowStyleSeparator && canConsumeStyleSeparator);
+                    followsOrdinarySeparator = allowStyleSeparator && paragraph.HasStyleSeparator;
                     BindFloatingDrawingBlocks(element, null, floatingBlocks, blockIndex, cancellationToken);
                 }
 
@@ -288,12 +296,17 @@ internal sealed partial class DocxReader
             ? previous : null;
 
     private static int AppendFlowParagraph(List<DocxBodyElement> elements, DocxParagraph paragraph,
-        bool mergeDeletedMarks, List<DocxComplexFieldState> flowFields, CancellationToken cancellationToken, DocxCommentProjection? comments = null)
+        bool mergeDeletedMarks, List<DocxComplexFieldState> flowFields, CancellationToken cancellationToken,
+        DocxCommentProjection? comments = null, bool allowStyleSeparator = false)
     {
-        if (FindMergePredecessor(elements, mergeDeletedMarks) is { } previous)
+        var previous = FindMergePredecessor(elements, mergeDeletedMarks);
+        if (previous is null && allowStyleSeparator && elements.LastOrDefault() is DocxParagraphElement separator &&
+            CanJoinAcrossStyleSeparator(separator.Paragraph, paragraph))
+            previous = separator;
+        if (previous is not null)
         {
             elements[^1] = DocxBodyElementFactory.CreateParagraph(
-                MergeParagraphsAcrossDeletedMark(previous.Paragraph, paragraph, flowFields, cancellationToken));
+                MergeParagraphsAcrossMark(previous.Paragraph, paragraph, flowFields, cancellationToken));
         }
         else
         {
@@ -303,7 +316,27 @@ internal sealed partial class DocxReader
         return elements.Count - 1;
     }
 
-    private static DocxParagraph MergeParagraphsAcrossDeletedMark(DocxParagraph first, DocxParagraph second,
+    private static bool CanJoinAcrossStyleSeparator(DocxParagraph first, DocxParagraph second)
+    {
+        // Join one separator to a paragraph with a visible terminal mark.
+        // A chain would repeatedly copy the already merged inline content.
+        if (!first.HasStyleSeparator || second.HasStyleSeparator || first.PageBreakBefore || second.PageBreakBefore ||
+            first.ListLabel is not null || second.ListLabel is not null ||
+            first.Revisions.Count != 0 || second.Revisions.Count != 0 ||
+            first.DirectIndent != second.DirectIndent ||
+            first.ContextualSpacingDefaultStyleId != second.ContextualSpacingDefaultStyleId ||
+            first.ParagraphMarkFontSize != second.ParagraphMarkFontSize)
+            return false;
+
+        // Differently styled headings also use separators. Their paragraph
+        // layout ownership needs separate evidence before they can share a line.
+        var firstProperties = first.EffectiveProperties;
+        var secondProperties = second.EffectiveProperties;
+        return firstProperties.TabStops.SequenceEqual(secondProperties.TabStops) &&
+            (firstProperties with { TabStops = secondProperties.TabStops }) == secondProperties;
+    }
+
+    private static DocxParagraph MergeParagraphsAcrossMark(DocxParagraph first, DocxParagraph second,
         List<DocxComplexFieldState> flowFields, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -424,6 +457,7 @@ internal sealed partial class DocxReader
                 .Concat(second.ConsumedParagraphMarks).ToArray(),
             ParagraphMarkRun = second.ParagraphMarkRun,
             HasDeletedParagraphMark = second.HasDeletedParagraphMark,
+            HasStyleSeparator = second.HasStyleSeparator,
             DeletedText = first.DeletedText + second.DeletedText
         };
 

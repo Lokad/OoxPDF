@@ -471,6 +471,9 @@ internal sealed partial class DocxReader
                 ? propertyRevision : null,
             NonRenderingRunOwners = nonRenderingRunOwners is null ? [] : nonRenderingRunOwners,
             HasDeletedParagraphMark = hasDeletedParagraphMark,
+            HasStyleSeparator = !isContinuationFragment && !continuesAfterBreak &&
+                ReadOnOff(paragraphMarkRunProperties?.Element(WordprocessingNamespace + "vanish")) == true &&
+                ReadOnOff(paragraphMarkRunProperties?.Element(WordprocessingNamespace + "specVanish")) == true,
             DeletedText = deletedText.ToString(),
             ParagraphMarkFontSize = paragraphMarkRun.SelectedFontSize ?? DocxDefaults.UnstyledRunFontSizePoints,
             ParagraphMarkRun = retainedMark

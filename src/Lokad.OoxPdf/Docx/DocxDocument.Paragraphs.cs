@@ -74,6 +74,7 @@ internal sealed record DocxParagraph(
     // Visible content revisions retain their specific text/picture/box owners.
     public IReadOnlyList<DocxNonRenderingRunOwner> NonRenderingRunOwners { get; init; } = [];
     public bool HasDeletedParagraphMark { get; init; }
+    public bool HasStyleSeparator { get; init; }
     // Final/Simple paragraph joins consume actual source marks. Their revision
     // objects remain available for review without owning visible inline content.
     public IReadOnlyList<DocxTextRun> ConsumedParagraphMarks { get; init; } = [];

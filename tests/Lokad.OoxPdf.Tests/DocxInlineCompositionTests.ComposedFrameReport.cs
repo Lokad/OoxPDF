@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Fonts;
 
@@ -9,6 +10,59 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
+    public static void DocxStyleSeparatorPreservesComposedBodyPages()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            const string fixture = "Composition/composed-inline-frame-total-count";
+            var ordinary = ReadMutation(fixture, mode, false, false);
+            var separated = ReadSplit(vanish: true, specVanish: true);
+            var source = InlineReportParagraph(ordinary);
+            var joined = InlineReportParagraph(separated);
+            TestAssert.Equal(2, joined.Equations.Count);
+            TestAssert.Equal(source.Images.Count, joined.Images.Count);
+            TestAssert.Equal(source.InlineTextBoxes.Count, joined.InlineTextBoxes.Count);
+            TestAssert.True(!joined.HasDeletedParagraphMark && joined.ConsumedParagraphMarks.Count == 0,
+                "A hidden style separator does not acquire deleted-mark provenance.");
+            TestAssert.Contains("after equation.", string.Concat(joined.Runs.Select(run => run.Text)));
+
+            var renderer = MathContentControlRenderer(mode);
+            var expected = renderer.RenderPagesAsync(ordinary, null, default).ToBlockingEnumerable().ToArray();
+            var actual = renderer.RenderPagesAsync(separated, null, default).ToBlockingEnumerable().ToArray();
+            AssertMathContentControlPages(expected, actual);
+
+            foreach (var independent in new[] { ReadSplit(true, false), ReadSplit(false, true),
+                ReadSplit(true, true, "jc"), ReadSplit(true, true, "pageBreakBefore") })
+            {
+                TestAssert.Equal(ordinary.BodyElements.OfType<DocxParagraphElement>().Count() + 1,
+                    independent.BodyElements.OfType<DocxParagraphElement>().Count());
+            }
+
+            DocxDocument ReadSplit(bool vanish, bool specVanish, string? trailingProperty = null) =>
+                ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+                {
+                    var first = xml.Root!.Element(w + "body")!.Elements(w + "p").Single(paragraph =>
+                        paragraph.Elements(w + "r").Any(run => (string?)run.Element(w + "t") == "Before inline "));
+                    var suffix = first.Elements(w + "r").Single(run => (string?)run.Element(w + "t") == " after equation.");
+                    var moved = suffix.ElementsAfterSelf().Prepend(suffix).ToArray();
+                    foreach (var child in moved)
+                        child.Remove();
+                    var second = new XElement(w + "p", moved);
+                    first.AddAfterSelf(second);
+                    first.AddFirst(new XElement(w + "pPr", new XElement(w + "rPr",
+                        new XElement(w + "vanish", new XAttribute(w + "val", vanish ? "1" : "0")),
+                        new XElement(w + "specVanish", new XAttribute(w + "val", specVanish ? "1" : "0")))));
+                    if (trailingProperty is not null)
+                        second.AddFirst(new XElement(w + "pPr", new XElement(w + trailingProperty,
+                            new XAttribute(w + "val", trailingProperty == "jc" ? "center" : "1"))));
+                });
+        }
+
+        static DocxParagraph InlineReportParagraph(DocxDocument document) =>
+            document.BodyElements.OfType<DocxParagraphElement>().Select(element => element.Paragraph)
+                .Single(paragraph => paragraph.Runs.Any(run => run.Text == "Before inline "));
+    }
+
     public static void DocxPrintedParagraphAdmissionPreservesMeasuredFooterReserve()
     {
         foreach (double scale in new[] { .5d, .75d })
