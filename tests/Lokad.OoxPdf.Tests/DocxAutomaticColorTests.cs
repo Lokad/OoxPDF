@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
@@ -105,6 +106,71 @@ internal static class DocxAutomaticColorTests
 
         static string WordPart(string name, string content) =>
             $"<w:{name} xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">{content}</w:{name}>";
+    }
+
+    public static void DocxTableCellThemeFillSharesLiteralAndStyledPaint()
+    {
+        XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        const string styleId = "CellThemeProbe";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var literal = Read(mode, themed: false);
+            var themed = Read(mode, themed: true);
+            var rows = themed.Tables.Single().Rows;
+            TestAssert.Equal("156082,E97132,2F80ED", string.Join(',', rows[0].Cells.Select(cell => cell.FillHex)));
+            TestAssert.Equal("196B24,E8F4FD,E8F4FD", string.Join(',', rows[1].Cells.Select(cell => cell.FillHex)));
+
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            PdfPage Paint(DocxDocument document) => renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+            TestAssert.Equal(Paint(literal).Content, Paint(themed).Content);
+        }
+
+        DocxDocument Read(OoxPdfDocxMarkupMode mode, bool themed) =>
+            DocxInlineCompositionTests.ReadMutation("docx-tables", mode, false, false, (xml, _, _) =>
+            {
+                var table = xml.Descendants(w + "tbl").Single();
+                var properties = table.Element(w + "tblPr")!;
+                properties.AddFirst(new XElement(w + "tblStyle", new XAttribute(w + "val", styleId)));
+                properties.Element(w + "tblLook")!.SetAttributeValue(w + "firstRow", "1");
+                var cells = table.Elements(w + "tr").SelectMany(row => row.Elements(w + "tc"))
+                    .ToDictionary(cell => string.Concat(cell.Descendants(w + "t").Select(text => text.Value)));
+
+                SetFill("Region", "156082", "accent1", "FFFFFF");
+                cells["Q1"].Element(w + "tcPr")!.Element(w + "shd")!.Remove();
+                SetFill("Q2", "2F80ED", "none");
+                SetFill("42", "E8F4FD", "accent1", adjustment: "themeFillTint");
+                SetFill("48", "E8F4FD", "accent1", adjustment: "themeFillShade");
+
+                void SetFill(string text, string literal, string role, string? cachedFill = null, string? adjustment = null)
+                {
+                    var cellProperties = cells[text].Element(w + "tcPr")!;
+                    cellProperties.Element(w + "shd")?.Remove();
+                    var shading = Shading(literal, role, themed, cachedFill);
+                    if (themed && adjustment is not null) shading.SetAttributeValue(w + adjustment, "80");
+                    cellProperties.Add(shading);
+                }
+            }, packageChange: zip =>
+            {
+                const string part = "word/styles.xml";
+                var entry = zip.GetEntry(part)!;
+                XDocument styles;
+                using (var stream = entry.Open()) styles = XDocument.Load(stream);
+                styles.Root!.Add(new XElement(w + "style", new XAttribute(w + "type", "table"),
+                    new XAttribute(w + "styleId", styleId), new XElement(w + "name", new XAttribute(w + "val", styleId)),
+                    new XElement(w + "tcPr", Shading("196B24", "accent3", themed, "FFFFFF")),
+                    new XElement(w + "tblStylePr", new XAttribute(w + "type", "firstRow"),
+                        new XElement(w + "tcPr", Shading("E97132", "accent2", themed, "FFFFFF")))));
+                entry.Delete();
+                using var output = zip.CreateEntry(part).Open();
+                styles.Save(output);
+            });
+
+        XElement Shading(string literal, string role, bool themed, string? cachedFill) =>
+            new(w + "shd", new XAttribute(w + "val", "clear"), new XAttribute(w + "color", "auto"),
+                new XAttribute(w + "fill", themed ? cachedFill ?? literal : literal),
+                themed ? new XAttribute(w + "themeFill", role) : null);
     }
 
     public static void DocxAutomaticColorPaintsSupportedShadingOwnershipInBothModes()

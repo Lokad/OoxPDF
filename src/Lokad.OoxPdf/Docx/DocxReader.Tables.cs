@@ -231,7 +231,7 @@ internal sealed partial class DocxReader
                         projectCommentSelections);
                     IReadOnlyList<DocxParagraph> paragraphs = DocxBlockTraversal.EnumerateDirectParagraphs(cellBodyElements).ToArray();
                     XElement? shading = cellProperties?.Element(WordprocessingNamespace + "shd");
-                    string? fill = (string?)shading?.Attribute(WordprocessingNamespace + "fill") ?? conditionalStyle.FillHex;
+                    string? fill = ReadCellShadingFill(shading, styles.RunThemeColors) ?? conditionalStyle.FillHex;
                     string? shadingValue = (string?)shading?.Attribute(WordprocessingNamespace + "val") ?? conditionalStyle.ShadingValue;
                     string? shadingColor = (string?)shading?.Attribute(WordprocessingNamespace + "color") ?? conditionalStyle.ShadingColor;
                     string? verticalAlignment = ReadDirectCellVerticalAlignment(cellProperties) ?? conditionalStyle.VerticalAlignmentValue;

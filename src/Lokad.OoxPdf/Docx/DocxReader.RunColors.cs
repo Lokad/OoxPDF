@@ -44,15 +44,20 @@ internal sealed partial class DocxReader
         return roles;
     }
 
-    private static string? ReadRunColor(XElement? element, IReadOnlyDictionary<string, string>? themeColors)
-    {
-        if (element is null) return null;
-        // The literal value retains Word's saved color for unresolved slots and
-        // for tint and shade, which have a separate Word-specific transform.
-        if (themeColors is not null && (string?)element.Attribute(WordprocessingNamespace + "themeColor") is { } role &&
-            element.Attribute(WordprocessingNamespace + "themeTint") is null &&
-            element.Attribute(WordprocessingNamespace + "themeShade") is null && themeColors.TryGetValue(role, out string? color))
-            return color;
-        return (string?)element.Attribute(WordprocessingNamespace + "val");
-    }
+    private static string? ReadRunColor(XElement? element, IReadOnlyDictionary<string, string>? themeColors) =>
+        ReadUnadjustedThemeColor(element, themeColors, "themeColor", "themeTint", "themeShade") ??
+        (string?)element?.Attribute(WordprocessingNamespace + "val");
+
+    private static string? ReadCellShadingFill(XElement? element, IReadOnlyDictionary<string, string>? themeColors) =>
+        ReadUnadjustedThemeColor(element, themeColors, "themeFill", "themeFillTint", "themeFillShade") ??
+        (string?)element?.Attribute(WordprocessingNamespace + "fill");
+
+    // Keep Word's saved literal for unresolved slots and explicit tint or shade.
+    private static string? ReadUnadjustedThemeColor(XElement? element, IReadOnlyDictionary<string, string>? themeColors,
+        string roleName, string tintName, string shadeName) =>
+        element is not null && themeColors is not null &&
+        (string?)element.Attribute(WordprocessingNamespace + roleName) is { } role &&
+        element.Attribute(WordprocessingNamespace + tintName) is null &&
+        element.Attribute(WordprocessingNamespace + shadeName) is null &&
+        themeColors.TryGetValue(role, out string? color) ? color : null;
 }

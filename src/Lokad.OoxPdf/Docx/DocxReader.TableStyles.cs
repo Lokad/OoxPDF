@@ -279,7 +279,7 @@ internal sealed partial class DocxReader
         return new DocxTableCellStyle(
             ReadParagraphProperties(paragraphProperties),
             ReadRunProperties(runProperties, runThemeColors),
-            (string?)shading?.Attribute(WordprocessingNamespace + "fill"),
+            ReadCellShadingFill(shading, runThemeColors),
             (string?)shading?.Attribute(WordprocessingNamespace + "val"),
             (string?)shading?.Attribute(WordprocessingNamespace + "color"),
             (string?)cellProperties
