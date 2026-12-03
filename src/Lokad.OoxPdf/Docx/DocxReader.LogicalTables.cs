@@ -293,9 +293,11 @@ internal sealed partial class DocxReader
                 if ((string?)continuationMerge.Attribute(word + "val") is not (null or "continue") || next.Revision is not null ||
                     next.LeadingBookmarks is { Count: > 0 } || next.LeadingColumnBookmarks is { Length: > 0 } ||
                     !HasOnlyMergeProperty(continuation!, continuationMerge) ||
-                    next.Element.HasAttributes || next.Element.Elements().Count() != 2 ||
+                    next.Element.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
+                    next.Element.Elements().Count() != 2 ||
                     next.Element.Element(word + "p") is not { HasElements: false } paragraph ||
-                    !string.IsNullOrWhiteSpace(paragraph.Value) || !paragraph.Attributes().All(IsParagraphSaveId))
+                    !string.IsNullOrWhiteSpace(paragraph.Value) ||
+                    !paragraph.Attributes().All(attribute => attribute.IsNamespaceDeclaration || IsParagraphSaveId(attribute)))
                     return cells;
                 index++;
             }
@@ -305,8 +307,9 @@ internal sealed partial class DocxReader
         return normalized;
 
         static bool HasOnlyMergeProperty(XElement properties, XElement merge) =>
-            !properties.HasAttributes && properties.Elements().Count() == 1 && !merge.HasElements && string.IsNullOrWhiteSpace(merge.Value) &&
-            merge.Attributes().All(attribute => attribute.Name == WordprocessingNamespace + "val");
+            properties.Attributes().All(attribute => attribute.IsNamespaceDeclaration) &&
+            properties.Elements().Count() == 1 && !merge.HasElements && string.IsNullOrWhiteSpace(merge.Value) &&
+            merge.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name == WordprocessingNamespace + "val");
 
         // Word can stamp the empty continuation with editing-session metadata.
         static bool IsParagraphSaveId(XAttribute attribute) => attribute.Name.Namespace == WordprocessingNamespace &&

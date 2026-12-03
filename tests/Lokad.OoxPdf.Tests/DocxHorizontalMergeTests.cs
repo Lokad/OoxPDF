@@ -38,6 +38,25 @@ internal static class DocxHorizontalMergeTests
         AssertRetainsBothCells(ReadLegacy((_, cell, word) => cell.Element(word + "p")!.SetAttributeValue(word + "rsidR", "wrong")));
         AssertRetainsBothCells(ReadLegacy((_, cell, word) => cell.Element(word + "p")!.SetAttributeValue(word + "unknown", "1234ABCD")));
 
+        Func<XElement, XElement, XNamespace, XElement>[] attributeTargets =
+        [
+            (head, _, word) => head.Element(word + "tcPr")!,
+            (head, _, word) => head.Element(word + "tcPr")!.Element(word + "hMerge")!,
+            (_, cell, _) => cell,
+            (_, cell, word) => cell.Element(word + "tcPr")!,
+            (_, cell, word) => cell.Element(word + "tcPr")!.Element(word + "hMerge")!,
+            (_, cell, word) => cell.Element(word + "p")!
+        ];
+        foreach (var select in attributeTargets)
+        {
+            var namespaced = ReadLegacy((head, cell, word) =>
+                select(head, cell, word).SetAttributeValue(XNamespace.Xmlns + "unused", "urn:ooxpdf:unused"));
+            TestAssert.Equal(2, namespaced.Tables.Single().Rows[0].Cells.Single().GridSpan);
+            TestAssert.Equal(baselinePaint, Paint(namespaced).Content);
+            AssertRetainsBothCells(ReadLegacy((head, cell, word) =>
+                select(head, cell, word).SetAttributeValue(word + "unknown", "authored")));
+        }
+
         var zero = ReadLegacy((head, _, word) =>
             head.Parent!.Element(word + "trPr")!.AddFirst(GridAfter(word, "0")));
         TestAssert.Equal(2, zero.Tables.Single().Rows[0].Cells.Single().GridSpan);
