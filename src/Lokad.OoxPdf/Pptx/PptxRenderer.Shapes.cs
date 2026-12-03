@@ -294,12 +294,18 @@ internal sealed partial class PptxRenderer
                 // connectors take the filled body too while transformed (grouped or rotated)
                 // shapes keep the legacy stroked path for lack of Office evidence there.
                 bool useFilledStealthBody = !isStraightConnector || rawBounds.FlipHorizontal || rawBounds.FlipVertical || !transformed;
-                if (hasStealthEnd && useFilledStealthBody && headEnd.Kind is PptxSceneLineEndKind.None or PptxSceneLineEndKind.Stealth && tailEnd.Kind is PptxSceneLineEndKind.None or PptxSceneLineEndKind.Stealth && !hasDash && lineCap is null)
+                // A zero-width stroke needs PDF hairline paint. Its filled shaft would have no area.
+                bool canFillShaft = lineWidth > 0d && !hasDash && lineCap is null;
+                if (canFillShaft && hasStealthEnd && useFilledStealthBody &&
+                    headEnd.Kind is PptxSceneLineEndKind.None or PptxSceneLineEndKind.Stealth &&
+                    tailEnd.Kind is PptxSceneLineEndKind.None or PptxSceneLineEndKind.Stealth)
                 {
                     graphics.SetFillRgb(stroke.Red, stroke.Green, stroke.Blue);
                     FillStealthEndedLine(graphics, x1, y1, x2, y2, lineWidth, headEnd, tailEnd);
                 }
-                else if ((hasHeadArrow || hasTailArrow) && headEnd.Kind is PptxSceneLineEndKind.None or PptxSceneLineEndKind.Triangle or PptxSceneLineEndKind.Arrow && tailEnd.Kind is PptxSceneLineEndKind.None or PptxSceneLineEndKind.Triangle or PptxSceneLineEndKind.Arrow && !hasDash && lineCap is null)
+                else if (canFillShaft && (hasHeadArrow || hasTailArrow) &&
+                    headEnd.Kind is PptxSceneLineEndKind.None or PptxSceneLineEndKind.Triangle or PptxSceneLineEndKind.Arrow &&
+                    tailEnd.Kind is PptxSceneLineEndKind.None or PptxSceneLineEndKind.Triangle or PptxSceneLineEndKind.Arrow)
                 {
                     graphics.SetFillRgb(stroke.Red, stroke.Green, stroke.Blue);
                     FillStraightArrowedLine(graphics, x1, y1, x2, y2, lineWidth,

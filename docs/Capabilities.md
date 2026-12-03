@@ -225,6 +225,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   local fills take precedence.
 - Solid rectangle outlines honor centered and inset pen alignment. Inset
   alignment keeps the original fill and text frame.
+- Straight connectors with a visible zero-width line paint a device hairline,
+  including connectors with arrow ends.
 - Right-arrow fills, outlines, clips and shadows use the authored shaft and
   head adjustments. Chevron, cross and trapezoid contours use their authored
   insets, triangle contours use their authored apex position, and pentagons

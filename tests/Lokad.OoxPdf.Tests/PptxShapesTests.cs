@@ -1600,6 +1600,38 @@ internal static partial class PptxShapesTests
         PdfContentValidator.ValidatePage(actual, 0, default);
     }
 
+    public static void PptxStraightConnectorHairlineSurvivesArrowEnds()
+    {
+        const string shaft = "0 w\n72 324 m 288 324 l S";
+        XNamespace drawing = OoxNamespaces.DrawingNamespace;
+        XNamespace presentation = OoxNamespaces.PresentationNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-connector-arrow.pptx"),
+            "CD45C5612FD9BE3D3D69A8D1E6B8BFFC5844288C0E4F87C708A42804BFA18868");
+
+        foreach (string end in new[] { "none", "triangle", "arrow", "stealth" })
+            TestAssert.Contains(shaft, Render(end, visible: true));
+        TestAssert.DoesNotContain("72 324 m 288 324 l", Render("triangle", visible: false));
+
+        string Render(string end, bool visible)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
+            {
+                XElement connector = slide.Descendants(presentation + "cxnSp").Single(item =>
+                    (string?)item.Element(presentation + "nvCxnSpPr")?.Element(presentation + "cNvPr")?.Attribute("id") == "2");
+                XElement line = connector.Element(presentation + "spPr")!.Element(drawing + "ln")!;
+                line.SetAttributeValue("w", 0);
+                line.Element(drawing + "tailEnd")!.SetAttributeValue("type", end);
+                if (!visible)
+                    line.Element(drawing + "solidFill")!.ReplaceWith(new XElement(drawing + "noFill"));
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            PdfPage page = PptxTests.RenderSingleSlidePage(input);
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return page.Content.ReplaceLineEndings("\n");
+        }
+    }
+
     public static void PptxSolidInsetRectangleKeepsTheFillFrameAndStrokeOpacity()
     {
         const string frame = "270 210 300 180";
