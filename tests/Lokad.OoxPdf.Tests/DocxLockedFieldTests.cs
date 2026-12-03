@@ -67,7 +67,9 @@ internal static class DocxLockedFieldTests
                 {
                     var document = DocxTests.ReadDocx(edited, mode);
                     bool emptyLocked = closed && fieldLock is not null && cached.Length == 0;
-                    TestAssert.Equal(emptyLocked, document.Paragraphs[0].FieldReferences.Single().HasEmptyLockedCounterResult);
+                    int certifiedEmpty = document.Paragraphs.SelectMany(paragraph => paragraph.FieldReferences)
+                        .Count(reference => reference.HasEmptyLockedCounterResult);
+                    TestAssert.Equal(emptyLocked ? 1 : 0, certifiedEmpty);
                     var pages = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
                     TestAssert.Equal(emptyLocked ? 2 : 1, pages.Length);
                     if (!emptyLocked) continue;
