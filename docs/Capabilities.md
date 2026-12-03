@@ -156,11 +156,12 @@ Stored `HYPERLINK` fields can link to internal bookmarks or absolute HTTP
 and HTTPS addresses. An authored address can carry a `\l` fragment.
 `REF <bookmark> \h` can link stored text to an internal target.
 These fields accept one `\* MERGEFORMAT` switch. `HYPERLINK` also accepts one
-quoted `\o` ScreenTip and one `\t` target frame.
+quoted `\o` ScreenTip and one `\t` target frame. The `\n` new-window switch
+preserves internal bookmark navigation in PDF.
 Complex fields require complete result runs within a paragraph. Other hyperlink
 instructions keep their stored results.
 An external hyperlink includes its authored anchor as a URI fragment.
-`PAGE` follows section restarts and decimal, Roman or repeated Latin-letter
+`PAGE` follows section restarts and decimal, dashed decimal, Roman or repeated Latin-letter
 section formatting. Letter values from 1 through 832 use the A–Z alphabet
 and repeat the letter after each cycle (A–Z, AA–ZZ, and so on).
 Longer letter runs fall back to decimal.
@@ -168,6 +169,7 @@ Roman numerals support values from 1 through 3999.
 `NUMPAGES` reports the number of physical pages.
 Explicit `\* ROMAN` and `\* roman` switches format supported live `PAGE`
 and `NUMPAGES` values from 1 through 3999. `\* Arabic` selects decimal.
+`PAGE \* ArabicDash` formats a number such as `- 21 -`.
 Computed fields preserve footnote and endnote references while replacing the
 stored text. An attached custom mark consisting of one Unicode character
 stays visible and can link to its note when the renderer identifies its
@@ -195,9 +197,10 @@ Decimal starts at zero work under the ordinary section rules. The special
   fills, strokes, transparency and external/internal hyperlinks.
   An explicit master color-map selection uses the slide's owning master map.
   Direct run clicks take precedence over defaults authored in the same paragraph.
-  First, Previous, Next and Last Slide clicks target emitted PDF pages. A
-  missing previous or next page, Last Slide Viewed and End Show report an
-  unsupported hyperlink action.
+  First, Previous, Next and Last Slide clicks target emitted PDF pages.
+  Numbered clicks follow the authored slide numbers, including gaps for
+  hidden slides. Missing targets, Last Slide Viewed and End Show report
+  an unsupported hyperlink action.
 - Signed stretch offsets move raster and SVG picture fills within their
   authored masks. Source cropping and the picture frame retain their own bounds.
   Source outsets leave space beyond the sampled image. An authored solid shape
