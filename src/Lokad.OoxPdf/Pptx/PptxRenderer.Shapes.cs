@@ -151,6 +151,7 @@ internal sealed partial class PptxRenderer
         double height = OoxUnits.EmuToPoints(bounds.Height);
         double y = document.SlideHeightPoints - yTop - height;
         bool transformed = bounds.RotationDegrees != 0d || bounds.FlipHorizontal || bounds.FlipVertical;
+        bool isStraightLine = preset is "line" or "lineInv" or "straightConnector1";
 
         RgbColor fill = fillStyle.Color;
         double fillAlpha = fillStyle.Alpha;
@@ -192,8 +193,7 @@ internal sealed partial class PptxRenderer
             DrawRasterGlow(graphics, x, y, width, height, glow, images, ref imageIndex, cancellationToken);
         }
 
-        if (hasOuterShadow &&
-            preset is not ("line" or "straightConnector1" or "curvedConnector2" or "curvedConnector3") &&
+        if (hasOuterShadow && !isStraightLine && preset is not ("curvedConnector2" or "curvedConnector3") &&
             sceneCustomGeometry is null && !hasCustomGeometry)
         {
             if (outerShadow.BlurRadius > 0d && images is not null &&
@@ -248,7 +248,7 @@ internal sealed partial class PptxRenderer
             return null;
         }
 
-        if (preset is "line" or "straightConnector1")
+        if (isStraightLine)
         {
             if (hasStroke)
             {
@@ -263,19 +263,22 @@ internal sealed partial class PptxRenderer
                 double y1 = document.SlideHeightPoints - yTop;
                 double x2 = x + width;
                 double y2 = document.SlideHeightPoints - yTop - height;
+                if (preset == "lineInv")
+                {
+                    (y1, y2) = (y2, y1);
+                }
+
                 bool hasHeadArrow = IsFilledTriangleArrow(headEnd);
                 bool hasTailArrow = IsFilledTriangleArrow(tailEnd);
                 bool hasStealthEnd = headEnd.Kind == PptxSceneLineEndKind.Stealth || tailEnd.Kind == PptxSceneLineEndKind.Stealth;
-                double triangleHalfWidthFactor = preset == "straightConnector1"
+                bool isStraightConnector = preset == "straightConnector1";
+                double triangleHalfWidthFactor = isStraightConnector
                     ? OfficeStraightConnectorTriangleLineEndHalfWidthFactor
                     : OfficeStraightTriangleLineEndHalfWidthFactor;
                 // Office fills stealth-tailed straight bodies (seven renders); unflipped straight
                 // connectors take the filled body too while transformed (grouped or rotated)
                 // shapes keep the legacy stroked path for lack of Office evidence there.
-                bool useFilledStealthBody = string.Equals(preset, "line", StringComparison.Ordinal) ||
-                    rawBounds.FlipHorizontal ||
-                    rawBounds.FlipVertical ||
-                    (string.Equals(preset, "straightConnector1", StringComparison.Ordinal) && !transformed);
+                bool useFilledStealthBody = !isStraightConnector || rawBounds.FlipHorizontal || rawBounds.FlipVertical || !transformed;
                 if (hasStealthEnd && useFilledStealthBody && headEnd.Kind is PptxSceneLineEndKind.None or PptxSceneLineEndKind.Stealth && tailEnd.Kind is PptxSceneLineEndKind.None or PptxSceneLineEndKind.Stealth && !hasDash && lineCap is null)
                 {
                     graphics.SetFillRgb(stroke.Red, stroke.Green, stroke.Blue);

@@ -433,6 +433,64 @@ internal static partial class PptxShapesTests
             """;
     }
 
+    public static void PptxAuthoredInverseLineKeepsDirectedStraightStroke()
+    {
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-shapes.pptx"),
+            "FCD4B3152F293FBA65FFCD8B5237065D0C4344BF1916BCDB51B9C2F132D24816");
+        const string redStroke = "0.922 0.341 0.341 RG\n3 w\n";
+        const string direct = "72 216 m 504 144 l S";
+        const string inverse = "72 144 m 504 216 l S";
+        string original = Render();
+        TestAssert.Contains(redStroke + direct, original);
+        TestAssert.Equal(original.Replace(redStroke + direct, redStroke + inverse, StringComparison.Ordinal), Render("lineInv"));
+
+        string flipped = Render("lineInv", flipVertical: true);
+        TestAssert.True(Regex.IsMatch(flipped, @"(?m)^1 -?0 -?0 -1 0 360 cm\n" + Regex.Escape(redStroke + inverse)),
+            "The authored vertical flip maps the inverse line back to the original diagonal.");
+
+        string marked = Render("lineInv", markedShape: true);
+        TestAssert.Contains(redStroke + inverse, marked);
+        TestAssert.True(Regex.IsMatch(marked, @"(?m)^72 144 m\n(?:[^\n]+ l\n){3}h\nf$"),
+            "A regular shape's diamond head starts at the inverse line's lower-left endpoint.");
+        TestAssert.True(Regex.IsMatch(marked, @"(?m)^504 216 m\n(?:[^\n]+ l\n){2}h\nf$"),
+            "The triangle tail stays on the upper-right endpoint.");
+
+        string Render(string? preset = null, bool flipVertical = false, bool markedShape = false)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            if (preset is not null)
+            {
+                PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
+                {
+                    XElement shape = slide.Descendants(p + "cxnSp").Single(item =>
+                        (string?)item.Element(p + "nvCxnSpPr")?.Element(p + "cNvPr")?.Attribute("id") == "4");
+                    XElement properties = shape.Element(p + "spPr")!;
+                    properties.Element(a + "prstGeom")!.SetAttributeValue("prst", preset);
+                    if (flipVertical) properties.Element(a + "xfrm")!.SetAttributeValue("flipV", 1);
+                    if (markedShape)
+                    {
+                        shape.Name = p + "sp";
+                        XElement nonVisual = shape.Element(p + "nvCxnSpPr")!;
+                        nonVisual.Name = p + "nvSpPr";
+                        nonVisual.Element(p + "cNvCxnSpPr")!.Name = p + "cNvSpPr";
+                        properties.Element(a + "ln")!.Add(new XElement(a + "headEnd", new XAttribute("type", "diamond")),
+                            new XElement(a + "tailEnd", new XAttribute("type", "triangle")));
+                    }
+                });
+            }
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage page = new PptxRenderer(fontResolver: null).RenderPagesAsync(new PptxReader().Read(package, default), package,
+                diagnostics.Add, default).ToBlockingEnumerable().Single();
+            TestAssert.Equal(0, diagnostics.Count);
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return page.Content.ReplaceLineEndings("\n");
+        }
+    }
+
     public static void PptxStraightConnectorStrokeRetainsAuthoredEndMarkers()
     {
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
