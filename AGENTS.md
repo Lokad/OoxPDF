@@ -98,6 +98,9 @@ validation tools, including the PDFium rasterizer, remain outside the library.
 - `tools/Lokad.OoxPdf.PptxInspect`: dependency-free PPTX text/glyph-run inspector.
 
 Use `--test-set <file.json>` for a JSON array of exact method names in one run.
+`tools/RunQualificationTests.py` runs that array on an existing frozen artifact
+on Windows or Ubuntu and binds the test report to its inputs. Use
+`--portable-environment` with an existing binding for pinned portable fonts.
 Use the SDK pinned in `global.json` (.NET 11 RC3, prerelease). Projects target
 `net10.0;net11.0`; select `-f net11.0` for console development and extensive tests.
 Build/visual/package scripts accept `-Framework net10.0` for compatibility checks
