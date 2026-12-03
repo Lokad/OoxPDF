@@ -25,13 +25,21 @@ internal static partial class SvgTextTests
         AssertSvgPaintInBothFormats(Picture("#FF8800", fillOpacity),
             [
                 Picture("hsl(32, 100%, 50%)", fillOpacity),
+                Picture("hsl(32deg, 100%, 50%)", fillOpacity),
                 Picture("hsla(-328, 100%, 50%, 0.6)"),
                 Picture("hsl(392 100% 50% / 60%)")
             ],
             null, orange, sibling, "/GS60000F100000S");
 
-        foreach (string value in new[] { "hsl(32%, 100%, 50%)", "hsl(32, 100, 50%)",
-            "hsl(1e999 100% 50%)", "hsla(32, 100%, 50%, nope)" })
+        foreach (string hue in new[] { "90DEG", "100grad", "1.5707963267948966rad", "-0.75turn" })
+        {
+            TestAssert.True(RgbColor.TryParseCssColor($"hsl({hue} 100% 50% / 25%)", out var color, out double alpha), hue);
+            TestAssert.Equal(new RgbColor(128, 255, 0), color);
+            TestAssert.Equal(.25d, alpha);
+        }
+
+        foreach (string value in new[] { "hsl(32%, 100%, 50%)", "hsl(32, 100, 50%)", "hsl(32 deg, 100%, 50%)",
+            "hsl(32px, 100%, 50%)", "hsl(1e999 100% 50%)", "hsl(1e999turn 100% 50%)", "hsla(32, 100%, 50%, nope)" })
         {
             TestAssert.True(!RgbColor.TryParseCssColor(value, out _, out _), value);
         }

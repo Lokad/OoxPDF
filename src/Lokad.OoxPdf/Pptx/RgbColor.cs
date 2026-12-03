@@ -108,7 +108,7 @@ internal readonly record struct RgbColor(byte Red, byte Green, byte Blue)
         opacity = 1d;
         Span<Range> components = stackalloc Range[5];
         if (!TryReadCssColorArguments(arguments, components, out _, out double alpha) ||
-            !TryReadCssNumber(arguments[components[0]], out double hue, out bool hueIsPercent) || hueIsPercent ||
+            !TryReadCssHue(arguments[components[0]], out double hue) ||
             !TryReadCssNumber(arguments[components[1]], out double saturation, out bool saturationIsPercent) || !saturationIsPercent ||
             !TryReadCssNumber(arguments[components[2]], out double lightness, out bool lightnessIsPercent) || !lightnessIsPercent)
         {
@@ -119,6 +119,26 @@ internal readonly record struct RgbColor(byte Red, byte Green, byte Blue)
         if (hue < 0d) hue += 360d;
         color = FromHsl(hue, Math.Clamp(saturation, 0d, 100d) / 100d, Math.Clamp(lightness, 0d, 100d) / 100d);
         opacity = alpha;
+        return true;
+    }
+
+    private static bool TryReadCssHue(ReadOnlySpan<char> component, out double hue)
+    {
+        if (TryReadCssNumber(component, out hue, out bool percent)) return !percent;
+
+        (int suffixLength, double fullTurn) =
+            component.EndsWith("deg", StringComparison.OrdinalIgnoreCase) ? (3, 360d) :
+            component.EndsWith("grad", StringComparison.OrdinalIgnoreCase) ? (4, 400d) :
+            component.EndsWith("rad", StringComparison.OrdinalIgnoreCase) ? (3, Math.Tau) :
+            component.EndsWith("turn", StringComparison.OrdinalIgnoreCase) ? (4, 1d) : (0, 0d);
+        if (suffixLength == 0) return false;
+
+        ReadOnlySpan<char> number = component[..^suffixLength];
+        if (number.IsEmpty || char.IsWhiteSpace(number[^1]) ||
+            !TryReadCssNumber(number, out hue, out percent) || percent) return false;
+
+        // Reduce in the source unit before conversion to avoid overflowing large angles.
+        hue = hue % fullTurn * (360d / fullTurn);
         return true;
     }
 
