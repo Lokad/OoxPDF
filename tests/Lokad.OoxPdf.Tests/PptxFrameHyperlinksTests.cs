@@ -35,11 +35,102 @@ internal static class PptxFrameHyperlinksTests
         TestAssert.True(diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_HYPERLINK" && d.Id != "PPTX_UNSUPPORTED_HYPERLINK_ACTION"), "Resolvable frame and cell links should not emit hyperlink diagnostics.");
     }
 
-    internal static string WriteLinkedCellTable(bool linkFrame)
+    public static void PptxHyperlinkTextColorKeepsShapeAndCellInkAndLinks()
+    {
+        const string uri = "{A12FA001-AC4F-418D-AE19-62706E023703}";
+        const string solidRed = """<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>""";
+        const string halfRed = """<a:solidFill><a:srgbClr val="FF0000"><a:alpha val="50000"/></a:srgbClr></a:solidFill>""";
+        const string noFill = "<a:noFill/>";
+        const string theme = """
+            <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Link">
+              <a:themeElements><a:clrScheme name="Link"><a:hlink><a:srgbClr val="FFFFFF"/></a:hlink></a:clrScheme></a:themeElements>
+            </a:theme>
+            """;
+        const string click = """<a:hlinkClick r:id="rIdCellLink"/>""";
+        const string shape = $"""
+            <p:sp><p:nvSpPr><p:cNvPr id="7" name="Linked shape"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="914400" y="2743200"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+              <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="1800"><a:latin typeface="Link Sans"/>{click}</a:rPr><a:t>Shape</a:t></a:r></a:p></p:txBody>
+            </p:sp>
+            """;
+        var parts = LinkedCellTableParts(linkFrame: false);
+        parts["[Content_Types].xml"] = parts["[Content_Types].xml"].Replace("</Types>",
+            """<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>""",
+            StringComparison.Ordinal);
+        const string presentationRels = "ppt/_rels/presentation.xml.rels";
+        parts[presentationRels] = parts[presentationRels].Replace("</Relationships>",
+            """<Relationship Id="theme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/></Relationships>""",
+            StringComparison.Ordinal);
+        parts["ppt/theme/theme1.xml"] = theme;
+        const string slidePart = "ppt/slides/slide1.xml";
+        string slide = parts[slidePart]
+            .Replace("<p:sld ", """
+                <p:sld xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:ahyp="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" mc:Ignorable="ahyp"
+                """ + " ", StringComparison.Ordinal)
+            .Replace("</p:spTree>", shape + "</p:spTree>", StringComparison.Ordinal);
+        var fonts = new PortableRenderingTests.PinnedResolver();
+
+        PdfPage defaultPage = Render();
+        PdfPage textPage = Render("tx");
+        TestAssert.Equal("Cell|Shape", TextWithPaint(defaultPage, "1 1 1"));
+        TestAssert.Equal("Cell|Shape", TextWithPaint(textPage, "1 0 0"));
+        TestAssert.Equal(2, textPage.Annotations.Count);
+        TestAssert.True(textPage.Annotations.All(annotation => annotation.Uri == "https://example.invalid/cell"),
+            "The original direct click still owns both annotations.");
+        TestAssert.True(defaultPage.Annotations.SequenceEqual(textPage.Annotations),
+            "Selecting text paint leaves click geometry and destinations unchanged.");
+
+        foreach (PdfPage fallback in new[] { Render("hlink"), Render("unknown"),
+            Render("tx", extensionUri: "{00000000-0000-0000-0000-000000000000}"), Render("tx", outsideClick: true) })
+        {
+            TestAssert.Equal(defaultPage.Content, fallback.Content);
+            TestAssert.True(defaultPage.Annotations.SequenceEqual(fallback.Annotations),
+                "Unselected and unrelated extensions preserve the original click.");
+        }
+
+        PdfPage translucent = Render("tx", fill: halfRed);
+        TestAssert.Equal("Cell|Shape", TextWithPaint(translucent, "1 0 0"));
+        TestAssert.True(translucent.ExtGStates.Any(state => state.FillAlpha == 0.5d),
+            "Selected text paint carries its authored opacity.");
+        TestAssert.True(defaultPage.Annotations.SequenceEqual(translucent.Annotations),
+            "Partial opacity does not move the clickable text.");
+        PdfPage transparent = Render("tx", fill: noFill);
+        TestAssert.Equal(Render(fill: noFill).Content, transparent.Content);
+        TestAssert.Equal(string.Empty, TextWithPaint(transparent, "1 1 1"));
+
+        PdfPage Render(string? selector = null, string extensionUri = uri, bool outsideClick = false, string fill = solidRed)
+        {
+            string extension = selector is null ? string.Empty : $"""
+                <a:extLst><a:ext uri="{extensionUri}"><ahyp:hlinkClr val="{selector}"/></a:ext></a:extLst>
+                """;
+            string selectedClick = selector is null || outsideClick
+                ? click + extension
+                : $"""<a:hlinkClick r:id="rIdCellLink">{extension}</a:hlinkClick>""";
+            parts[slidePart] = slide.Replace("<a:rPr sz=\"1800\">", "<a:rPr sz=\"1800\">" + fill, StringComparison.Ordinal)
+                .Replace(click, selectedClick, StringComparison.Ordinal);
+            string input = TestFixtures.WriteTempPackage(".pptx", parts);
+            var (pages, diagnostics) = RenderSlidePages(input, fonts);
+            TestAssert.Equal(0, diagnostics.Count);
+            PdfPage page = pages.Single();
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return page;
+        }
+
+        static string TextWithPaint(PdfPage page, string rgb) => string.Join('|', DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+            .Where(frame => frame.VisibleTextPaint is true && frame.Block.Split('\n').Contains(rgb + " rg"))
+            .SelectMany(frame => DocxCommentsTests.ReadEmbeddedGlyphTextShows(
+                new PdfPage(page.Width, page.Height, frame.Block, page.Fonts), usePageCoordinates: false, honorActualText: false))
+            .Select(show => show.Text).Order(StringComparer.Ordinal));
+    }
+
+    internal static string WriteLinkedCellTable(bool linkFrame) =>
+        TestFixtures.WriteTempPackage(".pptx", LinkedCellTableParts(linkFrame));
+
+    private static Dictionary<string, string> LinkedCellTableParts(bool linkFrame)
     {
         const string frameRelationship = """<Relationship Id="rIdFrameLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/table" TargetMode="External"/>""";
         const string frameProperties = """<p:nvGraphicFramePr><p:cNvPr id="6" name="LinkedTable"><a:hlinkClick r:id="rIdFrameLink"/></p:cNvPr><p:nvPr/></p:nvGraphicFramePr>""";
-        return TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>
+        return new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
             ["_rels/.rels"] = PptxTests.PackageRelationship(),
@@ -70,7 +161,7 @@ internal static class PptxFrameHyperlinksTests
                   </p:spTree></p:cSld>
                 </p:sld>
                 """
-        });
+        };
     }
 
     public static void PptxChartFrameHyperlinkEmitsUriAnnotation()

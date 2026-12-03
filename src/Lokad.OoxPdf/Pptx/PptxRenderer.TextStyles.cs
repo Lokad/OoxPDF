@@ -96,7 +96,8 @@ internal sealed partial class PptxRenderer
             colorSource = PptxRunTextColorSource.RunNoFill;
             alpha = 0d;
         }
-        else if (hyperlink.IsDefined && theme.TryResolveColor("hlink", colorMap, out RgbColor hyperlinkColor))
+        else if (hyperlink.IsDefined && !OoxXml.UsesDrawingHyperlinkTextColor(runProperties) &&
+            theme.TryResolveColor("hlink", colorMap, out RgbColor hyperlinkColor))
         {
             color = hyperlinkColor;
             colorSource = PptxRunTextColorSource.ThemeHyperlink;

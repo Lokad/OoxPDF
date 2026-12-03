@@ -51,6 +51,30 @@ internal static class OoxXml
         return null;
     }
 
+    private static readonly XName DrawingHyperlinkColor = DrawingHyperlinkColorNamespace + "hlinkClr";
+    private const string DrawingHyperlinkColorExtensionUri = "{A12FA001-AC4F-418D-AE19-62706E023703}";
+
+    public static bool IsOwnedDrawingHyperlinkColor(XElement element, Func<XElement, XElement?> parentOf) =>
+        element.Name == DrawingHyperlinkColor &&
+        parentOf(element) is { } extension && extension.Name == DrawingNamespace + "ext" &&
+        string.Equals((string?)extension.Attribute("uri"), DrawingHyperlinkColorExtensionUri, StringComparison.OrdinalIgnoreCase) &&
+        parentOf(extension) is { } extensions && extensions.Name == DrawingNamespace + "extLst" &&
+        parentOf(extensions) is { } click && click.Name == DrawingNamespace + "hlinkClick" &&
+        parentOf(click) is { } properties && properties.Name == DrawingNamespace + "rPr" &&
+        parentOf(properties) is { } run && run.Name == DrawingNamespace + "r" &&
+        parentOf(run) is { } paragraph && paragraph.Name == DrawingNamespace + "p" &&
+        parentOf(paragraph) is { } body &&
+        (body.Name == PresentationNamespace + "txBody" && parentOf(body)?.Name == PresentationNamespace + "sp" ||
+         body.Name == DrawingNamespace + "txBody" && parentOf(body)?.Name == DrawingNamespace + "tc");
+
+    public static bool UsesDrawingHyperlinkTextColor(XElement? runProperties)
+    {
+        XElement? selector = runProperties?.Element(DrawingNamespace + "hlinkClick")?.Element(DrawingNamespace + "extLst")
+            ?.Elements(DrawingNamespace + "ext").Elements(DrawingHyperlinkColor)
+            .FirstOrDefault(element => IsOwnedDrawingHyperlinkColor(element, static child => child.Parent));
+        return (string?)selector?.Attribute("val") == "tx";
+    }
+
     private static readonly XName ChartRangeLabelFlag = Chart2013Namespace + "showDataLabelsRange";
     private static readonly XName ChartRangeLabels = Chart2013Namespace + "datalabelsRange";
     private static readonly XName ChartRangeLabelCache = Chart2013Namespace + "dlblRangeCache";
