@@ -348,19 +348,24 @@ internal sealed partial class PptxRenderer
         return bullet.Kind == PptxParagraphBulletKind.AutoNumber &&
             level is >= 0 and <= 8 && (bullet.AutoNumberStartAt ?? 1) is >= 1 and <= 32767 &&
             (bullet.AutoNumberStartAtValue is null || bullet.AutoNumberStartAt.HasValue) &&
-            (type is "arabicPeriod" or "arabicParenBoth" or "arabicParenR" or
-                "alphaLcPeriod" or "alphaUcPeriod" or "alphaLcParenR" or "alphaUcParenR" ||
-             ReadRomanAutoNumberScheme(type) is not null);
+            (type is "arabicPeriod" or "arabicParenBoth" or "arabicParenR" ||
+             ReadLetterAutoNumberScheme(type) is not null);
     }
 
-    private static (bool Upper, string Prefix, string Suffix)? ReadRomanAutoNumberScheme(string? type) => type switch
+    private static (bool Roman, bool Upper, string Prefix, string Suffix)? ReadLetterAutoNumberScheme(string? type) => type switch
     {
-        "romanLcPeriod" => (false, "", "."),
-        "romanUcPeriod" => (true, "", "."),
-        "romanLcParenR" => (false, "", ")"),
-        "romanUcParenR" => (true, "", ")"),
-        "romanLcParenBoth" => (false, "(", ")"),
-        "romanUcParenBoth" => (true, "(", ")"),
+        "alphaLcPeriod" => (false, false, "", "."),
+        "alphaUcPeriod" => (false, true, "", "."),
+        "alphaLcParenR" => (false, false, "", ")"),
+        "alphaUcParenR" => (false, true, "", ")"),
+        "alphaLcParenBoth" => (false, false, "(", ")"),
+        "alphaUcParenBoth" => (false, true, "(", ")"),
+        "romanLcPeriod" => (true, false, "", "."),
+        "romanUcPeriod" => (true, true, "", "."),
+        "romanLcParenR" => (true, false, "", ")"),
+        "romanUcParenR" => (true, true, "", ")"),
+        "romanLcParenBoth" => (true, false, "(", ")"),
+        "romanUcParenBoth" => (true, true, "(", ")"),
         _ => null
     };
 
@@ -409,17 +414,16 @@ internal sealed partial class PptxRenderer
 
         string FormatAutoNumber(int value, string? type)
         {
-            if (ReadRomanAutoNumberScheme(type) is { } roman)
-                return roman.Prefix + FormatRomanNumber(value, roman.Upper) + roman.Suffix;
+            if (ReadLetterAutoNumberScheme(type) is { } scheme)
+            {
+                string text = scheme.Roman ? FormatRomanNumber(value, scheme.Upper) : FormatAlphaNumber(value, scheme.Upper, useSequence);
+                return scheme.Prefix + text + scheme.Suffix;
+            }
 
             return type switch
             {
                 "arabicParenBoth" => $"({value})",
                 "arabicParenR" => $"{value})",
-                "alphaLcPeriod" => $"{FormatAlphaNumber(value, upper: false, useSequence)}.",
-                "alphaUcPeriod" => $"{FormatAlphaNumber(value, upper: true, useSequence)}.",
-                "alphaLcParenR" => $"{FormatAlphaNumber(value, upper: false, useSequence)})",
-                "alphaUcParenR" => $"{FormatAlphaNumber(value, upper: true, useSequence)})",
                 _ => $"{value}."
             };
         }

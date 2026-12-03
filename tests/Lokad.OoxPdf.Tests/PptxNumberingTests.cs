@@ -1,5 +1,8 @@
+using System.Xml.Linq;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Ooxml;
+using Lokad.OoxPdf.Pdf;
 using Lokad.OoxPdf.Pptx;
 
 namespace Lokad.OoxPdf.Tests;
@@ -145,6 +148,49 @@ internal static class PptxNumberingTests
         AssertLabels(["ZZ)", "AAA)", "BBB)"], Paragraph(52, "alphaUcParenR") + Paragraph(52, "alphaUcParenR") + Paragraph(52, "alphaUcParenR"));
         AssertLabels([new string('Y', 30) + ".", new string('Z', 30) + ".", "A."], Paragraph(779, "alphaUcPeriod") + Paragraph(779, "alphaUcPeriod") + Paragraph(779, "alphaUcPeriod"));
         AssertLabels(["G.", "H.", "I."], Paragraph(32767, "alphaUcPeriod") + Paragraph(32767, "alphaUcPeriod") + Paragraph(32767, "alphaUcPeriod"));
+    }
+
+    public static void PptxAuthoredLatinNumberingKeepsBothParenthesesAndBody()
+    {
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-04-alpha-number-bullets.pptx"),
+            "5D55222842A5A0A5F77A9A82C79A619CCFF58438B403C8E523BD2DB4163EE199");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        double[]? bodyBaselines = null;
+        foreach (var (scheme, first, second) in new[]
+                 {
+                     ("alphaLcPeriod", "z.", "a."),
+                     ("alphaLcParenBoth", "(z)", "(a)"),
+                     ("alphaUcParenBoth", "(Z)", "(A)")
+                 })
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            if (scheme != "alphaLcPeriod")
+            {
+                PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
+                {
+                    foreach (XElement number in slide.Descendants(a + "buAutoNum"))
+                        number.SetAttributeValue("type", scheme);
+                });
+            }
+            PptxInheritanceFixture.WithDeck(parts, (document, package) =>
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                PdfPage page = new PptxRenderer(resolver).RenderPagesAsync(document, package, diagnostics.Add, default)
+                    .ToBlockingEnumerable().Single();
+                string[] expected = [first, "Alpha numbered item", second, "Next alpha item"];
+                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page).ToArray();
+                TestAssert.True(expected.SequenceEqual(shows.Select(show => show.Text)), "Painted labels and body text retain the authored sequence.");
+                _ = PortableRenderingTests.ReadPaintedSourceLabels(page, expected);
+                TestAssert.Equal(shows[0].Y, shows[1].Y);
+                TestAssert.Equal(shows[2].Y, shows[3].Y);
+                double[] baselines = [shows[1].Y, shows[3].Y];
+                bodyBaselines ??= baselines;
+                TestAssert.True(baselines.SequenceEqual(bodyBaselines), "The parenthesized labels keep both paragraph baselines.");
+                TestAssert.Equal(0, diagnostics.Count);
+                PdfContentValidator.ValidatePage(page, 0, default);
+            });
+        }
     }
 
     public static void PptxNumberingOverrideKeepsParagraphPitchAtBodyFontSize()
