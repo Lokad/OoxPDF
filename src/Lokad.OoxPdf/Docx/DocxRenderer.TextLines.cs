@@ -108,10 +108,12 @@ internal sealed partial class DocxRenderer
     {
         FloatingTextBoxEmissionMap? map = TryCreateFloatingTextBoxEmissionMap(markupContext, pageHeight);
         bool clipCellLinks = staticPaintItems is not null;
-        foreach (var source in EnumerateStaticLineSources(page, true, markupContext, includeTableRows: !clipCellLinks))
+        foreach (var source in EnumerateStaticLineSources(page, !clipCellLinks, markupContext, includeTableRows: !clipCellLinks))
             yield return (source.Line, source.Owner, null);
         if (staticPaintItems is not null)
         {
+            foreach (var source in EnumerateDirectInlineTextBoxLinkLines(page.StaticInlineTextBoxes, markupContext, token, staticStory: true))
+                yield return source;
             foreach (var source in EnumerateInlineTextBoxTableLinkLines(staticPaintItems, markupContext, token))
                 yield return source;
             foreach (var (line, clip, owner) in EnumerateLinkLinesInItems(staticPaintItems, null, markupContext, token, includeDirectLines: false))
@@ -136,11 +138,18 @@ internal sealed partial class DocxRenderer
                     yield return (line, owner, new(clip ?? frame.Clip, PreserveFittingPadding: true));
             }
         }
-        foreach (var line in EnumerateInlineTextBoxTextLines(page, includeTableRows: !clipCellLinks))
-            yield return (line, DocxStoryId.Body(), null);
         if (clipCellLinks)
+        {
+            foreach (var source in EnumerateDirectInlineTextBoxLinkLines(page.Items.OfType<DocxInlineTextBoxLayout>(), markupContext, token))
+                yield return source;
             foreach (var source in EnumerateInlineTextBoxTableLinkLines(page.Items, markupContext, token))
                 yield return source;
+        }
+        else
+        {
+            foreach (var line in EnumerateInlineTextBoxTextLines(page))
+                yield return (line, DocxStoryId.Body(), null);
+        }
         foreach (var drawing in floatingDrawings)
             foreach (var (line, clip) in EnumerateMappedFloatingDrawingTextBoxTextLines([drawing], markupContext, pageHeight,
                 clipCellLinks: clipCellLinks, token: token))
@@ -155,6 +164,21 @@ internal sealed partial class DocxRenderer
         }
     }
 
+    private static IEnumerable<(DocxTextLineLayout Line, DocxStoryId Owner, LinkPaintViewport? Viewport)> EnumerateDirectInlineTextBoxLinkLines(
+        IEnumerable<DocxInlineTextBoxLayout> boxes, DocxMarkupContext context, CancellationToken token, bool staticStory = false)
+    {
+        foreach (var box in boxes)
+        {
+            token.ThrowIfCancellationRequested();
+            var owner = box.Story ?? DocxStoryId.Body();
+            LinkPaintViewport? viewport = box.FragmentSlice is null
+                ? new(ResolveUnfragmentedInlineTextBoxViewport(box, context), PreserveFittingPadding: true)
+                : null;
+            foreach (var line in box.TextLines)
+                yield return (staticStory ? AdjustStaticTextLine(line, context) : line, owner, viewport);
+        }
+    }
+
     private static IEnumerable<(DocxTextLineLayout Line, DocxStoryId Owner, LinkPaintViewport? Viewport)> EnumerateInlineTextBoxTableLinkLines(
         IReadOnlyList<DocxLayoutItem> items, DocxMarkupContext context, CancellationToken token)
     {
@@ -162,12 +186,17 @@ internal sealed partial class DocxRenderer
         {
             token.ThrowIfCancellationRequested();
             if (item is not DocxInlineTextBoxLayout { TableRows.Count: > 0 } box) continue;
-            var (x, top) = ResolveInlineTextBoxPaintOrigin(box, context);
-            var viewport = new PdfRectangle(x, top - box.BoxHeight, box.BoxWidth, box.BoxHeight);
+            var viewport = ResolveUnfragmentedInlineTextBoxViewport(box, context);
             var boxItems = GetInlineTextBoxPaintItems(box, context);
             foreach (var (line, clip, _) in EnumerateLinkLinesInItems(boxItems, viewport, context, token, includeDirectLines: false))
                 yield return (line, box.Story ?? DocxStoryId.Body(), new(clip ?? viewport, PreserveFittingPadding: true));
         }
+    }
+
+    private static PdfRectangle ResolveUnfragmentedInlineTextBoxViewport(DocxInlineTextBoxLayout box, DocxMarkupContext context)
+    {
+        var (x, top) = ResolveInlineTextBoxPaintOrigin(box, context);
+        return new(x, top - box.BoxHeight, box.BoxWidth, box.BoxHeight);
     }
 
     private static FloatingTextBoxEmissionMap? TryCreateFloatingTextBoxEmissionMap(DocxMarkupContext markupContext, double pageHeight)
@@ -367,7 +396,7 @@ internal sealed partial class DocxRenderer
 
     // Inline-textbox content lives in absolute flow space (placed at layout time), so
     // anchor/snapshot/link consumers take box lines directly with the body offsets.
-    private static IEnumerable<DocxTextLineLayout> EnumerateInlineTextBoxTextLines(DocxLayoutPage page, bool includeTableRows = true)
+    private static IEnumerable<DocxTextLineLayout> EnumerateInlineTextBoxTextLines(DocxLayoutPage page)
     {
         foreach (DocxLayoutItem item in page.Items)
         {
@@ -376,7 +405,7 @@ internal sealed partial class DocxRenderer
                 continue;
             }
 
-            foreach (DocxTextLineLayout line in EnumerateTextBoxSourceLines(box.TextLines, includeTableRows ? box.TableRows : []))
+            foreach (DocxTextLineLayout line in EnumerateTextBoxSourceLines(box.TextLines, box.TableRows))
             {
                 yield return line;
             }

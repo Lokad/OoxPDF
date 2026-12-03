@@ -416,6 +416,72 @@ internal static class DocxSectionNavigationTests
 
     public static void DocxInlineBoxTableHyperlinksFollowPrintedCellClips() => CheckTableAndBoxLinkClips(tableDepth: 1, "inline");
 
+    public static void DocxInlineFooterBoxLinksFollowThePrintedViewport()
+    {
+        const string footerPart = "word/inline-box-footer.xml";
+        const string uri = "https://example.invalid/inline-footer-clip";
+        string fixture = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases",
+            "InlineBoxMath", "inline-box-review-footer.docx"));
+        var fonts = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        foreach (var mode in Modes)
+        {
+            PdfPage original = Render(fixture, mode);
+            PdfPage fitting = RenderLinked(clipped: false);
+            TestAssert.Equal(original.Content, fitting.Content);
+            var fittingClip = ReadLinkedTextClip(fitting);
+            var fittingLink = fitting.Annotations.Single(link => link.Uri == uri);
+            TestAssert.True(fittingLink.X > fittingClip.X && fittingLink.X + fittingLink.Width < fittingClip.X + fittingClip.Width,
+                "The full authored label keeps its link inside the fitting footer box.");
+
+            PdfPage clipped = RenderLinked(clipped: true);
+            var clippedFrame = ReadLinkedTextClip(clipped);
+            var clippedLinks = clipped.Annotations.Where(link => link.Uri == uri).ToArray();
+            TestAssert.True(clippedLinks.Length != 0, "The remaining painted part of the linked text is clickable.");
+            foreach (var link in clippedLinks)
+            {
+                TestAssert.True(link.X >= clippedFrame.X && link.Width > 0d &&
+                    Math.Abs(link.X + link.Width - clippedFrame.X - clippedFrame.Width) < .002d,
+                    "The clickable text stops at the same physical right edge as its paint.");
+            }
+
+            PdfPage RenderLinked(bool clipped)
+            {
+                PdfPage? output = null;
+                WithDocumentMutation(fixture, (parts, document) =>
+                {
+                    var footer = XDocument.Parse(Encoding.UTF8.GetString(parts[footerPart]));
+                    var paragraph = footer.Descendants(W + "txbxContent").Single().Element(W + "p")!;
+                    var run = paragraph.Elements(W + "r").First();
+                    run.ReplaceWith(new XElement(W + "hyperlink", new XAttribute(R + "id", "rIdPublicProbe"), new XElement(run)));
+                    if (clipped)
+                    {
+                        // Keep the frame on paper in Review when the narrow text wraps.
+                        document.Descendants(W + "pgMar").Single().SetAttributeValue(W + "footer", 1440);
+                        XNamespace wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+                        footer.Descendants(wps + "bodyPr").Single().SetAttributeValue("lIns", 212 * 12700);
+                    }
+                    parts[footerPart] = Encoding.UTF8.GetBytes(footer.ToString());
+                    XNamespace rel = "http://schemas.openxmlformats.org/package/2006/relationships";
+                    var relationships = new XElement(rel + "Relationships", new XElement(rel + "Relationship",
+                        new XAttribute("Id", "rIdPublicProbe"), new XAttribute("Type", R.NamespaceName + "/hyperlink"),
+                        new XAttribute("Target", uri), new XAttribute("TargetMode", "External")));
+                    parts["word/_rels/inline-box-footer.xml.rels"] = Encoding.UTF8.GetBytes(relationships.ToString());
+                }, path => output = Render(path, mode));
+                return output ?? throw new InvalidOperationException("The linked footer was not rendered.");
+            }
+        }
+
+        PdfPage Render(string path, OoxPdfDocxMarkupMode mode) => new DocxRenderer(fonts, mode,
+            mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
+            .RenderPagesAsync(DocxTests.ReadDocx(path, mode), null, default).ToBlockingEnumerable().Single();
+
+        static PdfRectangle ReadLinkedTextClip(PdfPage page) =>
+            DocxNoteClippingTests.ReadPhysicalPaintFrames(page).First(frame => frame.Clip.Width < page.Width / 2d &&
+                DocxCommentsTests.ReadEmbeddedGlyphTextShows(new PdfPage(page.Width, page.Height, frame.Block, page.Fonts))
+                    .Any(show => show.Text.StartsWith("Before", StringComparison.Ordinal))).Clip;
+    }
+
     private static void CheckTableAndBoxLinkClips(int tableDepth, string placement = "floating")
     {
         const string prose = "PUBLIC PROSE TARGET";
