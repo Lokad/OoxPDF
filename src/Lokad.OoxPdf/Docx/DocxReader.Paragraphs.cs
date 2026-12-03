@@ -1527,7 +1527,7 @@ internal sealed partial class DocxReader
                         if (hyperlink is not null && HasEnclosingFieldLinkOwner(fieldChar, cancellationToken, includeSimpleField: false))
                             bookmark = null;
                         if (bookmark is null && field.RefBookmarkBegin is { } begin &&
-                            ReadRefFieldBookmark(instruction) is { } target &&
+                            ReadCrossReferenceFieldBookmark(instruction) is { } target &&
                             HasIndependentComplexBookmarkOwner(begin, fieldChar, cancellationToken))
                             bookmark = target;
                         if (bookmark is not null)
@@ -2032,15 +2032,15 @@ internal sealed partial class DocxReader
     private static string? ReadSimpleHyperlinkFieldBookmark(XElement field, string? instruction, bool insideComplexField, CancellationToken token)
     {
         string? bookmark = ReadHyperlinkFieldBookmark(instruction);
-        bool isRef = bookmark is null;
-        if (isRef)
+        bool isCrossReference = bookmark is null;
+        if (isCrossReference)
         {
-            if (insideComplexField || ReadRefFieldBookmark(instruction) is not { } target) return null;
+            if (insideComplexField || ReadCrossReferenceFieldBookmark(instruction) is not { } target) return null;
             bookmark = target;
         }
         // An explicit hyperlink can publish its span after the inner field.
         // Its saved text already has a navigation owner in the source.
-        if (HasEnclosingFieldLinkOwner(field, token, includeSimpleField: isRef)) return null;
+        if (HasEnclosingFieldLinkOwner(field, token, includeSimpleField: isCrossReference)) return null;
 
         // Existing links and nested field results keep their own source owners.
         foreach (XElement child in field.Descendants())
@@ -2048,7 +2048,7 @@ internal sealed partial class DocxReader
             token.ThrowIfCancellationRequested();
             if (child.Name == WordprocessingNamespace + "hyperlink" || child.Name == WordprocessingNamespace + "fldSimple" ||
                 child.Name == WordprocessingNamespace + "fldChar" ||
-                isRef && IsNonTextFieldLinkResult(child))
+                isCrossReference && IsNonTextFieldLinkResult(child))
                 return null;
         }
         return bookmark;
@@ -2131,9 +2131,11 @@ internal sealed partial class DocxReader
         return bookmark;
     }
 
-    private static string? ReadRefFieldBookmark(string? instruction)
+    private static string? ReadCrossReferenceFieldBookmark(string? instruction)
     {
         ReadOnlySpan<char> operandAndSwitch = ReadSpacedFieldArgument(instruction, "REF");
+        if (operandAndSwitch.IsEmpty)
+            operandAndSwitch = ReadSpacedFieldArgument(instruction, "PAGEREF");
         // MERGEFORMAT preserves formatting when the result is updated. It can
         // sit on either side of the link switch without changing saved paint.
         bool trailingMergeFormat = RemoveMergeFormat(ref operandAndSwitch);

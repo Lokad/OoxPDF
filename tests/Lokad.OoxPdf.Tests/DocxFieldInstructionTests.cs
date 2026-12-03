@@ -468,20 +468,52 @@ internal static class DocxFieldInstructionTests
         AssertSamePaint(explicitLink);
         AssertSamePaint(outer);
 
+        const string pageRef = " PAGEREF CacheNorth ";
+        const string linkedPageRef = @" PAGEREF CacheNorth \h ";
+        const string savedPage = "47";
+        var plainPageRef = Render(pageRef, savedResult: savedPage);
+        var directPageRef = Render(pageRef, existingAnchor: north, savedResult: savedPage);
+        var outerPageRef = Render(pageRef, existingAnchor: south, savedResult: savedPage);
+        TestAssert.Equal(0, plainPageRef.Page.Annotations.Count);
+        TestAssert.Contains(savedPage, DocxPageFootnoteNumberingTests.DecodeText(plainPageRef.Page));
+        var expectedPageLink = directPageRef.Page.Annotations.Single();
+        var expectedOuterLink = outerPageRef.Page.Annotations.Single();
+        TestAssert.True(expectedPageLink.Destination is { PageIndex: 0 } && expectedPageLink != expectedOuterLink,
+            "The saved folio differs from the physical page, and the enclosing link owns a different bookmark.");
+        foreach (bool complex in new[] { false, true })
+        {
+            var linked = Render(linkedPageRef, complex: complex, savedResult: savedPage);
+            TestAssert.Equal(expectedPageLink, linked.Page.Annotations.Single());
+            AssertSamePaint(linked, plainPageRef);
+
+            var enclosed = Render(linkedPageRef, existingAnchor: south, complex: complex, savedResult: savedPage);
+            TestAssert.Equal(expectedOuterLink, enclosed.Page.Annotations.Single());
+            AssertSamePaint(enclosed, plainPageRef);
+
+            var invalid = Render(@" PAGEREF CacheNorth \h \x ", complex: complex, savedResult: savedPage);
+            TestAssert.Equal(0, invalid.Page.Annotations.Count);
+            AssertSamePaint(invalid, plainPageRef);
+        }
+        var plainComplexPageRef = Render(pageRef, complex: true, savedResult: savedPage);
+        TestAssert.Equal(0, plainComplexPageRef.Page.Annotations.Count);
+        AssertSamePaint(plainComplexPageRef, plainPageRef);
+
         static string ReadMath(PdfPage page) => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
                 usePageCoordinates: true, honorActualText: false,
                 fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal)).Select(show => show.Text))
             .Normalize(NormalizationForm.FormKC);
 
-        void AssertSamePaint((PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) actual)
+        void AssertSamePaint((PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) actual,
+            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics)? baseline = null)
         {
-            TestAssert.Equal(ordinary.Page.Content, actual.Page.Content);
-            TestAssert.True(ordinary.Diagnostics.SequenceEqual(actual.Diagnostics),
+            var expectedPaint = baseline ?? ordinary;
+            TestAssert.Equal(expectedPaint.Page.Content, actual.Page.Content);
+            TestAssert.True(expectedPaint.Diagnostics.SequenceEqual(actual.Diagnostics),
                 "Bookmark navigation preserves the diagnostic disposition of the saved text and nearby equations.");
         }
 
         (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string instruction, string? existingAnchor = null,
-            bool nestedInField = false, bool complex = false, bool nonTextResult = false)
+            bool nestedInField = false, bool complex = false, bool nonTextResult = false, string? savedResult = null)
         {
             var diagnostics = new List<OoxPdfDiagnostic>();
             var document = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (source, word, math) =>
@@ -489,6 +521,8 @@ internal static class DocxFieldInstructionTests
                 var field = source.Descendants(word + "fldSimple")
                     .Single(item => (string?)item.Attribute(word + "instr") == ordinaryCode);
                 field.SetAttributeValue(word + "instr", instruction);
+                if (savedResult is not null)
+                    field.Descendants(word + "t").Single().Value = savedResult;
                 XElement[] nodes = [field];
                 if (complex)
                 {
