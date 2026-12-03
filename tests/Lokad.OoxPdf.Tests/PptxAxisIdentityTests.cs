@@ -62,7 +62,7 @@ internal static class PptxAxisIdentityTests
         }
 
         static string[] PointLabels(PdfPage page) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
-            usePageCoordinates: false, fontResourceFilter: name => name.StartsWith("CLD", StringComparison.Ordinal))
+            usePageCoordinates: false, fontResourceFilter: name => name.StartsWith("CBD", StringComparison.Ordinal))
             .Select(show => show.Text).ToArray();
     }
 
