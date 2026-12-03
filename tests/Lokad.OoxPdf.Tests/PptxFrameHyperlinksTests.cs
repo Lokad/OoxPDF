@@ -72,8 +72,8 @@ internal static class PptxFrameHyperlinksTests
 
         PdfPage defaultPage = Render();
         PdfPage textPage = Render("tx");
-        TestAssert.Equal("Cell|Shape", TextWithPaint(defaultPage, "1 1 1"));
-        TestAssert.Equal("Cell|Shape", TextWithPaint(textPage, "1 0 0"));
+        TestAssert.Equal("Cell|Shape", TextWithPaint(defaultPage, "1 g"));
+        TestAssert.Equal("Cell|Shape", TextWithPaint(textPage, "1 0 0 rg"));
         TestAssert.Equal(2, textPage.Annotations.Count);
         TestAssert.True(textPage.Annotations.All(annotation => annotation.Uri == "https://example.invalid/cell"),
             "The original direct click still owns both annotations.");
@@ -89,14 +89,14 @@ internal static class PptxFrameHyperlinksTests
         }
 
         PdfPage translucent = Render("tx", fill: halfRed);
-        TestAssert.Equal("Cell|Shape", TextWithPaint(translucent, "1 0 0"));
+        TestAssert.Equal("Cell|Shape", TextWithPaint(translucent, "1 0 0 rg"));
         TestAssert.True(translucent.ExtGStates.Any(state => state.FillAlpha == 0.5d),
             "Selected text paint carries its authored opacity.");
         TestAssert.True(defaultPage.Annotations.SequenceEqual(translucent.Annotations),
             "Partial opacity does not move the clickable text.");
         PdfPage transparent = Render("tx", fill: noFill);
         TestAssert.Equal(Render(fill: noFill).Content, transparent.Content);
-        TestAssert.Equal(string.Empty, TextWithPaint(transparent, "1 1 1"));
+        TestAssert.Equal(string.Empty, TextWithPaint(transparent, "1 g"));
 
         PdfPage Render(string? selector = null, string extensionUri = uri, bool outsideClick = false, string fill = solidRed)
         {
@@ -116,8 +116,9 @@ internal static class PptxFrameHyperlinksTests
             return page;
         }
 
-        static string TextWithPaint(PdfPage page, string rgb) => string.Join('|', DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
-            .Where(frame => frame.VisibleTextPaint is true && frame.Block.Split('\n').Contains(rgb + " rg"))
+        static string TextWithPaint(PdfPage page, string fillOperator) => string.Join('|', DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+            .Where(frame => frame.VisibleTextPaint is true &&
+                frame.Block.Split('\n').Any(line => line.TrimEnd('\r') == fillOperator))
             .SelectMany(frame => DocxCommentsTests.ReadEmbeddedGlyphTextShows(
                 new PdfPage(page.Width, page.Height, frame.Block, page.Fonts), usePageCoordinates: false, honorActualText: false))
             .Select(show => show.Text).Order(StringComparer.Ordinal));
