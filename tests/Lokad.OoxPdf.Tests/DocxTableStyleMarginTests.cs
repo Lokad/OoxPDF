@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Ooxml;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -65,6 +66,55 @@ internal static class DocxTableStyleMarginTests
                     "Unknown inheritance keeps the previous bare-table anchor.");
             }
             finally { File.Delete(input); }
+        }
+    }
+
+    public static void DocxCustomTableMarginsUseZeroForAutoAndPercentLogicalDefaults()
+    {
+        using var reference = JsonDocument.Parse(File.ReadAllText(Path.Combine(Cases, "office.json")));
+        JsonElement control = reference.RootElement.GetProperty("Controls").EnumerateArray()
+            .Single(row => row.GetProperty("Id").GetString() == "named-direct-zero-canonical");
+        byte[] source = File.ReadAllBytes(Path.Combine(Cases, control.GetProperty("Input").GetString()!));
+        TestAssert.Equal(control.GetProperty("InputSha256").GetString(), Convert.ToHexString(SHA256.HashData(source)));
+
+        XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        foreach (var (type, width) in new[] { ("dxa", "0"), ("auto", "0"), ("pct", "5000") })
+        {
+            using var stream = new MemoryStream();
+            stream.Write(source);
+            stream.Position = 0;
+            using (var archive = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true))
+            {
+                const string part = "word/document.xml";
+                ZipArchiveEntry entry = archive.GetEntry(part)!;
+                XDocument document;
+                using (var input = entry.Open()) document = XDocument.Load(input);
+                XElement margins = document.Descendants(w + "tblCellMar").Single();
+                foreach (var (physical, logical) in new[] { ("left", "start"), ("right", "end") })
+                {
+                    XElement edge = margins.Element(w + physical)!;
+                    edge.Name = w + logical;
+                    edge.SetAttributeValue(w + "type", type);
+                    edge.SetAttributeValue(w + "w", width);
+                }
+                entry.Delete();
+                using var output = archive.CreateEntry(part).Open();
+                document.Save(output);
+            }
+
+            foreach (JsonElement word in control.GetProperty("Rows").EnumerateArray())
+            {
+                bool final = word.GetProperty("Mode").GetString() == "final-preserve";
+                stream.Position = 0;
+                using var package = OoxPackage.Open(stream, default);
+                var doc = new DocxReader().Read(package, null, default,
+                    final ? OoxPdfDocxMarkupMode.Final : OoxPdfDocxMarkupMode.AllMarkup);
+                var cell = FirstCell(doc, final);
+                TestAssert.Equal(0d, cell.Cell.Margins.LeftPoints);
+                TestAssert.Equal(0d, cell.Cell.Margins.RightPoints);
+                TestAssert.True(Math.Abs(cell.X + cell.ContentPaddingLeft - word.GetProperty("FirstX").GetDouble()) <= 1d,
+                    "Both logical defaults preserve the position of the explicitly zero Word control.");
+            }
         }
     }
 

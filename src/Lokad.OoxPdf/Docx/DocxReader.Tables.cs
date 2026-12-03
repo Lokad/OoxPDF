@@ -810,7 +810,7 @@ internal sealed partial class DocxReader
     private static DocxTableCellMargins ReadTableStyleCellMargins(XElement? tableProperties)
     {
         XElement? margins = tableProperties?.Element(WordprocessingNamespace + "tblCellMar");
-        return ReadCellMargins(margins);
+        return ReadCellMargins(margins, tableDefaults: true);
     }
 
     private static DocxTableCellMargins ReadTablePropertyExceptionCellMargins(XElement row)
@@ -821,7 +821,7 @@ internal sealed partial class DocxReader
         return ReadCellMargins(margins);
     }
 
-    private static DocxTableCellMargins ReadCellMargins(XElement? margins)
+    private static DocxTableCellMargins ReadCellMargins(XElement? margins, bool tableDefaults = false)
     {
         XElement? top = margins?.Element(WordprocessingNamespace + "top");
         XElement? bottom = margins?.Element(WordprocessingNamespace + "bottom");
@@ -832,13 +832,25 @@ internal sealed partial class DocxReader
             ?? margins?.Element(WordprocessingNamespace + "right");
         return new DocxTableCellMargins(
             ReadDxaWidth(top),
-            ReadDxaWidth(right),
+            ReadHorizontalMargin(right),
             ReadDxaWidth(bottom),
-            ReadDxaWidth(left),
+            ReadHorizontalMargin(left),
             (string?)top?.Attribute(WordprocessingNamespace + "w"),
             (string?)right?.Attribute(WordprocessingNamespace + "w"),
             (string?)bottom?.Attribute(WordprocessingNamespace + "w"),
             (string?)left?.Attribute(WordprocessingNamespace + "w"));
+
+        double? ReadHorizontalMargin(XElement? edge)
+        {
+            // Word uses zero for auto and percentage default logical margins.
+            if (tableDefaults && edge?.Name.LocalName is ("start" or "end") &&
+                (string?)edge.Attribute(WordprocessingNamespace + "type") is ("auto" or "pct"))
+            {
+                return 0d;
+            }
+
+            return ReadDxaWidth(edge);
+        }
     }
 
     private static bool HasAnyTableCellMargin(DocxTableCellMargins margins)
