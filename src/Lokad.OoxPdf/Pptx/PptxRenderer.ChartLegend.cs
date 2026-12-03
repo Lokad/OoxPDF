@@ -49,17 +49,21 @@ internal sealed partial class PptxRenderer
         }
 
         if (sourceCount != entries.Count) return false;
-        if (textPaints is not null)
-        {
-            foreach (var (index, paint) in textPaints)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (index < entries.Count) entries[index] = entries[index] with { TextPaint = paint };
-            }
-        }
+        ApplyLegendEntryTextPaint(entries, textPaints, cancellationToken);
 
         int slot = 0;
         return deletions is not null && entries.RemoveAll(_ => deletions.Contains(slot++)) != 0;
+    }
+
+    private static void ApplyLegendEntryTextPaint(List<ChartLegendEntry> entries,
+        IReadOnlyDictionary<int, (RgbColor Color, double Alpha)>? paints, CancellationToken cancellationToken)
+    {
+        if (paints is null) return;
+        foreach (var (index, paint) in paints)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (index < entries.Count) entries[index] = entries[index] with { TextPaint = paint };
+        }
     }
 
     private static IReadOnlyList<ChartLegendEntry> BuildFillLegendEntries(PptxTheme theme, PptxColorMap colorMap, ChartColorPalette chartPalette, PptxSceneChartPlot plot, IReadOnlyList<ChartSeriesFill?> seriesFills, IReadOnlyList<ChartSeriesStroke?>? seriesStrokes, int paletteOffset, ChartWorkbookData? workbook, bool reverseOrder = false)
@@ -101,13 +105,16 @@ internal sealed partial class PptxRenderer
     private static IReadOnlyList<ChartLegendEntry> BuildCategoryFillLegendEntries(PptxTheme theme, PptxColorMap colorMap,
         ChartColorPalette chartPalette, PptxSceneChartPlot plot, IReadOnlyDictionary<int, ChartSeriesFill> pointFills,
         ChartWorkbookData? workbook, bool plotVisibleOnly, int valuePointCount, IEnumerable<int> valuePointIndices,
-        Func<int, ChartSeriesFill>? resolveFill = null, Func<int, ChartSeriesStroke?>? resolveStroke = null)
+        Func<int, ChartSeriesFill>? resolveFill = null, Func<int, ChartSeriesStroke?>? resolveStroke = null,
+        IReadOnlyDictionary<int, (RgbColor Color, double Alpha)>? entryTextPaints = null,
+        CancellationToken cancellationToken = default)
     {
         IReadOnlyList<ChartIndexedTextPoint> points = ReadSharedCategoryLabels(plot, workbook, plotVisibleOnly)
             .OfType<ChartIndexedTextPoint>()
             .ToArray();
         var entries = new List<ChartLegendEntry>(points.Count);
         var usedIndexes = new HashSet<int>();
+        bool indicesMatchDisplaySlots = true;
         foreach (ChartIndexedTextPoint point in points.OrderBy(point => point.Index))
         {
             if (!point.HasText || string.IsNullOrWhiteSpace(point.Text))
@@ -116,6 +123,7 @@ internal sealed partial class PptxRenderer
             }
 
             usedIndexes.Add(point.Index);
+            indicesMatchDisplaySlots &= point.Index == entries.Count;
             ChartSeriesFill fill = resolveFill is not null ? resolveFill(point.Index) : pointFills.TryGetValue(point.Index, out ChartSeriesFill pointFill)
                 ? pointFill
                 : new ChartSeriesFill(ChartPalette(chartPalette, theme, colorMap, point.Index, valuePointCount), 1d, null, null);
@@ -132,12 +140,16 @@ internal sealed partial class PptxRenderer
                 continue;
             }
 
+            indicesMatchDisplaySlots &= valueIndex == entries.Count;
             ChartSeriesFill valueFill = resolveFill is not null ? resolveFill(valueIndex) : pointFills.TryGetValue(valueIndex, out ChartSeriesFill valuePointFill)
                 ? valuePointFill
                 : new ChartSeriesFill(ChartPalette(chartPalette, theme, colorMap, valueIndex, valuePointCount), 1d, null, null);
             entries.Add(new ChartLegendEntry(string.Empty, valueFill, resolveStroke?.Invoke(valueIndex), null, IsSeriesKey: false, LineHidden: false));
         }
 
+        // A category index identifies the same caption as its display slot in this order.
+        if (indicesMatchDisplaySlots)
+            ApplyLegendEntryTextPaint(entries, entryTextPaints, cancellationToken);
         return entries;
     }
 

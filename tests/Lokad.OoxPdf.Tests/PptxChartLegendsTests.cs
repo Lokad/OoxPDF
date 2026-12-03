@@ -146,6 +146,58 @@ internal static partial class PptxChartLegendsTests
         }
     }
 
+    public static void PptxPolarLegendEntryPaintFollowsCategoryDisplaySlots()
+    {
+        const string whitePaint = "<a:solidFill><a:srgbClr val='FFFFFF'/></a:solidFill>";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (string plot in new[] { "pieChart", "doughnutChart" })
+        {
+            string white = TextProperties(whitePaint);
+            PdfPage control = Render(plot, legendText: white);
+            PdfPage indexed = Render(plot, Entry(0, white) + Entry(1, white));
+            TestAssert.Equal(control.Content, indexed.Content);
+            TestAssert.Contains("1 1 1 rg", indexed.Content);
+            PortableRenderingTests.ReadPaintedSourceLabel(indexed, "North", fontPrefix: "CL");
+            PortableRenderingTests.ReadPaintedSourceLabel(indexed, "South", fontPrefix: "CL");
+
+            var clear = Entry(0, TextProperties("<a:noFill/>"));
+            PdfPage selective = Render(plot, clear);
+            var text = DocxCommentsTests.ReadEmbeddedGlyphTextShows(selective, usePageCoordinates: false,
+                fontResourceFilter: name => name.StartsWith("CL", StringComparison.Ordinal));
+            TestAssert.Equal("South", string.Concat(text.Select(show => show.Text)).Replace(" ", ""));
+
+            PdfPage sparse = Render(plot, secondIndex: 2);
+            TestAssert.Equal(sparse.Content, Render(plot, clear, secondIndex: 2).Content);
+        }
+
+        static string TextProperties(string paint) =>
+            $"<c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr>{paint}</a:defRPr></a:pPr></a:p></c:txPr>";
+
+        static string Entry(int index, string text) => $"<c:legendEntry><c:idx val='{index}'/>{text}</c:legendEntry>";
+
+        PdfPage Render(string plot, string entries = "", string legendText = "", int secondIndex = 1)
+        {
+            string chart = $$"""
+                <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+                              xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <c:chart>
+                    <c:plotArea><c:{{plot}}><c:ser>
+                      <c:idx val="0"/><c:order val="0"/>
+                      <c:cat><c:strLit><c:pt idx="0"><c:v>North</c:v></c:pt>
+                        <c:pt idx="{{secondIndex}}"><c:v>South</c:v></c:pt></c:strLit></c:cat>
+                      <c:val><c:numLit><c:pt idx="0"><c:v>2</c:v></c:pt>
+                        <c:pt idx="{{secondIndex}}"><c:v>4</c:v></c:pt></c:numLit></c:val>
+                    </c:ser></c:{{plot}}></c:plotArea>
+                    <c:legend><c:legendPos val="b"/>{{entries}}<c:overlay val="0"/>
+                      <c:spPr><a:solidFill><a:srgbClr val="000000"/></a:solidFill></c:spPr>{{legendText}}
+                    </c:legend>
+                  </c:chart>
+                </c:chartSpace>
+                """;
+            return RenderStyledChart(chart, 78, "", resolver);
+        }
+    }
+
     public static void PptxSyntheticChartStyleDataLabelDefaultsDriveDataLabelRendering()
     {
         const string first = "Series 1, 2";

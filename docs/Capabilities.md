@@ -296,6 +296,8 @@ Decimal starts at zero work under the ordinary section rules. The special
   includes bar and column combinations with ordinary line plots and a scatter
   plot with its own top and right numeric axes. Text metrics use the shared
   legend style.
+  Pie and doughnut legends use per-entry text color and opacity when their
+  category indices match the displayed slots.
   Automatic right bar legends reserve plot space when their names would cross the
   physical page and the chart itself fits. Authored manual, overlay and off-page
   placement retain their constraints and clipping.
