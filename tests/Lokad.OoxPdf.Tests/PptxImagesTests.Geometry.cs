@@ -11,6 +11,79 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PptxImagesTests
 {
+    public static void PptxSvgRectanglePercentagesSurviveCoincidentNestedViewports()
+    {
+        const string mediaPart = "ppt/media/image5.svg";
+        const string orange = "1 0.533 0 rg";
+        XNamespace svg = "http://www.w3.org/2000/svg";
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-svg-extensions.pptx"),
+            "FFF2E02F08E7092010028D7E6A63F96AE0299A9DF0A4C73EEB575DCC8E0217B8");
+
+        var root = Render(rectangle => rectangle);
+        string content = root.Page.Content.ReplaceLineEndings("\n");
+        TestAssert.Contains("/GS60000F100000S gs\n" + orange + "\n372 225 m\n588 225 l\n588 63 l\n372 63 l\nh\nf", content);
+        TestAssert.Equal(0, root.Diagnostics.Count);
+        AssertEquivalent(root, Render(rectangle => Viewport(rectangle, explicitOrigin: true)));
+
+        var translated = Render(rectangle => Translate(rectangle));
+        TestAssert.Contains(orange, translated.Page.Content);
+        AssertEquivalent(translated, Render(rectangle => Viewport(Translate(Viewport(rectangle)), explicitOrigin: true)));
+
+        var unresolved = Render(rectangle =>
+        {
+            var narrowerAncestor = Viewport(Viewport(new XElement(rectangle)));
+            narrowerAncestor.SetAttributeValue("width", 80);
+            var translatedViewport = Viewport(new XElement(rectangle));
+            translatedViewport.SetAttributeValue("x", 5);
+            var transformedViewport = Viewport(new XElement(rectangle));
+            transformedViewport.SetAttributeValue("transform", "translate(2 3)");
+            var withViewBox = Viewport(rectangle);
+            withViewBox.SetAttributeValue("viewBox", "0 0 50 50");
+            return new XElement(svg + "g", narrowerAncestor, translatedViewport, transformedViewport, withViewBox);
+        });
+        TestAssert.DoesNotContain(orange, unresolved.Page.Content);
+
+        (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(Func<XElement, XElement> wrap)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, mediaPart, image =>
+            {
+                XElement path = image.Root!.Element(svg + "path")!;
+                var rectangle = new XElement(svg + "rect", new XAttribute("x", "5%"), new XAttribute("y", "5%"),
+                    new XAttribute("width", "90%"), new XAttribute("height", "90%"), path.Attribute("fill"), path.Attribute("fill-opacity"));
+                path.ReplaceWith(wrap(rectangle));
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage page = new PptxRenderer(fontResolver: null).RenderPagesAsync(new PptxReader().Read(package, default), package,
+                diagnostics.Add, default).ToBlockingEnumerable().Single();
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return (page, diagnostics);
+        }
+
+        XElement Viewport(XElement child, bool explicitOrigin = false)
+        {
+            var viewport = new XElement(svg + "svg", new XAttribute("width", 100), new XAttribute("height", 100),
+                new XAttribute("overflow", "visible"), child);
+            if (explicitOrigin)
+            {
+                viewport.SetAttributeValue("x", 0);
+                viewport.SetAttributeValue("y", 0);
+            }
+            return viewport;
+        }
+
+        XElement Translate(XElement child) => new(svg + "g", new XAttribute("transform", "translate(2 3)"), child);
+
+        static void AssertEquivalent((PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) expected,
+            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) actual)
+        {
+            TestAssert.Equal(expected.Page.Content, actual.Page.Content);
+            TestAssert.True(expected.Diagnostics.SequenceEqual(actual.Diagnostics), "The equivalent viewport retains the same diagnostics.");
+        }
+    }
+
     private static string PictureGeometryCase(string name) => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
         "..", "..", "..", "Cases", "PictureGeometry", name + ".pptx"));
 

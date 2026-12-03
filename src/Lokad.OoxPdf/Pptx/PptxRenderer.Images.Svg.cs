@@ -247,7 +247,8 @@ internal sealed partial class PptxRenderer
                     admittedElements.Add(element);
                 continue;
             }
-            string? data = ConvertSvgShapeToPathData(element, style, viewWidth, viewHeight);
+            string? data = ConvertSvgShapeToPathData(element, style, viewWidth, viewHeight,
+                allowIdentityViewport: !hasStylesheet && minX == 0d && minY == 0d);
             if (string.IsNullOrWhiteSpace(data))
             {
                 continue;
@@ -3523,11 +3524,11 @@ internal sealed partial class PptxRenderer
         return element.Name.LocalName is "path" or "rect" or "circle" or "ellipse" or "line" or "polyline" or "polygon";
     }
     private static string? ConvertSvgShapeToPathData(XElement element, IReadOnlyDictionary<string, string> style,
-        double viewWidth, double viewHeight)
+        double viewWidth, double viewHeight, bool allowIdentityViewport)
     {
         return element.Name.LocalName switch
         {
-            "rect" => ConvertSvgRectToPathData(element, style, viewWidth, viewHeight),
+            "rect" => ConvertSvgRectToPathData(element, style, viewWidth, viewHeight, allowIdentityViewport),
             "circle" => ConvertSvgCircleToPathData(element, style, viewWidth, viewHeight),
             "ellipse" => ConvertSvgEllipseToPathData(element, style, viewWidth, viewHeight),
             "line" => ConvertSvgLineToPathData(element, viewWidth, viewHeight),
@@ -3537,19 +3538,19 @@ internal sealed partial class PptxRenderer
         };
     }
     private static bool TryReadSvgCoordinate(XElement element, string name, double? percentageBasis, out double value,
-        IReadOnlyDictionary<string, string>? style = null)
+        IReadOnlyDictionary<string, string>? style = null, bool allowNestedPercentage = false)
     {
-        bool valid = TryReadSvgGeometryLength(element, name, percentageBasis, style, out double? length);
+        bool valid = TryReadSvgGeometryLength(element, name, percentageBasis, style, out double? length, allowNestedPercentage);
         value = length.GetValueOrDefault();
         return valid;
     }
 
     private static bool TryReadSvgGeometryLength(XElement element, string name, double? percentageBasis,
-        IReadOnlyDictionary<string, string>? style, out double? length)
+        IReadOnlyDictionary<string, string>? style, out double? length, bool allowNestedPercentage = false)
     {
         bool pairedRadius = name is "rx" or "ry";
         if (style is not null && style.TryGetValue(name, out string? declaration) &&
-            TryReadSvgGeometryValue(element, name, declaration, percentageBasis, out length, fromDeclaration: true))
+            TryReadSvgGeometryValue(element, name, declaration, percentageBasis, out length, allowNestedPercentage, fromDeclaration: true))
         {
             return true;
         }
@@ -3557,11 +3558,11 @@ internal sealed partial class PptxRenderer
         string? attribute = (string?)element.Attribute(name);
         length = null;
         return attribute is null || (!pairedRadius && string.IsNullOrWhiteSpace(attribute)) ||
-            TryReadSvgGeometryValue(element, name, attribute, percentageBasis, out length);
+            TryReadSvgGeometryValue(element, name, attribute, percentageBasis, out length, allowNestedPercentage);
     }
 
     private static bool TryReadSvgGeometryValue(XElement element, string name, string text, double? percentageBasis,
-        out double? value, bool fromDeclaration = false)
+        out double? value, bool allowNestedPercentage = false, bool fromDeclaration = false)
     {
         value = null;
         ReadOnlySpan<char> token = text.AsSpan().Trim();
@@ -3574,20 +3575,21 @@ internal sealed partial class PptxRenderer
         // A percentage can own the dimension without a known basis to resolve it.
         if (percentageBasis is null && token.EndsWith('%'))
             return TryReadSvgPercentage(token, out double percent) && (!rejectsNegative || percent >= 0d);
-        if (!TryReadSvgViewportLength(element, token, percentageBasis.GetValueOrDefault(), out double number) ||
+        if (!TryReadSvgViewportLength(element, token, percentageBasis.GetValueOrDefault(), out double number, allowNestedPercentage) ||
             rejectsNegative && number < 0d) return false;
         value = number;
         return true;
     }
 
-    private static bool TryReadSvgViewportLength(XElement element, ReadOnlySpan<char> text, double percentageBasis, out double value)
+    private static bool TryReadSvgViewportLength(XElement element, ReadOnlySpan<char> text, double percentageBasis, out double value,
+        bool allowNestedPercentage = false)
     {
         text = text.Trim();
         if (!text.EndsWith("%", StringComparison.Ordinal)) return TryReadSvgLength(text, out value);
 
         value = 0d;
         // Nested viewports require their own dimensions.
-        if (element.Ancestors().Any(ancestor => ancestor.Name.LocalName == "svg" && ancestor.Parent is not null) ||
+        if ((!allowNestedPercentage && element.Ancestors().Any(ancestor => ancestor.Name.LocalName == "svg" && ancestor.Parent is not null)) ||
             !TryReadSvgPercentage(text, out double percent))
         {
             return false;
@@ -3627,12 +3629,13 @@ internal sealed partial class PptxRenderer
     }
 
     private static string? ConvertSvgRectToPathData(XElement element, IReadOnlyDictionary<string, string> style,
-        double viewWidth, double viewHeight)
+        double viewWidth, double viewHeight, bool allowIdentityViewport)
     {
-        if (!TryReadSvgCoordinate(element, "x", viewWidth, out double x, style)
-            || !TryReadSvgCoordinate(element, "y", viewHeight, out double y, style)
-            || !TryReadSvgCoordinate(element, "width", viewWidth, out double width, style)
-            || !TryReadSvgCoordinate(element, "height", viewHeight, out double height, style))
+        bool allowNestedPercentage = allowIdentityViewport && HasCoincidentSvgViewports(element, viewWidth, viewHeight);
+        if (!TryReadSvgCoordinate(element, "x", viewWidth, out double x, style, allowNestedPercentage)
+            || !TryReadSvgCoordinate(element, "y", viewHeight, out double y, style, allowNestedPercentage)
+            || !TryReadSvgCoordinate(element, "width", viewWidth, out double width, style, allowNestedPercentage)
+            || !TryReadSvgCoordinate(element, "height", viewHeight, out double height, style, allowNestedPercentage))
         {
             return null;
         }
@@ -3663,6 +3666,29 @@ internal sealed partial class PptxRenderer
             + "C" + SvgPathNumber(x) + " " + SvgPathNumber(y + ry - ky) + " " + SvgPathNumber(x + rx - kx) + " " + SvgPathNumber(y) + " " + SvgPathNumber(x + rx) + " " + SvgPathNumber(y)
             + "Z";
     }
+
+    private static bool HasCoincidentSvgViewports(XElement element, double viewWidth, double viewHeight)
+    {
+        // A coincident viewport with visible overflow leaves the rectangle in the root user space.
+        foreach (XElement viewport in element.Ancestors())
+        {
+            if (viewport.Parent is null || viewport.Name.LocalName != "svg") continue;
+            if (viewport.Name.Namespace != element.Name.Namespace || viewport.Attribute("viewBox") is not null ||
+                viewport.Attribute("transform") is not null || viewport.Attribute("style") is not null ||
+                (string?)viewport.Attribute("overflow") != "visible" ||
+                !AtOrigin(viewport.Attribute("x")) || !AtOrigin(viewport.Attribute("y")) ||
+                !TryReadSvgLength(((string?)viewport.Attribute("width")).AsSpan(), out double width) || width != viewWidth ||
+                !TryReadSvgLength(((string?)viewport.Attribute("height")).AsSpan(), out double height) || height != viewHeight)
+            {
+                return false;
+            }
+        }
+        return true;
+
+        static bool AtOrigin(XAttribute? coordinate) => coordinate is null ||
+            TryReadSvgLength(coordinate.Value.AsSpan(), out double length) && length == 0d;
+    }
+
     private static string? ConvertSvgCircleToPathData(XElement element, IReadOnlyDictionary<string, string> style,
         double viewWidth, double viewHeight)
     {
