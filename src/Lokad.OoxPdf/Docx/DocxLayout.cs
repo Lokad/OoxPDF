@@ -1977,7 +1977,8 @@ internal sealed partial class DocxLayoutEngine
                         availableHeight: cursorY - keepBottom, pageContentHeight: page.Height - page.MarginTop - keepBottom,
                         allowAutomaticMinimumGridPlacement: page.ColumnFrames.Count <= 1,
                         cancellationToken, mathEquations, knownPageCount,
-                        scaleMinimumBodyAdvances: UsesPrintedBodyFrame() && unscaledTextMeasurer is IDocxLineMetricsProvider);
+                        scaleMinimumBodyAdvances: UsesPrintedBodyFrame() && unscaledTextMeasurer is IDocxLineMetricsProvider,
+                        fitStandaloneBodyPictures: page.ColumnFrames.Count == 1);
                     double keptTop = ResolveBodyWrapCursor(cursorY, keepHeight);
                     if (keptTop - keepHeight < keepBottom)
                     {
@@ -2044,6 +2045,8 @@ internal sealed partial class DocxLayoutEngine
                 double firstInset = GetParagraphFirstLineTextStartOffset(paragraph, paragraphFontSize, textMeasurer, paragraphSpacingScale, defaultTabStopPoints);
                 double nextInset = GetParagraphTextStartOffset(paragraph, paragraphSpacingScale);
                 double rightInset = GetParagraphRightInset(paragraph, paragraphSpacingScale);
+                double nominalFirstWidth = Math.Max(1d, width - firstInset - rightInset);
+                double nominalNextWidth = Math.Max(1d, width - nextInset - rightInset);
                 double baseInset = textMeasurer is null ? 0d :
                     ResolveOrderedBodyBaselineInset(paragraph, paragraphFontSize, baselineLineHeight, textMeasurer);
                 double anchorInset = 0d;
@@ -2062,17 +2065,16 @@ internal sealed partial class DocxLayoutEngine
                     // Let the existing overflow path advance and place that line without losing its siblings.
                     return page.ColumnFrames.Count == 1 && paragraphSpacingScale == 1d && line.ListLabelSegments.Count == 0 &&
                         line.Fragments is [{ Source: DocxInlinePicture { Image: var picture }, BaselineInset: var imageHeight }] &&
-                        picture is { Bytes.Length: > 0, RotationDegrees: 0d,
-                            FlipHorizontal: false, FlipVertical: false, IsCroppedOut: false, Crop.IsEmpty: true, Fill.IsEmpty: true } &&
+                        IsUntransformedEmbeddedPicture(picture) &&
                         imageHeight > bodyHeight && imageHeight <= ResolvePageStartCursor();
                 }
 
                 if (TryMeasureOrderedInlineAtoms(paragraph, mathEquations, textMeasurer, paragraphFontSize,
                     baseInset, lineHeight, paragraphSpacingScale, cancellationToken, out var atoms,
                     defaultTabStopPoints: defaultTabStopPoints, pageNumber: CurrentPageNumber(), pageCount: knownPageCount,
-                    physicalTextBaselineInset: baseInset * paragraphSpacingScale) &&
-                    TryWrapOrderedInlineAtoms(atoms, Math.Max(1d, width - firstInset - rightInset),
-                        Math.Max(1d, width - nextInset - rightInset), cancellationToken, out var measured,
+                    physicalTextBaselineInset: baseInset * paragraphSpacingScale,
+                    standaloneBodyPictureWidths: page.ColumnFrames.Count == 1 ? (nominalFirstWidth, nominalNextWidth) : null) &&
+                    TryWrapOrderedInlineAtoms(atoms, nominalFirstWidth, nominalNextWidth, cancellationToken, out var measured,
                         physicalTextBaselineInset: baseInset * paragraphSpacingScale) &&
                     measured.All(CanAdmitOrderedBodyLine))
                 {

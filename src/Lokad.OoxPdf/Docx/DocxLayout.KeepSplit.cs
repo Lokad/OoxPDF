@@ -523,7 +523,7 @@ internal sealed partial class DocxLayoutEngine
         bool allowAutomaticMinimumGridPlacement,
         CancellationToken cancellationToken,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null, int? pageCount = null,
-        bool scaleMinimumBodyAdvances = false)
+        bool scaleMinimumBodyAdvances = false, bool fitStandaloneBodyPictures = false)
     {
         double height = ParagraphHeight(paragraph);
         for (int index = 1; index < keepBlocks.Count; index++)
@@ -568,7 +568,8 @@ internal sealed partial class DocxLayoutEngine
                 if (TryMeasureOrderedInlineContent(value, mathEquations, textMeasurer, inlineSize, first, next,
                     inlineInset, inlineHeight, paragraphSpacingScale, cancellationToken, out var measured,
                     physicalTextBaselineInset: DocxPlainBodyFrame.HasFixedLineFlow(value) ? inlineInset * paragraphSpacingScale : null,
-                    defaultTabStopPoints: defaultTabStopPoints, pageNumber: pageNumber, pageCount: pageCount))
+                    defaultTabStopPoints: defaultTabStopPoints, pageNumber: pageNumber, pageCount: pageCount,
+                    fitStandaloneBodyPictures: fitStandaloneBodyPictures))
                     return measured.Sum(line => ResolveOrderedBodyLine(value, line, textMeasurer,
                         paragraphSpacingScale, inlineInset).Line.OccupiedHeight);
             }

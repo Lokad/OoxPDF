@@ -375,13 +375,13 @@ internal sealed partial class DocxLayoutEngine
         double? physicalTextBaselineInset = null, double defaultTabStopPoints = WordDefaultTabStopPoints,
         DocxPageNumber? pageNumber = null, int? pageCount = null, bool allowStaticFallback = false,
         bool includeInlineTextBoxes = true, (double Position, double FrameWidth)? leadingDecimalTab = null,
-        bool bindDrawingPositions = false)
+        bool bindDrawingPositions = false, bool fitStandaloneBodyPictures = false)
     {
         lines = null;
         return double.IsFinite(firstWidth) && double.IsFinite(nextWidth) && firstWidth > 0d && nextWidth > 0d &&
             TryMeasureOrderedInlineAtoms(paragraph, equations, measurer, fontSize, baselineInset, lineHeight, scale,
                 token, out var atoms, defaultTabStopPoints, pageNumber, pageCount, allowStaticFallback, physicalTextBaselineInset,
-                includeInlineTextBoxes) &&
+                includeInlineTextBoxes, fitStandaloneBodyPictures ? (firstWidth, nextWidth) : null) &&
             TryWrapOrderedInlineAtoms(atoms, firstWidth, nextWidth, token, out lines, physicalTextBaselineInset,
                 leadingDecimalTab, bindDrawingPositions);
     }
@@ -391,7 +391,8 @@ internal sealed partial class DocxLayoutEngine
         IDocxTextMeasurer? measurer, double fontSize, double baselineInset, double lineHeight, double scale,
         CancellationToken token, [NotNullWhen(true)] out DocxMeasuredInlineAtoms? atoms,
         double defaultTabStopPoints = WordDefaultTabStopPoints, DocxPageNumber? pageNumber = null, int? pageCount = null,
-        bool allowStaticFallback = false, double? physicalTextBaselineInset = null, bool includeInlineTextBoxes = true)
+        bool allowStaticFallback = false, double? physicalTextBaselineInset = null, bool includeInlineTextBoxes = true,
+        (double First, double Next)? standaloneBodyPictureWidths = null)
     {
         atoms = null;
         if (measurer is null && !HasFontlessMediaComposition(paragraph, includeInlineTextBoxes)) return false;
@@ -555,6 +556,17 @@ internal sealed partial class DocxLayoutEngine
                 case DocxInlinePicture picture:
                     double imageWidth = picture.Image.WidthPoints * scale, imageHeight = picture.Image.HeightPoints * scale;
                     if (!double.IsFinite(imageWidth) || !double.IsFinite(imageHeight) || imageWidth < 0d || imageHeight < 0d) return false;
+                    if (standaloneBodyPictureWidths is { } widths && !fixedFlow && paragraph.ListLabel is null &&
+                        (sourceItemIndex == 0 || items[sourceItemIndex - 1] is DocxInlineBreak { Run.EffectiveProperties.Hidden: false }) &&
+                        (sourceItemIndex == items.Count - 1 || items[sourceItemIndex + 1] is DocxInlineBreak { Run.EffectiveProperties.Hidden: false }) &&
+                        IsUntransformedEmbeddedPicture(picture.Image))
+                    {
+                        // Use the ordinary picture fit for an authored line.
+                        // A temporary wrap band can clear the fitted picture.
+                        double nominalWidth = sourceItemIndex == 0 ? widths.First : widths.Next;
+                        if (!FitsLineWidth(imageWidth, nominalWidth))
+                            (imageWidth, imageHeight) = ResolveInlineImageSize(picture.Image, nominalWidth, scale);
+                    }
                     // A picture's source run owns its font strut even though it
                     // paints no glyphs. Reuse the ordinary row's descent growth;
                     // the picture stays at the baseline while following content
@@ -717,6 +729,10 @@ internal sealed partial class DocxLayoutEngine
             }
         }
     }
+
+    private static bool IsUntransformedEmbeddedPicture(DocxInlineImage picture) =>
+        picture is { Bytes.Length: > 0, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false,
+            IsCroppedOut: false, Crop.IsEmpty: true, Fill.IsEmpty: true };
 
     internal static bool TryRebindInlineCounters(DocxMeasuredInlineAtoms atoms, DocxPageNumber? pageNumber, int? pageCount,
         CancellationToken token, [NotNullWhen(true)] out DocxMeasuredInlineAtoms? rebound, int firstUnplacedFragment = 0)
