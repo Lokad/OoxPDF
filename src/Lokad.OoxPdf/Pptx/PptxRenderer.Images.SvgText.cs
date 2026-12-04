@@ -89,9 +89,20 @@ internal sealed partial class PptxRenderer
         {
             XProcessingInstruction instruction => instruction.Target == "xml-stylesheet",
             XElement element => element.Name.LocalName == "style" &&
+                !IsInactiveSvgStylesheetMedia((string?)element.Attribute("media")) &&
                 HasSvgStylesheetContent(element, cancellationToken),
             _ => false
         });
+
+    private static bool IsInactiveSvgStylesheetMedia(string? value)
+    {
+        // A standalone negation of the universal media type cannot match.
+        const string cssWhitespace = " \t\r\n\f";
+        ReadOnlySpan<char> media = value.AsSpan().Trim(cssWhitespace);
+        return media.Length > 3 && media[..3].Equals("not", StringComparison.OrdinalIgnoreCase) &&
+            cssWhitespace.AsSpan().Contains(media[3]) &&
+            media[4..].TrimStart(cssWhitespace).Equals("all", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static bool HasSvgStylesheetContent(XElement element, CancellationToken cancellationToken)
     {

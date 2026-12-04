@@ -1323,7 +1323,7 @@ internal static partial class SvgTextTests
         }
     }
 
-    public static void SvgCommentOnlyStylesheetsPreserveVisibleLabels()
+    public static void SvgInactiveStylesheetsPreserveVisibleLabels()
     {
         const string artwork = """
             <rect width="40" height="30" fill="red"/>
@@ -1331,13 +1331,20 @@ internal static partial class SvgTextTests
             """;
         AssertSvgPaintInBothFormats(Svg(artwork),
             [Svg("<style> /* .caption { display: none } */\n/* @import 'unused.css'; */ </style>" + artwork),
-             Svg("<style>/<![CDATA[* .caption { fill: red } *]]>/</style>" + artwork)],
+             Svg("<style>/<![CDATA[* .caption { fill: red } *]]>/</style>" + artwork),
+             Svg("<style media=\"not all\">.caption { display: none }</style>" + artwork),
+             Svg("<style media=\" NOT&#x9;  ALL \">.caption { display: none }</style>" + artwork)],
             pdf => TestAssert.Equal(5, LabelPaths(pdf)), "1 0 0 rg");
 
-        foreach (string css in new[] { "/* comment */ .caption { display: none }", "/* unfinished comment" })
+        foreach (string stylesheet in new[]
+        {
+            "<style>/* comment */ .caption { display: none }</style>",
+            "<style>/* unfinished comment</style>",
+            "<style media=\"not all, print\">.caption { display: none }</style>",
+        })
         {
             var diagnostics = new List<OoxPdfDiagnostic>();
-            string paint = Paint(Svg($"<style>{css}</style>" + artwork), diagnostics).ToString();
+            string paint = Paint(Svg(stylesheet + artwork), diagnostics).ToString();
             OoxPdfDiagnostic diagnostic = diagnostics.Single();
             TestAssert.Equal("SVG_UNSUPPORTED_CONTENT", diagnostic.Id);
             TestAssert.Contains("unsupported text", diagnostic.Message);
