@@ -1,5 +1,8 @@
 using System.Reflection;
+using System.Text;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Ooxml;
+using Lokad.OoxPdf.Pdf;
 using Lokad.OoxPdf.Pptx;
 
 namespace Lokad.OoxPdf.Tests;
@@ -41,6 +44,9 @@ internal static partial class PptxWorkbookOwnershipTests
 
     public static void PptxWorkbookBaseTextExcludesPhoneticsAcrossStorageAndRuns()
     {
+        const string encoded = " North_x000D_West_x005F_x000D_ ";
+        const string expected = " North\rWest_x000D_ ";
+        const string worksheet = "xl/worksheets/sheet1.xml";
         XNamespace s = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
         foreach (bool inline in new[] { false, true })
         foreach (bool rich in new[] { false, true })
@@ -49,20 +55,67 @@ internal static partial class PptxWorkbookOwnershipTests
             var parts = Parts(PptxTests.EmbeddedChartWorkbook());
             var item = new XElement(s + (inline ? "is" : "si"));
             XElement Text(string value) => new(s + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), value);
-            if (rich) item.Add(new XElement(s + "r", Text(" No")), new XElement(s + "r", Text("rth ")));
-            else item.Add(Text(" North "));
+            // Joining the last two runs produces a literal escape spelling.
+            if (rich) item.Add(new XElement(s + "r", Text(" No")),
+                new XElement(s + "r", Text("rth_x000D_West_x00")), new XElement(s + "r", Text("0D_ ")));
+            else item.Add(Text(encoded));
             if (annotated) item.Add(Phonetic(s));
             if (inline)
-                ChangeXml(parts, "xl/worksheets/sheet1.xml", xml =>
+                ChangeXml(parts, worksheet, xml =>
                 {
                     var cell = xml.Descendants(s + "c").Single(c => (string?)c.Attribute("r") == "A2");
                     cell.SetAttributeValue("t", "inlineStr"); cell.ReplaceNodes(item);
                 });
             else ChangeXml(parts, "xl/sharedStrings.xml", xml => xml.Root!.Elements(s + "si").First().ReplaceWith(item));
             var value = Read(parts).ReadRangeCells("Sheet1!A2").Single();
-            TestAssert.Equal(" North ", value.Text);
+            TestAssert.Equal(expected, value.Text);
             TestAssert.True(value.HasValue, "Both storage forms preserve the authored string value.");
+        }
 
+        var directParts = Parts(PptxTests.EmbeddedChartWorkbook());
+        ChangeXml(directParts, worksheet, xml =>
+        {
+            var cell = xml.Descendants(s + "c").Single(c => (string?)c.Attribute("r") == "A2");
+            cell.SetAttributeValue("t", "str");
+            cell.ReplaceNodes(new XElement(s + "f", "\"Uncomputed\""), new XElement(s + "v", encoded));
+        });
+        var saved = Read(directParts).ReadRangeCells("Sheet1!A2:B2");
+        TestAssert.True(saved[0].HasValue, "The formula carries saved string text.");
+        TestAssert.Equal(expected, saved[0].Text);
+        TestAssert.Equal("8.2", saved[1].Text);
+    }
+
+    public static void PptxWorkbookEscapedSharedStringPreservesAutomaticChartTitle()
+    {
+        const string chart = "ppt/charts/chart1.xml";
+        const string embedded = "ppt/embeddings/Microsoft_Excel_Sheet1.xlsx";
+        const string sharedStrings = "xl/sharedStrings.xml";
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-11-chart-bar-clustered-port.pptx"),
+            "9659FE5E168A7DF196D879D79C2E126D6624360BD40A9ECD75B898D7BCAEEF55");
+        ChangeXml(source, chart, xml => xml.Descendants(c + "ser").Single().Element(c + "tx")!
+            .Element(c + "strRef")!.Element(c + "strCache")!.Remove());
+
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        PdfPage direct = Render("&#13;");
+        PdfPage encoded = Render("_x000D_");
+        TestAssert.Equal(direct.Content, encoded.Content);
+        var title = PortableRenderingTests.ReadPaintedSourceLabels(encoded, ["Headcount", "Forecast"], fontPrefix: "CT");
+        TestAssert.True(title[0][0].Origin.X < title[1][0].Origin.X &&
+            title[0][0].Origin.Y == title[1][0].Origin.Y, "The saved title words paint in order on one baseline.");
+        PdfContentValidator.ValidatePage(encoded, 0, default);
+
+        PdfPage Render(string separator)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            var book = Parts(parts[embedded]);
+            string strings = Encoding.UTF8.GetString(book[sharedStrings]);
+            TestAssert.Contains("<t>Headcount</t>", strings);
+            book[sharedStrings] = TestFixtures.Utf8(strings.Replace("<t>Headcount</t>",
+                $"<t>Headcount{separator}Forecast</t>", StringComparison.Ordinal));
+            using (var workbook = TestFixtures.CreateZipPackage(book)) parts[embedded] = workbook.ToArray();
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, resolver);
         }
     }
 

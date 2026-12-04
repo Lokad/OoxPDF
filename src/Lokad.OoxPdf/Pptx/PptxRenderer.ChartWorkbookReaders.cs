@@ -134,21 +134,21 @@ internal sealed partial class PptxRenderer
             {
                 throw new OoxPdfLimitExceededException("Chart workbook declares more shared strings than the maximum supported count.");
             }
-            sharedStrings.Add(string.Concat(ReadWorkbookBaseTextElements(item).Select(text => text.Value)));
+            sharedStrings.Add(string.Concat(ReadWorkbookBaseTextRuns(item)));
         }
 
         return sharedStrings.ToArray();
     }
 
-    // Shared and inline strings use the same base-text owners. Phonetic runs
-    // annotate that text and must not be appended to the cell value.
-    private static IEnumerable<XElement> ReadWorkbookBaseTextElements(XElement? item)
+    // Decode each shared or inline base-text leaf before concatenating runs.
+    // Phonetic runs annotate the base text without contributing to the value.
+    private static IEnumerable<string> ReadWorkbookBaseTextRuns(XElement? item)
     {
         foreach (XElement child in item?.Elements() ?? [])
         {
-            if (child.Name == SpreadsheetNamespace + "t") yield return child;
+            if (child.Name == SpreadsheetNamespace + "t") yield return OoxXml.DecodeXString(child.Value);
             else if (child.Name == SpreadsheetNamespace + "r")
-                foreach (XElement text in child.Elements(SpreadsheetNamespace + "t")) yield return text;
+                foreach (XElement text in child.Elements(SpreadsheetNamespace + "t")) yield return OoxXml.DecodeXString(text.Value);
         }
     }
 
@@ -369,8 +369,9 @@ internal sealed partial class PptxRenderer
             bool hasValue = valueElement is not null;
             if (string.Equals(cellType, "inlineStr", StringComparison.Ordinal))
             {
-                value = string.Concat(ReadWorkbookBaseTextElements(cell.Element(SpreadsheetNamespace + "is")).Select(text => text.Value));
-                hasValue = cell.Element(SpreadsheetNamespace + "is") is not null;
+                XElement? inlineString = cell.Element(SpreadsheetNamespace + "is");
+                value = string.Concat(ReadWorkbookBaseTextRuns(inlineString));
+                hasValue = inlineString is not null;
             }
 
             if (!hasValue && formula is null && styleIndex is null && string.IsNullOrEmpty(cellType))
@@ -384,6 +385,10 @@ internal sealed partial class PptxRenderer
                 sharedStringIndex >= 0 && sharedStringIndex < sharedStrings.Count)
             {
                 value = sharedStrings[sharedStringIndex];
+            }
+            else if (string.Equals(cellType, "str", StringComparison.Ordinal))
+            {
+                value = OoxXml.DecodeXString(value);
             }
 
             if (!cells.ContainsKey(reference) && cells.Count >= MaxWorksheetCells)

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Ooxml;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
@@ -407,26 +406,5 @@ internal sealed partial class PptxSceneBuilder
         return points;
     }
 
-    private static string ReadChartValue(XElement? element)
-    {
-        string value = element?.Value ?? string.Empty;
-        // Chart c:v uses ST_Xstring. Decode the source once so an escaped
-        // leading underscore preserves the literal spelling of an escape.
-        StringBuilder? decoded = null;
-        int copiedThrough = 0;
-        int start = value.IndexOf("_x", StringComparison.Ordinal);
-        while (start >= 0 && value.Length - start >= 7)
-        {
-            int searchFrom = start + 2;
-            if (value[start + 6] == '_' &&
-                ushort.TryParse(value.AsSpan(start + 2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ushort code))
-            {
-                decoded ??= new StringBuilder(value.Length);
-                decoded.Append(value, copiedThrough, start - copiedThrough).Append((char)code);
-                copiedThrough = searchFrom = start + 7;
-            }
-            start = value.IndexOf("_x", searchFrom, StringComparison.Ordinal);
-        }
-        return decoded is null ? value : decoded.Append(value, copiedThrough, value.Length - copiedThrough).ToString();
-    }
+    private static string ReadChartValue(XElement? element) => OoxXml.DecodeXString(element?.Value ?? string.Empty);
 }

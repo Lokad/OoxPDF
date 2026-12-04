@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Xml.Linq;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
@@ -18,6 +19,28 @@ internal static class OoxXml
         // The enumerated tokens read here have no internal whitespace.
         ReadOnlySpan<char> token = value.AsSpan().Trim(" \t\r\n".AsSpan());
         return token.Length == value.Length ? value : token.ToString();
+    }
+
+    // Decode ST_Xstring once so an escaped leading underscore preserves
+    // the literal spelling of an escape.
+    internal static string DecodeXString(string value)
+    {
+        StringBuilder? decoded = null;
+        int copiedThrough = 0;
+        int start = value.IndexOf("_x", StringComparison.Ordinal);
+        while (start >= 0 && value.Length - start >= 7)
+        {
+            int searchFrom = start + 2;
+            if (value[start + 6] == '_' &&
+                ushort.TryParse(value.AsSpan(start + 2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ushort code))
+            {
+                decoded ??= new StringBuilder(value.Length);
+                decoded.Append(value, copiedThrough, start - copiedThrough).Append((char)code);
+                copiedThrough = searchFrom = start + 7;
+            }
+            start = value.IndexOf("_x", searchFrom, StringComparison.Ordinal);
+        }
+        return decoded is null ? value : decoded.Append(value, copiedThrough, value.Length - copiedThrough).ToString();
     }
 
     // Numeric identities compare by their integer value. Opaque identifiers
