@@ -154,6 +154,54 @@ internal static partial class DocxPageFootnoteNumberingTests
             "The numbered layout preserves the measured active owners and pages.");
     }
 
+    public static void DocxPageFootnoteNumbersKeepEndnoteOwnersIndependent()
+    {
+        string fixture = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "note-nav-endnote-body.docx");
+        var donor = DocxTests.ReadDocx(fixture, OoxPdfDocxMarkupMode.AllMarkup);
+        var endnote = donor.RelatedStories.Single(story => story.Kind == DocxRelatedStoryKind.Endnote && story.IsNormalStoryType)
+            with { Id = "37" };
+        var donorMarker = donor.Paragraphs.SelectMany(paragraph => paragraph.InlineReferences).Single();
+
+        foreach (bool referenced in new[] { false, true })
+        {
+            var source = ReadFixture(format: "decimalZero", start: 9);
+            source = source with { RelatedStories = [.. source.RelatedStories, endnote] };
+            DocxInlineReference? marker = null;
+            if (referenced)
+            {
+                var paragraph = source.Paragraphs.Last(p => p.InlineReferences.Count != 0);
+                int runIndex = paragraph.Runs.Max(run => run.SourceRunIndex) + 1;
+                var markerRun = donorMarker.DisplayRun! with { SourceRunIndex = runIndex };
+                marker = donorMarker with { Id = endnote.Id, SourceRunIndex = runIndex, DisplayRun = markerRun };
+                var replacement = paragraph with
+                {
+                    Runs = [.. paragraph.Runs, markerRun],
+                    InlineReferences = [.. paragraph.InlineReferences, marker]
+                };
+                var replacements = new Dictionary<DocxParagraph, DocxParagraph>(ReferenceEqualityComparer.Instance) { [paragraph] = replacement };
+                source = new DocxParagraphReplacements(replacements, CancellationToken.None).Replace(source);
+            }
+
+            var initial = CreateLayout(source);
+            TestAssert.Equal(referenced ? 1 : 0, initial.Pages.SelectMany(p => p.PlacedRelatedStories)
+                .Count(placed => ReferenceEquals(placed.StoryLayout.Story, endnote)));
+            TestAssert.True(!DocxPageFootnoteNumbering.IsEligibleDocument(source),
+                "Endnotes keep the typography and reserve path's existing scope.");
+            TestAssert.True(DocxPageFootnoteNumbering.TryCreateDocument(source, initial, out var numbered, out var pages),
+                "Footnote restarts use footnote owners even when an endnote uses the same part-local ID.");
+            TestAssert.Equal("1,1,2,2", string.Join(',', new[] { "37", "4", "73", "8" }.Select(id => pages[id])));
+            var references = numbered.Paragraphs.SelectMany(p => p.InlineReferences).ToArray();
+            TestAssert.Equal("09,10,09,10", string.Join(',', references
+                .Where(reference => reference.Kind == DocxRelatedStoryKind.Footnote).Select(reference => reference.DisplayText)));
+            TestAssert.True(ReferenceEquals(marker, references.SingleOrDefault(reference => reference.Kind == DocxRelatedStoryKind.Endnote)),
+                "Numbering preserves the endnote source marker.");
+            TestAssert.True(numbered.RelatedStories.Any(story => ReferenceEquals(story, endnote)),
+                "Numbering preserves the endnote target.");
+            TestAssert.True(DocxPageFootnoteNumbering.HasStableNumberingPages(numbered, CreateLayout(numbered), pages),
+                "All footnote owners keep the same physical pages.");
+        }
+    }
+
     public static void DocxPageFootnoteNumbersRenderLabelsAndDistinctDestinationsTogether()
     {
         foreach (OoxPdfDocxMarkupGeometryMode geometry in new[] { OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup })

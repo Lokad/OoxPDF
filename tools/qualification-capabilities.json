@@ -4052,6 +4052,7 @@
     "DocxPageFootnoteNumbersRejectMovedOrPartialNotes",
     "DocxPageFootnoteNumbersKeepExcludedSettingsAndStories",
     "DocxPageFootnoteNumbersUseCompleteCellOwnershipAndKeepTypographyScope",
+    "DocxPageFootnoteNumbersKeepEndnoteOwnersIndependent",
     "DocxPageFootnoteNumbersRenderLabelsAndDistinctDestinationsTogether",
     "DocxMultipleFootnoteNumbersRestartEachSourceMarkerAndKeepLayoutScope",
     "DocxMultipleFootnoteOwnersRejectMissingAndDuplicateSegments",

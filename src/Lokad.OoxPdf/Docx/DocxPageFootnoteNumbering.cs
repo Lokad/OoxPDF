@@ -19,9 +19,9 @@ internal static class DocxPageFootnoteNumbering
     private static bool IsEligibleInlineNumberingDocument(DocxDocument document, CancellationToken token) =>
         DocxPlainBodyFrame.HasKnownBodyFrame(document) &&
         HasEligibleNoteSettings(document, includeContinuousRestart: false) &&
-        // Check the content of normal notes when their physical owners are known.
-        document.RelatedStories.All(story => story.Kind == DocxRelatedStoryKind.Footnote &&
-            (story.IsNormalStoryType || IsPlainFootnoteStory(story))) &&
+        // Check the content of normal footnotes when their physical owners are known.
+        document.RelatedStories.All(story => story.Kind != DocxRelatedStoryKind.Footnote ||
+            story.IsNormalStoryType || IsPlainFootnoteStory(story)) &&
         document.BodyElements.Count != 0 && HasNumberingSourceElements(document.BodyElements, token) &&
         DocxBlockTraversal.EnumerateBodyParagraphs(document).All(paragraph => DocxPlainBodyFrame.IsPlainParagraph(paragraph) ||
             paragraph.InlineContent is not null && DocxInlineContent.HasSupportedSourceOwner(paragraph, token: token));
@@ -88,12 +88,13 @@ internal static class DocxPageFootnoteNumbering
         foreach (var paragraph in DocxBlockTraversal.EnumerateBodyParagraphs(source))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (paragraph.InlineReferences.Count == 0) continue;
+            if (!paragraph.InlineReferences.Any(IsFootnoteReference)) continue;
             var runLabels = new Dictionary<DocxTextRun, string>(ReferenceEqualityComparer.Instance);
             var references = new List<DocxInlineReference>();
             foreach (var reference in paragraph.InlineReferences)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (!IsFootnoteReference(reference)) { references.Add(reference); continue; }
                 // A custom glyph owns a page and destination but does not consume
                 // an automatic counter value or acquire generated marker text.
                 if (reference.CustomMarkText is not null) { references.Add(reference); continue; }
@@ -114,9 +115,10 @@ internal static class DocxPageFootnoteNumbering
         // Complete ownership was validated, but unchanged labels need neither
         // a replacement document nor the coordinator's font/layout retry.
         if (labels.Values.All(label => label.Before == label.After)) return false;
-        foreach (var story in source.RelatedStories.Where(s => s.IsNormalStoryType))
+        foreach (var story in source.RelatedStories)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (story.Kind != DocxRelatedStoryKind.Footnote || !story.IsNormalStoryType) continue;
             if (story.Id is null) return false;
             // Complete mapping already validated custom source/target glyphs.
             // Only automatic stories appear in the replacement-label map.
@@ -131,6 +133,8 @@ internal static class DocxPageFootnoteNumbering
         referencePages = pages;
         return true;
     }
+
+    private static bool IsFootnoteReference(DocxInlineReference reference) => reference.Kind == DocxRelatedStoryKind.Footnote;
 
     private static bool TryReplaceMarkerRuns(DocxParagraph paragraph, IReadOnlyDictionary<DocxTextRun, string> labels,
         IReadOnlyList<DocxInlineReference> references, out DocxParagraph replacement)
@@ -252,6 +256,7 @@ internal static class DocxPageFootnoteNumbering
             foreach (var note in page.PlacedRelatedStories.Where(n => n.StoryLayout.Story.IsNormalStoryType))
             {
                 var story = note.StoryLayout.Story;
+                if (forNumbering && story.Kind != DocxRelatedStoryKind.Footnote) continue;
                 if (story.Kind != DocxRelatedStoryKind.Footnote || story.Id is not { } id ||
                     forNumbering && !IsPlainFootnoteStory(story)) return false;
                 if (!notes.TryGetValue(id, out var places)) notes.Add(id, places = []);
@@ -263,7 +268,9 @@ internal static class DocxPageFootnoteNumbering
         foreach (var p in sourceParagraphs.Where(p => p.InlineReferences.Count != 0))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if ((ownerScope != DocxFootnoteOwnerScope.AllSourceReferences && p.InlineReferences.Count != 1) ||
+            int referenceCount = forNumbering ? p.InlineReferences.Count(IsFootnoteReference) : p.InlineReferences.Count;
+            if (referenceCount == 0) continue;
+            if ((ownerScope != DocxFootnoteOwnerScope.AllSourceReferences && referenceCount != 1) ||
                 !linesByParagraph.TryGetValue(p, out var lines) || lines.Count == 0) return false;
             bool wrapped = lines.Count != 1;
             // Numbering can use complete measured marker/note ownership below.
@@ -285,7 +292,8 @@ internal static class DocxPageFootnoteNumbering
             foreach (var reference in p.InlineReferences)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (reference.Kind != DocxRelatedStoryKind.Footnote || string.IsNullOrEmpty(reference.Id) ||
+                if (forNumbering && !IsFootnoteReference(reference)) continue;
+                if (!IsFootnoteReference(reference) || string.IsNullOrEmpty(reference.Id) ||
                     reference.Revision is not null || reference.Revisions.Count != 0) return false;
                 bool custom = reference.CustomMarkText is not null;
                 DocxTextRun? marker;
@@ -335,7 +343,7 @@ internal static class DocxPageFootnoteNumbering
         foreach (var story in document.RelatedStories)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!story.IsNormalStoryType) continue;
+            if (story.Kind != DocxRelatedStoryKind.Footnote || !story.IsNormalStoryType) continue;
             if (string.IsNullOrEmpty(story.Id) || !definedIds.Add(story.Id)) return false;
             if (pages.ContainsKey(story.Id)) activeDefinitions++;
         }
