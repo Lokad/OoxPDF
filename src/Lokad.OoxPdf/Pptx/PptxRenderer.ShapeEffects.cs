@@ -480,7 +480,7 @@ internal sealed partial class PptxRenderer
         } while (remaining > 0d);
     }
 
-    private static void AppendEllipseParameterArcSegment(PdfGraphicsBuilder graphics, double centerX, double centerY,
+    private static (double X, double Y) AppendEllipseParameterArcSegment(PdfGraphicsBuilder graphics, double centerX, double centerY,
         double radiusX, double radiusY, double start, double sweep, bool moveToStart)
     {
         double end = start + sweep;
@@ -495,6 +495,7 @@ internal sealed partial class PptxRenderer
         graphics.CurveTo(
             startX - radiusX * tangentScale * Math.Sin(start), startY - radiusY * tangentScale * Math.Cos(start),
             endX + radiusX * tangentScale * Math.Sin(end), endY + radiusY * tangentScale * Math.Cos(end), endX, endY);
+        return (endX, endY);
     }
 
     private static double ConvertVisualAngleToEllipseParameter(double degrees, double radiusX, double radiusY)

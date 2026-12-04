@@ -394,16 +394,24 @@ internal sealed partial class PptxRenderer
         double coordinateHeight,
         IReadOnlyDictionary<string, double> guides)
     {
-        double radiusX = Math.Abs(ReadCustomGeometryValue(arc.RadiusX, guides, allowPhysicalCoordinate: true) / coordinateWidth * width);
-        double radiusY = Math.Abs(ReadCustomGeometryValue(arc.RadiusY, guides, allowPhysicalCoordinate: true) / coordinateHeight * height);
-        double startAngle = DegreesToRadians(ReadCustomGeometryValue(arc.StartAngle, guides) / 60000d);
-        double sweepAngle = DegreesToRadians(ReadCustomGeometryValue(arc.SweepAngle, guides) / 60000d);
+        double pathRadiusX = Math.Abs(ReadCustomGeometryValue(arc.RadiusX, guides, allowPhysicalCoordinate: true));
+        double pathRadiusY = Math.Abs(ReadCustomGeometryValue(arc.RadiusY, guides, allowPhysicalCoordinate: true));
+        double radiusX = pathRadiusX / coordinateWidth * width;
+        double radiusY = pathRadiusY / coordinateHeight * height;
+        double startDegrees = ReadCustomGeometryValue(arc.StartAngle, guides) / 60000d;
+        double sweepDegrees = ReadCustomGeometryValue(arc.SweepAngle, guides) / 60000d;
         if (radiusX <= PptxTextMetricRules.TextStateTolerance ||
             radiusY <= PptxTextMetricRules.TextStateTolerance ||
-            Math.Abs(sweepAngle) <= PptxTextMetricRules.TextStateTolerance)
+            !double.IsFinite(startDegrees) || !double.IsFinite(sweepDegrees))
         {
             return start;
         }
+
+        // DrawingML angles describe rays in the path's own coordinates. Page
+        // scaling applies only after the ellipse parameter has been resolved.
+        var (startAngle, partialSweep) = ReadEllipseParameterArc(startDegrees, sweepDegrees % 360d, pathRadiusX, pathRadiusY);
+        double sweepAngle = Math.Truncate(sweepDegrees / 360d) * Math.Tau + partialSweep;
+        if (Math.Abs(sweepAngle) <= PptxTextMetricRules.TextStateTolerance) return start;
 
         double centerX = start.X - radiusX * Math.Cos(startAngle);
         double centerY = start.Y + radiusY * Math.Sin(startAngle);
@@ -413,20 +421,8 @@ internal sealed partial class PptxRenderer
         (double X, double Y) current = start;
         for (int i = 0; i < segments; i++)
         {
-            double nextAngle = angle + delta;
-            double k = 4d / 3d * Math.Tan(delta / 4d);
-            (double X, double Y) end = (
-                centerX + radiusX * Math.Cos(nextAngle),
-                centerY - radiusY * Math.Sin(nextAngle));
-            (double X, double Y) control1 = (
-                current.X + k * -radiusX * Math.Sin(angle),
-                current.Y + k * -radiusY * Math.Cos(angle));
-            (double X, double Y) control2 = (
-                end.X - k * -radiusX * Math.Sin(nextAngle),
-                end.Y - k * -radiusY * Math.Cos(nextAngle));
-            graphics.CurveTo(control1.X, control1.Y, control2.X, control2.Y, end.X, end.Y);
-            current = end;
-            angle = nextAngle;
+            current = AppendEllipseParameterArcSegment(graphics, centerX, centerY, radiusX, radiusY, angle, delta, moveToStart: false);
+            angle += delta;
         }
 
         return current;

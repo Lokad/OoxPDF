@@ -1284,6 +1284,57 @@ internal static partial class PptxShapesTests
         TestAssert.DoesNotContain("194.912", pdf);
     }
 
+    public static void PptxCustomArcsUseVisualAnglesBeforePathScaling()
+    {
+        string preset = Render(Preset(0, 2700000));
+        string custom = Render(Custom(21600, 10800, 21600, 5400, 10800, 5400, 0, 2700000));
+        TestAssert.Contains("176.199 399.801 c", custom);
+        TestAssert.Equal(ArcStroke(preset), ArcStroke(custom));
+
+        string scaledCircle = Render(Custom(21600, 21600, 21600, 10800, 10800, 10800, 0, 2700000));
+        TestAssert.Contains("194.912 406.544 c", scaledCircle);
+        string reverse = Render(Custom(21600, 10800, 21600, 5400, 10800, 5400, 0, -2700000));
+        TestAssert.Contains("176.199 464.199 c", reverse);
+
+        string offAxisPreset = Render(Preset(2700000, 5400000), heightEmus: 1371600);
+        string offAxis = Render(Custom(26000, 19500, 20800, 17550, 13000, 9750, 2700000, 2700000), heightEmus: 1371600);
+        TestAssert.Contains("187.2 370.8 m", offAxis);
+        TestAssert.Contains("144 360 c", offAxis);
+        TestAssert.Equal(ArcStroke(offAxisPreset), ArcStroke(offAxis));
+
+        const string continuation = "<a:lnTo><a:pt x=\"21600\" y=\"10800\"/></a:lnTo>";
+        string full = Render(Custom(21600, 10800, 21600, 5400, 10800, 5400, 0, 21600000, continuation));
+        TestAssert.Contains("216 432 c\n216 396 l\nS", full);
+        TestAssert.Equal(4, Regex.Matches(full, " c\n").Count);
+
+        static string ArcStroke(string content) => Regex.Match(content, @"(?m)^\d[^\n]* m\n(?:[^\n]+ c\n)+S$").Value;
+
+        static string Preset(int start, int end) => $"""
+            <a:prstGeom prst="arc"><a:avLst><a:gd name="adj1" fmla="val {start}"/><a:gd name="adj2" fmla="val {end}"/></a:avLst></a:prstGeom>
+            """;
+
+        static string Custom(int width, int height, int startX, int startY, int radiusX, int radiusY,
+            int angle, int sweep, string continuation = "") => $"""
+            <a:custGeom><a:pathLst><a:path w="{width}" h="{height}" fill="none">
+              <a:moveTo><a:pt x="{startX}" y="{startY}"/></a:moveTo>
+              <a:arcTo wR="{radiusX}" hR="{radiusY}" stAng="{angle}" swAng="{sweep}"/>{continuation}
+            </a:path></a:pathLst></a:custGeom>
+            """;
+
+        static string Render(string geometry, int heightEmus = 914400)
+        {
+            using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries($$"""
+                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <p:cSld><p:spTree><p:sp><p:spPr>
+                    <a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="{{heightEmus}}"/></a:xfrm>
+                    {{geometry}}<a:noFill/><a:ln w="12700"><a:solidFill><a:srgbClr val="444444"/></a:solidFill></a:ln>
+                  </p:spPr></p:sp></p:spTree></p:cSld>
+                </p:sld>
+                """));
+            return PptxTests.RenderSingleSlideContent(input).ReplaceLineEndings("\n");
+        }
+    }
+
     public static void PptxSyntheticPresetArcStealthTailUsesFilledOutline() =>
         CheckPresetArcStealthTail(
             """<a:gd name="adj1" fmla="val 16200000"/><a:gd name="adj2" fmla="val 19500000"/>""",

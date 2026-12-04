@@ -4171,6 +4171,7 @@
     "PptxPresetArcEqualAndReversedGuidesKeepTheirSweep",
     "PptxSyntheticPresetArcRendersArcInsteadOfRectangle",
     "PptxSyntheticPresetArcConvertsVisualAnglesOnEllipse",
+    "=PptxCustomArcsUseVisualAnglesBeforePathScaling",
     "PptxSyntheticPresetArcStealthTailUsesFilledOutline",
     "PptxSyntheticPresetArcUsesOfficeDefaultAdjustments",
     "PptxSyntheticShapeRoundRectHonorsAdjustment",
