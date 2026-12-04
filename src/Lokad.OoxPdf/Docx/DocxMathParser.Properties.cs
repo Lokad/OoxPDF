@@ -72,9 +72,9 @@ internal static partial class DocxMathParser
         { HasUnsupportedProperties = !valid, ControlText = text, ControlFontFamily = ControlFontFamily(control, text) };
     }
 
-    private static bool HasKnownControl(XElement control) => HasKnownControl(control, allowRuleKerning: false);
+    private static bool HasKnownControl(XElement control) => HasKnownControl(control, allowKerning: false);
 
-    private static bool HasKnownControl(XElement control, bool allowRuleKerning) =>
+    private static bool HasKnownControl(XElement control, bool allowKerning) =>
         control.Attributes().All(a => a.IsNamespaceDeclaration) &&
         HasOnlyWhitespaceText(control) && control.Elements().Count() <= 1 &&
         control.Elements().All(p => p.Name == WordprocessingNamespace + "rPr" &&
@@ -82,20 +82,22 @@ internal static partial class DocxMathParser
             !p.Elements(WordprocessingNamespace + "rPrChange").Skip(1).Any() &&
             !p.Elements(WordprocessingNamespace + "kern").Skip(1).Any() &&
             p.Elements().All(property => HasKnownControlProperty(property) ||
-                allowRuleKerning && IsValidRuleKerning(property)));
+                allowKerning && IsValidControlKerning(property)));
 
-    private static bool IsValidRuleKerning(XElement property) =>
+    private static bool IsValidControlKerning(XElement property, bool allowActive = true) =>
         property.Name == WordprocessingNamespace + "kern" && !property.HasElements &&
         HasOnlyWhitespaceText(property) &&
         property.Attributes().All(attribute => attribute.IsNamespaceDeclaration ||
             attribute.Name == WordprocessingNamespace + "val") &&
         property.Attribute(WordprocessingNamespace + "val") is { } value &&
-        DocxKerningThreshold.TryGetMinimum(value.Value, out _);
+        DocxKerningThreshold.TryGetMinimum(value.Value, out double minimum) &&
+        (allowActive || minimum == 0d);
 
     private static bool HasPrintNeutralControl(XElement control) =>
-        HasKnownControl(control) &&
+        HasKnownControl(control, allowKerning: true) &&
         (control.Element(WordprocessingNamespace + "rPr") is not { } runProperties ||
-            runProperties.Elements().All(IsPrintNeutralControlProperty) &&
+            runProperties.Elements().All(property => IsPrintNeutralControlProperty(property) ||
+                IsValidControlKerning(property, allowActive: false)) &&
             !runProperties.Elements().GroupBy(property => property.Name).Any(group => group.Skip(1).Any()));
 
     private static bool HasDefaultBoxBehavior(XElement element, CancellationToken token)

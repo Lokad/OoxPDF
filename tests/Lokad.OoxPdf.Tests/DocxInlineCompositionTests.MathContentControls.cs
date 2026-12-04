@@ -153,9 +153,10 @@ internal static partial class DocxInlineCompositionTests
             var ordinary = Render(null, out var ordinaryDiagnostics);
             TestAssert.True(ordinary.Length >= 2, "The control repeats both fractions across physical pages.");
             foreach (var page in ordinary)
-                TestAssert.Contains("ratetimeratetime", ReadComposedFooterMath(page));
+                CheckEditingMarkerFractionPaint(page, "rate", "time", "", count: 2);
 
             foreach (var property in new[] { Spacing("0"), Spacing("-0pt"), FitText("720"), FitText("36pt", "50"),
+                Kerning("0"),
                 Underline("none"), Underline("none", new XAttribute(word + "color", "7E2544")),
                 Underline("none", new XAttribute(word + "color", "auto"), new XAttribute(word + "themeColor", "accent1"),
                     new XAttribute(word + "themeTint", "6A"), new XAttribute(word + "themeShade", "b0")) })
@@ -168,6 +169,7 @@ internal static partial class DocxInlineCompositionTests
 
             foreach (var property in new[] { Spacing("20"), Spacing("0unknown"), FitText(null), FitText("-1"),
                 FitText("31681"), FitText("bad"), FitText("720", "bad"), FitText("720", unknownAttribute: true),
+                Kerning("24"), Kerning("bad"),
                 Underline("single", new XAttribute(word + "color", "7E2544")),
                 Underline(null, new XAttribute(word + "color", "7E2544")),
                 Underline("none", new XAttribute(word + "color", "7X2544")),
@@ -194,6 +196,8 @@ internal static partial class DocxInlineCompositionTests
         }
 
         XElement Spacing(string value) => new(word + "spacing", new XAttribute(word + "val", value));
+
+        XElement Kerning(string value) => new(word + "kern", new XAttribute(word + "val", value));
 
         XElement FitText(string? value, string? id = null, bool unknownAttribute = false) => new(word + "fitText",
             value is null ? null : new XAttribute(word + "val", value),
