@@ -230,17 +230,17 @@ internal sealed partial class PptxSceneBuilder
             .Element(PresentationNamespace + "cSld")?
             .Element(PresentationNamespace + "bg");
         XElement? properties = background?.Element(PresentationNamespace + "bgPr");
+        if (properties?.Element(DrawingNamespace + "noFill") is not null)
+            return PptxSceneBackground.NoFill;
+
         XElement? reference = properties is null ? background?.Element(PresentationNamespace + "bgRef") : null;
         XElement? gradientSource = properties?.Element(DrawingNamespace + "gradFill");
         if (reference is not null)
         {
             int index = PptxFormatSchemeResolver.ReadIndex(reference, defaultValue: -1);
-            if (index is 0 or 1000)
-                return default;
-
             XElement? style = theme.GetFillStyle(index);
-            if (style?.Name == DrawingNamespace + "noFill")
-                return default;
+            if (index is 0 or 1000 || style?.Name == DrawingNamespace + "noFill")
+                return PptxSceneBackground.NoFill;
 
             properties = style?.Name == DrawingNamespace + "solidFill" ? style : null;
             gradientSource = style?.Name == DrawingNamespace + "gradFill" ? style : null;

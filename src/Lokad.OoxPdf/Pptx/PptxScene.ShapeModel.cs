@@ -34,10 +34,10 @@ internal sealed record PptxSceneSlide(
     public IEnumerable<(PptxSceneBackground Background, string? PartName)> BackgroundCandidates()
     {
         yield return (SlideBackground, PartName);
-        if (SlideBackground.HasFill) yield break;
+        if (SlideBackground.OverridesInheritedBackground) yield break;
 
         yield return (LayoutBackground, LayoutPartName);
-        if (LayoutBackground.HasFill) yield break;
+        if (LayoutBackground.OverridesInheritedBackground) yield break;
 
         yield return (MasterBackground, MasterPartName);
     }
@@ -49,6 +49,10 @@ internal readonly record struct PptxSceneBackground(
     double Alpha,
     PptxSceneGradientFill? GradientFill = null)
 {
+    public static PptxSceneBackground NoFill => new() { HasExplicitNoFill = true };
+
+    private bool HasExplicitNoFill { get; init; }
+    public bool OverridesInheritedBackground => HasFill || HasExplicitNoFill;
     public bool HasUnsupportedGradient { get; init; }
     public bool HasUnsupportedStyleReference { get; init; }
     public RgbColor SolidOrWhiteColor => HasFill ? Color : new(255, 255, 255);

@@ -47,6 +47,19 @@ internal static partial class PptxInheritanceTests
             WithDeck(parts, (document, package) => CheckBackground(Render(document, package)[0],
                 owner < 0 ? "1 g" : BackgroundLayers[owner].Paint));
         }
+
+        foreach (int owner in new[] { 1, 2 })
+        {
+            var parts = Parts("background-inheritance");
+            for (int index = 0; index < BackgroundLayers.Length; index++)
+            {
+                XElement? background = index < owner ? SolidBackground(index) : null;
+                if (index == owner)
+                    background = new XElement(P + "bgPr", new XElement(A + "noFill"));
+                SetBackground(parts, BackgroundLayers[index].Part, background);
+            }
+            WithDeck(parts, (document, package) => CheckBackground(Render(document, package)[0], "1 g"));
+        }
     }
 
     public static void PptxExplicitMasterColorMapRestoresVisibleSlideTitle()
@@ -129,12 +142,13 @@ internal static partial class PptxInheritanceTests
             (1, "1", false, "0 1 1 rg", null, null),
             (2, "1002", false, "1 0 1 rg", null, .25d),
             (2, "2", false, "0 g", null, null),
-            (2, "0", false, "0 1 0 rg", null, null),
-            (2, "1000", false, "0 1 0 rg", null, null),
-            (2, "3", false, "0 1 0 rg", null, null),
+            (2, "0", false, "1 g", null, null),
+            (2, "1000", false, "1 g", null, null),
+            (2, "3", false, "1 g", null, null),
+            (1, "1004", false, "1 g", null, null),
             (0, "invalid", false, "1 g", BackgroundLayers[0].Part, null),
             (1, "1003", false, "1 0 0 rg", BackgroundLayers[1].Part, null),
-            (2, "1004", false, "0 1 0 rg", BackgroundLayers[2].Part, null),
+            (2, "1005", false, "0 1 0 rg", BackgroundLayers[2].Part, null),
             (1, "1003", true, "0 0 1 rg", null, null)
         ];
         var template = Parts("background-inheritance");
@@ -150,7 +164,8 @@ internal static partial class PptxInheritanceTests
             var backgrounds = format.Element(A + "bgFillStyleLst")!;
             var gradient = new XElement(backgrounds.Element(A + "gradFill")!);
             gradient.Element(A + "gsLst")!.Elements(A + "gs").First().Element(A + "schemeClr")!.Add(HalfAlpha());
-            backgrounds.ReplaceNodes(PlaceholderFill(), PlaceholderFill(withAlpha: true), gradient);
+            backgrounds.ReplaceNodes(PlaceholderFill(), PlaceholderFill(withAlpha: true), gradient,
+                new XElement(A + "noFill"));
         });
         foreach (var (owner, styleIndex, overridden, paint, warning, alpha) in cases)
         {
