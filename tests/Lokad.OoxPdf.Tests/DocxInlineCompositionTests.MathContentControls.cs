@@ -167,6 +167,14 @@ internal static partial class DocxInlineCompositionTests
                     $"A neutral {property.Name.LocalName} keeps the complete footer and its diagnostics.");
             }
 
+            foreach (var property in new[] { Spacing("0"), Spacing("-0pt") })
+            {
+                var neutral = Render(property, out var diagnostics, argument: "den");
+                AssertMathContentControlPages(ordinary, neutral);
+                TestAssert.True(ordinaryDiagnostics.SequenceEqual(diagnostics),
+                    "Zero spacing on a denominator control keeps both fractions and their diagnostics.");
+            }
+
             foreach (var property in new[] { Spacing("20"), Spacing("0unknown"), FitText(null), FitText("-1"),
                 FitText("31681"), FitText("bad"), FitText("720", "bad"), FitText("720", unknownAttribute: true),
                 Kerning("24"), Kerning("bad"),
@@ -184,11 +192,11 @@ internal static partial class DocxInlineCompositionTests
                     TestAssert.Equal(1, ReadComposedFooterMath(page).Split("ratetime", StringSplitOptions.None).Length - 1);
             }
 
-            PdfPage[] Render(XElement? property, out List<OoxPdfDiagnostic> diagnostics)
+            PdfPage[] Render(XElement? property, out List<OoxPdfDiagnostic> diagnostics, string argument = "num")
             {
                 diagnostics = [];
                 var document = ReadMutation(fixture, mode, false, false, property is null ? null : (xml, w, m) =>
-                    xml.Descendants(m + "num").First().Add(new XElement(m + "ctrlPr",
+                    xml.Descendants(m + argument).First().Add(new XElement(m + "ctrlPr",
                         new XElement(w + "rPr", new XElement(property)))),
                     partOverride: part, diagnosticSink: diagnostics.Add);
                 return renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();

@@ -286,12 +286,7 @@ internal static partial class DocxMathParser
             "w" => value is null ||
                 (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int scale) && scale == 100) ||
                 value.AsSpan().TrimStart('0').SequenceEqual("100%"),
-            "position" => IsSignedZeroMeasure(value),
-            // The trailing numerator control owns no printed glyph here. The
-            // operands and fraction bar retain their separate formatting.
-            "spacing" => property.Parent?.Parent is { Parent: { } argument } control &&
-                control.Name == MathNamespace + "ctrlPr" && argument.Name == MathNamespace + "num" &&
-                argument.Parent?.Name == MathNamespace + "f" && IsSignedZeroMeasure(value),
+            "position" or "spacing" => IsSignedZeroMeasure(value),
             _ => false
         };
         bool border = property.Name == WordprocessingNamespace + "bdr";
