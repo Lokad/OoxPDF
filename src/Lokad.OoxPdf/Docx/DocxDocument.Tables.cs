@@ -40,9 +40,10 @@ internal sealed record DocxTable(
             var kind = ParseTableWidthKind(PreferredWidthType, PreferredWidthValue);
             // Word treats a zero tblW as automatic. Keep nonzero authored measures
             // that round to zero on their existing fixed or percentage path.
-            if (PreferredWidthValue is { } value && value.AsSpan().IndexOfAnyInRange('1', '9') < 0 &&
+            string? value = PreferredWidthValue;
+            if (value.AsSpan().IndexOfAnyInRange('1', '9') < 0 &&
                 (kind == DocxTableWidthKind.Percent
-                    ? TryReadPercentWidth(value, out int fiftieths) && fiftieths == 0
+                    ? value is null || TryReadPercentWidth(value, out int fiftieths) && fiftieths == 0
                     : PreferredWidthPoints == 0d))
             {
                 return (DocxTableWidthKind.Auto, null);
@@ -61,7 +62,8 @@ internal sealed record DocxTable(
             return DocxTableWidthKind.Percent;
         }
 
-        return string.Equals(type, "dxa", StringComparison.OrdinalIgnoreCase)
+        // An authored value without a unit is measured in twentieths of a point.
+        return type is null && value is not null || string.Equals(type, "dxa", StringComparison.OrdinalIgnoreCase)
             ? DocxTableWidthKind.Dxa : DocxTableWidthKind.Auto;
     }
 

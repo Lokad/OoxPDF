@@ -105,6 +105,58 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxAbsentPreferredWidthUnitsUseTwips()
+    {
+        const string fixture = "TableGridOrigins/table-signed-indent-auto";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var renderer = MathContentControlRenderer(mode);
+        var typed = Read("dxa");
+        var omitted = Read(null);
+        var table = omitted.Tables.Single();
+        TestAssert.Equal((DocxTableWidthKind.Dxa, (double?)300d), table.EffectivePreferredWidth);
+        TestAssert.Equal((string?)null, table.PreferredWidthType);
+        TestAssert.Equal((double?)300d, table.Rows[0].Cells[0].NoWrapWidthFloorPoints);
+        TestAssert.Equal((string?)null, table.Rows[0].Cells[0].PreferredWidthType);
+        AssertMathContentControlPages(renderer.RenderPagesAsync(typed, null, default).ToBlockingEnumerable().ToArray(),
+            renderer.RenderPagesAsync(omitted, null, default).ToBlockingEnumerable().ToArray());
+
+        static DocxDocument Read(string? type) =>
+            ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+            {
+                var table = xml.Descendants(w + "tbl").Single();
+                var width = table.Element(w + "tblPr")!.Element(w + "tblW")!;
+                width.SetAttributeValue(w + "w", "6000");
+                width.SetAttributeValue(w + "type", type);
+                var cell = table.Element(w + "tr")!.Element(w + "tc")!.Element(w + "tcPr")!;
+                cell.Element(w + "tcW")!.SetAttributeValue(w + "type", type);
+                cell.Add(new XElement(w + "noWrap"));
+            });
+    }
+
+    public static void DocxAbsentPreferredWidthValuesUseZero()
+    {
+        const string fixture = "TableGridOrigins/table-signed-indent-auto";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var renderer = MathContentControlRenderer(mode);
+        foreach (string type in new[] { "dxa", "pct" })
+        {
+            var zero = Read(type, "0");
+            var omitted = Read(type, null);
+            TestAssert.Equal((DocxTableWidthKind.Auto, (double?)null), omitted.Tables.Single().EffectivePreferredWidth);
+            TestAssert.Equal((string?)null, omitted.Tables.Single().PreferredWidthValue);
+            AssertMathContentControlPages(renderer.RenderPagesAsync(zero, null, default).ToBlockingEnumerable().ToArray(),
+                renderer.RenderPagesAsync(omitted, null, default).ToBlockingEnumerable().ToArray());
+        }
+
+        static DocxDocument Read(string type, string? value) =>
+            ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+            {
+                var width = xml.Descendants(w + "tblW").Single();
+                width.SetAttributeValue(w + "type", type);
+                width.SetAttributeValue(w + "w", value);
+            });
+    }
+
     public static void DocxUnsizedGridCompletesDistinctColumnsOnlyWhenWidthsAgree()
     {
         const string fixture = "TableGridOrigins/table-signed-indent-auto";
