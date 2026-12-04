@@ -2656,6 +2656,8 @@ internal static partial class PptxShapesTests
         var placeholder = new XElement(authored);
         placeholder.Descendants(a + "srgbClr").First()
             .ReplaceWith(new XElement(a + "schemeClr", new XAttribute("val", "phClr")));
+        var opaquePlaceholder = new XElement(placeholder);
+        opaquePlaceholder.Descendants(a + "schemeClr").Single().Add(new XElement(a + "alpha", new XAttribute("val", 100000)));
         var mixedAlpha = new XElement(authored);
         mixedAlpha.Descendants(a + "srgbClr").First().Add(new XElement(a + "alpha", new XAttribute("val", 50000)));
         var localSolid = new XElement(a + "solidFill", new XElement(a + "schemeClr", new XAttribute("val", "accent1")));
@@ -2672,7 +2674,8 @@ internal static partial class PptxShapesTests
         foreach (PdfPage themed in new[]
         {
             Render(authored), Render(placeholder, placeholderColor: "2F80ED"), Render(mixedAlpha, authored),
-            Render(placeholder, placeholderColor: "2F80ED", useBackgroundSlot: true)
+            Render(placeholder, placeholderColor: "2F80ED", useBackgroundSlot: true),
+            Render(opaquePlaceholder, placeholderColor: "2F80ED", placeholderOpacity: 0)
         })
         {
             TestAssert.Equal(direct.Content, themed.Content);
@@ -2735,7 +2738,7 @@ internal static partial class PptxShapesTests
             "Chart shape properties retain their existing handling of an omitted shade.");
 
         PdfPage Render(XElement? indexed, XElement? local = null, string? placeholderColor = null,
-            List<OoxPdfDiagnostic>? diagnostics = null, bool useBackgroundSlot = false)
+            List<OoxPdfDiagnostic>? diagnostics = null, bool useBackgroundSlot = false, int? placeholderOpacity = null)
         {
             var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
             if (indexed is not null)
@@ -2754,7 +2757,8 @@ internal static partial class PptxShapesTests
                 var reference = shape.Element(p + "style")!.Element(a + "fillRef")!;
                 if (indexed is not null) reference.SetAttributeValue("idx", useBackgroundSlot ? 1003 : 2);
                 if (placeholderColor is not null)
-                    reference.ReplaceNodes(new XElement(a + "srgbClr", new XAttribute("val", placeholderColor)));
+                    reference.ReplaceNodes(new XElement(a + "srgbClr", new XAttribute("val", placeholderColor),
+                        placeholderOpacity is { } alpha ? new XElement(a + "alpha", new XAttribute("val", alpha)) : null));
             });
             using var input = TestFixtures.CreateZipPackage(parts);
             using var package = OoxPackage.Open(input, default);

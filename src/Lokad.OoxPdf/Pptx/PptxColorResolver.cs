@@ -72,11 +72,10 @@ internal static class PptxColorResolver
         out RgbColor color,
         out double alpha)
     {
-        alpha = ReadAlpha(declaration ?? colorContainer);
-
         XElement? srgbColor = FindColor(DrawingNamespace + "srgbClr");
         if (RgbColor.TryParse((string?)srgbColor?.Attribute("val"), out color))
         {
+            alpha = ReadAlpha(declaration ?? colorContainer);
             color = ApplyColorTransforms(srgbColor, color);
             return true;
         }
@@ -88,10 +87,11 @@ internal static class PptxColorResolver
             TryReadSolidColorWithAlpha(placeholderColorContainer, theme, colorMap, placeholderColorContainer: null, out color, out double placeholderAlpha))
         {
             color = ApplyColorTransforms(schemeColorElement, color);
-            alpha *= placeholderAlpha;
+            alpha = ReadAlpha(schemeColorElement, placeholderAlpha);
             return true;
         }
 
+        alpha = ReadAlpha(declaration ?? colorContainer);
         if (schemeColor is not null && theme.TryResolveColor(schemeColor, colorMap, out color))
         {
             color = ApplyColorTransforms(schemeColorElement, color);
@@ -145,22 +145,24 @@ internal static class PptxColorResolver
         }
     }
 
-    public static double ReadAlpha(XElement? colorContainer)
+    public static double ReadAlpha(XElement? colorContainer) => ReadAlpha(colorContainer, 1d);
+
+    private static double ReadAlpha(XElement? colorContainer, double initialAlpha)
     {
         XElement? color = colorContainer is not null && IsDrawingColorElement(colorContainer)
             ? colorContainer : colorContainer?.Elements().FirstOrDefault(IsDrawingColorElement);
-        double alpha = 1d;
+        double alpha = initialAlpha;
         foreach (XElement transform in color?.Elements() ?? [])
         {
             if (transform.Name.Namespace != DrawingNamespace) continue;
             // Each operation consumes the preceding effective opacity. Malformed
-            // absolute alpha retains the old opaque fallback; malformed mod/off
-            // retain their neutral effects rather than corrupting prior state.
+            // absolute alpha resets to the starting opacity. Malformed relative
+            // transforms leave the preceding opacity intact.
             switch (transform.Name.LocalName)
             {
                 case "alpha":
                     alpha = Math.Clamp(OoxXml.TryParsePercentage((string?)transform.Attribute("val"), out double value)
-                        ? value : 1d, 0d, 1d);
+                        ? value : initialAlpha, 0d, 1d);
                     break;
                 case "alphaMod":
                     alpha = Math.Clamp(alpha * (OoxXml.TryParsePercentage((string?)transform.Attribute("val"), out value)

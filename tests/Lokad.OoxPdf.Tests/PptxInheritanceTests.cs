@@ -140,7 +140,9 @@ internal static partial class PptxInheritanceTests
         [
             (0, "1001", false, "1 0 1 rg", null, null),
             (1, "1", false, "0 1 1 rg", null, null),
-            (2, "1002", false, "1 0 1 rg", null, .25d),
+            (2, "1002", false, "1 0 1 rg", null, .5d),
+            (2, "4", false, "1 0 1 rg", null, .25d),
+            (2, "5", false, "1 0 1 rg", null, .75d),
             (2, "2", false, "0 g", null, null),
             (2, "0", false, "1 g", null, null),
             (2, "1000", false, "1 g", null, null),
@@ -160,11 +162,11 @@ internal static partial class PptxInheritanceTests
             var format = xml.Descendants(A + "fmtScheme").Single();
             format.Element(A + "fillStyleLst")!.ReplaceNodes(PlaceholderFill(),
                 new XElement(A + "solidFill", new XElement(A + "srgbClr", new XAttribute("val", "000000"))),
-                new XElement(A + "noFill"));
+                new XElement(A + "noFill"), PlaceholderFill("alphaMod"), PlaceholderFill("alphaOff", 25_000));
             var backgrounds = format.Element(A + "bgFillStyleLst")!;
             var gradient = new XElement(backgrounds.Element(A + "gradFill")!);
-            gradient.Element(A + "gsLst")!.Elements(A + "gs").First().Element(A + "schemeClr")!.Add(HalfAlpha());
-            backgrounds.ReplaceNodes(PlaceholderFill(), PlaceholderFill(withAlpha: true), gradient,
+            gradient.Element(A + "gsLst")!.Elements(A + "gs").First().Element(A + "schemeClr")!.Add(Opacity());
+            backgrounds.ReplaceNodes(PlaceholderFill(), PlaceholderFill("alpha"), gradient,
                 new XElement(A + "noFill"));
         });
         foreach (var (owner, styleIndex, overridden, paint, warning, alpha) in cases)
@@ -176,7 +178,7 @@ internal static partial class PptxInheritanceTests
                 if (index == owner)
                 {
                     var color = new XElement(A + "schemeClr", new XAttribute("val", "accent1"));
-                    if (alpha.HasValue) color.Add(HalfAlpha());
+                    if (alpha.HasValue) color.Add(Opacity());
                     background = new XElement(P + "bgRef", new XAttribute("idx", styleIndex), color);
                 }
                 SetBackground(parts, BackgroundLayers[index].Part, background);
@@ -206,13 +208,15 @@ internal static partial class PptxInheritanceTests
                 TestAssert.Equal(warning is null ? null : "/" + warning, diagnostic?.PartName);
                 TestAssert.Equal(warning is null ? null : "PPTX_UNSUPPORTED_BACKGROUND_STYLE", diagnostic?.Id);
                 if (alpha is { } expected)
-                    TestAssert.True(page.ExtGStates.Any(state => state.FillAlpha == expected), "Reference and style opacity both apply.");
+                    TestAssert.True(page.ExtGStates.Any(state => state.FillAlpha == expected), "The style transform applies to the reference opacity.");
             });
         }
 
-        static XElement PlaceholderFill(bool withAlpha = false) =>
-            new(A + "solidFill", new XElement(A + "schemeClr", new XAttribute("val", "phClr"), withAlpha ? HalfAlpha() : null));
-        static XElement HalfAlpha() => new(A + "alpha", new XAttribute("val", "50000"));
+        static XElement PlaceholderFill(string? transform = null, int value = 50_000) =>
+            new(A + "solidFill", new XElement(A + "schemeClr", new XAttribute("val", "phClr"),
+                transform is null ? null : Opacity(transform, value)));
+        static XElement Opacity(string transform = "alpha", int value = 50_000) =>
+            new(A + transform, new XAttribute("val", value));
     }
 
     public static void PptxInheritanceLinearBackgroundsPaintOneShading()
