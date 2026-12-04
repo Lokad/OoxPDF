@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Ooxml;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
 namespace Lokad.OoxPdf.Pptx;
@@ -257,7 +258,7 @@ internal sealed class PptxColorMap
         var mappings = new Dictionary<string, string>(inheritedMap.Mappings, StringComparer.Ordinal);
         foreach (string slot in SchemeSlots)
         {
-            string? mappedColor = (string?)colorMapElement.Attribute(slot);
+            string? mappedColor = OoxXml.TrimXmlToken((string?)colorMapElement.Attribute(slot));
             if (!string.IsNullOrWhiteSpace(mappedColor))
             {
                 mappings[slot] = mappedColor;

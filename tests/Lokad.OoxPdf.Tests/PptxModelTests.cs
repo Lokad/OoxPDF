@@ -1860,8 +1860,8 @@ internal static class PptxModelTests
         XElement customMap = XElement.Parse("""
             <p:clrMap xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
                       bg1="accent2"
-                      tx1="accent3"
-                      accent1="hlink"/>
+                      tx1="&#x9; accent3 &#xD;"
+                      accent1="hlink " />
             """);
         PptxColorMap map = PptxColorMap.FromElement(customMap);
 
