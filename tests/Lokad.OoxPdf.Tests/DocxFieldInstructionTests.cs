@@ -746,6 +746,11 @@ internal static class DocxFieldInstructionTests
         {
             (@"\* roman", false, "iv"),
             (@"\* ROMAN", false, "IV"),
+            ("\\* \"roman\"", false, "iv"),
+            ("\\* \"ROMAN\"", false, "IV"),
+            ("\\* \"ROMAN", false, "4"),
+            ("\\* \"ROMAN\" \\* roman", false, "4"),
+            ("\\* \"ROMAN\"", true, "stored"),
             (@"\* Roman", false, "IV"),
             (@"\* rOmAn", false, "4"),
             (@"\* ROMAN \* roman", false, "4"),

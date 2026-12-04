@@ -59,7 +59,7 @@ internal static class DocxDynamicFieldFormatTests
                     string? opcode = (string?)field.Attribute(w + "instr");
                     if (opcode is not ("PAGE" or "NUMPAGES")) continue;
                     field.SetAttributeValue(w + "instr", opcode == "PAGE"
-                        ? @"PAGE \* roman \* MERGEFORMAT" : @"NUMPAGES \* MERGEFORMAT \* ROMAN");
+                        ? "PAGE \\* \"roman\" \\* MERGEFORMAT" : "NUMPAGES \\* \"MERGEFORMAT\" \\* \"ROMAN\"");
                     field.Descendants(w + "t").Single().Value = "stale";
                 }
             }, partOverride: "word/footer1.xml");

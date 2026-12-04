@@ -137,6 +137,8 @@ internal sealed partial class DocxReader
             switches = switches[2..];
             int next = switches.IndexOf('\\');
             ReadOnlySpan<char> token = (next < 0 ? switches : switches[..next]).Trim();
+            if (token.Length >= 2 && token[0] == '"' && token[^1] == '"')
+                token = token[1..^1];
             switches = next < 0 ? default : switches[next..];
             if (token.Equals("MERGEFORMAT", StringComparison.OrdinalIgnoreCase) && !mergeFormat)
             {
