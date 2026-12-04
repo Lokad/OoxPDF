@@ -29,7 +29,7 @@ internal sealed partial class PptxRenderer
         return measuredPlacement && options.CustomTextRuns.Count == 0 &&
             options.TextBodyProperties.WrapValue is null or "" or "square" or "none" &&
             options.TextBodyProperties.RotationDegrees.GetValueOrDefault() == 0d &&
-            options.TextBodyProperties.OrientationValue is null or "" or "horz";
+            ParseTextOrientation(options.TextBodyProperties.OrientationValue) == PptxTextOrientation.Horizontal;
     }
 
     private static async ValueTask AddMeasuredColumnLabelAsync(

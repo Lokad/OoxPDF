@@ -13,25 +13,16 @@ internal sealed partial class PptxRenderer
 {
     private static PptxTextOrientation ParseTextOrientation(string? orientation)
     {
-        return orientation switch
-        {
-            null or "" => PptxTextOrientation.Horizontal,
-            "horz" => PptxTextOrientation.Horizontal,
-            "vert" => PptxTextOrientation.Vertical,
-            "vert270" => PptxTextOrientation.Vertical270,
-            "eaVert" => PptxTextOrientation.EastAsianVertical,
-            "mongolianVert" => PptxTextOrientation.MongolianVertical,
-            "wordArtVert" => PptxTextOrientation.WordArtVertical,
-            "wordArtVertRtl" => PptxTextOrientation.WordArtVerticalRightToLeft,
-            _ when orientation.Equals("horz", StringComparison.OrdinalIgnoreCase) => PptxTextOrientation.Horizontal,
-            _ when orientation.Equals("vert", StringComparison.OrdinalIgnoreCase) => PptxTextOrientation.Vertical,
-            _ when orientation.Equals("vert270", StringComparison.OrdinalIgnoreCase) => PptxTextOrientation.Vertical270,
-            _ when orientation.Equals("eaVert", StringComparison.OrdinalIgnoreCase) => PptxTextOrientation.EastAsianVertical,
-            _ when orientation.Equals("mongolianVert", StringComparison.OrdinalIgnoreCase) => PptxTextOrientation.MongolianVertical,
-            _ when orientation.Equals("wordArtVert", StringComparison.OrdinalIgnoreCase) => PptxTextOrientation.WordArtVertical,
-            _ when orientation.Equals("wordArtVertRtl", StringComparison.OrdinalIgnoreCase) => PptxTextOrientation.WordArtVerticalRightToLeft,
-            _ => PptxTextOrientation.Unknown
-        };
+        if (string.IsNullOrEmpty(orientation)) return PptxTextOrientation.Horizontal;
+        ReadOnlySpan<char> token = orientation.AsSpan().Trim(" \t\r\n".AsSpan());
+        if (token.Equals("horz", StringComparison.OrdinalIgnoreCase)) return PptxTextOrientation.Horizontal;
+        if (token.Equals("vert", StringComparison.OrdinalIgnoreCase)) return PptxTextOrientation.Vertical;
+        if (token.Equals("vert270", StringComparison.OrdinalIgnoreCase)) return PptxTextOrientation.Vertical270;
+        if (token.Equals("eaVert", StringComparison.OrdinalIgnoreCase)) return PptxTextOrientation.EastAsianVertical;
+        if (token.Equals("mongolianVert", StringComparison.OrdinalIgnoreCase)) return PptxTextOrientation.MongolianVertical;
+        if (token.Equals("wordArtVert", StringComparison.OrdinalIgnoreCase)) return PptxTextOrientation.WordArtVertical;
+        if (token.Equals("wordArtVertRtl", StringComparison.OrdinalIgnoreCase)) return PptxTextOrientation.WordArtVerticalRightToLeft;
+        return PptxTextOrientation.Unknown;
     }
 
     private static double TextOrientationRotationDegrees(PptxTextOrientation orientation)

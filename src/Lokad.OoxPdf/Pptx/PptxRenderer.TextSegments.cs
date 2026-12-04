@@ -274,8 +274,7 @@ internal sealed partial class PptxRenderer
     {
         foreach (XElement bodyPr in shape.Descendants(DrawingNamespace + "bodyPr"))
         {
-            XAttribute? vert = bodyPr.Attribute("vert");
-            if (vert is not null && string.Equals(vert.Value, "mongolianVert", StringComparison.Ordinal))
+            if (ParseTextOrientation((string?)bodyPr.Attribute("vert")) == PptxTextOrientation.MongolianVertical)
             {
                 return true;
             }

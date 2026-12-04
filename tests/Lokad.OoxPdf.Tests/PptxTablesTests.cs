@@ -290,6 +290,14 @@ internal static class PptxTablesTests
                 MergedRowTestCell(["Horizontal"], 12, bodyDirection: "horz"),
                 MergedRowTestCell(["Other mode"], 12)), null);
         TestAssert.Equal(bodyDirections.Content, cellDirections.Content);
+        PdfPage paddedDirections = RenderMergedRowTestTable(72, 410,
+            MergedRowTestRow(205,
+                MergedRowTestCell(["Downward"], 12, cellDirection: " &#x9;vert "),
+                MergedRowTestCell(["Upward"], 12, cellDirection: " &#x9;vert270&#xD; ")) +
+            MergedRowTestRow(205,
+                MergedRowTestCell(["Horizontal"], 12, cellDirection: "vert270", bodyDirection: " horz "),
+                MergedRowTestCell(["Other mode"], 12, cellDirection: " eaVert ")), null);
+        TestAssert.Equal(bodyDirections.Content, paddedDirections.Content);
 
         var down = PortableRenderingTests.ReadPaintedSourceLabel(cellDirections, "Downward");
         var up = PortableRenderingTests.ReadPaintedSourceLabel(cellDirections, "Upward");

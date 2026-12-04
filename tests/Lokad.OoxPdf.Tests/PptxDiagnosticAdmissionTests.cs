@@ -102,6 +102,7 @@ internal static class PptxDiagnosticAdmissionTests
         var inheritedFromMaster = RenderWithParts(PlaceholderText("", "Orientation control"),
             layout: PlaceholderText("", ""), master: template);
         var overridden = RenderWithParts(PlaceholderText(" vert=\"HORZ\"", "Orientation control"), layout: template);
+        var padded = RenderWithParts(PlaceholderText(" vert=\" &#x9;HORZ&#xD; \"", "Orientation control"), layout: template);
         var unused = RenderWithParts("", layout: template);
 
         foreach (var item in new[] { direct, inherited, inheritedFromMaster })
@@ -113,8 +114,10 @@ internal static class PptxDiagnosticAdmissionTests
             TestAssert.True(direct.Pdf.SequenceEqual(item.Pdf), "Direct and inherited origin must preserve identical visible fallback paint.");
         }
         TestAssert.Equal(0, overridden.Diagnostics.Count);
+        TestAssert.Equal(0, padded.Diagnostics.Count);
         TestAssert.Equal(0, unused.Diagnostics.Count);
         TestAssert.True(direct.Pdf.SequenceEqual(overridden.Pdf), "The recognized horizontal override paints the same fallback geometry.");
+        TestAssert.True(overridden.Pdf.SequenceEqual(padded.Pdf), "XML token padding preserves the shape orientation and fallback geometry.");
 
         static string PlaceholderText(string bodyAttributes, string text) => Shape("<a:prstGeom prst=\"rect\"/>", placeholder: true)
             .Replace("</p:sp>", $"<p:txBody><a:bodyPr{bodyAttributes}/><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>", StringComparison.Ordinal);
