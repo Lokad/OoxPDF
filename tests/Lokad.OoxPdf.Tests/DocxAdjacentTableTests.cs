@@ -91,6 +91,84 @@ internal static class DocxAdjacentTableTests
         }
     }
 
+    public static void DocxAdjacentTablesRecoverUnsizedFragmentGrids()
+    {
+        foreach (string fixture in new[] { "adjacent.docx", "grid-partitions.docx" })
+        {
+            foreach (string? width in new[] { null, "0" })
+            {
+                string edited = Transform(fixture, document =>
+                {
+                    foreach (var column in SecondTable(document).Element(W + "tblGrid")!.Elements(W + "gridCol"))
+                        column.SetAttributeValue(W + "w", width);
+                });
+                try
+                {
+                    foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+                    {
+                        var original = DocxTests.ReadDocx(Path.Combine(Cases, fixture), mode).Tables.Single();
+                        var actual = DocxTests.ReadDocx(edited, mode).Tables.Single();
+                        AssertSameGrid(original, actual);
+                    }
+                }
+                finally { File.Delete(edited); }
+            }
+        }
+    }
+
+    public static void DocxAdjacentTablesKeepUnresolvedFragmentFallbacks()
+    {
+        const string fixture = "adjacent.docx";
+        foreach (bool disagree in new[] { false, true })
+        {
+            string implicitWidth = Transform(fixture, document => SetWidths(document, null, disagree));
+            string knownFallback = Transform(fixture, document => SetWidths(document, "1440", disagree));
+            try
+            {
+                var expected = DocxTests.ReadDocx(knownFallback, OoxPdfDocxMarkupMode.Final).Tables.Single();
+                var actual = DocxTests.ReadDocx(implicitWidth, OoxPdfDocxMarkupMode.Final).Tables.Single();
+                AssertSameGrid(expected, actual);
+            }
+            finally
+            {
+                File.Delete(implicitWidth);
+                File.Delete(knownFallback);
+            }
+        }
+
+        static void SetWidths(XDocument document, string? first, bool disagree)
+        {
+            var table = SecondTable(document);
+            var columns = table.Element(W + "tblGrid")!.Elements(W + "gridCol").ToArray();
+            columns[0].SetAttributeValue(W + "w", first);
+            columns[1].SetAttributeValue(W + "w", disagree ? first : "1920");
+            if (disagree)
+            {
+                table.Elements(W + "tr").Last().Element(W + "tc")!.Element(W + "tcPr")!
+                    .Element(W + "tcW")!.SetAttributeValue(W + "w", "2040");
+            }
+        }
+    }
+
+    private static XElement SecondTable(XDocument document) =>
+        document.Root!.Element(W + "body")!.Elements(W + "tbl").Skip(1).Single();
+
+    private static void AssertSameGrid(DocxTable expected, DocxTable actual)
+    {
+        TestAssert.True(expected.ColumnWidthsPoints.SequenceEqual(actual.ColumnWidthsPoints),
+            "The fragments contribute the same physical boundaries to the joined grid.");
+        TestAssert.Equal(expected.Rows.Count, actual.Rows.Count);
+        for (int index = 0; index < expected.Rows.Count; index++)
+        {
+            var expectedRow = expected.Rows[index];
+            var actualRow = actual.Rows[index];
+            TestAssert.Equal(expectedRow.GridBefore, actualRow.GridBefore);
+            TestAssert.True(expectedRow.Cells.Select(cell => (cell.GridSpan, DocxTests.GetCellText(cell)))
+                .SequenceEqual(actualRow.Cells.Select(cell => (cell.GridSpan, DocxTests.GetCellText(cell)))),
+                "Each label keeps the same joined-grid interval.");
+        }
+    }
+
     public static void DocxAdjacentTablesRestoreOriginalLegacyMembership()
     {
         string folder = Path.GetFullPath(Path.Combine(Cases, "..", "TableLook"));

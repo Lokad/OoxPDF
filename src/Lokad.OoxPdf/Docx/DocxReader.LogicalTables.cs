@@ -195,29 +195,28 @@ internal sealed partial class DocxReader
         return (columns.ToArray(), hasCompletePositiveGrid, hasOnlyUnsizedColumns && columns.Count > 0);
     }
 
-    private static double[]? ResolveAgreeingCellWidths(DocxTable table, CancellationToken token)
+    private static double[]? RecoverUnsizedGridRow(DocxTableSourceRow row, XElement? rowProperties,
+        int columnCount, double[]? widths, CancellationToken token)
     {
-        int columnCount = table.ColumnWidthsPoints.Count;
-        if (table.Rows[0].Cells.Count != columnCount) return null;
-
         // Each row must determine the same full set of column widths.
-        // Spans, skipped columns and relative widths leave the grid unresolved.
-        var widths = new double[columnCount];
-        foreach (DocxTableRow row in table.Rows)
+        XNamespace word = WordprocessingNamespace;
+        if (row.FirstColumn != 0 || row.Cells.Count != columnCount ||
+            rowProperties?.Element(word + "gridAfter") is { } trailing &&
+            ReadNonNegativeIntAttribute(trailing, word + "val") != 0) return null;
+
+        widths ??= new double[columnCount];
+        for (int column = 0; column < columnCount; column++)
         {
             token.ThrowIfCancellationRequested();
-            if (row.GridBefore != 0 || row.Cells.Count != columnCount) return null;
+            var (cell, span) = row.Cells[column];
+            XElement? properties = cell.Element.Element(word + "tcPr");
+            if (span != 1 || properties?.Element(word + "hMerge") is not null ||
+                properties?.Element(word + "vMerge") is not null || properties?.Element(word + "cellMerge") is not null) return null;
 
-            for (int column = 0; column < widths.Length; column++)
-            {
-                token.ThrowIfCancellationRequested();
-                DocxTableCell cell = row.Cells[column];
-                if (cell.GridSpan != 1 || cell.HasVerticalMerge || cell.PreferredWidthKind != DocxTableWidthKind.Dxa ||
-                    cell.PreferredWidthPoints is not { } width || width <= 0d ||
-                    (widths[column] > 0d && widths[column] != width)) return null;
-
-                widths[column] = width;
-            }
+            if (ReadPreferredWidth(properties?.Element(word + "tcW")) is not { Points: double width, Type: var type, Value: var value } ||
+                width <= 0d || DocxTable.ParseTableWidthKind(type, value) != DocxTableWidthKind.Dxa ||
+                widths[column] > 0d && widths[column] != width) return null;
+            widths[column] = width;
         }
         return widths;
     }
@@ -373,23 +372,29 @@ internal sealed partial class DocxReader
             attribute.Value.Length == 8 && attribute.Value.All(char.IsAsciiHexDigit);
     }
 
-    private static (double[] Grid, DocxTableSourceRow[] Rows) CompleteJoinedTableGrid(double[] grid,
+    private static (double[] Grid, DocxTableSourceRow[] Rows) CompleteJoinedTableGrid(double[] grid, bool hasOnlyUnsizedColumns,
         IReadOnlyList<DocxRevisionScopedElement> rows, int authoredGridColumns, OoxPdfDocxMarkupMode mode, CancellationToken token,
         Action<string>? recordContainingCellBookmarkEnd)
     {
         int required = grid.Length;
+        double[]? recoveredWidths = null;
         var sourceRows = new DocxTableSourceRow[rows.Count];
         for (int index = 0; index < sourceRows.Length; index++)
         {
             var row = rows[index];
-            DocxTableSourceRow source = ReadTableSourceRow(row, row.Element.Element(WordprocessingNamespace + "trPr"),
+            XElement? rowProperties = row.Element.Element(WordprocessingNamespace + "trPr");
+            DocxTableSourceRow source = ReadTableSourceRow(row, rowProperties,
                 mode, token, joinedGrid: true, recordContainingCellBookmarkEnd: recordContainingCellBookmarkEnd,
                 authoredGridColumns: authoredGridColumns);
             sourceRows[index] = source;
             required = Math.Max(required, source.EndColumn);
+            if (hasOnlyUnsizedColumns && (index == 0 || recoveredWidths is not null))
+                recoveredWidths = RecoverUnsizedGridRow(source, rowProperties, grid.Length, recoveredWidths, token);
         }
         if (required > MaxInferredGridColumns) throw JoinedGridLimit();
-        double[] completed = required == grid.Length ? grid : grid.Concat(Enumerable.Repeat(72d, required - grid.Length)).ToArray();
+        // Establish each fragment's widths before combining its boundaries with its neighbors.
+        double[] completed = recoveredWidths ?? (required == grid.Length
+            ? grid : grid.Concat(Enumerable.Repeat(72d, required - grid.Length)).ToArray());
         return (completed, sourceRows);
     }
 
