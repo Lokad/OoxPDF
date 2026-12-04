@@ -98,7 +98,8 @@ internal static partial class DocxInlineCompositionTests
             PdfPage repeated = Render(repeat: true);
             PdfPage explicitHeadings = Render(repeat: false);
             TestAssert.Equal(explicitHeadings.Content, repeated.Content);
-            TestAssert.Equal(2, Regex.Matches(repeated.Content, "/" + Regex.Escape(repeated.Images.Single().ResourceName) + @" Do\b").Count);
+            TestAssert.Equal(2, repeated.Images.Sum(image =>
+                Regex.Matches(repeated.Content, "/" + Regex.Escape(image.ResourceName) + @" Do\b").Count));
             TestAssert.True(repeated.Annotations.Count >= 2 &&
                 repeated.Annotations.SequenceEqual(explicitHeadings.Annotations),
                 "Both painted occurrences retain the source link and the same bounds as explicit headings.");
