@@ -10,6 +10,36 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
+    public static void DocxNoteContinuationKeepsAfterSpacingWithItsLastLine()
+    {
+        var source = ReadMutation("CompositionProbes/long-note-inline-picture-report", OoxPdfDocxMarkupMode.Final, false, false,
+            (xml, w, _) =>
+            {
+                var note = xml.Root!.Elements(w + "footnote").Single(n => (string?)n.Attribute(w + "id") == "2");
+                var paragraph = note.Elements(w + "p").ElementAt(13);
+                var text = paragraph.Descendants(w + "t").Single();
+                const string ending = " clear.";
+                TestAssert.True(text.Value.EndsWith(ending, StringComparison.Ordinal), "The public note text changed.");
+                text.Value = text.Value[..^ending.Length];
+                text.AddAfterSelf(new XElement(w + "br"), new XElement(w + "t", "clear."));
+                paragraph.AddFirst(new XElement(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "after", "120"))));
+            }, partOverride: "word/footnotes.xml");
+        var layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(source, new DocxTests.FamilyWidthTextMeasurer(), default);
+        var canonical = layout.RelatedStories.Single(story => story.Story.Kind == DocxRelatedStoryKind.Footnote && story.Story.Id == "2");
+        int last = canonical.TextLines.ToList().FindIndex(line => line.SourceParagraphIndex == 13 && line.Text.Trim() == "clear.");
+        TestAssert.True(last > 0, "The explicit break must retain the final source line.");
+        var preceding = canonical.TextLines[last - 1];
+        TestAssert.Equal(13, preceding.SourceParagraphIndex);
+        var fromPreceding = DocxLayoutEngine.NarrowStoryTextLinesForOffset(canonical, last - 1);
+        var fromLast = DocxLayoutEngine.NarrowStoryTextLinesForOffset(canonical, last);
+        var afterLast = DocxLayoutEngine.NarrowStoryTextLinesForOffset(canonical, last + 1);
+        TestAssert.True(Math.Abs(fromPreceding.ContentHeight - fromLast.ContentHeight - preceding.LineHeight!.Value) < .000001d,
+            "Removing a line within the source paragraph must leave its after-space in the remaining flow.");
+        TestAssert.True(Math.Abs(fromLast.ContentHeight - afterLast.ContentHeight - canonical.TextLines[last].LineHeight!.Value - 6d) < .000001d,
+            "The final source line consumes the six points of after-space.");
+    }
+
     public static void DocxInlineCompositionNotePicturesFollowSourceLinesThroughContinuation()
     {
         foreach (bool additional in new[] { false, true })

@@ -610,8 +610,7 @@ internal sealed partial class DocxLayoutEngine
     // contextually suppressed before-spacing excluded); a slice takes the longest
     // whole-line prefix that fits, at least one line, so degenerate capacities
     // terminate instead of looping. Stories without text lines keep legacy slicing.
-    private static double[] GetStoryTextLineBoxHeights(DocxRelatedStoryLayout storyLayout,
-        IReadOnlyList<double>? ownedAfterSpacings = null)
+    private static double[] GetStoryTextLineBoxHeights(DocxRelatedStoryLayout storyLayout)
     {
         // A measured picture belongs to one source line. Its extra advance is
         // independent of paragraph spacing, which take overrides still own.
@@ -626,7 +625,7 @@ internal sealed partial class DocxLayoutEngine
         for (int lineIndex = 0; lineIndex < heights.Length; lineIndex++)
         {
             DocxTextLineLayout line = storyLayout.TextLines[lineIndex];
-            heights[lineIndex] = ResolveStoryTextLineBoxHeight(line, ownedAfterSpacings?[lineIndex]);
+            heights[lineIndex] = ResolveStoryTextLineBoxHeight(line, ReadRelatedStoryAfterSpacing(line));
             if (pictureFrames is not null && TryGetSourceLineOwner(line.SourceBlockIndex, line.SourceParagraphIndex,
                 line.SourceLineIndex, out var key) && pictureFrames.TryGetValue(key, out double pictureHeight))
             {
@@ -654,23 +653,15 @@ internal sealed partial class DocxLayoutEngine
         return Math.Max(0d, boxHeight) + Math.Max(0d, after) + Math.Max(0d, beforeSpacing);
     }
 
-    private static double[] GetStoryLineAfterSpacings(DocxRelatedStoryLayout storyLayout, bool deferParagraphAfter = false)
+    private static double ReadRelatedStoryAfterSpacing(DocxTextLineLayout line) =>
+        Math.Max(0d, line.RelatedStoryAfterSpacing ?? line.ParagraphAfterSpacing ?? line.PendingAfterSpacing ?? 0d);
+
+    private static double[] GetStoryLineAfterSpacings(DocxRelatedStoryLayout storyLayout)
     {
         double[] afters = new double[storyLayout.TextLines.Count];
         for (int lineIndex = 0; lineIndex < afters.Length; lineIndex++)
         {
-            DocxTextLineLayout line = storyLayout.TextLines[lineIndex];
-            afters[lineIndex] = Math.Max(0d, line.ParagraphAfterSpacing ?? line.PendingAfterSpacing ?? 0d);
-        }
-
-        if (deferParagraphAfter && afters.Length != 0)
-        {
-            // Qualified plain document-end flow owns one source paragraph. Its
-            // after-space metadata lives on the first line, but its charge belongs
-            // at the end, both when checking a head and placing its continuations.
-            double paragraphAfter = afters[0];
-            afters[0] = 0d;
-            afters[^1] = paragraphAfter;
+            afters[lineIndex] = ReadRelatedStoryAfterSpacing(storyLayout.TextLines[lineIndex]);
         }
         return afters;
     }
@@ -796,7 +787,7 @@ internal sealed partial class DocxLayoutEngine
         // merely because its full trailing paragraph space does not fit.
         notes[^1] = final with { StoryLayout = final.StoryLayout with
         {
-            TextLines = [line with { ParagraphAfterSpacing = after - trim }],
+            TextLines = [line with { ParagraphAfterSpacing = after - trim, RelatedStoryAfterSpacing = after - trim }],
             ContentHeight = final.StoryLayout.ContentHeight - trim
         }};
     }
@@ -933,9 +924,8 @@ internal sealed partial class DocxLayoutEngine
             return;
         }
 
-        double[] lineAfters = GetStoryLineAfterSpacings(storyLayout, deferParagraphAfter: plainDocumentEndnoteFlow);
-        double[] lineBoxes = GetStoryTextLineBoxHeights(storyLayout,
-            plainDocumentEndnoteFlow ? lineAfters : null);
+        double[] lineAfters = GetStoryLineAfterSpacings(storyLayout);
+        double[] lineBoxes = GetStoryTextLineBoxHeights(storyLayout);
         int lineIndex = 0;
         double consumedHeight = 0d;
         bool physicalFootnoteFrame = frameBottom is not null && storyLayout.Story.Kind == DocxRelatedStoryKind.Footnote;

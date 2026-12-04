@@ -15828,6 +15828,7 @@
     "DocxInlineCompositionNormalNoteMathSurvivesRunSplittingAndContinuation"
   ],
   "docx-note-batch-seating": [
+    "=DocxNoteContinuationKeepsAfterSpacingWithItsLastLine",
     "DocxInlineCompositionTableNoteReferencesKeepIndependentWordPages",
     "PortableRenderingTableNoteReferencesRetainSourceOrderAndTargets",
     "DocxTableAnchoredFootnoteSharesBodyPages",

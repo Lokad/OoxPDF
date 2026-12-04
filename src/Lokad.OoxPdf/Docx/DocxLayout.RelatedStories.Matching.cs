@@ -282,8 +282,8 @@ internal sealed partial class DocxLayoutEngine
         if (!allowPartialHead) return fallbackTop;
         bottom = ResolveFootnoteOccupiedTop(page, placedStories, measurer, printScale);
         DocxRelatedStoryLayout first = endnotes[0];
-        double[] afters = GetStoryLineAfterSpacings(first, deferParagraphAfter: true);
-        double[] boxes = GetStoryTextLineBoxHeights(first, afters);
+        double[] afters = GetStoryLineAfterSpacings(first);
+        double[] boxes = GetStoryTextLineBoxHeights(first);
         // Placement starts the separator at cursorTop + the shared gap.
         // Admission must use that same origin; subtracting the gap here
         // reserves it twice and can defer a two-line head that placement fits.

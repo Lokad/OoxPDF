@@ -149,6 +149,8 @@ internal sealed record DocxTextLineLayout(
     // Measurement alone does not opt a cell into body hyperlink painting or a
     // qualified minimum-leading correction. Translations preserve this slot.
     public DocxOccupiedLineBox? OccupiedLineBox { get; init; }
+    // A related paragraph charges its after-space on its final measured line.
+    public double? RelatedStoryAfterSpacing { get; init; }
     public bool UsesUniformBodyTypographicBaseline { get; init; }
     public double? InlineObjectEndOffsetX { get; init; }
     // Both fragments share a baseline, but their links cannot bridge the picture.

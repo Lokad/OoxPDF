@@ -450,7 +450,8 @@ internal sealed partial class DocxLayoutEngine
                 ParagraphAfterSpacing: firstLine ? spacingProfile.ParagraphAfterSpacing : null,
                 ContextualSpacingSuppressed: firstLine ? spacingProfile.ContextualSpacingSuppressed : null,
                 SourceParagraph: paragraph, EmitsTerminalParagraphMark: false)
-            { ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, continuesShading, 0d, bodyWidth, lineShape.X,
+            { RelatedStoryAfterSpacing = lineIndex == lines.Length - 1 ? spacingProfile.ParagraphAfterSpacing : 0d,
+                ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, continuesShading, 0d, bodyWidth, lineShape.X,
                 baselineOffset + extraAbove, lineHeight + extraAbove, fixedScale,
                 lineIndex == lines.Length - 1 ? spacingProfile.ParagraphAfterSpacing : 0d,
                 lineIndex == 0 ? beforeSpacing : 0d) });
