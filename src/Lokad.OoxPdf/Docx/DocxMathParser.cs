@@ -280,7 +280,7 @@ internal static partial class DocxMathParser
             // The Word oMath flag affects paragraph marks. Math controls do not own one.
             "noProof" or "webHidden" or "oMath" => HasBooleanValue(value),
             "outline" or "shadow" or "emboss" or "imprint" or "strike" or "dstrike" or "rtl" or "cs" or
-                "snapToGrid" or "specVanish" => OoxBoolean.IsOff(value),
+                "snapToGrid" or "vanish" or "specVanish" => OoxBoolean.IsOff(value),
             "effect" or "em" or "u" or "highlight" => value == "none",
             "bdr" => value is "none" or "nil",
             "shd" => value == "nil",

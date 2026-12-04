@@ -314,7 +314,8 @@ internal static partial class PortableRenderingTests
         CheckComposedMathRunContent("x+2", (numerators, w, m) =>
         {
             XElement[] arguments = numerators.Select(numerator => numerator.Parent!.Parent!).ToArray();
-            arguments[0].Add(new XElement(m + "ctrlPr"));
+            arguments[0].Add(new XElement(m + "ctrlPr",
+                new XElement(w + "rPr", new XElement(w + "vanish", new XAttribute(w + "val", "0")))));
             arguments[1].Add(new XElement(m + "ctrlPr",
                 new XElement(w + "rPr", new XElement(w + "noProof"),
                     new XElement(w + "dstrike", new XAttribute(w + "val", "false")))));
