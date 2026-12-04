@@ -273,6 +273,8 @@ internal sealed partial class DocxRenderer
         PdfGraphicsBuilder graphics,
         DocxFontResources fontResources,
         DocxMarkupContext markupContext,
+        DocxPageNumber pageNumber,
+        int pageCount,
         CancellationToken cancellationToken)
     {
         DocxOccupiedLineBox? fillLineBox = TryResolveBodyCommentLineBoxes(line, paragraph, fontResources,
@@ -346,8 +348,10 @@ internal sealed partial class DocxRenderer
                 RenderWordCompatibleCommentRangeMarker(startX, endX, baselineY, graphics, CommentAuthorFillRgb(authorSlot), CommentAuthorStrokeRgb(authorSlot), above, below,
                     usesExactFrame: DocxInlineLineGeometry.TryGetExactBodyLineBox(line, out _), fillRectangle: fill, glyphRectangle: glyphs,
                     selection: (line, range, emissionXOffset), cancellationToken: cancellationToken,
-                    drawStartBracket: firstPart && OwnsCommentTextEndpoint(paragraph, range, line, closing: false, cancellationToken),
-                    drawEndBracket: lastPart && OwnsCommentTextEndpoint(paragraph, range, line, closing: true, cancellationToken));
+                    drawStartBracket: firstPart && OwnsCommentTextEndpoint(paragraph, range, line, pageNumber, pageCount,
+                        closing: false, cancellationToken),
+                    drawEndBracket: lastPart && OwnsCommentTextEndpoint(paragraph, range, line, pageNumber, pageCount,
+                        closing: true, cancellationToken));
                 return true;
             }
             return false;

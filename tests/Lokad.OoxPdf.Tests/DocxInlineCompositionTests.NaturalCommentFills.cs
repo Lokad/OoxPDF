@@ -128,6 +128,18 @@ internal static partial class DocxInlineCompositionTests
             ink.Y + ink.Height <= box.Y + box.Height + .02d;
     }
 
+    public static void DocxWrappedMixedCommentClosesAtGeneratedPageField()
+    {
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.AllMarkup;
+        var source = ReadMutation("Composition/composed-static-cell-report", mode, false, false, (_, _, _) => { });
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+            OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+        var pages = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+        TestAssert.Equal(2, pages.Sum(page => DocxTests.CountWordCompatibleCommentRangeBrackets(page.Content)));
+        TestAssert.True(DocxTests.CountWordCompatibleCommentRangeFills(pages[0].Content) > 2,
+            "The wrapped picture and equation selection retains the fills around the generated page value.");
+    }
+
     private static IEnumerable<PdfRectangle> ReadNaturalCommentFillRectangles(string content)
     {
         foreach (Match block in Regex.Matches(content,

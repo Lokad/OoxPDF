@@ -14,18 +14,20 @@ namespace Lokad.OoxPdf.Docx;
 internal sealed partial class DocxRenderer
 {
     private static bool OwnsCommentTextEndpoint(DocxParagraph paragraph, DocxCommentRange range,
-        DocxTextLineLayout line, bool closing, CancellationToken token)
+        DocxTextLineLayout line, DocxPageNumber pageNumber, int pageCount, bool closing, CancellationToken token)
     {
         // A selected run or inline item can wrap. Its endpoint belongs to the
         // fragment containing the first/last visible source character.
-        var endpoint = ResolveCommentTextEndpoint(paragraph, range, closing, token);
+        var endpoint = ResolveCommentTextEndpoint(paragraph, range, line.InlineFrame is not null,
+            pageNumber, pageCount, closing, token);
         return endpoint is not { } source || line.Segments.Any(segment =>
             segment.SourceTextRunIndex == source.Run && segment.SourceTextOffsetInRun <= source.Offset &&
             source.Offset - segment.SourceTextOffsetInRun < segment.Text.Length);
     }
 
     private static (int Run, int Offset)? ResolveCommentTextEndpoint(DocxParagraph paragraph,
-        DocxCommentRange range, bool closing, CancellationToken token)
+        DocxCommentRange range, bool hasOrderedFrame, DocxPageNumber pageNumber, int pageCount, bool closing,
+        CancellationToken token)
     {
         if (range.StartInlineItemIndex is int first && range.EndInlineItemIndex is int end &&
             paragraph.InlineContent is { } items)
@@ -37,12 +39,18 @@ internal sealed partial class DocxRenderer
                 switch (items[closing ? end - step - 1 : first + step])
                 {
                     case DocxInlineText text when IsLiteral(text.Run):
-                        if (FindCharacter(text.Run, text.Start, text.Length) is { } source) return source;
+                        if (FindCharacter(text.Run, text.Run.Text.AsSpan(text.Start, text.Length), text.Start) is { } source)
+                            return source;
                         break;
                     case DocxInlineText text when text.Run.EffectiveProperties.Hidden:
                     case DocxInlineTab:
                     case DocxInlineBreak:
                         break;
+                    case DocxInlineText text when hasOrderedFrame && text.Run.SourceRunIndex >= 0 && text.Run.FieldKind is not null:
+                        // Ordered layout measures the expanded counter at the
+                        // placeholder's source offset.
+                        return DocxFieldText.TryResolve(text.Run, text.Run.Text.Substring(text.Start, text.Length),
+                            pageNumber, pageCount, out string value) ? FindCharacter(text.Run, value, text.Start) : null;
                     default:
                         // An object or generated value needs its own placed
                         // endpoint. Keep the existing bracket in that case.
@@ -66,19 +74,19 @@ internal sealed partial class DocxRenderer
             int through = run.SourceRunIndex == lastRun ? Math.Clamp(lastOffset - run.SourceTextOffsetInRun, 0, run.Text.Length) : run.Text.Length;
             if (through <= from) continue;
             if (!IsLiteral(run)) return null;
-            if (FindCharacter(run, from, through - from) is { } source) return source;
+            if (FindCharacter(run, run.Text.AsSpan(from, through - from), from) is { } source) return source;
         }
         return null;
 
-        (int Run, int Offset)? FindCharacter(DocxTextRun run, int start, int count)
+        (int Run, int Offset)? FindCharacter(DocxTextRun run, ReadOnlySpan<char> text, int start)
         {
-            for (int step = 0; step < count; step++)
+            for (int step = 0; step < text.Length; step++)
             {
                 if ((step & 1023) == 0) token.ThrowIfCancellationRequested();
-                int offset = closing ? start + count - step - 1 : start + step;
-                char character = run.Text[offset];
+                int offset = closing ? text.Length - step - 1 : step;
+                char character = text[offset];
                 if (!char.IsWhiteSpace(character) && !char.IsControl(character) && character != '\u00ad')
-                    return (run.SourceRunIndex, run.SourceTextOffsetInRun + offset);
+                    return (run.SourceRunIndex, run.SourceTextOffsetInRun + start + offset);
             }
             return null;
         }

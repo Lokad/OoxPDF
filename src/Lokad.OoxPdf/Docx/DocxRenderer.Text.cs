@@ -608,7 +608,7 @@ internal sealed partial class DocxRenderer
             PaintMath(math, line.X, line.BaselineY, line.MathScale, graphics, markupContext, cancellationToken, background);
             return false;
         }
-        RenderMarkupIndicators(line, graphics, fontResources, markupContext, cancellationToken);
+        RenderMarkupIndicators(line, graphics, fontResources, markupContext, pageNumber, pageCount, cancellationToken);
         bool hasInkBelow = false;
         foreach (DocxTextEmissionSegment segment in CreateTextEmissionSegments(
             line,
@@ -644,6 +644,8 @@ internal sealed partial class DocxRenderer
         PdfGraphicsBuilder graphics,
         DocxFontResources fontResources,
         DocxMarkupContext markupContext,
+        DocxPageNumber pageNumber,
+        int pageCount,
         CancellationToken cancellationToken)
     {
         if (!markupContext.DrawsChangeBars && !markupContext.DrawsCommentMarkers)
@@ -678,7 +680,8 @@ internal sealed partial class DocxRenderer
         {
             if (UsesWordCompatibleAllMarkupTextProfile(markupContext))
             {
-                RenderWordCompatibleCommentRangeMarkers(line, paragraph, graphics, fontResources, markupContext, cancellationToken);
+                RenderWordCompatibleCommentRangeMarkers(line, paragraph, graphics, fontResources, markupContext,
+                    pageNumber, pageCount, cancellationToken);
                 return;
             }
 

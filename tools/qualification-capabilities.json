@@ -3769,6 +3769,7 @@
   ],
   "docx-math-comment-ranges": [
     "=DocxMixedCommentFillKeepsPictureAndFormulaGeometry",
+    "=DocxWrappedMixedCommentClosesAtGeneratedPageField",
     "DocxMathComments",
     "DocxMathCommentBoundaries",
     "DocxInlineCompositionComments",
