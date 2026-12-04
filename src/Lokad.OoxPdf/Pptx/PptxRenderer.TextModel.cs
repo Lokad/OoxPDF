@@ -265,7 +265,7 @@ internal sealed partial class PptxRenderer
 
         double transformRotation = bodyProperties.Upright
             ? 0d
-            : bodyProperties.RotationDegrees ?? DefaultShapeTextRotationDegrees(bounds.Value);
+            : DefaultShapeTextRotationDegrees(bounds.Value) + (bodyProperties.RotationDegrees ?? 0d);
         double textRotationDegrees = transformRotation + orientationRotation;
 
         // Vertical text wraps and centers against the top/bottom insets: the flow column

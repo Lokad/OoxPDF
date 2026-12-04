@@ -294,41 +294,50 @@ internal static class PptxTypographyTests
         TestAssert.True(!Regex.IsMatch(pdf, @"-1\s+-?0\s+-?0\s+-1\s+[0-9.]+\s+[0-9.]+\s+cm"), "Flipped rotated text should not be rendered upside down.");
     }
 
-    public static void PptxSyntheticBodyPrRotationOverridesShapeTextTransform()
+    public static void PptxSyntheticBodyPrRotationAddsToShapeTextTransform()
     {
-        string arial = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "arial.ttf");
-        if (!File.Exists(arial))
+        const string label = "Rotated text";
+        const int shapeRotation = 1800000;
+        foreach (int bodyRotation in new[] { 0, -shapeRotation, 900000 })
         {
-            TestAssert.Skip("Environmental precondition not met: (!File.Exists(arial))");
+            PdfPage combined = Render(shapeRotation, bodyRotation);
+            PdfPage equivalent = Render(shapeRotation + bodyRotation, null);
+            TestAssert.Equal(equivalent.Content, combined.Content);
+            TestAssert.Equal(label.Count(character => !char.IsWhiteSpace(character)),
+                PortableRenderingTests.ReadPaintedSourceLabel(combined, label).Count);
         }
 
-        string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>
+        static PdfPage Render(int shapeAngle, int? bodyAngle)
         {
-            ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
-            ["_rels/.rels"] = PptxTests.PackageRelationship(),
-            ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
-            ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
-            ["ppt/slides/slide1.xml"] = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-                  <p:cSld><p:spTree><p:sp>
-                    <p:spPr><a:xfrm rot="10800000" flipV="1"><a:off x="914400" y="914400"/><a:ext cx="3657600" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
-                    <p:txBody>
-                      <a:bodyPr rot="0" lIns="0" rIns="0" tIns="0" bIns="0" anchor="ctr"/>
-                      <a:lstStyle/>
-                      <a:p><a:r><a:rPr sz="2400"><a:latin typeface="Arial"/></a:rPr><a:t>Readable text</a:t></a:r></a:p>
-                    </p:txBody>
-                  </p:sp></p:spTree></p:cSld>
-                </p:sld>
-                """
-        });
-        string output = Path.ChangeExtension(Path.GetTempFileName(), ".pdf");
-
-        OoxPdfConverter.Convert(input, output);
-
-        string pdf = File.ReadAllText(output, Encoding.ASCII);
-        TestAssert.Contains("0052", pdf);
-        TestAssert.True(!Regex.IsMatch(pdf, @"0\s+-1\s+1\s+0\s+[0-9.]+\s+[0-9.]+\s+cm"), "Explicit bodyPr rotation should override the shape text rotation.");
+            string shapeRotationValue = shapeAngle.ToString(CultureInfo.InvariantCulture);
+            string bodyRotationAttribute = bodyAngle is int angle
+                ? $" rot=\"{angle.ToString(CultureInfo.InvariantCulture)}\"" : "";
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
+                ["_rels/.rels"] = PptxTests.PackageRelationship(),
+                ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
+                ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
+                ["ppt/slides/slide1.xml"] = $$"""
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                      <p:cSld><p:spTree><p:sp>
+                        <p:spPr><a:xfrm rot="{{shapeRotationValue}}"><a:off x="2743200" y="1828800"/><a:ext cx="3657600" cy="914400"/></a:xfrm>
+                          <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>
+                        <p:txBody>
+                          <a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0" anchor="t"{{bodyRotationAttribute}}/>
+                          <a:lstStyle/>
+                          <a:p><a:r><a:rPr sz="2400"><a:latin typeface="Arial"/></a:rPr><a:t>{{label}}</a:t></a:r></a:p>
+                        </p:txBody>
+                      </p:sp></p:spTree></p:cSld>
+                    </p:sld>
+                    """
+            });
+            using var package = OoxPackage.Open(input, default);
+            var document = new PptxReader().Read(package, default);
+            return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+        }
     }
 
     public static void PptxSyntheticTextOrientationVariantsProduceTransforms()
