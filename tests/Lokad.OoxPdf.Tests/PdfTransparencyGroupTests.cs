@@ -267,28 +267,7 @@ internal static class PdfTransparencyGroupTests
     }
 
     public static void TransparencyGroupsStreamingStagingReleasesEarlierPayloadOwners() =>
-        TransparencyGroupsStreamingStagingReleasesEarlierPayloadOwnersAsync().GetAwaiter().GetResult();
-
-    private static async Task TransparencyGroupsStreamingStagingReleasesEarlierPayloadOwnersAsync()
-    {
-        WeakReference? earlier = null;
-        IEnumerable<PdfPage> Pages()
-        {
-            yield return WeakGroupPage(out earlier);
-            yield return new PdfPage(100, 100, "0 g\n");
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-            TestAssert.True(earlier is { IsAlive: false }, "Staging must release earlier source groups and their content strings.");
-            yield return new PdfPage(100, 100, "0 g\n");
-        }
-        await using PdfStagedDocument staged = await PdfDocumentWriter.ProduceStagedPagesAsync(AsyncEnumerable.ToAsyncEnumerable<PdfPage>(Pages()), new OoxConversionLimits { MaxResidentPageContentBytesPerConversion = 0 }, null, CancellationToken.None, temporaryStorage: new OoxPdfFileTemporaryStorage(Path.GetTempPath()));
-        TestAssert.Equal(3, staged.Pages.Count);
-        TestAssert.Equal(1, staged.GroupEntries.Count);
-        using var output = new MemoryStream();
-        await PdfDocumentWriter.EmitStagedAsync(output, staged, CancellationToken.None);
-        TestAssert.Contains("/Subtype /Form", Encoding.ASCII.GetString(output.ToArray()));
-    }
+        AssertStreamingStagingReleasesEarlierFormAsync(WeakGroupPage, "/Subtype /Form").GetAwaiter().GetResult();
 
     public static void TransparencyGroupsResolveEqualNamesInIndependentNamespaces()
     {
@@ -370,8 +349,11 @@ internal static class PdfTransparencyGroupTests
         TestAssert.Equal(1, staged.GroupEntries.Count);
         TestAssert.True(staged.Staging.SpilledBytes > 65_536, "Large vector masks must spill through the shared content store.");
         TestAssert.Equal(string.Empty, staged.Pages.Single().Content);
-        TestAssert.Equal(string.Empty, staged.GroupEntries.Keys.Single().Content);
-        TestAssert.Equal("Tr1", staged.Pages.Single().ExtGStates.Single().LuminosityGroupName!);
+        var binding = staged.Pages.Single().Groups.Single();
+        TestAssert.Equal(string.Empty, binding.Group.Content);
+        TestAssert.True(!ReferenceEquals(page.Groups.Single().Group, binding.Group), "The staged mask binding must use a detached Form descriptor.");
+        TestAssert.True(staged.GroupEntries.ContainsKey(binding.Group), "The staged mask binding must resolve to the persisted Form entry.");
+        TestAssert.Equal(binding.ResourceName, staged.Pages.Single().ExtGStates.Single().LuminosityGroupName!);
         using var output = new MemoryStream();
         await PdfDocumentWriter.EmitStagedAsync(output, staged, CancellationToken.None);
         TestAssert.True(resident.AsSpan().SequenceEqual(output.ToArray()), "Spilled mask references and content must retain bytes.");
@@ -401,25 +383,7 @@ internal static class PdfTransparencyGroupTests
     }
 
     public static void VectorSoftMasksReleaseEarlierPayloadOwnersDuringStreamingStaging() =>
-        VectorSoftMasksReleaseEarlierPayloadOwnersDuringStreamingStagingAsync().GetAwaiter().GetResult();
-
-    private static async Task VectorSoftMasksReleaseEarlierPayloadOwnersDuringStreamingStagingAsync()
-    {
-        WeakReference? earlier = null;
-        IEnumerable<PdfPage> Pages()
-        {
-            yield return WeakMaskPage(out earlier);
-            yield return new PdfPage(100, 100, "0 g\n");
-            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
-            TestAssert.True(earlier is { IsAlive: false }, "Mask graphics-state bindings must not retain earlier source Form payloads.");
-            yield return new PdfPage(100, 100, "0 g\n");
-        }
-        await using PdfStagedDocument staged = await PdfDocumentWriter.ProduceStagedPagesAsync(AsyncEnumerable.ToAsyncEnumerable<PdfPage>(Pages()), new OoxConversionLimits { MaxResidentPageContentBytesPerConversion = 0 }, null, CancellationToken.None, temporaryStorage: new OoxPdfFileTemporaryStorage(Path.GetTempPath()));
-        TestAssert.Equal(1, staged.GroupEntries.Count);
-        using var output = new MemoryStream();
-        await PdfDocumentWriter.EmitStagedAsync(output, staged, CancellationToken.None);
-        TestAssert.Contains("/S /Luminosity", Encoding.ASCII.GetString(output.ToArray()));
-    }
+        AssertStreamingStagingReleasesEarlierFormAsync(WeakMaskPage, "/S /Luminosity").GetAwaiter().GetResult();
 
     public static void VectorSoftMasksRetainExactOutputAdmissionAndCancellationCleanup()
     {
@@ -611,23 +575,61 @@ internal static class PdfTransparencyGroupTests
     }
 
     public static void ShadingPatternsReleaseEarlierFormPayloadOwners() =>
-        ShadingPatternsReleaseEarlierFormPayloadOwnersAsync().GetAwaiter().GetResult();
+        AssertStreamingStagingReleasesEarlierFormAsync(WeakPatternPage, "/PatternType 2").GetAwaiter().GetResult();
 
-    private static async Task ShadingPatternsReleaseEarlierFormPayloadOwnersAsync()
+    private delegate PdfPage WeakFormPageFactory(out WeakReference owner);
+
+    private static async Task AssertStreamingStagingReleasesEarlierFormAsync(WeakFormPageFactory createPage, string resourceMarker)
     {
         WeakReference? earlier = null;
-        IEnumerable<PdfPage> Pages()
+        bool reachedPause = false;
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<PdfPage> Pages()
         {
-            yield return WeakPatternPage(out earlier);
+            yield return createPage(out earlier);
             yield return new PdfPage(100, 100, "0 g\n");
-            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
-            TestAssert.True(earlier is { IsAlive: false }, "Pattern metadata must not retain earlier source Forms.");
+            reachedPause = true;
+            await resume.Task.ConfigureAwait(false);
             yield return new PdfPage(100, 100, "0 g\n");
         }
-        await using var staged = await PdfDocumentWriter.ProduceStagedPagesAsync(AsyncEnumerable.ToAsyncEnumerable<PdfPage>(Pages()), new OoxConversionLimits { MaxResidentPageContentBytesPerConversion = 0 }, null, CancellationToken.None, temporaryStorage: new OoxPdfFileTemporaryStorage(Path.GetTempPath()));
+
+        // The stream completes I/O inline. The producer's pause is the first
+        // suspension, so collection runs after the earlier staging frames unwind.
+        var pending = PdfDocumentWriter.ProduceStagedPagesAsync(Pages(),
+            new OoxConversionLimits { MaxResidentPageContentBytesPerConversion = 0 }, null, CancellationToken.None,
+            temporaryStorage: new InlineSpillStorage());
+        bool paused = reachedPause && !pending.IsCompleted;
+        bool released;
+        try
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            released = earlier is { IsAlive: false };
+        }
+        finally
+        {
+            resume.SetResult();
+        }
+
+        await using PdfStagedDocument staged = await pending;
+        TestAssert.True(paused, "Staging must be suspended at the producer boundary before the lifetime check.");
+        TestAssert.True(released, $"Staging {resourceMarker} must release the earlier source Form before the next page.");
+        TestAssert.Equal(3, staged.Pages.Count);
+        TestAssert.Equal(1, staged.GroupEntries.Count);
+        TestAssert.True(staged.Staging.SpilledBytes > 65_536, "The earlier Form must pass through the spill store.");
         using var output = new MemoryStream();
         await PdfDocumentWriter.EmitStagedAsync(output, staged, CancellationToken.None);
-        TestAssert.Equal(1, Count(Encoding.ASCII.GetString(output.ToArray()), "/PatternType 2"));
+        TestAssert.Equal(1, Count(Encoding.ASCII.GetString(output.ToArray()), resourceMarker));
+    }
+
+    private sealed class InlineSpillStorage : IOoxPdfTemporaryStorage
+    {
+        public ValueTask<Stream> CreateAsync(IMemoryBudget? memoryBudget, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult<Stream>(new MemoryStream());
+        }
     }
 
     private static PdfShadingPattern StrokePattern(double scale = 100) => new(
