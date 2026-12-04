@@ -835,7 +835,7 @@ internal sealed partial class DocxLayoutEngine
         {
             token.ThrowIfCancellationRequested();
             var page = pages[pageIndex];
-            foreach (var (line, _) in DocxTableCellClipGeometry.EnumerateBodyLines(page, token, includeDrawingFrames: true))
+            foreach (var (line, _) in DocxTableCellClipGeometry.EnumerateBodyLines(page.Items, token, includeDrawingFrames: true))
                 AddDrawingTextFrames(frames, page, pageIndex, line, token);
         }
         return frames;

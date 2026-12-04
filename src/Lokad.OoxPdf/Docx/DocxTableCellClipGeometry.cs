@@ -77,13 +77,11 @@ internal static class DocxTableCellClipGeometry
             Width = contentClip.Width + strokeWidth, Height = contentClip.Height + strokeWidth };
     }
 
-    // Numbering can use a cell only through its complete measured, painted line
-    // frame. Missing measurements, merged ownership and clipped lines keep the
-    // existing fallback; typography callers do not acquire this broader scope.
+    // Enumerate measured line frames within each supplied body item and its cell clips.
     internal static IEnumerable<(DocxTextLineLayout Line, DocxTableCellClipSnapshot? Clip)> EnumerateBodyLines(
-        DocxLayoutPage page, CancellationToken token, bool includeDrawingFrames = false)
+        IEnumerable<DocxLayoutItem> items, CancellationToken token, bool includeDrawingFrames = false)
     {
-        foreach (var item in page.Items)
+        foreach (var item in items)
         {
             token.ThrowIfCancellationRequested();
             if (item is DocxTextLineLayout line) yield return (line, null);

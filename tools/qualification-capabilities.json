@@ -4053,6 +4053,7 @@
     "DocxPageFootnoteNumbersKeepExcludedSettingsAndStories",
     "DocxPageFootnoteNumbersUseCompleteCellOwnershipAndKeepTypographyScope",
     "DocxPageFootnoteNumbersKeepEndnoteOwnersIndependent",
+    "DocxPageFootnoteNumbersUseTheOriginalHeadingPlacement",
     "DocxPageFootnoteNumbersRenderLabelsAndDistinctDestinationsTogether",
     "DocxMultipleFootnoteNumbersRestartEachSourceMarkerAndKeepLayoutScope",
     "DocxMultipleFootnoteOwnersRejectMissingAndDuplicateSegments",

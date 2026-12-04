@@ -37,7 +37,7 @@ internal static partial class DocxInlineCompositionTests
             {
                 var paragraph = paragraphs.Single(item => item.InlineReferences.Any(reference => reference.Id == note.StoryLayout.Story.Id));
                 var reference = paragraph.InlineReferences.Single(item => item.Id == note.StoryLayout.Story.Id);
-                TestAssert.True(DocxTableCellClipGeometry.EnumerateBodyLines(layout.Pages[page], default).Any(item =>
+                TestAssert.True(DocxTableCellClipGeometry.EnumerateBodyLines(layout.Pages[page].Items, default).Any(item =>
                     ReferenceEquals(item.Line.SourceParagraph, paragraph) && item.Line.Segments.Any(segment =>
                         segment.SourceTextRunIndex == reference.SourceRunIndex && segment.SourceTextOffsetInRun <= reference.TextOffsetInRun &&
                         reference.TextOffsetInRun < (long)segment.SourceTextOffsetInRun + segment.Text.Length)),

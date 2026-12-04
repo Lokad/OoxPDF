@@ -239,7 +239,10 @@ internal static class DocxPageFootnoteNumbering
             if (page.ColumnFrames.Count > 1 || !forNumbering &&
                 (page.StaticTextLines.Count != 0 || page.StaticInlineImages.Count != 0 ||
                  page.StaticTableRows.Count != 0 || page.StaticInlineTextBoxes.Count != 0)) return false;
-            var owners = forNumbering ? DocxTableCellClipGeometry.EnumerateBodyLines(page, cancellationToken)
+            // Repeated headings paint the original marker and retain its target.
+            // Only the source placement can own a new page's counter.
+            var owners = forNumbering ? DocxTableCellClipGeometry.EnumerateBodyLines(
+                    page.Items.Where(static item => item is not DocxTableRowLayout { IsRepeatedHeader: true }), cancellationToken)
                 : page.Items.OfType<DocxTextLineLayout>().Select(line => (Line: line, Clip: (DocxTableCellClipSnapshot?)null));
             foreach (var owner in owners)
             {

@@ -154,6 +154,34 @@ internal static partial class DocxPageFootnoteNumberingTests
             "The numbered layout preserves the measured active owners and pages.");
     }
 
+    public static void DocxPageFootnoteNumbersUseTheOriginalHeadingPlacement()
+    {
+        var source = ReadFixture(format: "decimalZero", start: 9, modify: (xml, _, _) =>
+        {
+            XElement paragraph = xml.Descendants(Word + "p").First();
+            paragraph.ReplaceWith(new XElement(Word + "tbl", new XElement(Word + "tr",
+                new XElement(Word + "trPr", new XElement(Word + "tblHeader")), new XElement(Word + "tc", paragraph))));
+        });
+        var layout = CreateLayout(source);
+        TestAssert.Equal(2, layout.Pages.Count);
+        var heading = layout.Pages[0].Items.OfType<DocxTableRowLayout>().Single();
+        TestAssert.True(heading.IsHeader && !heading.IsRepeatedHeader, "The initial row owns the heading.");
+
+        DocxLayout WithSecondPlacement(DocxTableRowLayout row)
+            => layout with { Pages = [layout.Pages[0], layout.Pages[1] with { Items = [row, .. layout.Pages[1].Items] }] };
+
+        var repeated = WithSecondPlacement(heading with { IsRepeatedHeader = true });
+        TestAssert.True(DocxPageFootnoteNumbering.TryCreateDocument(source, repeated, out var numbered, out var pages,
+            allowWrappedBody: true, ownerScope: DocxFootnoteOwnerScope.AllSourceReferences),
+            "The repeated heading does not claim another owner for the first page's footnote.");
+        TestAssert.Equal("1,1,2,2", string.Join(',', new[] { "37", "4", "73", "8" }.Select(id => pages[id])));
+        TestAssert.Equal("09,10,09,10", string.Join(',', DocxBlockTraversal.EnumerateBodyParagraphs(numbered)
+            .SelectMany(paragraph => paragraph.InlineReferences).Select(reference => reference.DisplayText)));
+        TestAssert.True(!DocxPageFootnoteNumbering.TryCreateDocument(source, WithSecondPlacement(heading), out _, out _,
+            allowWrappedBody: true, ownerScope: DocxFootnoteOwnerScope.AllSourceReferences),
+            "Two ordinary paint placements of one marker remain ambiguous.");
+    }
+
     public static void DocxPageFootnoteNumbersKeepEndnoteOwnersIndependent()
     {
         string fixture = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "note-nav-endnote-body.docx");
