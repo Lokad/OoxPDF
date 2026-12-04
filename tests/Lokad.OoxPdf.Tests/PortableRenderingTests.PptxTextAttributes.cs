@@ -119,6 +119,37 @@ internal static partial class PortableRenderingTests
         });
     }
 
+    public static void PptxNoWrapTokenKeepsCompleteCaptionInClippedFrame()
+    {
+        const string fixture = "pptx-ladder-04-square-wrap-small-plain.pptx";
+        const string caption = "Small plain wrapping text inside compact frame";
+        PdfPage literal = Render("none");
+        PdfPage padded = Render(" \tnone\n ");
+        TestAssert.Equal(literal.Content, padded.Content);
+        var glyphs = ReadPaintedSourceLabel(padded, caption);
+        TestAssert.True(glyphs.All(glyph => glyph.Origin.Y == glyphs[0].Origin.Y) &&
+            glyphs[^1].Ink.X > 172d, "The full caption paints on one line past the right edge of its shape.");
+
+        PdfPage square = Render("square");
+        TestAssert.Equal(square.Content, Render(null).Content);
+        TestAssert.Equal(square.Content, Render("\u00A0none\u00A0").Content);
+        ReadPaintedSourceLabel(square, "Small plain");
+        string wrappedText = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(square).Select(show => show.Text));
+        TestAssert.DoesNotContain("frame", wrappedText);
+
+        static PdfPage Render(string? wrap) => RenderPptxTextFixture(fixture, slide =>
+        {
+            XElement shape = slide.Descendants(PresentationNamespace + "sp").Single();
+            XElement extent = shape.Element(PresentationNamespace + "spPr")!.Element(DrawingNamespace + "xfrm")!
+                .Element(DrawingNamespace + "ext")!;
+            extent.SetAttributeValue("cx", 100 * 12700);
+            extent.SetAttributeValue("cy", 26 * 12700);
+            XElement body = shape.Descendants(DrawingNamespace + "bodyPr").Single();
+            body.SetAttributeValue("vertOverflow", "clip");
+            body.SetAttributeValue("wrap", wrap);
+        });
+    }
+
     public static void PptxInvalidParagraphLevelsKeepShapeAndCellContent()
     {
         foreach (bool table in new[] { false, true })

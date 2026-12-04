@@ -104,15 +104,11 @@ internal sealed partial class PptxRenderer
 
     private static PptxTextWrapMode ParseTextWrapMode(string? wrap)
     {
-        return wrap switch
-        {
-            null or "" => PptxTextWrapMode.Square,
-            "none" => PptxTextWrapMode.None,
-            "square" => PptxTextWrapMode.Square,
-            _ when wrap.Equals("none", StringComparison.OrdinalIgnoreCase) => PptxTextWrapMode.None,
-            _ when wrap.Equals("square", StringComparison.OrdinalIgnoreCase) => PptxTextWrapMode.Square,
-            _ => PptxTextWrapMode.Unknown
-        };
+        if (string.IsNullOrEmpty(wrap)) return PptxTextWrapMode.Square;
+        string? token = OoxXml.TrimXmlToken(wrap);
+        if (string.Equals(token, "none", StringComparison.OrdinalIgnoreCase)) return PptxTextWrapMode.None;
+        if (string.Equals(token, "square", StringComparison.OrdinalIgnoreCase)) return PptxTextWrapMode.Square;
+        return PptxTextWrapMode.Unknown;
     }
 
     internal static PptxTextVerticalOverflow ParseTextVerticalOverflow(string? overflow)
