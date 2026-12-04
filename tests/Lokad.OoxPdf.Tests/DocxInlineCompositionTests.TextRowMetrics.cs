@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
@@ -54,11 +55,14 @@ internal static partial class DocxInlineCompositionTests
     {
         var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (bool jpeg in new[] { false, true })
         {
             var renderer = new DocxRenderer(resolver, mode, CachedMathGeometry(mode));
             PdfPage fitting = Render(imageHeight: 18, separate: false).Single();
             AssertFractions(fitting, 2);
             TestAssert.Equal(18f, Picture(fitting).Transform.M22);
+            string expectedFilter = jpeg ? "/DCTDecode" : "/FlateDecode";
+            TestAssert.Equal(expectedFilter, fitting.Images.Single().Image.Filter);
 
             PdfPage[] separate = Render(imageHeight: 668, separate: true);
             PdfPage[] packed = Render(imageHeight: 668, separate: false);
@@ -71,7 +75,7 @@ internal static partial class DocxInlineCompositionTests
                 AssertFractions(pages[0], 1);
                 AssertFractions(pages[1], 0);
                 AssertFractions(pages[2], 1);
-                TestAssert.Equal(1, pages.Sum(page => page.Images.Count));
+                TestAssert.Equal(expectedFilter, pages.SelectMany(page => page.Images).Single().Image.Filter);
             }
             var picture = Picture(packed[1]);
             TestAssert.Equal(Picture(separate[1]).Transform, picture.Transform);
@@ -100,12 +104,24 @@ internal static partial class DocxInlineCompositionTests
                     XElement Text(string text) => new(w + "r",
                         new XElement(w + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), text));
                     XElement Break() => new(w + "r", new XElement(w + "br"));
-                }, diagnosticSink: diagnostics.Add);
+                }, diagnosticSink: diagnostics.Add, packageChange: jpeg ? UseJpeg : null);
                 var pages = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
                 TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != "DOCX_UNSUPPORTED_EQUATION"),
                     "A picture that exceeds the body frame does not invalidate fitting fractions on adjacent lines.");
                 return pages;
             }
+        }
+
+        static void UseJpeg(ZipArchive zip)
+        {
+            const string imagePart = "word/media/trend.png";
+            zip.GetEntry(imagePart)!.Delete();
+            using (var image = zip.CreateEntry(imagePart).Open())
+                image.Write(TestFixtures.CreateGrayscaleBaselineJpeg());
+
+            EditPart(zip, "[Content_Types].xml", types =>
+                types.Add(new XElement(types.Name.Namespace + "Override",
+                    new XAttribute("PartName", "/" + imagePart), new XAttribute("ContentType", "image/jpeg"))));
         }
 
         static DocxNoteClippingTests.PhysicalPaintFrame Picture(PdfPage page) =>

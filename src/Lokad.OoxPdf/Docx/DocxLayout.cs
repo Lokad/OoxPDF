@@ -2058,10 +2058,11 @@ internal sealed partial class DocxLayoutEngine
                         .Line.OccupiedHeight <= bodyHeight) return true;
 
                     // A standalone image can outgrow the body frame and still fit on fresh paper.
+                    // Its layout frame is independent of the image encoding.
                     // Let the existing overflow path advance and place that line without losing its siblings.
                     return page.ColumnFrames.Count == 1 && paragraphSpacingScale == 1d && line.ListLabelSegments.Count == 0 &&
                         line.Fragments is [{ Source: DocxInlinePicture { Image: var picture }, BaselineInset: var imageHeight }] &&
-                        picture is { ContentType: "image/png", Bytes.Length: > 0, RotationDegrees: 0d,
+                        picture is { Bytes.Length: > 0, RotationDegrees: 0d,
                             FlipHorizontal: false, FlipVertical: false, IsCroppedOut: false, Crop.IsEmpty: true, Fill.IsEmpty: true } &&
                         imageHeight > bodyHeight && imageHeight <= ResolvePageStartCursor();
                 }
