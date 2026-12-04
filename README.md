@@ -10,14 +10,20 @@ The documentation describes the **0.3.0** API. See the
 
 ## Usage
 
-Install a staged 0.3.0 package from the checkout’s local feed. Replace `<checkout>`
-with the absolute path to the checkout.
+Install from a configured feed that offers 0.3.0.
+
+```powershell
+dotnet add package Lokad.OoxPdf --version 0.3.0
+```
+
+For a staged package, use the checkout’s local feed. Replace `<checkout>` with
+the absolute path to the checkout.
 
 ```powershell
 dotnet add package Lokad.OoxPdf --version 0.3.0 --source "<checkout>/artifacts/nuget"
 ```
 
-For the published 0.2.0 package, run `dotnet add package Lokad.OoxPdf --version 0.2.0`.
+Convert a DOCX or PPTX file from your application.
 
 ```csharp
 using Lokad.OoxPdf;
@@ -29,9 +35,8 @@ OoxPdfConverter.Convert("input.docx", "output.pdf", new OoxPdfOptions
 });
 ```
 
-The same API accepts `.pptx`. Unsupported content may be simplified or omitted;
-inspect diagnostics when accepting a conversion. Complex layout, typography and
-charts remain approximate rather than pixel-identical to Office.
+Inspect diagnostics for content that was simplified or omitted. Complex layout,
+typography and charts remain approximate.
 
 File and stream overloads support cooperative cancellation. File output publishes
 atomically; caller-owned streams stay open. Discard partial output after a

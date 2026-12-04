@@ -1,8 +1,7 @@
-# Migrating to the current API
+# Migrating to 0.3.0
 
-The current 0.3.0 source API requires recompilation of callers built against 0.2.0,
-including separately built components. Published 0.2.0 remains a separate package.
-This page lists compatibility actions; current ownership contracts are in
+Recompile callers built against 0.2.0, including separately built components,
+when upgrading to 0.3.0. For current ownership contracts, see
 [hosting](Hosting.md), [fonts](Fonts.md) and [usage](Usage.md).
 
 | Previous use | Current API |
