@@ -16,9 +16,10 @@ internal sealed partial class PptxSceneBuilder
         return new PptxSceneEffectFamily(hasEffectDag, unsupportedEffects);
     }
 
-    internal static bool TryReadGlow(XElement? shapeProperties, PptxTheme theme, PptxColorMap colorMap, out PptxSceneGlow glow)
+    internal static bool TryReadGlow(XElement? owner, PptxTheme theme, PptxColorMap colorMap,
+        out PptxSceneGlow glow, XElement? placeholderColorContainer = null)
     {
-        XElement? glowElement = shapeProperties
+        XElement? glowElement = owner
             ?.Element(DrawingNamespace + "effectLst")
             ?.Element(DrawingNamespace + "glow");
         if (glowElement is null)
@@ -27,7 +28,8 @@ internal sealed partial class PptxSceneBuilder
             return false;
         }
 
-        if (PptxColorResolver.TryReadSolidColorWithAlpha(glowElement, theme, colorMap, out RgbColor color, out double alpha))
+        if (PptxColorResolver.TryReadSolidColorWithAlpha(glowElement, theme, colorMap, placeholderColorContainer,
+            out RgbColor color, out double alpha))
         {
             double radius = OoxUnits.EmuToPoints(OoxXml.ParseOptionalLong(glowElement, "rad", 0));
             glow = new PptxSceneGlow(
@@ -42,20 +44,17 @@ internal sealed partial class PptxSceneBuilder
         return false;
     }
 
-    private static PptxSceneOuterShadow ReadDrawingOuterShadow(
-        XElement drawing, XElement? shapeProperties, PptxTheme theme, PptxColorMap colorMap)
+    private static (XElement? Owner, XElement? Reference) ResolveDrawingEffectSource(
+        XElement drawing, XElement? shapeProperties, PptxTheme theme)
     {
-        XElement? owner = shapeProperties;
-        XElement? reference = null;
         // A local effect list, including an empty one, overrides the theme effect.
-        if (owner?.Element(DrawingNamespace + "effectLst") is null &&
-            owner?.Element(DrawingNamespace + "effectDag") is null)
-        {
-            reference = drawing.Element(PresentationNamespace + "style")?.Element(DrawingNamespace + "effectRef");
-            theme.TryGetEffectStyle(PptxFormatSchemeResolver.ReadIndex(reference), out owner);
-        }
+        if (shapeProperties?.Element(DrawingNamespace + "effectLst") is not null ||
+            shapeProperties?.Element(DrawingNamespace + "effectDag") is not null)
+            return (shapeProperties, null);
 
-        return TryReadOuterShadow(owner, theme, colorMap, out PptxSceneOuterShadow shadow, reference) ? shadow : default;
+        XElement? reference = drawing.Element(PresentationNamespace + "style")?.Element(DrawingNamespace + "effectRef");
+        theme.TryGetEffectStyle(PptxFormatSchemeResolver.ReadIndex(reference), out XElement? owner);
+        return (owner, reference);
     }
 
     internal static bool TryReadOuterShadow(XElement? owner, PptxTheme theme, PptxColorMap colorMap,

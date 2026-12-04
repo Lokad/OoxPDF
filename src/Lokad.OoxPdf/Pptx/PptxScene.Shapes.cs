@@ -62,6 +62,7 @@ internal sealed partial class PptxSceneBuilder
              fillReference.Style is { } style && style.Name != DrawingNamespace + "gradFill");
         XElement? explicitLine = shapeProperties?.Element(DrawingNamespace + "ln");
         PptxSceneLineStyle line = ReadShapeLine(explicitLine, theme, colorMap, lineReference, widthSpecifiedByDefault: true);
+        var (effectOwner, effectReference) = ResolveDrawingEffectSource(shape, shapeProperties, theme);
         return new PptxSceneShape(
             OoxXml.ReadDrawingShapePreset(shapeProperties) ?? "rect",
             ReadPresetAdjustments(shapeProperties),
@@ -73,8 +74,8 @@ internal sealed partial class PptxSceneBuilder
             ReadShapePatternFill(shapeProperties, theme, colorMap),
             ReadShapePictureFill(shapeProperties, package, relationships, theme, colorMap),
             HasUnsupportedAlpha(shapeProperties, useDefaultGradientShade: useDefaultGradientShade),
-            TryReadGlow(shapeProperties, theme, colorMap, out PptxSceneGlow glow) ? glow : default,
-            ReadDrawingOuterShadow(shape, shapeProperties, theme, colorMap),
+            TryReadGlow(effectOwner, theme, colorMap, out PptxSceneGlow glow, effectReference) ? glow : default,
+            TryReadOuterShadow(effectOwner, theme, colorMap, out PptxSceneOuterShadow shadow, effectReference) ? shadow : default,
             ReadEffects(shapeProperties),
             line,
             ReadLineEnd(explicitLine, lineReference.Style, "headEnd"),

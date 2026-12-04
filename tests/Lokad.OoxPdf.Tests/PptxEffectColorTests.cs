@@ -197,6 +197,71 @@ internal static class PptxEffectColorTests
         }
     }
 
+    public static void PptxThemeEffectReferencePreservesShapeGlowAndShadowPaintOrder()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        const string themePart = "ppt/theme/theme1.xml";
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-12-shadow-diagnostic.pptx"),
+            "BF54A4A643268983CB756592C59EFE817299081B6C7EDF916ADD625921392436");
+        XElement sourceShape = XDocument.Parse(Encoding.UTF8.GetString(source[slidePart])).Descendants(p + "sp").Single();
+        var effects = new XElement(sourceShape.Element(p + "spPr")!.Element(a + "effectLst")!);
+        effects.AddFirst(new XElement(a + "glow", new XAttribute("rad", "91440"),
+            new XElement(a + "srgbClr", new XAttribute("val", "0000FF"),
+                new XElement(a + "alpha", new XAttribute("val", "25000")))));
+        PptxInheritanceFixture.Edit(source, themePart, theme =>
+            theme.Descendants(a + "effectStyleLst").Single().Elements(a + "effectStyle").ElementAt(1)
+                .Element(a + "effectLst")!.ReplaceWith(new XElement(effects)));
+
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        PdfPage direct = Render(referenceIndex: 0, localEffects: effects);
+        PdfPage themed = Render(referenceIndex: 2);
+        PdfPage absent = Render(referenceIndex: 0);
+        PdfPage explicitEmpty = Render(referenceIndex: 2, localEffects: new XElement(a + "effectLst"));
+
+        TestAssert.Equal(2, direct.Images.Count);
+        TestAssert.Equal(0, absent.Images.Count);
+        var glow = direct.Images[0];
+        var shadow = direct.Images[1];
+        TestAssert.True(TestFixtures.InflateZlib(glow.Image.Bytes).Take(3).SequenceEqual(new byte[] { 0, 0, 255 }),
+            "The first native image is the authored blue glow.");
+        TestAssert.True(TestFixtures.InflateZlib(shadow.Image.Bytes).Take(3).SequenceEqual(new byte[] { 0, 0, 0 }),
+            "The second native image is the existing black shadow.");
+        byte[] glowMask = TestFixtures.InflateZlib(TestAssert.NotNull(glow.Image.Alpha));
+        TestAssert.True(glowMask.Any(value => value > 0) &&
+            glowMask[glow.Image.Height / 2 * glow.Image.Width + glow.Image.Width / 2] == 0,
+            "The glow paints around the shape, with no mask paint through its center.");
+        TestAssert.True(direct.ExtGStates.Any(state => state.FillAlpha == .25d) &&
+            direct.ExtGStates.Any(state => state.FillAlpha == .4d), "The authored glow and shadow each retain their opacity.");
+        int glowPaint = direct.Content.IndexOf($"/{glow.ResourceName} Do", StringComparison.Ordinal);
+        int shadowPaint = direct.Content.IndexOf($"/{shadow.ResourceName} Do", StringComparison.Ordinal);
+        int shapePaint = direct.Content.IndexOf("0.184 0.502 0.929 rg", StringComparison.Ordinal);
+        TestAssert.True(glowPaint >= 0 && glowPaint < shadowPaint && shadowPaint < shapePaint,
+            "The glow and shadow retain their respective paint positions behind the opaque shape.");
+
+        TestAssert.True(HasSamePaint(direct, themed),
+            "Selecting the identical effect list through the theme keeps both image resources, opacities and paint order.");
+        TestAssert.True(HasSamePaint(absent, explicitEmpty), "An explicitly empty local effect list blocks both theme effects.");
+
+        PdfPage Render(int referenceIndex, XElement? localEffects = null)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, slidePart, slide =>
+            {
+                XElement drawing = slide.Descendants(p + "sp").Single();
+                XElement properties = drawing.Element(p + "spPr")!;
+                properties.Element(a + "effectLst")!.Remove();
+                if (localEffects is not null) properties.Add(new XElement(localEffects));
+                drawing.Element(p + "style")!.Element(a + "effectRef")!.SetAttributeValue("idx", referenceIndex);
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            PdfPage page = PptxTests.RenderSingleSlidePage(input, resolver);
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return page;
+        }
+    }
+
     public static void PptxRoundRectangleShadowBlursItsAuthoredContour()
     {
         const string black = "<a:srgbClr val=\"000000\"/>";

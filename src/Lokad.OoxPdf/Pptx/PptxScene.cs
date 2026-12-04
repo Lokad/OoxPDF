@@ -471,6 +471,7 @@ internal sealed partial class PptxSceneBuilder
         XElement? shapeProperties = picture.Element(PresentationNamespace + "spPr");
         PptxSceneLineStyle line = ReadShapeLine(shapeProperties?.Element(DrawingNamespace + "ln"),
             theme, colorMap, PptxFormatSchemeResolver.ResolveLineReference(picture, theme), widthSpecifiedByDefault: false);
+        var (effectOwner, effectReference) = ResolveDrawingEffectSource(picture, shapeProperties, theme);
         return new PptxScenePicture(
             relationshipId,
             targetPartName,
@@ -484,7 +485,7 @@ internal sealed partial class PptxSceneBuilder
             HasPictureAudio(),
             sampling.HasTile,
             line,
-            ReadDrawingOuterShadow(picture, shapeProperties, theme, colorMap),
+            TryReadOuterShadow(effectOwner, theme, colorMap, out PptxSceneOuterShadow shadow, effectReference) ? shadow : default,
             OoxXml.ReadDrawingShapePreset(shapeProperties) ?? "rect",
             ReadPresetAdjustments(shapeProperties),
             shapeProperties?.Element(DrawingNamespace + "custGeom") is not null)
