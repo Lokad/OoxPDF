@@ -91,6 +91,54 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxMixedPictureRangesFollowRepeatedHeadingColumns()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            PdfPage repeated = Render(repeat: true);
+            PdfPage explicitHeadings = Render(repeat: false);
+            TestAssert.Equal(explicitHeadings.Content, repeated.Content);
+            TestAssert.Equal(2, Regex.Matches(repeated.Content, "/" + Regex.Escape(repeated.Images.Single().ResourceName) + @" Do\b").Count);
+            TestAssert.True(repeated.Annotations.Count >= 2 &&
+                repeated.Annotations.SequenceEqual(explicitHeadings.Annotations),
+                "Both painted occurrences retain the source link and the same bounds as explicit headings.");
+
+            PdfPage Render(bool repeat)
+            {
+                var input = ReadMutation("CompositionProbes/mixed-picture-equation-link-cell", mode, false, false,
+                    (xml, w, _) =>
+                    {
+                        var body = xml.Root!.Element(w + "body")!;
+                        var table = body.Element(w + "tbl")!;
+                        var heading = table.Element(w + "tr")!;
+                        var section = body.Element(w + "sectPr")!;
+                        var paragraph = heading.Element(w + "tc")!.Element(w + "p")!;
+                        paragraph.Elements().Where(e => e.Name == w + "bookmarkStart" || e.Name == w + "bookmarkEnd").Remove();
+                        section.Elements().Where(e => e.Name != w + "pgSz" && e.Name != w + "pgMar").Remove();
+                        section.Element(w + "pgSz")!.SetAttributeValue(w + "h", 4400);
+                        foreach (string side in new[] { "top", "bottom", "left", "right" })
+                            section.Element(w + "pgMar")!.SetAttributeValue(w + side, 720);
+                        section.Add(new XElement(w + "cols", new XAttribute(w + "num", 2), new XAttribute(w + "space", 360)));
+                        table.Element(w + "tblGrid")!.Element(w + "gridCol")!.SetAttributeValue(w + "w", 5000);
+                        heading.AddFirst(RowProperties(1240, repeat));
+                        table.Add(BodyRow("First column", bookmark: true));
+                        if (!repeat) table.Add(new XElement(heading));
+                        table.Add(BodyRow("Second column", bookmark: false));
+
+                        XElement RowProperties(int height, bool header = false) => new(w + "trPr", new XElement(w + "cantSplit"),
+                            new XElement(w + "trHeight", new XAttribute(w + "val", height), new XAttribute(w + "hRule", "exact")),
+                            header ? new XElement(w + "tblHeader") : null);
+                        XElement BodyRow(string text, bool bookmark) => new(w + "tr", RowProperties(1080),
+                            new XElement(w + "tc", new XElement(w + "p",
+                                bookmark ? new XElement(w + "bookmarkStart", new XAttribute(w + "id", 51), new XAttribute(w + "name", "MixedObjects")) : null,
+                                new XElement(w + "r", new XElement(w + "t", text)),
+                                bookmark ? new XElement(w + "bookmarkEnd", new XAttribute(w + "id", 51)) : null)));
+                    });
+                return PictureRangeRenderer(mode).RenderPagesAsync(input, null, default).ToBlockingEnumerable().Single();
+            }
+        }
+    }
+
     public static void DocxMixedPictureRangesKeepDecodeRotationClipAndChildTargetFallbacks()
     {
         foreach (string variant in new[] { "decode", "rotation", "clip", "child-uri", "missing-target" })

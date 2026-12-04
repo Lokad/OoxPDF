@@ -42,14 +42,14 @@ internal sealed partial class DocxRenderer
         IReadOnlySet<DocxInlineImage> paintedPictures,
         DocxMarkupContext context, CancellationToken token)
     {
-        foreach (var image in EnumerateLinkedPictureFrames(page, pageNumber, staticItems, paintedPictures,
+        foreach (var (image, _) in EnumerateLinkedPictureFrames(page, pageNumber, staticItems, paintedPictures,
             context, static image => image.ClickTarget is not null, token))
             yield return PdfLinkAnnotation.ToUri(image.X, image.Y, image.Width, image.Height, image.Image.ClickTarget!);
     }
 
     // Mixed source ranges can also borrow the paint frame of a half-turn.
     // Direct rotated drawing URIs already use the paint viewport.
-    private static IEnumerable<DocxInlineImageLayout> EnumerateLinkedPictureFrames(DocxLayoutPage page, int pageNumber,
+    private static IEnumerable<(DocxInlineImageLayout Image, PdfRectangle Viewport)> EnumerateLinkedPictureFrames(DocxLayoutPage page, int pageNumber,
         IReadOnlyList<DocxLayoutItem> staticItems, IReadOnlySet<DocxInlineImage> paintedPictures,
         DocxMarkupContext context,
         Func<DocxInlineImage, bool> select, CancellationToken token, bool includeHalfTurns = false)
@@ -70,8 +70,9 @@ internal sealed partial class DocxRenderer
             if (!ContainsPictureFrame(pageClip, frame) || !ContainsPictureFrame(clip, frame) ||
                 !ContainsInlinePictureFrame(image, frame, usesImageClip: true))
                 continue;
-            yield return image.Image.RotationDegrees == 0d ? image : image with
+            var placed = image.Image.RotationDegrees == 0d ? image : image with
                 { X = frame.X, Y = frame.Y, Width = frame.Width, Height = frame.Height };
+            yield return (placed, clip);
         }
     }
 

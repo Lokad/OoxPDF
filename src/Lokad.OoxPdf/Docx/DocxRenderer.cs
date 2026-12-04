@@ -1686,7 +1686,8 @@ internal sealed partial class DocxRenderer
             IReadOnlyList<PlacedNoteTableFrame?>? noteTables, IReadOnlyList<PdfLinkAnnotation> drawingUris)
         {
             var annotations = new List<PdfLinkAnnotation>();
-            Dictionary<DocxInlineImage, DocxInlineImageLayout?>? linkedPictures = null;
+            Dictionary<DocxInlineImage, (DocxInlineImageLayout Image, PdfRectangle Viewport)>? linkedPictures = null;
+            Dictionary<DocxInlineImage, Dictionary<PdfRectangle, DocxInlineImageLayout?>>? repeatedLinkedPictures = null;
             // Ordinary body paragraphs carry reference-qualified printed line boxes.
             // Other stories retain the earlier glyph-relative geometry until qualified.
             const double BodyHyperlinkRectHorizontalPadPoints = 2.25d;
@@ -1850,7 +1851,11 @@ internal sealed partial class DocxRenderer
                         picture.Image.ClickTarget is not null || FindInlineLink(paragraph, extent.ItemIndex) is not { } link)
                         continue;
                     linkedPictures ??= ReadLinkedPictureFrames();
-                    if (!linkedPictures.TryGetValue(picture.Image, out var placed) || placed is null ||
+                    if (!linkedPictures.TryGetValue(picture.Image, out var frame)) continue;
+                    DocxInlineImageLayout? placed = frame.Image;
+                    if (repeatedLinkedPictures?.TryGetValue(picture.Image, out var placements) == true &&
+                        (clip is not { } viewport || !placements.TryGetValue(viewport.Bounds, out placed))) continue;
+                    if (placed is null ||
                         placed.SourceLineIndex is null || placed.SourceLineIndex != line.SourceLineIndex) continue;
                     int index = mergedLinkRects.FindIndex(item => ReferenceEquals(item.Link, link) &&
                         SameWrapInterval(item.MinX, placed.X));
@@ -2009,7 +2014,7 @@ internal sealed partial class DocxRenderer
             }
         }
 
-        Dictionary<DocxInlineImage, DocxInlineImageLayout?> ReadLinkedPictureFrames()
+        Dictionary<DocxInlineImage, (DocxInlineImageLayout Image, PdfRectangle Viewport)> ReadLinkedPictureFrames()
         {
             var requested = new HashSet<DocxInlineImage>(ReferenceEqualityComparer.Instance);
             foreach (var line in EnumerateRenderedPageTextLines(drawingPages, page, pageIndex, markupContext, page.Height))
@@ -2024,15 +2029,22 @@ internal sealed partial class DocxRenderer
                         requested.Add(picture.Image);
                 }
             }
-            // These page-local identity sets fit the existing coarse construction
-            // reservation per placed item. Repeated placements are ambiguous and
-            // retain glyph-only bounds rather than selecting an arbitrary frame.
-            var frames = new Dictionary<DocxInlineImage, DocxInlineImageLayout?>(ReferenceEqualityComparer.Instance);
-            foreach (var image in EnumerateLinkedPictureFrames(page, pageNumber.Physical, staticItems, paintedPictures,
+            var frames = new Dictionary<DocxInlineImage, (DocxInlineImageLayout Image, PdfRectangle Viewport)>(ReferenceEqualityComparer.Instance);
+            foreach (var (image, viewport) in EnumerateLinkedPictureFrames(page, pageNumber.Physical, staticItems, paintedPictures,
                 markupContext, requested.Contains, cancellationToken, includeHalfTurns: true))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!frames.TryAdd(image.Image, image)) frames[image.Image] = null;
+                if (frames.TryAdd(image.Image, (image, viewport))) continue;
+                // Repeated rows can share source identities on one page. The
+                // physical cell viewport matches their corresponding text line.
+                repeatedLinkedPictures ??= new(ReferenceEqualityComparer.Instance);
+                if (!repeatedLinkedPictures.TryGetValue(image.Image, out var placements))
+                {
+                    var first = frames[image.Image];
+                    placements = new() { [first.Viewport] = first.Image };
+                    repeatedLinkedPictures.Add(image.Image, placements);
+                }
+                if (!placements.TryAdd(viewport, image)) placements[viewport] = null;
             }
             return frames;
         }
