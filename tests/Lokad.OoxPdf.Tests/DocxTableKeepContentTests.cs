@@ -176,12 +176,30 @@ internal static class DocxTableKeepContentTests
         {
             var paragraph = Paragraph(52, keep: !nextOnly);
             if (nextOnly) paragraph = paragraph with { KeepRules = paragraph.KeepRules with { KeepNext = true } };
-            var source = Document([paragraph], prefix: false, declaredRule: rule);
+            var source = Document([paragraph], prefix: false, declaredRule: rule, cannotSplit: rule == "exact" && !nextOnly);
             var layout = Layout(source, mode);
             var row = layout.Pages.SelectMany(page => page.Items.OfType<DocxTableRowLayout>()).Single();
             if (rule == "header") TestAssert.True(row.IsHeader && row.Height > 180d, "An oversized repeating header retains its existing atomic fallback.");
             else TestAssert.Equal(600d, row.Height);
             TestAssert.Equal(1, row.FragmentCount);
+        }
+    }
+
+    public static void DocxOversizedExactCellKeepLinesUsesTheDeclaredHeightAcrossPages()
+    {
+        foreach (var mode in Modes)
+        {
+            var ordinary = Paragraph(52, keep: false);
+            var kept = Paragraph(52, keep: true);
+            var baseline = Layout(Document([ordinary], prefix: false, declaredRule: "exact"), mode);
+            var actual = Layout(Document([kept], prefix: false, declaredRule: "exact"), mode);
+            TestAssert.True(actual.Pages.Count > 1, "The exact row can continue past a fresh page.");
+            TestAssert.Equal(baseline.Pages.Count, actual.Pages.Count);
+            AssertLines(actual, kept, 52);
+            TestAssert.True(SourceLines(baseline, ordinary).SequenceEqual(SourceLines(actual, kept)),
+                "The cell paragraph keep does not change the measured page owners.");
+            var declaredHeight = actual.Pages.SelectMany(p => p.Items.OfType<DocxTableRowLayout>()).Sum(row => row.Height);
+            TestAssert.True(Math.Abs(declaredHeight - 600d) < .001d, "The fragments retain the authored height in total.");
         }
     }
 
@@ -218,7 +236,8 @@ internal static class DocxTableKeepContentTests
             PdfPage[] Render(int count, string? rule)
             {
                 diagnostics.Clear();
-                return renderer.RenderPagesAsync(Document([Paragraph(count, keep: true)], prefix: false, declaredRule: rule),
+                return renderer.RenderPagesAsync(Document([Paragraph(count, keep: true)], prefix: false, declaredRule: rule,
+                        cannotSplit: rule == "exact"),
                     diagnostics.Add, default).ToBlockingEnumerable().ToArray();
             }
         }
@@ -304,7 +323,7 @@ internal static class DocxTableKeepContentTests
             if (next)
                 for (int index = 0; index < 2; index++)
                     paragraphs[index] = paragraphs[index] with { KeepRules = paragraphs[index].KeepRules with { KeepNext = true } };
-            var layout = Layout(Document(paragraphs, false, rule), mode);
+            var layout = Layout(Document(paragraphs, false, rule, cannotSplit: rule == "exact" && !next), mode);
             var row = layout.Pages.SelectMany(page => page.Items.OfType<DocxTableRowLayout>()).Single();
             TestAssert.Equal(1, row.FragmentCount);
             TestAssert.True(row.Height > 180d, "Unqualified header and declared-height fallbacks remain explicit; this does not claim visible completeness.");
@@ -391,7 +410,7 @@ internal static class DocxTableKeepContentTests
             10d, 10d, keepRules: DocxParagraphKeepRules.Empty with { KeepLines = keep, WidowControl = false });
 
     private static DocxDocument Document(IReadOnlyList<DocxParagraph> paragraphs, bool prefix, string? declaredRule = null,
-        int headerLines = 0, double verticalPadding = 0d)
+        int headerLines = 0, double verticalPadding = 0d, bool cannotSplit = false)
     {
         var cells = new DocxTableCell(paragraphs, null, null, null, null, [],
             DocxTableCellMargins.Empty with { LeftPoints = 0d, RightPoints = 0d, TopPoints = verticalPadding, BottomPoints = verticalPadding });
@@ -402,7 +421,7 @@ internal static class DocxTableKeepContentTests
         if (prefix) rows.Add(new([new DocxTableCell([DocxTests.CreateDocxLayoutParagraph("Prefix")], null, null, null, null, [], DocxTableCellMargins.Empty)], 90d)
             { HeightRuleValue = "exact", CantSplit = true });
         rows.Add(new([cells], declaredRule is null or "header" ? null : 600d)
-            { HeightRuleValue = declaredRule == "header" ? null : declaredRule, IsHeader = declaredRule == "header" });
+            { HeightRuleValue = declaredRule == "header" ? null : declaredRule, IsHeader = declaredRule == "header", CantSplit = cannotSplit });
         var table = new DocxTable("fixed", [160d], rows);
         return DocxTests.CreateLayoutTestDocument([new DocxTableElement(table)]);
     }
