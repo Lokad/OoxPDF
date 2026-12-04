@@ -1571,6 +1571,7 @@
     "=DocxActiveSimplePicturePositionPreservesEarlierSectionPages",
     "=DocxPageSeparatedSectionStartsBindSharedStoriesAndPhysicalDestinations",
     "=DocxIncomingNextPageKeepsPaperAndNumberingAfterContinuousSection",
+    "=DocxImplicitFinalSectionUsesItsOwnDefaults",
     "=DocxParityStartsFollowInsertedEndnotePages",
     "=DocxParityStartsFollowInFlightFootnoteContinuations",
     "DocxNextColumnSectionStartsKeepTextInItsColumnAndPage",

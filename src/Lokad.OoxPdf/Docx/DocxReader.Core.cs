@@ -74,6 +74,12 @@ internal sealed partial class DocxReader
             // one related-story cache per Read, shared by document headers/footers,
             // body section breaks, and every section's page settings.
             var storyCache = new RelatedStoryPartCache(modelStorage, documentSettings);
+            // Paragraph section properties describe the section ending there.
+            XElement? sectionProperties = document.Root?.Element(WordprocessingNamespace + "body")
+                ?.Elements(WordprocessingNamespace + "sectPr").LastOrDefault();
+            DocxSectionBreakElement? finalSectionBreak = sectionProperties is null ? null : ReadFinalSection(sectionProperties);
+            XElement? pageSize = sectionProperties?.Element(WordprocessingNamespace + "pgSz");
+            XElement? pageMargins = sectionProperties?.Element(WordprocessingNamespace + "pgMar");
             Dictionary<XElement, int>? floatingBlocks = TagParagraphDrawingOwners(document, cellOnly: true,
                 ref taggedDrawingOwners, cancellationToken) ? new(ReferenceEqualityComparer.Instance) : null;
             bookmarkPrecedenceOwner = DocxSourceXml.MarkMainStoryBookmarkPrecedence(document, cancellationToken);
@@ -81,17 +87,9 @@ internal sealed partial class DocxReader
                 revisionFilteringMarkupMode, cancellationToken, storyCache, floatingBlocks,
                 projectCommentSelections: markupMode == OoxPdfDocxMarkupMode.AllMarkup && markupContext.DrawsCommentMarkers &&
                     commentAnchorInventory.PackageAnchorIds.Count > 0);
-            // Paragraph section properties describe the section ending there.
             // An omitted body section has the same defaults as an empty one.
-            XElement? sectionProperties = document.Root?.Element(WordprocessingNamespace + "body")
-                ?.Elements(WordprocessingNamespace + "sectPr").LastOrDefault();
-            if (sectionProperties is null && bodyElements.Any(element => element is DocxSectionBreakElement))
-                sectionProperties = new XElement(WordprocessingNamespace + "sectPr");
-            DocxSectionBreakElement? finalSectionBreak = sectionProperties is null
-                ? null
-                : ReadSectionBreak(sectionProperties, package, internalRelationships, styles, numbering, settings, revisionFilteringMarkupMode, cancellationToken, storyCache, null);
-            XElement? pageSize = sectionProperties?.Element(WordprocessingNamespace + "pgSz");
-            XElement? pageMargins = sectionProperties?.Element(WordprocessingNamespace + "pgMar");
+            if (finalSectionBreak is null && bodyElements.Any(element => element is DocxSectionBreakElement))
+                finalSectionBreak = ReadFinalSection(new XElement(WordprocessingNamespace + "sectPr"));
             // An empty final section has a Word paragraph mark even when its
             // paragraph is absent from the XML. Resolve its defaults through
             // the same reader as an authored paragraph; placement decides use.
@@ -112,6 +110,9 @@ internal sealed partial class DocxReader
             IReadOnlyList<DocxFloatingDrawing> floatingDrawings = floatingBlocks is null ? [] :
                 ReadFloatingDrawings(document, package, relationships, styles, numbering, documentSettings, revisionFilteringMarkupMode, cancellationToken, floatingBlocks);
             cancellationToken.ThrowIfCancellationRequested();
+
+            DocxSectionBreakElement ReadFinalSection(XElement properties) => ReadSectionBreak(properties, package,
+                internalRelationships, styles, numbering, settings, revisionFilteringMarkupMode, cancellationToken, storyCache, null);
 
             IReadOnlyList<DocxEquationPartSource> ReadEquationParts()
             {
