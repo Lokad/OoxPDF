@@ -2,12 +2,91 @@ using System.Text;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Diagnostics;
+using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PortableRenderingTests
 {
+    public static void PortableRenderingBlankMathFontKeepsComposedFractions()
+    {
+        const string fixture = "CompositionProbes/composed-static-svg-report";
+        const string configuredFamily = "DejaVu Math TeX Gyre";
+        const string unsuitedFamily = "DejaVu Sans";
+        var plainFace = new PinnedResolver().Resolve(new FontRequest(unsuitedFamily));
+        byte[] plainBytes;
+        using (var lease = plainFace.Source.AcquireAsync(null).GetAwaiter().GetResult()) plainBytes = lease.Bytes.ToArray();
+        TestFixtures.HideMathTable(plainBytes);
+        var plainFont = OpenTypeFont.Load(plainBytes);
+        TestAssert.True(plainFont.HasTrueTypeOutlines && !plainFont.TryGetMathConstants(out _),
+            "The configured prose face must load successfully without math constants.");
+        plainFace = plainFace with
+        {
+            Style = plainFace.Style with { HasMathTable = false },
+            Source = new MemoryFontProgramSource("docx-math-setting-prose-face", plainBytes),
+        };
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var baseline = Render(null);
+            string operands = string.Concat(baseline.Pages.SelectMany(page =>
+                DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false,
+                    fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal)).Select(show => show.Text)))
+                .Normalize(NormalizationForm.FormKC);
+            TestAssert.Equal(3, operands.Split("x+2y", StringSplitOptions.None).Length - 1);
+            TestAssert.True(baseline.Pages.Any(page => page.Images.Count != 0), "The complete report retains its picture.");
+            TestAssert.True(baseline.Diagnostics.Any(diagnostic => diagnostic.Id == "DOCX_APPROXIMATED_EQUATION") &&
+                baseline.Diagnostics.All(diagnostic => diagnostic.Id != "DOCX_UNSUPPORTED_EQUATION"),
+                "The default math font paints the supported fractions.");
+            byte[] baselinePdf = CheckWrittenPages(baseline.Pages);
+
+            foreach (string value in new[] { string.Empty, " \t ", configuredFamily, unsuitedFamily })
+            {
+                var actual = Render(value);
+                TestAssert.Equal(baseline.Pages.Length, actual.Pages.Length);
+                foreach (var (expected, observed) in baseline.Pages.Zip(actual.Pages))
+                {
+                    TestAssert.Equal(expected.Content, observed.Content);
+                    TestAssert.True(expected.Annotations.SequenceEqual(observed.Annotations), "Math font settings preserve navigation.");
+                }
+                TestAssert.True(baseline.Diagnostics.SequenceEqual(actual.Diagnostics), "Equivalent font programs preserve diagnostics.");
+                string requestedFamily = value == configuredFamily ? configuredFamily : "Cambria Math";
+                TestAssert.True(actual.RequestedFamilies.Contains(requestedFamily),
+                    $"The renderer must request the effective math family '{requestedFamily}'.");
+                if (value == unsuitedFamily)
+                {
+                    TestAssert.True(actual.RequestedFamilies.Contains(unsuitedFamily),
+                        "The renderer must consider the installed prose face before using the default math family.");
+                    TestAssert.True(baselinePdf.AsSpan().SequenceEqual(CheckWrittenPages(actual.Pages)),
+                        "Falling back from a prose-only math setting preserves the full PDF.");
+                }
+            }
+
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics, List<string> RequestedFamilies) Render(string? value)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var requestedFamilies = new List<string>();
+                var source = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (xml, _, m) =>
+                {
+                    var setting = xml.Root!.Element(m + "mathPr")!.Element(m + "mathFont")!;
+                    if (value is null) setting.Remove();
+                    else setting.SetAttributeValue(m + "val", value);
+                }, partOverride: "word/settings.xml", diagnosticSink: diagnostics.Add);
+                var resolver = new ObservingResolver(request =>
+                {
+                    ArgumentException.ThrowIfNullOrWhiteSpace(request.FamilyName);
+                    requestedFamilies.Add(request.FamilyName);
+                }, mathFont: true, additionalFace: plainFace);
+                var pages = new DocxRenderer(resolver, mode, geometry).RenderPagesAsync(source, diagnostics.Add, default)
+                    .ToBlockingEnumerable().ToArray();
+                return (pages, diagnostics, requestedFamilies);
+            }
+        }
+    }
+
     public static void PortableRenderingMathRunsIgnoreWordBoldAndItalic()
     {
         const string fixture = "docx-omml-normal-text-style-calibri-bi";

@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Text;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
@@ -1567,13 +1566,7 @@ internal static class DocxNativeMathTests
 
         string directory = Directory.CreateTempSubdirectory("docx-math-fonts-").FullName;
         byte[] plainFont = File.ReadAllBytes(TestFixtures.PublicCasePath("PortableFonts/DejaVuSans.ttf"));
-        int tableCount = BinaryPrimitives.ReadUInt16BigEndian(plainFont.AsSpan(4, 2));
-        for (int index = 0; index < tableCount; index++)
-        {
-            Span<byte> tag = plainFont.AsSpan(12 + index * 16, 4);
-            // Change only the directory tag on this scratch copy. Retain the prose metrics and glyphs.
-            if (tag.SequenceEqual("MATH"u8)) "MATX"u8.CopyTo(tag);
-        }
+        TestFixtures.HideMathTable(plainFont);
         File.WriteAllBytes(Path.Combine(directory, "DejaVuSans.ttf"), plainFont);
         File.Copy(TestFixtures.PublicCasePath("PortableFonts/DejaVuMathTeXGyre.ttf"),
             Path.Combine(directory, "DejaVuMathTeXGyre.ttf"));

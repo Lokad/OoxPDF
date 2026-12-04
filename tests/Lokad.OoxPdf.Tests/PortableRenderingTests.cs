@@ -1238,7 +1238,7 @@ internal static partial class PortableRenderingTests
     }
 
     public static void PortableRenderingScaledFootnoteSharesPrintedBodyCapacity() =>
-        DocxFootnotesTests.CheckScaledFootnotePageMembership(new PinnedResolver(), CheckWrittenPages);
+        DocxFootnotesTests.CheckScaledFootnotePageMembership(new PinnedResolver(), pages => CheckWrittenPages(pages));
 
     public static void PortableRenderingAtomicFootnoteRetainsLastBodyLine()
     {
@@ -1848,15 +1848,17 @@ internal static partial class PortableRenderingTests
         CheckWrittenPages(pages);
     }
 
-    private static void CheckWrittenPages(PdfPage[] pages)
+    private static byte[] CheckWrittenPages(PdfPage[] pages)
     {
         TestAssert.True(pages.Length > 0 && pages.All(page => page.Fonts.Count > 0), "Real embedded text resources are required.");
         using var output = new MemoryStream();
         PdfDocumentWriter.WriteStagedAsync(output, AsyncEnumerable.ToAsyncEnumerable<PdfPage>(pages), new OoxConversionLimits(), diagnosticSink: null, default, temporaryStorage: new OoxPdfFileTemporaryStorage(Path.GetTempPath())).GetAwaiter().GetResult();
-        string pdf = Encoding.Latin1.GetString(output.ToArray());
+        byte[] bytes = output.ToArray();
+        string pdf = Encoding.Latin1.GetString(bytes);
         TestAssert.Contains("/FontFile2", pdf);
         TestAssert.Contains("/ToUnicode", pdf);
         TestAssert.Contains("%%EOF", pdf);
+        return bytes;
     }
 
     private static DocxDocument ReadPortableNormalMath(string relative, OoxPdfDocxMarkupMode mode)
@@ -1894,14 +1896,16 @@ internal static partial class PortableRenderingTests
     private static string Case(string relative) => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
         "..", "..", "..", "Cases", relative));
 
-    internal sealed class ObservingResolver(Action<FontRequest> observe) : IFontResolver
+    internal sealed class ObservingResolver(Action<FontRequest> observe, bool mathFont = false,
+        FontFaceResolution? additionalFace = null) : IFontResolver
     {
-        private readonly PinnedResolver inner = new();
+        private readonly PinnedResolver inner = new(mathFont);
 
         public FontFaceResolution Resolve(FontRequest request)
         {
             observe(request);
-            return inner.Resolve(request);
+            return additionalFace is not null && additionalFace.RequestedFamily == request.FamilyName
+                ? additionalFace : inner.Resolve(request);
         }
     }
 

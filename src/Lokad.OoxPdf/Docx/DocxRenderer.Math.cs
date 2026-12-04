@@ -228,6 +228,21 @@ internal sealed partial class DocxRenderer
         FontFaceResolution ResolveMathFont(FontRequest request) =>
             resolver is WindowsFontResolver local ? local.ResolveForMath(request) : resolver.Resolve(request);
 
+        string? documentMathFamily = null;
+        async ValueTask<string> ResolveDocumentMathFamilyAsync()
+        {
+            const string fallback = "Cambria Math";
+            if (documentMathFamily is not null) return documentMathFamily;
+            string? requested = document.Settings.MathFontFamily;
+            if (string.IsNullOrWhiteSpace(requested) || requested == fallback)
+                return documentMathFamily = fallback;
+
+            // Word falls back from an unsuitable document math font.
+            var face = ResolveMathFont(new FontRequest(requested));
+            var font = await LoadFontAsync(face, fontCache, token).ConfigureAwait(false);
+            return documentMathFamily = font?.TryGetMathConstants(out _) == true ? requested : fallback;
+        }
+
         var candidates = new List<(DocxParagraph Paragraph, DocxEquation Equation, DocxEquation SourceEquation, OpenTypeFont? ParentMetrics, IReadOnlyList<OpenTypeFont> ControlFaces)>();
         Dictionary<DocxEquation, DocxPreparedMathParagraph>? metricOnlyLayouts = null;
         var groups = new Dictionary<(string StableId, int FaceIndex), (OpenTypeFont Font, Dictionary<ushort, int> Glyphs,
@@ -285,11 +300,13 @@ internal sealed partial class DocxRenderer
                     foreach (var control in metricControls)
                     {
                         token.ThrowIfCancellationRequested();
-                        var face = ResolveMathFont(new FontRequest(control.ControlFontFamily ?? document.Settings.MathFontFamily ?? "Cambria Math"));
+                        string family = control.ControlFontFamily ?? await ResolveDocumentMathFamilyAsync().ConfigureAwait(false);
+                        var face = ResolveMathFont(new FontRequest(family));
                         metricFonts.Add(control, await LoadFontAsync(face, fontCache, token).ConfigureAwait(false));
                     }
                     var metricFont = metricControls.Count == 1 ? metricFonts[metricControls[0]] :
-                        await LoadFontAsync(ResolveMathFont(new FontRequest(document.Settings.MathFontFamily ?? "Cambria Math")), fontCache, token).ConfigureAwait(false);
+                        await LoadFontAsync(ResolveMathFont(new FontRequest(
+                            await ResolveDocumentMathFamilyAsync().ConfigureAwait(false))), fontCache, token).ConfigureAwait(false);
                     if (DocxMathLayout.TryMeasure(equation, _ => null, token, out var emptyBox, out _, metricFont,
                         resolveControlMetrics: control => metricFonts.GetValueOrDefault(control)) &&
                         emptyBox is not null && TryPrepareMathParagraph(paragraph, equation, sourceEquation, emptyBox, token, out var emptyLayout))
@@ -300,7 +317,8 @@ internal sealed partial class DocxRenderer
                 List<OpenTypeFont>? controlOwners = null;
                 if (DocxMathLayout.NeedsParentFractionMetrics(equation, mathRuns, token))
                 {
-                    FontFaceResolution parent = ResolveMathFont(new FontRequest(document.Settings.MathFontFamily ?? "Cambria Math"));
+                    FontFaceResolution parent = ResolveMathFont(new FontRequest(
+                        await ResolveDocumentMathFamilyAsync().ConfigureAwait(false)));
                     parentMetrics = await LoadFontAsync(parent, fontCache, token).ConfigureAwait(false);
                     if (parentMetrics is null || !parentMetrics.TryGetMathConstants(out _)) { continue; }
                 }
@@ -321,9 +339,9 @@ internal sealed partial class DocxRenderer
                     if (!valid) { break; }
                     DocxMathRun run = source.Run;
                     if (run.Text.Text.Length == 0) continue;
-                    string family = run.NormalText
-                        ? run.ExplicitFontFamily ?? run.Text.FontFamily ?? document.Settings.MathFontFamily ?? "Cambria Math"
-                        : (run.NormalTextValue is false ? null : run.ExplicitFontFamily) ?? document.Settings.MathFontFamily ?? "Cambria Math";
+                    string? authoredFamily = run.NormalText ? run.ExplicitFontFamily ?? run.Text.FontFamily :
+                        run.NormalTextValue is false ? null : run.ExplicitFontFamily;
+                    string family = authoredFamily ?? await ResolveDocumentMathFamilyAsync().ConfigureAwait(false);
                     FontRequest request = run.NormalText ? new(family, run.Text.Bold, run.Text.Italic) : new(family);
                     FontFaceResolution resolution = run.NormalText ? resolver.Resolve(request) : ResolveMathFont(request);
                     // A normal-text face owns its authored weight/slant. Missing
@@ -364,7 +382,8 @@ internal sealed partial class DocxRenderer
                     IReadOnlyList<int> controlPoints = DocxMathLayout.GetControlCodePoints(control);
                     if (!controlKeys.TryGetValue(control, out var controlKey))
                     {
-                        FontFaceResolution controlFace = ResolveMathFont(new FontRequest(control.ControlFontFamily ?? document.Settings.MathFontFamily ?? "Cambria Math"));
+                        string family = control.ControlFontFamily ?? await ResolveDocumentMathFamilyAsync().ConfigureAwait(false);
+                        FontFaceResolution controlFace = ResolveMathFont(new FontRequest(family));
                         OpenTypeFont? controlFont = await LoadFontAsync(controlFace, fontCache, token).ConfigureAwait(false);
                         if (controlFont is null || (controlPoints.Count != 0 && !controlFont.HasTrueTypeOutlines) || !controlFont.TryGetMathConstants(out _))
                             return false;

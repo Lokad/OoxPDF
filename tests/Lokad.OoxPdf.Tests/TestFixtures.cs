@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
 using Lokad.OoxPdf.Fonts;
@@ -34,6 +35,17 @@ internal static class TestFixtures
     // Checkout, frozen and parent runners all keep Cases beside the project's bin directory.
     public static string PublicCasePath(string relativePath) =>
         Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", relativePath));
+
+    public static void HideMathTable(Span<byte> font)
+    {
+        // Change only the directory tag on a scratch copy. Retain the prose metrics and glyphs.
+        int tableCount = BinaryPrimitives.ReadUInt16BigEndian(font.Slice(4, 2));
+        for (int index = 0; index < tableCount; index++)
+        {
+            Span<byte> tag = font.Slice(12 + index * 16, 4);
+            if (tag.SequenceEqual("MATH"u8)) "MATX"u8.CopyTo(tag);
+        }
+    }
 
     public static string NewTemporaryPath(string extension) =>
         Path.Combine(Path.GetTempPath(), Path.ChangeExtension(Guid.NewGuid().ToString("N"), extension));
