@@ -2051,6 +2051,21 @@ internal sealed partial class DocxLayoutEngine
                 {
                     anchorInset = (firstBodyLineBaselineOffset ?? baseInset) * (1d - paragraphSpacingScale);
                 }
+                bool CanAdmitOrderedBodyLine(DocxMeasuredInlineLine line)
+                {
+                    double bodyHeight = page.Height - page.MarginTop - page.MarginBottom;
+                    if (ResolveOrderedBodyLine(paragraph, line, textMeasurer, paragraphSpacingScale, baseInset)
+                        .Line.OccupiedHeight <= bodyHeight) return true;
+
+                    // A standalone image can outgrow the body frame and still fit on fresh paper.
+                    // Let the existing overflow path advance and place that line without losing its siblings.
+                    return page.ColumnFrames.Count == 1 && paragraphSpacingScale == 1d && line.ListLabelSegments.Count == 0 &&
+                        line.Fragments is [{ Source: DocxInlinePicture { Image: var picture }, BaselineInset: var imageHeight }] &&
+                        picture is { ContentType: "image/png", Bytes.Length: > 0, RotationDegrees: 0d,
+                            FlipHorizontal: false, FlipVertical: false, IsCroppedOut: false, Crop.IsEmpty: true, Fill.IsEmpty: true } &&
+                        imageHeight > bodyHeight && imageHeight <= ResolvePageStartCursor();
+                }
+
                 if (TryMeasureOrderedInlineAtoms(paragraph, mathEquations, textMeasurer, paragraphFontSize,
                     baseInset, lineHeight, paragraphSpacingScale, cancellationToken, out var atoms,
                     defaultTabStopPoints: defaultTabStopPoints, pageNumber: CurrentPageNumber(), pageCount: knownPageCount,
@@ -2058,8 +2073,7 @@ internal sealed partial class DocxLayoutEngine
                     TryWrapOrderedInlineAtoms(atoms, Math.Max(1d, width - firstInset - rightInset),
                         Math.Max(1d, width - nextInset - rightInset), cancellationToken, out var measured,
                         physicalTextBaselineInset: baseInset * paragraphSpacingScale) &&
-                    measured.All(line => ResolveOrderedBodyLine(paragraph, line, textMeasurer,
-                        paragraphSpacingScale, baseInset).Line.OccupiedHeight <= page.Height - page.MarginTop - page.MarginBottom))
+                    measured.All(CanAdmitOrderedBodyLine))
                 {
                     firstBodyLineBaselineOffset ??= baseInset;
                     firstDocumentBodyBaselineOffset ??= baseInset;

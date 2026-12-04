@@ -2334,6 +2334,7 @@
     "DocxNumberedTextRowsRetainDefaultAndExplicitListSpacing",
     "DocxOrderedTextRowsRetainLocalFontMetricsAndPages",
     "DocxOrderedTextRowsShareKeepAndWidowAdmission",
+    "=DocxOrderedOverheightPictureRetainsFittingSiblingEquations",
     "DocxHiddenTextMetricsShareBodyAndCellAscenderOwnership",
     "DocxHiddenTextMetricsPreserveComposedPaginationAndPaint",
     "DocxHiddenTextMetricsRespectInheritedAndExplicitVisibility",
