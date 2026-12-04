@@ -373,6 +373,8 @@ internal sealed partial class DocxReader
         List<(DocxRevisionScopedElement Scope, int Span)> cells, CancellationToken token)
     {
         XNamespace word = WordprocessingNamespace;
+        XName spanName = word + "gridSpan";
+        XName valueName = word + "val";
         var normalized = new List<(DocxRevisionScopedElement Scope, int Span)>();
         for (int index = 0; index < cells.Count; index++)
         {
@@ -380,13 +382,19 @@ internal sealed partial class DocxReader
             var cell = cells[index];
             XElement? properties = cell.Scope.Element.Element(word + "tcPr");
             XElement? merge = properties?.Element(word + "hMerge");
-            if (cell.Span != 1 || properties?.Element(word + "gridSpan") is not null ||
+            if (cell.Span != 1 ||
                 properties?.Element(word + "vMerge") is not null || cell.Scope.Revision is not null ||
                 cell.Scope.LeadingBookmarks is { Count: > 0 } || cell.Scope.LeadingColumnBookmarks is { Length: > 0 } ||
                 properties?.Elements().Any(child => RevisionKind(child) is not null || child.Name == word + "cellMerge") == true)
                 return cells;
             if (merge is null)
             {
+                // A plain neighbor consumes one grid track with or without the explicit default span.
+                if (properties?.Element(spanName) is { } span &&
+                    (properties.Elements(spanName).Skip(1).Any() || span.HasElements ||
+                     !string.IsNullOrWhiteSpace(span.Value) || ReadNonNegativeIntAttribute(span, valueName) != 1 ||
+                     span.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != valueName)))
+                    return cells;
                 normalized.Add(cell);
                 continue;
             }

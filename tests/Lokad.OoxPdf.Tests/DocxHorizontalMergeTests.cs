@@ -88,6 +88,14 @@ internal static class DocxHorizontalMergeTests
         var continuation = withContent.Tables.Single().Rows[0].Cells[1];
         TestAssert.Equal(continuationLabel, continuation.Paragraphs.Single().Runs.Single().Text);
 
+        var plainNeighbor = ReadWithNeighbor(span: null);
+        var explicitNeighbor = ReadWithNeighbor(span: "1");
+        var invalidNeighbor = ReadWithNeighbor(span: "invalid");
+        TestAssert.True(explicitNeighbor.Tables.Single().Rows[0].Cells.Select(cell => cell.GridSpan).SequenceEqual([2, 1]),
+            "An explicit default span leaves its neighbor's horizontal merge intact.");
+        TestAssert.Equal(Paint(plainNeighbor).Content, Paint(explicitNeighbor).Content);
+        TestAssert.Equal(3, invalidNeighbor.Tables.Single().Rows[0].Cells.Count);
+
         var joinedControl = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false,
             (source, word, _) => SplitTable(source.Descendants(word + "tbl").Single(), word));
         var joinedLegacy = ReadLegacy((head, _, word) =>
@@ -143,6 +151,21 @@ internal static class DocxHorizontalMergeTests
             table.AddAfterSelf(new XElement(word + "tbl", new XElement(table.Element(word + "tblPr")!),
                 new XElement(table.Element(word + "tblGrid")!), laterRow));
         }
+
+        DocxDocument ReadWithNeighbor(string? span) => ReadLegacy((head, _, word) =>
+        {
+            var table = head.Parent!.Parent!;
+            table.Element(word + "tblGrid")!.Add(new XElement(word + "gridCol", new XAttribute(word + "w", "1920")));
+            foreach (var row in table.Elements(word + "tr"))
+            {
+                bool first = ReferenceEquals(row, head.Parent);
+                var properties = new XElement(word + "tcPr");
+                if (first && span is not null)
+                    properties.Add(new XElement(word + "gridSpan", new XAttribute(word + "val", span)));
+                row.Add(new XElement(word + "tc", properties,
+                    new XElement(word + "p", new XElement(word + "r", new XElement(word + "t", first ? "NeighborOne" : "NeighborTwo")))));
+            }
+        });
 
         DocxDocument ReadLegacy(Action<XElement, XElement, XNamespace>? change = null) =>
             DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (source, word, _) =>
