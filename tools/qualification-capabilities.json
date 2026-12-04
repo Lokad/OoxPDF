@@ -703,6 +703,7 @@
     "=SvgTransparentFillKeepsTranslucentGradientStrokeInBothFormats",
     "=SvgUserSpaceGradientsFollowTranslatedAndUniformlyScaledGroups",
     "=SvgLinearGradientResourcesPreserveTranslatedAndUniformlyScaledPaint",
+    "=SvgBoundingBoxLinearFillFollowsTheShapeTransform",
     "=SvgRadialGradientTransformsPreservePaint",
     "=SvgOpaqueContainerStylesPreserveGradientStrokes",
     "=SvgFractionalContainerStylesMatchPresentationOpacity",

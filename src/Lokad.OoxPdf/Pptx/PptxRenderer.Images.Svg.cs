@@ -275,17 +275,25 @@ internal sealed partial class PptxRenderer
                 out bool invalidStrokePresentation, out bool hasVectorEffect, out bool nonScalingStroke);
 
             IReadOnlyList<SvgPathCommand> pathCommands = [];
+            SvgPathBounds? sourceGradientBounds = null;
             bool completePath = false;
             if (hasFill || stroke.HasPaint)
             {
                 var (sourcePath, complete) = ParseSvgPathData(data);
                 // Object-bounding-box paint needs two source dimensions even
                 // when the paint server reduces to a solid color.
-                if (stroke.RequiresObjectBounds && complete &&
-                    TryReadSvgPathBounds(sourcePath, out SvgPathBounds objectBounds, out _) &&
-                    (objectBounds.MinX == objectBounds.MaxX || objectBounds.MinY == objectBounds.MaxY))
+                bool remapGradientBox = paint.Gradient is { IsUserSpace: false } && !transform.HasPositiveAxisAlignedScale;
+                if (complete && (stroke.RequiresObjectBounds || remapGradientBox) &&
+                    TryReadSvgPathBounds(sourcePath, out SvgPathBounds objectBounds, out _))
                 {
-                    stroke = default;
+                    if (objectBounds.MinX == objectBounds.MaxX || objectBounds.MinY == objectBounds.MaxY)
+                    {
+                        if (stroke.RequiresObjectBounds) { stroke = default; }
+                    }
+                    else if (remapGradientBox)
+                    {
+                        sourceGradientBounds = objectBounds;
+                    }
                 }
                 completePath = complete;
                 pathCommands = TransformSvgCommands(sourcePath, transform);
@@ -493,7 +501,7 @@ internal sealed partial class PptxRenderer
                 bool varyingAlphaAdmitted = false;
                 if (hasGradientBounds)
                 {
-                    if (!controlsMappable || !TryRenderSvgGradientPath(graphics, pathCommands, gradient, transform, evenOddFill, paint.Opacity, gradientBounds, sourceMinX, sourceMinY, imageX, imageY, imageHeight, scaleX, scaleY, isolation.Count < PdfTransparencyGroup.MaxDepth, out varyingAlphaAdmitted, AdmitSamples, cancellationToken))
+                    if (!controlsMappable || !TryRenderSvgGradientPath(graphics, pathCommands, gradient, transform, evenOddFill, paint.Opacity, gradientBounds, sourceGradientBounds, sourceMinX, sourceMinY, imageX, imageY, imageHeight, scaleX, scaleY, isolation.Count < PdfTransparencyGroup.MaxDepth, out varyingAlphaAdmitted, AdmitSamples, cancellationToken))
                     {
                         nonFiniteGradientPaths++;
                     }
@@ -938,6 +946,7 @@ internal sealed partial class PptxRenderer
         bool evenOddFill,
         double opacity,
         SvgPathBounds pathBounds,
+        SvgPathBounds? sourceGradientBounds,
         double minX,
         double minY,
         double imageX,
@@ -949,30 +958,20 @@ internal sealed partial class PptxRenderer
         out bool varyingAlphaAdmitted, Action<int> admitSamples, CancellationToken cancellationToken)
     {
         varyingAlphaAdmitted = false;
-        // RV07: objectBoundingBox vectors normalize into path space while
-        // userSpaceOnUse vectors stay in user units; strips run along the
-        // dominant gradient axis so vertical gradients vary top to bottom.
         double pathWidth = Math.Max(0.001d, pathBounds.MaxX - pathBounds.MinX);
         double pathHeight = Math.Max(0.001d, pathBounds.MaxY - pathBounds.MinY);
-        // User-space endpoints live in the outer coordinate system, so the path
-        // transform applies to them exactly; bounding-box fractions normalize
-        // against the already transformed path bounds.
-        double vectorMinX;
-        double vectorMinY;
-        double vectorMaxX;
-        double vectorMaxY;
-        if (gradient.IsUserSpace)
+        SvgTransform gradientToPath = transform;
+        if (!gradient.IsUserSpace)
         {
-            (vectorMinX, vectorMinY) = transform.Apply(gradient.X1, gradient.Y1);
-            (vectorMaxX, vectorMaxY) = transform.Apply(gradient.X2, gradient.Y2);
+            // A positive axis-aligned scale preserves the directions of the box.
+            // Otherwise establish the box in source coordinates before transforming it.
+            gradientToPath = sourceGradientBounds is { } source
+                ? SvgTransform.Compose(transform, new SvgTransform(source.MaxX - source.MinX, 0d, 0d,
+                    source.MaxY - source.MinY, source.MinX, source.MinY))
+                : new SvgTransform(pathWidth, 0d, 0d, pathHeight, pathBounds.MinX, pathBounds.MinY);
         }
-        else
-        {
-            vectorMinX = pathBounds.MinX + gradient.X1 * pathWidth;
-            vectorMinY = pathBounds.MinY + gradient.Y1 * pathHeight;
-            vectorMaxX = pathBounds.MinX + gradient.X2 * pathWidth;
-            vectorMaxY = pathBounds.MinY + gradient.Y2 * pathHeight;
-        }
+        var (vectorMinX, vectorMinY) = gradientToPath.Apply(gradient.X1, gradient.Y1);
+        var (vectorMaxX, vectorMaxY) = gradientToPath.Apply(gradient.X2, gradient.Y2);
 
         SvgGradient effective = new SvgGradient(vectorMinX, vectorMinY, vectorMaxX, vectorMaxY, gradient.Stops, gradient.IsUserSpace, gradient.Spread);
         double dx = vectorMaxX - vectorMinX;
@@ -1093,7 +1092,7 @@ internal sealed partial class PptxRenderer
         if (!gradient.HasNumericStopOpacity ||
             !gradient.HasPositiveUniformGradientTransform || gradient.Spread != SvgGradientSpread.Pad ||
             (gradient.IsUserSpace && !pathTransform.HasPositiveUniformScale) || gradient.Stops.Count > 256 ||
-            (!gradient.IsUserSpace && (pathTransform.M11 <= 0d || pathTransform.M22 <= 0d || pathTransform.M12 != 0d || pathTransform.M21 != 0d)) ||
+            (!gradient.IsUserSpace && !pathTransform.HasPositiveAxisAlignedScale) ||
             !HaveRepresentableSvgStops(gradient.Stops)) { return null; }
         double unitWidth = gradient.IsUserSpace ? 1d : bounds.MaxX - bounds.MinX;
         double unitHeight = gradient.IsUserSpace ? 1d : bounds.MaxY - bounds.MinY;
@@ -3818,7 +3817,9 @@ internal sealed partial class PptxRenderer
     {
         public static SvgTransform Identity => new SvgTransform(1d, 0d, 0d, 1d, 0d, 0d);
 
-        public bool HasPositiveUniformScale => M11 > 0d && M11 == M22 && M12 == 0d && M21 == 0d;
+        public bool HasPositiveAxisAlignedScale => M11 > 0d && M22 > 0d && M12 == 0d && M21 == 0d;
+
+        public bool HasPositiveUniformScale => HasPositiveAxisAlignedScale && M11 == M22;
 
         public bool IsIdentity => HasPositiveUniformScale && M11 == 1d && OffsetX == 0d && OffsetY == 0d;
 

@@ -288,6 +288,32 @@ internal static partial class SvgTextTests
         }
     }
 
+    public static void SvgBoundingBoxLinearFillFollowsTheShapeTransform()
+    {
+        const string box = """x1="0" x2="1" y1="0" y2="0" """;
+        const string user = """x1="5" x2="35" y1="10" y2="10" """;
+        foreach (string transform in new[]
+        {
+            "matrix(0 1 -1 0 75 5)", "translate(75 5) rotate(90)", "matrix(-1 0 0 1 70 0)"
+        })
+        {
+            string Definition(string units, string geometry) => Svg($"""
+                <defs><linearGradient id="g" gradientUnits="{units}" {geometry}>
+                  <stop offset="0" stop-color="red"/><stop offset=".5" stop-color="red"/>
+                  <stop offset=".5" stop-color="blue"/><stop offset="1" stop-color="blue"/>
+                </linearGradient></defs>
+                <rect x="5" y="10" width="30" height="30" transform="{transform}" fill="url(#g)"/>
+                """);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var expected = Paint(Definition("userSpaceOnUse", user), diagnostics);
+            var actual = Paint(Definition("objectBoundingBox", box), diagnostics);
+            TestAssert.Equal(0, diagnostics.Count);
+            TestAssert.Contains("1 0 0 rg", expected.ToString());
+            TestAssert.Contains("0 0 1 rg", expected.ToString());
+            AssertEquivalentSvgPaint(expected, actual, transform);
+        }
+    }
+
     public static void SvgBezierGradientBoundsMatchExplicitUserCoordinates()
     {
         const string arch = "M10 70 C30 -10 70 -10 90 70 L90 90 H10 Z";
