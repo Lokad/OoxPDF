@@ -588,6 +588,7 @@
     "PortableRenderingTableFractionsKeepFollowingNestedContentBelowTheirInk"
   ],
   "pptx-workbook-source-semantics": [
+    "=PptxPointDataLabelUsesSavedLocalCellWhenCacheIsAbsent",
     "=PptxScatterTextAndMissingXUseTheNumericYSlots",
     "=PptxBubbleTextCacheEncodingKeepsOrdinalCenters",
     "=PptxColumnScatterKeepsPlotAndLegendOwners",
@@ -2775,6 +2776,7 @@
     "DocxInlineBoxBookmarksPreservePlacedLinksAndSiblingContent"
   ],
   "docx-static-box-table-placement": [
+    "=DocxMathNeutralNumeratorControlsPreserveRepeatedFooterFractions",
     "DocxKeptFallbackBoxesKeepHeadingsWithCompleteFrames",
     "DocxKeptFallbackBoxesBindPageAndTotalFieldsAfterAdmission",
     "DocxFallbackCellBoxesReserveCompleteChildFrames",
