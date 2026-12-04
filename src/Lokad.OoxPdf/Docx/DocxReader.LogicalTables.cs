@@ -173,14 +173,16 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static (double[] Columns, bool HasCompletePositiveGrid, bool HasOnlyUnsizedColumns) ReadTableGrid(
-        XElement table, CancellationToken token)
+    private static (double[] Columns, bool HasCompletePositiveGrid, bool HasOnlyUnsizedColumns, int? SingleUnsizedColumn)
+        ReadTableGrid(XElement table, CancellationToken token)
     {
         var columns = new List<double>();
         XElement? grid = table.Element(WordprocessingNamespace + "tblGrid");
         XName widthName = WordprocessingNamespace + "w";
         bool hasCompletePositiveGrid = grid is not null && grid.Element(WordprocessingNamespace + "tblGridChange") is null;
         bool hasOnlyUnsizedColumns = hasCompletePositiveGrid;
+        bool canCompleteSingleColumn = hasCompletePositiveGrid;
+        int? unsizedColumn = null;
         foreach (var column in grid?.Elements(WordprocessingNamespace + "gridCol") ?? [])
         {
             token.ThrowIfCancellationRequested();
@@ -188,11 +190,18 @@ internal sealed partial class DocxReader
             hasCompletePositiveGrid &= width is > 0d;
             // An omitted saved width has the same initial value as explicit zero.
             // A nonzero physical length can round to zero twips.
-            hasOnlyUnsizedColumns &= width is null || width == 0d &&
-                ((string?)column.Attribute(widthName)).AsSpan().IndexOfAnyInRange('1', '9') < 0;
+            string? authoredWidth = (string?)column.Attribute(widthName);
+            bool isZero = width == 0d && authoredWidth.AsSpan().IndexOfAnyInRange('1', '9') < 0;
+            hasOnlyUnsizedColumns &= width is null || isZero;
+            if (canCompleteSingleColumn && width is not > 0d)
+            {
+                canCompleteSingleColumn = unsizedColumn is null && (authoredWidth is null || isZero);
+                unsizedColumn = columns.Count;
+            }
             columns.Add(width ?? 72d);
         }
-        return (columns.ToArray(), hasCompletePositiveGrid, hasOnlyUnsizedColumns && columns.Count > 0);
+        return (columns.ToArray(), hasCompletePositiveGrid, hasOnlyUnsizedColumns && columns.Count > 0,
+            canCompleteSingleColumn ? unsizedColumn : null);
     }
 
     private static double[]? RecoverUnsizedGridRow(DocxTableSourceRow row, XElement? rowProperties,
@@ -208,17 +217,73 @@ internal sealed partial class DocxReader
         for (int column = 0; column < columnCount; column++)
         {
             token.ThrowIfCancellationRequested();
-            var (cell, span) = row.Cells[column];
-            XElement? properties = cell.Element.Element(word + "tcPr");
-            if (span != 1 || properties?.Element(word + "hMerge") is not null ||
-                properties?.Element(word + "vMerge") is not null || properties?.Element(word + "cellMerge") is not null) return null;
-
-            if (ReadPreferredWidth(properties?.Element(word + "tcW")) is not { Points: double width, Type: var type, Value: var value } ||
-                width <= 0d || DocxTable.ParseTableWidthKind(type, value) != DocxTableWidthKind.Dxa ||
+            if (ReadUnmergedAbsoluteGridCellWidth(row.Cells[column]) is not { } width ||
                 widths[column] > 0d && widths[column] != width) return null;
             widths[column] = width;
         }
         return widths;
+    }
+
+    private static double? ReadUnmergedAbsoluteGridCellWidth((DocxRevisionScopedElement Scope, int Span) cell)
+    {
+        XNamespace word = WordprocessingNamespace;
+        XElement? properties = cell.Scope.Element.Element(word + "tcPr");
+        if (cell.Span != 1 || properties?.Element(word + "hMerge") is not null ||
+            properties?.Element(word + "vMerge") is not null || properties?.Element(word + "cellMerge") is not null)
+            return null;
+        return ReadPreferredWidth(properties?.Element(word + "tcW")) is
+            { Points: > 0d and double width, Type: var type, Value: var value } &&
+            DocxTable.ParseTableWidthKind(type, value) == DocxTableWidthKind.Dxa ? width : null;
+    }
+
+    private static double? ReadPositiveSkippedGridWidth(XElement? element)
+    {
+        string? value = (string?)element?.Attribute(WordprocessingNamespace + "w");
+        string? type = (string?)element?.Attribute(WordprocessingNamespace + "type");
+        // The row width supplies optional evidence. An invalid hint must leave
+        // the saved-grid fallback available.
+        return DocxTable.ParseTableWidthKind(type, value) == DocxTableWidthKind.Dxa &&
+            OoxUnits.ReadSectionTwipsMeasure(value) is > 0 and long twips ? OoxUnits.TwipsToPoints(twips) : null;
+    }
+
+    private static double? ReadSkippedGridColumnWidth(DocxTableSourceRow row, XElement? properties,
+        IReadOnlyList<double> grid, int unsizedColumn, CancellationToken token, out bool hasGapWidth)
+    {
+        // A single skipped edge has a unique width. Other rows can agree with
+        // it through the ordinary cell at that column of the shared grid.
+        hasGapWidth = false;
+        XNamespace word = WordprocessingNamespace;
+        int after = properties?.Element(word + "gridAfter") is { } trailing
+            ? ReadNonNegativeIntAttribute(trailing, word + "val") ?? -1 : 0;
+        int before = row.FirstColumn;
+        if (before is not (0 or 1) || after is not (0 or 1) || before + after > 1 || row.Cells.Count == 0 ||
+            (properties?.Element(word + "gridBefore") is { } leading && ReadNonNegativeIntAttribute(leading, word + "val") is null) ||
+            row.EndColumn + after != grid.Count || row.Cells.Count != row.EndColumn - before)
+            return null;
+
+        int gapColumn = before == 1 ? 0 : after == 1 ? grid.Count - 1 : -1;
+        double? inferredWidth = null;
+        if (gapColumn >= 0)
+        {
+            if (gapColumn != unsizedColumn) return null;
+            inferredWidth = ReadPositiveSkippedGridWidth(properties?.Element(word + (before == 1 ? "wBefore" : "wAfter")));
+            if (inferredWidth is null) return null;
+            hasGapWidth = true;
+        }
+
+        int column = before;
+        foreach (var cell in row.Cells)
+        {
+            token.ThrowIfCancellationRequested();
+            if (cell.Scope.Revision is not null || ReadUnmergedAbsoluteGridCellWidth(cell) is not { } width)
+                return null;
+            if (column == unsizedColumn)
+                inferredWidth = width;
+            else if (width != grid[column])
+                return null;
+            column++;
+        }
+        return inferredWidth;
     }
 
     private readonly record struct DocxTableSourceRow(int FirstColumn, int EndColumn,

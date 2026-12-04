@@ -61,7 +61,8 @@ internal sealed partial class DocxReader
             bool isFirst = ReferenceEquals(fragment.Element, table);
             XElement? properties = isFirst ? tableProperties : fragment.Element.Element(WordprocessingNamespace + "tblPr");
             IReadOnlyList<DocxRevisionInfo> propertyRevisions = isFirst ? [] : ReadPropertyChangeRevisions(properties);
-            var (grid, hasCompletePositiveGrid, hasOnlyUnsizedColumns) = ReadTableGrid(fragment.Element, cancellationToken);
+            var (grid, hasCompletePositiveGrid, hasOnlyUnsizedColumns, singleUnsizedColumn) =
+                ReadTableGrid(fragment.Element, cancellationToken);
             int authoredGridColumns = hasCompletePositiveGrid && tableRevisions.Count == 0 && fragment.Revision is null &&
                 propertyRevisions.Count == 0 ? grid.Length : 0;
             var rows = EnumerateBookmarkedBlocks(fragment.Element.Elements(), markupMode, cancellationToken,
@@ -70,7 +71,8 @@ internal sealed partial class DocxReader
                 recordBookmarkEnd: recordContainingCellBookmarkEnd)
                 .Where(row => IsIncludedTableRow(row.Element, markupMode, cancellationToken)).ToArray();
             return (Table: fragment.Element, Properties: properties, PropertyRevisions: propertyRevisions,
-                Grid: grid, HasOnlyUnsizedColumns: hasOnlyUnsizedColumns, AuthoredGridColumns: authoredGridColumns, Rows: rows,
+                Grid: grid, HasOnlyUnsizedColumns: hasOnlyUnsizedColumns, SingleUnsizedColumn: singleUnsizedColumn,
+                AuthoredGridColumns: authoredGridColumns, Rows: rows,
                 LeadingBookmarks: isFirst ? source.LeadingBookmarks : fragment.LeadingBookmarks);
         }).ToArray();
         bool hasJoinedFragments = parts.Length > 1;
@@ -99,6 +101,10 @@ internal sealed partial class DocxReader
             (tableStyle.Cell.Margins.LeftPoints ?? 0d) > 0d;
         bool hasExplicitGrid = parts.Any(part => part.Grid.Length != 0);
         double[]? recoveredWidths = null;
+        int? skippedWidthColumn = !hasJoinedFragments && tableRevisions.Count == 0 && IsFixedTableLayout(tableLayout)
+            ? parts[0].SingleUnsizedColumn : null;
+        double? skippedColumnWidth = null;
+        bool sawGapWidth = false;
         IReadOnlyList<double> columns = parts[0].Grid;
         int[][]? gridMappings = null;
         DocxTableSourceRow[][]? joinedRows = null;
@@ -166,6 +172,21 @@ internal sealed partial class DocxReader
                     : joinedRows[sourceIndex][partRowIndex];
                 if (!hasJoinedFragments && part.HasOnlyUnsizedColumns && (partRowIndex == 0 || recoveredWidths is not null))
                     recoveredWidths = RecoverUnsizedGridRow(sourceRow, rowProperties, part.Grid.Length, recoveredWidths, cancellationToken);
+                if (skippedWidthColumn is { } unsizedColumn)
+                {
+                    if (rowRevisions.Count != 0 ||
+                        ReadSkippedGridColumnWidth(sourceRow, rowProperties, columns, unsizedColumn,
+                            cancellationToken, out bool hasGapWidth) is not { } rowWidth ||
+                        skippedColumnWidth is { } agreedWidth && rowWidth != agreedWidth)
+                    {
+                        skippedWidthColumn = null;
+                    }
+                    else
+                    {
+                        skippedColumnWidth = rowWidth;
+                        sawGapWidth |= hasGapWidth;
+                    }
+                }
                 int sourceColumn = sourceRow.FirstColumn;
                 int gridBefore = gridMappings is null ? sourceColumn : gridMappings[sourceIndex][sourceColumn];
                 long gridColumn = gridBefore;
@@ -502,6 +523,18 @@ internal sealed partial class DocxReader
         if (recoveredWidths is not null && result.EffectivePreferredWidth is (DocxTableWidthKind.Auto, not > 0d))
         {
             result = result with { ColumnWidthsPoints = recoveredWidths };
+        }
+        else if (sawGapWidth && skippedWidthColumn is { } columnIndex && skippedColumnWidth is { } gapWidth)
+        {
+            var (kind, total) = result.EffectivePreferredWidth;
+            double recoveredTotal = columns.Sum() - columns[columnIndex] + gapWidth;
+            if (kind == DocxTableWidthKind.Auto && total is not > 0d ||
+                kind == DocxTableWidthKind.Dxa && total is { } absoluteTotal && Math.Abs(absoluteTotal - recoveredTotal) < .001d)
+            {
+                double[] completed = columns.ToArray();
+                completed[columnIndex] = gapWidth;
+                result = result with { ColumnWidthsPoints = completed };
+            }
         }
         return result;
     }
