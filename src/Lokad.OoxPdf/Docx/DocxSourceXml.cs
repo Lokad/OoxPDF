@@ -377,6 +377,9 @@ internal static class DocxSourceXml
     public static bool IsBookmarkOrCommentBoundary(XElement element) =>
         IsBookmarkMarker(element) || IsCommentBoundary(element);
 
+    public static bool IsEmptyMathRunProperties(XElement element) =>
+        element.Name == MathNamespace + "rPr" && IsEmptyRunControl(element);
+
     private static bool IsEmptyRunControl(XElement element) =>
         !element.HasElements && string.IsNullOrWhiteSpace(element.Value) &&
         element.Attributes().All(attribute => attribute.IsNamespaceDeclaration);

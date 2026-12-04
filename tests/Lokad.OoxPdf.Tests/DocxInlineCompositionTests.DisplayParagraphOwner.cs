@@ -172,6 +172,8 @@ internal static partial class DocxInlineCompositionTests
                 "The second authored break must retain an additional line of space.");
             CheckMathBreaks(Read(insideEquation: true, mathRun: true, breakCount: 2), expectedTwo);
             CheckMathBreaks(Read(insideEquation: true, mathRun: true, breakCount: 2, proofing: true), expectedTwo);
+            CheckMathBreaks(Read(true, true, breakCount: 2, editEquation: equation =>
+                equation.Elements(MathNamespace + "r").Last().AddFirst(new XElement(MathNamespace + "rPr"))), expectedTwo);
             foreach (bool startsAfterBreaks in new[] { false, true })
             {
                 var control = CheckMathBreaks(Read(false, false, breakCount: 2, bookmarkStartsAfterBreaks: startsAfterBreaks), expectedTwo);
@@ -181,6 +183,14 @@ internal static partial class DocxInlineCompositionTests
                 TestAssert.Equal(target, nested.Annotations.Single(link => link.Destination.HasValue));
                 if (startsAfterBreaks)
                 {
+                    var withEmptyMathProperties = CheckMathBreaks(Read(true, true, breakCount: 2,
+                        bookmarkStartsAfterBreaks: true, editEquation: equation =>
+                        {
+                            var lastRun = equation.Elements(MathNamespace + "r").Last();
+                            lastRun.AddBeforeSelf(new XElement(lastRun.Name, new XElement(MathNamespace + "rPr")));
+                            lastRun.AddFirst(new XElement(MathNamespace + "rPr"));
+                        }), expectedTwo);
+                    TestAssert.Equal(target, withEmptyMathProperties.Annotations.Single(link => link.Destination.HasValue));
                     foreach (string hint in new[] { "inside", "between" })
                     {
                         var withHint = CheckMathBreaks(Read(true, true, breakCount: 2,

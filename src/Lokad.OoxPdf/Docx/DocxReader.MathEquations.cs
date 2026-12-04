@@ -70,7 +70,8 @@ internal sealed partial class DocxReader
             DocxSourceXml.IsBookmarkOrCommentBoundary(element) ||
             (element.Name == MathNamespace + "r" &&
              element.Attributes().All(attribute => attribute.IsNamespaceDeclaration) &&
-             element.Elements().All(DocxSourceXml.IsNonPrintingMathRunControl) &&
+             element.Elements().All(child => DocxSourceXml.IsNonPrintingMathRunControl(child) ||
+                 DocxSourceXml.IsEmptyMathRunProperties(child)) &&
              HasOnlyWhitespaceRunText(element));
     }
 
@@ -344,14 +345,15 @@ internal sealed partial class DocxReader
 
     private static XElement AsParagraphRun(XElement run, XElement? firstChild = null) => new(WordprocessingNamespace + "r",
         (firstChild is null ? run.Elements() : firstChild.ElementsAfterSelf().Prepend(firstChild))
-            .Where(child => !DocxSourceXml.IsNonPrintingMathRunControl(child)));
+            .Where(child => !DocxSourceXml.IsNonPrintingMathRunControl(child) &&
+                !DocxSourceXml.IsEmptyMathRunProperties(child)));
 
     // Within an equation, only a pure trailing break can move to paragraph layout.
     private static bool IsDisplayMathLineBreakRun(XElement run) =>
         run.Name == MathNamespace + "r" &&
             run.Elements().Any(IsDisplayMathBreak) &&
             run.Elements().All(child => child.Name == WordprocessingNamespace + "rPr" ||
-                IsBreakOrNonPrintingMathControl(child)) &&
+                DocxSourceXml.IsEmptyMathRunProperties(child) || IsBreakOrNonPrintingMathControl(child)) &&
             HasOnlyWhitespaceRunText(run);
 
     private static bool HasOnlyWhitespaceRunText(XElement run) =>
