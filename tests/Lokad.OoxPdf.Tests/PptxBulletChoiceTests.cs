@@ -18,7 +18,7 @@ internal static class PptxBulletChoiceTests
     {
         const string slidePart = "ppt/slides/slide1.xml";
         const string firstItem = "First numbered item";
-        var source = PptxInheritanceFixture.ReadParts(Case("pptx-ladder-04-auto-number-bullets.pptx"),
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-04-auto-number-bullets.pptx"),
             "C865CF4358FAD71B99A2A5088D679312B54915C0C6E975405CD3A58777748904");
         var fonts = new PortableRenderingTests.PinnedResolver();
         PdfPage baseline = Render(null);
