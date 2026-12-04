@@ -207,11 +207,10 @@ internal sealed partial class DocxRenderer
         DocxTableRowLayout geometryRow = nextRowGeometry ?? ResolveTablePaintGeometry(row, geometryXOffset, geometryYOffset);
         DocxTableRowLayout? geometryNextRow = nextRow is null ? null : ResolveTablePaintGeometry(nextRow, geometryXOffset, geometryYOffset);
         nextRowGeometry = geometryNextRow;
-        // A declared frame can cross the paper edge even when every glyph fits.
-        // Check the emitted text only for unsplit body rows that cross that edge.
+        // A row frame can cross the paper edge even when every glyph fits.
+        // Check the emitted text for unsplit body rows that cross that edge.
         double? checkBelow = bodyPartName is not null && diagnosticSink is not null &&
-            row.FragmentCount == 1 && !row.IsRepeatedHeader && row.DeclaredHeightPoints is > 0d &&
-            string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase) && geometryRow.Y < navigation.Viewport.Y
+            row.FragmentCount == 1 && !row.IsRepeatedHeader && geometryRow.Y < navigation.Viewport.Y
             ? navigation.Viewport.Y : null;
         bool checkMathClip = bodyPartName is not null && diagnosticSink is not null && !row.IsRepeatedHeader;
         foreach (DocxTableCellLayout cellLayout in geometryRow.Cells)
@@ -305,7 +304,7 @@ internal sealed partial class DocxRenderer
                     if (inkBelow || ruleClip is { HasOffPageRule: true })
                     {
                         diagnosticSink!(new OoxPdfDiagnostic("DOCX_CLIPPED_BODY_TABLE_ROW", OoxPdfSeverity.Warning,
-                            inkBelow ? "An unsplit exact-height body table row places text below the PDF page." :
+                            inkBelow ? "An unsplit body table row places text below the PDF page." :
                                 "A body table row places an equation rule outside the PDF page horizontally.",
                             bodyPartName, PageIndex: pageNumber.Physical, Feature: "body table row", Fallback: "Clipped"));
                         checkBelow = null;

@@ -30,8 +30,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   retain their owners. Inline bidirectional overrides and embeddings preserve
   source order and report an approximation.
 - `DOCX_CLIPPED_BODY_TABLE_ROW` reports text placed below the page in an
-  unsplit exact-height body row or a whole equation rule placed past a
-  horizontal page edge in a directly painted body row.
+  unsplit body row or a whole equation rule placed past a horizontal page
+  edge in a directly painted body row.
 - Explicit complex-script font properties and theme slots participate in run
   styling. Symbol runs use their declared font. Font and glyph availability still
   control paint. Numbering supports decimal, padded decimal, Roman, Latin

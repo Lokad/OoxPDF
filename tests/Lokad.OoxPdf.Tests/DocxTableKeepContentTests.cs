@@ -207,7 +207,7 @@ internal static class DocxTableKeepContentTests
         }
     }
 
-    public static void DocxExactBodyRowsReportEmittedTextBelowThePage()
+    public static void DocxUnsplitBodyRowsReportEmittedTextBelowThePage()
     {
         const string diagnosticId = "DOCX_CLIPPED_BODY_TABLE_ROW";
         var resolver = new PortableRenderingTests.PinnedResolver();
@@ -217,20 +217,23 @@ internal static class DocxTableKeepContentTests
                 ? OoxPdfDocxMarkupMode.AllMarkup : OoxPdfDocxMarkupMode.Final;
             var renderer = new DocxRenderer(resolver, mode, geometry);
             var diagnostics = new List<OoxPdfDiagnostic>();
-            PdfPage page = Render(52, "exact").Single();
-            var warning = diagnostics.Single(item => item.Id == diagnosticId);
-            TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
-            TestAssert.Equal("/word/document.xml", warning.PartName);
-            TestAssert.Equal<int?>(1, warning.PageIndex);
-            TestAssert.Equal("Clipped", warning.Fallback);
-            TestAssert.True(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page)
-                .Any(show => show.Y < -show.Size && !string.IsNullOrWhiteSpace(show.Text)),
-                "The affected row actually emits embedded text below the physical page.");
+            foreach (string rule in new[] { "exact", "atLeast" })
+            {
+                PdfPage page = Render(52, rule).Single();
+                var warning = diagnostics.Single(item => item.Id == diagnosticId);
+                TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+                TestAssert.Equal("/word/document.xml", warning.PartName);
+                TestAssert.Equal<int?>(1, warning.PageIndex);
+                TestAssert.Equal("Clipped", warning.Fallback);
+                TestAssert.True(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page)
+                    .Any(show => show.Y < -show.Size && !string.IsNullOrWhiteSpace(show.Text)),
+                    "The affected row actually emits embedded text below the physical page.");
 
-            var shortPage = Render(4, "exact").Single();
-            TestAssert.True(diagnostics.All(item => item.Id != diagnosticId),
-                "A tall frame with fitting text does not produce the clipping diagnostic.");
-            PortableRenderingTests.ReadPaintedSourceLabel(shortPage, "L003");
+                var shortPage = Render(4, rule).Single();
+                TestAssert.True(diagnostics.All(item => item.Id != diagnosticId),
+                    "A tall frame with fitting text does not produce the clipping diagnostic.");
+                PortableRenderingTests.ReadPaintedSourceLabel(shortPage, "L003");
+            }
             var naturalPages = Render(52, null);
             TestAssert.True(diagnostics.All(item => item.Id != diagnosticId),
                 "A naturally continued row does not produce the clipping diagnostic.");
@@ -241,7 +244,7 @@ internal static class DocxTableKeepContentTests
             {
                 diagnostics.Clear();
                 return renderer.RenderPagesAsync(Document([Paragraph(count, keep: true)], prefix: false, declaredRule: rule,
-                        cannotSplit: rule == "exact"),
+                        cannotSplit: rule is not null),
                     diagnostics.Add, default).ToBlockingEnumerable().ToArray();
             }
         }
