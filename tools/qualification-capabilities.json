@@ -3576,6 +3576,7 @@
       "DocxOversizedCellKeepLines",
       "=DocxOversizedDeclaredRowsIgnoreCellKeepLinesAcrossPages",
       "=DocxUnsplitBodyRowsReportEmittedTextBelowThePage",
+      "=DocxOverheightDeclaredKeptRowStartsOnNextPhysicalPage",
       "DocxDeclaredKeptRowsRetainTheirAtomicFallback",
       "=DocxTableLayoutStageIgnoresCellKeepLinesAtPageBoundary",
       "DocxTableLayoutStageKeepsCellKeepNextParagraphWithFollowingParagraphAtPageBoundary",

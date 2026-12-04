@@ -9,6 +9,9 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxLayoutEngine
 {
+    // MS-OI29500's declared row-height limit is 31,680 twips.
+    private const double MaximumWordDeclaredRowHeight = 1584d;
+
     private readonly record struct DocxCellSourceWindow(double Offset, double Height, int FirstLine, int LineCount, double LeadingInset,
         int LeadingBoxIndex = -1, int TrailingBoxIndex = -1, bool CompletesContent = false);
     private sealed record DocxSplittableCellBox(int Index, IReadOnlyList<(double Top, double Bottom)> OccupiedChildren);
@@ -582,13 +585,14 @@ internal sealed partial class DocxLayoutEngine
                     fragmented = true;
                     break;
                 }
-                if (triedFreshPage || !hasFrameContent()) break;
+                bool needsFreshPhysicalPage = frame.OversizedKeptRows?.Contains(rowIndex) == true;
+                if (triedFreshPage || !(needsFreshPhysicalPage ? hasPageContent() : hasFrameContent())) break;
                 // A fitting first paragraph may require a fresh page before the
                 // rest of its row can flow. Reconsider the same source there.
                 double fittingWidth = frame.Context.ResolvedTableWidth;
                 int remainingColumns = row.CantSplit && !row.IsHeader && rowHeight <= frame.PageContentHeight
                     ? sourceColumnCount - 1 : 0;
-                advanceFrame();
+                AdvanceTableFrame(physicalPage: needsFreshPhysicalPage);
                 triedFreshPage = true;
                 frame = resolveFrame();
                 // A responsive row can fit a fresh wide column but exceed an
@@ -667,10 +671,8 @@ internal sealed partial class DocxLayoutEngine
             bool isAutomaticBodyRow = !row.IsHeader && HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue);
             // MS-OI29500: Word ignores cell paragraph keepLines. Let a splittable
             // body row taller than a fresh page keep its existing height rule.
-            // Word's declared row-height limit is 31680 twips.
-            const double maximumWordDeclaredRowHeight = 1584d;
             bool splitsOversizedDeclaredRow = !row.IsHeader && !row.CantSplit &&
-                HasPositiveDeclaredRowHeight(row) && row.HeightPoints <= maximumWordDeclaredRowHeight &&
+                HasPositiveDeclaredRowHeight(row) && row.HeightPoints <= MaximumWordDeclaredRowHeight &&
                 rowHeight > maximumPageContentHeight + .001d;
             bool usesNaturalTextFragments = CanUseNaturalTextRowFragments(row);
             double repeatedHeaderHeight = headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]);
@@ -1589,7 +1591,7 @@ internal sealed partial class DocxLayoutEngine
         bool anchorAuthoredCellText = true,
         IReadOnlyList<DocxPageNumber?>? headerSourcePages = null,
         IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances = null,
-        double? physicalPageRight = null)
+        double? physicalPageRight = null, double? physicalBodyHeight = null)
     {
         DocxResolvedTableGrid grid = ResolveTableGrid(table, x, availableWidth, paragraphSpacingScale,
             textMeasurer, defaultTabStopPoints, pageNumber, pageCount, commentMarkerLabels, mathEquations,
@@ -1617,6 +1619,7 @@ internal sealed partial class DocxLayoutEngine
         var rowHeights = new double[table.Rows.Count];
         var rowBottomMargins = new double[table.Rows.Count];
         var boundaryMinimumRowHeights = new double[table.Rows.Count];
+        HashSet<int>? oversizedKeptRows = null;
         var mergeSpans = adjustAlignedMinimumMargins && alignedMinimumAvailableHeight is not null && textMeasurer is not null
             ? FindCompleteMergeSpans(table, mathEquations, cancellationToken) : [];
         var unexpandedRowHeights = mergeSpans.Count == 0 ? [] : new double[table.Rows.Count];
@@ -1679,6 +1682,13 @@ internal sealed partial class DocxLayoutEngine
             rowBottomMargins[rowIndex] = bottomMargin;
             if (sourceMeasurements.Length != 0) sourceMeasurements[rowIndex] = new(row, cellContentHeights);
             double fullHeight = ResolveTableRowHeight(row, contentHeight, paragraphSpacingScale, isLastRow, bottomMargin);
+            // A declared kept row and its overflowing content cannot fit even
+            // on a fresh page. Word starts it on a physical page and clips it.
+            if (physicalBodyHeight is { } bodyHeight && row.CantSplit && !row.IsHeader &&
+                HasPositiveDeclaredRowHeight(row) && row.HeightPoints <= MaximumWordDeclaredRowHeight &&
+                row.HeightPoints > bodyHeight + .001d && fullHeight > bodyHeight + .001d &&
+                contentHeight > bodyHeight + .001d)
+                (oversizedKeptRows ??= []).Add(rowIndex);
             if (unexpandedRowHeights.Length != 0)
                 // Independent cells own row floors. Otherwise use the parsed
                 // terminal mark, with the prior estimate for unknown markers.
@@ -1713,6 +1723,7 @@ internal sealed partial class DocxLayoutEngine
             rowHeights.Sum() > availableHeight)
         {
             adjustAlignedMinimumMargins = false;
+            oversizedKeptRows = null;
             for (int rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
                 rowHeights[rowIndex] = MeasureTableRowHeight(table.Rows[rowIndex], grid.EffectiveColumns, grid.Scale,
                     isLastRow: rowIndex == table.Rows.Count - 1, rowIndex: rowIndex);
@@ -1729,7 +1740,7 @@ internal sealed partial class DocxLayoutEngine
         };
 
         return new DocxTableLayoutFrame(tableContext, grid.EffectiveColumns, grid.Scale, rowHeights, grid.TableX)
-        { BoundaryMinimumRowHeights = boundaryMinimumRowHeights };
+        { BoundaryMinimumRowHeights = boundaryMinimumRowHeights, OversizedKeptRows = oversizedKeptRows };
     }
 
     private static DocxResolvedTableGrid ResolveTableGrid(DocxTable table, double x, double availableWidth,

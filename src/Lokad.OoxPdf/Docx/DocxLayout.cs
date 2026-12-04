@@ -423,6 +423,7 @@ internal sealed partial class DocxLayoutEngine
     {
         public double PageContentHeight => Context.PageContentHeight;
         public IReadOnlyList<double> BoundaryMinimumRowHeights { get; init; } = [];
+        public IReadOnlySet<int>? OversizedKeptRows { get; init; }
     }
 
     private sealed record DocxResolvedTableGrid(
@@ -1859,7 +1860,8 @@ internal sealed partial class DocxLayoutEngine
                         allowAutomaticMinimumGridPlacement: page.ColumnFrames.Count <= 1,
                         mathEquations: mathEquations,
                         headerSourcePages: headerSourcePages, cellWrapClearances: cellWrapClearances,
-                        physicalPageRight: activeColumnIndex > 0 ? page.Width : null);
+                        physicalPageRight: activeColumnIndex > 0 ? page.Width : null,
+                        physicalBodyHeight: page.ColumnFrames.Count > 1 ? page.Height - page.MarginTop - page.MarginBottom : null);
                     // Reuse a complete table admission while placing rows in
                     // this frame. A page or column turn remeasures at its new origin.
                     if (frame.Context.AdmittedMergeSpanHeights.Count != 0 ||

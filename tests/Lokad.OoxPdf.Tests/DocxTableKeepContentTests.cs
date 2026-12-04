@@ -250,6 +250,74 @@ internal static class DocxTableKeepContentTests
         }
     }
 
+    public static void DocxOverheightDeclaredKeptRowStartsOnNextPhysicalPage()
+    {
+        const string preceding = "BEFORE KEPT TABLE";
+        const string rowStart = "ROW PROSE BEGIN";
+        const string diagnosticId = "DOCX_CLIPPED_BODY_TABLE_ROW";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        string rowText = rowStart + " " + string.Join(" ", Enumerable.Range(0, 360).Select(index => $"TOKEN{index:000}"));
+
+        foreach (var geometry in Modes)
+        foreach (string rule in new[] { "exact", "atLeast" })
+        {
+            var mode = geometry == OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup
+                ? OoxPdfDocxMarkupMode.AllMarkup : OoxPdfDocxMarkupMode.Final;
+            var renderer = new DocxRenderer(resolver, mode, geometry);
+            var (actual, diagnostics) = Render(explicitPageBreak: false);
+            var (control, controlDiagnostics) = Render(explicitPageBreak: true);
+
+            TestAssert.Equal(2, actual.Length);
+            TestAssert.Equal(actual.Length, control.Length);
+            var predecessorInk = PortableRenderingTests.ReadPaintedSourceLabel(actual[0], preceding);
+            var rowInk = PortableRenderingTests.ReadPaintedSourceLabel(actual[1], rowStart);
+            TestAssert.True(Math.Abs(predecessorInk[0].Origin.X - 54d) < .01d &&
+                Math.Abs(rowInk[0].Origin.X - 54d) < .01d,
+                "The predecessor and the kept row start in column one on their respective physical pages.");
+            TestAssert.DoesNotContain(rowStart, DocxPageFootnoteNumberingTests.DecodeText(actual[0]));
+            TestAssert.DoesNotContain(preceding, DocxPageFootnoteNumberingTests.DecodeText(actual[1]));
+            var warning = diagnostics.Single(item => item.Id == diagnosticId);
+            TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+            TestAssert.Equal("/word/document.xml", warning.PartName);
+            TestAssert.Equal<int?>(2, warning.PageIndex);
+            TestAssert.Equal("Clipped", warning.Fallback);
+            for (int page = 0; page < actual.Length; page++) TestAssert.Equal(control[page].Content, actual[page].Content);
+            TestAssert.True(controlDiagnostics.SequenceEqual(diagnostics),
+                "Automatic page admission preserves the explicit break control's diagnostics.");
+
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(bool explicitPageBreak)
+            {
+                var sink = new List<OoxPdfDiagnostic>();
+                var document = DocxInlineCompositionTests.ReadMutation("docx-ladder-03-table-bottom-slack", mode, false, false,
+                    (xml, w, _) => xml.Root!.Element(w + "body")!.ReplaceNodes(XElement.Parse($$"""
+                        <w:body xmlns:w="{{w}}">
+                          <w:p><w:r><w:t>{{preceding}}</w:t></w:r></w:p>
+                          <w:tbl>
+                            <w:tblPr><w:tblW w:w="4800" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+                              <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/>
+                                <w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+                            </w:tblPr>
+                            <w:tblGrid><w:gridCol w:w="4800"/></w:tblGrid>
+                            <w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="18000" w:hRule="{{rule}}"/></w:trPr>
+                              <w:tc><w:tcPr><w:tcW w:w="4800" w:type="dxa"/></w:tcPr>
+                                <w:p><w:pPr>{{(explicitPageBreak ? "<w:pageBreakBefore/>" : "")}}
+                                  <w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>
+                                </w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>{{rowText}}</w:t></w:r></w:p>
+                              </w:tc>
+                            </w:tr>
+                          </w:tbl>
+                          <w:sectPr><w:pgSz w:w="12240" w:h="15840"/>
+                            <w:pgMar w:top="1440" w:bottom="1440" w:left="1080" w:right="1080" w:header="720" w:footer="720"/>
+                            <w:cols w:num="2" w:space="480"/>
+                          </w:sectPr>
+                        </w:body>
+                        """).Elements()), diagnosticSink: sink.Add);
+                var pages = renderer.RenderPagesAsync(document, sink.Add, default).ToBlockingEnumerable().ToArray();
+                return (pages, sink);
+            }
+        }
+    }
+
     public static void DocxOversizedCellKeepNextPreservesSourceFrames()
     {
         foreach (var mode in Modes)
