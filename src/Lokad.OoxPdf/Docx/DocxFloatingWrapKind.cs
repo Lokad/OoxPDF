@@ -1,3 +1,5 @@
+using Lokad.OoxPdf.Ooxml;
+
 namespace Lokad.OoxPdf.Docx;
 
 /// <summary>
@@ -18,7 +20,7 @@ internal static class DocxFloatingWrapKindExtensions
 {
     public static string? ReadSquareWrapSide(string? value)
     {
-        string? side = value?.ToLowerInvariant();
+        string? side = OoxXml.TrimXmlToken(value)?.ToLowerInvariant();
         return side is "left" or "right" or "largest" or "bothsides" ? side : null;
     }
 

@@ -1124,6 +1124,11 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.True(label.X >= picture[2] + picture[0],
                 "The next body line must use the existing square-wrap interval.");
 
+            var bothSides = Paint("wrapSquare", "line", 24, wrapSide: "bothSides");
+            Compare(bothSides, Paint("wrapSquare", "line", 24, wrapSide: " \tbothSides\r\n "));
+            CheckUnsupported(Paint("wrapSquare", "line", 24,
+                expectUnsupported: true, wrapSide: "\u00A0bothSides\u00A0"), bothSides.Length);
+
             var zero = Paint("wrapTopAndBottom", "line", 0);
             // A different fallback ensures that the zero percentage was selected.
             Compare(zero, Paint("wrapTopAndBottom", "line", 24, percentageOffset: "0"));
@@ -1135,12 +1140,12 @@ internal static class DocxGlyphlessAnchorTests
                 horizontal: Position("positionH", "character", 48, "50000")), characterZero.Length);
 
             PdfPage[] Paint(string modeName, string relative, int offset, string? percentageOffset = null,
-                bool expectUnsupported = false, XElement? horizontal = null)
+                bool expectUnsupported = false, XElement? horizontal = null, string wrapSide = "right")
             {
                 anchor.Element(wp + "positionH")!.ReplaceWith(horizontal ?? Position("positionH", "page", 48));
                 anchor.Element(wp + "positionV")!.ReplaceWith(Position("positionV", relative, offset, percentageOffset));
                 wrap.Name = wp + modeName;
-                wrap.SetAttributeValue("wrapText", modeName == "wrapSquare" ? "right" : null);
+                wrap.SetAttributeValue("wrapText", modeName == "wrapSquare" ? wrapSide : null);
                 parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
                 var diagnostics = new List<OoxPdfDiagnostic>();
                 var pages = Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry, diagnostics.Add);
@@ -1153,7 +1158,7 @@ internal static class DocxGlyphlessAnchorTests
         {
             TestAssert.Equal(pageCount, pages.Length);
             TestAssert.True(pages.All(page => page.Images.Count == 0 && page.Annotations.All(link => link.Uri != uri)),
-                "A nonzero relative percentage retains the existing fallback.");
+                "An unsupported drawing keeps its picture and URI off every page.");
         }
 
         void Compare(PdfPage[] expected, PdfPage[] actual)
