@@ -32,7 +32,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 - `DOCX_CLIPPED_BODY_TABLE_ROW` reports text placed below the page in an
   unsplit body row. It also reports a whole equation rule or an ordinary
   inline raster picture placed past a horizontal page edge in a directly
-  painted body row.
+  painted body row, and equation glyphs clipped vertically in directly owned,
+  complete automatic-height body cells.
 - Explicit complex-script font properties and theme slots participate in run
   styling. Symbol runs use their declared font. Font and glyph availability still
   control paint. Numbering supports decimal, padded decimal, Roman, Latin
@@ -117,7 +118,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   SVG recoloring preserves the original paint with
   `PPTX_UNSUPPORTED_IMAGE_RECOLOR`. Raster recoloring remains available.
 
-Compressed equations in automatic-height cells can lose part of a glyph.
+Compressed equations in automatic-height cells can lose part of a glyph and
+report a row clipping diagnostic.
 Overwide fixed tables can place a picture wholly outside the page, with a
 clipping diagnostic for supported inline raster pictures. Other known gaps
 include exact-height clipping, displacement on some custom-paper Review pages,
