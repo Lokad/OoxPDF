@@ -438,7 +438,8 @@ internal sealed partial class PptxRenderer
         return current;
     }
 
-    private static IReadOnlyDictionary<string, double> BuildCustomGeometryGuides(IReadOnlyList<PptxSceneCustomGuide> customGuides, double width, double height)
+    private static IReadOnlyDictionary<string, double> BuildCustomGeometryGuides(IReadOnlyList<PptxSceneCustomGuide> customGuides,
+        double width, double height, bool requireResolvedOperands = false, CancellationToken cancellationToken = default)
     {
         const int angleUnitsPerDegree = 60000;
         double shortSide = Math.Min(width, height);
@@ -484,43 +485,50 @@ internal sealed partial class PptxRenderer
 
         foreach (PptxSceneCustomGuide guide in customGuides)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!string.IsNullOrWhiteSpace(guide.Name) && !string.IsNullOrWhiteSpace(guide.Formula))
             {
-                guides[guide.Name] = EvaluateCustomGeometryFormula(guide.Formula, guides);
+                guides[guide.Name] = EvaluateCustomGeometryFormula(guide.Formula, guides, requireResolvedOperands);
             }
         }
 
         return guides;
     }
 
-    private static double EvaluateCustomGeometryFormula(string formula, IReadOnlyDictionary<string, double> guides)
+    private static double EvaluateCustomGeometryFormula(string formula, IReadOnlyDictionary<string, double> guides,
+        bool requireResolvedOperands)
     {
         string[] parts = formula.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 0)
+        double unresolved = requireResolvedOperands ? double.NaN : 0d;
+        if (parts.Length == 0) return unresolved;
+        if (requireResolvedOperands)
         {
-            return 0d;
+            foreach (string operand in parts.AsSpan(1))
+                if (!double.IsFinite(ReadCustomGeometryValue(operand, guides, unresolvedValue: unresolved))) return unresolved;
         }
 
         return parts[0] switch
         {
-            "val" when parts.Length >= 2 => ReadCustomGeometryValue(parts[1], guides),
-            "+-" when parts.Length >= 4 => ReadCustomGeometryValue(parts[1], guides) +
+            "val" when HasOperands(1) => ReadCustomGeometryValue(parts[1], guides),
+            "+-" when HasOperands(3) => ReadCustomGeometryValue(parts[1], guides) +
                 ReadCustomGeometryValue(parts[2], guides) -
                 ReadCustomGeometryValue(parts[3], guides),
-            "*/" or "+/" when parts.Length >= 4 => EvaluateQuotient(),
-            "abs" when parts.Length >= 2 => Math.Abs(ReadCustomGeometryValue(parts[1], guides)),
-            "min" when parts.Length >= 3 => Math.Min(ReadCustomGeometryValue(parts[1], guides), ReadCustomGeometryValue(parts[2], guides)),
-            "max" when parts.Length >= 3 => Math.Max(ReadCustomGeometryValue(parts[1], guides), ReadCustomGeometryValue(parts[2], guides)),
-            "pin" when parts.Length >= 4 => EvaluatePin(),
-            "?:" when parts.Length >= 4 => ReadCustomGeometryValue(parts[1], guides) > 0d
+            "*/" or "+/" when HasOperands(3) => EvaluateQuotient(),
+            "abs" when HasOperands(1) => Math.Abs(ReadCustomGeometryValue(parts[1], guides)),
+            "min" when HasOperands(2) => Math.Min(ReadCustomGeometryValue(parts[1], guides), ReadCustomGeometryValue(parts[2], guides)),
+            "max" when HasOperands(2) => Math.Max(ReadCustomGeometryValue(parts[1], guides), ReadCustomGeometryValue(parts[2], guides)),
+            "pin" when HasOperands(3) => EvaluatePin(),
+            "?:" when HasOperands(3) => ReadCustomGeometryValue(parts[1], guides) > 0d
                 ? ReadCustomGeometryValue(parts[2], guides)
                 : ReadCustomGeometryValue(parts[3], guides),
-            "sin" when parts.Length >= 3 => ReadCustomGeometryValue(parts[1], guides) *
+            "sin" when HasOperands(2) => ReadCustomGeometryValue(parts[1], guides) *
                 Math.Sin(DegreesToRadians(ReadCustomGeometryValue(parts[2], guides) / 60000d)),
-            "cos" when parts.Length >= 3 => ReadCustomGeometryValue(parts[1], guides) *
+            "cos" when HasOperands(2) => ReadCustomGeometryValue(parts[1], guides) *
                 Math.Cos(DegreesToRadians(ReadCustomGeometryValue(parts[2], guides) / 60000d)),
-            _ => 0d
+            _ => unresolved
         };
+
+        bool HasOperands(int count) => requireResolvedOperands ? parts.Length == count + 1 : parts.Length > count;
 
         double EvaluatePin()
         {
@@ -540,7 +548,7 @@ internal sealed partial class PptxRenderer
             double divisor = ReadCustomGeometryValue(parts[3], guides);
             if (divisor == 0d)
             {
-                return 0d;
+                return unresolved;
             }
 
             double left = ReadCustomGeometryValue(parts[1], guides);
@@ -551,11 +559,11 @@ internal sealed partial class PptxRenderer
     }
 
     private static double ReadCustomGeometryValue(string? value, IReadOnlyDictionary<string, double> guides,
-        bool allowPhysicalCoordinate = false)
+        bool allowPhysicalCoordinate = false, double unresolvedValue = 0d)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
-            return 0d;
+            return unresolvedValue;
         }
 
         if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
@@ -568,7 +576,7 @@ internal sealed partial class PptxRenderer
             return guide;
         }
 
-        return allowPhysicalCoordinate && OoxUnits.ReadCoordinateEmus(value) is { } coordinate ? coordinate : 0d;
+        return allowPhysicalCoordinate && OoxUnits.ReadCoordinateEmus(value) is { } coordinate ? coordinate : unresolvedValue;
     }
 
     private static double DegreesToRadians(double degrees)

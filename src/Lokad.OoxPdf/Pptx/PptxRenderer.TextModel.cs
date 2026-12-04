@@ -257,7 +257,7 @@ internal sealed partial class PptxRenderer
         double rotationCenterY = document.SlideHeightPoints - yTop - height / 2d;
         double orientationRotation = TextOrientationRotationDegrees(orientation);
         TextInsets? customInsets = orientationRotation == 0d
-            ? ReadCustomTextRectInsets(shape, localBounds, width, height)
+            ? ReadCustomTextRectInsets(shape, localBounds, width, height, cancellationToken)
             : null;
         var (flowX, flowYTop, flowWidth, flowHeight) = ResolveTextFlowRectangle(x, yTop, width, height,
             document.SlideHeightPoints - rotationCenterY, orientationRotation,

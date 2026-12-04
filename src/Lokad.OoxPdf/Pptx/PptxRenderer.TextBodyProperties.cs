@@ -122,27 +122,38 @@ internal sealed partial class PptxRenderer
             : (themeValue, PptxTextBodyPropertySource.ThemeBodyPr);
     }
 
-    private static TextInsets? ReadCustomTextRectInsets(XElement shape, ShapeBounds localBounds, double width, double height)
+    private static TextInsets? ReadCustomTextRectInsets(XElement shape, ShapeBounds localBounds, double width, double height,
+        CancellationToken cancellationToken)
     {
-        XElement? rectangle = shape.Element(PresentationNamespace + "spPr")
-            ?.Element(DrawingNamespace + "custGeom")
-            ?.Element(DrawingNamespace + "rect");
-        // Resolve literal measurements to shape EMUs before applying text insets.
-        if (rectangle is null ||
-            OoxUnits.ReadCoordinateEmus((string?)rectangle.Attribute("l")) is not { } left ||
-            OoxUnits.ReadCoordinateEmus((string?)rectangle.Attribute("t")) is not { } top ||
-            OoxUnits.ReadCoordinateEmus((string?)rectangle.Attribute("r")) is not { } right ||
-            OoxUnits.ReadCoordinateEmus((string?)rectangle.Attribute("b")) is not { } bottom ||
-            left < 0 || top < 0 || right <= left || bottom <= top ||
-            right > localBounds.Width || bottom > localBounds.Height)
-        {
+        if (shape.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "custGeom") is not { } geometry ||
+            geometry.Element(DrawingNamespace + "rect") is not { } rectangle)
             return null;
-        }
+
+        IReadOnlyDictionary<string, double>? guides = null;
+        double left = ReadEdge("l");
+        double top = ReadEdge("t");
+        double right = ReadEdge("r");
+        double bottom = ReadEdge("b");
+        if (!(left >= 0d && top >= 0d && right > left && bottom > top &&
+            right <= localBounds.Width && bottom <= localBounds.Height))
+            return null;
 
         double scaleX = width / localBounds.Width;
         double scaleY = height / localBounds.Height;
         return new TextInsets(left * scaleX, (localBounds.Width - right) * scaleX,
             top * scaleY, (localBounds.Height - bottom) * scaleY);
+
+        double ReadEdge(string name)
+        {
+            string? value = (string?)rectangle.Attribute(name);
+            if (OoxUnits.ReadCoordinateEmus(value) is { } coordinate) return coordinate;
+            if (string.IsNullOrWhiteSpace(value)) return double.NaN;
+
+            // The text rectangle uses the shape transform extents in EMUs.
+            guides ??= BuildCustomGeometryGuides(PptxSceneBuilder.ReadCustomGeometryGuides(geometry),
+                localBounds.Width, localBounds.Height, requireResolvedOperands: true, cancellationToken);
+            return guides.TryGetValue(value.Trim(), out double guide) ? guide : double.NaN;
+        }
     }
 
     private static TextInsets ReadPresetTextRectInsets(XElement shape, double width, double height)

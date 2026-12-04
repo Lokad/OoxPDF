@@ -186,18 +186,22 @@ internal sealed partial class PptxSceneBuilder
                 hasUnsupportedGeometry = true;
         }
 
+        return new PptxSceneCustomGeometry(paths.Count > 0, hasUnsupportedGeometry || paths.Count == 0,
+            ReadCustomGeometryGuides(customGeometry), paths);
+    }
+
+    internal static IReadOnlyList<PptxSceneCustomGuide> ReadCustomGeometryGuides(XElement customGeometry)
+    {
         XName guideName = DrawingNamespace + "gd";
         IEnumerable<XElement> adjustments = customGeometry.Element(DrawingNamespace + "avLst")?.Elements(guideName) ?? [];
         IEnumerable<XElement> formulas = customGeometry.Element(DrawingNamespace + "gdLst")?.Elements(guideName) ?? [];
         // Shape guide formulas can reference the authored adjustment values.
-        IReadOnlyList<PptxSceneCustomGuide> guides = adjustments.Concat(formulas)
+        return adjustments.Concat(formulas)
             .Select(guide => new PptxSceneCustomGuide(
                 (string?)guide.Attribute("name") ?? string.Empty,
                 (string?)guide.Attribute("fmla") ?? string.Empty))
             .Where(guide => !string.IsNullOrWhiteSpace(guide.Name) && !string.IsNullOrWhiteSpace(guide.Formula))
             .ToArray();
-
-        return new PptxSceneCustomGeometry(paths.Count > 0, hasUnsupportedGeometry || paths.Count == 0, guides, paths);
     }
 
     private static PptxSceneCustomPath? ReadCustomPath(XElement path)

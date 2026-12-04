@@ -1555,11 +1555,11 @@ internal static class PptxTextLayoutTests
             shapeProperties.Element(a + "prstGeom")!.ReplaceWith(XElement.Parse("""
                 <a:custGeom xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
                   <a:rect l="0" t="0" r="2743200" b="457200"/>
-                  <a:pathLst><a:path w="2743200" h="914400">
+                  <a:pathLst><a:path w="914400" h="304800">
                     <a:moveTo><a:pt x="0" y="0"/></a:moveTo>
-                    <a:lnTo><a:pt x="2743200" y="0"/></a:lnTo>
-                    <a:lnTo><a:pt x="2743200" y="914400"/></a:lnTo>
-                    <a:lnTo><a:pt x="0" y="914400"/></a:lnTo>
+                    <a:lnTo><a:pt x="914400" y="0"/></a:lnTo>
+                    <a:lnTo><a:pt x="914400" y="304800"/></a:lnTo>
+                    <a:lnTo><a:pt x="0" y="304800"/></a:lnTo>
                     <a:close/>
                   </a:path></a:pathLst>
                 </a:custGeom>
@@ -1586,12 +1586,35 @@ internal static class PptxTextLayoutTests
         });
         TestAssert.Equal(custom.Content, Render().Content);
 
+        // The text rectangle uses the shape height, independent of the path viewport.
+        PptxInheritanceFixture.Edit(parts, slidePart, xml =>
+            xml.Descendants(a + "custGeom").Single().Element(a + "rect")!.SetAttributeValue("b", "hd2"));
+        TestAssert.Equal(custom.Content, Render().Content);
+
+        PptxInheritanceFixture.Edit(parts, slidePart, xml =>
+        {
+            XElement geometry = xml.Descendants(a + "custGeom").Single();
+            XElement bounds = geometry.Element(a + "rect")!;
+            bounds.AddBeforeSelf(new XElement(a + "gdLst",
+                new XElement(a + "gd", new XAttribute("name", "textBottom"), new XAttribute("fmla", "+/ h 0 2"))));
+            bounds.SetAttributeValue("b", "textBottom");
+        });
+        TestAssert.Equal(custom.Content, Render().Content);
+
         foreach (string edge in new[] { "0pt", "h" })
         {
             PptxInheritanceFixture.Edit(parts, slidePart, xml =>
                 xml.Descendants(a + "custGeom").Single().Element(a + "rect")!.SetAttributeValue("b", edge));
             PortableRenderingTests.ReadPaintedSourceLabel(Render(), "Clip two");
         }
+
+        PptxInheritanceFixture.Edit(parts, slidePart, xml =>
+        {
+            XElement bounds = xml.Descendants(a + "custGeom").Single().Element(a + "rect")!;
+            bounds.SetAttributeValue("l", "unknownTextLeft");
+            bounds.SetAttributeValue("b", "textBottom");
+        });
+        PortableRenderingTests.ReadPaintedSourceLabel(Render(), "Clip two");
 
         PdfPage Render()
         {
