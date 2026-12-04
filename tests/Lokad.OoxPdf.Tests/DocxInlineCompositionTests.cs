@@ -584,6 +584,59 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxInlineCompositionNoteFractionsSurviveIgnoredInlineTextBoxes()
+    {
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        using var donor = ZipFile.OpenRead(TestFixtures.PublicCasePath("InlineBoxMath/inline-box-boxed-text-valid.docx"));
+        using var donorXml = donor.GetEntry("word/document.xml")!.Open();
+        XElement authoredBox = XDocument.Load(donorXml).Descendants(wp + "inline").Single().Parent!;
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        foreach (string kind in new[] { "footnote", "endnote" })
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(resolver, mode, mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var original = Render(withBox: false);
+            string text = System.Text.RegularExpressions.Regex.Replace(string.Concat(original.Pages.Select(DocxPageFootnoteNumberingTests.DecodeText))
+                .Normalize(NormalizationForm.FormKC), @"\s", "");
+            TestAssert.Equal(4, text.Split("ratetime", StringSplitOptions.None).Length - 1);
+            TestAssert.Contains("Endofsupportednote.", text.Replace("ratetime", "", StringComparison.Ordinal));
+            TestAssert.Equal(1, original.Pages.Sum(page => page.Annotations.Count(annotation => annotation.Destination is not null)));
+            foreach (bool zeroExtent in new[] { false, true })
+            {
+                var variant = Render(withBox: true, zeroExtent: zeroExtent);
+                AssertMathContentControlPages(original.Pages, variant.Pages);
+                TestAssert.True(original.Diagnostics.SequenceEqual(variant.Diagnostics),
+                    "An ignored inline text box keeps the surrounding note and equation diagnostics.");
+            }
+
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(bool withBox, bool zeroExtent = false)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var source = ReadMutation("CompositionProbes/math-note-content-" + kind + "-inline", mode, false, false,
+                    withBox ? (xml, w, m) =>
+                    {
+                        var note = xml.Root!.Elements(w + kind).Single(item => (string?)item.Attribute(w + "id") == "1");
+                        var paragraph = note.Elements(w + "p").Single(item => item.Elements(m + "oMath").Any());
+                        var drawing = new XElement(authoredBox);
+                        var inline = drawing.Element(wp + "inline")!;
+                        inline.Element(wp + "docPr")!.SetAttributeValue("id", 9701);
+                        if (zeroExtent)
+                        {
+                            var extent = inline.Element(wp + "extent")!;
+                            extent.SetAttributeValue("cx", 0);
+                            extent.SetAttributeValue("cy", 0);
+                        }
+                        paragraph.Elements(w + "r").Last().AddBeforeSelf(new XElement(w + "r", drawing));
+                    } : null, partOverride: "word/" + kind + "s.xml", diagnosticSink: diagnostics.Add);
+                var noteKind = kind == "footnote" ? DocxRelatedStoryKind.Footnote : DocxRelatedStoryKind.Endnote;
+                var noteParagraph = source.RelatedStories.Single(story => story.Kind == noteKind && story.Id == "1").Paragraphs.Single();
+                TestAssert.Equal(withBox ? 1 : 0, noteParagraph.InlineTextBoxes.Count);
+                return (renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().ToArray(), diagnostics);
+            }
+        }
+    }
+
     public static void DocxInlineCompositionEndnotesShareOwnedAutomaticReferenceRules()
     {
         foreach (string position in new[] { "before", "after" })

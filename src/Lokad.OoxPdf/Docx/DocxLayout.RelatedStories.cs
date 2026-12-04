@@ -2544,11 +2544,14 @@ internal sealed partial class DocxLayoutEngine
                 double firstInset = GetParagraphFirstLineTextStartOffset(paragraph, size, textMeasurer, paragraphSpacingScale, defaultTabStopPoints);
                 double nextInset = GetParagraphTextStartOffset(paragraph, paragraphSpacingScale);
                 double rightInset = GetParagraphRightInset(paragraph, paragraphSpacingScale);
-                if ((textBoxParagraph || paragraph.InlineTextBoxes.Count == 0) && TryMeasureOrderedInlineContent(paragraph, mathEquations, textMeasurer, size,
+                // Related note and text-box paragraphs have no inline-box
+                // placement. The ordered path skips those items and keeps their
+                // supported neighbors in the owning paragraph.
+                if (TryMeasureOrderedInlineContent(paragraph, mathEquations, textMeasurer, size,
                     Math.Max(1d, bodyWidth - firstInset - rightInset), Math.Max(1d, bodyWidth - nextInset - rightInset),
                     baseline, lineHeight, paragraphSpacingScale, cancellationToken, out var measured,
                     defaultTabStopPoints: defaultTabStopPoints, pageNumber: pageNumber, pageCount: pageCount,
-                    allowStaticFallback: ordinaryBoxParagraph, includeInlineTextBoxes: !textBoxParagraph))
+                    allowStaticFallback: ordinaryBoxParagraph, includeInlineTextBoxes: false))
                 {
                     for (int index = 0; index < measured.Count; index++)
                     {
