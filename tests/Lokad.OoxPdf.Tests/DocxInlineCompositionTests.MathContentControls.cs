@@ -234,18 +234,20 @@ internal static partial class DocxInlineCompositionTests
                 mode == OoxPdfDocxMarkupMode.AllMarkup ? OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup
                     : OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
             var footer = Render(footerFixture, "word/footer1.xml", BindNormalFractionFont);
-            var wrappedFooter = Render(footerFixture, "word/footer1.xml", (xml, w, m) =>
-            {
-                BindNormalFractionFont(xml, w, m);
-                var fraction = xml.Descendants(m + "f").First();
-                fraction.ReplaceWith(new XElement(m + "d", MarklessProperties(m), new XElement(m + "e", new XElement(fraction))));
-            });
+            var centeredFooter = RenderWrappedFooter("centered");
+            var matchingFooter = RenderWrappedFooter("match");
             TestAssert.True(footer.Pages.Length >= 2, "The same footer must paint on multiple pages.");
-            foreach (var page in wrappedFooter.Pages)
+            foreach (var page in matchingFooter.Pages)
                 CheckEditingMarkerFractionPaint(page, "rate", "time", "", count: 2);
-            AssertMathContentControlPages(footer.Pages, wrappedFooter.Pages);
-            TestAssert.True(footer.Diagnostics.SequenceEqual(wrappedFooter.Diagnostics),
-                "A markless wrapper keeps the footer fractions, their placement and their diagnostics.");
+            AssertMathContentControlPages(footer.Pages, centeredFooter.Pages);
+            AssertMathContentControlPages(centeredFooter.Pages, matchingFooter.Pages);
+            TestAssert.True(footer.Diagnostics.SequenceEqual(centeredFooter.Diagnostics) &&
+                centeredFooter.Diagnostics.SequenceEqual(matchingFooter.Diagnostics),
+                "Both shape values keep the footer fractions, their placement and their diagnostics when no marks paint.");
+
+            foreach (var rejected in new[] { RenderWrappedFooter("match", withClosingMark: true), RenderWrappedFooter("unknown") })
+                TestAssert.True(rejected.Diagnostics.Any(item => item.Id == "DOCX_UNSUPPORTED_EQUATION" && item.PartName == "/word/footer1.xml"),
+                    "A visible matching delimiter and an unknown shape keep their unsupported footer fallback.");
 
             var literal = Render(literalFixture, "word/document.xml", (xml, _, m) =>
             {
@@ -257,21 +259,42 @@ internal static partial class DocxInlineCompositionTests
             TestAssert.Equal(3, PortableRenderingTests.ReadPaintedSourceLabel(wrappedLiteral.Pages.Single(), "n+1", mathOnly: true).Count);
             AssertMathContentControlPages(literal.Pages, wrappedLiteral.Pages);
 
-            var separated = Render("docx-omml-delimiter-row-inline-multiple", "word/document.xml", (xml, _, m) =>
-                xml.Descendants(m + "d").Single().AddFirst(MarklessProperties(m)));
+            var separated = RenderMultipleOperands(withSeparator: true);
             TestAssert.Equal(7, PortableRenderingTests.ReadPaintedSourceLabel(separated.Pages.Single(), "n+1|k+2", mathOnly: true).Count);
             TestAssert.True(separated.Diagnostics.All(item => item.Id != "DOCX_UNSUPPORTED_EQUATION"),
                 "The missing enclosing marks leave the default separator between both operands.");
 
-            var adjacent = Render("docx-omml-delimiter-row-inline-multiple", "word/document.xml", (xml, _, m) =>
-            {
-                var properties = MarklessProperties(m);
-                properties.Add(new XElement(m + "sepChr"));
-                xml.Descendants(m + "d").Single().AddFirst(properties);
-            });
+            var adjacent = RenderMultipleOperands(withSeparator: false);
             TestAssert.Equal(6, PortableRenderingTests.ReadPaintedSourceLabel(adjacent.Pages.Single(), "n+1k+2", mathOnly: true).Count);
             TestAssert.True(adjacent.Diagnostics.All(item => item.Id != "DOCX_UNSUPPORTED_EQUATION"),
                 "An explicitly absent separator leaves both operands visible.");
+            var matchingAdjacent = RenderMultipleOperands(withSeparator: false, shape: "match");
+            AssertMathContentControlPages(adjacent.Pages, matchingAdjacent.Pages);
+            TestAssert.True(adjacent.Diagnostics.SequenceEqual(matchingAdjacent.Diagnostics),
+                "Without a separator or enclosing marks, matching shape leaves adjacent operands unchanged.");
+            var matchingSeparated = RenderMultipleOperands(withSeparator: true, shape: "match");
+            TestAssert.True(matchingSeparated.Diagnostics.Any(item => item.Id == "DOCX_UNSUPPORTED_EQUATION"),
+                "The default visible separator keeps matching shape on its existing fallback.");
+
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) RenderMultipleOperands(bool withSeparator, string? shape = null) =>
+                Render("docx-omml-delimiter-row-inline-multiple", "word/document.xml", (xml, _, m) =>
+                {
+                    var properties = MarklessProperties(m);
+                    if (!withSeparator) properties.Element(m + "endChr")!.AddBeforeSelf(new XElement(m + "sepChr"));
+                    if (shape is not null) properties.Add(new XElement(m + "shp", new XAttribute(m + "val", shape)));
+                    xml.Descendants(m + "d").Single().AddFirst(properties);
+                });
+
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) RenderWrappedFooter(string shape, bool withClosingMark = false) =>
+                Render(footerFixture, "word/footer1.xml", (xml, w, m) =>
+                {
+                    BindNormalFractionFont(xml, w, m);
+                    var fraction = xml.Descendants(m + "f").First();
+                    var properties = MarklessProperties(m);
+                    properties.Add(new XElement(m + "shp", new XAttribute(m + "val", shape)));
+                    if (withClosingMark) properties.Element(m + "endChr")!.SetAttributeValue(m + "val", ")");
+                    fraction.ReplaceWith(new XElement(m + "d", properties, new XElement(m + "e", new XElement(fraction))));
+                });
 
             (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(string fixture, string part,
                 Action<XDocument, XNamespace, XNamespace>? change = null)

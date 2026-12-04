@@ -10,9 +10,10 @@ internal static partial class DocxMathLayout
     private static DocxMathDelimiter? GetDelimiter(DocxEquation equation) =>
         GetSupportedDelimiter(GetSingleSupportedChild(equation));
 
+    // The match setting only changes painted delimiter marks.
     private static DocxMathDelimiter? GetSupportedDelimiter(DocxMathNode? node) =>
-        node is DocxMathDelimiter { HasUnsupportedProperties: false, Arguments.Count: > 0,
-            ShapeValue: null or "centered" } delimiter &&
+        node is DocxMathDelimiter { HasUnsupportedProperties: false, Arguments.Count: > 0 } delimiter &&
+        (delimiter.ShapeValue is null or "centered" || delimiter.ShapeValue == "match" && !HasDelimiterMarks(delimiter)) &&
         (delimiter.ControlText is null || DocxMathRowLayout.HasSupportedTextFormatting(delimiter.ControlText, allowBold: false)) &&
         IsCharacter(delimiter.BeginCharacter) && IsCharacter(delimiter.EndCharacter) &&
         (delimiter.Arguments.Count == 1 || IsCharacter(delimiter.SeparatorCharacter)) ? delimiter : null;
