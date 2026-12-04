@@ -46,7 +46,8 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
     private sealed record DiscoverySnapshot(
         IReadOnlyList<FontFaceResolution> Faces,
         Dictionary<string, FontFaceResolution[]> ByFamily,
-        FontFaceResolution[] TextFaces);
+        FontFaceResolution[] TextFaces,
+        FontFaceResolution[] MathFaces);
 
     // Only initialization performs file reads. A canceled initializer publishes
     // nothing; another caller can retry the same directory set with its own token.
@@ -166,6 +167,7 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
         IMemoryReservation? construction = null, IMemoryBudget? readBudget = null)
     {
         var fonts = new List<FontFaceResolution>();
+        var mathFaces = new List<FontFaceResolution>();
         var aliases = new Dictionary<string, List<FontFaceResolution>>(StringComparer.OrdinalIgnoreCase);
         var sourcesByPath = new Dictionary<string, FileFontProgramSource>(StringComparer.Ordinal);
         var retention = programs ?? new FontProgramCache(MaxSnapshotRetainedBytes, StringComparer.Ordinal);
@@ -236,6 +238,10 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
                                     source,
                                     IsFallback: false);
                                 fonts.Add(face);
+                                if (headers.HasMathTable && headers.HasTrueTypeOutlines)
+                                {
+                                    mathFaces.Add(face);
+                                }
                                 foreach (string family in headers.FamilyNames) {
                                     if (!aliases.TryGetValue(family, out List<FontFaceResolution>? familyFaces)) {
                                         familyFaces = new();
@@ -298,7 +304,7 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
             OoxMemory.Resize(metadata, retained, OoxPdfLimitScope.SharedResource);
         }
 
-        return new DiscoverySnapshot(faces, byFamily, faces.Where(f => !f.HasMathTable).ToArray());
+        return new DiscoverySnapshot(faces, byFamily, faces.Where(f => !f.HasMathTable).ToArray(), mathFaces.ToArray());
     }
 
     private static async ValueTask<(byte[] Bytes, bool Complete, long FileLength)> ReadDiscoveryBytesAsync(
@@ -475,13 +481,22 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
         }
     }
 
-    public FontFaceResolution Resolve(FontRequest request)
+    public FontFaceResolution Resolve(FontRequest request) => Resolve(request, preferMathFallback: false);
+
+    internal FontFaceResolution ResolveForMath(FontRequest request) => Resolve(request, preferMathFallback: true);
+
+    private FontFaceResolution Resolve(FontRequest request, bool preferMathFallback)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(request.FamilyName);
         // Hits, publication and capacity eviction share ownership of the dictionary.
         lock (requestCache)
         {
             ObjectDisposedException.ThrowIf(cache is null, this);
+            // This fallback belongs to math requests and must never populate the ordinary request cache.
+            if (preferMathFallback && cache.MathFaces.Length != 0 && !cache.ByFamily.ContainsKey(request.FamilyName))
+            {
+                return SelectBest(cache.MathFaces, request) with { RequestedFamily = request.FamilyName, IsFallback = true };
+            }
             // An empty catalog has no useful program/style choice to memoize.
             if (cache.Faces.Count == 0) return ResolveCore(request);
             if (requestCache.TryGetValue(request, out FontFaceResolution? cached))

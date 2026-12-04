@@ -115,7 +115,8 @@ internal static class TestCatalog
         .. FromType("docx-text", typeof(DocxRevisionNeutralityTests)),
         .. FromType("docx-images", typeof(DocxImageParagraphAdvanceTests)),
         .. FromType("docx-math", typeof(DocxMathTests)),
-        .. FromType("docx-math", typeof(DocxNativeMathTests)),
+        .. FromType(name => name == nameof(DocxNativeMathTests.DocxBuiltInMathFallbackKeepsNativeFractionAndProseFaces)
+            ? "docx-math-portable" : "docx-math", typeof(DocxNativeMathTests)),
         .. FromType(name => name is nameof(DocxInlineCompositionTests.DocxEquationZonesKeepDrawingsWithoutMathOperands)
             or nameof(DocxInlineCompositionTests.DocxEquationDrawingCompanionsKeepInnerRevisionOwners)
             or nameof(DocxInlineCompositionTests.DocxEquationDrawingCompanionsKeepInnerHyperlinkCoverage)

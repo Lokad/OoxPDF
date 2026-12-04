@@ -23,6 +23,7 @@ internal static partial class FontDiscoveryAsyncTests
                 TestAssert.Equal(expected.FamilyName, actual.FamilyName);
                 TestAssert.Equal(expected.WeightClass, actual.WeightClass);
                 TestAssert.Equal(expected.HasMathTable, actual.HasMathTable);
+                TestAssert.Equal(expected.HasTrueTypeOutlines, actual.HasTrueTypeOutlines);
                 TestAssert.Equal(expected.ItalicAngle, actual.ItalicAngle);
                 TestAssert.Equal(string.Join("|", expected.FamilyNames), string.Join("|", actual.FamilyNames));
             }

@@ -107,6 +107,9 @@ does not add system fonts when a custom resolver lacks a catalog. Built-in font
 packs retain fallback among their supplied faces. Missing glyphs use the existing
 diagnosed replacement; supply the necessary coverage for faithful typography.
 Omitting `FontResolver` selects local Windows discovery.
+When a DOCX equation requests an unavailable mathematical face, local discovery
+prefers an installed font with OpenType math data and TrueType outlines.
+Normal text inside the equation uses the ordinary text resolver.
 For DOCX runs without a declared or theme family, the library asks the resolver
 for `OOXPDF_DOCUMENT_DEFAULT`. A resolver can supply that request explicitly;
 otherwise the library tries Times New Roman, Aptos, Calibri and Arial in order,

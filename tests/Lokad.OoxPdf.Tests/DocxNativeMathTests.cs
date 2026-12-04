@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Text;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
@@ -1552,6 +1554,80 @@ internal static class DocxNativeMathTests
             "Painted numerator, denominator and rule must report approximate native rendering.");
         TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != "DOCX_UNSUPPORTED_EQUATION"),
             "A fully painted display fraction cannot report ignored source content.");
+    }
+
+    public static void DocxBuiltInMathFallbackKeepsNativeFractionAndProseFaces()
+    {
+        const string fixture = "docx-omml-fraction-after";
+        const string requestedMath = "Cambria Math";
+        const string plainFamily = "DejaVu Sans";
+        const string mathFamily = "DejaVu Math TeX Gyre";
+        const string unsupported = "DOCX_UNSUPPORTED_EQUATION";
+        const string approximated = "DOCX_APPROXIMATED_EQUATION";
+
+        string directory = Directory.CreateTempSubdirectory("docx-math-fonts-").FullName;
+        byte[] plainFont = File.ReadAllBytes(TestFixtures.PublicCasePath("PortableFonts/DejaVuSans.ttf"));
+        int tableCount = BinaryPrimitives.ReadUInt16BigEndian(plainFont.AsSpan(4, 2));
+        for (int index = 0; index < tableCount; index++)
+        {
+            Span<byte> tag = plainFont.AsSpan(12 + index * 16, 4);
+            // Change only the directory tag on this scratch copy. Retain the prose metrics and glyphs.
+            if (tag.SequenceEqual("MATH"u8)) "MATX"u8.CopyTo(tag);
+        }
+        File.WriteAllBytes(Path.Combine(directory, "DejaVuSans.ttf"), plainFont);
+        File.Copy(TestFixtures.PublicCasePath("PortableFonts/DejaVuMathTeXGyre.ttf"),
+            Path.Combine(directory, "DejaVuMathTeXGyre.ttf"));
+
+        using var resolver = new WindowsFontResolver(directory);
+        var plain = resolver.Resolve(new FontRequest(requestedMath));
+        var math = resolver.Resolve(new FontRequest(mathFamily));
+        TestAssert.True(plain.IsFallback && plain.FamilyName == plainFamily && !plain.HasMathTable,
+            "An ordinary missing-family request uses the prose-only face.");
+        TestAssert.True(!math.IsFallback && math.HasMathTable, "The controlled directory includes an exact math face.");
+        var custom = new DocxTests.SingleResolutionFontResolver(plain);
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var source = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false);
+            TestAssert.Equal(requestedMath, source.Settings.MathFontFamily);
+            var explicitlyResolved = DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (xml, w, m) =>
+            {
+                foreach (var fonts in xml.Descendants(m + "r").SelectMany(run => run.Descendants(w + "rFonts")))
+                {
+                    fonts.SetAttributeValue(w + "ascii", mathFamily);
+                    fonts.SetAttributeValue(w + "hAnsi", mathFamily);
+                }
+            });
+            explicitlyResolved = explicitlyResolved with { Settings = explicitlyResolved.Settings with { MathFontFamily = mathFamily } };
+
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var actual = Render(resolver, source);
+            TestAssert.True(diagnostics.Any(item => item.Id == approximated) && diagnostics.All(item => item.Id != unsupported),
+                "The built-in resolver retains native paint for the fraction.");
+            var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(actual, usePageCoordinates: true, honorActualText: false).ToArray();
+            TestAssert.Equal("a+bc", string.Concat(shows.Where(show => show.Font.Font.FamilyName == mathFamily)
+                .Select(show => show.Text)).Normalize(NormalizationForm.FormKC).Trim());
+            string prose = string.Concat(shows.Where(show => show.Font.Font.FamilyName == plainFamily).Select(show => show.Text));
+            TestAssert.Contains("Before formula:", prose);
+            TestAssert.Contains("Following prose.", prose);
+            TestAssert.Contains(" re f", actual.Content);
+
+            diagnostics.Clear();
+            var control = Render(resolver, explicitlyResolved);
+            TestAssert.Equal(control.Content, actual.Content);
+
+            diagnostics.Clear();
+            var customPage = Render(custom, source);
+            TestAssert.True(diagnostics.Any(item => item.Id == unsupported) && diagnostics.All(item => item.Id != approximated),
+                "A custom resolver that supplies only the ordinary face retains its fallback.");
+            TestAssert.Contains("Following prose.", DocxPageFootnoteNumberingTests.DecodeText(customPage));
+
+            PdfPage Render(IFontResolver fontResolver, DocxDocument document) =>
+                new DocxRenderer(fontResolver, mode, geometry).RenderPagesAsync(document, diagnostics.Add, default)
+                    .ToBlockingEnumerable().Single();
+        }
     }
 
     public static void DocxNativeDisplayFractionUsesItsFullFrameBeforeFollowingProseTurnsPage()

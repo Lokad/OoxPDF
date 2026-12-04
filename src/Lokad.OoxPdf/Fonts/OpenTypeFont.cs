@@ -42,7 +42,10 @@ internal sealed partial class OpenTypeFont
         this.mathScriptStyles = mathScriptStyles;
     }
 
-    public bool HasTrueTypeOutlines => tables.ContainsKey("glyf") && tables.ContainsKey("loca");
+    public bool HasTrueTypeOutlines => HasTrueTypeOutlineTables(tables);
+
+    private static bool HasTrueTypeOutlineTables(Dictionary<string, TableRecord> tables) =>
+        tables.ContainsKey("glyf") && tables.ContainsKey("loca");
 
     public string FamilyName { get; }
 
@@ -178,7 +181,8 @@ internal sealed partial class OpenTypeFont
         IReadOnlyList<string> FamilyNames,
         ushort WeightClass,
         double ItalicAngle,
-        bool HasMathTable)
+        bool HasMathTable,
+        bool HasTrueTypeOutlines)
     {
         public string FamilyName => FamilyNames[0];
     }
@@ -390,7 +394,8 @@ internal sealed partial class OpenTypeFont
         {
             _ = bytes.AsSpan(Required(tables, "hmtx").Offset, horizontalMetricCount * 4 - 2);
         }
-        return new FontDiscoveryHeaders(familyNames, os2.WeightClass, post.ItalicAngle, tables.ContainsKey("MATH"));
+        return new FontDiscoveryHeaders(familyNames, os2.WeightClass, post.ItalicAngle,
+            tables.ContainsKey("MATH"), HasTrueTypeOutlineTables(tables));
         }
         catch (InvalidDataException)
         {
