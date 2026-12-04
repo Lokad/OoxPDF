@@ -212,7 +212,7 @@ internal sealed partial class PptxRenderer
         public bool IsEmpty => Left == 0d && Right == 0d && Top == 0d && Bottom == 0d;
     }
 
-    private readonly record struct ParagraphIndent(double MarginLeft, double Hanging);
+    private readonly record struct ParagraphIndent(double MarginLeft, double MarginRight, double Hanging);
 
     private readonly record struct RenderedFont(
         string ResourceName,

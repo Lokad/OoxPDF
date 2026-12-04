@@ -179,8 +179,13 @@ internal sealed partial class PptxRenderer
 
     private static ParagraphIndent ReadParagraphIndent(XElement? paragraphProperties, XElement? defaultParagraphProperties)
     {
+        const uint maxTextMarginEmu = 51206400;
+        string? rightMargin = (paragraphProperties?.Attribute("marR") ?? defaultParagraphProperties?.Attribute("marR"))?.Value;
+        double marginRight = uint.TryParse(rightMargin, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint emu) &&
+            emu <= maxTextMarginEmu ? OoxUnits.EmuToPoints(emu) : 0d;
         return new ParagraphIndent(
             ReadParagraphEmuAttribute(paragraphProperties, defaultParagraphProperties, "marL"),
+            marginRight,
             ReadParagraphEmuAttribute(paragraphProperties, defaultParagraphProperties, "indent"));
     }
 

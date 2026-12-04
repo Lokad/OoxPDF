@@ -1678,6 +1678,54 @@ internal static class PptxTypographyTests
         TestAssert.Equal("Beta", secondLine);
     }
 
+    public static void PptxParagraphRightMarginCombinesWithBodyInset()
+    {
+        (string Text, double X, double Y)[] Measure(int bodyInset, string paragraphMargin = "", string levelStyle = "")
+        {
+            string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
+                ["_rels/.rels"] = PptxTests.PackageRelationship(),
+                ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
+                ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
+                ["ppt/slides/slide1.xml"] = $$"""
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                      <p:cSld><p:spTree><p:sp>
+                        <p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1270000" cy="1828800"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+                        <p:txBody>
+                          <a:bodyPr lIns="0" rIns="{{bodyInset}}" tIns="0" bIns="0"><a:noAutofit/></a:bodyPr>
+                          <a:lstStyle>{{levelStyle}}</a:lstStyle>
+                          <a:p><a:pPr algn="r" {{paragraphMargin}}/>
+                            <a:r><a:rPr sz="1200"><a:latin typeface="Arial"/></a:rPr><a:t>Alpha Bravo Delta Echo</a:t></a:r>
+                          </a:p>
+                        </p:txBody>
+                      </p:sp></p:spTree></p:cSld>
+                    </p:sld>
+                    """
+            });
+            using FileStream stream = File.OpenRead(input);
+            OoxPackage package = OoxPackage.Open(stream, CancellationToken.None);
+            PptxDocument document = new PptxReader().Read(package, CancellationToken.None);
+            var fonts = new PresentationFontResolver(new TestFaceFontResolver());
+            return PptxRenderer.InspectTextLayout(document, package, 0, inspectionFonts: fonts)
+                .Frames.Single().Paragraphs.Single().Lines
+                .Select(line => (string.Concat(line.Spans.Select(span => span.Text)), line.Spans[0].X, line.BaselineY))
+                .ToArray();
+        }
+
+        const int twentyPoints = 254000;
+        const int fiftyPoints = 635000;
+        const string margin = "marR=\"381000\"";
+        const string inherited = """<a:lvl1pPr marR="381000"/>""";
+        var fullInset = Measure(fiftyPoints);
+        var smallInset = Measure(twentyPoints);
+        TestAssert.True(fullInset.Length > smallInset.Length, "The inset control must wrap additional lines.");
+        TestAssert.True(fullInset.SequenceEqual(Measure(twentyPoints, margin)), "The right margin and inset share the line extent.");
+        TestAssert.True(fullInset.SequenceEqual(Measure(twentyPoints, levelStyle: inherited)), "The level can supply the margin.");
+        TestAssert.True(smallInset.SequenceEqual(Measure(twentyPoints, "marR=\"0\"", inherited)), "An explicit zero overrides the level.");
+        TestAssert.True(smallInset.SequenceEqual(Measure(twentyPoints, "marR=\"invalid\"")), "An invalid margin keeps the default width.");
+    }
+
     public static void PptxSyntheticLeadingManualBreakUsesBreakFontForAdvance()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>

@@ -205,7 +205,9 @@ internal sealed partial class PptxRenderer
 
             string? bulletText = ReadBulletText(paragraph.Bullet, paragraph.Level, ref autoNumberValue, autoNumberSequences, useNumberSequence, advanceSequence: true);
             bool bulletPending = bulletText is not null;
-            double effectiveTextWidth = columnWrapWidth;
+            double effectiveTextWidth = frame.Orientation == PptxTextOrientation.Horizontal
+                ? Math.Max(1d, columnWrapWidth - paragraphStyle.Indent.MarginRight)
+                : columnWrapWidth;
             double bulletInset = PptxTextMetricRules.ClampNonNegative(paragraphStyle.Indent.MarginLeft + paragraphStyle.Indent.Hanging);
             double paragraphInset = bulletText is null ? bulletInset : PptxTextMetricRules.ClampNonNegative(paragraphStyle.Indent.MarginLeft);
             RecordParagraphSpacing(paragraphStyle.SpacingBefore, paragraphStyle.SpacingAfter);
