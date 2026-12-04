@@ -77,21 +77,7 @@ internal static class DocxTableMathTests
             DocxInlineCompositionTests.ReadMutation("Composition/composed-static-cell-report", mode, false, false, (xml, w, m) =>
             {
                 var body = xml.Root!.Element(w + "body")!;
-                var section = body.Element(w + "sectPr")!;
-                section.Elements().Where(element => element.Name == w + "headerReference" ||
-                    element.Name == w + "footerReference").Remove();
-                section.Add(new XElement(w + "cols", new XAttribute(w + "num", "2"),
-                    new XAttribute(w + "equalWidth", "1"), new XAttribute(w + "space", "720")));
-
-                var table = body.Element(w + "tbl")!;
-                var properties = table.Element(w + "tblPr")!;
-                if (width is { } value) properties.Element(w + "tblW")!.SetAttributeValue(w + "w", value);
-                if (fixedLayout)
-                {
-                    properties.Element(w + "tblLayout")?.Remove();
-                    properties.Add(new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed")));
-                }
-                if (positioned) properties.AddFirst(new XElement(w + "tblpPr", new XAttribute(w + "tblpX", "100")));
+                var (table, section) = ConfigureWideTwoColumnTable(body, w, fixedLayout, width, positioned);
                 var cellParagraph = table.Elements(w + "tr").Last().Elements(w + "tc").Last().Element(w + "p")!;
                 var fraction = cellParagraph.Element(m + "oMath")!;
                 if (withFractions) cellParagraph.ReplaceNodes(new XElement(fraction), new XElement(fraction));
@@ -107,12 +93,6 @@ internal static class DocxTableMathTests
                 XElement Run(string text) => new(w + "r", new XElement(w + "t", text));
                 XElement CommentMarker(string name) => new(w + name, new XAttribute(w + "id", "0"));
             });
-
-        static bool HasOverhangingCellClip(PdfPage page) => page.Content.Split('\n')
-            .Where(line => line.TrimEnd('\r').EndsWith(" re W n", StringComparison.Ordinal))
-            .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-            .Any(fields => fields.Length == 7 && Number(fields[0]) > page.Width / 2d &&
-                Number(fields[0]) + Number(fields[2]) > page.Width + .01d);
 
         static void AssertRules(PdfPage page, bool outside)
         {
@@ -133,9 +113,117 @@ internal static class DocxTableMathTests
                 rule.Left >= 0d && rule.Left + rule.Width <= page.Width + .01d),
                 "Both fraction rules are painted on their expected side of the physical edge.");
         }
-
-        static double Number(string value) => double.Parse(value, CultureInfo.InvariantCulture);
     }
+
+    public static void DocxWideBodyTableReportsOnlyOffPageInlinePicturePaint()
+    {
+        const string diagnosticId = "DOCX_CLIPPED_BODY_TABLE_ROW";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        var source = Read("right");
+        PdfPage clipped = Render(source, diagnostics.Add);
+        var warning = diagnostics.Single(item => item.Id == diagnosticId);
+        TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+        TestAssert.Equal("/word/document.xml", warning.PartName);
+        TestAssert.Equal<int?>(1, warning.PageIndex);
+        TestAssert.Equal("Clipped", warning.Fallback);
+        TestAssert.Contains("inline picture outside the PDF page horizontally", warning.Message);
+        TestAssert.True(HasOverhangingCellClip(clipped), "The fixed row keeps its authored width.");
+        var clippedPicture = AssertPng(clipped);
+        TestAssert.True(clippedPicture.Transform.M31 > clipped.Width + .01d,
+            "The native PNG is emitted wholly past the paper's right edge.");
+
+        PdfPage withoutSink = Render(source, null);
+        TestAssert.Equal(withoutSink.Content, clipped.Content);
+        TestAssert.True(withoutSink.Images.Single().Image.HasIdenticalContent(clipped.Images.Single().Image),
+            "The row warning preserves the PNG bytes.");
+        TestAssert.True(clipped.Annotations.Any(annotation => annotation.Uri == "https://example.org/method") &&
+            withoutSink.Annotations.SequenceEqual(clipped.Annotations), "The row warning preserves the existing link.");
+
+        diagnostics.Clear();
+        PdfPage fitting = Render(Read("left"), diagnostics.Add);
+        var fittingPicture = AssertPng(fitting);
+        TestAssert.Equal(clippedPicture.Clip, fittingPicture.Clip);
+        TestAssert.True(fittingPicture.Transform.M31 >= fittingPicture.Clip.X &&
+            fittingPicture.Transform.M31 + fittingPicture.Transform.M11 <= fitting.Width,
+            "The same PNG fits inside the physical page in the same overhanging cell.");
+        TestAssert.True(diagnostics.All(item => item.Id != diagnosticId), "The fitting picture does not warn.");
+
+        diagnostics.Clear();
+        PdfPage missing = Render(Read("right", missingPicture: true), diagnostics.Add);
+        TestAssert.True(HasOverhangingCellClip(missing), "The missing picture keeps the overhanging cell frame.");
+        TestAssert.Equal(0, missing.Images.Count);
+        TestAssert.True(diagnostics.All(item => item.Id != diagnosticId), "The warning requires successful PNG paint.");
+
+        PdfPage Render(DocxDocument document, Action<OoxPdfDiagnostic>? sink) =>
+            renderer.RenderPagesAsync(document, sink, default).ToBlockingEnumerable().Single();
+
+        static DocxNoteClippingTests.PhysicalPaintFrame AssertPng(PdfPage page)
+        {
+            var resource = page.Images.Single();
+            TestAssert.Equal(180, resource.Image.Width);
+            TestAssert.Equal(90, resource.Image.Height);
+            var painted = DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+                .Single(frame => frame.Block == "/" + resource.ResourceName + " Do");
+            TestAssert.Equal(36f, painted.Transform.M11);
+            TestAssert.Equal(18f, painted.Transform.M22);
+            TestAssert.True(painted.Transform.M32 >= painted.Clip.Y &&
+                painted.Transform.M32 + painted.Transform.M22 <= painted.Clip.Y + painted.Clip.Height,
+                "The image fits vertically inside the active cell and physical page clip.");
+            return painted;
+        }
+
+        static DocxDocument Read(string alignment, bool missingPicture = false) =>
+            DocxInlineCompositionTests.ReadMutation("Composition/composed-static-cell-report", mode, false, false, (xml, w, _) =>
+            {
+                XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+                XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+                var body = xml.Root!.Element(w + "body")!;
+                var (table, section) = ConfigureWideTwoColumnTable(body, w, fixedLayout: true);
+                var picture = body.Descendants(w + "r").Single(run => run.Element(w + "drawing") is not null);
+                if (missingPicture)
+                    picture.Descendants(a + "blip").Single().SetAttributeValue(r + "embed", "missing-image");
+                var methodLink = body.Descendants(w + "hyperlink")
+                    .Single(link => (string?)link.Attribute(r + "id") == "link" && link.Value == "public method notes");
+                var cell = table.Elements(w + "tr").Last().Elements(w + "tc").Last();
+                cell.Elements(w + "p").Last().ReplaceNodes(
+                    new XElement(w + "pPr", new XElement(w + "jc", new XAttribute(w + "val", alignment))), picture);
+                body.ReplaceNodes(new XElement(w + "p", methodLink),
+                    new XElement(w + "p", new XElement(w + "r", new XElement(w + "br", new XAttribute(w + "type", "column")))),
+                    table, section);
+            });
+    }
+
+    private static (XElement Table, XElement Section) ConfigureWideTwoColumnTable(XElement body, XNamespace w,
+        bool fixedLayout, int? width = null, bool positioned = false)
+    {
+        var section = body.Element(w + "sectPr")!;
+        section.Elements().Where(element => element.Name == w + "headerReference" ||
+            element.Name == w + "footerReference").Remove();
+        section.Add(new XElement(w + "cols", new XAttribute(w + "num", "2"),
+            new XAttribute(w + "equalWidth", "1"), new XAttribute(w + "space", "720")));
+
+        var table = body.Element(w + "tbl")!;
+        var properties = table.Element(w + "tblPr")!;
+        if (width is { } value) properties.Element(w + "tblW")!.SetAttributeValue(w + "w", value);
+        if (fixedLayout)
+        {
+            properties.Element(w + "tblLayout")?.Remove();
+            properties.Add(new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed")));
+        }
+        if (positioned) properties.AddFirst(new XElement(w + "tblpPr", new XAttribute(w + "tblpX", "100")));
+        return (table, section);
+    }
+
+    private static bool HasOverhangingCellClip(PdfPage page) => page.Content.Split('\n')
+        .Where(line => line.TrimEnd('\r').EndsWith(" re W n", StringComparison.Ordinal))
+        .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        .Any(fields => fields.Length == 7 && Number(fields[0]) > page.Width / 2d &&
+            Number(fields[0]) + Number(fields[2]) > page.Width + .01d);
+
+    private static double Number(string value) => double.Parse(value, CultureInfo.InvariantCulture);
 
     public static void DocxZeroDxaPreferredTableWidthPreservesComposedFooter()
     {

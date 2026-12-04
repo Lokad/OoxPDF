@@ -176,15 +176,8 @@ internal sealed partial class DocxRenderer
             if (scale <= 0d) return;
             x = WrittenPoint(x);
             y = WrittenPoint(y);
-            double cellLeft = WrittenPoint(cell.X);
-            double cellRight = cellLeft + WrittenPoint(cell.Width);
-            double cellBottom = WrittenPoint(cell.Y);
-            double cellTop = cellBottom + WrittenPoint(cell.Height);
-            double pageLeft = WrittenPoint(page.X);
-            double pageRight = pageLeft + WrittenPoint(page.Width);
-            double pageBottom = WrittenPoint(page.Y);
-            double pageTop = pageBottom + WrittenPoint(page.Height);
-            const double roundoff = .000001d;
+            PdfRectangle writtenCell = ResolveWrittenRectangle(new PdfRectangle(cell.X, cell.Y, cell.Width, cell.Height));
+            PdfRectangle writtenPage = ResolveWrittenRectangle(page);
 
             foreach (var rule in rules)
             {
@@ -194,21 +187,17 @@ internal sealed partial class DocxRenderer
                 if (width <= 0d || height <= 0d) continue;
                 double left = x + WrittenPoint(rule.X) * scale;
                 double bottom = y + WrittenPoint(rule.Y) * scale;
-                double right = left + width;
-                double top = bottom + height;
-                if ((right < pageLeft - roundoff || left > pageRight + roundoff) &&
-                    left >= cellLeft && right <= cellRight &&
-                    bottom >= Math.Max(cellBottom, pageBottom) && top <= Math.Min(cellTop, pageTop))
+                if (IsPaintWhollyOutsidePaperHorizontally(new PdfRectangle(left, bottom, width, height), writtenCell, writtenPage))
                 {
                     HasOffPageRule = true;
                     return;
                 }
             }
         }
-
-        private static double WrittenPoint(double value) =>
-            double.Parse(PdfDocumentWriter.FormatNumber(value), CultureInfo.InvariantCulture);
     }
+
+    private static double WrittenPoint(double value) =>
+        double.Parse(PdfDocumentWriter.FormatNumber(value), CultureInfo.InvariantCulture);
 
     // Allocate the review resolver only for actual revised boxes. Ordinary math
     // keeps its existing paint path without a captured per-box delegate.

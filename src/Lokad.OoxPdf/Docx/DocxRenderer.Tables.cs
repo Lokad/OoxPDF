@@ -212,7 +212,14 @@ internal sealed partial class DocxRenderer
         double? checkBelow = bodyPartName is not null && diagnosticSink is not null &&
             row.FragmentCount == 1 && !row.IsRepeatedHeader && geometryRow.Y < navigation.Viewport.Y
             ? navigation.Viewport.Y : null;
-        bool checkMathClip = bodyPartName is not null && diagnosticSink is not null && !row.IsRepeatedHeader;
+        bool checkHorizontalClip = bodyPartName is not null && diagnosticSink is not null && !row.IsRepeatedHeader;
+        void ReportClippedRow(string message)
+        {
+            diagnosticSink!(new OoxPdfDiagnostic("DOCX_CLIPPED_BODY_TABLE_ROW", OoxPdfSeverity.Warning, message,
+                bodyPartName, PageIndex: pageNumber.Physical, Feature: "body table row", Fallback: "Clipped"));
+            checkBelow = null;
+            checkHorizontalClip = false;
+        }
         foreach (DocxTableCellLayout cellLayout in geometryRow.Cells)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -282,10 +289,11 @@ internal sealed partial class DocxRenderer
                 graphics.SaveState();
                 DocxTableCellClipSnapshot clip = DocxTableCellClipGeometry.Resolve(geometryRow, geometryCell);
                 graphics.ClipRectangle(clip.X, clip.Y, clip.Width, clip.Height);
+                var cellViewport = new PdfRectangle(clip.X, clip.Y, clip.Width, clip.Height);
                 bool ownsUnmergedCell = OwnsUnmergedPictureCell(cellLayout);
                 bool ownsCompleteCell = row.FragmentCount == 1 && ownsUnmergedCell;
                 bool ownsNestedPictureUris = navigation.AllowsUnrotatedCellUris && ownsCompleteCell;
-                var cellNavigation = navigation.ClipTo(new PdfRectangle(clip.X, clip.Y, clip.Width, clip.Height)) with
+                var cellNavigation = navigation.ClipTo(cellViewport) with
                 {
                     AllowsRotatedInlineUris = navigation.AllowsRotatedInlineUris && ownsCompleteCell,
                     AllowsUnrotatedCellUris = ownsNestedPictureUris || navigation.AllowsRotatedInlineUris &&
@@ -293,8 +301,8 @@ internal sealed partial class DocxRenderer
                 };
                 RenderParagraphBackgrounds(cellLayout.TextLines.Cast<DocxLayoutItem>().Concat(cellLayout.InlineImages), graphics, markupContext, cancellationToken);
                 var viewport = navigation.Viewport;
-                MathRulePageClip? ruleClip = checkMathClip && cellLayout.VisualOwnership == DocxTableCellVisualOwnership.OwnCell &&
-                    (clip.X < viewport.X || clip.X + clip.Width > viewport.X + viewport.Width)
+                bool overhangsPaper = clip.X < viewport.X || clip.X + clip.Width > viewport.X + viewport.Width;
+                MathRulePageClip? ruleClip = checkHorizontalClip && overhangsPaper && cellLayout.VisualOwnership == DocxTableCellVisualOwnership.OwnCell
                     ? new(viewport, clip) : null;
                 foreach (DocxTextLineLayout line in cellLayout.TextLines)
                 {
@@ -303,12 +311,8 @@ internal sealed partial class DocxRenderer
                         cancellationToken, cellBackground, checkBelow, ruleClip);
                     if (inkBelow || ruleClip is { HasOffPageRule: true })
                     {
-                        diagnosticSink!(new OoxPdfDiagnostic("DOCX_CLIPPED_BODY_TABLE_ROW", OoxPdfSeverity.Warning,
-                            inkBelow ? "An unsplit body table row places text below the PDF page." :
-                                "A body table row places an equation rule outside the PDF page horizontally.",
-                            bodyPartName, PageIndex: pageNumber.Physical, Feature: "body table row", Fallback: "Clipped"));
-                        checkBelow = null;
-                        checkMathClip = false;
+                        ReportClippedRow(inkBelow ? "An unsplit body table row places text below the PDF page." :
+                            "A body table row places an equation rule outside the PDF page horizontally.");
                         ruleClip = null;
                     }
                 }
@@ -318,7 +322,17 @@ internal sealed partial class DocxRenderer
                     // Pictures share the cell clip used by text, including aligned
                     // and repeated paragraphs.
                     DocxInlineImageLayout placedImage = PlaceCellImageForPaint(image, geometryXOffset, geometryYOffset, clip);
-                    RenderInlineImage(placedImage, graphics, pageImages, diagnosticSink, cancellationToken, imageCache, ref imageIndex, fontResources, markupContext, cellNavigation);
+                    int previousImages = pageImages.Count;
+                    PdfRectangle? emitted = RenderInlineImage(placedImage, graphics, pageImages, diagnosticSink, cancellationToken,
+                        imageCache, ref imageIndex, fontResources, markupContext, cellNavigation);
+                    if (checkHorizontalClip && overhangsPaper && ownsCompleteCell && pageImages.Count > previousImages &&
+                        emitted is { } frame && HasOrdinaryRasterFrame(placedImage.Image))
+                    {
+                        PdfRectangle writtenFrame = ResolveWrittenRectangle(frame);
+                        if ((placedImage.ClipBounds is not { } ownClip || ContainsPictureFrame(ResolveWrittenRectangle(ownClip), writtenFrame)) &&
+                            IsPaintWhollyOutsidePaperHorizontally(writtenFrame, ResolveWrittenRectangle(cellViewport), ResolveWrittenRectangle(viewport)))
+                            ReportClippedRow("A body table row places an inline picture outside the PDF page horizontally.");
+                    }
                 }
 
                 // Only complete, unmerged cells can give an admitted outline its
@@ -369,6 +383,24 @@ internal sealed partial class DocxRenderer
                 graphics.RestoreState();
             }
         }
+    }
+
+    // The ordinary raster path writes this axis-aligned frame directly with DrawImage.
+    private static bool HasOrdinaryRasterFrame(DocxInlineImage image) => image.Opacity > 0d &&
+        image.RotationDegrees == 0d && !image.FlipHorizontal && !image.FlipVertical && image.Crop.IsEmpty && image.Fill.IsEmpty;
+
+    private static PdfRectangle ResolveWrittenRectangle(PdfRectangle rectangle) =>
+        new(WrittenPoint(rectangle.X), WrittenPoint(rectangle.Y), WrittenPoint(rectangle.Width), WrittenPoint(rectangle.Height));
+
+    private static bool IsPaintWhollyOutsidePaperHorizontally(PdfRectangle paint, PdfRectangle cell, PdfRectangle page)
+    {
+        const double roundoff = .000001d;
+        double right = paint.X + paint.Width;
+        double top = paint.Y + paint.Height;
+        return paint.Width > 0d && paint.Height > 0d &&
+            (right < page.X - roundoff || paint.X > page.X + page.Width + roundoff) &&
+            paint.X >= cell.X && right <= cell.X + cell.Width &&
+            paint.Y >= Math.Max(cell.Y, page.Y) && top <= Math.Min(cell.Y + cell.Height, page.Y + page.Height);
     }
 
     private static DocxTableRowLayout ShiftTableRowGeometry(DocxTableRowLayout row, double xOffset, double yOffset)

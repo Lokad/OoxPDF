@@ -121,7 +121,7 @@ internal sealed partial class DocxRenderer
             : fontResources.Fallback;
     }
 
-    private static void RenderInlineImage(
+    private static PdfRectangle? RenderInlineImage(
         DocxInlineImageLayout image,
         PdfGraphicsBuilder graphics,
         List<PdfImageResource> pageImages,
@@ -137,6 +137,7 @@ internal sealed partial class DocxRenderer
         PdfRectangle? rotatedFrame = ResolveInlineRotatedPictureFrame(image, frame);
         bool usesRotatedLineFrame = rotatedFrame.HasValue;
         bool clipped = !usesRotatedLineFrame && image.ClipBounds.HasValue;
+        PdfRectangle? emittedFrame = null;
         if (clipped) graphics.SaveState();
         try
         {
@@ -144,11 +145,15 @@ internal sealed partial class DocxRenderer
             if (RenderImage(image.Image, frame, rotatedFrame, graphics, pageImages,
                 diagnosticSink, image.PageIndex, cancellationToken, imageCache, ref imageIndex, out var paintedFrame,
                 image.LineFrame, svgTextFonts: fontResources.SvgTextFonts))
+            {
                 navigation.RecordInline(image, paintedFrame, clipped, usesRotatedLineFrame);
+                emittedFrame = paintedFrame;
+            }
         }
         finally { if (clipped) graphics.RestoreState(); }
         // Review ink sits outside the picture clip, within its container's clip.
         RenderInsertedPictureIndicator(image, fontResources, graphics, markupContext);
+        return emittedFrame;
     }
 
     private static PdfRectangle? ResolveInlineRotatedPictureFrame(DocxInlineImageLayout image, PdfRectangle frame) =>
