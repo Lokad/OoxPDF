@@ -221,7 +221,7 @@ internal sealed partial class PptxSceneBuilder
         }
         if (commands.Count == 0) return null;
 
-        string? fill = (string?)path.Attribute("fill");
+        string? fill = OoxXml.TrimXmlToken((string?)path.Attribute("fill"));
         return new PptxSceneCustomPath(
             OoxXml.ReadOptionalDouble(path, "w", 21600d),
             OoxXml.ReadOptionalDouble(path, "h", 21600d),

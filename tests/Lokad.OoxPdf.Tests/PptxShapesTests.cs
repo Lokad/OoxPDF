@@ -2089,6 +2089,12 @@ internal static partial class PptxShapesTests
         TestAssert.Equal(0, custom.Diagnostics.Count);
         var presetShading = preset.Page.Shadings.Single();
         var customShading = custom.Page.Shadings.Single();
+        var paddedPath = CustomGradientPath();
+        paddedPath.SetAttributeValue("fill", " \tnorm\r\n ");
+        var padded = RenderAuthoredGradientShape(source, CustomGradientGeometry(paddedPath));
+        TestAssert.Equal(0, padded.Diagnostics.Count);
+        TestAssert.Equal(custom.Page.Content, padded.Page.Content);
+        TestAssert.Equal(customShading.Shading.ResourceKey, padded.Page.Shadings.Single().Shading.ResourceKey);
         TestAssert.Equal(presetShading.Shading.ResourceKey, customShading.Shading.ResourceKey);
         TestAssert.True(customShading.Shading.Stops.SequenceEqual([
             new PdfShadingStop(0d, 0x2F, 0x80, 0xED), new PdfShadingStop(1d, 0x27, 0xAE, 0x60)]),
@@ -2182,12 +2188,15 @@ internal static partial class PptxShapesTests
         var source = ReadAuthoredGradientShape();
         var shadedPath = CustomGradientPath();
         shadedPath.SetAttributeValue("fill", "darken");
+        var nonXmlWhitespacePath = CustomGradientPath();
+        nonXmlWhitespacePath.SetAttributeValue("fill", "\u00A0norm\u00A0");
 
         foreach (var geometry in new[]
         {
             CustomGradientGeometry(CustomGradientPath(close: false)),
             CustomGradientGeometry(CustomGradientPath(), CustomGradientPath(inset: 20)),
-            CustomGradientGeometry(shadedPath)
+            CustomGradientGeometry(shadedPath),
+            CustomGradientGeometry(nonXmlWhitespacePath)
         })
         {
             var fallback = RenderAuthoredGradientShape(source, geometry, removeGradient: true);
@@ -2208,6 +2217,11 @@ internal static partial class PptxShapesTests
         TestAssert.Equal(0, strokeOnly.Diagnostics.Count);
         TestAssert.Equal(RenderAuthoredGradientShape(source, strokeGeometry, removeGradient: true).Page.Content,
             strokeOnly.Page.Content);
+        strokePath.SetAttributeValue("fill", " \tnone\r\n ");
+        var paddedStrokeOnly = RenderAuthoredGradientShape(source, strokeGeometry);
+        TestAssert.Equal(0, paddedStrokeOnly.Page.Shadings.Count);
+        TestAssert.Equal(0, paddedStrokeOnly.Diagnostics.Count);
+        TestAssert.Equal(strokeOnly.Page.Content, paddedStrokeOnly.Page.Content);
         TestAssert.Contains("1 0 1 RG", strokeOnly.Page.Content);
         // Only the slide background may fill; the custom path contributes just its stroke.
         TestAssert.Equal(1, Regex.Matches(strokeOnly.Page.Content.ReplaceLineEndings("\n"), @"(?m)(?:^| )f\*?$").Count);
