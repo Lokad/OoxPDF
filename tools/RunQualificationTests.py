@@ -9,15 +9,14 @@ import sys
 
 from BindHostedPackage import FRAMEWORKS, REPOSITORY, pin, publish_json, read, require
 from CheckHostedPackage import checked, physical
+from QualificationRuntime import bind_runtime, check_runtime_files
 
 
-def run(runtime, test_set, output, portable_environment, dotnet):
+def run(runtime, test_set, output, portable_environment, dotnet, identity_sha256=None):
     executable = which(dotnet)
     require(executable is not None, f"Cannot find .NET host: {dotnet}")
     executable = Path(executable).absolute()
-    runtime = physical(runtime)
-    identity_pin = pin(physical(runtime / "identity.json"))
-    identity = read(checked(identity_pin))
+    runtime, identity_pin, identity = bind_runtime(runtime, identity_sha256)
     framework = identity["Framework"]
     require(framework in FRAMEWORKS, f"Unexpected frozen framework: {framework}")
     test_directory = f"tests/Lokad.OoxPdf.Tests/bin/Release/{framework}"
@@ -28,9 +27,7 @@ def run(runtime, test_set, output, portable_environment, dotnet):
     require(runner in entries and cli in entries, "Frozen test runner or CLI missing from identity")
     require(all(entries.get(f"{directory}/Lokad.OoxPdf.dll") == identity["LibrarySha256"]
                 for directory in (test_directory, cli_directory)), "Frozen library identities differ")
-    assets = [{"Path": (runtime / name).as_posix(), "Sha256": digest} for name, digest in identity["Assets"].items()]
-    for asset in assets:
-        checked(asset)
+    check_runtime_files(runtime, entries)
 
     selection = pin(physical(test_set))
     methods = read(checked(selection))
@@ -68,7 +65,8 @@ def run(runtime, test_set, output, portable_environment, dotnet):
     require(sorted(names) == sorted(methods) and results["passed"] == len(methods) and
             all(entry["outcome"] == "passed" for entry in results["tests"]) and results["failed"] == results["skipped"] == 0,
             failure)
-    for asset in [identity_pin, selection, *assets, *fonts]:
+    check_runtime_files(runtime, {**entries, "identity.json": identity_pin["Sha256"]})
+    for asset in [selection, *fonts]:
         checked(asset)
     host = "windows" if sys.platform == "win32" else "ubuntu"
     evidence = dict(Host=host, Runtime=identity_pin, TestSelection=selection, Report=pin(report), Log=pin(log))
@@ -86,8 +84,9 @@ if __name__ == "__main__":
     parser.add_argument("runtime", type=Path, help="Frozen artifact directory")
     parser.add_argument("test_set", type=Path, help="JSON array of exact test method names")
     parser.add_argument("output", type=Path, help="Fresh output directory under artifacts/")
+    parser.add_argument("--runtime-identity-sha256", help="Expected identity.json SHA-256 (required outside the repository)")
     parser.add_argument("--portable-environment", type=Path, help="Existing binding with a working directory and font pins")
     parser.add_argument("--dotnet", default=str(Path.home() / ".dotnet" / ("dotnet.exe" if os.name == "nt" else "dotnet")))
     args = parser.parse_args()
     require(Path.cwd() == REPOSITORY, "Run from the repository root")
-    run(args.runtime, args.test_set, args.output, args.portable_environment, args.dotnet)
+    run(args.runtime, args.test_set, args.output, args.portable_environment, args.dotnet, args.runtime_identity_sha256)

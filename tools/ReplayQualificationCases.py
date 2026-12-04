@@ -9,22 +9,20 @@ import sys
 
 from BindHostedPackage import FRAMEWORKS, REPOSITORY, pin, publish_json, read, require
 from CheckHostedPackage import checked, physical
+from QualificationRuntime import bind_runtime, check_runtime_files
 
 
-def replay(runtime, manifest, output, portable_environment, dotnet):
-    runtime = physical(runtime)
-    identity_path = physical(runtime / "identity.json")
-    identity_pin = pin(identity_path)
-    identity = read(identity_path)
+def replay(runtime, manifest, output, portable_environment, dotnet, identity_sha256=None):
+    runtime, identity_pin, identity = bind_runtime(runtime, identity_sha256)
     framework = identity["Framework"]
     require(framework in FRAMEWORKS, f"Unexpected frozen framework: {framework}")
     prefix = f"src/Lokad.OoxPdf.Cli/bin/Release/{framework}"
     require(identity["Assets"][f"{prefix}/Lokad.OoxPdf.dll"] == identity["LibrarySha256"],
             "Frozen library identities differ")
-    for binary in ("Lokad.OoxPdf.Cli.dll", "Lokad.OoxPdf.Cli.deps.json",
-                   "Lokad.OoxPdf.Cli.runtimeconfig.json", "Lokad.OoxPdf.dll"):
-        path = f"{prefix}/{binary}"
-        checked({"Path": (runtime / path).as_posix(), "Sha256": identity["Assets"][path]})
+    files = [f"{prefix}/{binary}" for binary in ("Lokad.OoxPdf.Cli.dll", "Lokad.OoxPdf.Cli.deps.json",
+                                                "Lokad.OoxPdf.Cli.runtimeconfig.json", "Lokad.OoxPdf.dll")]
+    assets = {name: identity["Assets"][name] for name in files}
+    check_runtime_files(runtime, assets)
     cli = (runtime / prefix / "Lokad.OoxPdf.Cli.dll").absolute()
 
     manifest_path = physical(manifest)
@@ -65,7 +63,7 @@ def replay(runtime, manifest, output, portable_environment, dotnet):
         require(result.returncode in (0, 3) and pdf.is_file() and diagnostics.is_file(), f"Conversion failed: {name}")
         require(pin(source) == asset, f"Case input changed during conversion: {name}")
         checks[name] = dict(Source=asset, Pdf=pin(pdf), Diagnostics=pin(diagnostics), StrictExit=result.returncode)
-    checked(identity_pin)
+    check_runtime_files(runtime, {**assets, "identity.json": identity_pin["Sha256"]})
     checked(manifest_pin)
     publish_json(output / "evidence.json", dict(Host=host, Runtime=identity_pin, Manifest=manifest_pin, Checks=checks))
     if not any(scratch.iterdir()):
@@ -78,11 +76,12 @@ def main():
     parser.add_argument("runtime", type=Path, help="Frozen artifact directory")
     parser.add_argument("manifest", type=Path, help="JSON array of case IDs, pinned inputs and arguments")
     parser.add_argument("output", type=Path, help="Fresh output directory under artifacts/")
+    parser.add_argument("--runtime-identity-sha256", help="Expected identity.json SHA-256 (required outside the repository)")
     parser.add_argument("--portable-environment", type=Path, help="Existing binding with a working directory and font pins")
     parser.add_argument("--dotnet", default=str(Path.home() / ".dotnet" / ("dotnet.exe" if os.name == "nt" else "dotnet")))
     args = parser.parse_args()
     require(Path.cwd() == REPOSITORY, "Run from the repository root")
-    replay(args.runtime, args.manifest, args.output, args.portable_environment, args.dotnet)
+    replay(args.runtime, args.manifest, args.output, args.portable_environment, args.dotnet, args.runtime_identity_sha256)
 
 
 if __name__ == "__main__":
