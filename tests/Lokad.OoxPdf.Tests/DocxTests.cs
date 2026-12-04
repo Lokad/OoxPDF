@@ -148,6 +148,13 @@ internal static class DocxTests
         .Count(match => double.Parse(match.Groups["w"].Value, CultureInfo.InvariantCulture) > 0d &&
             double.Parse(match.Groups["h"].Value, CultureInfo.InvariantCulture) > 0d);
 
+    internal static int CountWordCompatibleCommentRangeBrackets(string content) => Regex.Matches(content,
+        @"0\.82 0\.204 0\.22 RG\s+(?:0\.82 0\.204 0\.22 rg\s+)?(?:0\.14|0\.475) w\s+(?<paths>(?:[-\d.]+ [-\d.]+ m [-\d.]+ [-\d.]+ l S\s*)+)")
+        .Sum(marker => Regex.Matches(marker.Groups["paths"].Value,
+            @"(?m)^(?<x>[-\d.]+) (?<y>[-\d.]+) m \k<x> (?<endY>[-\d.]+) l S").Count(path =>
+                Math.Abs(double.Parse(path.Groups["endY"].Value, CultureInfo.InvariantCulture) -
+                    double.Parse(path.Groups["y"].Value, CultureInfo.InvariantCulture)) > 1d));
+
     internal static DocxTable CreateCommentRangeTable(string text, string commentId) =>
         CreateCommentMarkerTable(CreateCommentRangeParagraph(text, commentId));
 

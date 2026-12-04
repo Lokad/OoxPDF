@@ -141,6 +141,9 @@ internal static class DocxCommentGlyphFrameTests
             var pages = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
             TestAssert.True(pages.Select(page => DocxTests.CountWordCompatibleCommentRangeFills(page.Content)).SequenceEqual(sample.Fills),
                 "Each selected text fragment retains its source fill across " + sample.Break);
+            var expectedBrackets = pages.Length == 1 ? new[] { 2 } : [1, .. Enumerable.Repeat(0, pages.Length - 2), 1];
+            TestAssert.True(pages.Select(page => DocxTests.CountWordCompatibleCommentRangeBrackets(page.Content)).SequenceEqual(expectedBrackets),
+                "Only the opening and closing fragments own comment brackets across " + sample.Break);
             string text = Regex.Replace(string.Concat(pages.SelectMany(page =>
                 DocxCommentsTests.ReadEmbeddedGlyphTextShows(page).Select(show => show.Text))), @"\s+", "");
             foreach (string word in new[] { "OutsideLeft", "SelectedLeft", "SelectedRight", "OutsideRight" })

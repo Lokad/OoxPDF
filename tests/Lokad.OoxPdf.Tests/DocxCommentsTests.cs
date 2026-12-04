@@ -1296,7 +1296,7 @@ internal static partial class DocxCommentsTests
             MarkupMode = OoxPdfDocxMarkupMode.AllMarkup
         };
         var renderer = new DocxRenderer(
-            fontResolver: null,
+            fontResolver: new PortableRenderingTests.PinnedResolver(),
             markupMode: OoxPdfDocxMarkupMode.AllMarkup,
             markupGeometryMode: OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
 
@@ -1309,6 +1309,7 @@ internal static partial class DocxCommentsTests
         TestAssert.True(
             DocxTests.CountWordCompatibleCommentRangeFills(page.Content) >= 2,
             "Word-compatible all-markup should draw comment range fill markers on wrapped continuation lines, not only on the line containing the range start.");
+        TestAssert.Equal(2, DocxTests.CountWordCompatibleCommentRangeBrackets(page.Content));
     }
 
     public static void DocxWordCompatibleBalloonBodyStartsAtDrawnTitleEnd()

@@ -13,6 +13,80 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxRenderer
 {
+    private static bool OwnsCommentTextEndpoint(DocxParagraph paragraph, DocxCommentRange range,
+        DocxTextLineLayout line, bool closing, CancellationToken token)
+    {
+        // A selected run or inline item can wrap. Its endpoint belongs to the
+        // fragment containing the first/last visible source character.
+        var endpoint = ResolveCommentTextEndpoint(paragraph, range, closing, token);
+        return endpoint is not { } source || line.Segments.Any(segment =>
+            segment.SourceTextRunIndex == source.Run && segment.SourceTextOffsetInRun <= source.Offset &&
+            source.Offset - segment.SourceTextOffsetInRun < segment.Text.Length);
+    }
+
+    private static (int Run, int Offset)? ResolveCommentTextEndpoint(DocxParagraph paragraph,
+        DocxCommentRange range, bool closing, CancellationToken token)
+    {
+        if (range.StartInlineItemIndex is int first && range.EndInlineItemIndex is int end &&
+            paragraph.InlineContent is { } items)
+        {
+            if (first < 0 || end <= first || end > items.Count) return null;
+            for (int step = 0; step < end - first; step++)
+            {
+                token.ThrowIfCancellationRequested();
+                switch (items[closing ? end - step - 1 : first + step])
+                {
+                    case DocxInlineText text when IsLiteral(text.Run):
+                        if (FindCharacter(text.Run, text.Start, text.Length) is { } source) return source;
+                        break;
+                    case DocxInlineText text when text.Run.EffectiveProperties.Hidden:
+                    case DocxInlineTab:
+                    case DocxInlineBreak:
+                        break;
+                    default:
+                        // An object or generated value needs its own placed
+                        // endpoint. Keep the existing bracket in that case.
+                        return null;
+                }
+            }
+            return null;
+        }
+
+        if (range.StartSourceRunIndex is not int firstRun || range.EndSourceRunIndex is not int lastRun ||
+            firstRun < 0 || lastRun < firstRun || paragraph.Equations.Count != 0 || paragraph.Images.Count != 0 ||
+            paragraph.InlineTextBoxes.Count != 0) return null;
+        int firstOffset = range.StartTextOffset ?? 0;
+        int lastOffset = range.EndTextOffset ?? int.MaxValue;
+        for (int step = 0; step < paragraph.Runs.Count; step++)
+        {
+            token.ThrowIfCancellationRequested();
+            DocxTextRun run = paragraph.Runs[closing ? paragraph.Runs.Count - step - 1 : step];
+            if (run.SourceRunIndex < firstRun || run.SourceRunIndex > lastRun || run.EffectiveProperties.Hidden) continue;
+            int from = run.SourceRunIndex == firstRun ? Math.Clamp(firstOffset - run.SourceTextOffsetInRun, 0, run.Text.Length) : 0;
+            int through = run.SourceRunIndex == lastRun ? Math.Clamp(lastOffset - run.SourceTextOffsetInRun, 0, run.Text.Length) : run.Text.Length;
+            if (through <= from) continue;
+            if (!IsLiteral(run)) return null;
+            if (FindCharacter(run, from, through - from) is { } source) return source;
+        }
+        return null;
+
+        (int Run, int Offset)? FindCharacter(DocxTextRun run, int start, int count)
+        {
+            for (int step = 0; step < count; step++)
+            {
+                if ((step & 1023) == 0) token.ThrowIfCancellationRequested();
+                int offset = closing ? start + count - step - 1 : start + step;
+                char character = run.Text[offset];
+                if (!char.IsWhiteSpace(character) && !char.IsControl(character) && character != '\u00ad')
+                    return (run.SourceRunIndex, run.SourceTextOffsetInRun + offset);
+            }
+            return null;
+        }
+
+        static bool IsLiteral(DocxTextRun run) => run.SourceRunIndex >= 0 && !run.EffectiveProperties.Hidden &&
+            run.FieldKind is null && run.SourceDrawingIndexInRun is null && !run.IsAutomaticNoteReferenceMarker;
+    }
+
     private static DocxTextLineLayout ResolveCommentAnchorLine(
         DocxTextLineLayout fallbackLine,
         IReadOnlyList<DocxTextLineLayout> anchorTextLines,

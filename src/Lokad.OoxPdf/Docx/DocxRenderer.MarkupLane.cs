@@ -311,11 +311,11 @@ internal sealed partial class DocxRenderer
                         ? selection.End.EndInlineItemIndex : paragraph.InlineContent?.Count,
                     InFractionNumerator = first && last && selection.End.InFractionNumerator
                 };
-                _ = TryPaintRange(local);
+                _ = TryPaintRange(local, first, last);
             }, cancellationToken);
         }
 
-        bool TryPaintRange(DocxCommentRange range)
+        bool TryPaintRange(DocxCommentRange range, bool firstPart = true, bool lastPart = true)
         {
             if (TryResolveFractionNumeratorCommentPoint(line, range, out double pointX))
             {
@@ -345,7 +345,9 @@ internal sealed partial class DocxRenderer
                         sourceBounds.End - sourceBounds.Start, textBox.Height) : null;
                 RenderWordCompatibleCommentRangeMarker(startX, endX, baselineY, graphics, CommentAuthorFillRgb(authorSlot), CommentAuthorStrokeRgb(authorSlot), above, below,
                     usesExactFrame: DocxInlineLineGeometry.TryGetExactBodyLineBox(line, out _), fillRectangle: fill, glyphRectangle: glyphs,
-                    selection: (line, range, emissionXOffset), cancellationToken: cancellationToken);
+                    selection: (line, range, emissionXOffset), cancellationToken: cancellationToken,
+                    drawStartBracket: firstPart && OwnsCommentTextEndpoint(paragraph, range, line, closing: false, cancellationToken),
+                    drawEndBracket: lastPart && OwnsCommentTextEndpoint(paragraph, range, line, closing: true, cancellationToken));
                 return true;
             }
             return false;
@@ -552,7 +554,7 @@ internal sealed partial class DocxRenderer
         double objectAbove = 0d, double objectBelow = 0d, bool usesExactFrame = false,
         PdfRectangle? fillRectangle = null, PdfRectangle? glyphRectangle = null,
         (DocxTextLineLayout Line, DocxCommentRange Range, double EmissionXOffset)? selection = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool drawStartBracket = true, bool drawEndBracket = true)
     {
         // Exact source boxes own both expansion and compression. Content-driven
         // inline frames retain the legacy minimum and grow for their visible ink.
@@ -580,36 +582,29 @@ internal sealed partial class DocxRenderer
         if (selection is not { } source || !TryPaintMixedCommentSelection(graphics, fill, baselineY,
                 source.Line, source.Range, source.EmissionXOffset, cancellationToken))
             graphics.FillRectangle(fill.X, fill.Y, fill.Width, fill.Height);
+        if (!drawStartBracket && !drawEndBracket) return;
         graphics.SetStrokeRgb(strokeRgb.Red, strokeRgb.Green, strokeRgb.Blue);
         graphics.SetFillRgb(strokeRgb.Red, strokeRgb.Green, strokeRgb.Blue);
         if (glyphRectangle is { } glyphs)
         {
-            PaintWordCompatibleCommentGlyphBrackets(graphics, glyphs);
+            PaintWordCompatibleCommentGlyphBrackets(graphics, glyphs, drawStartBracket, drawEndBracket);
             return;
         }
         graphics.SetLineWidth(WordCompatibleAllMarkupCommentRangeStrokeWidthPoints);
-        graphics.StrokeLine(
-            startX + WordCompatibleAllMarkupCommentRangeTickLengthPoints,
-            bottomTickY,
-            startX + WordCompatibleAllMarkupCommentRangeFarTickLengthPoints,
-            bottomTickY);
-        graphics.StrokeLine(startX, verticalBottomY, startX, verticalTopY);
-        graphics.StrokeLine(
-            startX,
-            topTickY,
-            startX + WordCompatibleAllMarkupCommentRangeTickLengthPoints,
-            topTickY);
-        graphics.StrokeLine(
-            endX - WordCompatibleAllMarkupCommentRangeFarTickLengthPoints,
-            bottomTickY,
-            endX - WordCompatibleAllMarkupCommentRangeTickLengthPoints,
-            bottomTickY);
-        graphics.StrokeLine(endX, verticalBottomY, endX, verticalTopY);
-        graphics.StrokeLine(
-            endX - WordCompatibleAllMarkupCommentRangeFarTickLengthPoints,
-            topTickY,
-            endX,
-            topTickY);
+        const double tick = WordCompatibleAllMarkupCommentRangeTickLengthPoints;
+        const double farTick = WordCompatibleAllMarkupCommentRangeFarTickLengthPoints;
+        if (drawStartBracket)
+        {
+            graphics.StrokeLine(startX + tick, bottomTickY, startX + farTick, bottomTickY);
+            graphics.StrokeLine(startX, verticalBottomY, startX, verticalTopY);
+            graphics.StrokeLine(startX, topTickY, startX + tick, topTickY);
+        }
+        if (drawEndBracket)
+        {
+            graphics.StrokeLine(endX - farTick, bottomTickY, endX - tick, bottomTickY);
+            graphics.StrokeLine(endX, verticalBottomY, endX, verticalTopY);
+            graphics.StrokeLine(endX - farTick, topTickY, endX, topTickY);
+        }
     }
 
     private static bool TryPaintMixedCommentSelection(PdfGraphicsBuilder graphics, PdfRectangle lineFill,
@@ -675,19 +670,26 @@ internal sealed partial class DocxRenderer
 
     private const double CommentGlyphBracketStrokePoints = 0.14d;
 
-    private static void PaintWordCompatibleCommentGlyphBrackets(PdfGraphicsBuilder graphics, PdfRectangle bounds)
+    private static void PaintWordCompatibleCommentGlyphBrackets(PdfGraphicsBuilder graphics, PdfRectangle bounds,
+        bool drawStartBracket = true, bool drawEndBracket = true)
     {
         // The measured glyph or object frame and a physical stroke own the brackets.
         const double stroke = CommentGlyphBracketStrokePoints;
         double left = bounds.X, right = bounds.X + bounds.Width;
         double bottom = bounds.Y, top = bounds.Y + bounds.Height;
         graphics.SetLineWidth(stroke);
-        graphics.StrokeLine(left + stroke, bottom - stroke, left, bottom);
-        graphics.StrokeLine(left, bottom, left, top);
-        graphics.StrokeLine(left, top, left + 2d * stroke, top + 2d * stroke);
-        graphics.StrokeLine(right - stroke, bottom - stroke, right, bottom);
-        graphics.StrokeLine(right, bottom, right, top);
-        graphics.StrokeLine(right, top, right - 2d * stroke, top + 2d * stroke);
+        if (drawStartBracket)
+        {
+            graphics.StrokeLine(left + stroke, bottom - stroke, left, bottom);
+            graphics.StrokeLine(left, bottom, left, top);
+            graphics.StrokeLine(left, top, left + 2d * stroke, top + 2d * stroke);
+        }
+        if (drawEndBracket)
+        {
+            graphics.StrokeLine(right - stroke, bottom - stroke, right, bottom);
+            graphics.StrokeLine(right, bottom, right, top);
+            graphics.StrokeLine(right, top, right - 2d * stroke, top + 2d * stroke);
+        }
     }
 
     private static bool ShouldDrawCommentMarkerLabel(DocxMarkupContext markupContext)
