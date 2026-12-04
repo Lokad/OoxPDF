@@ -52,14 +52,22 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static bool CanShareSectionColumn(DocxPageGeometry current, DocxPageGeometry next,
-        DocxDocumentSettings documentSettings, DocxPageNumber pageNumber, int currentSectionFirstPage) =>
-        HasMatchingSectionPageBox(current, next) &&
-        current.ColumnFrames.SequenceEqual(next.ColumnFrames) &&
-        HasMatchingSectionNoteSettings(current.PageSettings.FootnoteReferenceSettings,
-            next.PageSettings.FootnoteReferenceSettings, documentSettings.FootnoteReferenceSettings, DocxRelatedStoryKind.Footnote) &&
-        HasMatchingSectionNoteSettings(current.PageSettings.EndnoteReferenceSettings,
-            next.PageSettings.EndnoteReferenceSettings, documentSettings.EndnoteReferenceSettings, DocxRelatedStoryKind.Endnote) &&
-        HasMatchingStaticFrames(current.PageSettings, next.PageSettings, pageNumber, currentSectionFirstPage);
+        DocxDocument document, DocxPageNumber pageNumber, int currentSectionFirstPage)
+    {
+        var settings = document.Settings;
+        if (settings.MirrorMargins == true &&
+            (!HasSymmetricMarginsWithoutGutter(document, current.PageSettings) ||
+             !HasSymmetricMarginsWithoutGutter(document, next.PageSettings)))
+            return false;
+
+        return HasMatchingSectionPageBox(current, next) &&
+            current.ColumnFrames.SequenceEqual(next.ColumnFrames) &&
+            HasMatchingSectionNoteSettings(current.PageSettings.FootnoteReferenceSettings,
+                next.PageSettings.FootnoteReferenceSettings, settings.FootnoteReferenceSettings, DocxRelatedStoryKind.Footnote) &&
+            HasMatchingSectionNoteSettings(current.PageSettings.EndnoteReferenceSettings,
+                next.PageSettings.EndnoteReferenceSettings, settings.EndnoteReferenceSettings, DocxRelatedStoryKind.Endnote) &&
+            HasMatchingStaticFrames(current.PageSettings, next.PageSettings, pageNumber, currentSectionFirstPage);
+    }
 
     private static bool HasMatchingSectionNoteSettings(DocxNoteReferenceSettings current,
         DocxNoteReferenceSettings next, DocxNoteReferenceSettings document, DocxRelatedStoryKind kind)

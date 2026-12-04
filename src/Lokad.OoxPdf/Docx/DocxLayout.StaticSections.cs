@@ -399,6 +399,12 @@ internal sealed partial class DocxLayoutEngine
             ReadOptionalTwipsValue(settings.MarginRightValue) ?? document.MarginRightPoints,
             Math.Max(0d, ReadOptionalTwipsValue(settings.GutterDistanceValue) ?? settings.GutterDistancePoints ?? 0d));
 
+    private static bool HasSymmetricMarginsWithoutGutter(DocxDocument document, DocxPageSettings settings)
+    {
+        var (left, right, gutter) = ResolveAuthoredHorizontalMargins(document, settings);
+        return left == right && gutter == 0d;
+    }
+
     private static bool IsEvenMirroredPage(DocxDocument document, int pageNumber)
     {
         return document.Settings.MirrorMargins == true && pageNumber % 2 == 0;

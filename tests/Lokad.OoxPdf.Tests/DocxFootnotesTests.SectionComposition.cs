@@ -30,6 +30,15 @@ internal static partial class DocxFootnotesTests
             TestAssert.True(Math.Abs(secondGlyphs.Y - firstGlyphs.Y) < 0.01d, "The next column starts at the shared top.");
             TestAssert.Equal(1, samePage[0].Images.Count);
 
+            var mirrored = Render(2, false, settings: new XElement(w + "settings", new XElement(w + "mirrorMargins"))).Single();
+            TestAssert.Equal(samePage[0].Content, mirrored.Content);
+            TestAssert.Equal(1, mirrored.Images.Count);
+
+            var mirroredSideGutter = Render(2, false, gutterTwips: 240,
+                settings: new XElement(w + "settings", new XElement(w + "mirrorMargins")));
+            TestAssert.Equal(2, mirroredSideGutter.Length);
+            TestAssert.Equal(firstGlyphs.X, Find(mirroredSideGutter[1], second).X);
+
             var nextPage = Render(2, false, "nextPage", paperWidth: 540);
             TestAssert.Equal(2, nextPage.Length);
             TestAssert.Equal(secondGlyphs.X, Find(nextPage[0], second).X);
@@ -58,7 +67,8 @@ internal static partial class DocxFootnotesTests
             TestAssert.Equal(Find(nextPage[1], third), Find(differentPaper[1], third));
             TestAssert.Equal(1, differentPaper[0].Annotations.Single().Destination?.PageIndex);
 
-            PdfPage[] Render(int afterColumns, bool lastColumn, string? thirdStart = null, int paperWidth = 612)
+            PdfPage[] Render(int afterColumns, bool lastColumn, string? thirdStart = null, int paperWidth = 612,
+                XElement? settings = null, int gutterTwips = 0)
             {
                 DocxDocument source = ReadComposedSections("nextPage", "nextColumn", "picture", mode, editBody: body =>
                 {
@@ -66,6 +76,11 @@ internal static partial class DocxFootnotesTests
                     XElement finalSection = body.Element(w + "sectPr")!;
                     closingSection.Add(SectionColumns(2));
                     finalSection.Add(SectionColumns(afterColumns));
+                    if (gutterTwips != 0)
+                    {
+                        closingSection.Element(w + "pgMar")!.SetAttributeValue(w + "gutter", gutterTwips);
+                        finalSection.Element(w + "pgMar")!.SetAttributeValue(w + "gutter", gutterTwips);
+                    }
                     if (lastColumn)
                     {
                         body.Descendants(w + "r").First().AddFirst(new XElement(w + "br", new XAttribute(w + "type", "column")));
@@ -83,7 +98,7 @@ internal static partial class DocxFootnotesTests
                             new XElement(w + "r", new XElement(w + "t", third)),
                             new XElement(w + "bookmarkEnd", new XAttribute(w + "id", "1"))));
                     }
-                });
+                }, settings: settings);
                 return SectionCompositionRenderer(mode).RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
             }
         }

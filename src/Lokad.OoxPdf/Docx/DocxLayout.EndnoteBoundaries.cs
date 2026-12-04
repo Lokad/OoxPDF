@@ -84,8 +84,8 @@ internal sealed partial class DocxLayoutEngine
 
         // The note frame uses the effective section. Swapping equal margins
         // with no gutter leaves its body edge and available width unchanged.
-        var (left, right, gutter) = ResolveAuthoredHorizontalMargins(document, page.PageSettings);
-        return DocxPlainBodyFrame.HasKnownBodyFrame(document, stableHorizontalMargins: left == right && gutter == 0d);
+        return DocxPlainBodyFrame.HasKnownBodyFrame(document,
+            stableHorizontalMargins: HasSymmetricMarginsWithoutGutter(document, page.PageSettings));
     }
 
     private static bool CanUseUnscaledEndnoteParagraphBoundaries(DocxDocument document,
