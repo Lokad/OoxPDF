@@ -1089,6 +1089,28 @@ internal static class PptxTablesTests
         }
     }
 
+    public static void PptxPaddedTableAnchorKeepsTheBottomLabel()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        var parts = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-10-vertical-align.pptx"),
+            "ED243F0108902496C8EAB5AD4C8DD9A6A2C4DA05A31E05A45AAC99F1FE2554DF");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        PdfPage control = Render();
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        PptxInheritanceFixture.Edit(parts, slidePart, source =>
+            source.Descendants(a + "tcPr").Single(properties => (string?)properties.Attribute("anchor") == "b")
+                .SetAttributeValue("anchor", " \tb\r\n"));
+        PdfPage actual = Render();
+        TestAssert.Equal(control.Content, actual.Content);
+        TestAssert.Equal(3, PortableRenderingTests.ReadPaintedSourceLabel(actual, "Bot").Count);
+
+        PdfPage Render()
+        {
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, resolver);
+        }
+    }
+
     public static void PptxSyntheticTableCentersTextByContentHeight()
     {
         string arial = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "arial.ttf");

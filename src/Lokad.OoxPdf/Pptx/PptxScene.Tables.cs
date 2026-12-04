@@ -241,7 +241,7 @@ internal sealed partial class PptxSceneBuilder
 
     private static PptxSceneTableCellVerticalAnchor ParseTableCellVerticalAnchor(string? anchor)
     {
-        return anchor switch
+        return OoxXml.TrimXmlToken(anchor) switch
         {
             "ctr" => PptxSceneTableCellVerticalAnchor.Middle,
             "b" => PptxSceneTableCellVerticalAnchor.Bottom,

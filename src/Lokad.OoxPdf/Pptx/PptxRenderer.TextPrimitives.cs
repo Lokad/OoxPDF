@@ -508,18 +508,12 @@ internal sealed partial class PptxRenderer
 
     private static TextVerticalAnchor ParseTextVerticalAnchor(string? anchor)
     {
-        return anchor switch
-        {
-            null or "" => TextVerticalAnchor.Top,
-            "t" => TextVerticalAnchor.Top,
-            "ctr" => TextVerticalAnchor.Middle,
-            "b" => TextVerticalAnchor.Bottom,
-            _ when anchor.Equals("t", StringComparison.OrdinalIgnoreCase) => TextVerticalAnchor.Top,
-            _ when anchor?.Equals("ctr", StringComparison.OrdinalIgnoreCase) == true => TextVerticalAnchor.Middle,
-            _ when anchor?.Equals("b", StringComparison.OrdinalIgnoreCase) == true => TextVerticalAnchor.Bottom,
-            _ when !string.IsNullOrEmpty(anchor) => TextVerticalAnchor.Unknown,
-            _ => TextVerticalAnchor.Top
-        };
+        if (string.IsNullOrEmpty(anchor)) return TextVerticalAnchor.Top;
+        string? token = OoxXml.TrimXmlToken(anchor);
+        if (string.Equals(token, "t", StringComparison.OrdinalIgnoreCase)) return TextVerticalAnchor.Top;
+        if (string.Equals(token, "ctr", StringComparison.OrdinalIgnoreCase)) return TextVerticalAnchor.Middle;
+        if (string.Equals(token, "b", StringComparison.OrdinalIgnoreCase)) return TextVerticalAnchor.Bottom;
+        return TextVerticalAnchor.Unknown;
     }
 
     private static async ValueTask<double> EstimateTextHeightAsync(

@@ -8,12 +8,14 @@ namespace Lokad.OoxPdf.Ooxml;
 // the caller's default. Boolean readers delegate to the shared OOXML vocabulary.
 internal static class OoxXml
 {
-    public static string? ReadDrawingShapePreset(XElement? shapeProperties)
+    public static string? ReadDrawingShapePreset(XElement? shapeProperties) =>
+        TrimXmlToken((string?)shapeProperties?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst"));
+
+    internal static string? TrimXmlToken(string? value)
     {
-        string? value = (string?)shapeProperties?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst");
         if (value is null) return null;
 
-        // Preset names are XML tokens. Valid names have no internal whitespace.
+        // The enumerated tokens read here have no internal whitespace.
         ReadOnlySpan<char> token = value.AsSpan().Trim(" \t\r\n".AsSpan());
         return token.Length == value.Length ? value : token.ToString();
     }

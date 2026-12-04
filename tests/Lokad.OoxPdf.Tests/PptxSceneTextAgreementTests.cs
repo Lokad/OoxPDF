@@ -21,6 +21,10 @@ internal static class PptxSceneTextAgreementTests
         PdfPage direct = Render(source);
         var directInk = PortableRenderingTests.ReadPaintedSourceLabel(direct, caption);
 
+        var padded = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+        EditCaption(padded, localAnchor: " \tctr\r\n");
+        TestAssert.Equal(direct.Content, Render(padded).Content);
+
         var omitted = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
         EditCaption(omitted, localAnchor: null);
         PdfPage top = Render(omitted);
