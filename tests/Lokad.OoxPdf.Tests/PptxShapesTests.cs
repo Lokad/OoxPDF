@@ -2601,6 +2601,7 @@ internal static partial class PptxShapesTests
         TestAssert.Equal(directFill, Render("<a:grpFill/>"));
         TestAssert.Contains("0 0 1 rg", Render(string.Empty));
         TestAssert.Equal(Render("<a:noFill/>"), Render("<a:grpFill/>", "<a:noFill/>"));
+        TestAssert.Equal(Render("<a:noFill/>"), Render("<a:grpFill/>", """<a:pattFill prst="ltDnDiag"/>"""));
         TestAssert.Equal(directFill, Render(red, "<a:noFill/>"));
         TestAssert.Equal(Render(string.Empty), Render(string.Empty, "<a:noFill/>"));
 

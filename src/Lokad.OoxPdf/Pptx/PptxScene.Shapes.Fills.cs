@@ -20,10 +20,10 @@ internal sealed partial class PptxSceneBuilder
         }
 
         return ReadLinearGradient(localGradient, theme, colorMap, useDefaultShade: useDefaultShade);
-
-        static bool IsLocalFill(XElement element) => element.Name.Namespace == DrawingNamespace &&
-            element.Name.LocalName is "noFill" or "solidFill" or "gradFill" or "blipFill" or "pattFill" or "grpFill";
     }
+
+    private static bool IsLocalFill(XElement element) => element.Name.Namespace == DrawingNamespace &&
+        element.Name.LocalName is "noFill" or "solidFill" or "gradFill" or "blipFill" or "pattFill" or "grpFill";
 
     private static PptxSceneGradientFill ReadLinearGradient(XElement? gradientFill, PptxTheme theme, PptxColorMap colorMap,
         XElement? placeholderColor = null, bool useDefaultShade = false)
@@ -157,21 +157,16 @@ internal sealed partial class PptxSceneBuilder
             return true;
         }
 
-        // An explicitly selected group fill can resolve to no paint. That
-        // choice ends inheritance before the shape's theme fallback.
+        // The nearest enclosing group with its own fill owns the paint.
         if (shapeProperties?.Element(DrawingNamespace + "grpFill") is not null)
         {
             foreach (XElement group in shapeProperties.Ancestors(PresentationNamespace + "grpSp"))
             {
-                XElement? groupProperties = group.Element(PresentationNamespace + "grpSpPr");
-                if (groupProperties?.Element(DrawingNamespace + "noFill") is not null)
+                XElement? groupFill = group.Element(PresentationNamespace + "grpSpPr")?.Elements().FirstOrDefault(IsLocalFill);
+                if (groupFill is not null && groupFill.Name != DrawingNamespace + "grpFill")
                 {
-                    return false;
-                }
-
-                if (PptxColorResolver.TryReadSolidColorWithAlpha(groupProperties, theme, colorMap, out color, out alpha))
-                {
-                    return true;
+                    return groupFill.Name == DrawingNamespace + "solidFill" &&
+                        PptxColorResolver.TryReadSolidColorWithAlpha(groupFill, theme, colorMap, out color, out alpha);
                 }
             }
         }

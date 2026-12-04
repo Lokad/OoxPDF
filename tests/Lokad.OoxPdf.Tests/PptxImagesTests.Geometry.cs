@@ -255,7 +255,18 @@ internal static partial class PptxImagesTests
         PdfPage backed = Render((_, properties) => properties.Add(Backing()));
         TestAssert.True(string.Equals(control.Content, backed.Content, StringComparison.Ordinal),
             "The backing and an equivalent independent underlay must paint the same picture.");
-        foreach (PdfPage page in new[] { control, backed })
+        PdfPage groupedDirect = Render((picture, properties) =>
+        {
+            properties.Add(Backing());
+            WrapInGroup(picture, Backing());
+        });
+        PdfPage groupedInherited = Render((picture, properties) =>
+        {
+            properties.Add(new XElement(a + "grpFill"));
+            WrapInGroup(picture, Backing());
+        });
+        TestAssert.Equal(groupedDirect.Content, groupedInherited.Content);
+        foreach (PdfPage page in new[] { control, backed, groupedInherited })
         {
             string content = NormalizeGeometryContent(page.Content);
             int fill = content.IndexOf(fillPaint, StringComparison.Ordinal);
@@ -277,6 +288,17 @@ internal static partial class PptxImagesTests
         PdfPage absent = PptxTests.RenderSingleSlidePage(unmodified);
         TestAssert.Equal(absent.Content, Render((_, properties) => properties.Add(new XElement(a + "noFill"))).Content);
         TestAssert.Equal(absent.Content, Render((_, properties) => properties.Add(Backing(0))).Content);
+        PdfPage groupNoFill = Render((picture, properties) =>
+        {
+            properties.Add(new XElement(a + "grpFill"));
+            WrapInGroup(picture, new XElement(a + "noFill"));
+        });
+        TestAssert.DoesNotContain(fillPaint, NormalizeGeometryContent(groupNoFill.Content));
+        TestAssert.Equal(groupNoFill.Content, Render((picture, properties) =>
+        {
+            properties.Add(new XElement(a + "noFill"));
+            WrapInGroup(picture, Backing());
+        }).Content);
 
         PdfPage rotated = Render((picture, properties) =>
         {
@@ -297,6 +319,19 @@ internal static partial class PptxImagesTests
         XElement Backing(int? alpha = null) => new(a + "solidFill",
             new XElement(a + "srgbClr", new XAttribute("val", "22AA44"),
                 alpha is { } amount ? new XElement(a + "alpha", new XAttribute("val", amount)) : null));
+
+        void WrapInGroup(XElement picture, XElement fill)
+        {
+            picture.ReplaceWith(new XElement(p + "grpSp",
+                new XElement(p + "nvGrpSpPr", new XElement(p + "cNvPr", new XAttribute("id", 100), new XAttribute("name", "Picture group")),
+                    new XElement(p + "cNvGrpSpPr"), new XElement(p + "nvPr")),
+                new XElement(p + "grpSpPr", new XElement(a + "xfrm",
+                    new XElement(a + "off", new XAttribute("x", 0), new XAttribute("y", 0)),
+                    new XElement(a + "ext", new XAttribute("cx", 12192000), new XAttribute("cy", 6858000)),
+                    new XElement(a + "chOff", new XAttribute("x", 0), new XAttribute("y", 0)),
+                    new XElement(a + "chExt", new XAttribute("cx", 12192000), new XAttribute("cy", 6858000))), fill),
+                picture));
+        }
 
         PdfPage Render(Action<XElement, XElement> edit)
         {
