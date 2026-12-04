@@ -76,7 +76,8 @@ internal static class OoxXml
             parentOf(click) is not { } properties || parentOf(properties) is not { } owner)
             return false;
 
-        bool runOwner = properties.Name == DrawingNamespace + "rPr" && owner.Name == DrawingNamespace + "r";
+        bool runOwner = properties.Name == DrawingNamespace + "rPr" &&
+            (owner.Name == DrawingNamespace + "r" || owner.Name == DrawingNamespace + "fld");
         bool paragraphOwner = properties.Name == DrawingNamespace + "defRPr" && owner.Name == DrawingNamespace + "pPr";
         return (runOwner || paragraphOwner) && parentOf(owner) is { } paragraph && paragraph.Name == DrawingNamespace + "p" &&
             parentOf(paragraph) is { } body &&

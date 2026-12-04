@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Pdf;
 using static Lokad.OoxPdf.Tests.PptxHyperlinksTests;
@@ -92,6 +93,14 @@ internal static class PptxFrameHyperlinksTests
                 "The selected click keeps its own paint and destination.");
         }
 
+        PdfPage fieldPaint = Render("tx", slideNumber: true);
+        PdfPage fieldTheme = Render("hlink", slideNumber: true);
+        TestAssert.Equal("1|1", TextWithPaint(fieldPaint, "1 0 0 rg"));
+        TestAssert.Equal("1|1", TextWithPaint(fieldTheme, "1 g"));
+        TestAssert.Equal(2, fieldPaint.Annotations.Count);
+        TestAssert.True(fieldTheme.Annotations.SequenceEqual(fieldPaint.Annotations),
+            "The two computed slide numbers retain identical hitboxes and targets across paint choices.");
+
         PdfPage trimmedCell = Render("tx", leadingEmptyCellParagraph: true);
         TestAssert.Equal("Cell|Shape", TextWithPaint(trimmedCell, "1 0 0 rg"));
         TestAssert.Equal(textPage.Content, trimmedCell.Content);
@@ -118,7 +127,8 @@ internal static class PptxFrameHyperlinksTests
         TestAssert.Equal(string.Empty, TextWithPaint(transparent, "1 g"));
 
         PdfPage Render(string? selector = null, string extensionUri = uri, bool outsideClick = false, string fill = solidRed,
-            bool leadingEmptyCellParagraph = false, bool paragraphDefault = false, bool directClickOverridesDefault = false)
+            bool leadingEmptyCellParagraph = false, bool paragraphDefault = false, bool directClickOverridesDefault = false,
+            bool slideNumber = false)
         {
             string extension = selector is null ? string.Empty : $"""
                 <a:extLst><a:ext uri="{extensionUri}"><ahyp:hlinkClr val="{selector}"/></a:ext></a:extLst>
@@ -135,6 +145,21 @@ internal static class PptxFrameHyperlinksTests
             {
                 const string cellBody = "<a:txBody><a:bodyPr/><a:lstStyle/>";
                 parts[slidePart] = parts[slidePart].Replace(cellBody, cellBody + "<a:p/>", StringComparison.Ordinal);
+            }
+            if (slideNumber)
+            {
+                XNamespace drawing = "http://schemas.openxmlformats.org/drawingml/2006/main";
+                var authored = XDocument.Parse(parts[slidePart], LoadOptions.PreserveWhitespace);
+                foreach (var run in authored.Descendants(drawing + "r").ToArray())
+                {
+                    var text = run.Element(drawing + "t")!;
+                    run.Name = drawing + "fld";
+                    run.SetAttributeValue("id", text.Value == "Cell" ? "{00000000-0000-0000-0000-000000000001}"
+                        : "{00000000-0000-0000-0000-000000000002}");
+                    run.SetAttributeValue("type", "slidenum");
+                    text.Value = "999";
+                }
+                parts[slidePart] = authored.ToString(SaveOptions.DisableFormatting);
             }
             string input = TestFixtures.WriteTempPackage(".pptx", parts);
             var (pages, diagnostics) = RenderSlidePages(input, fonts);
