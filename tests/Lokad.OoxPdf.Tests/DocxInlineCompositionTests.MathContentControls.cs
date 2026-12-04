@@ -156,7 +156,7 @@ internal static partial class DocxInlineCompositionTests
                 CheckEditingMarkerFractionPaint(page, "rate", "time", "", count: 2);
 
             foreach (var property in new[] { Spacing("0"), Spacing("-0pt"), FitText("720"), FitText("36pt", "50"),
-                Kerning("0"),
+                Kerning("0"), Shading("nil"),
                 Underline("none"), Underline("none", new XAttribute(word + "color", "7E2544")),
                 Underline("none", new XAttribute(word + "color", "auto"), new XAttribute(word + "themeColor", "accent1"),
                     new XAttribute(word + "themeTint", "6A"), new XAttribute(word + "themeShade", "b0")) })
@@ -167,17 +167,20 @@ internal static partial class DocxInlineCompositionTests
                     $"A neutral {property.Name.LocalName} keeps the complete footer and its diagnostics.");
             }
 
-            foreach (var property in new[] { Spacing("0"), Spacing("-0pt") })
+            foreach (var property in new[] { Spacing("0"), Spacing("-0pt"), Shading("nil") })
             {
                 var neutral = Render(property, out var diagnostics, argument: "den");
                 AssertMathContentControlPages(ordinary, neutral);
                 TestAssert.True(ordinaryDiagnostics.SequenceEqual(diagnostics),
-                    "Zero spacing on a denominator control keeps both fractions and their diagnostics.");
+                    $"A neutral {property.Name.LocalName} on a denominator control keeps both fractions and their diagnostics.");
             }
 
             foreach (var property in new[] { Spacing("20"), Spacing("0unknown"), FitText(null), FitText("-1"),
                 FitText("31681"), FitText("bad"), FitText("720", "bad"), FitText("720", unknownAttribute: true),
                 Kerning("24"), Kerning("bad"),
+                Shading("clear", new XAttribute(word + "fill", "7E2544")),
+                Shading("solid", new XAttribute(word + "fill", "7E2544")),
+                Shading("nil", new XAttribute(word + "unknown", "1")),
                 Underline("single", new XAttribute(word + "color", "7E2544")),
                 Underline(null, new XAttribute(word + "color", "7E2544")),
                 Underline("none", new XAttribute(word + "color", "7X2544")),
@@ -206,6 +209,9 @@ internal static partial class DocxInlineCompositionTests
         XElement Spacing(string value) => new(word + "spacing", new XAttribute(word + "val", value));
 
         XElement Kerning(string value) => new(word + "kern", new XAttribute(word + "val", value));
+
+        XElement Shading(string value, params XAttribute[] details) =>
+            new(word + "shd", new XAttribute(word + "val", value), details);
 
         XElement FitText(string? value, string? id = null, bool unknownAttribute = false) => new(word + "fitText",
             value is null ? null : new XAttribute(word + "val", value),
