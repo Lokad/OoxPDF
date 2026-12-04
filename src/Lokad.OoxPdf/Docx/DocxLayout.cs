@@ -3276,6 +3276,14 @@ internal sealed partial class DocxLayoutEngine
             .Max();
     }
 
+    private static double ResolveTableRowBottomPadding(DocxTableRow row, double fixedScale)
+    {
+        return row.Cells
+            .Select(cell => ResolveTableCellVerticalPadding(cell.Margins.BottomPoints, fixedScale))
+            .DefaultIfEmpty(0d)
+            .Max();
+    }
+
     private static double ResolveTableCellFirstBaselineInset(IReadOnlyList<DocxParagraph> paragraphs, IDocxTextMeasurer? measurer = null)
     {
         return DocxLineMetrics.ResolveTableCellFirstBaselineInset(paragraphs, measurer);

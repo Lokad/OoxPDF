@@ -2530,7 +2530,9 @@ internal sealed partial class DocxLayoutEngine
         if (string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase) &&
             row.HeightPoints is { } exactHeight && exactHeight != 0d)
         {
-            double exact = Math.Max(1d, exactHeight * fixedScale) + declaredBottomMarginAdvance;
+            // MS-OI29500 §17.4.80(d): Word adds the largest resolved bottom
+            // cell padding to the declared exact height, independently of clipping.
+            double exact = Math.Max(1d, exactHeight * fixedScale) + ResolveTableRowBottomPadding(row, fixedScale);
             if (isLastRow)
             {
                 // Office A/B (w8 exact-row probe, Word-COM rendered plus PdfInspect

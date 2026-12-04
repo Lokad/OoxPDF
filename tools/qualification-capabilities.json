@@ -13059,6 +13059,7 @@
     "DocxTableDeclaredMinimumPlacementPreservesRowsAndFollowingFlow",
     "DocxTableDeclaredMinimumPlacementRetainsInvalidAndComplexRows",
     "DocxTableExactLastRowBottomBorderHangsBelowContent",
+    "=DocxTableExactRowsIncludeLargestBottomPadding",
     "DocxTableExactRowSplitsWhenBoundaryClearsLastBaseline",
     "DocxTableExactTallRowSplitsNineAndOneLikeOffice",
     "DocxTableGridMinimumLinePlacementMatchesIndependentWord",

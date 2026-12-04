@@ -81,7 +81,7 @@ internal sealed partial class DocxLayoutEngine
             if (!automaticMinimumPlacement && bottomPadding > 0d && marginAdvance == 0d) return (lines, images);
             double oldExtra = Math.Max(0d, cellHeight - topPadding - bottomPadding - baselineInset - usedHeight);
             double alignmentBottom = automaticMinimumPlacement
-                ? row.Cells.Select(c => ResolveTableCellVerticalPadding(c.Margins.BottomPoints, 1d)).Max() : marginAdvance;
+                ? ResolveTableRowBottomPadding(row, 1d) : marginAdvance;
             double newExtra = Math.Max(0d, cellHeight - topPadding - alignmentBottom - borderAdvance - usedHeight + absorbedHeight);
             alignmentShift = ResolveVerticalContentOffset(cell, newExtra) - ResolveVerticalContentOffset(cell, oldExtra);
         }
@@ -164,7 +164,7 @@ internal sealed partial class DocxLayoutEngine
         if (!string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase) &&
             measuredContentHeight is { } content && content > row.HeightPoints.Value + ResolveTableRowTopPadding(row, fixedScale))
             return 0d;
-        return row.Cells.Select(c => ResolveTableCellVerticalPadding(c.Margins.BottomPoints, fixedScale)).Max();
+        return ResolveTableRowBottomPadding(row, fixedScale);
     }
 
     internal static bool HasMinimumTableRowHeight(double? height, string? rule) =>

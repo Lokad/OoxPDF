@@ -12,6 +12,30 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxTableCellsTests
 {
+    public static void DocxTableExactRowsIncludeLargestBottomPadding()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var source = DocxTests.ReadDocx(TestFixtures.PublicCasePath("AutomaticColor/cell-colors.docx"), mode);
+            var geometry = mode == OoxPdfDocxMarkupMode.AllMarkup
+                ? OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup
+                : OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout;
+            var layout = new DocxLayoutEngine(geometry).Create(source,
+                new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None);
+            var rows = layout.Pages.Single().Items.OfType<DocxTableRowLayout>().ToArray();
+            TestAssert.Equal(15, rows.Length);
+            foreach (var row in rows)
+            {
+                // Word's exact fixture has 24pt rows and 4pt top and bottom padding
+                // on four cells. The measured first fill is 27.984pt tall.
+                TestAssert.Equal(28d, row.Height);
+            }
+            double firstTop = rows[0].Y + rows[0].Height;
+            double lastTop = rows[^1].Y + rows[^1].Height;
+            TestAssert.Equal(392d, firstTop - lastTop);
+        }
+    }
+
     public static void DocxDeclaredTopRowsKeepGeometryWhenAutomaticSpacingIsExplicitlyOff()
     {
         var source = DocxTests.ReadDocx(TestFixtures.PublicCasePath("table-uniform-three-row-top-content-clip-declared.docx"),
@@ -501,7 +525,7 @@ internal static class DocxTableCellsTests
         }
     }
 
-    public static void DocxTableDeclaredTopCompoundBorderRetainsOriginalMaskExtent()
+    public static void DocxTableDeclaredTopCompoundBorderRetainsFullCellMask()
     {
         DocxDocument source = ReadMarginClipFixture("center");
         DocxTable table = source.BodyElements.OfType<DocxTableElement>().Single().Table;
@@ -516,8 +540,11 @@ internal static class DocxTableCellsTests
         };
         var renderer = MarginClipRenderer();
         var snapshot = renderer.InspectLayout(document);
-        TestAssert.True(Math.Abs(snapshot.Pages[0].TableRows.Single().Height - 180.96d) < .001d,
-            "Unqualified compound borders must retain the original full-cell extent, without an added margin that could expose clipped glyphs.");
+        var placed = snapshot.Pages[0].TableRows.Single();
+        TestAssert.True(Math.Abs(placed.Height - 192.96d) < .001d,
+            "The exact height includes the maximum bottom cell padding and terminal border.");
+        TestAssert.True(placed.Cells.All(cell => cell.ContentClip is null),
+            "Compound borders retain the full-cell clip instead of admitting the inner mask.");
     }
 
     public static void DocxTableTopAutoClipMatchesIndependentWordInsets()
@@ -1267,7 +1294,7 @@ internal static class DocxTableCellsTests
             DocxTableCellLayout actual = CreateParagraphMinimumLayout(pattern, measurer, rowHeight: 320d, rowRule: "exact", verticalAlignment: alignment, cellMargins: margins)
                 .Pages[0].Items.OfType<DocxTableRowLayout>().Single().Cells.Single();
             TestAssert.Equal(legacy.TextLines.Count, actual.TextLines.Count);
-            double sharedShift = alignment == "center" ? 5.22d + bottom / 2d : 10.44d + bottom;
+            double sharedShift = alignment == "center" ? 5.22d : 10.44d;
             for (int i = 0; i < actual.TextLines.Count; i++)
             {
                 double expected = sharedShift + (actual.TextLines[i].LineHeightSource == DocxLineHeightSource.AtLeastLineSpacing ? 10d : 0d);
@@ -1285,7 +1312,8 @@ internal static class DocxTableCellsTests
         foreach ((double top, double bottom) in new[] { (6d, 0d), (0d, 12d), (12d, 6d), (12d, 12d) })
         {
             var margins = DocxTableCellMargins.Empty with { TopPoints = top, BottomPoints = bottom };
-            DocxLayout legacy = CreateParagraphMinimumLayout("auto,min,auto", measurer, "header", 320d, rule, verticalAlignment: alignment, cellMargins: margins);
+            DocxLayout legacy = CreateParagraphMinimumLayout("auto,min,auto", measurer, "header", 320d, rule,
+                verticalAlignment: alignment, cellMargins: margins with { BottomPoints = 0d });
             DocxLayout actual = CreateParagraphMinimumLayout("auto,min,auto", measurer, rowHeight: 320d, rowRule: rule, verticalAlignment: alignment, cellMargins: margins);
             DocxTableRowLayout before = legacy.Pages[0].Items.OfType<DocxTableRowLayout>().Single();
             DocxTableRowLayout after = actual.Pages[0].Items.OfType<DocxTableRowLayout>().Single();
