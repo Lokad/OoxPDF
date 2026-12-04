@@ -261,6 +261,20 @@ internal static partial class DocxMathParser
     private static bool IsPrintNeutralControlProperty(XElement property)
     {
         string? value = (string?)property.Attribute(WordprocessingNamespace + "val");
+        if (property.Name == WordprocessingNamespace + "fitText")
+        {
+            // Word ignores manual run fitting inside Math, including argument controls.
+            const int maximumWidthTwips = 31680;
+            const decimal maximumWidthPoints = maximumWidthTwips / 20m;
+            bool validWidth = long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long width)
+                ? width is >= 0 and <= maximumWidthTwips
+                : OoxUnits.ReadUniversalMeasurePoints(value.AsSpan()) is >= 0m and <= maximumWidthPoints;
+            return validWidth && property.Attributes().All(attribute =>
+                attribute.IsNamespaceDeclaration || attribute.Name == WordprocessingNamespace + "val" ||
+                attribute.Name == WordprocessingNamespace + "id" &&
+                int.TryParse(attribute.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _));
+        }
+
         bool neutral = property.Name.LocalName switch
         {
             // The Word oMath flag affects paragraph marks. Math controls do not own one.

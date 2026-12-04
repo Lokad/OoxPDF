@@ -2,6 +2,7 @@ using System.Text;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
@@ -141,10 +142,11 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
-    public static void DocxMathZeroNumeratorSpacingPreservesRepeatedFooterFractions()
+    public static void DocxMathNeutralNumeratorControlsPreserveRepeatedFooterFractions()
     {
         const string fixture = "Composition/composed-static-cell-report";
         const string part = "word/footer1.xml";
+        XNamespace word = OoxNamespaces.WordprocessingNamespace;
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
             var renderer = MathContentControlRenderer(mode);
@@ -153,17 +155,18 @@ internal static partial class DocxInlineCompositionTests
             foreach (var page in ordinary)
                 TestAssert.Contains("ratetimeratetime", ReadComposedFooterMath(page));
 
-            foreach (string value in new[] { "0", "-0pt" })
+            foreach (var property in new[] { Spacing("0"), Spacing("-0pt"), FitText("720"), FitText("36pt", "50") })
             {
-                var zero = Render(value, out var zeroDiagnostics);
-                AssertMathContentControlPages(ordinary, zero);
-                TestAssert.True(ordinaryDiagnostics.SequenceEqual(zeroDiagnostics),
-                    "Explicit zero character spacing preserves the diagnostic disposition of both fractions.");
+                var neutral = Render(property, out var diagnostics);
+                AssertMathContentControlPages(ordinary, neutral);
+                TestAssert.True(ordinaryDiagnostics.SequenceEqual(diagnostics),
+                    $"A neutral {property.Name.LocalName} keeps the complete footer and its diagnostics.");
             }
 
-            foreach (string value in new[] { "20", "0unknown" })
+            foreach (var property in new[] { Spacing("20"), Spacing("0unknown"), FitText(null), FitText("-1"),
+                FitText("31681"), FitText("bad"), FitText("720", "bad"), FitText("720", unknownAttribute: true) })
             {
-                var unsupported = Render(value, out var diagnostics);
+                var unsupported = Render(property, out var diagnostics);
                 TestAssert.True(diagnostics.Any(diagnostic =>
                     diagnostic.Id == "DOCX_UNSUPPORTED_EQUATION" && diagnostic.PartName == "/" + part),
                     "A nonzero or malformed adjustment retains the existing fallback.");
@@ -172,16 +175,23 @@ internal static partial class DocxInlineCompositionTests
                     TestAssert.Equal(1, ReadComposedFooterMath(page).Split("ratetime", StringSplitOptions.None).Length - 1);
             }
 
-            PdfPage[] Render(string? spacing, out List<OoxPdfDiagnostic> diagnostics)
+            PdfPage[] Render(XElement? property, out List<OoxPdfDiagnostic> diagnostics)
             {
                 diagnostics = [];
-                var document = ReadMutation(fixture, mode, false, false, spacing is null ? null : (xml, w, m) =>
+                var document = ReadMutation(fixture, mode, false, false, property is null ? null : (xml, w, m) =>
                     xml.Descendants(m + "num").First().Add(new XElement(m + "ctrlPr",
-                        new XElement(w + "rPr", new XElement(w + "spacing", new XAttribute(w + "val", spacing))))),
+                        new XElement(w + "rPr", new XElement(property)))),
                     partOverride: part, diagnosticSink: diagnostics.Add);
                 return renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
             }
         }
+
+        XElement Spacing(string value) => new(word + "spacing", new XAttribute(word + "val", value));
+
+        XElement FitText(string? value, string? id = null, bool unknownAttribute = false) => new(word + "fitText",
+            value is null ? null : new XAttribute(word + "val", value),
+            id is null ? null : new XAttribute(word + "id", id),
+            unknownAttribute ? new XAttribute(word + "unknown", "1") : null);
     }
 
     private static string ReadComposedFooterMath(PdfPage page) => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
