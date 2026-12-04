@@ -1,3 +1,5 @@
+using Lokad.OoxPdf.Ooxml;
+
 namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxLayoutEngine
@@ -44,8 +46,10 @@ internal sealed partial class DocxLayoutEngine
         // paragraph content do not change complete body-marker ownership.
         if (!DocxPlainBodyFrame.HasKnownBodyFrame(document)) return null;
         var section = document.FinalSectionBreak!;
+        // The equal-width grid ignores individual column definitions.
+        bool ignoresColumnDefinitions = section.ColumnEqualWidthValue is null || OoxBoolean.IsTrue(section.ColumnEqualWidthValue);
         if ((section.ColumnCountValue is { } count && DocxSectionBreakElement.ParseColumnCount(count) != 1) ||
-            section.ColumnDefinitions.Count > 1 ||
+            !ignoresColumnDefinitions && section.ColumnDefinitions.Count > 1 ||
             !section.PageSettings.FootnoteReferenceSettings.PlacesSectionFootnotesAtPageBottom) return null;
         foreach (var element in document.BodyElements)
         {

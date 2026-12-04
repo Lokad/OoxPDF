@@ -49,10 +49,19 @@ internal static partial class DocxInlineCompositionTests
             TestAssert.True(baseline.UsesSourceOwnedFootnoteReserve, "The omitted column count admits complete notes.");
             var section = source.FinalSectionBreak!;
             foreach (string count in new[] { "1", "+1", "01" })
+                AssertEquivalent(section with { ColumnCountValue = count });
+            foreach (string? equalWidth in new[] { null, "1" })
+                AssertEquivalent(section with
+                {
+                    ColumnCountValue = "1", ColumnEqualWidthValue = equalWidth,
+                    ColumnDefinitions = [new("1440", "720"), new("2160", null)]
+                });
+
+            void AssertEquivalent(DocxSectionBreakElement equivalent)
             {
-                var variant = source with { FinalSectionBreak = section with { ColumnCountValue = count } };
+                var variant = source with { FinalSectionBreak = equivalent };
                 var layout = engine.Create(variant, measurer, default);
-                TestAssert.True(layout.UsesSourceOwnedFootnoteReserve, "Equivalent single-column count: " + count);
+                TestAssert.True(layout.UsesSourceOwnedFootnoteReserve, "Equivalent single-column frames admit complete notes.");
                 TestAssert.Equal(baseline.Pages.Count, layout.Pages.Count);
                 for (int page = 0; page < baseline.Pages.Count; ++page)
                     TestAssert.True(baseline.Pages[page].PlacedRelatedStories.Select(note => note.StoryLayout.Story.Id)
@@ -64,7 +73,7 @@ internal static partial class DocxInlineCompositionTests
 
     public static void DocxInlineCompositionCompleteNoteAdmissionRetainsComplexFrameFallbacks()
     {
-        foreach (string variant in new[] { "keep", "columns", "invalid-columns", "split-note", "hidden-marker", "ambiguous-marker" })
+        foreach (string variant in new[] { "keep", "columns", "invalid-columns", "unequal-columns", "split-note", "hidden-marker", "ambiguous-marker" })
         {
             var source = ReadMutation("CompositionProbes/spanning-page-notes-calibri-12-zero", OoxPdfDocxMarkupMode.Final,
                 false, false, (xml, w, _) =>
@@ -74,6 +83,10 @@ internal static partial class DocxInlineCompositionTests
                             .Descendants(w + "t").First().Value += string.Concat(Enumerable.Repeat(" Public wrapped note text.", 50));
                     else if (variant is "columns" or "invalid-columns") xml.Descendants(w + "sectPr").Single()
                         .Add(new XElement(w + "cols", new XAttribute(w + "num", variant == "columns" ? "2" : "invalid")));
+                    else if (variant == "unequal-columns") xml.Descendants(w + "sectPr").Single()
+                        .Add(new XElement(w + "cols", new XAttribute(w + "num", "1"), new XAttribute(w + "equalWidth", "0"),
+                            new XElement(w + "col", new XAttribute(w + "w", "1440"), new XAttribute(w + "space", "720")),
+                            new XElement(w + "col", new XAttribute(w + "w", "2160"))));
                     else if (variant == "keep") xml.Descendants(w + "pPr").First().Add(new XElement(w + "keepLines"));
                     else if (variant == "hidden-marker")
                     {
