@@ -13,7 +13,11 @@ internal static class PptxFormatSchemeResolver
         XElement? reference = shape
             .Element(PresentationNamespace + "style")
             ?.Element(DrawingNamespace + "fillRef");
-        int index = ReadIndex(reference);
+        int index = ReadIndex(reference, defaultValue: -1);
+        // Both reserved indices select no fill, including when a color is supplied.
+        if (index is 0 or 1000)
+            return default;
+
         return index > 0 && theme.TryGetFillStyle(index, out XElement? style)
             ? new PptxFormatSchemeReference(reference, index, style)
             : new PptxFormatSchemeReference(reference, index, null);

@@ -2229,6 +2229,42 @@ internal static partial class PptxShapesTests
         PdfContentValidator.ValidatePage(page, 0, default);
     }
 
+    public static void PptxShapeReservedFillReferencesKeepUnderlyingLabelVisible()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-08-text-shape-zorder.pptx"),
+            "1D8870CF463804FCDE95775E25AA763AB826F6AC8960BAA9E3C9351632551BCD");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        using var original = TestFixtures.CreateZipPackage(source);
+        PdfPage direct = PptxTests.RenderSingleSlidePage(original, resolver);
+
+        PdfPage unfilled = Render(0, keepAuthoredFill: false);
+        TestAssert.Contains("1 0 0 rg", direct.Content);
+        TestAssert.DoesNotContain("1 0 0 rg", unfilled.Content);
+        TestAssert.Equal(unfilled.Content, Render(1000, keepAuthoredFill: false).Content);
+        TestAssert.Equal(direct.Content, Render(1000, keepAuthoredFill: true).Content);
+
+        PdfPage Render(int index, bool keepAuthoredFill)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, slidePart, slide =>
+            {
+                XElement cover = slide.Descendants(p + "sp").Single(shape =>
+                    (string?)shape.Element(p + "nvSpPr")?.Element(p + "cNvPr")?.Attribute("name") == "Cover");
+                if (!keepAuthoredFill) cover.Element(p + "spPr")!.Element(a + "solidFill")!.Remove();
+                cover.Add(new XElement(p + "style", Reference("lnRef", 0), Reference("fillRef", index),
+                    Reference("effectRef", 0), Reference("fontRef", "minor")));
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, resolver);
+        }
+
+        XElement Reference(string name, object index) => new XElement(a + name, new XAttribute("idx", index),
+            new XElement(a + "srgbClr", new XAttribute("val", "FF0000")));
+    }
+
     public static void PptxShapeThemeLinearGradientKeepsAuthoredPaint()
     {
         const string slidePart = "ppt/slides/slide1.xml";

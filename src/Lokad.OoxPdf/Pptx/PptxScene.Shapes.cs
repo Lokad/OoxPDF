@@ -59,9 +59,7 @@ internal sealed partial class PptxSceneBuilder
         bool useDefaultGradientShade = shapeProperties?.Element(DrawingNamespace + "gradFill") is not null &&
             shape.Name == PresentationNamespace + "sp" && !IsPlaceholder(shape) &&
             (fillReference.Reference is null ||
-             (fillReference.Style is { } style
-                 ? style.Name != DrawingNamespace + "gradFill"
-                 : PptxFormatSchemeResolver.ReadIndex(fillReference.Reference, defaultValue: -1) is 0 or 1000));
+             fillReference.Style is { } style && style.Name != DrawingNamespace + "gradFill");
         XElement? explicitLine = shapeProperties?.Element(DrawingNamespace + "ln");
         PptxSceneLineStyle line = ReadShapeLine(explicitLine, theme, colorMap, lineReference, widthSpecifiedByDefault: true);
         return new PptxSceneShape(
