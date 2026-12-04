@@ -275,7 +275,7 @@
     "PptxPictureRecolorKeepsPixelsAcrossPictureAndFillOwners"
   ],
   "pptx-resolved-shape-style": [
-    "=PptxShapeReservedFillReferencesKeepUnderlyingLabelVisible",
+    "=PptxShapeNoFillReferencesKeepUnderlyingLabelVisible",
     "=PptxShapeThemeLinearGradientKeepsAuthoredPaint",
     "=PptxRightArrowAdjustmentsSharePaintOutline",
     "=PptxChevronAdjustmentsSharePaintOutline",

@@ -18,7 +18,10 @@ internal static class PptxFormatSchemeResolver
         if (index is 0 or 1000)
             return default;
 
-        return new PptxFormatSchemeReference(reference, index, theme.GetFillStyle(index));
+        XElement? style = theme.GetFillStyle(index);
+        return style?.Name == DrawingNamespace + "noFill"
+            ? default
+            : new PptxFormatSchemeReference(reference, index, style);
     }
 
     public static PptxFormatSchemeReference ResolveLineReference(XElement shape, PptxTheme theme)

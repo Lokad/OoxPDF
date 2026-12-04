@@ -2229,9 +2229,10 @@ internal static partial class PptxShapesTests
         PdfContentValidator.ValidatePage(page, 0, default);
     }
 
-    public static void PptxShapeReservedFillReferencesKeepUnderlyingLabelVisible()
+    public static void PptxShapeNoFillReferencesKeepUnderlyingLabelVisible()
     {
         const string slidePart = "ppt/slides/slide1.xml";
+        const string themePart = "ppt/theme/theme1.xml";
         XNamespace p = OoxNamespaces.PresentationNamespace;
         XNamespace a = OoxNamespaces.DrawingNamespace;
         var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-08-text-shape-zorder.pptx"),
@@ -2245,10 +2246,17 @@ internal static partial class PptxShapesTests
         TestAssert.DoesNotContain("1 0 0 rg", unfilled.Content);
         TestAssert.Equal(unfilled.Content, Render(1000, keepAuthoredFill: false).Content);
         TestAssert.Equal(direct.Content, Render(1000, keepAuthoredFill: true).Content);
+        TestAssert.Equal(unfilled.Content, Render(1, keepAuthoredFill: false, themeNoFill: true).Content);
+        TestAssert.Equal(direct.Content, Render(1, keepAuthoredFill: true, themeNoFill: true).Content);
 
-        PdfPage Render(int index, bool keepAuthoredFill)
+        PdfPage Render(int index, bool keepAuthoredFill, bool themeNoFill = false)
         {
             var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            if (themeNoFill)
+            {
+                PptxInheritanceFixture.Edit(parts, themePart, theme => theme.Descendants(a + "fillStyleLst")
+                    .Single().Elements().First().ReplaceWith(new XElement(a + "noFill")));
+            }
             PptxInheritanceFixture.Edit(parts, slidePart, slide =>
             {
                 XElement cover = slide.Descendants(p + "sp").Single(shape =>
