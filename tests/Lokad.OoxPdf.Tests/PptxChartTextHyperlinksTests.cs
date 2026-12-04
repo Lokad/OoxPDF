@@ -82,6 +82,73 @@ internal static partial class PptxChartTextHyperlinksTests
         }
     }
 
+    public static void PptxChartAndAxisTitleInheritOwnedParagraphClicks()
+    {
+        const string titleText = "Chart heading";
+        const string axisText = "Axis caption";
+        const string titleUri = "https://example.invalid/title";
+        const string axisUri = "https://example.invalid/axis";
+        const string relationships = $$"""
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rIdTitle" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{{titleUri}}" TargetMode="External"/>
+              <Relationship Id="rIdAxis" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{{axisUri}}" TargetMode="External"/>
+            </Relationships>
+            """;
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        var direct = Render(("rIdTitle", null), ("rIdAxis", null));
+        var inherited = Render((null, "rIdTitle"), (null, "rIdAxis"));
+        TestAssert.Equal(direct.Page.Content, inherited.Page.Content);
+        TestAssert.Equal(0, direct.Diagnostics.Count);
+        TestAssert.Equal(0, inherited.Diagnostics.Count);
+        TestAssert.Equal(2, inherited.Page.Annotations.Count);
+        TestAssert.True(direct.Page.Annotations.SequenceEqual(inherited.Page.Annotations),
+            "The same chart-owned click covers the same run in either source location.");
+
+        var inheritedTitle = inherited.Page.Annotations.Single(link => link.Uri == titleUri);
+        var inheritedAxis = inherited.Page.Annotations.Single(link => link.Uri == axisUri);
+        CheckGeometry(inherited.Page, inheritedTitle, titleText, "CT");
+        CheckGeometry(inherited.Page, inheritedAxis, axisText, "CAT");
+
+        var priority = Render(("rIdTitle", "rIdAxis"), ("rIdMissing", "rIdAxis"));
+        TestAssert.Equal(inherited.Page.Content, priority.Page.Content);
+        TestAssert.Equal(inheritedTitle, priority.Page.Annotations.Single());
+        TestAssert.Equal("PPTX_UNSUPPORTED_HYPERLINK", priority.Diagnostics.Single().Id);
+
+        (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(
+            (string? Direct, string? Paragraph) title, (string? Direct, string? Paragraph) axis)
+        {
+            XNamespace c = OoxNamespaces.ChartNamespace;
+            XNamespace a = OoxNamespaces.DrawingNamespace;
+            var chart = XElement.Parse(AxisTitleChart("l", Runs(axisText, axis)));
+            var chartTitle = new XElement(chart.Descendants(c + "title").Single());
+            chartTitle.Descendants(a + "p").Single().ReplaceWith(XElement.Parse($"""
+                <a:p xmlns:a="{a}" xmlns:r="{OoxNamespaces.RelationshipsNamespace}">{Runs(titleText, title)}</a:p>
+                """));
+            chart.Element(c + "chart")!.AddFirst(chartTitle);
+            var (pages, diagnostics) = RenderChartTitlePage("", relationships, chart.ToString(), resolver);
+            return (pages.Single(), diagnostics);
+        }
+
+        static string Runs(string text, (string? Direct, string? Paragraph) click) => $"""
+            <a:pPr><a:defRPr sz="1200">{Click(click.Paragraph)}</a:defRPr></a:pPr>
+            <a:r><a:rPr sz="1200"><a:latin typeface="DejaVu Sans"/>{Click(click.Direct)}</a:rPr><a:t>{text}</a:t></a:r>
+            """;
+
+        static string Click(string? id) => id is null ? "" : $"""<a:hlinkClick r:id="{id}"/>""";
+
+        static void CheckGeometry(PdfPage page, PdfLinkAnnotation link, string text, string fontPrefix)
+        {
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, text, fontPrefix: fontPrefix);
+            TestAssert.True(link.Width > 0d && link.Height > 0d && glyphs.All(glyph =>
+            {
+                double x = glyph.Ink.X + glyph.Ink.Width / 2d;
+                double y = glyph.Ink.Y + glyph.Ink.Height / 2d;
+                return x >= link.X - .01d && x <= link.X + link.Width + .01d &&
+                       y >= link.Y - .01d && y <= link.Y + link.Height + .01d;
+            }), "Every visible title glyph belongs to the chart-owned link rectangle.");
+        }
+    }
+
     public static void PptxChartTitleLinksCoverVisibleFallbackGlyphInk()
     {
         const string scriptF = "\U0001D4BB";

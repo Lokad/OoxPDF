@@ -7349,6 +7349,7 @@
       "=PptxOutOfRangeAxisTitleLayoutRetainsAutomaticInk",
       "=PptxDefaultAxisTitlesReportMissingGlyphsAcrossPlacementPaths",
       "=PptxChartAxisTitleExternalHyperlinkEmitsUriAnnotation",
+      "=PptxChartAndAxisTitleInheritOwnedParagraphClicks",
       "=PptxDefaultAxisTitlesKeepAuthoredLinesInTheirBands",
       "=PptxDefaultBarTopAxisTitleUsesMeasuredInkBand",
       "=PptxManualAxisTitleKeepsAuthoredLinesAndLinkedInk",
