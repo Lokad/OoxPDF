@@ -14109,7 +14109,8 @@
     "DocxNativeRadicals",
     "DocxNativeMatrix",
     "DocxInlineCompositionRadicalMatrix",
-    "PortableRenderingRadicalMatrix"
+    "PortableRenderingRadicalMatrix",
+    "=DocxMathNoBreakBoxPreservesSingleInlineRadical"
   ],
   "docx-nary-matrix": [
     "MathFontNary",

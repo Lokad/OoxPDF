@@ -113,8 +113,8 @@ internal static partial class DocxMathParser
                 HasKnownValueProperty(property) && (property.Name.LocalName switch
                 {
                     "opEmu" or "diff" => OoxBoolean.IsOff(value),
-                    // A stacked fraction already occupies one indivisible math box.
-                    "noBreak" => OoxBoolean.IsOff(value) || HasBooleanValue(value) && ContainsSingleStackedFraction(element),
+                    // These controls already measure as one box without internal breaks.
+                    "noBreak" => OoxBoolean.IsOff(value) || HasBooleanValue(value) && ContainsSingleIndivisibleMathBox(element),
                     // Box alignment applies only with operator emulation, which still falls back.
                     "aln" => HasBooleanValue(value),
                     _ => false
@@ -124,13 +124,14 @@ internal static partial class DocxMathParser
         return true;
     }
 
-    private static bool ContainsSingleStackedFraction(XElement box)
+    private static bool ContainsSingleIndivisibleMathBox(XElement box)
     {
         if (box.Element(MathNamespace + "e") is not { } argument) return false;
         using var items = ContentChildren(argument).GetEnumerator();
-        if (!items.MoveNext() || items.Current.Name != MathNamespace + "f") return false;
-        XElement fraction = items.Current;
-        return !items.MoveNext() && PropertyValue(fraction.Element(MathNamespace + "fPr"), "type") is null or "bar";
+        if (!items.MoveNext()) return false;
+        XElement child = items.Current;
+        return !items.MoveNext() && (child.Name == MathNamespace + "rad" ||
+            child.Name == MathNamespace + "f" && (PropertyValue(child.Element(MathNamespace + "fPr"), "type") is null or "bar"));
     }
 
     private static bool IsVisibleTransparentPhantom(XElement element, CancellationToken token)

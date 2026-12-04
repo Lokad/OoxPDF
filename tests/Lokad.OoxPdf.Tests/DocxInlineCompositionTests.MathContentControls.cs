@@ -349,6 +349,52 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxMathNoBreakBoxPreservesSingleInlineRadical()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var direct = Render(wrap: false);
+            TestAssert.Equal("√abcd", ReadFractionControlMath(direct.Page));
+            TestAssert.Equal(1, ReadVisibleFilledRectangles(direct.Page).Count(rule => rule.Width > 5d && rule.Height < 2d));
+            TestAssert.Contains("Following prose.", DocxPageFootnoteNumberingTests.DecodeText(direct.Page));
+            TestAssert.True(direct.Diagnostics.All(item => item.Id != "DOCX_UNSUPPORTED_EQUATION"),
+                "The tracked donor must paint the radical and matrix with the pinned font.");
+
+            foreach (string? noBreak in new[] { null, "off", "on" })
+            {
+                var wrapped = Render(noBreak: noBreak);
+                AssertMathContentControlPages([direct.Page], [wrapped.Page]);
+                TestAssert.True(direct.Diagnostics.SequenceEqual(wrapped.Diagnostics),
+                    "A box enclosing one supported radical preserves its glyphs, overbar, following prose and diagnostics.");
+            }
+
+            var operatorBox = Render(noBreak: "on", operatorEmulation: true);
+            TestAssert.Equal(string.Empty, ReadFractionControlMath(operatorBox.Page));
+            TestAssert.Contains("Following prose.", DocxPageFootnoteNumberingTests.DecodeText(operatorBox.Page));
+            TestAssert.True(operatorBox.Diagnostics.Any(item => item.Id == "DOCX_UNSUPPORTED_EQUATION"),
+                "An active operator emulator around the same radical retains its fallback.");
+
+            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(bool wrap = true, string? noBreak = null,
+                bool operatorEmulation = false)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var document = ReadMutation("CompositionProbes/radical-matrix-inline", mode, false, false, (xml, _, m) =>
+                {
+                    if (!wrap) return;
+                    var radical = xml.Descendants(m + "oMath").Single().Elements().Single();
+                    radical.ReplaceWith(new XElement(m + "box",
+                        new XElement(m + "boxPr",
+                            operatorEmulation ? new XElement(m + "opEmu", new XAttribute(m + "val", "on")) : null,
+                            noBreak is null ? null : new XElement(m + "noBreak", new XAttribute(m + "val", noBreak))),
+                        new XElement(m + "e", new XElement(radical))));
+                }, diagnosticSink: diagnostics.Add);
+                var page = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
+                return (page, diagnostics);
+            }
+        }
+    }
+
     private static void BindNormalFractionFont(XDocument xml, XNamespace word, XNamespace math)
     {
         // The authored normal text uses a separate face from its fraction metrics.
