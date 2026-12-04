@@ -78,18 +78,30 @@ internal sealed partial class DocxReader
             XElement? sectionProperties = document.Root?.Element(WordprocessingNamespace + "body")
                 ?.Elements(WordprocessingNamespace + "sectPr").LastOrDefault();
             DocxSectionBreakElement? finalSectionBreak = sectionProperties is null ? null : ReadFinalSection(sectionProperties);
-            XElement? pageSize = sectionProperties?.Element(WordprocessingNamespace + "pgSz");
-            XElement? pageMargins = sectionProperties?.Element(WordprocessingNamespace + "pgMar");
             Dictionary<XElement, int>? floatingBlocks = TagParagraphDrawingOwners(document, cellOnly: true,
                 ref taggedDrawingOwners, cancellationToken) ? new(ReferenceEqualityComparer.Instance) : null;
             bookmarkPrecedenceOwner = DocxSourceXml.MarkMainStoryBookmarkPrecedence(document, cancellationToken);
-            IReadOnlyList<DocxBodyElement> bodyElements = ReadBodyElements(document, styles, numbering, package, relationships, settings, documentSettings,
+            var (bodyElements, terminalSectionProperties) = ReadBodyElements(document, styles, numbering, package, relationships, settings, documentSettings,
                 revisionFilteringMarkupMode, cancellationToken, storyCache, floatingBlocks,
                 projectCommentSelections: markupMode == OoxPdfDocxMarkupMode.AllMarkup && markupContext.DrawsCommentMarkers &&
                     commentAnchorInventory.PackageAnchorIds.Count > 0);
-            // An omitted body section has the same defaults as an empty one.
-            if (finalSectionBreak is null && bodyElements.Any(element => element is DocxSectionBreakElement))
-                finalSectionBreak = ReadFinalSection(new XElement(WordprocessingNamespace + "sectPr"));
+            if (finalSectionBreak is null)
+            {
+                if (terminalSectionProperties is not null && bodyElements[^1] is DocxSectionBreakElement terminalSection)
+                {
+                    // The last paragraph owns the final authored geometry and revision history
+                    // when the body ends at its section boundary.
+                    sectionProperties = terminalSectionProperties;
+                    finalSectionBreak = terminalSection;
+                }
+                else if (bodyElements.Any(element => element is DocxSectionBreakElement))
+                {
+                    // Trailing body content has its own section with ordinary defaults.
+                    finalSectionBreak = ReadFinalSection(new XElement(WordprocessingNamespace + "sectPr"));
+                }
+            }
+            XElement? pageSize = sectionProperties?.Element(WordprocessingNamespace + "pgSz");
+            XElement? pageMargins = sectionProperties?.Element(WordprocessingNamespace + "pgMar");
             // An empty final section has a Word paragraph mark even when its
             // paragraph is absent from the XML. Resolve its defaults through
             // the same reader as an authored paragraph; placement decides use.

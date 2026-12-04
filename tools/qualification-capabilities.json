@@ -1573,6 +1573,7 @@
     "=DocxPageSeparatedSectionStartsBindSharedStoriesAndPhysicalDestinations",
     "=DocxIncomingNextPageKeepsPaperAndNumberingAfterContinuousSection",
     "=DocxImplicitFinalSectionUsesItsOwnDefaults",
+    "=DocxCurrentSectionsKeepGeometryWhenRevisionSnapshotsFollow",
     "=DocxParityStartsFollowInsertedEndnotePages",
     "=DocxParityStartsFollowInFlightFootnoteContinuations",
     "DocxNextColumnSectionStartsKeepTextInItsColumnAndPage",

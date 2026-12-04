@@ -10,7 +10,7 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxReader
 {
-    private static IReadOnlyList<DocxBodyElement> ReadBodyElements(
+    private static (IReadOnlyList<DocxBodyElement> Elements, XElement? TerminalSectionProperties) ReadBodyElements(
         XDocument document,
         DocxStyleSet styles,
         DocxNumberingSet numbering,
@@ -43,6 +43,7 @@ internal sealed partial class DocxReader
             }
 
         var elements = new List<DocxBodyElement>();
+        XElement? lastSectionProperties = null;
         var flowFields = new List<DocxComplexFieldState>();
         var comments = projectCommentSelections ? new DocxCommentProjection(elements) : null;
         bool mergeDeletedMarks = !DocxMarkupContext.FromMode(markupMode).IncludesDeletions;
@@ -246,11 +247,12 @@ internal sealed partial class DocxReader
 
         comments?.FinishGroup(cancellationToken);
         AddImplicitTerminalTableParagraph(elements);
-        return elements;
+        return (elements, elements.LastOrDefault() is DocxSectionBreakElement ? lastSectionProperties : null);
 
         void AppendSectionBreak(XElement? paragraphProperties, DocxRevisionInfo? revision)
         {
             if (paragraphProperties?.Element(WordprocessingNamespace + "sectPr") is not { } sectionProperties) return;
+            lastSectionProperties = sectionProperties;
             elements.Add(ReadSectionBreak(sectionProperties, package, relationships, styles, numbering, settings, markupMode, cancellationToken, storyCache, revision));
             numberingCounters.RestartSection(numbering.SectionRestartGroups, cancellationToken);
         }

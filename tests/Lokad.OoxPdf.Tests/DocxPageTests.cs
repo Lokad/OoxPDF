@@ -90,7 +90,13 @@ internal static class DocxPageTests
         foreach (OoxPdfDocxMarkupMode mode in Enum.GetValues<OoxPdfDocxMarkupMode>())
         foreach (string owner in new[] { "body", "paragraph", "missing-size", "absent" })
         {
-            string section = "<w:sectPr>" + (owner == "missing-size" ? "" : current) + history + "</w:sectPr>";
+            string currentGeometry = owner switch
+            {
+                "paragraph" => current.Replace("12240", "10800", StringComparison.Ordinal),
+                "missing-size" => "",
+                _ => current
+            };
+            string section = "<w:sectPr>" + currentGeometry + history + "</w:sectPr>";
             string body = owner == "paragraph"
                 ? "<w:p><w:pPr>" + section + "</w:pPr></w:p>"
                 : "<w:p/>" + (owner == "absent" ? "" : section);
@@ -106,10 +112,11 @@ internal static class DocxPageTests
             });
             OoxPackage package = OoxPackage.Open(input, default);
             DocxDocument document = new DocxReader().Read(package, null, default, mode);
-            TestAssert.Equal(612d, document.PageWidthPoints);
+            TestAssert.Equal(owner == "paragraph" ? 540d : 612d, document.PageWidthPoints);
             TestAssert.Equal(792d, document.PageHeightPoints);
             TestAssert.Equal(72d, document.MarginLeftPoints);
-            TestAssert.Equal(owner is "absent" or "missing-size" ? "" : "12240", document.PageSettings.WidthValue ?? "");
+            TestAssert.Equal(owner switch { "paragraph" => "10800", "body" => "12240", _ => "" },
+                document.PageSettings.WidthValue ?? "");
             TestAssert.Equal(owner != "absent", document.FinalSectionBreak is not null);
             if (document.FinalSectionBreak is { } finalSection)
             {
