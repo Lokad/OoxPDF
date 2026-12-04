@@ -601,11 +601,22 @@ internal static partial class DocxInlineCompositionTests
                 .Normalize(NormalizationForm.FormKC), @"\s", "");
             TestAssert.Equal(4, text.Split("ratetime", StringSplitOptions.None).Length - 1);
             TestAssert.Contains("Endofsupportednote.", text.Replace("ratetime", "", StringComparison.Ordinal));
+            TestAssert.True(original.Pages.Sum(page => FilledRectangleSizes(page).Count()) >= 4,
+                "The control paints four fraction rules.");
             TestAssert.Equal(1, original.Pages.Sum(page => page.Annotations.Count(annotation => annotation.Destination is not null)));
             foreach (bool zeroExtent in new[] { false, true })
             {
                 var variant = Render(withBox: true, zeroExtent: zeroExtent);
-                AssertMathContentControlPages(original.Pages, variant.Pages);
+                TestAssert.Equal(original.Pages.Length, variant.Pages.Length);
+                foreach (var (expected, actual) in original.Pages.Zip(variant.Pages))
+                {
+                    TestAssert.Equal(DocxPageFootnoteNumberingTests.DecodeText(expected),
+                        DocxPageFootnoteNumberingTests.DecodeText(actual));
+                    TestAssert.True(FilledRectangleSizes(expected).SequenceEqual(FilledRectangleSizes(actual)),
+                        "The same fraction rules and any note separator are painted on their original page.");
+                    TestAssert.True(LinkOwners(expected).SequenceEqual(LinkOwners(actual)),
+                        "The automatic note reference keeps its destination page and source rectangle.");
+                }
                 TestAssert.True(original.Diagnostics.SequenceEqual(variant.Diagnostics),
                     "An ignored inline text box keeps the surrounding note and equation diagnostics.");
             }
@@ -635,6 +646,16 @@ internal static partial class DocxInlineCompositionTests
                 return (renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().ToArray(), diagnostics);
             }
         }
+
+        static IEnumerable<(string Width, string Height)> FilledRectangleSizes(PdfPage page) =>
+            DocxNoteClippingTests.ReadPhysicalPaintFrames(page, includeVisibleFills: true)
+                .Where(frame => frame.Block.EndsWith(" re f", StringComparison.Ordinal))
+                .Select(frame => frame.Block.Split(' '))
+                .Select(fields => (fields[2], fields[3]));
+
+        static IEnumerable<(PdfRectangle Source, string? Uri, int? DestinationPage)> LinkOwners(PdfPage page) =>
+            page.Annotations.Select(link => (new PdfRectangle(link.X, link.Y, link.Width, link.Height),
+                link.Uri, link.Destination?.PageIndex));
     }
 
     public static void DocxInlineCompositionEndnotesShareOwnedAutomaticReferenceRules()
