@@ -80,6 +80,18 @@ internal static class PptxFrameHyperlinksTests
         TestAssert.True(defaultPage.Annotations.SequenceEqual(textPage.Annotations),
             "Selecting text paint leaves click geometry and destinations unchanged.");
 
+        PdfPage paragraphText = Render("tx", paragraphDefault: true);
+        TestAssert.Equal(textPage.Content, paragraphText.Content);
+        TestAssert.True(textPage.Annotations.SequenceEqual(paragraphText.Annotations),
+            "Paragraph-owned click paint preserves the shape and cell links.");
+        foreach (PdfPage fallback in new[] { Render("hlink", paragraphDefault: true),
+            Render("tx", paragraphDefault: true, directClickOverridesDefault: true) })
+        {
+            TestAssert.Equal(defaultPage.Content, fallback.Content);
+            TestAssert.True(defaultPage.Annotations.SequenceEqual(fallback.Annotations),
+                "The selected click keeps its own paint and destination.");
+        }
+
         PdfPage trimmedCell = Render("tx", leadingEmptyCellParagraph: true);
         TestAssert.Equal("Cell|Shape", TextWithPaint(trimmedCell, "1 0 0 rg"));
         TestAssert.Equal(textPage.Content, trimmedCell.Content);
@@ -106,7 +118,7 @@ internal static class PptxFrameHyperlinksTests
         TestAssert.Equal(string.Empty, TextWithPaint(transparent, "1 g"));
 
         PdfPage Render(string? selector = null, string extensionUri = uri, bool outsideClick = false, string fill = solidRed,
-            bool leadingEmptyCellParagraph = false)
+            bool leadingEmptyCellParagraph = false, bool paragraphDefault = false, bool directClickOverridesDefault = false)
         {
             string extension = selector is null ? string.Empty : $"""
                 <a:extLst><a:ext uri="{extensionUri}"><ahyp:hlinkClr val="{selector}"/></a:ext></a:extLst>
@@ -114,8 +126,11 @@ internal static class PptxFrameHyperlinksTests
             string selectedClick = selector is null || outsideClick
                 ? click + extension
                 : $"""<a:hlinkClick r:id="rIdCellLink">{extension}</a:hlinkClick>""";
-            parts[slidePart] = slide.Replace("<a:rPr sz=\"1800\">", "<a:rPr sz=\"1800\">" + fill, StringComparison.Ordinal)
-                .Replace(click, selectedClick, StringComparison.Ordinal);
+            string styled = slide.Replace("<a:rPr sz=\"1800\">", "<a:rPr sz=\"1800\">" + fill, StringComparison.Ordinal);
+            parts[slidePart] = paragraphDefault
+                ? styled.Replace(click, directClickOverridesDefault ? click : string.Empty, StringComparison.Ordinal)
+                    .Replace("<a:p><a:r>", $"<a:p><a:pPr><a:defRPr>{selectedClick}</a:defRPr></a:pPr><a:r>", StringComparison.Ordinal)
+                : styled.Replace(click, selectedClick, StringComparison.Ordinal);
             if (leadingEmptyCellParagraph)
             {
                 const string cellBody = "<a:txBody><a:bodyPr/><a:lstStyle/>";

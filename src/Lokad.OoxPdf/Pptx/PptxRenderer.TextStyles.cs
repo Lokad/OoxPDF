@@ -76,11 +76,13 @@ internal sealed partial class PptxRenderer
         tableStyleTextStyle = BelowParagraphDefaults(tableStyleTextStyle, paragraphDefaults);
         XElement? runProperties = cascade.DirectProperties;
         XElement? defaultRunProperties = cascade.ResolvedDefaultProperties;
-        PptxSceneHyperlinkClick hyperlink = PptxSceneBuilder.ReadHyperlinkClick(runProperties);
+        XElement? hyperlinkProperties = runProperties;
+        PptxSceneHyperlinkClick hyperlink = PptxSceneBuilder.ReadHyperlinkClick(hyperlinkProperties);
         if (!hyperlink.IsDefined)
         {
             // The authored paragraph shares the run's relationship owner.
-            hyperlink = PptxSceneBuilder.ReadHyperlinkClick(paragraphDefaults);
+            hyperlinkProperties = paragraphDefaults;
+            hyperlink = PptxSceneBuilder.ReadHyperlinkClick(hyperlinkProperties);
         }
         double nominalFontSize = ReadFontSize(runProperties, defaultRunProperties) * fontScale;
         double baselineOffset = ReadBaselineOffset(runProperties, defaultRunProperties, nominalFontSize);
@@ -96,7 +98,7 @@ internal sealed partial class PptxRenderer
             colorSource = PptxRunTextColorSource.RunNoFill;
             alpha = 0d;
         }
-        else if (hyperlink.IsDefined && !OoxXml.UsesDrawingHyperlinkTextColor(runProperties) &&
+        else if (hyperlink.IsDefined && !OoxXml.UsesDrawingHyperlinkTextColor(hyperlinkProperties) &&
             theme.TryResolveColor("hlink", colorMap, out RgbColor hyperlinkColor))
         {
             color = hyperlinkColor;
