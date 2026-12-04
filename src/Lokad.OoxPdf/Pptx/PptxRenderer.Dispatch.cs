@@ -52,7 +52,7 @@ internal sealed partial class PptxRenderer
         GroupTransform transform,
         bool renderPlaceholders,
         CancellationToken cancellationToken,
-        ShapeBounds? groupGradientBounds = null)
+        ShapeBounds? groupFillBounds = null)
     {
         foreach (PptxSceneNode node in nodes)
         {
@@ -77,9 +77,13 @@ internal sealed partial class PptxRenderer
                     AddNodeHyperlinkAnnotation(node, context, sourcePartName, transform, linkAnnotations, reportedHyperlinkIds);
                     // Bound the paint to its owner in the parent coordinate system.
                     // The group's child transform is only for positioning descendants.
-                    ShapeBounds? childGradientBounds = PptxSceneBuilder.ReadOwnGroupFill(node.Source)?.Name == DrawingNamespace + "gradFill"
-                        ? node.Bounds is { Width: > 0, Height: > 0 } bounds ? transform.Apply(ToShapeBounds(bounds)) : null
-                        : groupGradientBounds;
+                    ShapeBounds? childFillBounds = PptxSceneBuilder.ReadOwnGroupFill(node.Source)?.Name.LocalName switch
+                    {
+                        "gradFill" or "blipFill" => node.Bounds is { Width: > 0, Height: > 0 } bounds
+                            ? transform.Apply(ToShapeBounds(bounds)) : null,
+                        null or "grpFill" => groupFillBounds,
+                        _ => null
+                    };
                     imageIndex = await RenderOrderedSceneNodesAsync(
                         node.Children,
                         context,
@@ -95,7 +99,7 @@ internal sealed partial class PptxRenderer
                         transform.Combine(ToGroupTransform(node.GroupTransform)),
                         renderPlaceholders,
                         cancellationToken,
-                        childGradientBounds).ConfigureAwait(false);
+                        childFillBounds).ConfigureAwait(false);
                 }
                 else
                 {
@@ -113,7 +117,7 @@ internal sealed partial class PptxRenderer
                         transform,
                         renderPlaceholders,
                         cancellationToken,
-                        groupGradientBounds);
+                        groupFillBounds);
                 }
             }
             catch (Exception ex) when (IsRecoverableNodeRenderException(ex))
@@ -162,7 +166,7 @@ internal sealed partial class PptxRenderer
         GroupTransform transform,
         bool renderPlaceholders,
         CancellationToken cancellationToken,
-        ShapeBounds? groupGradientBounds)
+        ShapeBounds? groupFillBounds)
     {
         cancellationToken.ThrowIfCancellationRequested();
         switch (node.Kind)
@@ -241,7 +245,8 @@ internal sealed partial class PptxRenderer
                 cancellationToken,
                 backgroundFill,
                 backgroundGradient,
-                groupGradientBounds);
+                groupFillBounds,
+                sourcePartName);
             EndSlideNodeClip(graphics);
             return linkBounds;
         }

@@ -83,7 +83,8 @@ internal sealed partial class PptxRenderer
         CancellationToken cancellationToken,
         PptxSceneFillStyle? backgroundFill,
         PptxSceneGradientFill? backgroundGradient,
-        ShapeBounds? groupGradientBounds)
+        ShapeBounds? groupFillBounds,
+        string? sourcePartName)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (shape.Shape is null || shape.Source.Element(PresentationNamespace + "spPr") is not { } properties)
@@ -112,18 +113,35 @@ internal sealed partial class PptxRenderer
         if (backgroundGradient is { } slideGradient && ToGradientFill(slideGradient) is { } slideFill)
             independentGradient = (slideFill, null);
         else if (backgroundFill is null && shape.Shape.UsesGroupGradientFill && !sourceGradient.HasUnsupportedGradient &&
-            groupGradientBounds is { Width: > 0, Height: > 0 } owner && ToGradientFill(sourceGradient) is { } groupFill)
+            groupFillBounds is { Width: > 0, Height: > 0 } owner && ToGradientFill(sourceGradient) is { } groupFill)
             independentGradient = (groupFill, owner);
+        ShapeBounds physicalBounds = groupTransform.Apply(bounds.Value);
+        PptxSceneShapePictureFill sourcePicture = shape.Shape.PictureFill;
+        ShapePictureFill? pictureFill = backgroundFill is null ? ToShapePictureFill(sourcePicture) : null;
+        if (pictureFill is not null && sourcePicture.UsesGroupFrame &&
+            (groupFillBounds != physicalBounds || sourcePicture.KeepTextureOrientation))
+        {
+            // The local picture painter can share the resolved frame when the
+            // shape and group occupy the same geometry and sampling basis.
+            context.DiagnosticSink?.Invoke(new OoxPdfDiagnostic(
+                "PPTX_UNSUPPORTED_GROUP_PICTURE_FRAME", OoxPdfSeverity.Warning,
+                "Group picture fills with distinct frames or fixed texture orientation were ignored.",
+                sourcePartName ?? context.SceneSlide.PartName, PageIndex: null, SlideIndex: context.SlideNumber,
+                Feature: "group picture fill", Fallback: "Ignored"));
+            pictureFill = null;
+        }
+        if (sourcePicture.UsesGroupFrame && sourcePicture.HasTile)
+            pictureFill = null;
         return RenderShape(
             context.Document,
             graphics,
             context.DiagnosticSink,
             context.SlideNumber,
-            groupTransform,
             images,
             imageCache,
             ref imageIndex,
             bounds.Value,
+            physicalBounds,
             shape.Shape.Preset,
             shape.Shape.PresetAdjustments,
             shape.Shape.HasCustomGeometry,
@@ -132,7 +150,7 @@ internal sealed partial class PptxRenderer
             gradient,
             independentGradient,
             backgroundFill is null ? shape.Shape.PatternFill : default,
-            backgroundFill is null ? ToShapePictureFill(shape.Shape.PictureFill) : null,
+            pictureFill,
             ToGlow(shape.Shape.Glow),
             ToOuterShadow(shape.Shape.OuterShadow),
             ToLineStyle(shape.Shape.Line),
@@ -150,11 +168,11 @@ internal sealed partial class PptxRenderer
         PdfGraphicsBuilder graphics,
         Action<OoxPdfDiagnostic>? diagnosticSink,
         int slideIndex,
-        GroupTransform groupTransform,
         List<PdfImageResource>? images,
         Dictionary<string, RasterPicture>? imageCache,
         ref int imageIndex,
         ShapeBounds rawBounds,
+        ShapeBounds bounds,
         string preset,
         IReadOnlyDictionary<string, double>? presetAdjustments,
         bool hasCustomGeometry,
@@ -172,8 +190,6 @@ internal sealed partial class PptxRenderer
         bool hasHyperlink,
         CancellationToken cancellationToken)
     {
-        ShapeBounds bounds = groupTransform.Apply(rawBounds);
-
         double x = OoxUnits.EmuToPoints(bounds.X);
         double yTop = OoxUnits.EmuToPoints(bounds.Y);
         double width = OoxUnits.EmuToPoints(bounds.Width);

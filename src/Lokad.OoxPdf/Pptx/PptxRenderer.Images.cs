@@ -729,7 +729,8 @@ internal sealed partial class PptxRenderer
             ? (sourceBounds.FlipHorizontal != sourceBounds.FlipVertical ? localRotation : -localRotation)
             : 0d;
         var (imageX, imageY, imageWidth, imageHeight) = ResolvePresetPictureDestination(
-            fill.Fill, customMask is null ? preset : null, x, y, width, height, -undoTextureRotation);
+            fill.Fill, customMask is null && !fill.UsesGroupFrame ? preset : null,
+            x, y, width, height, -undoTextureRotation);
         bool transparent = fill.Alpha < 0.999d;
         if (transparent)
         {

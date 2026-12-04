@@ -307,6 +307,7 @@ internal readonly record struct PptxSceneShapePictureFill(
     bool HasTile)
 {
     public bool KeepTextureOrientation { get; init; }
+    public bool UsesGroupFrame { get; init; }
     public PptxSceneImageRecolor Recolor { get; init; }
 }
 

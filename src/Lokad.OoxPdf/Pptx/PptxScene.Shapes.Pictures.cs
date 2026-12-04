@@ -8,14 +8,14 @@ internal sealed partial class PptxSceneBuilder
 {
     private static PptxSceneShapePictureFill ReadShapePictureFill(
         XElement? shapeProperties,
+        XElement? inheritedGroupFill,
         OoxPackage package,
         IReadOnlyDictionary<string, OoxRelationship> relationships,
         PptxTheme theme, PptxColorMap colorMap)
     {
-        var (style, relationshipId, samplingBlip) = ReadDrawingPictureFill(shapeProperties);
+        var (style, relationshipId, samplingBlip, blipFill) = ReadDrawingPictureFill(shapeProperties, inheritedGroupFill);
         if (!style.HasPicture) return style;
         string? targetPartName = ResolveRelationshipTarget(relationshipId, relationships);
-        XElement? blipFill = shapeProperties?.Element(DrawingNamespace + "blipFill");
         return style with
         {
             TargetPartName = targetPartName,
@@ -27,20 +27,27 @@ internal sealed partial class PptxSceneBuilder
     }
 
     // Charts use the same source projection and resolve the relationship later.
-    private static (PptxSceneShapePictureFill Style, string? RelationshipId, XElement? SamplingBlip)
-        ReadDrawingPictureFill(XElement? shapeProperties)
+    private static (PptxSceneShapePictureFill Style, string? RelationshipId, XElement? SamplingBlip, XElement? Fill)
+        ReadDrawingPictureFill(XElement? shapeProperties, XElement? inheritedGroupFill = null)
     {
-        if (shapeProperties?.Element(DrawingNamespace + "blipFill") is not { } blipFill) return default;
+        XElement? localFill = shapeProperties?.Element(DrawingNamespace + "blipFill");
+        XElement? groupFill = localFill is null && inheritedGroupFill?.Name == DrawingNamespace + "blipFill"
+            ? inheritedGroupFill : null;
+        if ((localFill ?? groupFill) is not { } blipFill) return default;
 
-        XElement samplingFill = shapeProperties.Element(PresentationNamespace + "blipFill") ?? blipFill;
+        XElement samplingFill = groupFill is null
+            ? shapeProperties?.Element(PresentationNamespace + "blipFill") ?? blipFill : blipFill;
         XElement? relationshipBlip = blipFill.Element(DrawingNamespace + "blip");
         XElement? samplingBlip = ReferenceEquals(samplingFill, blipFill)
             ? relationshipBlip : samplingFill.Element(DrawingNamespace + "blip");
         string? relationshipId = (string?)relationshipBlip?.Attribute(RelationshipsNamespace + "embed");
         var sampling = ReadPictureSampling(samplingFill, samplingBlip);
         var style = new PptxSceneShapePictureFill(true, relationshipId ?? string.Empty,
-            null, null, sampling.Crop, sampling.Fill, sampling.Alpha, sampling.AlphaValue, sampling.HasTile);
-        return (style, relationshipId, samplingBlip);
+            null, null, sampling.Crop, sampling.Fill, sampling.Alpha, sampling.AlphaValue, sampling.HasTile)
+        {
+            UsesGroupFrame = groupFill is not null
+        };
+        return (style, relationshipId, samplingBlip, blipFill);
     }
 
     private static PptxSceneImageResource? ReadImageResource(OoxPackage package, string? targetPartName)

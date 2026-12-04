@@ -3912,6 +3912,52 @@ internal static partial class PptxImagesTests
             else
                 TestAssert.Equal(-1, frame);
         }
+
+        var (localPicture, localDiagnostics) = RenderGrouped(inheritFill: false);
+        var (inheritedPicture, inheritedDiagnostics) = RenderGrouped(inheritFill: true);
+        var (distinctFrame, distinctDiagnostics) = RenderGrouped(inheritFill: true, narrowChild: true);
+        TestAssert.Contains("/Im1 Do", Encoding.ASCII.GetString(localPicture));
+        TestAssert.True(localPicture.AsSpan().SequenceEqual(inheritedPicture), "Coincident group and child frames should produce the same image paint.");
+        TestAssert.Equal(0, localDiagnostics.Count);
+        TestAssert.Equal(0, inheritedDiagnostics.Count);
+        TestAssert.True(!Encoding.ASCII.GetString(distinctFrame).Contains("/Im1 Do", StringComparison.Ordinal),
+            "A differently sized child requires an independent image sampling frame.");
+        TestAssert.Equal("PPTX_UNSUPPORTED_GROUP_PICTURE_FRAME", distinctDiagnostics.Single().Id);
+        TestAssert.Equal("/ppt/slides/slide1.xml", distinctDiagnostics.Single().PartName);
+
+        (byte[] Pdf, List<OoxPdfDiagnostic> Diagnostics) RenderGrouped(bool inheritFill, bool narrowChild = false)
+        {
+            XNamespace a = OoxNamespaces.DrawingNamespace;
+            XNamespace p = OoxNamespaces.PresentationNamespace;
+            var xml = XDocument.Parse(authoredSlide);
+            XElement shape = xml.Descendants(p + "sp").Single();
+            XElement properties = shape.Element(p + "spPr")!;
+            XElement transform = properties.Element(a + "xfrm")!;
+            XElement offset = transform.Element(a + "off")!;
+            XElement size = transform.Element(a + "ext")!;
+            XElement fill = properties.Element(a + "blipFill")!;
+            fill.Add(new XElement(a + "stretch", new XElement(a + "fillRect", new XAttribute("l", 25000))));
+            var group = new XElement(p + "grpSp",
+                new XElement(p + "nvGrpSpPr",
+                    new XElement(p + "cNvPr", new XAttribute("id", 2), new XAttribute("name", "Picture group")),
+                    new XElement(p + "cNvGrpSpPr"), new XElement(p + "nvPr")),
+                new XElement(p + "grpSpPr",
+                    new XElement(a + "xfrm", new XElement(offset), new XElement(size),
+                        new XElement(a + "chOff", offset.Attributes()), new XElement(a + "chExt", size.Attributes())),
+                    new XElement(fill)));
+            if (inheritFill)
+                fill.ReplaceWith(new XElement(a + "grpFill"));
+            if (narrowChild)
+                size.SetAttributeValue("cx", 914400);
+            shape.ReplaceWith(group);
+            group.Add(shape);
+            parts[Slide] = TestFixtures.Utf8(xml.ToString(SaveOptions.DisableFormatting));
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var output = new MemoryStream();
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            OoxPdfConverter.Convert(input, output, new OoxPdfOptions { InputKind = OoxPdfInputKind.Pptx, DiagnosticSink = diagnostics.Add });
+            return (output.ToArray(), diagnostics);
+        }
     }
 
     public static void PptxSyntheticRgbaPngPicturePreservesSoftMask() =>
