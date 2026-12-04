@@ -812,10 +812,13 @@ internal static partial class PptxShapesTests
         string adjusted = Render(guideLists, "rightEdge", "bottomEdge");
         TestAssert.Contains("216 468 l\n216 396 l", literal);
         TestAssert.Equal(literal, adjusted);
+        TestAssert.Equal(literal, Render(string.Empty, "r", "b"));
         TestAssert.Equal(literal, Render(string.Empty, "0.6mm", "0.3mm"));
 
         string smaller = Render(guideLists.Replace("val 21600", "val 10800", StringComparison.Ordinal), "rightEdge", "bottomEdge");
         TestAssert.Contains("144 468 l\n144 432 l", smaller);
+        const string authoredRight = "<a:avLst><a:gd name=\"r\" fmla=\"val 10800\"/></a:avLst>";
+        TestAssert.Equal(smaller, Render(authoredRight, "r", "vc"));
 
         static string Render(string guides, string rightEdge, string bottomEdge)
         {
@@ -835,6 +838,46 @@ internal static partial class PptxShapesTests
                 </p:sld>
                 """));
             return PptxTests.RenderSingleSlideContent(input).ReplaceLineEndings("\n");
+        }
+    }
+
+    public static void PptxCustomGeometryCoordinateGuidesUseEachPathExtent()
+    {
+        string literal = Render(useGuides: false);
+        TestAssert.Contains("216 396 l", literal);
+        TestAssert.Contains("144 432 l", literal);
+        TestAssert.Equal(literal, Render(useGuides: true));
+
+        static string Render(bool useGuides)
+        {
+            using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries($$"""
+                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <p:cSld><p:spTree><p:sp><p:spPr>
+                    <a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm>
+                    <a:custGeom><a:pathLst>{{Path(30720, 19200)}}{{Path(14400, 38400)}}</a:pathLst></a:custGeom>
+                    <a:noFill/><a:ln w="25400"><a:solidFill><a:srgbClr val="008000"/></a:solidFill></a:ln>
+                  </p:spPr></p:sp></p:spTree></p:cSld>
+                </p:sld>
+                """));
+            return PptxTests.RenderSingleSlideContent(input).ReplaceLineEndings("\n");
+
+            string Path(int width, int height)
+            {
+                int shortSide = Math.Min(width, height);
+                string corners = Line("r", width, "b", height) + Line("hc", width / 2, "vc", height / 2);
+                string widths = string.Concat(new[] { 2, 3, 4, 5, 6, 8, 10 }.Select(divisor =>
+                    Line($"wd{divisor}", width / divisor, "t", 0)));
+                string heights = string.Concat(new[] { 2, 3, 4, 5, 6, 8 }.Select(divisor =>
+                    Line("l", 0, $"hd{divisor}", height / divisor)));
+                string sides = string.Concat(new[] { 2, 4, 6, 8, 16, 32 }.Select(divisor =>
+                    Line($"ssd{divisor}", shortSide / divisor, "t", 0)));
+                return $"<a:path w=\"{width}\" h=\"{height}\" fill=\"none\"><a:moveTo><a:pt x=\"0\" y=\"0\"/></a:moveTo>{corners}{widths}{heights}{sides}</a:path>";
+            }
+
+            string Line(string xGuide, int x, string yGuide, int y) =>
+                $"<a:lnTo><a:pt x=\"{Value(xGuide, x)}\" y=\"{Value(yGuide, y)}\"/></a:lnTo>";
+
+            string Value(string guide, int value) => useGuides ? guide : value.ToString(CultureInfo.InvariantCulture);
         }
     }
 

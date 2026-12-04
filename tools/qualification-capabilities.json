@@ -4165,6 +4165,7 @@
   ],
   "pptx-preset-arc-guides": [
     "=PptxCustomGeometryUsesAuthoredAdjustmentGuides",
+    "=PptxCustomGeometryCoordinateGuidesUseEachPathExtent",
     "PptxPresetArcClampsFiniteGuidesBeforeTracing",
     "PptxPresetArcNonfiniteGuidesUseDefaults",
     "PptxPresetArcEqualAndReversedGuidesKeepTheirSweep",
