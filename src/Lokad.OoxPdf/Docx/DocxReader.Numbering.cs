@@ -267,10 +267,11 @@ internal sealed partial class DocxReader
             string token = "%" + (level + 1).ToString(CultureInfo.InvariantCulture);
             if (!resolved.Contains(token, StringComparison.Ordinal)) continue;
             // Each reference owns its effective format, including concrete
-            // overrides. Legal numbering overrides all referenced formats.
-            string format = definition.IsLegal ? "decimal" : numbering.ResolveLevel(numId, groupId, level)?.Format ?? "decimal";
+            // overrides. Word keeps suppressed counters empty in legal numbering.
+            string format = numbering.ResolveLevel(numId, groupId, level)?.Format ?? "decimal";
             string value = format == "none" ? string.Empty : FormatNumberingCounter(
-                counters.TryGetValue((groupId, level), out int counter) ? counter : 0, format);
+                counters.TryGetValue((groupId, level), out int counter) ? counter : 0,
+                definition.IsLegal ? "decimal" : format);
             resolved = resolved.Replace(token, value, StringComparison.Ordinal);
         }
         return resolved;

@@ -63,6 +63,12 @@ internal static partial class DocxNumberingTests
             AssertFormatLabels(ReadFormatNumbering(definitions, FormatParagraph(0) + FormatParagraph(1), replacement),
                 [rootLabel, "ix-B"]);
         }
+
+        string levelsWithLegalChild = FormatLevel(0, "upperRoman", 4, "%1") +
+            FormatLevel(1, "upperLetter", 2, "%1/%2", "<w:isLgl/>");
+        string suppressedAncestor = "<w:lvlOverride w:ilvl=\"0\">" + FormatLevel(0, "none", 4, "%1") + "</w:lvlOverride>";
+        AssertFormatLabels(ReadFormatNumbering(levelsWithLegalChild, FormatParagraph(0) + FormatParagraph(1), suppressedAncestor),
+            ["", "/2"]);
     }
 
     public static void DocxListFormatsKeepOriginalAndCurrentRevisionCounters()

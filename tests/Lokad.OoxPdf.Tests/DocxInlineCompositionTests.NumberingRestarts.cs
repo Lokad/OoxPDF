@@ -133,7 +133,9 @@ internal static partial class DocxInlineCompositionTests
             var ancestor = WithLevelText("ITEM-%1/%3", null, suppressRoot: true);
             TestAssert.Equal("ITEM-/3", NumberedCounterParagraphs(ancestor).First(p => p.ListLabel!.Level == 2).ListLabel!.Text);
             var legal = WithLevelText("ITEM-%1/%3", null, suppressRoot: true, legal: true);
-            TestAssert.Equal("ITEM-1/3", NumberedCounterParagraphs(legal).First(p => p.ListLabel!.Level == 2).ListLabel!.Text);
+            TestAssert.Equal("ITEM-/3", NumberedCounterParagraphs(legal).First(p => p.ListLabel!.Level == 2).ListLabel!.Text);
+            TestAssert.True(string.Equals(Render(ancestor), Render(legal), StringComparison.Ordinal),
+                "Legal numbering does not add a counter for a suppressed ancestor.");
 
             string Render(DocxDocument document) =>
                 renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single().Content;
