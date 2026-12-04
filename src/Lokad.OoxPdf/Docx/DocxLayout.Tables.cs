@@ -1588,9 +1588,12 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         bool anchorAuthoredCellText = true,
         IReadOnlyList<DocxPageNumber?>? headerSourcePages = null,
-        IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances = null)
+        IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances = null,
+        double? physicalPageRight = null)
     {
-        DocxResolvedTableGrid grid = ResolveTableGrid(table, x, availableWidth, paragraphSpacingScale, textMeasurer, defaultTabStopPoints, pageNumber, pageCount, commentMarkerLabels, mathEquations, cancellationToken, anchorAuthoredCellText, headerSourcePages);
+        DocxResolvedTableGrid grid = ResolveTableGrid(table, x, availableWidth, paragraphSpacingScale,
+            textMeasurer, defaultTabStopPoints, pageNumber, pageCount, commentMarkerLabels, mathEquations,
+            cancellationToken, anchorAuthoredCellText, headerSourcePages, physicalPageRight);
         var sourceMeasurements = paragraphSpacingScale is > 0d and < 1d
             ? new DocxTableRowMeasurement[table.Rows.Count] : [];
         var tableContext = new DocxTableLayoutContext(
@@ -1729,7 +1732,12 @@ internal sealed partial class DocxLayoutEngine
         { BoundaryMinimumRowHeights = boundaryMinimumRowHeights };
     }
 
-    private static DocxResolvedTableGrid ResolveTableGrid(DocxTable table, double x, double availableWidth, double fixedScale, IDocxTextMeasurer? textMeasurer, double defaultTabStopPoints, DocxPageNumber? pageNumber, int? pageCount, IReadOnlyDictionary<string, string>? commentMarkerLabels = null, IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null, CancellationToken cancellationToken = default, bool anchorAuthoredCellText = true, IReadOnlyList<DocxPageNumber?>? headerSourcePages = null)
+    private static DocxResolvedTableGrid ResolveTableGrid(DocxTable table, double x, double availableWidth,
+        double fixedScale, IDocxTextMeasurer? textMeasurer, double defaultTabStopPoints, DocxPageNumber? pageNumber,
+        int? pageCount, IReadOnlyDictionary<string, string>? commentMarkerLabels,
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
+        CancellationToken cancellationToken, bool anchorAuthoredCellText,
+        IReadOnlyList<DocxPageNumber?>? headerSourcePages, double? physicalPageRight)
     {
         // W6-a1: fixed table geometry joins scaled space (fixed lengths times the layout
         // scale) so the uniform shift-composition maps frames like body text. Percent and
@@ -1841,8 +1849,47 @@ internal sealed partial class DocxLayoutEngine
         double[] resolvedColumns = effectiveColumns.Select(width => width * scale).ToArray();
         if (resolvedColumns.Length > 1 && TryHonorNoWrapWidthFloors(resolvedColumns, textMeasurer))
             return new DocxResolvedTableGrid(gridX, targetTableWidth, resolvedColumns, 1d, resolvedColumns);
+        if (physicalPageRight is { } right && alignToLeading && gridX >= 0d && gridX + targetTableWidth > right + 0.001d &&
+            table.LayoutValue is null or "autofit" && !table.HasFloatingPosition &&
+            table.EffectivePreferredWidth.Kind == DocxTableWidthKind.Dxa && textMeasurer is { } measurer &&
+            TryFitColumnGrid(right - gridX, measurer) is { } fitted)
+            return fitted;
 
         return new DocxResolvedTableGrid(gridX, targetTableWidth, effectiveColumns, scale, resolvedColumns);
+
+        DocxResolvedTableGrid? TryFitColumnGrid(double paperWidth, IDocxTextMeasurer measurer)
+        {
+            // An AutoFit preference can run off the sheet in a later body
+            // column. Keep the aligned origin and track proportions. Allow
+            // enough margin for complete lines so the keep estimate stays valid.
+            double fittingWidth = Math.Min(tableAvailableWidth, paperWidth);
+            if (fittingWidth < 1d || rawTableWidth <= 0d) return null;
+            for (int rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
+            {
+                DocxTableRow row = table.Rows[rowIndex];
+                if (table.ResolveCellSpacing(row) is > 0d || row.GridBefore < 0 ||
+                    row.GridBefore + row.Cells.Sum(cell => (long)Math.Max(1, cell.GridSpan)) > resolvedColumns.Length)
+                    return null;
+                double[] widths = GetTableRowCellWidths(row, resolvedColumns, 1d);
+                DocxPageNumber? rowPage = ResolveTableHeaderPageNumber(rowIndex, pageNumber, headerSourcePages);
+                for (int index = 0; index < row.Cells.Count; index++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    DocxTableCell cell = row.Cells[index];
+                    if (!cell.HasHorizontalTextDirection || cell.UsesFixedRowLayout || cell.FitText ||
+                        cell.NoWrapSuppressesTextWrapping || widths[index] <= 0d) return null;
+                    if (MeasureTableCellMaxContentWidth(cell, measurer, defaultTabStopPoints, rowPage, pageCount,
+                        fixedScale, commentMarkerLabels, mathEquations, cancellationToken, requireComplete: true) is not { } content)
+                        return null;
+                    double required = content + ResolveTableCellHorizontalEdgeInset(cell, "left", cell.Margins.LeftPoints, fixedScale) +
+                        ResolveTableCellHorizontalEdgeInset(cell, "right", cell.Margins.RightPoints, fixedScale);
+                    fittingWidth = Math.Max(fittingWidth, (required + 0.001d) / widths[index] * targetTableWidth);
+                    if (!double.IsFinite(fittingWidth) || fittingWidth > paperWidth) return null;
+                }
+            }
+            double[] fitted = resolvedColumns.Select(width => width * (fittingWidth / targetTableWidth)).ToArray();
+            return new DocxResolvedTableGrid(gridX, fittingWidth, fitted, 1d, fitted);
+        }
 
         bool TryHonorNoWrapWidthFloors(double[] widths, IDocxTextMeasurer? measurer)
         {
@@ -2141,7 +2188,8 @@ internal sealed partial class DocxLayoutEngine
                 if (count <= 0) return null;
                 start = end;
                 hasUnmeasuredBlocks |= DocxTableCellContent.GetBodyElements(cell).Any(element => element is DocxTableElement);
-                double cellVisibleMax = MeasureTableCellMaxContentWidth(cell, textMeasurer, defaultTabStopPoints, rowPageNumber, pageCount, fixedScale, commentMarkerLabels, mathEquations, cancellationToken);
+                double cellVisibleMax = MeasureTableCellMaxContentWidth(cell, textMeasurer, defaultTabStopPoints,
+                    rowPageNumber, pageCount, fixedScale, commentMarkerLabels, mathEquations, cancellationToken).GetValueOrDefault();
                 double cellDeletedTotal = MeasureTableCellDeletedTextWidth(cell, textMeasurer);
                 hasDeletedContent |= cellDeletedTotal > 0d;
 
@@ -2375,7 +2423,7 @@ internal sealed partial class DocxLayoutEngine
         return minimum;
     }
 
-    private static double MeasureTableCellMaxContentWidth(
+    private static double? MeasureTableCellMaxContentWidth(
         DocxTableCell cell,
         IDocxTextMeasurer textMeasurer,
         double defaultTabStopPoints,
@@ -2384,37 +2432,54 @@ internal sealed partial class DocxLayoutEngine
         double fixedScale,
         IReadOnlyDictionary<string, string>? commentMarkerLabels,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool requireComplete = false)
     {
         double maxWidth = 0d;
         foreach (DocxBodyElement bodyElement in DocxTableCellContent.GetBodyElements(cell))
         {
+            if (requireComplete) cancellationToken.ThrowIfCancellationRequested();
             if (bodyElement is not DocxParagraphElement paragraphElement)
             {
+                if (requireComplete) return null;
                 continue;
             }
 
             DocxParagraph paragraph = paragraphElement.Paragraph;
+            if (requireComplete && (paragraph.ListLabel is not null || paragraph.InlineReferences.Count != 0 ||
+                paragraph.DrawingOwners.Count != 0 || paragraph.InlineTextBoxes.Count != 0))
+                return null;
             double fontSize = GetParagraphFontSize(paragraph);
             double paragraphWidth = 0d;
             // Intrinsic width and placement own the same source insets. Without
             // them an autofit cell can end before its first visible character.
             double paragraphInsets = GetParagraphFirstLineTextStartOffset(paragraph, fontSize,
                 textMeasurer, fixedScale, defaultTabStopPoints) + Math.Max(0d, GetParagraphRightInset(paragraph, fixedScale));
+            if (requireComplete)
+                paragraphInsets = Math.Max(paragraphInsets, GetParagraphTextStartOffset(paragraph, fixedScale) +
+                    Math.Max(0d, GetParagraphRightInset(paragraph, fixedScale)));
             if (paragraph.Equations.Count != 0 && mathEquations is not null)
             {
+                if (requireComplete && !paragraph.Equations.All(mathEquations.ContainsKey)) return null;
                 // Intrinsic maxima consume the same ordered advances as wrapping,
                 // including mixed text, pictures and equations at authored breaks.
                 if (TryMeasureOrderedInlineContent(paragraph, mathEquations, textMeasurer, fontSize,
                     double.MaxValue / 4d, double.MaxValue / 4d, 0d, Math.Max(1d, fontSize * fixedScale),
-                    fixedScale, cancellationToken, out var lines, defaultTabStopPoints: defaultTabStopPoints))
+                    fixedScale, cancellationToken, out var lines, defaultTabStopPoints: defaultTabStopPoints,
+                    pageNumber: requireComplete ? pageNumber : null, pageCount: requireComplete ? pageCount : null))
                 {
-                    double advance = lines.Max(line => line.Advance);
+                    if (requireComplete && !AllEquationsMeasured(lines, paragraph.Equations)) return null;
+                    double advance = requireComplete ? lines.Max(MeasureMathExtent) : lines.Max(line => line.Advance);
                     maxWidth = Math.Max(maxWidth, advance > 0d ? advance + paragraphInsets : 0d);
                     continue;
                 }
             }
+            if (requireComplete && paragraph.Equations.Count != 0) return null;
             IReadOnlyList<DocxTextSpan> textSpans = CreateTextSpans(paragraph.Runs, pageNumber, pageCount);
+            if (requireComplete && (textSpans.Any(span => span.Text.Contains('\t')) ||
+                paragraph.Runs.Any(run => run.FieldKind is { } kind && kind.IsDynamic() &&
+                    !DocxFieldText.CanResolve(kind, pageNumber, pageCount))))
+                return null;
             if (textSpans.Count != 0)
             {
                 double markerWidth = 0d;
@@ -2455,6 +2520,28 @@ internal sealed partial class DocxLayoutEngine
         }
 
         return maxWidth;
+
+        static bool AllEquationsMeasured(IReadOnlyList<DocxMeasuredInlineLine> lines, IReadOnlyList<DocxEquation> equations)
+        {
+            var measured = new HashSet<DocxEquation>(ReferenceEqualityComparer.Instance);
+            foreach (DocxMeasuredInlineLine line in lines)
+                foreach (DocxMeasuredInlineFragment fragment in line.Fragments)
+                    if (fragment is { Source: DocxInlineEquation source, Math: not null }) measured.Add(source.Equation);
+            return equations.All(measured.Contains);
+        }
+
+        double MeasureMathExtent(DocxMeasuredInlineLine line)
+        {
+            double extent = line.Advance;
+            double offset = line.LeadingTabAdvance;
+            foreach (DocxMeasuredInlineFragment fragment in line.Fragments)
+            {
+                offset += fragment.LeadingAdvance;
+                if (fragment.Math is { } math) extent = Math.Max(extent, offset + math.Box.Width * fixedScale);
+                offset += fragment.Advance;
+            }
+            return extent;
+        }
     }
     // RV06: deleted/moveFrom text excluded from Runs by the markup view still sizes
     // columns in Office autofit, so the reader preserves it per paragraph and it is

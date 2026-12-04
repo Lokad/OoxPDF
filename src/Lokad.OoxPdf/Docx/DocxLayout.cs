@@ -1858,7 +1858,8 @@ internal sealed partial class DocxLayoutEngine
                         alignedMinimumAvailableHeight: tableHasInternalPageBreak ? null : cursorY - CurrentTableFrameBottom(),
                         allowAutomaticMinimumGridPlacement: page.ColumnFrames.Count <= 1,
                         mathEquations: mathEquations,
-                        headerSourcePages: headerSourcePages, cellWrapClearances: cellWrapClearances);
+                        headerSourcePages: headerSourcePages, cellWrapClearances: cellWrapClearances,
+                        physicalPageRight: activeColumnIndex > 0 ? page.Width : null);
                     // Reuse a complete table admission while placing rows in
                     // this frame. A page or column turn remeasures at its new origin.
                     if (frame.Context.AdmittedMergeSpanHeights.Count != 0 ||

@@ -30,6 +30,7 @@ internal sealed record DocxTable(
     }
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
     public DocxTextAlignment Alignment { get; init; }
+    public bool HasFloatingPosition { get; init; }
 
     public double? ResolveCellSpacing(DocxTableRow row) => row.CellSpacingOverridePoints ?? CellSpacingPoints;
 

@@ -516,7 +516,8 @@ internal sealed partial class DocxReader
             useLegacyTableGrid)
         {
             Revisions = tableRevisions,
-            Alignment = alignment
+            Alignment = alignment,
+            HasFloatingPosition = HasTablePosition(tableProperties)
         };
         // With no saved or preferred total width, agreeing cells can supply the grid.
         // The layout engine still applies the existing sizing and wrapping rules.

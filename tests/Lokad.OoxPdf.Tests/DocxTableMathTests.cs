@@ -19,7 +19,7 @@ internal static class DocxTableMathTests
         const OoxPdfDocxMarkupMode final = OoxPdfDocxMarkupMode.Final;
         var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
         var diagnostics = new List<OoxPdfDiagnostic>();
-        var source = Read(final, columnBreaks: 1, withFractions: true);
+        var source = Read(final, columnBreaks: 1, withFractions: true, fixedLayout: true);
         var clipped = Render(source, final, diagnostics.Add).Single();
         var warning = diagnostics.Single(item => item.Id == diagnosticId);
         TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
@@ -34,6 +34,22 @@ internal static class DocxTableMathTests
         TestAssert.Equal(withoutSink.Content, clipped.Content);
         TestAssert.True(withoutSink.Annotations.SequenceEqual(clipped.Annotations), "Diagnostics preserve navigation.");
 
+        diagnostics.Clear();
+        var recovered = Render(Read(final, columnBreaks: 1, withFractions: true), final, diagnostics.Add).Single();
+        TestAssert.True(!HasOverhangingCellClip(recovered), "Measured AutoFit content stays on the page.");
+        AssertRules(recovered, outside: false);
+        string text = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(recovered,
+            usePageCoordinates: true, honorActualText: true).Select(show => show.Text));
+        TestAssert.Contains("Accepted relationship", text);
+        TestAssert.Contains("Observed series", text);
+        TestAssert.True(diagnostics.All(item => item.Id != diagnosticId), "The complete AutoFit row does not warn.");
+
+        var withinPaper = Render(Read(final, columnBreaks: 1, withFractions: true, width: 5400), final).Single();
+        TestAssert.Equal(withinPaper.Content,
+            Render(Read(final, columnBreaks: 1, withFractions: true, fixedLayout: true, width: 5400), final).Single().Content);
+        var positioned = Render(Read(final, columnBreaks: 1, withFractions: true, positioned: true), final).Single();
+        TestAssert.True(HasOverhangingCellClip(positioned), "A positioned table keeps its existing fallback.");
+
         foreach (var (mode, breaks) in new[] { (OoxPdfDocxMarkupMode.AllMarkup, 1), (final, 2) })
         {
             diagnostics.Clear();
@@ -45,7 +61,7 @@ internal static class DocxTableMathTests
         }
 
         diagnostics.Clear();
-        var frameOnly = Render(Read(final, columnBreaks: 1, withFractions: false), final, diagnostics.Add).Single();
+        var frameOnly = Render(Read(final, columnBreaks: 1, withFractions: false, fixedLayout: true), final, diagnostics.Add).Single();
         TestAssert.True(HasOverhangingCellClip(frameOnly), "The negative control keeps the oversized cell frame.");
         TestAssert.True(diagnostics.All(item => item.Id != diagnosticId), "An overhanging frame alone does not warn.");
 
@@ -56,7 +72,8 @@ internal static class DocxTableMathTests
             return new DocxRenderer(resolver, mode, geometry).RenderPagesAsync(document, sink, default).ToBlockingEnumerable().ToArray();
         }
 
-        static DocxDocument Read(OoxPdfDocxMarkupMode mode, int columnBreaks, bool withFractions) =>
+        static DocxDocument Read(OoxPdfDocxMarkupMode mode, int columnBreaks, bool withFractions,
+            bool fixedLayout = false, int? width = null, bool positioned = false) =>
             DocxInlineCompositionTests.ReadMutation("Composition/composed-static-cell-report", mode, false, false, (xml, w, m) =>
             {
                 var body = xml.Root!.Element(w + "body")!;
@@ -67,6 +84,14 @@ internal static class DocxTableMathTests
                     new XAttribute(w + "equalWidth", "1"), new XAttribute(w + "space", "720")));
 
                 var table = body.Element(w + "tbl")!;
+                var properties = table.Element(w + "tblPr")!;
+                if (width is { } value) properties.Element(w + "tblW")!.SetAttributeValue(w + "w", value);
+                if (fixedLayout)
+                {
+                    properties.Element(w + "tblLayout")?.Remove();
+                    properties.Add(new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed")));
+                }
+                if (positioned) properties.AddFirst(new XElement(w + "tblpPr", new XAttribute(w + "tblpX", "100")));
                 var cellParagraph = table.Elements(w + "tr").Last().Elements(w + "tc").Last().Element(w + "p")!;
                 var fraction = cellParagraph.Element(m + "oMath")!;
                 if (withFractions) cellParagraph.ReplaceNodes(new XElement(fraction), new XElement(fraction));

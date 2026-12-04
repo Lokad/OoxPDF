@@ -161,11 +161,6 @@ internal sealed partial class DocxReader
         string? inheritedLayout = style?.Table.LayoutValue;
         return HasFixedLayout(first, firstProperties) == HasFixedLayout(second, secondProperties);
 
-        static bool HasTablePosition(XElement? properties) =>
-            properties?.Element(WordprocessingNamespace + "tblpPr") is { } position &&
-            (position.HasElements || position.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
-                !string.IsNullOrWhiteSpace(position.Value));
-
         bool HasFixedLayout(XElement table, XElement? properties)
         {
             XElement? firstRow = EnumerateRevisionScopedChildren(table.Elements(), mode, token, [WordprocessingNamespace + "tr"])
@@ -173,6 +168,11 @@ internal sealed partial class DocxReader
             return IsFixedTableLayout(ResolveFirstRowTableLayout(ReadTableLayoutValue(properties, inheritedLayout), firstRow));
         }
     }
+
+    private static bool HasTablePosition(XElement? properties) =>
+        properties?.Element(WordprocessingNamespace + "tblpPr") is { } position &&
+        (position.HasElements || position.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
+            !string.IsNullOrWhiteSpace(position.Value));
 
     private static (double[] Columns, bool HasCompletePositiveGrid, bool HasOnlyUnsizedColumns, int? SingleUnsizedColumn)
         ReadTableGrid(XElement table, CancellationToken token)
