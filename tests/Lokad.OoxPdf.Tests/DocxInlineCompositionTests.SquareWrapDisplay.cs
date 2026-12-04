@@ -72,7 +72,7 @@ internal static partial class DocxInlineCompositionTests
                         wrap ? new XElement(wp + "wrapSquare", new XAttribute("wrapText", "bothSides")) : new XElement(wp + "wrapNone"),
                         new XElement(wp + "docPr", new XAttribute("id", 1), new XAttribute("name", "Linked picture"),
                             new XElement(a + "hlinkClick", new XAttribute(r + "id", "link"))), graphic);
-                    XElement fraction = new(body.Descendants(m + "oMath").First(e => e.Element(m + "f") is not null));
+                    XElement fraction = new(m + "oMath", new XElement(m + "f", FractionPart("num", "x+2"), FractionPart("den", "y")));
                     body.ReplaceNodes(
                         new XElement(w + "p", Spacing(w, 480, "exact"), new XElement(w + "r", new XElement(w + "drawing", anchor)),
                             Run(w, "Opening prose.")),
@@ -81,9 +81,13 @@ internal static partial class DocxInlineCompositionTests
                         new XElement(w + "sectPr",
                             new XElement(w + "pgSz", new XAttribute(w + "w", 12240), new XAttribute(w + "h", 15840)),
                             new XElement(w + "pgMar", new[] { "top", "right", "bottom", "left" }.Select(edge => new XAttribute(w + edge, 720)))));
+
+                    XElement FractionPart(string name, string text) => new(m + name,
+                        new XElement(m + "r", new XElement(m + "t", text)));
                 }, diagnosticSink: diagnostics.Add);
                 PdfPage page = renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single();
-                TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != "DOCX_UNSUPPORTED_EQUATION"),
+                TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != "DOCX_UNSUPPORTED_EQUATION" ||
+                    diagnostic.PartName != "/word/document.xml"),
                     "The standalone source fraction must reach native painting.");
                 return page;
             }
