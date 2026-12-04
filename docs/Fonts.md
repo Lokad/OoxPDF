@@ -42,6 +42,10 @@ measurement and painting, including generated bullets and chart labels.
 Preparation shares one conversion-scoped parsed-program cache across slides.
 CPU layout and drawing remain synchronous.
 
+When every local face declares a math table, the built-in resolver may prefer
+an equally styled face that explicitly declares Latin layout over one that
+declares only math layout for a missing prose family.
+
 For deterministic Linux operation, `OoxPdfFontPackResolver` can load a packaged
 font manifest over HTTP(S) and lazily download only the font programs that
 conversion actually uses:

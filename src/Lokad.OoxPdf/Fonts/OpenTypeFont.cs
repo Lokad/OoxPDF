@@ -182,15 +182,15 @@ internal sealed partial class OpenTypeFont
         ushort WeightClass,
         double ItalicAngle,
         bool HasMathTable,
-        bool HasTrueTypeOutlines)
+        bool HasTrueTypeOutlines,
+        OpenTypeFallbackLayout FallbackLayout)
     {
         public string FamilyName => FamilyNames[0];
     }
 
     // discovery parses only the table directory plus the full extents of
-    // head, hhea, maxp, name, OS/2, post, cmap, and hmtx. The multi-megabyte outline
-    // (glyf), layout (GPOS/GSUB), and bitmap tables a full load retains are never
-    // touched here, so reading them during discovery is pure allocation churn.
+    // head, hhea, maxp, name, OS/2, post, cmap, and hmtx. Optional layout
+    // hints are inspected only from this existing prefix, with no additional reads.
     // Given a file prefix, this computes the end offset through which discovery must
     // read. It returns false when the prefix cannot determine the budget (truncated
     // header/directory, collection, missing table, or an extent beyond the file);
@@ -293,20 +293,20 @@ internal sealed partial class OpenTypeFont
     // Discovery uses source offsets for both prefixes and full files. Loading
     // a font program is the only path that needs a standalone collection face.
     internal static FontDiscoveryHeaders ReadDiscoveryHeaders(byte[] bytes, int fontIndex, long? fileLength = null,
-        Action<long>? admitMetadata = null)
+        Action<long>? admitMetadata = null, CancellationToken cancellationToken = default)
     {
         if (bytes.Length < 12)
         {
             throw new InvalidDataException("Font file is too small.");
         }
 
+        long extentLimit = fileLength ?? bytes.Length;
         if (IsTrueTypeCollectionHeader(bytes))
         {
-            long extentLimit = fileLength ?? bytes.Length;
             var face = ReadCollectionDirectory(bytes, fontIndex, extentLimit);
             ValidateScalerTagAt(bytes, face.Offset);
             var sourceTables = ReadTableDirectory(bytes, face.Offset + 12, face.TableCount, extentLimit);
-            return ReadDiscoveryHeadersCore(bytes, sourceTables, admitMetadata);
+            return ReadDiscoveryHeadersCore(bytes, sourceTables, face.Offset, extentLimit, admitMetadata, cancellationToken);
         }
         if (fontIndex != 0)
         {
@@ -315,7 +315,7 @@ internal sealed partial class OpenTypeFont
 
         ValidateScalerTagAt(bytes, 0);
         var tables = ReadTableDirectory(bytes, 12, U16(bytes, 4), fileLength);
-        return ReadDiscoveryHeadersCore(bytes, tables, admitMetadata);
+        return ReadDiscoveryHeadersCore(bytes, tables, 0, extentLimit, admitMetadata, cancellationToken);
     }
 
     private readonly record struct CollectionDirectory(int Offset, ushort TableCount, int Length, long PackedLength);
@@ -375,7 +375,7 @@ internal sealed partial class OpenTypeFont
     }
 
     private static FontDiscoveryHeaders ReadDiscoveryHeadersCore(byte[] bytes, Dictionary<string, TableRecord> tables,
-        Action<long>? admitMetadata)
+        int headerOffset, long extentLimit, Action<long>? admitMetadata, CancellationToken cancellationToken)
     {
         try
         {
@@ -394,8 +394,17 @@ internal sealed partial class OpenTypeFont
         {
             _ = bytes.AsSpan(Required(tables, "hmtx").Offset, horizontalMetricCount * 4 - 2);
         }
+        bool hasMath = tables.ContainsKey("MATH"), hasTrueTypeOutlines = HasTrueTypeOutlineTables(tables);
+        var fallbackLayout = OpenTypeFallbackLayout.Unknown;
+        if (hasMath && hasTrueTypeOutlines && tables.TryGetValue("GSUB", out var gsub) &&
+            TryGetTableDirectoryByteBudget(bytes, headerOffset, extentLimit, out long discoveryEnd) &&
+            gsub.Offset + (long)gsub.Length <= Math.Min(discoveryEnd, bytes.Length))
+        {
+            fallbackLayout = OpenTypeMathScriptStyles.ClassifyFallbackLayout(
+                bytes.AsSpan(gsub.Offset, gsub.Length), cancellationToken);
+        }
         return new FontDiscoveryHeaders(familyNames, os2.WeightClass, post.ItalicAngle,
-            tables.ContainsKey("MATH"), HasTrueTypeOutlineTables(tables));
+            hasMath, hasTrueTypeOutlines, fallbackLayout);
         }
         catch (InvalidDataException)
         {

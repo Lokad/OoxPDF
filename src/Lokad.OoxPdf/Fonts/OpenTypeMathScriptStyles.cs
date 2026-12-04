@@ -2,6 +2,13 @@ using System.Buffers.Binary;
 
 namespace Lokad.OoxPdf.Fonts;
 
+internal enum OpenTypeFallbackLayout
+{
+    Unknown,
+    MathOnly,
+    Latin
+}
+
 // An immutable view into the owning font's GSUB bytes. Select math/dflt/ssty
 // once at font load; glyph reads do not rescan scripts/features or publish caches.
 internal readonly struct OpenTypeMathScriptStyles
@@ -17,11 +24,8 @@ internal readonly struct OpenTypeMathScriptStyles
     {
         token.ThrowIfCancellationRequested();
         ReadOnlySpan<byte> data = bytes.Span;
-        if (data.Length < 10 || U(data, 0) != 1 || U(data, 2) > 1 || U(data, 2) == 1 && data.Length < 14) { return default; }
-        int scriptOffset = U(data, 4), featuresOffset = U(data, 6), lookupsOffset = U(data, 8);
-        if (!Window(data, scriptOffset, 2, out var scripts) || !Window(data, featuresOffset, 2, out var features) ||
-            !Window(data, lookupsOffset, 2, out var lookups) || scripts.Length - 2 < U(scripts, 0) * 6 ||
-            features.Length - 2 < U(features, 0) * 6 || lookups.Length - 2 < U(lookups, 0) * 2) { return default; }
+        if (!TryReadLists(data, out var scripts, out var features, out _)) { return default; }
+        int featuresOffset = U(data, 6), lookupsOffset = U(data, 8);
         for (int index = 0; index < U(scripts, 0); index++)
         {
             token.ThrowIfCancellationRequested();
@@ -50,6 +54,81 @@ internal readonly struct OpenTypeMathScriptStyles
             return selected < 0 ? None : new(bytes, selected, lookupsOffset, true);
         }
         return None;
+    }
+
+    // GSUB script coverage is a layout hint, independent of the glyph repertoire.
+    // Prefer a positive Latin declaration over an explicitly math-only script list.
+    public static OpenTypeFallbackLayout ClassifyFallbackLayout(ReadOnlySpan<byte> data, CancellationToken token)
+    {
+        if (!TryReadLists(data, out var scripts, out var features, out var lookups))
+        {
+            return OpenTypeFallbackLayout.Unknown;
+        }
+
+        int scriptCount = U(scripts, 0);
+        for (int index = 0; index < scriptCount; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            int record = 2 + index * 6;
+            uint tag = BinaryPrimitives.ReadUInt32BigEndian(scripts.Slice(record, 4));
+            const uint Latin = 0x6C61746E, Math = 0x6D617468;
+            if (tag != Latin && (tag != Math || scriptCount != 1)) { continue; }
+
+            int scriptOffset = U(scripts, record + 4);
+            if (scriptOffset < 2 + scriptCount * 6 || !Window(scripts, scriptOffset, 4, out var script))
+            {
+                return OpenTypeFallbackLayout.Unknown;
+            }
+
+            int defaultLanguage = U(script, 0);
+            if (defaultLanguage < 4 + U(script, 2) * 6 || !Window(script, defaultLanguage, 6, out var language) ||
+                U(language, 0) != 0 || language.Length - 6 < U(language, 4) * 2 ||
+                !HasActiveFeature(language, features, lookups, token))
+            {
+                return OpenTypeFallbackLayout.Unknown;
+            }
+            return tag == Latin ? OpenTypeFallbackLayout.Latin : OpenTypeFallbackLayout.MathOnly;
+        }
+        return OpenTypeFallbackLayout.Unknown;
+    }
+
+    private static bool HasActiveFeature(ReadOnlySpan<byte> language, ReadOnlySpan<byte> features,
+        ReadOnlySpan<byte> lookups, CancellationToken token)
+    {
+        int featureCount = U(features, 0), lookupCount = U(lookups, 0);
+        for (int slot = -1; slot < U(language, 4); slot++)
+        {
+            token.ThrowIfCancellationRequested();
+            int featureIndex = U(language, slot < 0 ? 2 : 6 + slot * 2);
+            if (slot < 0 && featureIndex == 0xFFFF) { continue; }
+            if (featureIndex >= featureCount) { return false; }
+            int featureOffset = U(features, 6 + featureIndex * 6);
+            if (featureOffset < 2 + featureCount * 6 || !Window(features, featureOffset, 4, out var feature) ||
+                feature.Length - 4 < U(feature, 2) * 2) { return false; }
+            if (U(feature, 2) == 0) { continue; }
+            // This advisory check needs one declared substitution. Walking every
+            // feature and lookup would revisit the same tables repeatedly.
+            int lookupIndex = U(feature, 4);
+            if (lookupIndex >= lookupCount) { return false; }
+            int lookupOffset = U(lookups, 2 + lookupIndex * 2);
+            if (lookupOffset < 2 + lookupCount * 2 || !Window(lookups, lookupOffset, 6, out var lookup) ||
+                U(lookup, 0) is < 1 or > 8) { return false; }
+            int count = U(lookup, 4);
+            int subtableStart = 6 + count * 2 + ((U(lookup, 2) & 0x0010) != 0 ? 2 : 0);
+            return count > 0 && lookup.Length >= subtableStart && U(lookup, 6) >= subtableStart &&
+                Window(lookup, U(lookup, 6), 2, out _);
+        }
+        return false;
+    }
+
+    private static bool TryReadLists(ReadOnlySpan<byte> data, out ReadOnlySpan<byte> scripts,
+        out ReadOnlySpan<byte> features, out ReadOnlySpan<byte> lookups)
+    {
+        scripts = features = lookups = default;
+        return data.Length >= 10 && U(data, 0) == 1 && U(data, 2) <= 1 && (U(data, 2) == 0 || data.Length >= 14) &&
+            Window(data, U(data, 4), 2, out scripts) && scripts.Length - 2 >= U(scripts, 0) * 6 &&
+            Window(data, U(data, 6), 2, out features) && features.Length - 2 >= U(features, 0) * 6 &&
+            Window(data, U(data, 8), 2, out lookups) && lookups.Length - 2 >= U(lookups, 0) * 2;
     }
 
     public bool TryGetGlyph(ushort glyph, int level, CancellationToken token, out ushort result)

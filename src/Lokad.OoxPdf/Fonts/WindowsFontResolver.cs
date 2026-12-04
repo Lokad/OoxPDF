@@ -47,7 +47,8 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
         IReadOnlyList<FontFaceResolution> Faces,
         Dictionary<string, FontFaceResolution[]> ByFamily,
         FontFaceResolution[] TextFaces,
-        FontFaceResolution[] MathFaces);
+        FontFaceResolution[] MathFaces,
+        FontFaceResolution? MissingTextFallback);
 
     // Only initialization performs file reads. A canceled initializer publishes
     // nothing; another caller can retry the same directory set with its own token.
@@ -168,6 +169,7 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
     {
         var fonts = new List<FontFaceResolution>();
         var mathFaces = new List<FontFaceResolution>();
+        var fallbackLayouts = new Dictionary<FontFaceResolution, OpenTypeFallbackLayout>();
         var aliases = new Dictionary<string, List<FontFaceResolution>>(StringComparer.OrdinalIgnoreCase);
         var sourcesByPath = new Dictionary<string, FileFontProgramSource>(StringComparer.Ordinal);
         var retention = programs ?? new FontProgramCache(MaxSnapshotRetainedBytes, StringComparer.Ordinal);
@@ -205,7 +207,7 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
                             try
                             {
                                 headers = OpenTypeFont.ReadDiscoveryHeaders(bytes, faceIndex,
-                                    complete ? null : fileLength, metadata is null ? null : AdmitMetadata);
+                                    complete ? null : fileLength, metadata is null ? null : AdmitMetadata, cancellationToken);
                             }
                             catch (Exception spanEx) when (!complete && spanEx is InvalidDataException or ArgumentOutOfRangeException or IndexOutOfRangeException or OverflowException or ArgumentException)
                             {
@@ -217,7 +219,8 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
                                 (bytes, _, _) = await ReadDiscoveryBytesAsync(path, true, discovery, cancellationToken).ConfigureAwait(false);
                                 complete = true;
                                 AdmitParsingWork();
-                                headers = OpenTypeFont.ReadDiscoveryHeaders(bytes, faceIndex, null, metadata is null ? null : AdmitMetadata);
+                                headers = OpenTypeFont.ReadDiscoveryHeaders(bytes, faceIndex, null,
+                                    metadata is null ? null : AdmitMetadata, cancellationToken);
                             }
                             if (!string.IsNullOrWhiteSpace(headers.FamilyName))
                             {
@@ -241,6 +244,10 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
                                 if (headers.HasMathTable && headers.HasTrueTypeOutlines)
                                 {
                                     mathFaces.Add(face);
+                                    if (headers.FallbackLayout != OpenTypeFallbackLayout.Unknown)
+                                    {
+                                        fallbackLayouts.TryAdd(face, headers.FallbackLayout);
+                                    }
                                 }
                                 foreach (string family in headers.FamilyNames) {
                                     if (!aliases.TryGetValue(family, out List<FontFaceResolution>? familyFaces)) {
@@ -304,7 +311,23 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
             OoxMemory.Resize(metadata, retained, OoxPdfLimitScope.SharedResource);
         }
 
-        return new DiscoverySnapshot(faces, byFamily, faces.Where(f => !f.HasMathTable).ToArray(), mathFaces.ToArray());
+        var textFaces = faces.Where(f => !f.HasMathTable).ToArray();
+        FontFaceResolution? missingTextFallback = faces.FirstOrDefault();
+        if (textFaces.Length == 0 && missingTextFallback is { } first &&
+            fallbackLayouts.GetValueOrDefault(first) == OpenTypeFallbackLayout.MathOnly)
+        {
+            foreach (var face in faces)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (face.Style.WeightClass == first.Style.WeightClass && face.Style.Italic == first.Style.Italic &&
+                    fallbackLayouts.GetValueOrDefault(face) == OpenTypeFallbackLayout.Latin)
+                {
+                    missingTextFallback = face;
+                    break;
+                }
+            }
+        }
+        return new DiscoverySnapshot(faces, byFamily, textFaces, mathFaces.ToArray(), missingTextFallback);
     }
 
     private static async ValueTask<(byte[] Bytes, bool Complete, long FileLength)> ReadDiscoveryBytesAsync(
@@ -551,7 +574,7 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
             return SelectBest(snapshot.TextFaces, request) with { RequestedFamily = request.FamilyName, IsFallback = true };
         }
 
-        return snapshot.Faces.FirstOrDefault() is { } first
+        return snapshot.MissingTextFallback is { } first
             ? first with { RequestedFamily = request.FamilyName, IsFallback = true }
             : new FontFaceResolution(
                 request.FamilyName,
