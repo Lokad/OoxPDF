@@ -243,10 +243,17 @@ internal sealed partial class PptxRenderer
             ?.Attribute("typeface");
     }
 
-    private static bool IsTextRunElement(XElement element)
+    private static IEnumerable<(XElement Source, int Index)> EnumerateParagraphLayoutRuns(XElement paragraph)
     {
-        return element.Name == DrawingNamespace + "r" ||
-            element.Name == DrawingNamespace + "fld";
+        var runs = paragraph.Elements()
+            .Where(element => element.Name.Namespace == DrawingNamespace && element.Name.LocalName is "r" or "fld" or "br")
+            .Select((element, index) => (Source: element, Index: index));
+        // Empty ordinary runs have no character to own the style of adjacent
+        // text or its bullet. Keep the existing layout for all-empty paragraphs.
+        return runs.Any(HasLayoutText) ? runs.Where(HasLayoutText) : runs;
+
+        static bool HasLayoutText((XElement Source, int Index) run) =>
+            run.Source.Name != DrawingNamespace + "r" || run.Source.Element(DrawingNamespace + "t") is { Value.Length: > 0 };
     }
 
     private static string ReadTextElementText(XElement element, long slideNumber)

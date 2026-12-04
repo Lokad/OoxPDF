@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Ooxml;
+using Lokad.OoxPdf.Pdf;
 using Lokad.OoxPdf.Pptx;
 
 namespace Lokad.OoxPdf.Tests;
@@ -12,6 +13,39 @@ internal static class PptxBulletChoiceTests
 {
     private static readonly XNamespace P = "http://schemas.openxmlformats.org/presentationml/2006/main";
     private static readonly XNamespace A = "http://schemas.openxmlformats.org/drawingml/2006/main";
+
+    public static void PptxBulletChoicesIgnoreEmptyRunsBeforeNumberedText()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        const string firstItem = "First numbered item";
+        var source = PptxInheritanceFixture.ReadParts(Case("pptx-ladder-04-auto-number-bullets.pptx"),
+            "C865CF4358FAD71B99A2A5088D679312B54915C0C6E975405CD3A58777748904");
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        PdfPage baseline = Render(null);
+        foreach (int size in new[] { 2400, 9600 })
+        {
+            PdfPage edited = Render(firstRun =>
+            {
+                var empty = new XElement(firstRun);
+                empty.Element(A + "t")!.RemoveNodes();
+                var properties = empty.Element(A + "rPr")!;
+                properties.SetAttributeValue("sz", size);
+                properties.Element(A + "solidFill")!.Element(A + "srgbClr")!.SetAttributeValue("val", "FFFFFF");
+                firstRun.AddBeforeSelf(empty);
+            });
+            TestAssert.Equal(baseline.Content, edited.Content);
+        }
+
+        PdfPage Render(Action<XElement>? edit)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            if (edit is not null)
+                PptxInheritanceFixture.Edit(parts, slidePart, slide =>
+                    edit(slide.Descendants(A + "r").Single(run => (string?)run.Element(A + "t") == firstItem)));
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, fonts);
+        }
+    }
 
     public static void PptxBulletChoicesPreserveIndependentOfficeSourceSelection()
     {

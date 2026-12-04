@@ -313,16 +313,11 @@ internal sealed partial class PptxRenderer
     private static double ReadFirstParagraphFontSize(XElement paragraph, XElement? defaultRunProperties)
     {
         const double defaultFontSize = 18d;
-        foreach (XElement child in paragraph.Elements())
+        foreach (var (child, _) in EnumerateParagraphLayoutRuns(paragraph))
         {
             if (child.Name == DrawingNamespace + "br")
             {
                 return defaultFontSize;
-            }
-
-            if (!IsTextRunElement(child))
-            {
-                continue;
             }
 
             XElement? runProperties = child.Element(DrawingNamespace + "rPr");

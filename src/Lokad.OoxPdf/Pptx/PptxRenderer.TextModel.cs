@@ -722,14 +722,14 @@ internal sealed partial class PptxRenderer
         bool disableZeroKerning = false)
     {
         var runs = new List<PptxTextRunModel>();
-        foreach (XElement child in paragraph.Elements())
+        foreach (var (child, sourceIndex) in EnumerateParagraphLayoutRuns(paragraph))
         {
             if (child.Name == DrawingNamespace + "br")
             {
                 XElement? breakProperties = child.Element(DrawingNamespace + "rPr");
                 PptxRunStyleCascade breakCascade = BuildRunStyleCascade("break.rPr", breakProperties, resolvedParagraphStyleCascade, paragraphStyle.DefaultRunProperties);
                 runs.Add(new PptxTextRunModel(
-                    runs.Count,
+                    sourceIndex,
                     PptxTextRunKind.Break,
                     breakProperties,
                     breakCascade,
@@ -738,15 +738,10 @@ internal sealed partial class PptxRenderer
                 continue;
             }
 
-            if (!IsTextRunElement(child))
-            {
-                continue;
-            }
-
             XElement? runProperties = child.Element(DrawingNamespace + "rPr");
             PptxRunStyleCascade textRunCascade = BuildRunStyleCascade("run.rPr", runProperties, resolvedParagraphStyleCascade, paragraphStyle.DefaultRunProperties);
             runs.Add(new PptxTextRunModel(
-                runs.Count,
+                sourceIndex,
                 child.Name == DrawingNamespace + "fld" ? PptxTextRunKind.Field : PptxTextRunKind.Text,
                 runProperties,
                 textRunCascade,
