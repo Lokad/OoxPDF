@@ -108,9 +108,15 @@ internal static partial class DocxMathParser
         foreach (var property in children)
         {
             token.ThrowIfCancellationRequested();
+            string? value = (string?)property.Attribute(MathNamespace + "val");
             bool neutral = property.Name == MathNamespace + "ctrlPr" ? HasPrintNeutralControl(property) :
-                HasKnownValueProperty(property) && property.Name.LocalName is "opEmu" or "noBreak" or "diff" or "aln" &&
-                OoxBoolean.IsOff((string?)property.Attribute(MathNamespace + "val"));
+                HasKnownValueProperty(property) && (property.Name.LocalName switch
+                {
+                    "opEmu" or "noBreak" or "diff" => OoxBoolean.IsOff(value),
+                    // Box alignment applies only with operator emulation, which still falls back.
+                    "aln" => HasBooleanValue(value),
+                    _ => false
+                });
             if (!neutral) return false;
         }
         return true;

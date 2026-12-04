@@ -357,12 +357,13 @@ internal static partial class PortableRenderingTests
                 var box = new XElement(m + "box", new XElement(m + "e", new XElement(run)));
                 if (index == 1)
                 {
-                    box.AddFirst(new XElement(m + "boxPr", new[] { "opEmu", "noBreak", "diff", "aln" }
-                        .Select(flag => new XElement(m + flag, new XAttribute(m + "val", "false")))));
+                    box.AddFirst(new XElement(m + "boxPr", new[] { "opEmu", "noBreak", "diff" }
+                        .Select(flag => new XElement(m + flag, new XAttribute(m + "val", "false"))),
+                        new XElement(m + "aln", new XAttribute(m + "val", "1"))));
                 }
                 if (index == 2)
                 {
-                    box.AddFirst(new XElement(m + "boxPr",
+                    box.AddFirst(new XElement(m + "boxPr", new XElement(m + "aln"),
                         new XElement(m + "ctrlPr", new XElement(w + "rPr", new XElement(w + "noProof"),
                             new XElement(w + "strike", new XAttribute(w + "val", "false"))))));
                 }

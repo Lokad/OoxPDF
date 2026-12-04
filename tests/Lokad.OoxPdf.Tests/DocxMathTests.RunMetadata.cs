@@ -47,7 +47,9 @@ internal static partial class DocxMathTests
             new XElement(m + "boxPr", new XElement(m + "opEmu")),
             new XElement(m + "boxPr", new XElement(m + "noBreak")),
             new XElement(m + "boxPr", new XElement(m + "diff")),
-            new XElement(m + "boxPr", new XElement(m + "aln")),
+            new XElement(m + "boxPr", new XElement(m + "opEmu"), new XElement(m + "aln")),
+            new XElement(m + "boxPr", new XElement(m + "opEmu", new XAttribute(m + "val", "invalid")),
+                new XElement(m + "aln")),
             new XElement(m + "boxPr", new XElement(m + "brk")),
             new XElement(m + "boxPr", new XElement(m + "aln", new XAttribute(m + "val", "invalid"))),
             new XElement(m + "boxPr", new XElement(m + "ctrlPr",
@@ -66,7 +68,7 @@ internal static partial class DocxMathTests
             var parsed = DocxMathParser.Read(equation, (_, text) => PlainRun(text), default, readBookmark: bookmarks.Add);
             var fraction = (DocxMathFraction)parsed.Children.Single();
             TestAssert.True(fraction.Numerator.Children[0] is DocxMathUnsupported { ElementName: "box" },
-                $"Expected the box with {properties.Elements().Single().Name.LocalName} to retain the unsupported fallback.");
+                $"Expected box properties {string.Join(", ", properties.Elements().Select(property => property.Name.LocalName))} to retain the unsupported fallback.");
             TestAssert.Equal(0, bookmarks.Count);
         }
     }
