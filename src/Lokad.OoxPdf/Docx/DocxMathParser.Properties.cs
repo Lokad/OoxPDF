@@ -96,6 +96,8 @@ internal static partial class DocxMathParser
     private static bool HasPrintNeutralControl(XElement control) =>
         HasKnownControl(control, allowKerning: true) &&
         (control.Element(WordprocessingNamespace + "rPr") is not { } runProperties ||
+            (runProperties.Element(WordprocessingNamespace + "caps") is null ||
+             runProperties.Element(WordprocessingNamespace + "smallCaps") is null) &&
             runProperties.Elements().All(property => IsPrintNeutralControlProperty(property) ||
                 IsValidControlKerning(property, allowActive: false)) &&
             !runProperties.Elements().GroupBy(property => property.Name).Any(group => group.Skip(1).Any()));
