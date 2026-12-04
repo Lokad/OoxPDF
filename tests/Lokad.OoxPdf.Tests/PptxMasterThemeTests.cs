@@ -19,9 +19,11 @@ internal static class PptxMasterThemeTests
         {
             string path = Case(expected.GetProperty("File").GetString()!);
             var parts = ReadParts(path, TestAssert.NotNull(expected.GetProperty("InputSha256").GetString()));
+            PdfPage[] authored = [];
             WithDeck(parts, (document, package) =>
             {
                 var pages = new PptxRenderer(new PortableRenderingTests.PinnedResolver()).RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().ToArray();
+                authored = pages;
                 TestAssert.Equal(2, pages.Length);
                 // Exercise paint before scene metadata, so the preceding runtime
                 // also fails this regression on the demonstrated wrong color.
@@ -38,6 +40,20 @@ internal static class PptxMasterThemeTests
                     TestAssert.Equal(blue ? new RgbColor(0, 0, 255) : new RgbColor(255, 0, 0), scene.Slides[index].SlideNodes.Last().Shape!.Fill.Color);
                 }
             });
+            foreach (var (token, matchesAuthored) in new[] { ("\t accent1 \r", true), ("accent9", false), ("\u00A0accent1\u00A0", false) })
+            {
+                var edited = new Dictionary<string, byte[]>(parts, StringComparer.Ordinal);
+                Edit(edited, "ppt/slides/slide1.xml", xml =>
+                    xml.Descendants(A + "schemeClr").Single().SetAttributeValue("val", token));
+                WithDeck(edited, (document, package) =>
+                {
+                    PdfPage[] pages = new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                        .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().ToArray();
+                    if (matchesAuthored) TestAssert.Equal(authored[0].Content, pages[0].Content);
+                    else TestAssert.DoesNotContain("1 0 0 rg", pages[0].Content);
+                    TestAssert.Equal(authored[1].Content, pages[1].Content);
+                });
+            }
         }
     }
 

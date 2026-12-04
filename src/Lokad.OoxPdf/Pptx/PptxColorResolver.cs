@@ -82,7 +82,7 @@ internal static class PptxColorResolver
         }
 
         XElement? schemeColorElement = FindColor(DrawingNamespace + "schemeClr");
-        string? schemeColor = (string?)schemeColorElement?.Attribute("val");
+        string? schemeColor = OoxXml.TrimXmlToken((string?)schemeColorElement?.Attribute("val"));
         if (schemeColor == "phClr" &&
             placeholderColorContainer is not null &&
             TryReadSolidColorWithAlpha(placeholderColorContainer, theme, colorMap, placeholderColorContainer: null, out color, out double placeholderAlpha))

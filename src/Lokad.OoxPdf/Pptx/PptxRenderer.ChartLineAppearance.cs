@@ -20,7 +20,7 @@ internal sealed partial class PptxRenderer
         XElement? source = theme.TryGetLineStyle(1, out var line)
             ? line.Element(DrawingNamespace + "solidFill")?.Elements().FirstOrDefault(PptxColorResolver.IsDrawingColorElement)
             : null;
-        return source?.Name == DrawingNamespace + "schemeClr" && (string?)source.Attribute("val") == "phClr"
+        return source?.Name == DrawingNamespace + "schemeClr" && OoxXml.TrimXmlToken((string?)source.Attribute("val")) == "phClr"
             ? PptxColorResolver.ApplyColorTransforms(source, color)
             : source is not null && PptxColorResolver.TryReadSolidColorWithAlpha(source.Parent, theme, colorMap, out var resolved, out _)
                 ? resolved : color;

@@ -177,7 +177,14 @@ internal static class PptxLinePointStyleTests
         }
     }
 
-    private static PdfPage DefaultProbe(double? basis, int style, int count, string? smooth, string? declaration = null)
+    public static void PptxLineThemePlaceholderAcceptsXmlWhitespace()
+    {
+        TestAssert.Equal(DefaultProbe(.75d, 2, 3, null).Content,
+            DefaultProbe(.75d, 2, 3, null, themeColorToken: "&#x9; phClr &#xD;").Content);
+    }
+
+    private static PdfPage DefaultProbe(double? basis, int style, int count, string? smooth,
+        string? declaration = null, string themeColorToken = "phClr")
     {
         string shape = declaration is null ? "" : "<c:spPr><a:ln" + (declaration is "width" or "both" ? " w=\"50800\"" : "") + ">" +
             (declaration is "color" or "both" ? "<a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>" : "") +
@@ -210,7 +217,7 @@ internal static class PptxLinePointStyleTests
                 <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Probe"><a:themeElements>
                   <a:clrScheme name="Probe"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:accent1><a:srgbClr val="4F81BD"/></a:accent1></a:clrScheme>
                   <a:fontScheme name="Probe"><a:majorFont><a:latin typeface="DejaVu Sans"/></a:majorFont><a:minorFont><a:latin typeface="DejaVu Sans"/></a:minorFont></a:fontScheme>
-                  <a:fmtScheme name="Probe"><a:lnStyleLst><a:ln w="{{(long)(width * 12700)}}"><a:solidFill><a:schemeClr val="phClr"><a:shade val="95000"/><a:satMod val="105000"/></a:schemeClr></a:solidFill></a:ln></a:lnStyleLst></a:fmtScheme>
+                  <a:fmtScheme name="Probe"><a:lnStyleLst><a:ln w="{{(long)(width * 12700)}}"><a:solidFill><a:schemeClr val="{{themeColorToken}}"><a:shade val="95000"/><a:satMod val="105000"/></a:schemeClr></a:solidFill></a:ln></a:lnStyleLst></a:fmtScheme>
                 </a:themeElements></a:theme>
                 """);
         }
