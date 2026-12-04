@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -105,6 +106,47 @@ internal static partial class DocxInlineCompositionTests
             }).Paragraphs.Single(p => p.InlineTextBoxes.Count != 0);
         TestAssert.Equal(0, bookmarked.BookmarkAnchors.Single(anchor => anchor.Name == "PublicBox").InlineItemIndex ?? -1);
         TestAssert.Equal(1, DocxMathParagraphPolicy.GetPreparationEquations(bookmarked).Count);
+    }
+
+    public static void DocxInlineSiblingPictureBackingKeepsBoxTextAndPictureOwners()
+    {
+        XNamespace drawing = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        XNamespace relationship = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        XNamespace shape = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+        const string fixture = "InlineBoxMath/inline-sibling-mixed";
+        var fonts = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(fonts, mode, geometry);
+            var baseline = Render(ReadMutation(fixture, mode, false, false));
+            var transparent = Render(ReadBackedBox(0));
+            TestAssert.Equal(baseline.Content, transparent.Content);
+            TestAssert.Equal(1, baseline.Images.Count);
+            TestAssert.Equal(1, transparent.Images.Count);
+
+            var opaqueSource = ReadBackedBox(100000);
+            var paragraph = opaqueSource.Paragraphs.Single(p => p.InlineTextBoxes.Count != 0);
+            TestAssert.Equal(1, paragraph.Images.Count);
+            var boxImage = TestAssert.NotNull(paragraph.InlineTextBoxes.Single().BackingPicture);
+            TestAssert.Equal(paragraph.Images.Single().PartName, boxImage.PartName);
+            var opaque = Render(opaqueSource);
+            TestAssert.Equal(2, opaque.Images.Count);
+            PortableRenderingTests.ReadPaintedSourceLabel(opaque, "Inline box content.");
+            PdfContentValidator.ValidatePage(opaque, 0, default);
+
+            PdfPage Render(DocxDocument source) => renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+
+            DocxDocument ReadBackedBox(int opacity) => ReadMutation(fixture, mode, false, false, (source, _, _) =>
+            {
+                var properties = source.Descendants(shape + "spPr").Single();
+                properties.Element(drawing + "ln")!.AddBeforeSelf(new XElement(drawing + "blipFill",
+                    new XElement(drawing + "blip", new XAttribute(relationship + "embed", "rSiblingPicture"),
+                        new XElement(drawing + "alphaModFix", new XAttribute("amt", opacity))),
+                    new XElement(drawing + "stretch", new XElement(drawing + "fillRect"))));
+            });
+        }
     }
 
     public static void DocxInlineSiblingFrameMeasurementObservesChildCancellationAndNestedFallback()

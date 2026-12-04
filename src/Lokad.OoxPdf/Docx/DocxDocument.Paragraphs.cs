@@ -929,7 +929,7 @@ internal readonly record struct DocxPictureFrame(double Width, double Height)
     public bool IsUsable => double.IsFinite(Width) && double.IsFinite(Height) && Width > 0d && Height > 0d;
 }
 
-// An inline DrawingML textbox (wp:inline plus wps:txbx, no blip): unlike floating
+// An inline DrawingML textbox (wp:inline plus wps:txbx): unlike floating
 // drawings it has no page anchor. Source order lets layout use an inline frame;
 // unsupported source owners keep block placement. Extents/insets are file values.
 internal sealed record DocxInlineTextBox(
@@ -952,6 +952,7 @@ internal sealed record DocxInlineTextBox(
     public IReadOnlyList<DocxBodyElement> BodyElements { get; init; } = [];
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
     public (RgbColor Color, double Alpha)? BackingFill { get; init; }
+    public DocxInlineImage? BackingPicture { get; init; }
 }
 
 internal enum DocxTextAlignment

@@ -17093,6 +17093,7 @@
     "DocxInlineSiblingSourceItemsRetainBoxOrderAndOwners",
     "DocxInlineSiblingFramesReuseMeasuredChildrenDuringWrapping",
     "DocxInlineSiblingSourceOffsetsOrderMixedDrawingsWithinOneRun",
+    "=DocxInlineSiblingPictureBackingKeepsBoxTextAndPictureOwners",
     "DocxInlineSiblingFrameMeasurementObservesChildCancellationAndNestedFallback",
     "DocxInlineSiblingCellMemoRelocatesCompleteFramesWithoutRemeasuringChildren",
     "PortableRenderingInlineSiblingFramesKeepContentAcrossContainers",

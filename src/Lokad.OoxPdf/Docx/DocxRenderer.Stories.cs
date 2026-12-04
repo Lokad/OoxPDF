@@ -477,10 +477,12 @@ internal sealed partial class DocxRenderer
         bool hasStroke = TryResolveTextBoxStroke(box.TextBox.TextBoxStrokeWidthEmuValue, box.TextBox.TextBoxStrokeColorHex,
             box.BoxWidth, box.BoxHeight, out double inlineStrokeWidth, out RgbColor inlineStrokeColor);
         var backing = box.TextBox.BackingFill;
+        var backingPicture = box.TextBox.BackingPicture;
         double strokeWidth = inlineStrokeWidth * box.PrintScale;
         if (box.TextLines.Count == 0 &&
             box.InlineImages.Count == 0 &&
             box.TableRows.Count == 0 &&
+            backingPicture is null &&
             !((hasStroke || backing.HasValue) && box.FragmentSlice is not null))
         {
             return;
@@ -497,7 +499,7 @@ internal sealed partial class DocxRenderer
         }
         var clip = new PdfRectangle(clipX, clipTop - box.BoxHeight, box.BoxWidth, box.BoxHeight);
         double viewportBottom = box.OutlineViewportBottom.GetValueOrDefault(clip.Y);
-        if (backing is { } fill)
+        if (backing.HasValue || backingPicture is not null)
         {
             PdfRectangle? backingClip = cellClip is null ? null :
                 new PdfRectangle(cellClip.X, cellClip.Y, cellClip.Width, cellClip.Height);
@@ -506,7 +508,17 @@ internal sealed partial class DocxRenderer
                 var viewport = clip with { Y = viewportBottom, Height = Math.Max(0d, clipTop - viewportBottom) };
                 backingClip = backingClip is { } cellViewport ? IntersectPaintViewports(cellViewport, viewport) : viewport;
             }
-            PaintDrawingBacking(graphics, clip, fill, backingClip);
+            if (backing is { } fill)
+                PaintDrawingBacking(graphics, clip, fill, backingClip);
+            else if (backingPicture is { } picture && backingClip is not ({ Width: <= 0d } or { Height: <= 0d }))
+            {
+                graphics.SaveState();
+                if (backingClip is { } viewport)
+                    graphics.ClipRectangle(viewport.X, viewport.Y, viewport.Width, viewport.Height);
+                RenderImage(picture, clip, null, graphics, pageImages, diagnosticSink, pageNumber.Physical - 1,
+                    cancellationToken, imageCache, ref imageIndex, out _, svgTextFonts: fontResources.SvgTextFonts);
+                graphics.RestoreState();
+            }
         }
         // RV05 inline-box probe (Word COM reference edge-inlinebox): stroked inline
         // frames paint their outline under the text like floating boxes.

@@ -162,14 +162,16 @@ internal sealed partial class DocxReader
         foreach (XElement inline in EnumerateRunOwnedDrawings(run, WordprocessingDrawingNamespace + "inline", cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (ReadDrawingImage(inline, package, relationships, styles.RunThemeColors, revision, cancellationToken) is { } image)
+            XElement? shapeOwner = inline.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData")
+                ?.Element(WordprocessingShapeNamespace + "wsp");
+            XElement? textBoxContent = shapeOwner?.Element(WordprocessingShapeNamespace + "txbx")?.Element(WordprocessingNamespace + "txbxContent");
+            if (textBoxContent is null && ReadDrawingImage(inline, package, relationships, styles.RunThemeColors, revision, cancellationToken) is { } image)
             {
                 AddImage(inline, image);
                 continue;
             }
 
-            XElement? textBoxContent = EnumerateDrawingOwnedElements(inline, WordprocessingNamespace + "txbxContent", cancellationToken)
-                .FirstOrDefault();
+            textBoxContent ??= EnumerateDrawingOwnedElements(inline, WordprocessingNamespace + "txbxContent", cancellationToken).FirstOrDefault();
             if (textBoxContent is null)
             {
                 continue;
@@ -179,6 +181,10 @@ internal sealed partial class DocxReader
             XElement? textBoxBodyProperties = EnumerateDrawingOwnedElements(inline, WordprocessingShapeNamespace + "bodyPr", cancellationToken)
                 .FirstOrDefault();
             var (textBoxStrokeWidthEmuValue, textBoxStrokeColorHex) = ReadTextBoxOutline(inline, textBoxContent, cancellationToken);
+            XElement? backingBlip = ReadTextBoxShapeProperties(textBoxContent)?.Element(DrawingNamespace + "blipFill")
+                ?.Element(DrawingNamespace + "blip");
+            DocxInlineImage? backingPicture = backingBlip is null ? null :
+                ReadDrawingImage(inline, package, relationships, styles.RunThemeColors, revision, cancellationToken, backingBlip);
             var position = (positions ??= ReadRunInlinePositions(run, cancellationToken))[inline];
             (textBoxes ??= []).Add(new DocxInlineTextBox(
                 (string?)extent?.Attribute("cx"),
@@ -195,6 +201,7 @@ internal sealed partial class DocxReader
                 SourceOrderInRun = position.Order,
                 Revisions = RevisionList(revision),
                 BackingFill = ReadTextBoxBacking(textBoxContent, styles.RunThemeColors),
+                BackingPicture = backingPicture is { Opacity: > 0d } ? backingPicture : null,
                 BodyElements = ReadRelatedStoryBodyElements(
                     textBoxContent.Elements(),
                     styles,
@@ -262,14 +269,14 @@ internal sealed partial class DocxReader
         OoxPackage package,
         IReadOnlyDictionary<string, OoxRelationship> relationships,
         IReadOnlyDictionary<string, string>? themeColors,
-        DocxRevisionInfo? revision, CancellationToken cancellationToken)
+        DocxRevisionInfo? revision, CancellationToken cancellationToken, XElement? backingBlip = null)
     {
         XElement? extent = drawing.Element(WordprocessingDrawingNamespace + "extent");
         if (extent is null)
         {
             return null;
         }
-        XElement? previewBlip = FindDrawingOwnedBlip(drawing, cancellationToken);
+        XElement? previewBlip = backingBlip ?? FindDrawingOwnedBlip(drawing, cancellationToken);
         double opacity = OoxXml.ReadDrawingPictureOpacity(previewBlip, out _);
         string? vectorId = OoxXml.ReadDrawingSvgRelationshipId(previewBlip, cancellationToken);
         string? previewId = (string?)previewBlip?.Attribute(RelationshipsNamespace + "embed") ?? vectorId;
@@ -284,7 +291,7 @@ internal sealed partial class DocxReader
         XElement? picture = blipFill is { Parent: { } owner } &&
             blipFill.Name == PictureNamespace + "blipFill" && owner.Name == PictureNamespace + "pic" ? owner : null;
         DocxPictureRectangle crop = ReadPictureRectangle(blipFill?.Element(DrawingNamespace + "srcRect"));
-        DocxPictureRectangle fillRect = blipFill is not null && blipFill.Name == PictureNamespace + "blipFill" &&
+        DocxPictureRectangle fillRect = blipFill is not null && (blipFill.Name == PictureNamespace + "blipFill" || backingBlip is not null) &&
             blipFill.Element(DrawingNamespace + "tile") is null
                 ? ReadPictureRectangle(blipFill.Element(DrawingNamespace + "stretch")?.Element(DrawingNamespace + "fillRect"))
                 : default;

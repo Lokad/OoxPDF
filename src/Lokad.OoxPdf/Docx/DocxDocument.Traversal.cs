@@ -73,6 +73,12 @@ internal static class DocxBlockTraversal
             token.ThrowIfCancellationRequested();
             foreach (var image in paragraph.Images)
                 yield return image;
+            foreach (var box in paragraph.InlineTextBoxes)
+            {
+                token.ThrowIfCancellationRequested();
+                if (box.BackingPicture is { } picture)
+                    yield return picture;
+            }
         }
         foreach (var drawing in drawings)
         {
