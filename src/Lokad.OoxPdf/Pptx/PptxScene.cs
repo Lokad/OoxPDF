@@ -238,7 +238,7 @@ internal sealed partial class PptxSceneBuilder
             if (index is 0 or 1000)
                 return default;
 
-            XElement? style = theme.GetBackgroundFillStyle(index);
+            XElement? style = theme.GetFillStyle(index);
             if (style?.Name == DrawingNamespace + "noFill")
                 return default;
 

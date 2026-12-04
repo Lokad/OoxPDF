@@ -18,9 +18,7 @@ internal static class PptxFormatSchemeResolver
         if (index is 0 or 1000)
             return default;
 
-        return index > 0 && theme.TryGetFillStyle(index, out XElement? style)
-            ? new PptxFormatSchemeReference(reference, index, style)
-            : new PptxFormatSchemeReference(reference, index, null);
+        return new PptxFormatSchemeReference(reference, index, theme.GetFillStyle(index));
     }
 
     public static PptxFormatSchemeReference ResolveLineReference(XElement shape, PptxTheme theme)

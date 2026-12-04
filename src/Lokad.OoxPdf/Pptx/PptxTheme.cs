@@ -27,7 +27,7 @@ internal sealed class PptxTheme
         MinorLatinFont = minorLatinFont;
         MinorEastAsianFont = minorEastAsianFont;
         MinorComplexScriptFont = minorComplexScriptFont;
-        FillStyles = fillStyles;
+        this.fillStyles = fillStyles;
         this.backgroundFillStyles = backgroundFillStyles;
         LineStyles = lineStyles;
         EffectStyles = effectStyles;
@@ -48,8 +48,7 @@ internal sealed class PptxTheme
 
     public string? MinorComplexScriptFont { get; }
 
-    public IReadOnlyList<XElement> FillStyles { get; }
-
+    private readonly IReadOnlyList<XElement> fillStyles;
     private readonly IReadOnlyList<XElement> backgroundFillStyles;
 
     public IReadOnlyList<XElement> LineStyles { get; }
@@ -160,22 +159,10 @@ internal sealed class PptxTheme
         };
     }
 
-    public bool TryGetFillStyle(int index, [NotNullWhen(true)] out XElement? fillStyle)
-    {
-        if (index > 0 && index <= FillStyles.Count)
-        {
-            fillStyle = FillStyles[index - 1];
-            return true;
-        }
-
-        fillStyle = null;
-        return false;
-    }
-
-    public XElement? GetBackgroundFillStyle(int index)
+    public XElement? GetFillStyle(int index)
     {
         if (index < 1000)
-            return TryGetFillStyle(index, out XElement? fillStyle) ? fillStyle : null;
+            return index > 0 && index <= fillStyles.Count ? fillStyles[index - 1] : null;
 
         int slot = index - 1001;
         return slot >= 0 && slot < backgroundFillStyles.Count ? backgroundFillStyles[slot] : null;

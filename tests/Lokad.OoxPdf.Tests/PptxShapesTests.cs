@@ -2291,7 +2291,11 @@ internal static partial class PptxShapesTests
         TestAssert.Equal(new PdfShadingStop(0d, 47, 128, 237), shading.Shading.Stops.First());
         TestAssert.Equal(new PdfShadingStop(1d, 39, 174, 96), shading.Shading.Stops.Last());
 
-        foreach (PdfPage themed in new[] { Render(authored), Render(placeholder, placeholderColor: "2F80ED"), Render(mixedAlpha, authored) })
+        foreach (PdfPage themed in new[]
+        {
+            Render(authored), Render(placeholder, placeholderColor: "2F80ED"), Render(mixedAlpha, authored),
+            Render(placeholder, placeholderColor: "2F80ED", useBackgroundSlot: true)
+        })
         {
             TestAssert.Equal(direct.Content, themed.Content);
             TestAssert.Equal(shading.Shading.ResourceKey, themed.Shadings.Single().Shading.ResourceKey);
@@ -2301,12 +2305,14 @@ internal static partial class PptxShapesTests
         PdfPage solid = Render(authored, localSolid);
         TestAssert.Equal(0, solid.Shadings.Count);
         TestAssert.Equal(Render(null, localSolid).Content, solid.Content);
+        TestAssert.Equal(solid.Content, Render(authored, localSolid, useBackgroundSlot: true).Content);
         PdfPage unsupported = Render(mixedAlpha);
         TestAssert.Equal(0, unsupported.Shadings.Count);
         TestAssert.Equal(solid.Content, unsupported.Content);
         PdfPage unpainted = Render(authored, noFill);
         TestAssert.Equal(0, unpainted.Shadings.Count);
         TestAssert.Equal(Render(null, noFill).Content, unpainted.Content);
+        TestAssert.Equal(unpainted.Content, Render(authored, noFill, useBackgroundSlot: true).Content);
 
         var horizontal = new XElement(authored);
         horizontal.Element(a + "lin")!.SetAttributeValue("ang", 0);
@@ -2351,13 +2357,15 @@ internal static partial class PptxShapesTests
             "Chart shape properties retain their existing handling of an omitted shade.");
 
         PdfPage Render(XElement? indexed, XElement? local = null, string? placeholderColor = null,
-            List<OoxPdfDiagnostic>? diagnostics = null)
+            List<OoxPdfDiagnostic>? diagnostics = null, bool useBackgroundSlot = false)
         {
             var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
             if (indexed is not null)
             {
-                PptxInheritanceFixture.Edit(parts, themePart, theme => theme.Descendants(a + "fillStyleLst")
-                    .Single().Elements().ElementAt(1).ReplaceWith(new XElement(indexed)));
+                string list = useBackgroundSlot ? "bgFillStyleLst" : "fillStyleLst";
+                int slot = useBackgroundSlot ? 2 : 1;
+                PptxInheritanceFixture.Edit(parts, themePart, theme => theme.Descendants(a + list)
+                    .Single().Elements().ElementAt(slot).ReplaceWith(new XElement(indexed)));
             }
             PptxInheritanceFixture.Edit(parts, slidePart, slide =>
             {
@@ -2366,7 +2374,7 @@ internal static partial class PptxShapesTests
                 if (local is null) gradient.Remove();
                 else gradient.ReplaceWith(new XElement(local));
                 var reference = shape.Element(p + "style")!.Element(a + "fillRef")!;
-                if (indexed is not null) reference.SetAttributeValue("idx", 2);
+                if (indexed is not null) reference.SetAttributeValue("idx", useBackgroundSlot ? 1003 : 2);
                 if (placeholderColor is not null)
                     reference.ReplaceNodes(new XElement(a + "srgbClr", new XAttribute("val", placeholderColor)));
             });
