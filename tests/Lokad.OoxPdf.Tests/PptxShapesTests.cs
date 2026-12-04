@@ -2026,6 +2026,129 @@ internal static partial class PptxShapesTests
         TestAssert.True(diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_TRANSPARENCY"), "Uniform gradient alpha should not emit an unsupported-transparency diagnostic.");
     }
 
+    public static void PptxCustomClosedShapeKeepsAuthoredLinearGradient()
+    {
+        var source = ReadAuthoredGradientShape();
+        var preset = RenderAuthoredGradientShape(source);
+        var custom = RenderAuthoredGradientShape(source, CustomGradientGeometry(CustomGradientPath()));
+
+        TestAssert.Equal(0, preset.Diagnostics.Count);
+        TestAssert.Equal(0, custom.Diagnostics.Count);
+        var presetShading = preset.Page.Shadings.Single();
+        var customShading = custom.Page.Shadings.Single();
+        TestAssert.Equal(presetShading.Shading.ResourceKey, customShading.Shading.ResourceKey);
+        TestAssert.True(customShading.Shading.Stops.SequenceEqual([
+            new PdfShadingStop(0d, 0x2F, 0x80, 0xED), new PdfShadingStop(1d, 0x27, 0xAE, 0x60)]),
+            "The existing blue and green gradient stops retain their order.");
+        TestAssert.Contains($"216 198 288 180 re W n /{presetShading.ResourceName} sh", Compact(preset.Page));
+
+        const string contour = "216 378 m 504 378 l 504 198 l 216 198 l h";
+        string content = Compact(custom.Page);
+        var paint = Regex.Match(content, Regex.Escape(contour) + @" W\*? n /" + customShading.ResourceName + " sh");
+        TestAssert.True(paint.Success, "The axial gradient paints through the closed custom rectangle.");
+        string afterPaint = content[(paint.Index + paint.Length)..];
+        TestAssert.Contains("1 0 1 RG", afterPaint);
+        TestAssert.Contains(contour + " S", afterPaint);
+
+        static string Compact(PdfPage page) => Regex.Replace(page.Content, @"\s+", " ");
+    }
+
+    public static void PptxCustomGradientMasksPreserveFallbackAndStrokeOnlyPaint()
+    {
+        const string unsupportedGradient = "PPTX_UNSUPPORTED_GRADIENT_FILL";
+        const string unsupportedTransparency = "PPTX_UNSUPPORTED_TRANSPARENCY";
+        var source = ReadAuthoredGradientShape();
+        var shadedPath = CustomGradientPath();
+        shadedPath.SetAttributeValue("fill", "darken");
+
+        foreach (var geometry in new[]
+        {
+            CustomGradientGeometry(CustomGradientPath(close: false)),
+            CustomGradientGeometry(CustomGradientPath(), CustomGradientPath(inset: 20)),
+            CustomGradientGeometry(shadedPath)
+        })
+        {
+            var fallback = RenderAuthoredGradientShape(source, geometry, removeGradient: true);
+            var unsupported = RenderAuthoredGradientShape(source, geometry);
+            TestAssert.Equal(0, unsupported.Page.Shadings.Count);
+            TestAssert.Equal(fallback.Page.Content, unsupported.Page.Content);
+            TestAssert.Equal(1, unsupported.Diagnostics.Count(item => item.Id == unsupportedGradient));
+            TestAssert.True(unsupported.Diagnostics.All(item => item.Id != unsupportedTransparency),
+                "The fallback is caused by the path, with opaque gradient stops.");
+        }
+
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var strokePath = CustomGradientPath();
+        strokePath.SetAttributeValue("fill", "none");
+        var strokeGeometry = CustomGradientGeometry(strokePath);
+        var strokeOnly = RenderAuthoredGradientShape(source, strokeGeometry);
+        TestAssert.Equal(0, strokeOnly.Page.Shadings.Count);
+        TestAssert.Equal(0, strokeOnly.Diagnostics.Count);
+        TestAssert.Equal(RenderAuthoredGradientShape(source, strokeGeometry, removeGradient: true).Page.Content,
+            strokeOnly.Page.Content);
+        TestAssert.Contains("1 0 1 RG", strokeOnly.Page.Content);
+        // Only the slide background may fill; the custom path contributes just its stroke.
+        TestAssert.Equal(1, Regex.Matches(strokeOnly.Page.Content.ReplaceLineEndings("\n"), @"(?m)(?:^| )f\*?$").Count);
+
+        var mixed = RenderAuthoredGradientShape(source, CustomGradientGeometry(CustomGradientPath()), editGradient: gradient =>
+            gradient.Descendants(a + "srgbClr").First().Add(new XElement(a + "alpha", new XAttribute("val", 50000))));
+        TestAssert.Equal(0, mixed.Page.Shadings.Count);
+        TestAssert.Equal(1, mixed.Diagnostics.Count(item => item.Id == unsupportedGradient));
+        TestAssert.Equal(1, mixed.Diagnostics.Count(item => item.Id == unsupportedTransparency));
+    }
+
+    private static IReadOnlyDictionary<string, byte[]> ReadAuthoredGradientShape() =>
+        PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-12-gradient-diagnostic.pptx"),
+            "97E1D189E87DB1CA22050F581413C7E0CA503CF00D74F35EF20D2D941CCE5B3E");
+
+    private static XElement CustomGradientPath(bool close = true, int inset = 0)
+    {
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        return new XElement(a + "path", new XAttribute("w", 100), new XAttribute("h", 100),
+            Vertex("moveTo", inset, inset), Vertex("lnTo", 100 - inset, inset),
+            Vertex("lnTo", 100 - inset, 100 - inset), Vertex("lnTo", inset, 100 - inset),
+            close ? new XElement(a + "close") : null);
+
+        XElement Vertex(string command, int x, int y) =>
+            new(a + command, new XElement(a + "pt", new XAttribute("x", x), new XAttribute("y", y)));
+    }
+
+    private static XElement CustomGradientGeometry(params XElement[] paths)
+    {
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        return new XElement(a + "custGeom", new XElement(a + "pathLst", paths));
+    }
+
+    private static (PdfPage Page, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) RenderAuthoredGradientShape(
+        IReadOnlyDictionary<string, byte[]> source, XElement? geometry = null, bool removeGradient = false,
+        Action<XElement>? editGradient = null)
+    {
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+        PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
+        {
+            var shape = slide.Descendants(p + "spPr").Single(element => element.Element(a + "gradFill") is not null);
+            if (geometry is not null)
+                shape.Element(a + "prstGeom")!.ReplaceWith(new XElement(geometry));
+            var gradient = shape.Element(a + "gradFill")!;
+            if (removeGradient) gradient.Remove();
+            else editGradient?.Invoke(gradient);
+            // Give the original no-outline donor a distinct stroke so its paint can
+            // also verify that the gradient clip has been restored before drawing it.
+            shape.Element(a + "ln")!.ReplaceWith(new XElement(a + "ln", new XAttribute("w", 25400),
+                new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "FF00FF")))));
+        });
+
+        using var input = TestFixtures.CreateZipPackage(parts);
+        using var package = OoxPackage.Open(input, default);
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        var page = new PptxRenderer(fontResolver: null).RenderPagesAsync(
+            new PptxReader().Read(package, default), package, diagnostics.Add, default).ToBlockingEnumerable().Single();
+        PdfContentValidator.ValidatePage(page, 0, default);
+        return (page, diagnostics);
+    }
+
     public static void PptxRightArrowAdjustmentsSharePaintOutline()
     {
         var resolver = new PortableRenderingTests.PinnedResolver();

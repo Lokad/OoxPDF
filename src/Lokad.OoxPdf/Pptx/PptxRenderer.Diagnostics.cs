@@ -144,7 +144,9 @@ internal sealed partial class PptxRenderer
             foreach (PptxSceneNode node in EnumerateRenderedSceneNodes(nodes, renderPlaceholders))
             {
                 var shape = node.Shape;
-                gradient = gradient || shape is { GradientFill.HasUnsupportedGradient: true };
+                gradient = gradient || shape is { GradientFill.HasUnsupportedGradient: true } ||
+                    shape is { GradientFill.HasGradient: true, CustomGeometry.HasGeometry: true, UsesSlideBackgroundFill: false } &&
+                    !TryResolveCustomShapeFillPath(shape.CustomGeometry, out _, requireNormalFill: true);
                 pattern = pattern || shape is { PatternFill.HasUnsupportedPattern: true };
                 orientation = orientation || HasUnsupportedSceneTextOrientation(node);
                 overflow = overflow || HasUnsupportedSceneTextVerticalOverflow(node, colorMap, renderPlaceholders, textSpanMemo);
@@ -194,7 +196,7 @@ internal sealed partial class PptxRenderer
     {
         return shape is { PictureFill.HasPicture: true } &&
             (shape.CustomGeometry.HasGeometry
-                ? !TryResolveCustomPictureFillPath(shape.CustomGeometry, out _)
+                ? !TryResolveCustomShapeFillPath(shape.CustomGeometry, out _)
                 : !CanRenderPictureFillPreset(shape.Preset));
     }
 

@@ -209,10 +209,12 @@ internal sealed partial class PptxSceneBuilder
         }
         if (commands.Count == 0) return null;
 
+        string? fill = (string?)path.Attribute("fill");
         return new PptxSceneCustomPath(
             OoxXml.ReadOptionalDouble(path, "w", 21600d),
             OoxXml.ReadOptionalDouble(path, "h", 21600d),
-            !string.Equals((string?)path.Attribute("fill"), "none", StringComparison.Ordinal),
+            fill != "none",
+            fill is null or "norm",
             OoxBoolean.ParseAttribute(path, "stroke", defaultValue: true),
             commands);
     }

@@ -6,7 +6,8 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
-    private static bool TryResolveCustomPictureFillPath(PptxSceneCustomGeometry geometry, out PptxSceneCustomPath? mask)
+    private static bool TryResolveCustomShapeFillPath(PptxSceneCustomGeometry geometry, out PptxSceneCustomPath? mask,
+        bool requireNormalFill = false)
     {
         mask = null;
         if (geometry.HasUnsupportedGeometry)
@@ -21,7 +22,7 @@ internal sealed partial class PptxRenderer
                 continue;
             }
 
-            if (mask is not null || !HasClosedSubpaths(path))
+            if (mask is not null || (requireNormalFill && !path.UsesNormalFill) || !HasClosedSubpaths(path))
             {
                 return false;
             }
@@ -29,8 +30,15 @@ internal sealed partial class PptxRenderer
             mask = path;
         }
 
-        // A custom shape with only stroke paths intentionally has no picture mask.
+        // A stroke-only custom shape has no fill contour.
         return true;
+    }
+
+    private static void ClipToCustomShape(PdfGraphicsBuilder graphics, PptxSceneCustomGeometry geometry,
+        PptxSceneCustomPath path, double x, double y, double width, double height)
+    {
+        AppendCustomGeometryPath(graphics, geometry, path, x, y, width, height);
+        graphics.ClipCurrentPath(evenOdd: true);
     }
 
     private static bool HasClosedSubpaths(PptxSceneCustomPath path)
@@ -68,6 +76,7 @@ internal sealed partial class PptxRenderer
         double width,
         double height,
         bool hasFill,
+        bool hasGradientFill,
         RgbColor fill,
         double fillAlpha,
         bool hasStroke,
@@ -141,7 +150,8 @@ internal sealed partial class PptxRenderer
                 List<BezierSegment>? markerSegments = null;
                 if (hasMarkers && TryCreateCustomGeometryBezierSegments(customGeometry, path, x, y, width, height, cancellationToken, out var segments))
                 {
-                    if (useFilledTail && !(hasFill && path.AllowsFill) && TryFillBezierConnectorPath(graphics, segments, lineWidth, tailEnd))
+                    if (useFilledTail && !((hasFill || hasGradientFill) && path.AllowsFill) &&
+                        TryFillBezierConnectorPath(graphics, segments, lineWidth, tailEnd))
                     {
                         continue;
                     }

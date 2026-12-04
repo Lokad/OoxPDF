@@ -241,6 +241,7 @@ internal sealed record PptxSceneCustomPath(
     double Width,
     double Height,
     bool AllowsFill,
+    bool UsesNormalFill,
     bool AllowsStroke,
     IReadOnlyList<PptxSceneCustomCommand> Commands);
 

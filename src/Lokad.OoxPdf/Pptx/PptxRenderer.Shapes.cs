@@ -101,6 +101,11 @@ internal sealed partial class PptxRenderer
             return null;
         }
 
+        var sourceGradient = shape.Shape.GradientFill;
+        GradientFill? gradient = backgroundFill is null &&
+            !(shape.Shape.CustomGeometry.HasGeometry && sourceGradient.HasUnsupportedGradient)
+            ? ToGradientFill(sourceGradient)
+            : null;
         return RenderShape(
             context.Document,
             graphics,
@@ -116,7 +121,7 @@ internal sealed partial class PptxRenderer
             shape.Shape.HasCustomGeometry,
             shape.Shape.CustomGeometry,
             backgroundFill ?? shape.Shape.Fill,
-            backgroundFill is null ? ToGradientFill(shape.Shape.GradientFill) : null,
+            gradient,
             backgroundFill is null ? shape.Shape.PatternFill : default,
             backgroundFill is null ? ToShapePictureFill(shape.Shape.PictureFill) : null,
             ToGlow(shape.Shape.Glow),
@@ -185,7 +190,7 @@ internal sealed partial class PptxRenderer
         if (images is not null && pictureFillOverride is { } pictureFill &&
             (sceneCustomGeometry is null
                 ? CanRenderPictureFillPreset(preset)
-                : TryResolveCustomPictureFillPath(sceneCustomGeometry, out customPictureMask) && customPictureMask is not null))
+                : TryResolveCustomShapeFillPath(sceneCustomGeometry, out customPictureMask) && customPictureMask is not null))
         {
             pictureResource = PrepareShapePictureFill(pictureFill, diagnosticSink, slideIndex, imageCache, ref imageIndex, cancellationToken);
         }
@@ -225,7 +230,19 @@ internal sealed partial class PptxRenderer
         if (sceneCustomGeometry is not null)
         {
             bool paintSolidFill = hasFill;
-            if (customPictureMask is not null && pictureResource is not null &&
+            bool paintedGradient = false;
+            if (gradientFill is not null &&
+                TryResolveCustomShapeFillPath(sceneCustomGeometry, out var gradientPath, requireNormalFill: true) &&
+                gradientPath is not null)
+            {
+                graphics.SaveState();
+                ClipToCustomShape(graphics, sceneCustomGeometry, gradientPath, x, y, width, height);
+                DrawLinearGradientFill(graphics, gradientFill, x, y, width, height);
+                graphics.RestoreState();
+                paintSolidFill = false;
+                paintedGradient = true;
+            }
+            else if (customPictureMask is not null && pictureResource is not null &&
                 pictureFillOverride is { } customFill && images is not null)
             {
                 RenderShapePictureFill(graphics, images, pictureResource, customFill, preset,
@@ -241,6 +258,7 @@ internal sealed partial class PptxRenderer
                 width,
                 height,
                 paintSolidFill,
+                paintedGradient,
                 fill,
                 fillAlpha,
                 hasStroke,

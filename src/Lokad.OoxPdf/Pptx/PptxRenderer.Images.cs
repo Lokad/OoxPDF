@@ -743,8 +743,7 @@ internal sealed partial class PptxRenderer
             graphics.SaveState();
             if (customMask is { } mask)
             {
-                AppendCustomGeometryPath(graphics, mask.Geometry, mask.Path, x, y, width, height);
-                graphics.ClipCurrentPath(evenOdd: true);
+                ClipToCustomShape(graphics, mask.Geometry, mask.Path, x, y, width, height);
             }
             else
             {
