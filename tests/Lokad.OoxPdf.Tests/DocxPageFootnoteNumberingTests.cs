@@ -133,6 +133,27 @@ internal static partial class DocxPageFootnoteNumberingTests
             "Publishing complete cell numbering keeps every source marker and note on its original page.");
     }
 
+    public static void DocxPageFootnoteNumbersUsePlacedNotesWhenAComplexNoteIsUnreferenced()
+    {
+        var paragraph = new XElement(Word + "p", new XElement(Word + "r", new XElement(Word + "t", "Inactive note cell.")));
+        var table = new XElement(Word + "tbl", new XElement(Word + "tr", new XElement(Word + "tc", paragraph)));
+        var source = ReadFixture(modify: (_, _, notes) => notes.Root!.Add(new XElement(Word + "footnote",
+            new XAttribute(Word + "id", "999"), table)));
+        var inactive = source.RelatedStories.Single(story => story.Id == "999");
+        TestAssert.Equal(1, inactive.Tables.Count);
+        TestAssert.True(!DocxPageFootnoteNumbering.IsEligibleDocument(source),
+            "The numbered-note rendering path has its own admission alongside plain-body typography.");
+        TestAssert.True(DocxPageFootnoteNumbering.TryCreateDocument(source, CreateLayout(source), out var numbered, out var pages),
+            "The complete placed footnotes can restart while the unreferenced table has no physical owner.");
+        TestAssert.Equal("1,1,2,2", string.Join(',', new[] { "37", "4", "73", "8" }.Select(id => pages[id])));
+        TestAssert.Equal("4,5,4,5", string.Join(',', numbered.Paragraphs.SelectMany(paragraph => paragraph.InlineReferences)
+            .Select(reference => reference.DisplayText)));
+        TestAssert.True(ReferenceEquals(inactive, numbered.RelatedStories.Single(story => story.Id == "999")),
+            "The unreferenced story remains readable with its original source identity.");
+        TestAssert.True(DocxPageFootnoteNumbering.HasStableNumberingPages(numbered, CreateLayout(numbered), pages),
+            "The numbered layout preserves the measured active owners and pages.");
+    }
+
     public static void DocxPageFootnoteNumbersRenderLabelsAndDistinctDestinationsTogether()
     {
         foreach (OoxPdfDocxMarkupGeometryMode geometry in new[] { OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup })

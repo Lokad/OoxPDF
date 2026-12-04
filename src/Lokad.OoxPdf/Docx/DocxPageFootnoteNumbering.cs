@@ -10,14 +10,18 @@ internal static class DocxPageFootnoteNumbering
     internal static bool IsEligibleDocument(DocxDocument document, bool includeContinuousRestart = false)
     {
         return DocxPlainBodyFrame.IsEligible(document) &&
-            HasEligibleNoteSettingsAndStories(document, includeContinuousRestart);
+            HasEligibleNoteSettings(document, includeContinuousRestart) &&
+            document.RelatedStories.All(IsPlainFootnoteStory);
     }
 
     // Numbering owns measured marker/note pages. Font and leading purposes keep
     // their existing plain-body admission through IsEligibleDocument above.
     private static bool IsEligibleInlineNumberingDocument(DocxDocument document, CancellationToken token) =>
         DocxPlainBodyFrame.HasKnownBodyFrame(document) &&
-        HasEligibleNoteSettingsAndStories(document, includeContinuousRestart: false) &&
+        HasEligibleNoteSettings(document, includeContinuousRestart: false) &&
+        // Check the content of normal notes when their physical owners are known.
+        document.RelatedStories.All(story => story.Kind == DocxRelatedStoryKind.Footnote &&
+            (story.IsNormalStoryType || IsPlainFootnoteStory(story))) &&
         document.BodyElements.Count != 0 && HasNumberingSourceElements(document.BodyElements, token) &&
         DocxBlockTraversal.EnumerateBodyParagraphs(document).All(paragraph => DocxPlainBodyFrame.IsPlainParagraph(paragraph) ||
             paragraph.InlineContent is not null && DocxInlineContent.HasSupportedSourceOwner(paragraph, token: token));
@@ -50,7 +54,7 @@ internal static class DocxPageFootnoteNumbering
         return true;
     }
 
-    private static bool HasEligibleNoteSettingsAndStories(DocxDocument document, bool includeContinuousRestart)
+    private static bool HasEligibleNoteSettings(DocxDocument document, bool includeContinuousRestart)
     {
         if (document.FinalSectionBreak is null || !document.Settings.FootnoteReferenceSettings.HasKnownNumberRestart) return false;
         var settings = document.FinalSectionBreak.PageSettings.FootnoteReferenceSettings;
@@ -58,10 +62,12 @@ internal static class DocxPageFootnoteNumbering
                 settings.NumberRestartValue is "continuous" or "eachSect") &&
             settings.EffectiveNumberFormat is null or "decimal" or "decimalZero" &&
             (settings.NumberStartValue is null || settings.HasSupportedNumberStart) &&
-            settings.PlacesSectionFootnotesAtPageBottom &&
-            document.RelatedStories.All(s => s.Kind == DocxRelatedStoryKind.Footnote &&
-                s.FloatingDrawings.Count == 0 && s.Tables.Count == 0 && s.Paragraphs.All(DocxPlainBodyFrame.IsPlainParagraph));
+            settings.PlacesSectionFootnotesAtPageBottom;
     }
+
+    private static bool IsPlainFootnoteStory(DocxRelatedStory story) =>
+        story.Kind == DocxRelatedStoryKind.Footnote && story.FloatingDrawings.Count == 0 && story.Tables.Count == 0 &&
+        story.Paragraphs.All(DocxPlainBodyFrame.IsPlainParagraph);
 
     internal static bool TryCreateDocument(DocxDocument source, DocxLayout layout,
         out DocxDocument numbered, out IReadOnlyDictionary<string, int> referencePages, bool allowWrappedBody = false,
@@ -245,7 +251,9 @@ internal static class DocxPageFootnoteNumbering
             }
             foreach (var note in page.PlacedRelatedStories.Where(n => n.StoryLayout.Story.IsNormalStoryType))
             {
-                if (note.StoryLayout.Story.Kind != DocxRelatedStoryKind.Footnote || note.StoryLayout.Story.Id is not { } id) return false;
+                var story = note.StoryLayout.Story;
+                if (story.Kind != DocxRelatedStoryKind.Footnote || story.Id is not { } id ||
+                    forNumbering && !IsPlainFootnoteStory(story)) return false;
                 if (!notes.TryGetValue(id, out var places)) notes.Add(id, places = []);
                 places.Add((i + 1, note));
             }
