@@ -60,6 +60,9 @@ internal readonly record struct PptxSceneBackground(
         GradientFill is null && !HasUnsupportedGradient && !HasUnsupportedStyleReference && (!HasFill || Alpha == 1d)
             ? new PptxSceneFillStyle(true, SolidOrWhiteColor, 1d)
             : null;
+    public PptxSceneGradientFill? OpaqueShapeGradient =>
+        GradientFill is { HasGradient: true, HasUnsupportedGradient: false } gradient &&
+        gradient.Stops.All(stop => stop.Alpha == 1d) ? gradient : null;
 }
 
 // Scene creation and image preparation validate kind/payload combinations through

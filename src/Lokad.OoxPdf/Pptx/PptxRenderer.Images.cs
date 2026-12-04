@@ -94,7 +94,7 @@ internal sealed partial class PptxRenderer
         }
 
         string preset = geometry.Preset;
-        bool supportedGeometry = !geometry.HasCustomGeometry && CanRenderPictureFillPreset(preset);
+        bool supportedGeometry = !geometry.HasCustomGeometry && CanClipPresetFill(preset);
         if (!supportedGeometry)
         {
             diagnosticSink?.Invoke(new OoxPdfDiagnostic("PPTX_PICTURE_GEOMETRY_UNSUPPORTED", OoxPdfSeverity.Warning,
@@ -679,7 +679,7 @@ internal sealed partial class PptxRenderer
         return result.Image is { } image ? new PdfImageResource("Im" + imageIndex++, image) : null;
     }
 
-    private static bool CanRenderPictureFillPreset(string preset)
+    private static bool CanClipPresetFill(string preset)
     {
         return preset is "rect" or "ellipse" or "roundRect" or "heart" || HasPresetPolygonContour(preset);
     }

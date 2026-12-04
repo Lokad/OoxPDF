@@ -81,7 +81,8 @@ internal sealed partial class PptxRenderer
         Dictionary<string, RasterPicture>? imageCache,
         ref int imageIndex,
         CancellationToken cancellationToken,
-        PptxSceneFillStyle? backgroundFill)
+        PptxSceneFillStyle? backgroundFill,
+        PptxSceneGradientFill? backgroundGradient)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (shape.Shape is null || shape.Source.Element(PresentationNamespace + "spPr") is not { } properties)
@@ -122,6 +123,7 @@ internal sealed partial class PptxRenderer
             shape.Shape.CustomGeometry,
             backgroundFill ?? shape.Shape.Fill,
             gradient,
+            backgroundGradient is not null ? ToGradientFill(backgroundGradient) : null,
             backgroundFill is null ? shape.Shape.PatternFill : default,
             backgroundFill is null ? ToShapePictureFill(shape.Shape.PictureFill) : null,
             ToGlow(shape.Shape.Glow),
@@ -152,6 +154,7 @@ internal sealed partial class PptxRenderer
         PptxSceneCustomGeometry? customGeometryOverride,
         PptxSceneFillStyle fillStyle,
         GradientFill? gradientFillOverride,
+        GradientFill? backgroundGradient,
         PptxScenePatternFill patternFill,
         ShapePictureFill? pictureFillOverride,
         Glow? glowOverride,
@@ -185,11 +188,21 @@ internal sealed partial class PptxRenderer
         int? lineCap = line.Cap;
         int? lineJoin = line.Join;
         PptxSceneCustomGeometry? sceneCustomGeometry = customGeometryOverride is { HasGeometry: true } ? customGeometryOverride : null;
+        PptxSceneCustomPath? customGradientPath = null;
+        if (sceneCustomGeometry is not null && (gradientFill is not null || backgroundGradient is not null))
+        {
+            if (!TryResolveCustomShapeFillPath(sceneCustomGeometry, out customGradientPath, requireNormalFill: true))
+                customGradientPath = null;
+        }
+        bool usesSlideGradient = backgroundGradient is not null &&
+            (sceneCustomGeometry is null ? CanClipPresetFill(preset) : customGradientPath is not null);
+        if (usesSlideGradient)
+            gradientFill = backgroundGradient;
         PptxSceneCustomPath? customPictureMask = null;
         PdfImageResource? pictureResource = null;
-        if (images is not null && pictureFillOverride is { } pictureFill &&
+        if (!usesSlideGradient && images is not null && pictureFillOverride is { } pictureFill &&
             (sceneCustomGeometry is null
-                ? CanRenderPictureFillPreset(preset)
+                ? CanClipPresetFill(preset)
                 : TryResolveCustomShapeFillPath(sceneCustomGeometry, out customPictureMask) && customPictureMask is not null))
         {
             pictureResource = PrepareShapePictureFill(pictureFill, diagnosticSink, slideIndex, imageCache, ref imageIndex, cancellationToken);
@@ -231,13 +244,11 @@ internal sealed partial class PptxRenderer
         {
             bool paintSolidFill = hasFill;
             bool paintedGradient = false;
-            if (gradientFill is not null &&
-                TryResolveCustomShapeFillPath(sceneCustomGeometry, out var gradientPath, requireNormalFill: true) &&
-                gradientPath is not null)
+            if (gradientFill is not null && customGradientPath is not null)
             {
                 graphics.SaveState();
-                ClipToCustomShape(graphics, sceneCustomGeometry, gradientPath, x, y, width, height);
-                DrawLinearGradientFill(graphics, gradientFill, x, y, width, height);
+                ClipToCustomShape(graphics, sceneCustomGeometry, customGradientPath, x, y, width, height);
+                DrawShapeGradient(gradientFill);
                 graphics.RestoreState();
                 paintSolidFill = false;
                 paintedGradient = true;
@@ -484,7 +495,7 @@ internal sealed partial class PptxRenderer
             graphics.SaveState();
             ClipToPresetShape(graphics, preset, x, y, width, height, presetAdjustments);
 
-            DrawLinearGradientFill(graphics, gradientFill, x, y, width, height);
+            DrawShapeGradient(gradientFill);
 
             graphics.RestoreState();
         }
@@ -622,6 +633,25 @@ internal sealed partial class PptxRenderer
         }
 
         return strokedFrame ? CollapsedStrokeLinkBounds(cap: null) : null;
+
+        void DrawShapeGradient(GradientFill gradient)
+        {
+            if (!usesSlideGradient)
+            {
+                DrawLinearGradientFill(graphics, gradient, x, y, width, height);
+                return;
+            }
+
+            if (transformed)
+            {
+                // The clip already follows the shape. Restore the slide basis
+                // for the shading by inverting the shape's turn and reflection.
+                var (a, b, c, d, e, f) = ShapeTransformMatrix(x, y, width, height, bounds);
+                graphics.Transform(a, c, b, d, -a * e - b * f, -c * e - d * f);
+            }
+
+            DrawLinearGradientFill(graphics, gradient, 0d, 0d, document.SlideWidthPoints, document.SlideHeightPoints);
+        }
 
         PdfRectangle? CollapsedStrokeLinkBounds(int? cap)
         {

@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Pdf;
@@ -135,6 +136,90 @@ internal static class PptxMasterThemeTests
         static XElement SolidFill(string rgb, int? alpha = null) =>
             new(A + "solidFill", new XElement(A + "srgbClr", new XAttribute("val", rgb),
                 alpha is int value ? new XElement(A + "alpha", new XAttribute("val", value)) : null));
+    }
+
+    public static void PptxBackgroundShapeSamplesOpaqueGradientInPhysicalSlideFrame()
+    {
+        const string inputHash = "97E1D189E87DB1CA22050F581413C7E0CA503CF00D74F35EF20D2D941CCE5B3E";
+        var source = ReadParts(Case("pptx-ladder-12-gradient-diagnostic.pptx"), inputHash);
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        var expectedClip = new PdfRectangle(216d, 324d, 144d, 72d);
+
+        var unselected = Render(useBackground: false, transformed: false);
+        TestAssert.Equal(1, ReadShadings(unselected).Length);
+        TestAssert.Contains("1 0 1 rg", unselected.Content);
+        foreach (bool transformed in new[] { false, true })
+        {
+            var page = Render(useBackground: true, transformed);
+            var shades = ReadShadings(page);
+            TestAssert.Equal(2, shades.Length);
+            int underlay = page.Content.IndexOf("1 0 1 rg", StringComparison.Ordinal);
+            TestAssert.True(shades[0].ContentOffset < underlay && underlay < shades[1].ContentOffset,
+                "The background fill in the shape must cover the intervening opaque rectangle.");
+            TestAssert.Equal(new PdfRectangle(0d, 0d, page.Width, page.Height), shades[0].Clip);
+            TestAssert.Equal(expectedClip, shades[1].Clip);
+
+            foreach (var shade in shades)
+            {
+                string resourceName = shade.Block[1..shade.Block.IndexOf(' ')];
+                var axial = TestAssert.NotNull(page.Shadings.Single(entry => entry.ResourceName == resourceName).Shading as PdfAxialShading);
+                TestAssert.True(axial.Stops.SequenceEqual([
+                    new PdfShadingStop(0d, 0x2F, 0x80, 0xED), new PdfShadingStop(1d, 0x27, 0xAE, 0x60)]),
+                    "Both paints preserve the authored slide colors and stop order.");
+                var start = Vector2.Transform(new((float)axial.X0, (float)axial.Y0), shade.Transform);
+                var end = Vector2.Transform(new((float)axial.X1, (float)axial.Y1), shade.Transform);
+                TestAssert.True(Vector2.Distance(new((float)page.Width / 2f, (float)page.Height), start) < .001f,
+                    "The first stop remains at the top center of the physical slide.");
+                TestAssert.True(Vector2.Distance(new((float)page.Width / 2f, 0f), end) < .001f,
+                    "The rotation or reflection changes the shape clip, while the slide gradient keeps its physical axis.");
+            }
+        }
+
+        static DocxNoteClippingTests.PhysicalPaintFrame[] ReadShadings(PdfPage page) =>
+            DocxNoteClippingTests.ReadPhysicalPaintFrames(page, includeShadings: true)
+                .Where(frame => frame.Block.EndsWith(" sh", StringComparison.Ordinal)).ToArray();
+
+        PdfPage Render(bool useBackground, bool transformed)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            Edit(parts, "ppt/slides/slide1.xml", slide =>
+            {
+                XElement common = slide.Root!.Element(P + "cSld")!;
+                XElement shape = common.Descendants(P + "sp").Single();
+                XElement properties = shape.Element(P + "spPr")!;
+                XElement gradient = properties.Element(A + "gradFill")!;
+                common.Element(P + "bg")?.Remove();
+                common.AddFirst(new XElement(P + "bg", new XElement(P + "bgPr", new XElement(gradient))));
+                gradient.ReplaceWith(new XElement(A + "noFill"));
+                shape.SetAttributeValue("useBgFill", useBackground ? "1" : "0");
+                properties.Element(A + "xfrm")!.ReplaceWith(transformed
+                    ? Frame(252, 108, 72, 144, transformed: true)
+                    : Frame(216, 144, 144, 72));
+
+                var underlay = new XElement(shape);
+                underlay.Attribute("useBgFill")!.Remove();
+                underlay.Descendants(P + "cNvPr").Single().SetAttributeValue("id", 3);
+                XElement underlayProperties = underlay.Element(P + "spPr")!;
+                underlayProperties.Element(A + "xfrm")!.ReplaceWith(Frame(72, 72, 504, 288));
+                underlayProperties.Element(A + "noFill")!.ReplaceWith(
+                    new XElement(A + "solidFill", new XElement(A + "srgbClr", new XAttribute("val", "FF00FF"))));
+                shape.AddBeforeSelf(underlay);
+            });
+            PdfPage? output = null;
+            WithDeck(parts, (document, package) => output = new PptxRenderer(fonts)
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single());
+            PdfPage page = output ?? throw new InvalidOperationException("Expected the gradient background slide to render.");
+            PdfContentValidator.ValidatePage(page, 0, default);
+            TestAssert.Contains("72 180 504 288 re f*", page.Content);
+            return page;
+        }
+
+        static XElement Frame(int x, int y, int width, int height, bool transformed = false) =>
+            new(A + "xfrm",
+                transformed ? new XAttribute("rot", 5400000) : null,
+                transformed ? new XAttribute("flipH", "1") : null,
+                new XElement(A + "off", new XAttribute("x", x * 12700), new XAttribute("y", y * 12700)),
+                new XElement(A + "ext", new XAttribute("cx", width * 12700), new XAttribute("cy", height * 12700)));
     }
 
     public static void PptxMasterThemesShareActualPartsAndKeepFallbacks()

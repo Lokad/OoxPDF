@@ -72,7 +72,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   frame. Local and inherited paint follow slide, layout, master and group
   ownership. An explicit no-fill clears inherited solid backing. Supported
   quarter- and half-turn fills can keep their authored orientation inside a
-  rotating shape mask.
+  rotating shape mask. A shape requesting the slide background can sample
+  its opaque solid or supported linear gradient at the shape's slide position.
 - Direct run clicks take precedence over defaults authored in the same paragraph.
   First, Previous, Next and Last Slide actions use emitted pages. Numbered links
   use authored numbers, including gaps for hidden slides. Slide-number fields

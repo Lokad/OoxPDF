@@ -160,11 +160,11 @@ internal sealed partial class PptxRenderer
             case PptxSceneNodeKind.Shape:
                 if (ShouldRenderSceneNode(node, renderPlaceholders))
                 {
-                    PptxSceneFillStyle? backgroundFill = node.Shape is { UsesSlideBackgroundFill: true }
-                        ? context.Background.OpaqueShapeFill
-                        : null;
-                    var shapeLinkBounds = backgroundFill is not null || HasDrawableShape()
-                        ? PaintClippedShape(ref imageIndex, backgroundFill)
+                    PptxSceneBackground? background = node.Shape is { UsesSlideBackgroundFill: true } ? context.Background : null;
+                    PptxSceneFillStyle? backgroundFill = background?.OpaqueShapeFill;
+                    PptxSceneGradientFill? backgroundGradient = background?.OpaqueShapeGradient;
+                    var shapeLinkBounds = backgroundFill is not null || backgroundGradient is not null || HasDrawableShape()
+                        ? PaintClippedShape(ref imageIndex, backgroundFill, backgroundGradient)
                         : null;
 
                     // Node-level links go first so run-level links sit above them.
@@ -216,7 +216,8 @@ internal sealed partial class PptxRenderer
 
         }
 
-        PdfRectangle? PaintClippedShape(ref int nextImageIndex, PptxSceneFillStyle? backgroundFill = null)
+        PdfRectangle? PaintClippedShape(ref int nextImageIndex, PptxSceneFillStyle? backgroundFill = null,
+            PptxSceneGradientFill? backgroundGradient = null)
         {
             BeginSlideNodeClip(context, graphics);
             PdfRectangle? linkBounds = RenderShape(
@@ -228,7 +229,8 @@ internal sealed partial class PptxRenderer
                 context.ImageCache,
                 ref nextImageIndex,
                 cancellationToken,
-                backgroundFill);
+                backgroundFill,
+                backgroundGradient);
             EndSlideNodeClip(graphics);
             return linkBounds;
         }

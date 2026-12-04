@@ -197,7 +197,7 @@ internal sealed partial class PptxRenderer
         return shape is { PictureFill.HasPicture: true } &&
             (shape.CustomGeometry.HasGeometry
                 ? !TryResolveCustomShapeFillPath(shape.CustomGeometry, out _)
-                : !CanRenderPictureFillPreset(shape.Preset));
+                : !CanClipPresetFill(shape.Preset));
     }
 
     private static IEnumerable<PptxSceneChartShapeStyle> EnumerateChartShapeStyles(PptxSceneChart chart)

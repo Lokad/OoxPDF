@@ -74,16 +74,18 @@ internal static partial class DocxNoteClippingTests
         public bool? VisibleTextPaint { get; init; }
     }
 
-    // Read only generated q/Q, rectangle clips/strokes, matrices and text/image paints for these
+    // Read only generated q/Q, rectangle clips/strokes, matrices and text/image/shading paints for these
     // fixtures. CID decoding stays in the existing glyph-show reader; standard
     // affine matrices map clips and glyph ink into physical page coordinates.
-    internal static IEnumerable<PhysicalPaintFrame> ReadPhysicalPaintFrames(PdfPage page, bool includeVisibleFills = false)
+    internal static IEnumerable<PhysicalPaintFrame> ReadPhysicalPaintFrames(PdfPage page, bool includeVisibleFills = false,
+        bool includeShadings = false)
     {
         const string number = @"[-+\d.eE]+";
         string rectangle = number + @"(?: " + number + @"){3}";
         const string paintPattern = @"(?m)^(?:(?<state>/\S+) gs|(?<mode>[0-7]) Tr)\r?$";
         string fills = includeVisibleFills ? "|(?<fill>" + rectangle + @" re f)" : "";
-        string pattern = @"(?m)^(?:(?<save>q)|(?<restore>Q)|(?<clip>" + rectangle + @") re W\*? n|(?<matrix>" + number + @"(?: " + number + @"){5}) cm|(?<state>/\S+) gs|(?<mode>[0-7]) Tr|(?<text>BT)|(?<image>/[A-Za-z0-9_]+ Do)|(?<stroke>" + rectangle + @" re S)" + fills + @")\r?$";
+        string shadings = includeShadings ? @"|/[A-Za-z0-9_]+ sh" : "";
+        string pattern = @"(?m)^(?:(?<save>q)|(?<restore>Q)|(?<clip>" + rectangle + @") re W\*? n|(?<matrix>" + number + @"(?: " + number + @"){5}) cm|(?<state>/\S+) gs|(?<mode>[0-7]) Tr|(?<text>BT)|(?<image>/[A-Za-z0-9_]+ Do)|(?<stroke>" + rectangle + @" re S)" + fills + shadings + @")\r?$";
         var saved = new Stack<(PdfRectangle Clip, Matrix3x2 Transform, (bool? FillVisible, bool Mask, int Mode) Paint)>();
         var clip = new PdfRectangle(0d, 0d, page.Width, page.Height);
         var transform = Matrix3x2.Identity;
