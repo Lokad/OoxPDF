@@ -41,7 +41,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   width, indent and layout to a standalone table. Supported rows and nested
   tables continue at measured boundaries. A height without a rule is a minimum.
   Eligible oversized body rows can continue under their declared exact or minimum
-  rule. Unsplittable exact rows can extend below the page.
+  rule. In a multicolumn body, an oversized declared kept row with overflowing
+  content can start on the next physical page. Its overflow can be clipped.
 - Pictures and links follow the supported placed frame. Fitting child tables and
   text boxes can stay together. Eligible oversized objects can continue at
   measured boundaries. Unmeasured or overlapping fragments use layout fallbacks.
@@ -77,6 +78,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   its opaque solid or supported linear gradient at the shape's slide position.
   A shape inheriting a supported linear gradient clips the paint to its own
   contour while the gradient spans the group frame.
+- A direct non-placeholder outline without a style owner uses mapped `bg1`
+  when its fill is omitted. A zero width paints a hairline. An omitted width
+  uses 0.75 points. An explicit no-fill suppresses the outline.
 - Direct run clicks take precedence over defaults authored in the same paragraph.
   First, Previous, Next and Last Slide actions use emitted pages. Numbered links
   use authored numbers, including gaps for hidden slides. Slide-number fields
@@ -113,9 +117,11 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   SVG recoloring preserves the original paint with
   `PPTX_UNSUPPORTED_IMAGE_RECOLOR`. Raster recoloring remains available.
 
-Known gaps include partially clipped compressed equations in cells, displacement
-on some custom-paper Review pages, exact-height and overflowing picture or table
-crops, note fragmentation and some long, top or manual legend placements. Some
+Compressed equations in automatic-height cells can lose part of a glyph.
+Overwide fixed tables can place a picture wholly outside the page, with a
+clipping diagnostic for supported inline raster pictures. Other known gaps
+include exact-height clipping, displacement on some custom-paper Review pages,
+note fragmentation and some long, top or manual legend placements. Some
 readable DOCX documents still fail the strict image comparisons.
 
 Office application-view calibration is unfinished. Retained Office exports,
