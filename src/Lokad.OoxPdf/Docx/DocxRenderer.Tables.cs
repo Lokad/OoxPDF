@@ -212,13 +212,13 @@ internal sealed partial class DocxRenderer
         double? checkBelow = bodyPartName is not null && diagnosticSink is not null &&
             row.FragmentCount == 1 && !row.IsRepeatedHeader && geometryRow.Y < navigation.Viewport.Y
             ? navigation.Viewport.Y : null;
-        bool checkHorizontalClip = bodyPartName is not null && diagnosticSink is not null && !row.IsRepeatedHeader;
+        bool checkClippedRow = bodyPartName is not null && diagnosticSink is not null && !row.IsRepeatedHeader;
         void ReportClippedRow(string message)
         {
             diagnosticSink!(new OoxPdfDiagnostic("DOCX_CLIPPED_BODY_TABLE_ROW", OoxPdfSeverity.Warning, message,
                 bodyPartName, PageIndex: pageNumber.Physical, Feature: "body table row", Fallback: "Clipped"));
             checkBelow = null;
-            checkHorizontalClip = false;
+            checkClippedRow = false;
         }
         foreach (DocxTableCellLayout cellLayout in geometryRow.Cells)
         {
@@ -302,18 +302,23 @@ internal sealed partial class DocxRenderer
                 RenderParagraphBackgrounds(cellLayout.TextLines.Cast<DocxLayoutItem>().Concat(cellLayout.InlineImages), graphics, markupContext, cancellationToken);
                 var viewport = navigation.Viewport;
                 bool overhangsPaper = clip.X < viewport.X || clip.X + clip.Width > viewport.X + viewport.Width;
-                MathRulePageClip? ruleClip = checkHorizontalClip && overhangsPaper && cellLayout.VisualOwnership == DocxTableCellVisualOwnership.OwnCell
-                    ? new(viewport, clip) : null;
+                bool checkOffPageRules = overhangsPaper && cellLayout.VisualOwnership == DocxTableCellVisualOwnership.OwnCell;
+                bool checkCellGlyphs = ownsCompleteCell && row.DeclaredHeightPoints is null && (row.HeightRuleValue is null or "auto");
+                MathTableClip? mathClip = null;
                 foreach (DocxTextLineLayout line in cellLayout.TextLines)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (checkClippedRow && mathClip is null && (checkOffPageRules || checkCellGlyphs) &&
+                        (line.Math is not null || line.InlineMath.Count != 0))
+                        mathClip = new(viewport, cellViewport, checkOffPageRules, checkCellGlyphs);
                     bool inkBelow = RenderTextLine(line, graphics, fontResources, markupContext, pageNumber, pageCount,
-                        cancellationToken, cellBackground, checkBelow, ruleClip);
-                    if (inkBelow || ruleClip is { HasOffPageRule: true })
+                        cancellationToken, cellBackground, checkBelow, mathClip);
+                    if (inkBelow || mathClip is { HasOffPageRule: true } or { HasClippedCellGlyph: true })
                     {
                         ReportClippedRow(inkBelow ? "An unsplit body table row places text below the PDF page." :
-                            "A body table row places an equation rule outside the PDF page horizontally.");
-                        ruleClip = null;
+                            mathClip!.HasOffPageRule ? "A body table row places an equation rule outside the PDF page horizontally." :
+                            "An automatic body table row clips equation glyphs vertically at the cell boundary.");
+                        mathClip = null;
                     }
                 }
 
@@ -325,7 +330,7 @@ internal sealed partial class DocxRenderer
                     int previousImages = pageImages.Count;
                     PdfRectangle? emitted = RenderInlineImage(placedImage, graphics, pageImages, diagnosticSink, cancellationToken,
                         imageCache, ref imageIndex, fontResources, markupContext, cellNavigation);
-                    if (checkHorizontalClip && overhangsPaper && ownsCompleteCell && pageImages.Count > previousImages &&
+                    if (checkClippedRow && overhangsPaper && ownsCompleteCell && pageImages.Count > previousImages &&
                         emitted is { } frame && HasOrdinaryRasterFrame(placedImage.Image))
                     {
                         PdfRectangle writtenFrame = ResolveWrittenRectangle(frame);

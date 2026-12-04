@@ -1305,11 +1305,13 @@
   ],
   "docx-compressed-display-math-portable": [
     "DocxCompressedDisplayMathRetainsSourceGlyphsAcrossPresets",
+    "DocxCompressedAutomaticCellMathReportsOccupiedInkClipping",
     "MathFontCompressedAutomaticSpacingRetainsInkAndRejectsInvalidSlots"
   ],
   "docx-compressed-display-math": [
     "DocxNativeCompressedDisplayMathMatchesRetainedWordContentAndBaselines",
     "DocxCompressedDisplayMathRetainsSourceGlyphsAcrossPresets",
+    "DocxCompressedAutomaticCellMathReportsOccupiedInkClipping",
     "MathFontCompressedAutomaticSpacingRetainsInkAndRejectsInvalidSlots",
     "DocxInlineCompositionDisplaySlotsRetainResolvedAutomaticSpacingDefaults",
     "DocxInlineCompositionMinimumLineSlotOwnsLeadingAndRetainsSpacingFallbacks",

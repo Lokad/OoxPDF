@@ -605,13 +605,13 @@ internal sealed partial class DocxRenderer
         CancellationToken cancellationToken,
         RgbColor? background = null,
         double? checkBelow = null,
-        MathRulePageClip? ruleClip = null)
+        MathTableClip? mathClip = null)
     {
         if (DocxInlineLineGeometry.IsNonPaintingSourceCarrier(line)) return false;
         background = ResolveParagraphBackground(line, background);
         if (line.Math is { } math && !line.IsInlineMath)
         {
-            PaintMath(math, line.X, line.BaselineY, line.MathScale, graphics, markupContext, cancellationToken, background, ruleClip);
+            PaintMath(math, line.X, line.BaselineY, line.MathScale, graphics, markupContext, cancellationToken, background, mathClip);
             return false;
         }
         RenderMarkupIndicators(line, graphics, fontResources, markupContext, pageNumber, pageCount, cancellationToken);
@@ -635,12 +635,12 @@ internal sealed partial class DocxRenderer
         }
         if (line.IsInlineMath && line.Math is { } inlineMath)
             PaintMath(inlineMath, line.X + line.InlineMathOffsetX, line.BaselineY, line.MathScale,
-                graphics, markupContext, cancellationToken, background, ruleClip);
+                graphics, markupContext, cancellationToken, background, mathClip);
         foreach (var placement in line.InlineMath)
         {
             cancellationToken.ThrowIfCancellationRequested();
             PaintMath(placement.Math, line.X + placement.OffsetX, line.BaselineY, line.MathScale,
-                graphics, markupContext, cancellationToken, background, ruleClip);
+                graphics, markupContext, cancellationToken, background, mathClip);
         }
         return hasInkBelow;
     }

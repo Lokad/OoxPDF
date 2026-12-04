@@ -145,7 +145,7 @@ internal sealed partial class DocxRenderer
 
     private static void PaintMath(DocxPreparedMathParagraph math, double x, double baseline, double scale,
         PdfGraphicsBuilder graphics, DocxMarkupContext context, CancellationToken token, RgbColor? background = null,
-        MathRulePageClip? ruleClip = null)
+        MathTableClip? mathClip = null)
     {
         token.ThrowIfCancellationRequested();
         double paintX = x + ResolveTextEmissionXOffset(context);
@@ -159,27 +159,33 @@ internal sealed partial class DocxRenderer
             revisionInk = CreateMathRevisionInk(math.Equation.Revision, context, automaticColor);
         DocxMathBoxPainter.Paint(math.Box, graphics, 0d, 0d, token, revisionInk, automaticColor);
         graphics.RestoreState();
-        ruleClip?.Observe(math.Box.Rules, paintX, paintY, scale, token);
+        mathClip?.Observe(math.Box, paintX, paintY, scale, token);
     }
 
-    private sealed class MathRulePageClip(PdfRectangle page, DocxTableCellClipSnapshot cell)
+    private sealed class MathTableClip(PdfRectangle page, PdfRectangle cell, bool checkOffPageRules, bool checkCellGlyphs)
     {
         public bool HasOffPageRule { get; private set; }
+        public bool HasClippedCellGlyph { get; private set; }
 
-        public void Observe(IReadOnlyList<DocxMathRulePlacement> rules, double x, double y, double scale, CancellationToken token)
+        public void Observe(DocxMathBox box, double x, double y, double scale, CancellationToken token)
         {
-            if (HasOffPageRule || rules.Count == 0) return;
+            bool observeRules = checkOffPageRules && !HasOffPageRule && box.Rules.Count != 0;
+            bool observeGlyphs = checkCellGlyphs && !HasClippedCellGlyph && box.Glyphs.Count != 0;
+            if (!observeRules && !observeGlyphs) return;
 
-            // Compare the coordinates actually written by Transform, ClipRectangle and FillRectangle.
+            // Use the rounded transform and rectangle written to the PDF.
             scale = double.Parse(PdfDocumentWriter.FormatNumber(scale, PdfGraphicsBuilder.TransformCoefficientFormat),
                 CultureInfo.InvariantCulture);
             if (scale <= 0d) return;
-            x = WrittenPoint(x);
             y = WrittenPoint(y);
-            PdfRectangle writtenCell = ResolveWrittenRectangle(new PdfRectangle(cell.X, cell.Y, cell.Width, cell.Height));
-            PdfRectangle writtenPage = ResolveWrittenRectangle(page);
+            PdfRectangle writtenCell = ResolveWrittenRectangle(cell);
+            if (observeGlyphs)
+                HasClippedCellGlyph = HasGlyphOutsideCell(box.Glyphs, writtenCell, y, scale, token);
+            if (!observeRules) return;
 
-            foreach (var rule in rules)
+            x = WrittenPoint(x);
+            PdfRectangle writtenPage = ResolveWrittenRectangle(page);
+            foreach (var rule in box.Rules)
             {
                 token.ThrowIfCancellationRequested();
                 double width = WrittenPoint(rule.Width) * scale;
@@ -193,6 +199,43 @@ internal sealed partial class DocxRenderer
                     return;
                 }
             }
+        }
+
+        private static bool HasGlyphOutsideCell(IReadOnlyList<DocxMathGlyphPlacement> glyphs, PdfRectangle cell,
+            double y, double scale, CancellationToken token)
+        {
+            double top = cell.Y + cell.Height;
+            foreach (var glyph in glyphs)
+            {
+                token.ThrowIfCancellationRequested();
+                var font = glyph.Font.Font.Font;
+                double fontScale = WrittenPoint(glyph.FontSize) * scale / font.UnitsPerEm;
+                if (fontScale <= 0d) continue;
+
+                // Shear changes X only and moves the written baseline into its own transform.
+                double transformY = glyph.TextShear == 0d ? 0d : WrittenPoint(glyph.BaselineY);
+                double textY = glyph.TextShear == 0d ? glyph.BaselineY : 0d;
+                if (glyph.AssemblyParts.Count == 0)
+                {
+                    if (ClipsGlyph(glyph.OriginalGlyph, textY)) return true;
+                }
+                else foreach (var part in glyph.AssemblyParts)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (ClipsGlyph(part.OriginalGlyph, textY + part.BaselineY)) return true;
+                }
+
+                bool ClipsGlyph(ushort original, double offset)
+                {
+                    if (!font.TryGetGlyphBounds(original, out var ink) || ink.YMin >= ink.YMax || ink.XMin >= ink.XMax)
+                        return false;
+                    double baseline = y + (transformY + WrittenPoint(offset)) * scale;
+                    const double pointPrecision = .001d;
+                    return baseline + ink.YMin * fontScale < cell.Y - pointPrecision ||
+                        baseline + ink.YMax * fontScale > top + pointPrecision;
+                }
+            }
+            return false;
         }
     }
 
