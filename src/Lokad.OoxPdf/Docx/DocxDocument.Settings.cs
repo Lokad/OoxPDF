@@ -50,6 +50,10 @@ internal sealed record DocxNoteReferenceSettings(
     internal string? EffectiveNumberFormat => NumberFormatValue == "bullet" ? "decimal" : NumberFormatValue;
     internal bool HasSupportedNumberFormat => EffectiveNumberFormat is
         "decimal" or "decimalZero" or "lowerRoman" or "upperRoman" or "lowerLetter" or "upperLetter";
+
+    // Word uses lowerRoman for endnotes (MS-OE376 §2.1.311).
+    internal static string DefaultNumberFormat(DocxRelatedStoryKind kind) =>
+        kind == DocxRelatedStoryKind.Endnote ? "lowerRoman" : "decimal";
 }
 
 internal sealed record DocxPageSettings(

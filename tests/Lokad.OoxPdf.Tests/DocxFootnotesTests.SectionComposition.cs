@@ -127,6 +127,11 @@ internal static partial class DocxFootnotesTests
                 TestAssert.Equal(1, bulletFormat.Images.Count);
                 AssertPageBreak(Render(noteKind, firstFormat: "decimal", secondFormat: "lowerRoman"));
 
+                string defaultFormat = noteKind == "footnotePr" ? "decimal" : "lowerRoman";
+                var explicitDefault = Render(noteKind, secondFormat: defaultFormat).Single();
+                TestAssert.Equal(baseline.Content, explicitDefault.Content);
+                AssertPageBreak(Render(noteKind, secondFormat: defaultFormat, documentFormat: "upperRoman"));
+
                 AssertPageBreak(Render(noteKind, "eachSect"));
                 AssertPageBreak(Render(noteKind, firstStart: "1", secondStart: "2"));
                 AssertPageBreak(Render(noteKind, firstStart: "1", secondStart: "bad"));
@@ -151,10 +156,10 @@ internal static partial class DocxFootnotesTests
 
             PdfPage[] Render(string? noteKind = null, string? documentRestart = null,
                 string? firstStart = null, string? secondStart = null, string? sectionPosition = null,
-                string? firstFormat = null, string? secondFormat = null)
+                string? firstFormat = null, string? secondFormat = null, string? documentFormat = null)
             {
-                var settings = noteKind is not null && documentRestart is not null
-                    ? new XElement(w + "settings", NoteProperties(noteKind, documentRestart)) : null;
+                var settings = noteKind is not null && (documentRestart is not null || documentFormat is not null)
+                    ? new XElement(w + "settings", NoteProperties(noteKind, documentRestart, format: documentFormat)) : null;
                 var source = ReadComposedSections("nextPage", "nextColumn", "picture", mode,
                     editBody: body =>
                     {

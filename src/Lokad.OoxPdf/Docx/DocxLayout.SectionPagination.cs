@@ -56,19 +56,19 @@ internal sealed partial class DocxLayoutEngine
         HasMatchingSectionPageBox(current, next) &&
         current.ColumnFrames.SequenceEqual(next.ColumnFrames) &&
         HasMatchingSectionNoteSettings(current.PageSettings.FootnoteReferenceSettings,
-            next.PageSettings.FootnoteReferenceSettings, documentSettings.FootnoteReferenceSettings, compareFootnotePlacement: true) &&
+            next.PageSettings.FootnoteReferenceSettings, documentSettings.FootnoteReferenceSettings, DocxRelatedStoryKind.Footnote) &&
         HasMatchingSectionNoteSettings(current.PageSettings.EndnoteReferenceSettings,
-            next.PageSettings.EndnoteReferenceSettings, documentSettings.EndnoteReferenceSettings, compareFootnotePlacement: false) &&
+            next.PageSettings.EndnoteReferenceSettings, documentSettings.EndnoteReferenceSettings, DocxRelatedStoryKind.Endnote) &&
         HasMatchingStaticFrames(current.PageSettings, next.PageSettings, pageNumber, currentSectionFirstPage);
 
     private static bool HasMatchingSectionNoteSettings(DocxNoteReferenceSettings current,
-        DocxNoteReferenceSettings next, DocxNoteReferenceSettings document, bool compareFootnotePlacement)
+        DocxNoteReferenceSettings next, DocxNoteReferenceSettings document, DocxRelatedStoryKind kind)
     {
         if (current.PositionValue != next.PositionValue)
         {
             // Endnote position is document-wide (§17.11.22). For footnotes,
             // the omitted and explicit page-bottom positions agree.
-            if (compareFootnotePlacement &&
+            if (kind == DocxRelatedStoryKind.Footnote &&
                 !(current.PlacesSectionFootnotesAtPageBottom && next.PlacesSectionFootnotesAtPageBottom))
                 return false;
             current = current with { PositionValue = next.PositionValue };
@@ -80,8 +80,15 @@ internal sealed partial class DocxLayoutEngine
             current.HasSupportedNumberStart && current.NumberStart == next.NumberStart)
             current = current with { NumberStartValue = next.NumberStartValue };
 
-        if (current.NumberFormatValue != next.NumberFormatValue && current.EffectiveNumberFormat == next.EffectiveNumberFormat)
-            current = current with { NumberFormatValue = next.NumberFormatValue };
+        if (current.NumberFormatValue != next.NumberFormatValue)
+        {
+            string defaultFormat = DocxNoteReferenceSettings.DefaultNumberFormat(kind);
+            string? documentFormat = document.EffectiveNumberFormat;
+            // The built-in default is equivalent when the document has no distinct format.
+            string? fallback = documentFormat is null || documentFormat == defaultFormat ? defaultFormat : null;
+            if ((current.EffectiveNumberFormat ?? fallback) == (next.EffectiveNumberFormat ?? fallback))
+                current = current with { NumberFormatValue = next.NumberFormatValue };
+        }
 
         if (current == next) return true;
         // An omitted section restart uses the document setting. With the
