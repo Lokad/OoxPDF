@@ -82,7 +82,8 @@ internal sealed partial class PptxRenderer
         ref int imageIndex,
         CancellationToken cancellationToken,
         PptxSceneFillStyle? backgroundFill,
-        PptxSceneGradientFill? backgroundGradient)
+        PptxSceneGradientFill? backgroundGradient,
+        ShapeBounds? groupGradientBounds)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (shape.Shape is null || shape.Source.Element(PresentationNamespace + "spPr") is not { } properties)
@@ -103,10 +104,16 @@ internal sealed partial class PptxRenderer
         }
 
         var sourceGradient = shape.Shape.GradientFill;
-        GradientFill? gradient = backgroundFill is null &&
+        GradientFill? gradient = backgroundFill is null && !shape.Shape.UsesGroupGradientFill &&
             !(shape.Shape.CustomGeometry.HasGeometry && sourceGradient.HasUnsupportedGradient)
             ? ToGradientFill(sourceGradient)
             : null;
+        (GradientFill Fill, ShapeBounds? Owner)? independentGradient = null;
+        if (backgroundGradient is { } slideGradient && ToGradientFill(slideGradient) is { } slideFill)
+            independentGradient = (slideFill, null);
+        else if (backgroundFill is null && shape.Shape.UsesGroupGradientFill && !sourceGradient.HasUnsupportedGradient &&
+            groupGradientBounds is { Width: > 0, Height: > 0 } owner && ToGradientFill(sourceGradient) is { } groupFill)
+            independentGradient = (groupFill, owner);
         return RenderShape(
             context.Document,
             graphics,
@@ -123,7 +130,7 @@ internal sealed partial class PptxRenderer
             shape.Shape.CustomGeometry,
             backgroundFill ?? shape.Shape.Fill,
             gradient,
-            backgroundGradient is not null ? ToGradientFill(backgroundGradient) : null,
+            independentGradient,
             backgroundFill is null ? shape.Shape.PatternFill : default,
             backgroundFill is null ? ToShapePictureFill(shape.Shape.PictureFill) : null,
             ToGlow(shape.Shape.Glow),
@@ -154,7 +161,7 @@ internal sealed partial class PptxRenderer
         PptxSceneCustomGeometry? customGeometryOverride,
         PptxSceneFillStyle fillStyle,
         GradientFill? gradientFillOverride,
-        GradientFill? backgroundGradient,
+        (GradientFill Fill, ShapeBounds? Owner)? independentGradient,
         PptxScenePatternFill patternFill,
         ShapePictureFill? pictureFillOverride,
         Glow? glowOverride,
@@ -189,18 +196,19 @@ internal sealed partial class PptxRenderer
         int? lineJoin = line.Join;
         PptxSceneCustomGeometry? sceneCustomGeometry = customGeometryOverride is { HasGeometry: true } ? customGeometryOverride : null;
         PptxSceneCustomPath? customGradientPath = null;
-        if (sceneCustomGeometry is not null && (gradientFill is not null || backgroundGradient is not null))
+        if (sceneCustomGeometry is not null && (gradientFill is not null || independentGradient is not null))
         {
             if (!TryResolveCustomShapeFillPath(sceneCustomGeometry, out customGradientPath, requireNormalFill: true))
                 customGradientPath = null;
         }
-        bool usesSlideGradient = backgroundGradient is not null &&
-            (sceneCustomGeometry is null ? CanClipPresetFill(preset) : customGradientPath is not null);
-        if (usesSlideGradient)
-            gradientFill = backgroundGradient;
+        var framedGradient = independentGradient.HasValue &&
+            (sceneCustomGeometry is null ? CanClipPresetFill(preset) : customGradientPath is not null)
+            ? independentGradient : null;
+        if (framedGradient is { } framedFill)
+            gradientFill = framedFill.Fill;
         PptxSceneCustomPath? customPictureMask = null;
         PdfImageResource? pictureResource = null;
-        if (!usesSlideGradient && images is not null && pictureFillOverride is { } pictureFill &&
+        if (framedGradient is null && images is not null && pictureFillOverride is { } pictureFill &&
             (sceneCustomGeometry is null
                 ? CanClipPresetFill(preset)
                 : TryResolveCustomShapeFillPath(sceneCustomGeometry, out customPictureMask) && customPictureMask is not null))
@@ -636,7 +644,7 @@ internal sealed partial class PptxRenderer
 
         void DrawShapeGradient(GradientFill gradient)
         {
-            if (!usesSlideGradient)
+            if (framedGradient is not { } framed)
             {
                 DrawLinearGradientFill(graphics, gradient, x, y, width, height);
                 return;
@@ -645,12 +653,24 @@ internal sealed partial class PptxRenderer
             if (transformed)
             {
                 // The clip already follows the shape. Restore the slide basis
-                // for the shading by inverting the shape's turn and reflection.
+                // before applying the shading owner's turn and reflection.
                 var (a, b, c, d, e, f) = ShapeTransformMatrix(x, y, width, height, bounds);
                 graphics.Transform(a, c, b, d, -a * e - b * f, -c * e - d * f);
             }
 
-            DrawLinearGradientFill(graphics, gradient, 0d, 0d, document.SlideWidthPoints, document.SlideHeightPoints);
+            if (framed.Owner is not { } owner)
+            {
+                DrawLinearGradientFill(graphics, gradient, 0d, 0d, document.SlideWidthPoints, document.SlideHeightPoints);
+                return;
+            }
+
+            double ownerX = OoxUnits.EmuToPoints(owner.X);
+            double ownerWidth = OoxUnits.EmuToPoints(owner.Width);
+            double ownerHeight = OoxUnits.EmuToPoints(owner.Height);
+            double ownerY = document.SlideHeightPoints - OoxUnits.EmuToPoints(owner.Y) - ownerHeight;
+            if (owner.RotationDegrees != 0d || owner.FlipHorizontal || owner.FlipVertical)
+                ApplyShapeTransform(graphics, ownerX, ownerY, ownerWidth, ownerHeight, owner);
+            DrawLinearGradientFill(graphics, gradient, ownerX, ownerY, ownerWidth, ownerHeight);
         }
 
         PdfRectangle? CollapsedStrokeLinkBounds(int? cap)

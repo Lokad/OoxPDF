@@ -74,6 +74,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   quarter- and half-turn fills can keep their authored orientation inside a
   rotating shape mask. A shape requesting the slide background can sample
   its opaque solid or supported linear gradient at the shape's slide position.
+  A shape inheriting a supported linear gradient clips the paint to its own
+  contour while the gradient spans the group frame.
 - Direct run clicks take precedence over defaults authored in the same paragraph.
   First, Previous, Next and Last Slide actions use emitted pages. Numbered links
   use authored numbers, including gaps for hidden slides. Slide-number fields

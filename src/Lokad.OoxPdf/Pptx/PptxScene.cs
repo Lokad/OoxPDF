@@ -490,7 +490,8 @@ internal sealed partial class PptxSceneBuilder
             ReadPresetAdjustments(shapeProperties),
             shapeProperties?.Element(DrawingNamespace + "custGeom") is not null)
         {
-            BackingFill = TryReadShapeFill(shapeProperties, theme, colorMap, default, out RgbColor color, out double alpha)
+            BackingFill = TryReadShapeFill(shapeProperties, ReadInheritedGroupFill(shapeProperties), theme, colorMap, default,
+                out RgbColor color, out double alpha)
                 ? new PptxSceneFillStyle(true, color, alpha) : default,
             SvgFallbackRelationshipId = svgRelationshipId,
             SvgFallback = svgRelationshipId != relationshipId

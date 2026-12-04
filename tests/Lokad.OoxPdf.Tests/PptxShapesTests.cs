@@ -2053,6 +2053,75 @@ internal static partial class PptxShapesTests
         static string Compact(PdfPage page) => Regex.Replace(page.Content, @"\s+", " ");
     }
 
+    public static void PptxGroupGradientPaintUsesGroupFrameAndChildClip()
+    {
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        var source = ReadAuthoredGradientShape();
+        var direct = Render();
+        var inherited = Render("grpFill");
+        var cropped = Render("grpFill", halfHeight: true);
+
+        TestAssert.Equal(0, direct.Diagnostics.Count);
+        TestAssert.Equal(0, inherited.Diagnostics.Count);
+        TestAssert.Equal(0, cropped.Diagnostics.Count);
+        TestAssert.Equal(direct.Page.Content, inherited.Page.Content);
+        var shading = direct.Page.Shadings.Single();
+        TestAssert.Equal(shading.Shading.ResourceKey, inherited.Page.Shadings.Single().Shading.ResourceKey);
+        TestAssert.Contains($"216 198 288 180 re W n /{shading.ResourceName} sh", Compact(inherited.Page));
+
+        var croppedShading = cropped.Page.Shadings.Single();
+        TestAssert.Equal(shading.Shading.ResourceKey, croppedShading.Shading.ResourceKey);
+        string croppedPaint = Compact(cropped.Page);
+        TestAssert.Contains($"216 288 288 90 re W n /{croppedShading.ResourceName} sh Q", croppedPaint);
+        TestAssert.Contains("sh Q 1 0 1 RG 2 w", croppedPaint);
+        TestAssert.Contains("216 288 288 90 re S", croppedPaint);
+
+        var noFill = Render("noFill");
+        TestAssert.Equal(0, noFill.Diagnostics.Count);
+        TestAssert.Equal(0, noFill.Page.Shadings.Count);
+        TestAssert.Contains("1 0 1 RG 2 w", Compact(noFill.Page));
+        TestAssert.Contains("216 198 288 180 re S", Compact(noFill.Page));
+
+        var unsupported = Render("grpFill", mixedAlpha: true);
+        TestAssert.Equal(0, unsupported.Page.Shadings.Count);
+        TestAssert.Equal(noFill.Page.Content, unsupported.Page.Content);
+        TestAssert.Equal(1, unsupported.Diagnostics.Count(item => item.Id == "PPTX_UNSUPPORTED_GRADIENT_FILL"));
+
+        (PdfPage Page, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(
+            string? inheritedFill = null, bool halfHeight = false, bool mixedAlpha = false) =>
+            RenderAuthoredGradientShape(source, editShape: properties =>
+            {
+                var shape = properties.Parent!;
+                // Disable the donor's unused solid fill reference so the ordered
+                // content comparison isolates the effective gradient and stroke.
+                shape.Element(p + "style")?.Element(a + "fillRef")?.SetAttributeValue("idx", 0);
+                var gradient = properties.Element(a + "gradFill")!;
+                var groupGradient = new XElement(gradient);
+                var transform = properties.Element(a + "xfrm")!;
+                var offset = transform.Element(a + "off")!;
+                var size = transform.Element(a + "ext")!;
+                var group = new XElement(p + "grpSp",
+                    new XElement(p + "nvGrpSpPr",
+                        new XElement(p + "cNvPr", new XAttribute("id", 100), new XAttribute("name", "Gradient group")),
+                        new XElement(p + "cNvGrpSpPr"), new XElement(p + "nvPr")),
+                    new XElement(p + "grpSpPr",
+                        new XElement(a + "xfrm", new XElement(offset), new XElement(size),
+                            new XElement(a + "chOff", offset.Attributes()), new XElement(a + "chExt", size.Attributes())),
+                        groupGradient));
+                if (mixedAlpha)
+                    groupGradient.Descendants(a + "srgbClr").First().Add(new XElement(a + "alpha", new XAttribute("val", 50000)));
+                if (halfHeight)
+                    size.SetAttributeValue("cy", 1143000);
+                if (inheritedFill is not null)
+                    gradient.ReplaceWith(new XElement(a + inheritedFill));
+                shape.ReplaceWith(group);
+                group.Add(shape);
+            });
+
+        static string Compact(PdfPage page) => Regex.Replace(page.Content, @"\s+", " ");
+    }
+
     public static void PptxCustomGradientMasksPreserveFallbackAndStrokeOnlyPaint()
     {
         const string unsupportedGradient = "PPTX_UNSUPPORTED_GRADIENT_FILL";
@@ -2121,7 +2190,7 @@ internal static partial class PptxShapesTests
 
     private static (PdfPage Page, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) RenderAuthoredGradientShape(
         IReadOnlyDictionary<string, byte[]> source, XElement? geometry = null, bool removeGradient = false,
-        Action<XElement>? editGradient = null)
+        Action<XElement>? editGradient = null, Action<XElement>? editShape = null)
     {
         XNamespace a = OoxNamespaces.DrawingNamespace;
         XNamespace p = OoxNamespaces.PresentationNamespace;
@@ -2138,6 +2207,7 @@ internal static partial class PptxShapesTests
             // also verify that the gradient clip has been restored before drawing it.
             shape.Element(a + "ln")!.ReplaceWith(new XElement(a + "ln", new XAttribute("w", 25400),
                 new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "FF00FF")))));
+            editShape?.Invoke(shape);
         });
 
         using var input = TestFixtures.CreateZipPackage(parts);

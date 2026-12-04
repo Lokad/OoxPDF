@@ -51,7 +51,8 @@ internal sealed partial class PptxSceneBuilder
         XElement? shapeProperties = shape.Element(PresentationNamespace + "spPr");
         PptxFormatSchemeReference fillReference = PptxFormatSchemeResolver.ResolveFillReference(shape, theme);
         PptxFormatSchemeReference lineReference = PptxFormatSchemeResolver.ResolveLineReference(shape, theme);
-        PptxSceneFillStyle fill = TryReadShapeFill(shapeProperties, theme, colorMap, fillReference, out RgbColor fillColor, out double fillAlpha)
+        XElement? inheritedGroupFill = ReadInheritedGroupFill(shapeProperties);
+        PptxSceneFillStyle fill = TryReadShapeFill(shapeProperties, inheritedGroupFill, theme, colorMap, fillReference, out RgbColor fillColor, out double fillAlpha)
             ? new PptxSceneFillStyle(true, fillColor, fillAlpha)
             : default;
         // A style-linked gradient or placeholder can still supply an omitted
@@ -63,6 +64,11 @@ internal sealed partial class PptxSceneBuilder
         XElement? explicitLine = shapeProperties?.Element(DrawingNamespace + "ln");
         PptxSceneLineStyle line = ReadShapeLine(explicitLine, theme, colorMap, lineReference, widthSpecifiedByDefault: true);
         var (effectOwner, effectReference) = ResolveDrawingEffectSource(shape, shapeProperties, theme);
+        bool inheritsGradient = inheritedGroupFill?.Name == DrawingNamespace + "gradFill" &&
+            shapeProperties?.Elements().Any(element => IsLocalFill(element) && element.Name != DrawingNamespace + "grpFill") != true;
+        PptxSceneGradientFill gradient = inheritsGradient
+            ? ReadLinearGradient(inheritedGroupFill, theme, colorMap)
+            : ReadLinearGradientFill(shapeProperties, theme, colorMap, fillReference, useDefaultGradientShade);
         return new PptxSceneShape(
             OoxXml.ReadDrawingShapePreset(shapeProperties) ?? "rect",
             ReadPresetAdjustments(shapeProperties),
@@ -70,7 +76,7 @@ internal sealed partial class PptxSceneBuilder
             ReadCustomGeometry(shapeProperties),
             shapeProperties?.Element(DrawingNamespace + "noFill") is not null,
             fill,
-            ReadLinearGradientFill(shapeProperties, theme, colorMap, fillReference, useDefaultGradientShade),
+            gradient,
             ReadShapePatternFill(shapeProperties, theme, colorMap),
             ReadShapePictureFill(shapeProperties, package, relationships, theme, colorMap),
             HasUnsupportedAlpha(shapeProperties, useDefaultGradientShade: useDefaultGradientShade),
@@ -81,6 +87,7 @@ internal sealed partial class PptxSceneBuilder
             ReadLineEnd(explicitLine, lineReference.Style, "headEnd"),
             ReadLineEnd(explicitLine, lineReference.Style, "tailEnd"))
         {
+            UsesGroupGradientFill = inheritsGradient,
             UsesSlideBackgroundFill = shape.Name == PresentationNamespace + "sp" &&
                 OoxBoolean.IsXmlTrue((string?)shape.Attribute("useBgFill"))
         };

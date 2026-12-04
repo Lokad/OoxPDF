@@ -146,7 +146,9 @@ internal sealed partial class PptxRenderer
                 var shape = node.Shape;
                 gradient = gradient || shape is { GradientFill.HasUnsupportedGradient: true } ||
                     shape is { GradientFill.HasGradient: true, CustomGeometry.HasGeometry: true, UsesSlideBackgroundFill: false } &&
-                    !TryResolveCustomShapeFillPath(shape.CustomGeometry, out _, requireNormalFill: true);
+                    !TryResolveCustomShapeFillPath(shape.CustomGeometry, out _, requireNormalFill: true) ||
+                    shape is { GradientFill.HasGradient: true, UsesGroupGradientFill: true,
+                        CustomGeometry.HasGeometry: false, UsesSlideBackgroundFill: false } && !CanClipPresetFill(shape.Preset);
                 pattern = pattern || shape is { PatternFill.HasUnsupportedPattern: true };
                 orientation = orientation || HasUnsupportedSceneTextOrientation(node);
                 overflow = overflow || HasUnsupportedSceneTextVerticalOverflow(node, colorMap, renderPlaceholders, textSpanMemo);
@@ -261,8 +263,19 @@ internal sealed partial class PptxRenderer
 
     private static bool IsUnsupportedNonShapeGradientFill(XElement gradientFill)
     {
-        return gradientFill.Parent?.Name != PresentationNamespace + "spPr" &&
-            !PptxSceneBuilder.HasSupportedAuthoredGradientFill(gradientFill);
+        XElement? properties = gradientFill.Parent;
+        if (properties?.Name == PresentationNamespace + "spPr") return false;
+        if (!PptxSceneBuilder.HasSupportedAuthoredGradientFill(gradientFill)) return true;
+
+        // A supported group declaration can still be selected by a recipient
+        // that lacks gradient paint, such as a picture backing or text run.
+        return properties?.Name == PresentationNamespace + "grpSpPr" && properties.Parent is { } group &&
+            group.Descendants(DrawingNamespace + "grpFill").Any(fill =>
+                fill.Parent is { } owner && owner.Name != PresentationNamespace + "grpSpPr" &&
+                (owner.Name != PresentationNamespace + "spPr" ||
+                    owner.Parent?.Name != PresentationNamespace + "sp" && owner.Parent?.Name != PresentationNamespace + "cxnSp") &&
+                PptxSceneBuilder.IsVisibleDrawingContent(fill) &&
+                ReferenceEquals(PptxSceneBuilder.ReadInheritedGroupFill(owner), gradientFill));
     }
 
     private static bool HasUnsupportedEffect(PptxSceneNode node)

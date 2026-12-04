@@ -3741,6 +3741,7 @@
     "=DocxMathExplicitNoHighlightPreservesComposedFooterFractions",
     "=DocxMathDisabledScriptControlsPreserveStyledCellFraction",
     "=DocxMathNeutralControlPropertiesPreserveComposedFooterFractions",
+    "=DocxMathMarklessDelimitersPreserveOperandsAndSeparators",
     "=PortableRenderingMathFractionBarKerningPreservesComposedContent",
     "=DocxMathNilShadingPreservesFooterFraction"
   ],
@@ -19155,6 +19156,7 @@
     "=PptxPicturePlaceholderInheritsMatchingLayoutFrame",
     "=PptxExplicitMasterColorMapRestoresVisibleSlideTitle",
     "=PptxNestedGroupFillOverridesShapeStyle",
+    "=PptxGroupGradientPaintUsesGroupFrameAndChildClip",
     "=PptxSyntheticTextAndShapesUseSiblingOrder",
     "=PptxSyntheticUnknownGraphicFrameDoesNotDisableSiblingOrder",
     "PptxVerticalShapeClipUsesWritingFrameAxes",

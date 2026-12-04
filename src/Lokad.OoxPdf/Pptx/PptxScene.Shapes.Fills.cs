@@ -25,6 +25,24 @@ internal sealed partial class PptxSceneBuilder
     private static bool IsLocalFill(XElement element) => element.Name.Namespace == DrawingNamespace &&
         element.Name.LocalName is "noFill" or "solidFill" or "gradFill" or "blipFill" or "pattFill" or "grpFill";
 
+    internal static XElement? ReadOwnGroupFill(XElement group) =>
+        group.Element(PresentationNamespace + "grpSpPr")?.Elements().FirstOrDefault(IsLocalFill);
+
+    internal static XElement? ReadInheritedGroupFill(XElement? shapeProperties)
+    {
+        if (shapeProperties?.Element(DrawingNamespace + "grpFill") is null)
+            return null;
+
+        // The nearest enclosing group with its own fill owns the paint.
+        foreach (XElement group in shapeProperties.Ancestors(PresentationNamespace + "grpSp"))
+        {
+            if (ReadOwnGroupFill(group) is { } fill && fill.Name != DrawingNamespace + "grpFill")
+                return fill;
+        }
+
+        return null;
+    }
+
     private static PptxSceneGradientFill ReadLinearGradient(XElement? gradientFill, PptxTheme theme, PptxColorMap colorMap,
         XElement? placeholderColor = null, bool useDefaultShade = false)
     {
@@ -68,7 +86,14 @@ internal sealed partial class PptxSceneBuilder
     internal static bool HasSupportedAuthoredGradientFill(XElement gradientFill, bool useDefaultShade = false)
     {
         XName? ownerName = gradientFill.Parent?.Name;
-        if ((ownerName != PresentationNamespace + "spPr" && ownerName != PresentationNamespace + "bgPr") ||
+        bool isGroupFill = ownerName == PresentationNamespace + "grpSpPr" &&
+            gradientFill.Parent?.Parent is { } group && group.Name == PresentationNamespace + "grpSp" &&
+            ReferenceEquals(ReadOwnGroupFill(group), gradientFill) &&
+            gradientFill.Parent?.Element(DrawingNamespace + "xfrm") is { } transform &&
+            transform.Element(DrawingNamespace + "off") is not null &&
+            transform.Element(DrawingNamespace + "ext") is { } extents &&
+            OoxXml.ParseOptionalLong(extents, "cx", 0L) > 0L && OoxXml.ParseOptionalLong(extents, "cy", 0L) > 0L;
+        if ((ownerName != PresentationNamespace + "spPr" && ownerName != PresentationNamespace + "bgPr" && !isGroupFill) ||
             UsesTitleShading(gradientFill.Parent) ||
             !TryReadLinearShade(gradientFill, useDefaultShade, out _) ||
             gradientFill.Element(DrawingNamespace + "gsLst") is not { } stopList)
@@ -139,6 +164,7 @@ internal sealed partial class PptxSceneBuilder
 
     private static bool TryReadShapeFill(
         XElement? shapeProperties,
+        XElement? inheritedGroupFill,
         PptxTheme theme,
         PptxColorMap colorMap,
         PptxFormatSchemeReference fillReference,
@@ -157,18 +183,10 @@ internal sealed partial class PptxSceneBuilder
             return true;
         }
 
-        // The nearest enclosing group with its own fill owns the paint.
-        if (shapeProperties?.Element(DrawingNamespace + "grpFill") is not null)
+        if (inheritedGroupFill is not null)
         {
-            foreach (XElement group in shapeProperties.Ancestors(PresentationNamespace + "grpSp"))
-            {
-                XElement? groupFill = group.Element(PresentationNamespace + "grpSpPr")?.Elements().FirstOrDefault(IsLocalFill);
-                if (groupFill is not null && groupFill.Name != DrawingNamespace + "grpFill")
-                {
-                    return groupFill.Name == DrawingNamespace + "solidFill" &&
-                        PptxColorResolver.TryReadSolidColorWithAlpha(groupFill, theme, colorMap, out color, out alpha);
-                }
-            }
+            return inheritedGroupFill.Name == DrawingNamespace + "solidFill" &&
+                PptxColorResolver.TryReadSolidColorWithAlpha(inheritedGroupFill, theme, colorMap, out color, out alpha);
         }
 
         if (fillReference.Style is not null &&
