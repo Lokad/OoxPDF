@@ -29,7 +29,7 @@ internal sealed partial class PptxSceneBuilder
     private static bool HasUnsupportedTextVerticalOverflow(XElement? bodyProperties)
     {
         string? overflow = (string?)bodyProperties?.Attribute("vertOverflow");
-        return overflow?.Equals("ellipsis", StringComparison.OrdinalIgnoreCase) == true;
+        return PptxRenderer.ParseTextVerticalOverflow(overflow) == PptxRenderer.PptxTextVerticalOverflow.Ellipsis;
     }
 
     private static PptxSceneTextParagraph ReadParagraph(

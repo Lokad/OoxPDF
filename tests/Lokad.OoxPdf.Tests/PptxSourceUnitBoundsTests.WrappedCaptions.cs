@@ -95,10 +95,18 @@ internal static partial class PptxSourceUnitBoundsTests
         }
     }
 
-    private static PdfPage RenderWrappedCaption(string text, string kind, int angle, bool high, string? wrap = null) =>
+    public static void PptxCategoryOverflowTokensKeepTheirCaptionLayout()
+    {
+        PdfPage control = RenderWrappedCaption("Long Quarter Summary", "bar", 45, false);
+        TestAssert.Contains("Long", string.Concat(WrappedShows(control).Select(show => show.Text)));
+        PdfPage padded = RenderWrappedCaption("Long Quarter Summary", "bar", 45, false, overflow: " \toverflow ");
+        TestAssert.Equal(control.Content, padded.Content);
+    }
+
+    private static PdfPage RenderWrappedCaption(string text, string kind, int angle, bool high, string? wrap = null, string overflow = "overflow") =>
         RenderCaptionFrames(angle, 2, kind, highSide: high, manual: true, height: 432,
             categoryFontSize: 1200, valueFontSize: 800, categoryText: text, interiorCaptionIndex: 17,
-            manualHeight: .8d, manualY: high ? .06d : .14d, labelSkip: 1, overflow: "overflow", wrap: wrap);
+            manualHeight: .8d, manualY: high ? .06d : .14d, labelSkip: 1, overflow: overflow, wrap: wrap);
 
     private static (PdfEmbeddedFont Font, string Text, double Size, double X, double Y)[] WrappedShows(PdfPage page) =>
         DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false,

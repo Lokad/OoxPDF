@@ -24,7 +24,8 @@ internal sealed partial class PptxRenderer
             layout.YMode is null or "" or "factor" or "edge" &&
             (!sized || layout.WidthMode is null or "" or "factor" &&
                 layout.HeightMode is null or "" or "factor" &&
-                options.TextBodyProperties.VerticalOverflowValue is null or "" or "ellipsis");
+                (string.IsNullOrEmpty(options.TextBodyProperties.VerticalOverflowValue) ||
+                    ParseTextVerticalOverflow(options.TextBodyProperties.VerticalOverflowValue) == PptxTextVerticalOverflow.Ellipsis));
         return measuredPlacement && options.CustomTextRuns.Count == 0 &&
             options.TextBodyProperties.WrapValue is null or "" or "square" or "none" &&
             options.TextBodyProperties.RotationDegrees.GetValueOrDefault() == 0d &&

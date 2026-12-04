@@ -504,7 +504,8 @@ internal sealed partial class PptxRenderer
         PptxSceneChartTextBodyProperties body = axis.SceneAxis?.TextBodyProperties ?? new(null, string.Empty, string.Empty, string.Empty);
         // Category captions default to ellipsis in Office. Shape text keeps
         // its separate overflow policy; explicit caption overrides still win.
-        string overflowMode = string.IsNullOrEmpty(body.VerticalOverflowValue) ? "ellipsis" : body.VerticalOverflowValue;
+        PptxTextVerticalOverflow overflowMode = string.IsNullOrEmpty(body.VerticalOverflowValue)
+            ? PptxTextVerticalOverflow.Ellipsis : ParseTextVerticalOverflow(body.VerticalOverflowValue);
         // Empty axis body properties inherit Office's automatic orientation.
         // An authored horizontal orientation with omitted rotation means zero.
         bool automaticAngle = body.RotationValue == "-60000000" ||
@@ -642,7 +643,7 @@ internal sealed partial class PptxRenderer
         // the default flat strip and removes the two minimum end margins.
         double fittingBudget = layout.PlotBox.Height + ComputeCartesianLabelStripBottomReserve(style.FontSize) -
             2d * PptxChartMetricRules.HorizontalBarPlotTopReserve + (layout.AutomaticCaptionFittingClearance ?? 0d);
-        bool overflowFrame = angle != 0d && overflowMode == "ellipsis" &&
+        bool overflowFrame = angle != 0d && overflowMode == PptxTextVerticalOverflow.Ellipsis &&
             !layout.ManualPlotLayoutApplied && atEdge && layout.AutomaticCaptionFittingClearance is not null && fittingBudget > 0d;
         const double fittingPixel = 72d / 96d;
         ChartTextStyle fittingStyle = style with
@@ -662,7 +663,7 @@ internal sealed partial class PptxRenderer
             // An overfull original line retains full source references when
             // numeric endcaps readmit the frame. Otherwise its source prefix,
             // excluding a generated marker, establishes the outer rectangle.
-            if (!admitInnerCaptions && overflowMode == "overflow")
+            if (!admitInnerCaptions && overflowMode == PptxTextVerticalOverflow.Overflow)
             {
                 // Explicit overflow keeps the source body. Authored no-wrap
                 // retains its full line; other bodies share chart word wrapping.
@@ -720,7 +721,7 @@ internal sealed partial class PptxRenderer
             // clip control changes visible glyphs as the frame grows. Its clip
             // geometry must be established before reclaiming that space.
             double occupied = admitted;
-            if (overflowMode == "ellipsis")
+            if (overflowMode == PptxTextVerticalOverflow.Ellipsis)
             {
                 occupied = 0d;
                 foreach (var parts in measured.Values)
@@ -742,7 +743,7 @@ internal sealed partial class PptxRenderer
         // Explicit overflow retains its fitting capacity even when truncation
         // leaves a shorter painted prefix. Clip and ellipsis reserve only their
         // occupied content; a generated marker hangs outside that prefix.
-        double? occupiedHeight = angle != 0d && overflowMode == "overflow" && availableCaptionHeight is { } outerHeight
+        double? occupiedHeight = angle != 0d && overflowMode == PptxTextVerticalOverflow.Overflow && availableCaptionHeight is { } outerHeight
             ? Math.Min(widest * sin + line.Height * cos, outerHeight / 2d) : null;
         layout = layout with { CategoryLabels = new(style, angle, skip, line.Ascent, line.Descent, line.Height, axisGap, measured, occupiedHeight, wrappedLineAdvance, sourceReferenceWidth) };
         (double Left, double Right,
@@ -801,7 +802,7 @@ internal sealed partial class PptxRenderer
             double fullWidth = await measure.MeasureAsync(text, style).ConfigureAwait(false);
             double fittingWidth = overflowFrame ? await FitWidthAsync(text).ConfigureAwait(false) : fullWidth;
             if (fittingWidth <= cap) return new(text, fullWidth);
-            string suffix = overflowMode == "ellipsis" ? "\u2026" : string.Empty;
+            string suffix = overflowMode == PptxTextVerticalOverflow.Ellipsis ? "\u2026" : string.Empty;
             // An authored inner frame keeps at least one source scalar under
             // ellipsis, even when its minimum prefix exceeds the fitting band.
             // Clipping and other containers retain their own admission policy.

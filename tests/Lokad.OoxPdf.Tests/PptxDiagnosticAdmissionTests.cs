@@ -133,7 +133,9 @@ internal static class PptxDiagnosticAdmissionTests
             layout: PlaceholderText(vertical + ellipsis, cropWidth));
         var split = RenderWithParts(PlaceholderText(ellipsis, cropWidth, hasText: true),
             layout: PlaceholderText(vertical, cropWidth));
-        foreach (var item in new[] { direct, inherited, split })
+        var padded = RenderWithParts(PlaceholderText("", cropWidth, hasText: true),
+            layout: PlaceholderText(vertical + " vertOverflow=\" &#x9;ellipsis&#xD; \"", cropWidth));
+        foreach (var item in new[] { direct, inherited, split, padded })
         {
             var warning = item.Diagnostics.Single();
             TestAssert.Equal(warningId, warning.Id);
@@ -163,6 +165,32 @@ internal static class PptxDiagnosticAdmissionTests
                 .Replace("cx=\"1828800\" cy=\"914400\"", FormattableString.Invariant($"cx=\"{width}\" cy=\"2032000\""), StringComparison.Ordinal)
                 .Replace("</p:sp>", $"<p:txBody><a:bodyPr lIns=\"0\" rIns=\"0\" tIns=\"0\" bIns=\"0\"{attributes}/>{(hasText ? words : "<a:p/>")}</p:txBody></p:sp>", StringComparison.Ordinal);
         }
+    }
+
+    public static void PptxVerticalOverflowTokensIgnoreXmlWhitespace()
+    {
+        var ordinary = Render("overflow");
+        var clipped = Render("clip");
+        var ellipsis = Render("ellipsis");
+        TestAssert.True(!ordinary.Pdf.SequenceEqual(clipped.Pdf) && !clipped.Pdf.SequenceEqual(ellipsis.Pdf),
+            "The frame distinguishes overflow, clipping and ellipsis.");
+
+        foreach (var (token, control) in new[] { ("overflow", ordinary), ("clip", clipped), ("ellipsis", ellipsis) })
+        {
+            var padded = Render($" &#x9;{token}&#xD; ");
+            TestAssert.True(control.Pdf.SequenceEqual(padded.Pdf) && control.Diagnostics.SequenceEqual(padded.Diagnostics),
+                "XML whitespace preserves the selected overflow mode and diagnostics.");
+        }
+
+        static (byte[] Pdf, List<OoxPdfDiagnostic> Diagnostics) Render(string token) => RenderWithParts(
+            Shape("<a:prstGeom prst=\"rect\"/>")
+                .Replace("cy=\"914400\"", "cy=\"457200\"", StringComparison.Ordinal)
+                .Replace("</p:sp>", $"""
+                    <p:txBody><a:bodyPr vertOverflow="{token}" tIns="0" bIns="0"/>
+                    <a:p><a:r><a:rPr sz="2400"/><a:t>Visible line</a:t></a:r></a:p>
+                    <a:p><a:r><a:rPr sz="2400"/><a:t>Hidden line</a:t></a:r></a:p>
+                    </p:txBody></p:sp>
+                    """, StringComparison.Ordinal));
     }
 
     private static (byte[] Pdf, List<OoxPdfDiagnostic> Diagnostics) RenderWithParts(string slide, string layout = "", string master = "")

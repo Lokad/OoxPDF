@@ -124,18 +124,15 @@ internal sealed partial class PptxRenderer
         };
     }
 
-    private static PptxTextVerticalOverflow ParseTextVerticalOverflow(string? overflow)
+    internal static PptxTextVerticalOverflow ParseTextVerticalOverflow(string? overflow)
     {
-        return overflow switch
-        {
-            "clip" => PptxTextVerticalOverflow.Clip,
-            "ellipsis" => PptxTextVerticalOverflow.Ellipsis,
-            _ when overflow?.Equals("clip", StringComparison.OrdinalIgnoreCase) == true => PptxTextVerticalOverflow.Clip,
-            _ when overflow?.Equals("ellipsis", StringComparison.OrdinalIgnoreCase) == true => PptxTextVerticalOverflow.Ellipsis,
-            _ when overflow?.Equals("overflow", StringComparison.OrdinalIgnoreCase) == true => PptxTextVerticalOverflow.Overflow,
-            _ when !string.IsNullOrEmpty(overflow) => PptxTextVerticalOverflow.Unknown,
-            _ => PptxTextVerticalOverflow.Overflow
-        };
+        if (string.IsNullOrEmpty(overflow)) return PptxTextVerticalOverflow.Overflow;
+        // DrawingML uses an XML token for the vertical overflow attribute.
+        ReadOnlySpan<char> token = overflow.AsSpan().Trim(" \t\r\n".AsSpan());
+        if (token.Equals("clip", StringComparison.OrdinalIgnoreCase)) return PptxTextVerticalOverflow.Clip;
+        if (token.Equals("ellipsis", StringComparison.OrdinalIgnoreCase)) return PptxTextVerticalOverflow.Ellipsis;
+        if (token.Equals("overflow", StringComparison.OrdinalIgnoreCase)) return PptxTextVerticalOverflow.Overflow;
+        return PptxTextVerticalOverflow.Unknown;
     }
 
     private static PptxTextAutofitMode ParseTextAutofitMode(string autofitMode)
