@@ -1994,20 +1994,27 @@ internal sealed partial class DocxLayoutEngine
                 math.LineHeight * paragraphSpacingScale <= page.Height - page.MarginTop - page.MarginBottom)
             {
                 double advance = math.LineHeight * paragraphSpacingScale;
-                cursorY = ResolveBodyWrapCursor(cursorY, advance);
+                double leftInset = GetParagraphTextStartOffset(paragraph, paragraphSpacingScale);
+                double rightInset = GetParagraphRightInset(paragraph, paragraphSpacingScale);
+                double boxWidth = math.Box.AdvanceWidth * paragraphSpacingScale;
+                var frame = ResolveDisplayFrame();
+                cursorY = frame.Top;
                 if (cursorY - advance < CurrentParagraphFrameBottom() && (HasCurrentColumnContent() || CanDrainFootnoteReserve()))
-                { AdvanceForOverflowingItem(advance, elementIndex, () => CurrentParagraphFrameBottom()); }
+                {
+                    AdvanceForOverflowingItem(advance, elementIndex, () => CurrentParagraphFrameBottom());
+                    frame = ResolveDisplayFrame();
+                    cursorY = frame.Top;
+                }
                 if (cursorY - advance >= CurrentParagraphFrameBottom())
                 {
-                    double leftInset = GetParagraphTextStartOffset(paragraph, paragraphSpacingScale);
-                    double areaWidth = width - leftInset - GetParagraphRightInset(paragraph, paragraphSpacingScale);
-                    double boxWidth = math.Box.AdvanceWidth * paragraphSpacingScale;
+                    double areaWidth = frame.Width - leftInset - rightInset;
                     double alignment = math.Equation.EffectiveAlignmentValue switch
                     { "left" => 0d, "right" => areaWidth - boxWidth, _ => (areaWidth - boxWidth) / 2d };
-                    currentItems.Add(new DocxEquationLayout(math, x + leftInset + alignment,
+                    double mathX = frame.X + leftInset + alignment;
+                    currentItems.Add(new DocxEquationLayout(math, mathX,
                         cursorY - math.BaselineInset * paragraphSpacingScale, paragraphSpacingScale, elementIndex, paragraph)
                         { FrameOriginOffsetX = -leftInset - alignment,
-                            ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, HasFollowingParagraphShading(document.BodyElements, elementIndex), x, width, x + leftInset + alignment,
+                            ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, HasFollowingParagraphShading(document.BodyElements, elementIndex), frame.X, frame.Width, mathX,
                                 math.BaselineInset * paragraphSpacingScale, math.LineHeight * paragraphSpacingScale,
                                 paragraphSpacingScale, spacingProfile.ParagraphAfterSpacing,
                                 ResolveParagraphShadingBeforeSpacing(previousParagraph, paragraph, spacingProfile)) });
@@ -2016,6 +2023,18 @@ internal sealed partial class DocxLayoutEngine
                     pendingSpacingAfter = spacingProfile.ParagraphAfterSpacing;
                     previousParagraph = paragraph;
                     continue;
+                }
+
+                DocxBodySideFrame ResolveDisplayFrame()
+                {
+                    double top = ResolveBodyWrapCursor(cursorY, advance);
+                    var fullFrame = new DocxBodySideFrame(x, width, top, null);
+                    if (ResolveBodyWrapBands()?.Side is not { } bands) return fullFrame;
+
+                    // A standalone formula is indivisible. Use the same clear
+                    // interval as body text, sized for the complete formula.
+                    double requiredWidth = leftInset + Math.Max(boxWidth, math.Box.Width * paragraphSpacingScale) + rightInset;
+                    return ResolveBodySideFrame(bands, top, advance, requiredWidth);
                 }
             }
 
