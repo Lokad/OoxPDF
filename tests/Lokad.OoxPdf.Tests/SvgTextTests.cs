@@ -1333,12 +1333,16 @@ internal static partial class SvgTextTests
             [Svg("<style> /* .caption { display: none } */\n/* @import 'unused.css'; */ </style>" + artwork),
              Svg("<style>/<![CDATA[* .caption { fill: red } *]]>/</style>" + artwork),
              Svg("<style media=\"not all\">.caption { display: none }</style>" + artwork),
-             Svg("<style media=\" NOT&#x9;  ALL \">.caption { display: none }</style>" + artwork)],
+             Svg("<style media=\" NOT&#x9;  ALL \">.caption { display: none }</style>" + artwork),
+             Svg("<style type=\"text/plain\">.caption { display: none }</style>" + artwork),
+             Svg("<style type=\"application/json\">.caption { display: none }</style>" + artwork)],
             pdf => TestAssert.Equal(5, LabelPaths(pdf)), "1 0 0 rg");
 
         foreach (string stylesheet in new[]
         {
             "<style>/* comment */ .caption { display: none }</style>",
+            "<style type=\"\">.caption { display: none }</style>",
+            "<style type=\"TeXt/CsS\">.caption { display: none }</style>",
             "<style>/* unfinished comment</style>",
             "<style media=\"not all, print\">.caption { display: none }</style>",
         })

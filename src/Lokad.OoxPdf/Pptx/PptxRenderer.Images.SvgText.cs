@@ -89,10 +89,14 @@ internal sealed partial class PptxRenderer
         {
             XProcessingInstruction instruction => instruction.Target == "xml-stylesheet",
             XElement element => element.Name.LocalName == "style" &&
+                IsSvgCssStylesheetType((string?)element.Attribute("type")) &&
                 !IsInactiveSvgStylesheetMedia((string?)element.Attribute("media")) &&
                 HasSvgStylesheetContent(element, cancellationToken),
             _ => false
         });
+
+    private static bool IsSvgCssStylesheetType(string? type) =>
+        string.IsNullOrEmpty(type) || type.Equals("text/css", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsInactiveSvgStylesheetMedia(string? value)
     {
