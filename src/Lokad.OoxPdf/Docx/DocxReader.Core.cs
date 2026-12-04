@@ -477,12 +477,13 @@ internal sealed partial class DocxReader
             ? ReadEffectExtent(wrap?.Element(WordprocessingDrawingNamespace + "effectExtent")) ??
                 ReadEffectExtent(anchor.Element(WordprocessingDrawingNamespace + "effectExtent"))
             : null;
-        string? relationshipId = ReadDrawingImageRelationshipId(anchor, cancellationToken);
-        DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, styles.RunThemeColors, revision, cancellationToken);
         XElement? textBoxBodyProperties = EnumerateDrawingOwnedElements(anchor, WordprocessingShapeNamespace + "bodyPr", cancellationToken)
             .FirstOrDefault();
         XElement? textBoxContent = EnumerateDrawingOwnedElements(anchor, WordprocessingNamespace + "txbxContent", cancellationToken)
             .FirstOrDefault();
+        XElement? backingBlip = ReadTextBoxBackingBlip(textBoxContent);
+        string? relationshipId = ReadDrawingImageRelationshipId(anchor, cancellationToken, backingBlip);
+        DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, styles.RunThemeColors, revision, cancellationToken, backingBlip);
         var (textBoxStrokeWidthEmuValue, textBoxStrokeColorHex) = ReadTextBoxOutline(anchor, textBoxContent, cancellationToken);
         IReadOnlyList<DocxBodyElement> textBoxBodyElements = ReadTextBoxBodyElements(
             textBoxContent,

@@ -181,8 +181,7 @@ internal sealed partial class DocxReader
             XElement? textBoxBodyProperties = EnumerateDrawingOwnedElements(inline, WordprocessingShapeNamespace + "bodyPr", cancellationToken)
                 .FirstOrDefault();
             var (textBoxStrokeWidthEmuValue, textBoxStrokeColorHex) = ReadTextBoxOutline(inline, textBoxContent, cancellationToken);
-            XElement? backingBlip = ReadTextBoxShapeProperties(textBoxContent)?.Element(DrawingNamespace + "blipFill")
-                ?.Element(DrawingNamespace + "blip");
+            XElement? backingBlip = ReadTextBoxBackingBlip(textBoxContent);
             DocxInlineImage? backingPicture = backingBlip is null ? null :
                 ReadDrawingImage(inline, package, relationships, styles.RunThemeColors, revision, cancellationToken, backingBlip);
             var position = (positions ??= ReadRunInlinePositions(run, cancellationToken))[inline];
@@ -371,6 +370,9 @@ internal sealed partial class DocxReader
         return owner.Element(WordprocessingShapeNamespace + "spPr");
     }
 
+    private static XElement? ReadTextBoxBackingBlip(XElement? textBoxContent) =>
+        ReadTextBoxShapeProperties(textBoxContent)?.Element(DrawingNamespace + "blipFill")?.Element(DrawingNamespace + "blip");
+
     private static (RgbColor Color, double Alpha)? ReadRectangularDrawingBacking(
         XElement? shape, IReadOnlyDictionary<string, string>? themeColors)
     {
@@ -405,9 +407,9 @@ internal sealed partial class DocxReader
     private static XElement? FindDrawingOwnedBlip(XElement drawing, CancellationToken token) =>
         EnumerateDrawingOwnedElements(drawing, DrawingNamespace + "blip", token).FirstOrDefault();
 
-    private static string? ReadDrawingImageRelationshipId(XElement drawing, CancellationToken token)
+    private static string? ReadDrawingImageRelationshipId(XElement drawing, CancellationToken token, XElement? backingBlip = null)
     {
-        XElement? blip = FindDrawingOwnedBlip(drawing, token);
+        XElement? blip = backingBlip ?? FindDrawingOwnedBlip(drawing, token);
         return (string?)blip?.Attribute(RelationshipsNamespace + "embed") ?? OoxXml.ReadDrawingSvgRelationshipId(blip, token);
     }
 

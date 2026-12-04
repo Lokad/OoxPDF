@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Numerics;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
@@ -10,6 +11,90 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
+    public static void DocxAnchoredHeaderBitmapBackingHonorsFillRectangle()
+    {
+        const string fixture = "InlineBoxMath/static-inline-ordinary-header-box";
+        const string part = "word/static-inline-ordinary-header-box.xml";
+        const string bitmapPath = "word/media/sibling-frame.png";
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+        XNamespace wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+        XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        using var bitmapDonor = ZipFile.OpenRead(TestFixtures.PublicCasePath("InlineBoxMath/inline-sibling-mixed.docx"));
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, CachedMathGeometry(mode));
+            PdfPage full = Render(0);
+            PdfPage inset = Render(50000);
+            var fullFrame = ReadBitmapPaint(full);
+            var insetFrame = ReadBitmapPaint(inset);
+            if (mode == OoxPdfDocxMarkupMode.Final)
+                TestAssert.Equal(216d, fullFrame.Width);
+            TestAssert.True(Math.Abs(fullFrame.Width / 2d - insetFrame.Width) < .002d,
+                "A 50 percent right inset leaves half of the anchored bitmap's visible width.");
+            TestAssert.True(Math.Abs(fullFrame.X - insetFrame.X) < .002d &&
+                Math.Abs(fullFrame.Y - insetFrame.Y) < .002d && Math.Abs(fullFrame.Height - insetFrame.Height) < .002d,
+                "The inset preserves the bitmap's other three physical edges.");
+            TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(full, "Inline box content.")
+                .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(inset, "Inline box content.")),
+                "The complete header box label keeps its painted position on the single physical page.");
+
+            PdfPage Render(int rightInset)
+            {
+                var source = ReadMutation(fixture, mode, false, false, (xml, _, _) =>
+                {
+                    var box = xml.Descendants(wp + "inline").Single();
+                    box.Name = wp + "anchor";
+                    foreach (string flag in new[] { "simplePos", "relativeHeight", "behindDoc", "locked" }) box.SetAttributeValue(flag, "0");
+                    box.SetAttributeValue("layoutInCell", "1");
+                    box.SetAttributeValue("allowOverlap", "1");
+                    var extent = box.Element(wp + "extent")!;
+                    extent.AddBeforeSelf(new XElement(wp + "simplePos", new XAttribute("x", "0"), new XAttribute("y", "0")),
+                        Position("positionH", 914400), Position("positionV", 3175000));
+                    extent.AddAfterSelf(new XElement(wp + "wrapNone"));
+                    box.Descendants(wps + "spPr").Single().Element(a + "ln")!.AddBeforeSelf(new XElement(a + "blipFill",
+                        new XElement(a + "blip", new XAttribute(r + "embed", "rAnchorBitmap")),
+                        new XElement(a + "stretch", new XElement(a + "fillRect", new XAttribute("r", rightInset)))));
+                }, partOverride: part, packageChange: AddBitmap);
+                return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+            }
+        }
+
+        XElement Position(string name, int offset) => new(wp + name, new XAttribute("relativeFrom", "page"),
+            new XElement(wp + "posOffset", offset));
+
+        void AddBitmap(ZipArchive zip)
+        {
+            using (var input = bitmapDonor.GetEntry(bitmapPath)!.Open())
+            using (var output = zip.CreateEntry(bitmapPath).Open()) input.CopyTo(output);
+            EditPart(zip, "word/_rels/static-inline-ordinary-header-box.xml.rels", root => root.Add(
+                new XElement(root.Name.Namespace + "Relationship", new XAttribute("Id", "rAnchorBitmap"),
+                    new XAttribute("Type", r.NamespaceName + "/image"), new XAttribute("Target", "media/sibling-frame.png"))));
+            EditPart(zip, "[Content_Types].xml", root =>
+            {
+                XName defaultType = root.Name.Namespace + "Default";
+                if (!root.Elements(defaultType).Any(element => (string?)element.Attribute("Extension") == "png"))
+                    root.Add(new XElement(defaultType, new XAttribute("Extension", "png"), new XAttribute("ContentType", "image/png")));
+            });
+        }
+
+        static PdfRectangle ReadBitmapPaint(PdfPage page)
+        {
+            string bitmapOperation = "/" + page.Images.Single().ResourceName + " Do";
+            var paint = DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+                .Single(frame => frame.Block == bitmapOperation);
+            var origin = Vector2.Transform(Vector2.Zero, paint.Transform);
+            var opposite = Vector2.Transform(Vector2.One, paint.Transform);
+            double left = Math.Max(Math.Min(origin.X, opposite.X), paint.Clip.X);
+            double bottom = Math.Max(Math.Min(origin.Y, opposite.Y), paint.Clip.Y);
+            double right = Math.Min(Math.Max(origin.X, opposite.X), paint.Clip.X + paint.Clip.Width);
+            double top = Math.Min(Math.Max(origin.Y, opposite.Y), paint.Clip.Y + paint.Clip.Height);
+            TestAssert.True(right > left && top > bottom, "The bitmap paints inside its effective physical clip.");
+            return new(left, bottom, right - left, top - bottom);
+        }
+    }
+
     public static void DocxRectangularTextBoxBackingsPaintBeforeOutlinesAndChildren()
     {
         XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
