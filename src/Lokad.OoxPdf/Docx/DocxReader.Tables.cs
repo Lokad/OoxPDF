@@ -545,11 +545,13 @@ internal sealed partial class DocxReader
     private static XElement? ReadTableIndent(XElement? properties)
     {
         XElement? indent = properties?.Element(WordprocessingNamespace + "tblInd");
-        string? type = (string?)indent?.Attribute(WordprocessingNamespace + "type");
         // These units are ignored and leave the inherited table indent in effect.
-        return string.Equals(type, "auto", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(type, "pct", StringComparison.OrdinalIgnoreCase) ? null : indent;
+        return IsIgnoredTableIndentType((string?)indent?.Attribute(WordprocessingNamespace + "type"),
+            StringComparison.OrdinalIgnoreCase) ? null : indent;
     }
+
+    private static bool IsIgnoredTableIndentType(string? type, StringComparison comparison) =>
+        string.Equals(type, "auto", comparison) || string.Equals(type, "pct", comparison);
 
     private static (string? Id, DocxTableStyle? Style) SelectTableStyle(string? authoredId, DocxStyleSet styles) =>
         authoredId is not null && styles.TableStyles.TryGetValue(authoredId, out var style)

@@ -67,13 +67,20 @@ internal static class DocxHorizontalMergeTests
         AssertRetainsBothCells(ReadLegacy((head, _, word) =>
             head.Parent!.Element(word + "trPr")!.AddFirst(GridAfter(word, "0"), GridAfter(word, "0"))));
 
-        foreach (bool hasAutofit in new[] { false, true })
+        foreach (var (hasAutofit, indentType, width) in new (bool, string?, string?)[]
+                 { (false, null, null), (true, null, null), (false, "pct", "2500"), (false, "auto", "0"), (true, "pct", "2500") })
         {
             var neutral = ReadLegacy((head, _, word) => head.Parent!.AddFirst(new XElement(word + "tblPrEx",
+                indentType is null ? null : TableIndent(word, indentType, width!),
                 hasAutofit ? TableLayout(word, "autofit") : null)));
             TestAssert.Equal(2, neutral.Tables.Single().Rows[0].Cells.Single().GridSpan);
             TestAssert.Equal(baselinePaint, Paint(neutral).Content);
         }
+        foreach (var (indentType, width) in new[] { ("dxa", "720"), ("pct", "invalid"), ("auto", "50%") })
+            AssertRetainsBothCells(ReadLegacy((head, _, word) =>
+                head.Parent!.AddFirst(new XElement(word + "tblPrEx", TableIndent(word, indentType, width)))));
+        AssertRetainsBothCells(ReadLegacy((head, _, word) => head.Parent!.AddFirst(new XElement(word + "tblPrEx",
+            TableIndent(word, "pct", "2500"), TableIndent(word, "auto", "0")))));
         AssertRetainsBothCells(ReadLegacy((head, _, word) =>
             head.Parent!.AddFirst(new XElement(word + "tblPrEx", TableLayout(word, "fixed")))));
         AssertRetainsBothCells(ReadLegacy((head, _, word) =>
@@ -143,6 +150,9 @@ internal static class DocxHorizontalMergeTests
 
         static XElement TableLayout(XNamespace word, string value) =>
             new(word + "tblLayout", new XAttribute(word + "type", value));
+
+        static XElement TableIndent(XNamespace word, string type, string width) =>
+            new(word + "tblInd", new XAttribute(word + "type", type), new XAttribute(word + "w", width));
 
         static void SplitTable(XElement table, XNamespace word)
         {

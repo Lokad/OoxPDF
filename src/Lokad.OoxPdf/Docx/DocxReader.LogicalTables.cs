@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Ooxml;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
@@ -353,19 +354,26 @@ internal sealed partial class DocxReader
 
         static bool HasNeutralTableExceptions(XElement exceptions)
         {
-            if (exceptions.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration))
+            if (exceptions.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
+                !string.IsNullOrWhiteSpace(exceptions.Value))
                 return false;
-            if (!exceptions.HasElements) return string.IsNullOrWhiteSpace(exceptions.Value);
 
-            // Word ignores an autofit layout exception. An active or revised
-            // exception still needs independent merge and placement evidence.
+            // Autofit and ignored indentation units do not change the resolved
+            // table. Leave active, revised or malformed exceptions on the fallback.
             XNamespace word = WordprocessingNamespace;
             XName type = word + "type";
-            return ReadTableLayoutValue(exceptions) == "autofit" &&
-                !exceptions.Elements().Skip(1).Any() &&
-                exceptions.Element(word + "tblLayout") is { HasElements: false } layout &&
-                string.IsNullOrWhiteSpace(exceptions.Value) &&
-                layout.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name == type);
+            XName width = word + "w";
+            XElement? layout = exceptions.Element(word + "tblLayout");
+            XElement? indent = exceptions.Element(word + "tblInd");
+            if (exceptions.Elements().Any(child => child != layout && child != indent)) return false;
+            if (layout is not null && (layout.HasElements || (string?)layout.Attribute(type) != "autofit" ||
+                layout.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != type)))
+                return false;
+            return indent is null || !indent.HasElements &&
+                IsIgnoredTableIndentType((string?)indent.Attribute(type), StringComparison.Ordinal) &&
+                short.TryParse((string?)indent.Attribute(width), NumberStyles.Integer, CultureInfo.InvariantCulture, out _) &&
+                indent.Attributes().All(attribute => attribute.IsNamespaceDeclaration ||
+                    attribute.Name == type || attribute.Name == width);
         }
     }
 
