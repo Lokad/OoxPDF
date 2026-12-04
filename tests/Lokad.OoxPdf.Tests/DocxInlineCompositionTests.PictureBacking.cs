@@ -11,6 +11,60 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
+    public static void DocxRectangularSvgBackingSurvivesDisjointPictureFill()
+    {
+        const string fixture = "docx-svg-alpha";
+        const string green = "00FF00";
+        XNamespace drawing = OoxNamespaces.DrawingNamespace;
+        XNamespace picture = OoxNamespaces.PictureNamespace;
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            foreach (bool flip in new[] { false, true })
+            {
+                PdfPage control = Render(disjoint: false, backed: true, flip);
+                PdfPage disjoint = Render(disjoint: true, backed: true, flip);
+                PdfPage withoutBacking = Render(disjoint: true, backed: false, flip);
+                AssertMatchingBacking(control, disjoint);
+                TestAssert.True(!DocxParagraphShadingTests.ReadRectangles(withoutBacking.Content).Any(r => r.Color == green),
+                    "An explicit no-fill leaves the authored frame unpainted.");
+                TestAssert.Equal(DocxPageFootnoteNumberingTests.DecodeText(control), DocxPageFootnoteNumberingTests.DecodeText(disjoint));
+                TestAssert.Equal(0, disjoint.Images.Count);
+            }
+            TestAssert.Equal(0, diagnostics.Count);
+
+            PdfPage Render(bool disjoint, bool backed, bool flip)
+            {
+                var input = ReadMutation(fixture, mode, false, false, (xml, _, _) =>
+                {
+                    var properties = xml.Descendants(picture + "spPr").Single();
+                    properties.Add(backed ? new XElement(drawing + "solidFill", new XElement(drawing + "srgbClr", new XAttribute("val", green)))
+                        : new XElement(drawing + "noFill"));
+                    if (flip) properties.Element(drawing + "xfrm")!.SetAttributeValue("flipH", "1");
+                    if (disjoint)
+                    {
+                        var rectangle = xml.Descendants(drawing + "fillRect").Single();
+                        rectangle.SetAttributeValue("l", "100000");
+                        rectangle.SetAttributeValue("r", "-50000");
+                    }
+                    else
+                    {
+                        xml.Descendants(drawing + "blip").Single().AddFirst(new XElement(drawing + "alphaModFix", new XAttribute("amt", "0")));
+                    }
+                });
+                return renderer.RenderPagesAsync(input, diagnostics.Add, default).ToBlockingEnumerable().Single();
+            }
+        }
+
+        static void AssertMatchingBacking(PdfPage control, PdfPage disjoint)
+        {
+            var expected = DocxParagraphShadingTests.ReadRectangles(control.Content).Single(r => r.Color == green);
+            var actual = DocxParagraphShadingTests.ReadRectangles(disjoint.Content).Single(r => r.Color == green);
+            TestAssert.Equal((expected.X, expected.Y, expected.Width, expected.Height), (actual.X, actual.Y, actual.Width, actual.Height));
+        }
+    }
+
     public static void DocxRectangularSvgPictureBackingMatchesSameFramePaint()
     {
         const string fixture = "docx-svg-alpha";

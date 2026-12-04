@@ -56,13 +56,20 @@ internal sealed partial class DocxRenderer
         }
         PdfRectangle destination = paintFrame;
         PdfRectangle clipFrame = paintFrame;
+        (RgbColor Color, double Alpha)? backingOnly = null;
         if (!image.Fill.IsEmpty)
         {
             if (TryResolvePictureFill(paintFrame, image.Fill, out var fill))
             {
                 destination = fill;
                 clipFrame = IntersectPaintViewports(paintFrame, fill);
-                if (clipFrame.Width <= 0d || clipFrame.Height <= 0d) return false;
+                if (clipFrame.Width <= 0d || clipFrame.Height <= 0d)
+                {
+                    // This clip belongs to the sampled picture. The authored
+                    // backing still paints within the shape's own frame.
+                    if (image.BackingFill is not { } backing || image.Bytes is not { Length: > 0 }) return false;
+                    backingOnly = backing;
+                }
             }
             else
             {
@@ -80,8 +87,8 @@ internal sealed partial class DocxRenderer
         double sourceHeight = destination.Height / (1d - crop.Top - crop.Bottom);
         double sourceX = destination.X - crop.Left * sourceWidth;
         double sourceY = destination.Y - crop.Bottom * sourceHeight;
-        if (!crop.IsUsable || !double.IsFinite(sourceWidth) || !double.IsFinite(sourceHeight) ||
-            !double.IsFinite(sourceX) || !double.IsFinite(sourceY))
+        if (backingOnly is null && (!crop.IsUsable || !double.IsFinite(sourceWidth) || !double.IsFinite(sourceHeight) ||
+            !double.IsFinite(sourceX) || !double.IsFinite(sourceY)))
         {
             diagnosticSink?.Invoke(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_IMAGE_CROP", OoxPdfSeverity.Warning,
                 "The picture source rectangle is unusable; the uncropped image is retained.", image.PartName,
@@ -112,6 +119,11 @@ internal sealed partial class DocxRenderer
                 double sx = image.FlipHorizontal ? -1d : 1d, sy = image.FlipVertical ? -1d : 1d;
                 double a = cos * sx, b = rotates ? sin * sx : 0d, c = rotates ? -sin * sy : 0d, d = cos * sy;
                 graphics.Transform(a, b, c, d, centerX - a * centerX - c * centerY, centerY - b * centerX - d * centerY);
+            }
+            if (backingOnly is { } visibleBacking)
+            {
+                PaintDrawingBacking(graphics, paintFrame, visibleBacking);
+                return true;
             }
             PdfRectangle? imageClip = rotates || !hasFlip || clipFrame != paintFrame ? clipFrame : null;
             return RenderImageCore(image, sourceX, sourceY, sourceWidth, sourceHeight, paintFrame, imageClip, graphics, pageImages,
