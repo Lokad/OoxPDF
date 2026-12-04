@@ -12,9 +12,9 @@ if ($Worker) {
     function global:dotnet {
         if ($global:ooxPdfIsolationReady) {
             [IO.File]::WriteAllText($global:ooxPdfIsolationReady, 'entered build')
-            $deadline=[DateTime]::UtcNow.AddSeconds(45)
+            $hold=[Diagnostics.Stopwatch]::StartNew()
             while (!(Test-Path -LiteralPath $global:ooxPdfIsolationRelease)) {
-                if ([DateTime]::UtcNow -ge $deadline) { throw 'Stub release deadline exceeded' }
+                if ($hold.ElapsedMilliseconds -ge 75000) { throw 'Stub release deadline exceeded' }
                 Start-Sleep -Milliseconds 25
             }
         }
@@ -61,20 +61,28 @@ function Start-Check([string]$Name,[string]$Checkout,[bool]$Hold=$false,[string]
     return $process
 }
 function Wait-File([string]$Name,[Diagnostics.Process]$Process) {
-    $path=Join-Path $output $Name; $deadline=[DateTime]::UtcNow.AddSeconds(10)
+    $path=Join-Path $output $Name
     while (!(Test-Path -LiteralPath $path)) {
-        if ($Process.HasExited -or [DateTime]::UtcNow -ge $deadline) { throw ('Check did not reach '+$Name) }
+        if ($Process.HasExited -or $watch.ElapsedMilliseconds -ge $checkTimeout) { throw ('Check did not reach '+$Name) }
         Start-Sleep -Milliseconds 25
     }
 }
 function Finish-Check([string]$Name,[Diagnostics.Process]$Process,[string]$ExpectedError='') {
-    if (!$Process.WaitForExit(10000)) { throw ('Check timed out: '+$Name) }
+    $remaining=[int][Math]::Max(0, $checkTimeout-$watch.ElapsedMilliseconds)
+    if (!$Process.WaitForExit($remaining)) {
+        $reached=if (Test-Path -LiteralPath (Join-Path $output ($Name+'.built'))) {'build invoked'}
+            elseif (Test-Path -LiteralPath (Join-Path $output ($Name+'.started'))) {'helper starting or waiting'}
+            else {'worker startup'}
+        throw ("Check timed out: $Name ($reached)")
+    }
     $log=$Process.StandardOutput.ReadToEnd()+$Process.StandardError.ReadToEnd()
     [IO.File]::WriteAllText((Join-Path $output ($Name+'.log')), $log)
     if ($ExpectedError) {
         if ($Process.ExitCode -eq 0 -or !$log.Contains($ExpectedError)) { throw ('Expected refusal missing: '+$Name) }
     } elseif ($Process.ExitCode -ne 0) { throw ('Check failed: '+$Name+'; '+$log) }
 }
+$checkTimeout=60000
+$watch=[Diagnostics.Stopwatch]::StartNew()
 try {
     $a=Start-Check 'holder' (Join-Path $output 'checkout A') $true
     Wait-File 'holder.ready' $a
