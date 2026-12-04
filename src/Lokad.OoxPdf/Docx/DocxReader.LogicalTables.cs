@@ -173,19 +173,53 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static double[] ReadTableGrid(XElement table, CancellationToken token, out bool hasCompletePositiveGrid)
+    private static (double[] Columns, bool HasCompletePositiveGrid, bool HasOnlyUnsizedColumns) ReadTableGrid(
+        XElement table, CancellationToken token)
     {
         var columns = new List<double>();
         XElement? grid = table.Element(WordprocessingNamespace + "tblGrid");
-        hasCompletePositiveGrid = grid is not null && grid.Element(WordprocessingNamespace + "tblGridChange") is null;
+        XName widthName = WordprocessingNamespace + "w";
+        bool hasCompletePositiveGrid = grid is not null && grid.Element(WordprocessingNamespace + "tblGridChange") is null;
+        bool hasOnlyUnsizedColumns = hasCompletePositiveGrid;
         foreach (var column in grid?.Elements(WordprocessingNamespace + "gridCol") ?? [])
         {
             token.ThrowIfCancellationRequested();
-            double? width = ReadTwipsAttribute(column, WordprocessingNamespace + "w");
+            double? width = ReadTwipsAttribute(column, widthName);
             hasCompletePositiveGrid &= width is > 0d;
+            // An omitted saved width has the same initial value as explicit zero.
+            // A nonzero physical length can round to zero twips.
+            hasOnlyUnsizedColumns &= width is null || width == 0d &&
+                ((string?)column.Attribute(widthName)).AsSpan().IndexOfAnyInRange('1', '9') < 0;
             columns.Add(width ?? 72d);
         }
-        return columns.ToArray();
+        return (columns.ToArray(), hasCompletePositiveGrid, hasOnlyUnsizedColumns && columns.Count > 0);
+    }
+
+    private static double[]? ResolveAgreeingCellWidths(DocxTable table, CancellationToken token)
+    {
+        int columnCount = table.ColumnWidthsPoints.Count;
+        if (table.Rows[0].Cells.Count != columnCount) return null;
+
+        // Each row must determine the same full set of column widths.
+        // Spans, skipped columns and relative widths leave the grid unresolved.
+        var widths = new double[columnCount];
+        foreach (DocxTableRow row in table.Rows)
+        {
+            token.ThrowIfCancellationRequested();
+            if (row.GridBefore != 0 || row.Cells.Count != columnCount) return null;
+
+            for (int column = 0; column < widths.Length; column++)
+            {
+                token.ThrowIfCancellationRequested();
+                DocxTableCell cell = row.Cells[column];
+                if (cell.GridSpan != 1 || cell.HasVerticalMerge || cell.PreferredWidthKind != DocxTableWidthKind.Dxa ||
+                    cell.PreferredWidthPoints is not { } width || width <= 0d ||
+                    (widths[column] > 0d && widths[column] != width)) return null;
+
+                widths[column] = width;
+            }
+        }
+        return widths;
     }
 
     private readonly record struct DocxTableSourceRow(int FirstColumn, int EndColumn,

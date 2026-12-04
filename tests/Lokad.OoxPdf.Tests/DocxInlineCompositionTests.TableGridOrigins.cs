@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Fonts;
 
@@ -82,6 +83,80 @@ internal static partial class DocxInlineCompositionTests
             TestAssert.True(Math.Abs(first.Width - row.GetProperty("WordCellWidthPoints").GetDouble()) < .1d,
                 id + ": hanging placement preserves the independent Word fixed/auto/percentage width.");
         }
+    }
+
+    public static void DocxUnsizedGridUsesAgreeingCellWidths()
+    {
+        const string fixture = "TableGridOrigins/table-signed-indent-auto";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var control = ReadMutation(fixture, mode, false, false);
+            var expected = renderer.RenderPagesAsync(control, null, default).ToBlockingEnumerable().ToArray();
+            foreach (string? width in new[] { null, "0" })
+            {
+                var source = ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+                    xml.Descendants(w + "gridCol").Single().SetAttributeValue(w + "w", width));
+
+                TestAssert.Equal(300d, source.Tables.Single().ColumnWidthsPoints.Single());
+                var rendered = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+                AssertMathContentControlPages(expected, rendered);
+            }
+        }
+    }
+
+    public static void DocxUnsizedGridCompletesDistinctColumnsOnlyWhenWidthsAgree()
+    {
+        const string fixture = "TableGridOrigins/table-signed-indent-auto";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var renderer = MathContentControlRenderer(mode);
+        var savedWidths = ReadTwoColumns("2400", "3600");
+        var cellWidths = ReadTwoColumns(null, "0");
+
+        TestAssert.True(cellWidths.Tables.Single().ColumnWidthsPoints.SequenceEqual(new[] { 120d, 180d }),
+            "Both rows supply the same two distinct widths.");
+        var expected = renderer.RenderPagesAsync(savedWidths, null, default).ToBlockingEnumerable().ToArray();
+        var rendered = renderer.RenderPagesAsync(cellWidths, null, default).ToBlockingEnumerable().ToArray();
+        AssertMathContentControlPages(expected, rendered);
+
+        var mixedGrid = ReadTwoColumns(null, "3600");
+        var conflicting = ReadTwoColumns(null, "0", lastCellWidth: "3400");
+        var fixedWidth = ReadTwoColumns(null, "0", preferredWidth: "5000");
+        var tinySavedWidth = ReadTwoColumns("0.001pt", "0");
+        TestAssert.True(mixedGrid.Tables.Single().ColumnWidthsPoints.SequenceEqual(new[] { 72d, 180d }),
+            "A partially saved grid keeps its existing track widths.");
+        TestAssert.True(conflicting.Tables.Single().ColumnWidthsPoints.SequenceEqual(new[] { 72d, 0d }),
+            "Disagreeing rows keep the existing fallback.");
+        TestAssert.True(fixedWidth.Tables.Single().ColumnWidthsPoints.SequenceEqual(new[] { 72d, 0d }),
+            "An explicit total width keeps the existing track widths.");
+        TestAssert.True(tinySavedWidth.Tables.Single().ColumnWidthsPoints.SequenceEqual(new[] { 0d, 0d }),
+            "A saved nonzero physical width can round to zero twips.");
+
+        static DocxDocument ReadTwoColumns(string? firstSavedWidth, string secondSavedWidth,
+            string lastCellWidth = "3600", string? preferredWidth = null) =>
+            ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+            {
+                var table = xml.Descendants(w + "tbl").Single();
+                var grid = table.Element(w + "tblGrid")!;
+                grid.Element(w + "gridCol")!.SetAttributeValue(w + "w", firstSavedWidth);
+                grid.Add(new XElement(w + "gridCol", new XAttribute(w + "w", secondSavedWidth)));
+                if (preferredWidth is not null)
+                {
+                    var width = table.Element(w + "tblPr")!.Element(w + "tblW")!;
+                    width.SetAttributeValue(w + "type", "dxa");
+                    width.SetAttributeValue(w + "w", preferredWidth);
+                }
+
+                var rows = table.Elements(w + "tr").ToArray();
+                foreach (var row in rows)
+                {
+                    row.Element(w + "tc")!.Element(w + "tcPr")!.Element(w + "tcW")!.SetAttributeValue(w + "w", "2400");
+                    row.Add(new XElement(w + "tc",
+                        new XElement(w + "tcPr", new XElement(w + "tcW", new XAttribute(w + "type", "dxa"),
+                            new XAttribute(w + "w", row == rows[^1] ? lastCellWidth : "3600"))),
+                        new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", "Second column")))));
+                }
+            });
     }
 
     public static void DocxInlineCompositionAuthoredCellMarginsKeepOneGridAcrossRows()

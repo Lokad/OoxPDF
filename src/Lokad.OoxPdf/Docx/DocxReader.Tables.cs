@@ -61,7 +61,7 @@ internal sealed partial class DocxReader
             bool isFirst = ReferenceEquals(fragment.Element, table);
             XElement? properties = isFirst ? tableProperties : fragment.Element.Element(WordprocessingNamespace + "tblPr");
             IReadOnlyList<DocxRevisionInfo> propertyRevisions = isFirst ? [] : ReadPropertyChangeRevisions(properties);
-            double[] grid = ReadTableGrid(fragment.Element, cancellationToken, out bool hasCompletePositiveGrid);
+            var (grid, hasCompletePositiveGrid, hasOnlyUnsizedColumns) = ReadTableGrid(fragment.Element, cancellationToken);
             int authoredGridColumns = hasCompletePositiveGrid && tableRevisions.Count == 0 && fragment.Revision is null &&
                 propertyRevisions.Count == 0 ? grid.Length : 0;
             var rows = EnumerateBookmarkedBlocks(fragment.Element.Elements(), markupMode, cancellationToken,
@@ -70,7 +70,7 @@ internal sealed partial class DocxReader
                 recordBookmarkEnd: recordContainingCellBookmarkEnd)
                 .Where(row => IsIncludedTableRow(row.Element, markupMode, cancellationToken)).ToArray();
             return (Table: fragment.Element, Properties: properties, PropertyRevisions: propertyRevisions,
-                Grid: grid, AuthoredGridColumns: authoredGridColumns, Rows: rows,
+                Grid: grid, HasOnlyUnsizedColumns: hasOnlyUnsizedColumns, AuthoredGridColumns: authoredGridColumns, Rows: rows,
                 LeadingBookmarks: isFirst ? source.LeadingBookmarks : fragment.LeadingBookmarks);
         }).ToArray();
         bool hasJoinedFragments = parts.Length > 1;
@@ -98,6 +98,7 @@ internal sealed partial class DocxReader
         bool pinTextToMargin = !isCustomStyle && !useLegacyTableGrid && (resolvedTableIndentPoints ?? 0d) == 0d &&
             (tableStyle.Cell.Margins.LeftPoints ?? 0d) > 0d;
         bool hasExplicitGrid = parts.Any(part => part.Grid.Length != 0);
+        bool canCompleteUnsizedGrid = !hasJoinedFragments && parts[0].HasOnlyUnsizedColumns;
         IReadOnlyList<double> columns = parts[0].Grid;
         int[][]? gridMappings = null;
         DocxTableSourceRow[][]? joinedRows = null;
@@ -146,6 +147,8 @@ internal sealed partial class DocxReader
                 DocxTableLook rowLook = ReadRowTableLook(row, part.Properties);
                 IReadOnlyList<DocxTableCellBorder> rowTableBorders = ReadTableBorders(rowExceptions);
                 XElement? rowProperties = row.Element(WordprocessingNamespace + "trPr");
+                if (canCompleteUnsizedGrid && ReadNonNegativeIntAttribute(rowProperties?.Element(WordprocessingNamespace + "gridAfter"),
+                    WordprocessingNamespace + "val") is > 0) canCompleteUnsizedGrid = false;
                 if (alignment is DocxTextAlignment.Center or DocxTextAlignment.Right &&
                     ReadAlignment(ReadAlignmentValue(rowProperties) ?? ReadAlignmentValue(rowExceptions)) is { } rowAlignment &&
                     rowAlignment != alignment)
@@ -205,6 +208,8 @@ internal sealed partial class DocxReader
                     XElement cell = cellSource.Element;
                     DocxRevisionInfo? inheritedCellRevision = cellSource.Revision ?? rowElement.Revision;
                     XElement? cellProperties = cell.Element(WordprocessingNamespace + "tcPr");
+                    if (canCompleteUnsizedGrid && cellProperties?.Element(WordprocessingNamespace + "hMerge") is not null)
+                        canCompleteUnsizedGrid = false;
                     int nextSourceColumn = sourceColumn + sourceSpan;
                     if (!columnBookmarks.IsEmpty)
                     {
@@ -473,7 +478,7 @@ internal sealed partial class DocxReader
         }
 
         var preferredWidth = ReadPreferredWidth(tableWidth) ?? tableStyle.Table.PreferredWidth;
-        return new DocxTable(
+        var result = new DocxTable(
             tableLayout,
             columns,
             rows,
@@ -494,6 +499,15 @@ internal sealed partial class DocxReader
             Revisions = tableRevisions,
             Alignment = alignment
         };
+        // With no saved or preferred total width, agreeing cells can supply the grid.
+        // The layout engine still applies the existing sizing and wrapping rules.
+        if (canCompleteUnsizedGrid &&
+            result.EffectivePreferredWidth is (DocxTableWidthKind.Auto, not > 0d) &&
+            ResolveAgreeingCellWidths(result, cancellationToken) is { } cellWidths)
+        {
+            result = result with { ColumnWidthsPoints = cellWidths };
+        }
+        return result;
     }
 
     private static string? ReadTableStyleId(XElement? properties) =>
