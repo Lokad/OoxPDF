@@ -119,6 +119,59 @@ internal static partial class DocxFootnotesTests
         }
     }
 
+    public static void DocxSectionNoteNumbersKeepAuthoredLabelsWithFinalCellProseInsertion()
+    {
+        const OoxPdfDocxMarkupMode final = OoxPdfDocxMarkupMode.Final;
+        const OoxPdfDocxMarkupMode review = OoxPdfDocxMarkupMode.AllMarkup;
+        foreach (string kind in new[] { "footnote", "endnote" })
+        {
+            string fixture = "CompositionProbes/math-section-notes-" + kind + "-cell";
+            string[] authored = ["3", "4", "vii", "viii"];
+            string[] fallback = kind == "footnote" ? ["1", "2", "3", "4"] : ["i", "ii", "iii", "iv"];
+            var original = Read(final, insert: false);
+            var inserted = Read(final, insert: true);
+            CheckNoteLabels(original, authored);
+            CheckNoteLabels(inserted, authored);
+            CheckNoteLabels(Read(final, insert: true, nested: true), authored);
+            CheckNoteLabels(Read(final, insert: true, wrapReference: true), fallback);
+            CheckNoteLabels(Read(review, insert: false), authored);
+            CheckNoteLabels(Read(review, insert: true), fallback);
+
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), final,
+                OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+            var expected = renderer.RenderPagesAsync(original, null, default).ToBlockingEnumerable().ToArray();
+            var actual = renderer.RenderPagesAsync(inserted, null, default).ToBlockingEnumerable().ToArray();
+            TestAssert.Equal(2, actual.Length);
+            TestAssert.True(expected.Select(page => page.Content).SequenceEqual(actual.Select(page => page.Content)),
+                "The cell insertion preserves both physical pages and their complete paint.");
+            for (int page = 0; page < actual.Length; page++)
+            {
+                TestAssert.Equal(2, actual[page].Annotations.Count);
+                TestAssert.True(expected[page].Annotations.SequenceEqual(actual[page].Annotations),
+                    "Both note hitboxes and physical destinations stay with their source references.");
+            }
+
+            DocxDocument Read(OoxPdfDocxMarkupMode mode, bool insert, bool wrapReference = false, bool nested = false) =>
+                DocxInlineCompositionTests.ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+                {
+                    if (!insert) return;
+                    var row = xml.Root!.Element(w + "body")!.Elements(w + "tbl").First().Element(w + "tr")!;
+                    var paragraph = row.Element(w + "tc")!.Element(w + "p")!;
+                    var run = wrapReference
+                        ? row.Elements(w + "tc").Last().Element(w + "p")!.Elements(w + "r").Single(candidate =>
+                            candidate.Element(w + (kind + "Reference")) is not null)
+                        : paragraph.Elements(w + "r").Single();
+                    run.ReplaceWith(new XElement(w + "ins", new XAttribute(w + "id", "704"),
+                        new XAttribute(w + "author", "Public controlled insertion"), new XElement(run)));
+                    if (nested)
+                        paragraph.ReplaceWith(new XElement(w + "tbl",
+                            new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", "2880"))),
+                            new XElement(w + "tr", new XElement(w + "tc", new XElement(paragraph)))),
+                            new XElement(w + "p"));
+                });
+        }
+    }
+
     public static void DocxSectionNoteNumbersUseDocumentOccurrencesForContinuousStarts()
     {
         foreach (string kind in new[] { "footnote", "endnote" })

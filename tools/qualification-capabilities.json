@@ -7214,6 +7214,7 @@
     "DocxNumericNoteIdsKeepStoriesAndNavigationAcrossAliasSpellings",
     "DocxSectionNoteNumbersUseDocumentOccurrencesForContinuousStarts",
     "DocxSectionNoteNumbersKeepIndependentFootnoteAndEndnoteAdmission",
+    "=DocxSectionNoteNumbersKeepAuthoredLabelsWithFinalCellProseInsertion",
     "DocxSectionNoteNumbersSurviveTablesRunBreaksAndEmptySections",
     "PortableRenderingNoteTableCompositionKeepsContentAndDestinations"
   ],

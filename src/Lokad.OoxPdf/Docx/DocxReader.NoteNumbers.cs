@@ -83,7 +83,13 @@ internal sealed partial class DocxReader
             if (child.Name == importedContentName || child.Name == sectionName && child != terminal)
                 return result;
 
-            revisedParagraphs?.Remove(child);
+            if (revisedParagraphs is { Count: > 0 } pending)
+            {
+                if (child.Name == word + "tbl")
+                    RemoveRevisedCellParagraphs(child, pending, [word + "tr"], [word + "tc"], [word + "p", word + "tbl"]);
+                else
+                    pending.Remove(child);
+            }
             if (child.Name != sectionName) first ??= child;
             XElement? properties = child == terminal ? child : child.Element(word + "pPr")?.Element(sectionName);
             if (properties is not null)
@@ -92,7 +98,8 @@ internal sealed partial class DocxReader
                 first = null;
             }
         }
-        // A revised paragraph or section needs an actual body block owner.
+        // A certified revision still needs a selected body owner. Keep the
+        // fallback for paragraphs in unstored content or unrelated stories.
         if (sections.Count == 0 || revisedParagraphs is { Count: > 0 } ||
             !document.Descendants(sectionName).SequenceEqual(sections.Select(s => s.Properties)))
         {
@@ -115,6 +122,26 @@ internal sealed partial class DocxReader
             }, footnotes, endnotes));
         }
         return result;
+
+        void RemoveRevisedCellParagraphs(XElement table, HashSet<XElement> pending,
+            XName[] rowNames, XName[] cellNames, XName[] blockNames)
+        {
+            foreach (var row in EnumerateRevisionScopedChildren(table.Elements(), markupMode, cancellationToken, rowNames))
+            {
+                if (!IsIncludedTableRow(row.Element, markupMode, cancellationToken)) continue;
+                foreach (var cell in EnumerateRevisionScopedChildren(row.Element.Elements(), markupMode, cancellationToken, cellNames))
+                {
+                    if (cell.Element.Element(word + "tcPr")?.Elements().Any(property =>
+                        RevisionKind(property) is not null || property.Name == word + "cellMerge") == true) continue;
+                    foreach (var block in EnumerateRevisionScopedChildren(cell.Element.Elements(), markupMode, cancellationToken, blockNames))
+                    {
+                        if (block.Element.Name == word + "p") pending.Remove(block.Element);
+                        else RemoveRevisedCellParagraphs(block.Element, pending, rowNames, cellNames, blockNames);
+                        if (pending.Count == 0) return;
+                    }
+                }
+            }
+        }
 
         bool IsSelectedCounterNeutralRevision(XElement revision)
         {
