@@ -30,6 +30,24 @@ internal static partial class DocxInlineCompositionTests
         var expected = Render(ordinary);
         AssertMathContentControlPages(expected, Render(firstRow));
         AssertMathContentControlPages(expected, Render(laterRow));
+        foreach (string type in new[] { "auto", "pct" })
+        {
+            var ignored = WithFirstRowIndent(type, "2000");
+            TestAssert.Equal(-36d, ignored.Tables.Single().IndentPoints!.Value);
+            AssertMathContentControlPages(expected, Render(ignored));
+        }
+
+        var zero = WithFirstRowIndent("dxa", "0");
+        TestAssert.Equal(0d, zero.Tables.Single().IndentPoints!.Value);
+        TestAssert.True(Render(zero).Single().Content != expected.Single().Content,
+            "An explicit zero indent changes the table placement.");
+
+        static DocxDocument WithFirstRowIndent(string type, string value) =>
+            ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+            {
+                var row = xml.Descendants(w + "tr").First();
+                AddTableRowException(row, w, new XElement(w + "tblInd", new XAttribute(w + "type", type), new XAttribute(w + "w", value)));
+            });
 
         PdfPage[] Render(DocxDocument source) =>
             renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();

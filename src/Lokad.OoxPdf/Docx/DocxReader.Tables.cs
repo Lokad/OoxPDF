@@ -86,10 +86,14 @@ internal sealed partial class DocxReader
             // Word uses the first row's width exception for the whole table (§17.4.64).
             tableWidth = exceptions?.Element(WordprocessingNamespace + "tblW") ?? tableWidth;
             tableLayout = ResolveFirstRowTableLayout(tableLayout, firstRow);
-            if (!hasJoinedFragments)
+            if (!hasJoinedFragments && exceptions?.Element(WordprocessingNamespace + "tblInd") is { } indentException)
             {
                 // Standalone tables use the first row's indent exception (§17.4.51).
-                tableIndent = exceptions?.Element(WordprocessingNamespace + "tblInd") ?? tableIndent;
+                // Automatic and percentage indents leave the parent indent in effect.
+                string? type = (string?)indentException.Attribute(WordprocessingNamespace + "type");
+                if (!string.Equals(type, "auto", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(type, "pct", StringComparison.OrdinalIgnoreCase))
+                    tableIndent = indentException;
             }
             break;
         }
