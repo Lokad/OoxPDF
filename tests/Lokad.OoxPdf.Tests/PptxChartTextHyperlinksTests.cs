@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Ooxml;
@@ -114,6 +115,29 @@ internal static partial class PptxChartTextHyperlinksTests
         TestAssert.Equal(inheritedTitle, priority.Page.Annotations.Single());
         TestAssert.Equal("PPTX_UNSUPPORTED_HYPERLINK", priority.Diagnostics.Single().Id);
 
+        const string lastSlide = "ppaction://hlinkshowjump?jump=lastslide";
+        const string lastViewed = "ppaction://hlinkshowjump?jump=lastslideviewed";
+        var directJump = Render((lastSlide, null), ("rIdAxis", null));
+        var inheritedJump = Render((null, lastSlide), ("rIdAxis", null));
+        TestAssert.Equal(0, directJump.Diagnostics.Count);
+        TestAssert.Equal(0, inheritedJump.Diagnostics.Count);
+        TestAssert.Equal(2, inheritedJump.Page.Annotations.Count);
+        TestAssert.True(directJump.Page.Annotations.SequenceEqual(inheritedJump.Page.Annotations),
+            "The fixed jump covers the same run in either source location.");
+        var jump = inheritedJump.Page.Annotations.Single(link => link.Destination.HasValue);
+        TestAssert.Equal(0, jump.Destination!.Value.PageIndex);
+        CheckGeometry(inheritedJump.Page, jump, titleText, "CT");
+        TestAssert.Equal(inheritedAxis, inheritedJump.Page.Annotations.Single(link => link.Uri == axisUri));
+        byte[] directPdf = WritePdf(directJump.Page);
+        TestAssert.Contains("/Dest [", Encoding.Latin1.GetString(directPdf));
+        TestAssert.True(directPdf.AsSpan().SequenceEqual(WritePdf(inheritedJump.Page)),
+            "The fixed jump and native title paint are identical in the exported PDFs.");
+
+        var dynamicPriority = Render((lastViewed, lastSlide), ("rIdAxis", null));
+        TestAssert.Equal(directJump.Page.Content, dynamicPriority.Page.Content);
+        TestAssert.Equal(inheritedAxis, dynamicPriority.Page.Annotations.Single());
+        TestAssert.Equal("PPTX_UNSUPPORTED_HYPERLINK_ACTION", dynamicPriority.Diagnostics.Single().Id);
+
         (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(
             (string? Direct, string? Paragraph) title, (string? Direct, string? Paragraph) axis)
         {
@@ -134,7 +158,21 @@ internal static partial class PptxChartTextHyperlinksTests
             <a:r><a:rPr sz="1200"><a:latin typeface="DejaVu Sans"/>{Click(click.Direct)}</a:rPr><a:t>{text}</a:t></a:r>
             """;
 
-        static string Click(string? id) => id is null ? "" : $"""<a:hlinkClick r:id="{id}"/>""";
+        static string Click(string? link) => link switch
+        {
+            null => "",
+            _ when link.StartsWith("ppaction://", StringComparison.Ordinal) => $"""<a:hlinkClick action="{link}"/>""",
+            _ => $"""<a:hlinkClick r:id="{link}"/>"""
+        };
+
+        static byte[] WritePdf(PdfPage page)
+        {
+            using var output = new MemoryStream();
+            PdfDocumentWriter.WriteStagedAsync(output, AsyncEnumerable.ToAsyncEnumerable<PdfPage>([page]),
+                new OoxConversionLimits(), diagnosticSink: null, cancellationToken: default,
+                temporaryStorage: new OoxPdfFileTemporaryStorage(Path.GetTempPath())).GetAwaiter().GetResult();
+            return output.ToArray();
+        }
 
         static void CheckGeometry(PdfPage page, PdfLinkAnnotation link, string text, string fontPrefix)
         {

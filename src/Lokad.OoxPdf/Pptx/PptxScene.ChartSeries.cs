@@ -311,10 +311,9 @@ internal sealed partial class PptxSceneBuilder
                 ReadChartTextRunStyle(paragraphProperties, theme, colorMap),
                 ReadChartTextRunStyle(runProperties, theme, colorMap));
             PptxSceneHyperlinkClick hyperlink = ReadHyperlinkClick(runProperties);
-            // Only the immediate title paragraph can supply a chart-owned link.
-            if (!hyperlink.IsDefined &&
-                ReadHyperlinkClick(paragraphProperties) is { RelationshipId.Length: > 0 } paragraphLink)
-                hyperlink = paragraphLink;
+            // Clicks from the immediate title paragraph share the same target rules as run clicks.
+            if (!hyperlink.IsDefined)
+                hyperlink = ReadHyperlinkClick(paragraphProperties);
             runs.Add(new PptxSceneChartTextRun(runText, style, hyperlink.RelationshipId, hyperlink.Action, lineIndex, isCellRangeField));
         }
 
