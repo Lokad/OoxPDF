@@ -19428,6 +19428,7 @@
       "PptxPieCategoryPercentageSeparatorPreservesExplicitAndDefaultLines",
       "=PptxPiePercentageLabelsHonorExplicitUnlinkedNumberFormat",
       "=PptxHorizontalBarDataLabelSeparatorPreservesExplicitLines",
+      "=PptxChartCachedCategoryEscapedCarriageReturnKeepsLabelLines",
       "=PptxPointDataLabelSeparatorPreservesExplicitLines",
       "PptxSyntheticPieLabelWordWrapPacksWords",
       "PptxSyntheticPieLabelLongWordSplitsGreedily",

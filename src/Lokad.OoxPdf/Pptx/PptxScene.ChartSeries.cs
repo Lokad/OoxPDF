@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Ooxml;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
@@ -244,7 +245,8 @@ internal sealed partial class PptxSceneBuilder
     {
         string? literal = text?
             .Descendants(ChartNamespace + "v")
-            .Select(value => trimLiteral ? value.Value.Trim() : value.Value)
+            .Select(ReadChartValue)
+            .Select(value => trimLiteral ? value.Trim() : value)
             .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
         if (!string.IsNullOrWhiteSpace(literal))
         {
@@ -282,7 +284,7 @@ internal sealed partial class PptxSceneBuilder
         {
             string? literal = text?
                 .Descendants(ChartNamespace + "v")
-                .Select(value => value.Value)
+                .Select(ReadChartValue)
                 .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
             return string.IsNullOrWhiteSpace(literal)
                 ? []
@@ -336,7 +338,7 @@ internal sealed partial class PptxSceneBuilder
             (int? parsedIndex, string indexValue) = ReadChartPointIndexAttribute(point, requireNonNegativeIndex);
             int index = parsedIndex ?? ordinal;
             XElement? valueElement = point.Element(ChartNamespace + "v");
-            string text = (string?)valueElement ?? string.Empty;
+            string text = ReadChartValue(valueElement);
             double? value = double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed)
                 ? parsed
                 : null;
@@ -398,10 +400,33 @@ internal sealed partial class PptxSceneBuilder
             (int? parsedIndex, string indexValue) = ReadChartPointIndexAttribute(point, requireNonNegativeIndex);
             int index = parsedIndex ?? ordinal;
             XElement? valueElement = point.Element(ChartNamespace + "v");
-            points.Add(new PptxSceneChartStringPoint(index, indexValue, parsedIndex is not null, valueElement?.Value ?? string.Empty, valueElement is not null));
+            points.Add(new PptxSceneChartStringPoint(index, indexValue, parsedIndex is not null, ReadChartValue(valueElement), valueElement is not null));
             ordinal++;
         }
 
         return points;
+    }
+
+    private static string ReadChartValue(XElement? element)
+    {
+        string value = element?.Value ?? string.Empty;
+        // Chart c:v uses ST_Xstring. Decode the source once so an escaped
+        // leading underscore preserves the literal spelling of an escape.
+        StringBuilder? decoded = null;
+        int copiedThrough = 0;
+        int start = value.IndexOf("_x", StringComparison.Ordinal);
+        while (start >= 0 && value.Length - start >= 7)
+        {
+            int searchFrom = start + 2;
+            if (value[start + 6] == '_' &&
+                ushort.TryParse(value.AsSpan(start + 2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ushort code))
+            {
+                decoded ??= new StringBuilder(value.Length);
+                decoded.Append(value, copiedThrough, start - copiedThrough).Append((char)code);
+                copiedThrough = searchFrom = start + 7;
+            }
+            start = value.IndexOf("_x", searchFrom, StringComparison.Ordinal);
+        }
+        return decoded is null ? value : decoded.Append(value, copiedThrough, value.Length - copiedThrough).ToString();
     }
 }

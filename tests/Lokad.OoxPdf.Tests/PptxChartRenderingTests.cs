@@ -1689,6 +1689,62 @@ internal static class PptxChartRenderingTests
         }
     }
 
+    public static void PptxChartCachedCategoryEscapedCarriageReturnKeepsLabelLines()
+    {
+        const string chartPart = "ppt/charts/chart1.xml";
+        const string originalCategory = "<c:v>Engineering</c:v>";
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-11-chart-bar-clustered-port.pptx"),
+            "9659FE5E168A7DF196D879D79C2E126D6624360BD40A9ECD75B898D7BCAEEF55");
+        PptxInheritanceFixture.Edit(source, chartPart, chart =>
+        {
+            XElement series = chart.Descendants(c + "barChart").Single().Element(c + "ser")!;
+            series.Element(c + "cat")!.AddBeforeSelf(new XElement(c + "dLbls",
+                CreateDataLabelSeparatorPoint(0, "inBase", ("Engineering", "45"), "\n", rich: false, "showCatName"),
+                DataLabelComponentFlags()));
+        });
+
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        PdfPage direct = Render("&#13;");
+        PdfPage escaped = Render("_x000D_");
+        PdfPage quoted = Render("_x005F_x000D_");
+
+        TestAssert.Equal(direct.Content, escaped.Content);
+        var lines = PortableRenderingTests.ReadPaintedSourceLabels(escaped, ["Engineering", "Team", "45"], fontPrefix: "CBD");
+        TestAssert.True(lines[0][0].Origin.Y - lines[1][0].Origin.Y > 1d &&
+            lines[1][0].Origin.Y - lines[2][0].Origin.Y > 1d,
+            "The cached carriage return and the component separator each start a new label line.");
+
+        var literal = PortableRenderingTests.ReadPaintedSourceLabels(quoted, ["Engineering_x000D_Team", "45"], fontPrefix: "CBD");
+        TestAssert.True(literal[0].All(glyph => glyph.Origin.Y == literal[0][0].Origin.Y) &&
+            literal[0][0].Origin.Y - literal[1][0].Origin.Y > 1d,
+            "The escaped underscore keeps the marker literal on the same line.");
+
+        double[] decodedBars = BarStarts(escaped);
+        double[] quotedBars = BarStarts(quoted);
+        TestAssert.Equal(5, decodedBars.Length);
+        TestAssert.Equal(5, quotedBars.Length);
+        TestAssert.True(decodedBars.Zip(quotedBars).All(bar => bar.Second - bar.First > 1d),
+            "The longer literal category reserves more space before every bar.");
+        PdfContentValidator.ValidatePage(escaped, 0, default);
+        PdfContentValidator.ValidatePage(quoted, 0, default);
+
+        PdfPage Render(string separator)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            string chart = Encoding.UTF8.GetString(parts[chartPart]);
+            TestAssert.Contains(originalCategory, chart);
+            parts[chartPart] = Encoding.UTF8.GetBytes(chart.Replace(originalCategory,
+                $"<c:v>Engineering{separator}Team</c:v>", StringComparison.Ordinal));
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, resolver);
+        }
+
+        static double[] BarStarts(PdfPage page) => PptxComposedPaletteTests.ReadFilledRectangles(page)
+            .Where(rectangle => rectangle.Width > 10d && rectangle.Height is > 10d and < 50d)
+            .Select(rectangle => rectangle.X).ToArray();
+    }
+
     public static void PptxPointDataLabelSeparatorPreservesExplicitLines()
     {
         const string chartPart = "ppt/charts/chart1.xml";
