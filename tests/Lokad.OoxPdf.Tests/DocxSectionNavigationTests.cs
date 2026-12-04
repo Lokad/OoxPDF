@@ -232,6 +232,44 @@ internal static class DocxSectionNavigationTests
         });
     }
 
+    public static void DocxImplicitFinalSectionUsesItsOwnDefaults()
+    {
+        foreach (var mode in Modes)
+        foreach (var firstStart in new[] { "oddPage", "continuous" })
+        {
+            PdfPage[] explicitPages = Render(omit: false);
+            PdfPage[] implicitPages = Render(omit: true);
+            TestAssert.Equal((540d, 612d), (implicitPages[0].Width, implicitPages[1].Width));
+            TestAssert.Contains("SECTION TWO", Text(implicitPages[1]));
+            TestAssert.Equal(1, implicitPages[0].Annotations.Single().Destination?.PageIndex);
+            TestAssert.True(explicitPages.Select(page => page.Content).SequenceEqual(implicitPages.Select(page => page.Content)),
+                "Omitting the final section properties preserves the default incoming page and inherited header.");
+
+            PdfPage[] Render(bool omit)
+            {
+                PdfPage[] pages = [];
+                WithMutation("two-default", (_, xml) =>
+                {
+                    var body = xml.Root!.Element(W + "body")!;
+                    var paragraphs = body.Elements(W + "p").ToArray();
+                    var first = paragraphs[0].Element(W + "pPr")!.Element(W + "sectPr")!;
+                    first.Element(W + "type")!.SetAttributeValue(W + "val", firstStart);
+                    first.Element(W + "pgSz")!.SetAttributeValue(W + "w", "10800");
+                    var final = body.Element(W + "sectPr")!;
+                    if (omit) final.Remove();
+                    else final.RemoveNodes();
+                    LinkToSection(paragraphs[0], paragraphs[1], "ImplicitFinalTarget");
+                }, path =>
+                {
+                    pages = Renderer(mode).RenderPagesAsync(DocxTests.ReadDocx(path, mode), null, default)
+                        .ToBlockingEnumerable().ToArray();
+                });
+                TestAssert.Equal(2, pages.Length);
+                return pages;
+            }
+        }
+    }
+
     public static void DocxRomanSectionNumbersKeepInheritedFooterAndPhysicalPageOwners() =>
         CheckFormattedSectionNumbers(("lowerRoman", 3, "iii"), ("upperRoman", 7, "VII"));
 
