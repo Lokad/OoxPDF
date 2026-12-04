@@ -847,7 +847,7 @@ internal sealed partial class PptxRenderer
                 PptxParagraphBulletKind.AutoNumber,
                 null,
                 null,
-                (string?)autoNumber.Attribute("type"),
+                OoxXml.TrimXmlToken((string?)autoNumber.Attribute("type")),
                 startAtValue,
                 startAt,
                 fontTypeface,

@@ -35,7 +35,8 @@ internal sealed partial class PptxRenderer
         (string? anchorCenter, PptxTextBodyPropertySource anchorCenterSource) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "anchorCtr");
         (string? wrap, PptxTextBodyPropertySource wrapSource) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "wrap");
         (string? verticalOverflow, PptxTextBodyPropertySource verticalOverflowSource) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "vertOverflow");
-        (string? horizontalOverflow, _) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "horzOverflow");
+        (string? horizontalOverflowValue, _) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "horzOverflow");
+        string? horizontalOverflow = OoxXml.TrimXmlToken(horizontalOverflowValue);
         (string? compatibleLineSpacing, PptxTextBodyPropertySource compatibleLineSpacingSource) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "compatLnSpc");
         (string? rotation, PptxTextBodyPropertySource rotationSource) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "rot");
         (string? upright, _) = ReadTextBodyAttributeWithSource(bodyProperties, inheritedBodyProperties, "upright");

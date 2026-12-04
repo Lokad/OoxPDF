@@ -21,7 +21,10 @@ internal static class PptxTextLayoutTests
     {
         foreach (bool tableCell in new[] { false, true })
         foreach (string wrap in new[] { "none", "square" })
-        foreach (string? horizontal in new string?[] { null, "overflow", "clip" })
+        foreach (var (horizontal, expectsClip) in new (string?, bool)[]
+        {
+            (null, false), ("overflow", false), ("clip", true), (" &#x9;clip&#xD;&#xA; ", true)
+        })
         {
             string attribute = horizontal is null ? "" : $"horzOverflow=\"{horizontal}\"";
             string body = $$"""
@@ -62,7 +65,7 @@ internal static class PptxTextLayoutTests
             }
             else
             {
-                TestAssert.Equal(horizontal == "clip", hasHorizontalClip);
+                TestAssert.Equal(expectsClip, hasHorizontalClip);
             }
             TestAssert.True(DocxTests.CountPdfTextShows(page.Content) > 0, "Horizontal clipping must retain the visible text.");
         }

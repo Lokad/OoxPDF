@@ -165,21 +165,25 @@ internal static class PptxNumberingTests
         var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-04-alpha-number-bullets.pptx"),
             "5D55222842A5A0A5F77A9A82C79A619CCFF58438B403C8E523BD2DB4163EE199");
         var resolver = new PortableRenderingTests.PinnedResolver();
+        string? originalContent = null;
         double[]? bodyBaselines = null;
-        foreach (var (scheme, first, second) in new[]
+        foreach (var (firstScheme, secondScheme, first, second) in new (string?, string?, string, string)[]
                  {
-                     ("alphaLcPeriod", "z.", "a."),
-                     ("alphaLcParenBoth", "(z)", "(a)"),
-                     ("alphaUcParenBoth", "(Z)", "(A)")
+                     (null, null, "z.", "a."),
+                     (null, " \talphaLcPeriod\n ", "z.", "a."),
+                     ("alphaLcParenBoth", "alphaLcParenBoth", "(z)", "(a)"),
+                     ("alphaUcParenBoth", "alphaUcParenBoth", "(Z)", "(A)")
                  })
         {
             var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
-            if (scheme != "alphaLcPeriod")
+            if (secondScheme is not null)
             {
                 PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
                 {
-                    foreach (XElement number in slide.Descendants(a + "buAutoNum"))
-                        number.SetAttributeValue("type", scheme);
+                    XElement[] numbers = slide.Descendants(a + "buAutoNum").ToArray();
+                    if (firstScheme is not null)
+                        numbers[0].SetAttributeValue("type", firstScheme);
+                    numbers[1].SetAttributeValue("type", secondScheme);
                 });
             }
             PptxInheritanceFixture.WithDeck(parts, (document, package) =>
@@ -191,11 +195,15 @@ internal static class PptxNumberingTests
                 var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page).ToArray();
                 TestAssert.True(expected.SequenceEqual(shows.Select(show => show.Text)), "Painted labels and body text retain the authored sequence.");
                 _ = PortableRenderingTests.ReadPaintedSourceLabels(page, expected);
+                if (secondScheme is null)
+                    originalContent = page.Content;
+                else if (firstScheme is null)
+                    TestAssert.Equal(originalContent, page.Content);
                 TestAssert.Equal(shows[0].Y, shows[1].Y);
                 TestAssert.Equal(shows[2].Y, shows[3].Y);
                 double[] baselines = [shows[1].Y, shows[3].Y];
                 bodyBaselines ??= baselines;
-                TestAssert.True(baselines.SequenceEqual(bodyBaselines), "The parenthesized labels keep both paragraph baselines.");
+                TestAssert.True(baselines.SequenceEqual(bodyBaselines), "The labels keep both paragraph baselines.");
                 TestAssert.Equal(0, diagnostics.Count);
                 PdfContentValidator.ValidatePage(page, 0, default);
             });

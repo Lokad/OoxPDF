@@ -75,6 +75,11 @@ internal static partial class PptxTextHyperlinksTests
         foreach (string transform in new[] { "", "rot=\"5400000\"" })
         {
             var page = RenderCroppedRunLink(72d, false, transform, missing: false, text: label, clipVertically: true);
+            var padded = RenderCroppedRunLink(72d, false, transform, missing: false, text: label,
+                clipVertically: true, horizontalOverflow: " &#x9;overflow&#xD;&#xA; ");
+            TestAssert.Equal(page.Content, padded.Content);
+            TestAssert.True(page.Annotations.SequenceEqual(padded.Annotations),
+                "XML token whitespace preserves the horizontal overflow links.");
             var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, label);
             TestAssert.Equal(label.Length, glyphs.Count);
             TestAssert.DoesNotContain("LOWER LINE", DocxPageFootnoteNumberingTests.DecodeText(page));
@@ -88,12 +93,12 @@ internal static partial class PptxTextHyperlinksTests
     }
 
     private static PdfPage RenderCroppedRunLink(double left, bool clips, string transformAttributes, bool missing,
-        string text = "LONG-LINK", bool clipVertically = false)
+        string text = "LONG-LINK", bool clipVertically = false, string? horizontalOverflow = null)
     {
         var parts = RunLinkPackageParts(
             """<a:p><a:r><a:rPr sz="1800"><a:hlinkClick r:id="rIdLink"/></a:rPr><a:t>LONG-LINK</a:t></a:r></a:p>""",
             """<Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/cropped" TargetMode="External"/>""",
-            $"""<a:bodyPr horzOverflow="{(clips ? "clip" : "overflow")}" vertOverflow="{(clipVertically ? "clip" : "overflow")}" wrap="none" lIns="0" rIns="0" tIns="0" bIns="0"/>""");
+            $"""<a:bodyPr horzOverflow="{horizontalOverflow ?? (clips ? "clip" : "overflow")}" vertOverflow="{(clipVertically ? "clip" : "overflow")}" wrap="none" lIns="0" rIns="0" tIns="0" bIns="0"/>""");
         var xml = XDocument.Parse(parts["ppt/slides/slide1.xml"]);
         XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
         var transform = xml.Descendants(a + "xfrm").Single();
