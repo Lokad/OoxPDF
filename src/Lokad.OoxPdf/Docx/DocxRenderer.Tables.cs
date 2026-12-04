@@ -213,6 +213,7 @@ internal sealed partial class DocxRenderer
             row.FragmentCount == 1 && !row.IsRepeatedHeader && row.DeclaredHeightPoints is > 0d &&
             string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase) && geometryRow.Y < navigation.Viewport.Y
             ? navigation.Viewport.Y : null;
+        bool checkMathClip = bodyPartName is not null && diagnosticSink is not null && !row.IsRepeatedHeader;
         foreach (DocxTableCellLayout cellLayout in geometryRow.Cells)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -292,16 +293,24 @@ internal sealed partial class DocxRenderer
                         (cellLayout.OwnsAdmittedMergeSource || row.FragmentCount > 1 && ownsUnmergedCell)
                 };
                 RenderParagraphBackgrounds(cellLayout.TextLines.Cast<DocxLayoutItem>().Concat(cellLayout.InlineImages), graphics, markupContext, cancellationToken);
+                var viewport = navigation.Viewport;
+                MathRulePageClip? ruleClip = checkMathClip && cellLayout.VisualOwnership == DocxTableCellVisualOwnership.OwnCell &&
+                    (clip.X < viewport.X || clip.X + clip.Width > viewport.X + viewport.Width)
+                    ? new(viewport, clip) : null;
                 foreach (DocxTextLineLayout line in cellLayout.TextLines)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (RenderTextLine(line, graphics, fontResources, markupContext, pageNumber, pageCount,
-                        cancellationToken, cellBackground, checkBelow))
+                    bool inkBelow = RenderTextLine(line, graphics, fontResources, markupContext, pageNumber, pageCount,
+                        cancellationToken, cellBackground, checkBelow, ruleClip);
+                    if (inkBelow || ruleClip is { HasOffPageRule: true })
                     {
                         diagnosticSink!(new OoxPdfDiagnostic("DOCX_CLIPPED_BODY_TABLE_ROW", OoxPdfSeverity.Warning,
-                            "An unsplit exact-height body table row places text below the PDF page.",
+                            inkBelow ? "An unsplit exact-height body table row places text below the PDF page." :
+                                "A body table row places an equation rule outside the PDF page horizontally.",
                             bodyPartName, PageIndex: pageNumber.Physical, Feature: "body table row", Fallback: "Clipped"));
                         checkBelow = null;
+                        checkMathClip = false;
+                        ruleClip = null;
                     }
                 }
 

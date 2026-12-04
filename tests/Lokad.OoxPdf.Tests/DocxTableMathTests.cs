@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Text.Json;
 using System.Security.Cryptography;
@@ -12,6 +13,105 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxTableMathTests
 {
+    public static void DocxWideBodyTableReportsOnlyOffPageEquationRulePaint()
+    {
+        const string diagnosticId = "DOCX_CLIPPED_BODY_TABLE_ROW";
+        const OoxPdfDocxMarkupMode final = OoxPdfDocxMarkupMode.Final;
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        var source = Read(final, columnBreaks: 1, withFractions: true);
+        var clipped = Render(source, final, diagnostics.Add).Single();
+        var warning = diagnostics.Single(item => item.Id == diagnosticId);
+        TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+        TestAssert.Equal("/word/document.xml", warning.PartName);
+        TestAssert.Equal<int?>(1, warning.PageIndex);
+        TestAssert.Equal("Clipped", warning.Fallback);
+        TestAssert.Contains("equation rule outside the PDF page horizontally", warning.Message);
+        TestAssert.True(HasOverhangingCellClip(clipped), "The painted cell clip extends beyond the paper.");
+        AssertRules(clipped, outside: true);
+
+        var withoutSink = Render(source, final).Single();
+        TestAssert.Equal(withoutSink.Content, clipped.Content);
+        TestAssert.True(withoutSink.Annotations.SequenceEqual(clipped.Annotations), "Diagnostics preserve navigation.");
+
+        foreach (var (mode, breaks) in new[] { (OoxPdfDocxMarkupMode.AllMarkup, 1), (final, 2) })
+        {
+            diagnostics.Clear();
+            var pages = Render(Read(mode, breaks, withFractions: true), mode, diagnostics.Add);
+            TestAssert.Equal(breaks, pages.Length);
+            AssertRules(pages[^1], outside: false);
+            TestAssert.True(diagnostics.All(item => item.Id != diagnosticId),
+                "A row with both fraction rules on the physical page does not warn.");
+        }
+
+        diagnostics.Clear();
+        var frameOnly = Render(Read(final, columnBreaks: 1, withFractions: false), final, diagnostics.Add).Single();
+        TestAssert.True(HasOverhangingCellClip(frameOnly), "The negative control keeps the oversized cell frame.");
+        TestAssert.True(diagnostics.All(item => item.Id != diagnosticId), "An overhanging frame alone does not warn.");
+
+        PdfPage[] Render(DocxDocument document, OoxPdfDocxMarkupMode mode, Action<OoxPdfDiagnostic>? sink = null)
+        {
+            var geometry = mode == final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            return new DocxRenderer(resolver, mode, geometry).RenderPagesAsync(document, sink, default).ToBlockingEnumerable().ToArray();
+        }
+
+        static DocxDocument Read(OoxPdfDocxMarkupMode mode, int columnBreaks, bool withFractions) =>
+            DocxInlineCompositionTests.ReadMutation("Composition/composed-static-cell-report", mode, false, false, (xml, w, m) =>
+            {
+                var body = xml.Root!.Element(w + "body")!;
+                var section = body.Element(w + "sectPr")!;
+                section.Elements().Where(element => element.Name == w + "headerReference" ||
+                    element.Name == w + "footerReference").Remove();
+                section.Add(new XElement(w + "cols", new XAttribute(w + "num", "2"),
+                    new XAttribute(w + "equalWidth", "1"), new XAttribute(w + "space", "720")));
+
+                var table = body.Element(w + "tbl")!;
+                var cellParagraph = table.Elements(w + "tr").Last().Elements(w + "tc").Last().Element(w + "p")!;
+                var fraction = cellParagraph.Element(m + "oMath")!;
+                if (withFractions) cellParagraph.ReplaceNodes(new XElement(fraction), new XElement(fraction));
+                else cellParagraph.ReplaceNodes(Run("Fits."));
+
+                // A real comment on the lead paragraph exercises the Word-compatible review scale.
+                body.ReplaceNodes(new XElement(w + "p", CommentMarker("commentRangeStart"), Run("Public calculation"),
+                    CommentMarker("commentRangeEnd"), new XElement(w + "r", CommentMarker("commentReference"))),
+                    new XElement(w + "p", new XElement(w + "r", Enumerable.Range(0, columnBreaks)
+                        .Select(_ => new XElement(w + "br", new XAttribute(w + "type", "column"))))),
+                    new XElement(w + "p", Run("Column content")), table, section);
+
+                XElement Run(string text) => new(w + "r", new XElement(w + "t", text));
+                XElement CommentMarker(string name) => new(w + name, new XAttribute(w + "id", "0"));
+            });
+
+        static bool HasOverhangingCellClip(PdfPage page) => page.Content.Split('\n')
+            .Where(line => line.TrimEnd('\r').EndsWith(" re W n", StringComparison.Ordinal))
+            .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            .Any(fields => fields.Length == 7 && Number(fields[0]) > page.Width / 2d &&
+                Number(fields[0]) + Number(fields[2]) > page.Width + .01d);
+
+        static void AssertRules(PdfPage page, bool outside)
+        {
+            var rules = DocxNoteClippingTests.ReadPhysicalPaintFrames(page, includeVisibleFills: true)
+                .Where(frame => frame.Block.EndsWith(" re f", StringComparison.Ordinal) && frame.Transform.M31 > 0f)
+                .Select(frame =>
+                {
+                    var fields = frame.Block.Split(' ');
+                    double left = frame.Transform.M31 + Number(fields[0]) * frame.Transform.M11;
+                    double width = Number(fields[2]) * frame.Transform.M11;
+                    double height = Number(fields[3]) * frame.Transform.M22;
+                    return (Left: left, Width: width, Height: height);
+                })
+                .Where(rule => rule.Width is > 8d and < 60d && rule.Height is > 0d and < 2d)
+                .ToArray();
+            TestAssert.Equal(2, rules.Length);
+            TestAssert.True(rules.All(rule => outside ? rule.Left > page.Width + .01d :
+                rule.Left >= 0d && rule.Left + rule.Width <= page.Width + .01d),
+                "Both fraction rules are painted on their expected side of the physical edge.");
+        }
+
+        static double Number(string value) => double.Parse(value, CultureInfo.InvariantCulture);
+    }
+
     public static void DocxZeroDxaPreferredTableWidthPreservesComposedFooter()
     {
         const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;

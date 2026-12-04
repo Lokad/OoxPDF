@@ -1,3 +1,4 @@
+using System.Globalization;
 using Lokad.OoxPdf.Pptx;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Diagnostics;
@@ -143,12 +144,14 @@ internal sealed partial class DocxRenderer
     }
 
     private static void PaintMath(DocxPreparedMathParagraph math, double x, double baseline, double scale,
-        PdfGraphicsBuilder graphics, DocxMarkupContext context, CancellationToken token, RgbColor? background = null)
+        PdfGraphicsBuilder graphics, DocxMarkupContext context, CancellationToken token, RgbColor? background = null,
+        MathRulePageClip? ruleClip = null)
     {
         token.ThrowIfCancellationRequested();
+        double paintX = x + ResolveTextEmissionXOffset(context);
+        double paintY = baseline - ResolveTextEmissionBaselineOffset(context);
         graphics.SaveState();
-        graphics.Transform(scale, 0d, 0d, scale, x + ResolveTextEmissionXOffset(context),
-            baseline - ResolveTextEmissionBaselineOffset(context));
+        graphics.Transform(scale, 0d, 0d, scale, paintX, paintY);
         RgbColor automaticColor = DocxTextColor.Automatic(background);
         Func<DocxMathGlyphPlacement, (RgbColor Color, bool Strike)>? revisionInk = null;
         if (UsesWordCompatibleAllMarkupTextProfile(context) &&
@@ -156,6 +159,55 @@ internal sealed partial class DocxRenderer
             revisionInk = CreateMathRevisionInk(math.Equation.Revision, context, automaticColor);
         DocxMathBoxPainter.Paint(math.Box, graphics, 0d, 0d, token, revisionInk, automaticColor);
         graphics.RestoreState();
+        ruleClip?.Observe(math.Box.Rules, paintX, paintY, scale, token);
+    }
+
+    private sealed class MathRulePageClip(PdfRectangle page, DocxTableCellClipSnapshot cell)
+    {
+        public bool HasOffPageRule { get; private set; }
+
+        public void Observe(IReadOnlyList<DocxMathRulePlacement> rules, double x, double y, double scale, CancellationToken token)
+        {
+            if (HasOffPageRule || rules.Count == 0) return;
+
+            // Compare the coordinates actually written by Transform, ClipRectangle and FillRectangle.
+            scale = double.Parse(PdfDocumentWriter.FormatNumber(scale, PdfGraphicsBuilder.TransformCoefficientFormat),
+                CultureInfo.InvariantCulture);
+            if (scale <= 0d) return;
+            x = WrittenPoint(x);
+            y = WrittenPoint(y);
+            double cellLeft = WrittenPoint(cell.X);
+            double cellRight = cellLeft + WrittenPoint(cell.Width);
+            double cellBottom = WrittenPoint(cell.Y);
+            double cellTop = cellBottom + WrittenPoint(cell.Height);
+            double pageLeft = WrittenPoint(page.X);
+            double pageRight = pageLeft + WrittenPoint(page.Width);
+            double pageBottom = WrittenPoint(page.Y);
+            double pageTop = pageBottom + WrittenPoint(page.Height);
+            const double roundoff = .000001d;
+
+            foreach (var rule in rules)
+            {
+                token.ThrowIfCancellationRequested();
+                double width = WrittenPoint(rule.Width) * scale;
+                double height = WrittenPoint(rule.Thickness) * scale;
+                if (width <= 0d || height <= 0d) continue;
+                double left = x + WrittenPoint(rule.X) * scale;
+                double bottom = y + WrittenPoint(rule.Y) * scale;
+                double right = left + width;
+                double top = bottom + height;
+                if ((right < pageLeft - roundoff || left > pageRight + roundoff) &&
+                    left >= cellLeft && right <= cellRight &&
+                    bottom >= Math.Max(cellBottom, pageBottom) && top <= Math.Min(cellTop, pageTop))
+                {
+                    HasOffPageRule = true;
+                    return;
+                }
+            }
+        }
+
+        private static double WrittenPoint(double value) =>
+            double.Parse(PdfDocumentWriter.FormatNumber(value), CultureInfo.InvariantCulture);
     }
 
     // Allocate the review resolver only for actual revised boxes. Ordinary math
