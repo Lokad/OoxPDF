@@ -41,6 +41,29 @@ internal static partial class PptxInheritanceTests
             shape.Replace("<a:bodyPr ", "<a:bodyPr " + attributes + " ", StringComparison.Ordinal);
     }
 
+    public static void PptxParagraphAlignmentAcceptsXmlWhitespaceAcrossStyleOwners()
+    {
+        const string label = "Heading";
+        const string paddedCenter = " &#x9;ctr&#xD;&#xA; ";
+        string frame = PlaceholderFrame(-30, width: 200);
+        string layout = PlaceholderShape("1", frame);
+        string slide = PlaceholderShape("1", frame, label);
+
+        PdfPage center = RenderParagraphAlignment("ctr");
+        PdfPage left = RenderParagraphAlignment("l");
+        string inheritedCenter = layout.Replace("<a:lvl1pPr>",
+            $"<a:lvl1pPr algn='{paddedCenter}'>", StringComparison.Ordinal);
+        TestAssert.Equal(label.Length, PortableRenderingTests.ReadPaintedSourceLabel(center, label).Count);
+        TestAssert.True(center.Content != left.Content, "The centered and left-aligned controls should paint at different positions.");
+        TestAssert.Equal(center.Content, RenderParagraphAlignment(paddedCenter).Content);
+        TestAssert.Equal(center.Content, RenderPlaceholderFrames("", inheritedCenter, slide).Content);
+        TestAssert.Equal(left.Content, RenderParagraphAlignment("c tr").Content);
+        TestAssert.Equal(left.Content, RenderParagraphAlignment("&#xA0;ctr").Content);
+
+        PdfPage RenderParagraphAlignment(string value) => RenderPlaceholderFrames("", layout,
+            slide.Replace("<a:p>", $"<a:p><a:pPr algn='{value}'/>", StringComparison.Ordinal));
+    }
+
     public static void PptxPlaceholderFramesKeepInkAndLinksAcrossEmptyOwners()
     {
         foreach (bool grouped in new[] { false, true })

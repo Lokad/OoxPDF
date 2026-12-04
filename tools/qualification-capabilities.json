@@ -367,6 +367,7 @@
   ],
   "pptx-placeholder-frames": [
     "=PptxUprightBodyTextKeepsItsPaintAngleAcrossPlaceholderOwners",
+    "=PptxParagraphAlignmentAcceptsXmlWhitespaceAcrossStyleOwners",
     "PptxPlaceholderFramesKeepInkAndLinksAcrossEmptyOwners",
     "PptxPlaceholderIndicesKeepNumericOwnersAndExplicitFallbacks",
     "PptxSyntheticSlidePlaceholderTextUsesInheritedBounds",

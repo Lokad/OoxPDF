@@ -218,7 +218,7 @@ internal sealed partial class PptxRenderer
 
     private static TextAlignment ParseAlignment(string? value)
     {
-        return value switch
+        return value.AsSpan().Trim(" \t\r\n") switch
         {
             "ctr" => TextAlignment.Center,
             "r" => TextAlignment.Right,
