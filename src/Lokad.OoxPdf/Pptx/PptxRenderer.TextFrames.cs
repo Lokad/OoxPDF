@@ -347,11 +347,13 @@ internal sealed partial class PptxRenderer
                         line.Add(modelRun, tabRun, cursorX + tabSpaceWidth, BuildTextAtoms(tabRun, advanceEstimator, PptxTextAtomKind.Tab), BuildGlyphSpan(tabRun, advanceEstimator, 0d));
                         PptxTabStop stop = ResolveNextTab(cursorX, paragraphTextX, paragraphStyle);
                         double fieldX = stop.Position;
-                        if (stop.AlignRight && (!allowWrapping || fieldX <= columnStartX + effectiveTextWidth + PptxTextMetricRules.CoordinateTolerance))
+                        if (stop.Alignment != PptxTabAlignment.Left &&
+                            (!allowWrapping || fieldX <= columnStartX + effectiveTextWidth + PptxTextMetricRules.CoordinateTolerance))
                         {
                             double fieldAdvance = MeasureTabFieldAdvance(flowParagraph.Runs, runIndex, segmentIndex + 1, advanceEstimator);
-                            if (fieldX - fieldAdvance >= cursorX - PptxTextMetricRules.CoordinateTolerance)
-                                fieldX = Math.Max(cursorX, fieldX - fieldAdvance);
+                            double fieldStart = fieldX - (stop.Alignment == PptxTabAlignment.Center ? fieldAdvance / 2d : fieldAdvance);
+                            if (fieldStart >= cursorX - PptxTextMetricRules.CoordinateTolerance)
+                                fieldX = Math.Max(cursorX, fieldStart);
                         }
                         cursorX = fieldX;
                         line.AdvanceTo(cursorX);

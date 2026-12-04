@@ -19,6 +19,7 @@ internal static class PptxTextSpacingTests
     private const string TabStops = """<a:tabLst><a:tab pos="1828800"/></a:tabLst>""";
     private const string ExplicitTabStop = "<a:pPr>" + TabStops + "</a:pPr>";
     private const string TabbedText = "A\tB";
+    private const string TabFieldUri = "https://example.invalid/tab-field";
 
     public static void PptxSyntheticTextBoxHonorsTabCharacters()
     {
@@ -66,43 +67,13 @@ internal static class PptxTextSpacingTests
     public static void PptxRightTabFitsSplitFieldAndLinkAtTheFrameEdge()
     {
         const string stops = """<a:tabLst><a:tab pos="812800" algn="r"/></a:tabLst>""";
-        const string uri = "https://example.invalid/tab-field";
         foreach (bool inherited in new[] { false, true })
         {
-            string paragraphProperties = inherited ? "<a:pPr/>" : $"<a:pPr>{stops}</a:pPr>";
-            string style = inherited ? $"<a:lstStyle><a:lvl1pPr>{stops}</a:lvl1pPr></a:lstStyle>" : "<a:lstStyle/>";
-            string slide = $$"""
-                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
-                       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
-                       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-                  <p:cSld><p:spTree><p:sp>
-                    <p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="812800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
-                    <p:txBody>
-                      <a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0" horzOverflow="clip"><a:noAutofit/></a:bodyPr>
-                      {{style}}
-                      <a:p>{{paragraphProperties}}{{TabProbeRun("A\t")}}{{TabProbeRun("B")}}
-                        <a:r><a:rPr sz="1400"><a:latin typeface="DejaVu Sans"/><a:hlinkClick r:id="tabLink"/></a:rPr><a:t>C</a:t></a:r>
-                        <a:br/>{{TabProbeRun("D")}}
-                      </a:p>
-                    </p:txBody>
-                  </p:sp></p:spTree></p:cSld>
-                </p:sld>
-                """;
-            var entries = PptxTests.BasicSlidePackageEntries(slide);
-            entries["ppt/slides/_rels/slide1.xml.rels"] = $$"""
-                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                  <Relationship Id="tabLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{{uri}}" TargetMode="External"/>
-                </Relationships>
-                """;
-            using var input = TestFixtures.CreateZipPackage(entries);
-            using var package = OoxPackage.Open(input, default);
-            var document = new PptxReader().Read(package, default);
-            var page = new PptxRenderer(new PortableRenderingTests.PinnedResolver())
-                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+            var page = RenderSplitTabField(stops, 812800, "B", "C", inherited);
             var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, "ABCD");
             var link = page.Annotations.Single();
 
-            TestAssert.Equal(uri, link.Uri);
+            TestAssert.Equal(TabFieldUri, link.Uri);
             TestAssert.True(glyphs[1].Origin.X > glyphs[0].Origin.X && glyphs[2].Origin.X > glyphs[1].Origin.X &&
                 Math.Abs(glyphs[2].Origin.Y - glyphs[0].Origin.Y) < .002d,
                 "The entire split field fits on the first baseline.");
@@ -112,6 +83,66 @@ internal static class PptxTextSpacingTests
             TestAssert.True(Math.Abs(glyphs[3].Origin.X - glyphs[0].Origin.X) < .002d && glyphs[3].Origin.Y < glyphs[0].Origin.Y,
                 "The manual break ends the tab field and resets the line origin.");
         }
+    }
+
+    public static void PptxCenterTabFitsAllSplitFieldGlyphsInsideTheClip()
+    {
+        const string stops = """<a:tabLst><a:tab pos="1422400" algn="ctr"/></a:tabLst>""";
+        const double center = 184d;
+        const double rightEdge = 216d;
+        var page = RenderSplitTabField(stops, 1828800, "BB", "BBB", inherited: false, noWrap: true);
+        var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, "ABBBBBD");
+        var link = page.Annotations.Single();
+
+        TestAssert.Equal(7, glyphs.Count);
+        TestAssert.Equal(TabFieldUri, link.Uri);
+        TestAssert.True(Math.Abs((glyphs[1].Origin.X + link.X + link.Width) / 2d - center) < .002d,
+            "The center stop aligns the advance of the complete field, including the linked run.");
+        TestAssert.True(glyphs.Skip(1).Take(5).All(glyph =>
+            Math.Abs(glyph.Origin.Y - glyphs[0].Origin.Y) < .002d &&
+            glyph.Ink.X >= 72d && glyph.Ink.X + glyph.Ink.Width <= rightEdge),
+            "All five field glyphs paint wholly inside the original frame on the first baseline.");
+        TestAssert.True(glyphs[3].Ink.X >= link.X - .002d &&
+            glyphs[5].Ink.X + glyphs[5].Ink.Width <= link.X + link.Width + .002d &&
+            Math.Abs(glyphs[6].Origin.X - glyphs[0].Origin.X) < .002d &&
+            glyphs[6].Origin.Y < glyphs[0].Origin.Y,
+            "The link covers its own ink and the manual break terminates the measured field.");
+    }
+
+    private static PdfPage RenderSplitTabField(string stops, int widthEmu, string first, string linked,
+        bool inherited, bool noWrap = false)
+    {
+        string paragraphProperties = inherited ? "<a:pPr/>" : $"<a:pPr>{stops}</a:pPr>";
+        string style = inherited ? $"<a:lstStyle><a:lvl1pPr>{stops}</a:lvl1pPr></a:lstStyle>" : "<a:lstStyle/>";
+        string wrap = noWrap ? " wrap=\"none\"" : "";
+        string slide = $$"""
+            <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                   xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                   xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+              <p:cSld><p:spTree><p:sp>
+                <p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="{{widthEmu}}" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+                <p:txBody>
+                  <a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0" horzOverflow="clip"{{wrap}}><a:noAutofit/></a:bodyPr>
+                  {{style}}
+                  <a:p>{{paragraphProperties}}{{TabProbeRun("A\t")}}{{TabProbeRun(first)}}
+                    <a:r><a:rPr sz="1400"><a:latin typeface="DejaVu Sans"/><a:hlinkClick r:id="tabLink"/></a:rPr><a:t>{{linked}}</a:t></a:r>
+                    <a:br/>{{TabProbeRun("D")}}
+                  </a:p>
+                </p:txBody>
+              </p:sp></p:spTree></p:cSld>
+            </p:sld>
+            """;
+        var entries = PptxTests.BasicSlidePackageEntries(slide);
+        entries["ppt/slides/_rels/slide1.xml.rels"] = $$"""
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="tabLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{{TabFieldUri}}" TargetMode="External"/>
+            </Relationships>
+            """;
+        using var input = TestFixtures.CreateZipPackage(entries);
+        using var package = OoxPackage.Open(input, default);
+        var document = new PptxReader().Read(package, default);
+        return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+            .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
     }
 
     public static void PptxAuthoredOuterParagraphSpacingMatchesLiteralInsets()

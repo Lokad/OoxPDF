@@ -138,7 +138,14 @@ internal sealed partial class PptxRenderer
         bool PreventCoalesce,
         double FontScale);
 
-    private readonly record struct PptxTabStop(double Position, bool AlignRight);
+    private enum PptxTabAlignment
+    {
+        Left,
+        Center,
+        Right
+    }
+
+    private readonly record struct PptxTabStop(double Position, PptxTabAlignment Alignment);
 
     private readonly record struct ResolvedParagraphTextStyle(
         TextAlignment Alignment,

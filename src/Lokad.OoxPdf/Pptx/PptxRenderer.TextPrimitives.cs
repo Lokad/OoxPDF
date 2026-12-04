@@ -202,12 +202,19 @@ internal sealed partial class PptxRenderer
             return [];
         }
 
+        bool rightToLeft = OoxBoolean.IsTrue((string?)(paragraphProperties?.Attribute("rtl") ??
+            defaultParagraphProperties?.Attribute("rtl")));
         return tabList
             .Elements(DrawingNamespace + "tab")
             .Where(tab => tab.Attribute("pos") is not null)
             .Select(tab => new PptxTabStop(OoxUnits.EmuToPoints(
                     OoxXml.ParseRequiredLong(tab, "pos", "PPTX tab stop", allowPhysicalCoordinate: true)),
-                (string?)tab.Attribute("algn") == "r"))
+                (string?)tab.Attribute("algn") switch
+                {
+                    "r" => PptxTabAlignment.Right,
+                    "ctr" when !rightToLeft => PptxTabAlignment.Center,
+                    _ => PptxTabAlignment.Left
+                }))
             .OrderBy(tab => tab.Position)
             .ToArray();
     }
@@ -233,7 +240,7 @@ internal sealed partial class PptxRenderer
         }
 
         double steps = Math.Ceiling((current + PptxTextMetricRules.CoordinateTolerance) / style.DefaultTabSize);
-        return new PptxTabStop(paragraphTextX + steps * style.DefaultTabSize, AlignRight: false);
+        return new PptxTabStop(paragraphTextX + steps * style.DefaultTabSize, PptxTabAlignment.Left);
     }
 
     private static LineSpacing ReadLineSpacing(XElement? paragraphProperties, XElement? defaultParagraphProperties)

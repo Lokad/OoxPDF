@@ -19104,6 +19104,7 @@
     "=PptxAuthoredDefaultTabSizeResolvesAcrossTheParagraphCascade",
     "=PptxAuthoredOuterParagraphSpacingMatchesLiteralInsets",
     "=PptxRightTabFitsSplitFieldAndLinkAtTheFrameEdge",
+    "=PptxCenterTabFitsAllSplitFieldGlyphsInsideTheClip",
     "=PptxRightToLeftTextColumnsKeepEachLabelVisible",
     "PptxWrappedNoBreakClusterKeepsInkAndLinkInNextColumn",
     "PptxWrappedNoBreakPhrasePreservesMeasuredAdvances",
