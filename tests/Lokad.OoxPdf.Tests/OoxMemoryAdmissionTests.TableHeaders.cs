@@ -41,29 +41,46 @@ internal static partial class OoxMemoryAdmissionTests
         long single = LayoutTableFirstRequest(LayoutTableHeaderInput(1, cells: 1));
         long wide = LayoutTableFirstRequest(LayoutTableHeaderInput(1));
         long nested = LayoutTableFirstRequest(LayoutTableHeaderInput(1, cells: 1, nestedCells: 16));
-        long twoColumns = LayoutTableFirstRequest(LayoutTableHeaderInput(1, cells: 1, columns: 2));
+        byte[] equalColumns = LayoutTableHeaderInput(1, cells: 1, columns: 2);
+        long twoColumns = LayoutTableFirstRequest(equalColumns);
         long customColumns = LayoutTableFirstRequest(LayoutTableHeaderInput(1, cells: 1, columns: 2, customColumns: 3));
         TestAssert.True(wide > single && nested > single, "Header cells and nested source content contribute to the shared summary.");
         TestAssert.True(twoColumns > single && customColumns > twoColumns, "Reserve for headers repeated in equal or custom column frames.");
         byte[] redundantColumns = LayoutTableHeaderInput(1, cells: 1, columns: 2, customColumns: 3, equalWidth: true);
         TestAssert.Equal(twoColumns, LayoutTableFirstRequest(redundantColumns));
-        var pool = new TestMemoryBudget();
-        using (var operation = OoxConversionBudget.BeginScope(null, pool))
-        using (var input = new MemoryStream(redundantColumns))
-        using (var package = OoxPackage.Open(input, default))
-        {
-            var document = new DocxReader().Read(package, null, default, OoxPdfDocxMarkupMode.Final);
-            pool.Capacity = pool.Reserved + twoColumns;
-            var page = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
-                .Create(document, LayoutAdmissionMeasurer(), default).Pages.Single();
-            TestAssert.Equal(2, page.ColumnFrames.Count);
-            TestAssert.Equal(1, page.Items.OfType<DocxTableRowLayout>().Count(row => row.IsHeader));
-        }
-        TestAssert.Equal(0L, pool.Reserved);
+        long ordinaryLayoutPeak = CompleteLayout(equalColumns);
+        TestAssert.Equal(ordinaryLayoutPeak, CompleteLayout(redundantColumns, ordinaryLayoutPeak));
         long noHeader = LayoutTableFirstRequest(LayoutTableHeaderInput(1, cells: 1, header: false));
         long lateFlag = LayoutTableFirstRequest(LayoutTableHeaderInput(1, cells: 1, header: false, lateHeader: true));
         TestAssert.Equal(noHeader, lateFlag); // Layout repeats only the leading header rows.
         TestAssert.True(single > noHeader, "Ordinary first rows are not repeated-header storage.");
+
+        static long CompleteLayout(byte[] bytes, long? capacity = null)
+        {
+            using var pool = new TestMemoryBudget();
+            var measurer = LayoutAdmissionMeasurer();
+            long layoutPeak = 0;
+            using (var operation = OoxConversionBudget.BeginScope(null, pool))
+            using (var input = new MemoryStream(bytes))
+            using (var package = OoxPackage.Open(input, default))
+            {
+                var document = new DocxReader().Read(package, null, default, OoxPdfDocxMarkupMode.Final);
+                long parsed = pool.Reserved;
+                if (capacity is long allowed) pool.Capacity = parsed + allowed;
+                // Include every live layout reservation alongside the first placement grant.
+                pool.RefuseChange = (before, after) =>
+                {
+                    layoutPeak = Math.Max(layoutPeak, pool.Reserved - parsed + after - before);
+                    return false;
+                };
+                var page = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                    .Create(document, measurer, default).Pages.Single();
+                TestAssert.Equal(2, page.ColumnFrames.Count);
+                TestAssert.Equal(1, page.Items.OfType<DocxTableRowLayout>().Count(row => row.IsHeader));
+            }
+            TestAssert.Equal(0L, pool.Reserved);
+            return layoutPeak;
+        }
     }
 
     public static void LayoutAdmissionRepeatedTableHeaderRefusalAndCancellationAreTerminal()
