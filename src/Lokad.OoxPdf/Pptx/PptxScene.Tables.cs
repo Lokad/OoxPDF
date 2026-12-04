@@ -80,7 +80,7 @@ internal sealed partial class PptxSceneBuilder
     {
         XElement? tableProperties = table?.Element(DrawingNamespace + "tblPr");
         string? styleId = (string?)tableProperties?.Element(DrawingNamespace + "tableStyleId");
-        bool supported = PptxBuiltInTableStyles.TryGet(styleId, out PptxBuiltInTableStyle style);
+        bool supported = PptxBuiltInTableStyles.TryGet(OoxXml.TrimXmlToken(styleId), out PptxBuiltInTableStyle style);
         return new PptxSceneTableStyle(
             styleId,
             supported ? style.Kind : PptxBuiltInTableStyleKind.Unknown,

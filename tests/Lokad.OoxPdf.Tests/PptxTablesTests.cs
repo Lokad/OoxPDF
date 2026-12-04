@@ -532,6 +532,52 @@ internal static class PptxTablesTests
         TestAssert.True(Math.Abs(defaultCell.TextWrapWidth - defaultCell.TextWidth) < 0.001d, $"Expected default table-cell wrap width to match the inset text width, got wrap={defaultCell.TextWrapWidth.ToString("0.###", CultureInfo.InvariantCulture)} width={defaultCell.TextWidth.ToString("0.###", CultureInfo.InvariantCulture)}.");
     }
 
+    public static void PptxTableStyleIdPreservesPaintWithXmlWhitespace()
+    {
+        XNamespace drawing = OoxNamespaces.DrawingNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-10-composite-table-port.pptx"),
+            "03AB111D34D4D96BA6975E864A8EE756FDB89E2AF4AA7155180B85E0DEB83ACB");
+        var (canonical, canonicalDiagnostics) = Render(string.Empty);
+        var (padded, paddedDiagnostics) = Render(" \t\n");
+        var (unsupported, unsupportedDiagnostics) = Render("\u00A0");
+
+        TestAssert.Equal(0, canonicalDiagnostics.Count);
+        TestAssert.Equal(0, paddedDiagnostics.Count);
+        TestAssert.Equal("PPTX_UNSUPPORTED_TABLE_STYLE", unsupportedDiagnostics.Single().Id);
+        TestAssert.Equal(canonical.Content, padded.Content);
+
+        const string headerFill = @"(?m)^0\.082 0\.376 0\.51 rg\r?\n72 360 144 72 re f\*\r?$";
+        const string headerRule = @"(?m)^3 w\r?\n72 360 m 648 360 l S\r?$";
+        TestAssert.True(Regex.IsMatch(padded.Content, headerFill), "The first header cell keeps its authored style fill and frame.");
+        TestAssert.True(Regex.IsMatch(padded.Content, headerRule), "The header rule keeps its styled width and span.");
+        TestAssert.True(!Regex.IsMatch(unsupported.Content, headerFill), "Non-XML whitespace keeps the unsupported style fallback.");
+
+        string[] labels = DocxCommentsTests.ReadEmbeddedGlyphTextShows(padded).Select(show => show.Text).ToArray();
+        TestAssert.Equal(17, labels.Length);
+        TestAssert.Equal("Quarterly Results", labels[0]);
+        TestAssert.Equal("Quarter", labels[1]);
+        TestAssert.Equal("$44K", labels[^1]);
+        TestAssert.True(labels.SequenceEqual(DocxCommentsTests.ReadEmbeddedGlyphTextShows(unsupported).Select(show => show.Text)),
+            "The style fallback preserves the title and all cell text.");
+
+        (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string padding)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
+            {
+                XElement styleId = slide.Descendants(drawing + "tableStyleId").Single();
+                styleId.Value = padding + styleId.Value + padding;
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage page = new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(new PptxReader().Read(package, default), package, diagnostics.Add, default)
+                .ToBlockingEnumerable().Single();
+            return (page, diagnostics);
+        }
+    }
+
     public static void PptxSyntheticUnsupportedTableStyleEmitsDiagnosticUntilCascadeExists()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, byte[]>
