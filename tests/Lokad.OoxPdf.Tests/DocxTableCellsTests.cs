@@ -20,10 +20,9 @@ internal static class DocxTableCellsTests
             var geometry = mode == OoxPdfDocxMarkupMode.AllMarkup
                 ? OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup
                 : OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout;
-            var layout = new DocxLayoutEngine(geometry).Create(source,
-                new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None);
-            var rows = layout.Pages.Single().Items.OfType<DocxTableRowLayout>().ToArray();
-            TestAssert.Equal(15, rows.Length);
+            var renderer = new DocxRenderer(new TestFaceFontResolver(), mode, geometry);
+            var rows = renderer.InspectLayout(source).Pages.Single().TableRows;
+            TestAssert.Equal(15, rows.Count);
             foreach (var row in rows)
             {
                 // Word's exact fixture has 24pt rows and 4pt top and bottom padding
