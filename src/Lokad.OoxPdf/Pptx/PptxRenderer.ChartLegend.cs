@@ -18,7 +18,7 @@ internal sealed partial class PptxRenderer
         // assemble bar, line and independently placed scatter groups in that order.
         // Apply indexed overrides when authored and assembled order agree.
         var ns = OoxNamespaces.ChartNamespace;
-        int sourceCount = 0;
+        int seriesCount = 0;
         int previousGroup = -1;
         foreach (var plot in chart.Plots)
         {
@@ -33,20 +33,26 @@ internal sealed partial class PptxRenderer
             if (group < 0 || group < previousGroup) return false;
             previousGroup = group;
 
-            int previousOrder = -1;
-            // Check XML order before scene-level sorting can change it.
-            foreach (var series in plot.Source.Elements(ns + "ser"))
+            // A trendline can supply another display slot outside the series.
+            foreach (var source in plot.Source.Elements(ns + "ser"))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (series.Element(ns + "trendline") is not null ||
-                    PptxSceneBuilder.ReadChartElementIntWithValue(series, "order").Value is not int order || order <= previousOrder)
-                    return false;
+                if (source.Element(ns + "trendline") is not null) return false;
+            }
+
+            // The scene and plot paint share this series order. Missing or
+            // duplicate orders leave a fallback whose slots are ambiguous.
+            int previousOrder = -1;
+            foreach (var series in plot.Series)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (series.Order is not int order || order <= previousOrder) return false;
                 previousOrder = order;
-                sourceCount++;
+                seriesCount++;
             }
         }
 
-        return sourceCount == entries.Count && ApplyLegendEntryOverrides(entries, chart.Legend, cancellationToken);
+        return seriesCount == entries.Count && ApplyLegendEntryOverrides(entries, chart.Legend, cancellationToken);
     }
 
     private static bool ApplyLegendEntryOverrides(List<ChartLegendEntry> entries,
