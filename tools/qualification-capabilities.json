@@ -20442,6 +20442,7 @@
     "=PortableRenderingVisibleTransparentPhantomsKeepComposedFractions",
     "=DocxMathBoxesWithActiveOrMalformedPropertiesKeepFallback",
     "=PortableRenderingDefaultMathBoxesKeepComposedFractions",
+    "=DocxMathNoBreakBoxPreservesSingleStackedFooterFraction",
     "=PortableRenderingMathControlFormattingHistoryKeepsCurrentFractions",
     "=PortableRenderingMathSmartTagsPreserveRevisedFractions",
     "DocxDeletedMathMetadataDoesNotReviveOtherDeletedContent",

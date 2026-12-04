@@ -102,7 +102,7 @@ internal static partial class DocxMathParser
                 IsValidControlKerning(property, allowActive: false)) &&
             !runProperties.Elements().GroupBy(property => property.Name).Any(group => group.Skip(1).Any()));
 
-    private static bool HasDefaultBoxBehavior(XElement element, CancellationToken token)
+    private static bool HasTransparentBoxBehavior(XElement element, CancellationToken token)
     {
         if (!ReadPropertyOwner(element, "boxPr", out _, out XElement[] children)) return false;
         foreach (var property in children)
@@ -112,7 +112,9 @@ internal static partial class DocxMathParser
             bool neutral = property.Name == MathNamespace + "ctrlPr" ? HasPrintNeutralControl(property) :
                 HasKnownValueProperty(property) && (property.Name.LocalName switch
                 {
-                    "opEmu" or "noBreak" or "diff" => OoxBoolean.IsOff(value),
+                    "opEmu" or "diff" => OoxBoolean.IsOff(value),
+                    // A stacked fraction already occupies one indivisible math box.
+                    "noBreak" => OoxBoolean.IsOff(value) || HasBooleanValue(value) && ContainsSingleStackedFraction(element),
                     // Box alignment applies only with operator emulation, which still falls back.
                     "aln" => HasBooleanValue(value),
                     _ => false
@@ -120,6 +122,15 @@ internal static partial class DocxMathParser
             if (!neutral) return false;
         }
         return true;
+    }
+
+    private static bool ContainsSingleStackedFraction(XElement box)
+    {
+        if (box.Element(MathNamespace + "e") is not { } argument) return false;
+        using var items = ContentChildren(argument).GetEnumerator();
+        if (!items.MoveNext() || items.Current.Name != MathNamespace + "f") return false;
+        XElement fraction = items.Current;
+        return !items.MoveNext() && PropertyValue(fraction.Element(MathNamespace + "fPr"), "type") is null or "bar";
     }
 
     private static bool IsVisibleTransparentPhantom(XElement element, CancellationToken token)

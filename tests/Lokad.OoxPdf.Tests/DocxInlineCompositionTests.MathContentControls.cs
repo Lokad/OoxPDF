@@ -284,18 +284,56 @@ internal static partial class DocxInlineCompositionTests
             }
         }
 
-        static void BindNormalFractionFont(XDocument xml, XNamespace word, XNamespace math)
-        {
-            // The authored normal text uses a separate face from its fraction metrics.
-            foreach (var fonts in xml.Descendants(math + "f").Descendants(word + "rFonts"))
-            {
-                fonts.SetAttributeValue(word + "ascii", "DejaVu Sans");
-                fonts.SetAttributeValue(word + "hAnsi", "DejaVu Sans");
-            }
-        }
-
         static XElement MarklessProperties(XNamespace math) =>
             new(math + "dPr", new XElement(math + "begChr"), new XElement(math + "endChr"));
+    }
+
+    public static void DocxMathNoBreakBoxPreservesSingleStackedFooterFraction()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new MathSymbolResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.AllMarkup ? OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup
+                    : OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+            var direct = Render(noBreak: null);
+            var disabled = Render(noBreak: "0");
+            var enabled = Render(noBreak: "1");
+
+            TestAssert.True(direct.Pages.Length >= 2, "The composed footer must repeat across pages.");
+            foreach (var page in enabled.Pages)
+                CheckEditingMarkerFractionPaint(page, "rate", "time", "", count: 2);
+            AssertMathContentControlPages(direct.Pages, disabled.Pages);
+            AssertMathContentControlPages(disabled.Pages, enabled.Pages);
+            TestAssert.True(direct.Diagnostics.SequenceEqual(disabled.Diagnostics) &&
+                disabled.Diagnostics.SequenceEqual(enabled.Diagnostics),
+                "A box surrounding one stacked fraction preserves the ordinary footer diagnostics in both states.");
+
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(string? noBreak)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var document = ReadMutation("Composition/composed-static-cell-report", mode, false, false, (xml, w, m) =>
+                {
+                    BindNormalFractionFont(xml, w, m);
+                    if (noBreak is null) return;
+                    var fraction = xml.Descendants(m + "f").First();
+                    fraction.ReplaceWith(new XElement(m + "box",
+                        new XElement(m + "boxPr", new XElement(m + "noBreak", new XAttribute(m + "val", noBreak))),
+                        new XElement(m + "e", new XElement(fraction))));
+                }, partOverride: "word/footer1.xml", diagnosticSink: diagnostics.Add);
+                var pages = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
+                return (pages, diagnostics);
+            }
+        }
+    }
+
+    private static void BindNormalFractionFont(XDocument xml, XNamespace word, XNamespace math)
+    {
+        // The authored normal text uses a separate face from its fraction metrics.
+        foreach (var fonts in xml.Descendants(math + "f").Descendants(word + "rFonts"))
+        {
+            fonts.SetAttributeValue(word + "ascii", "DejaVu Sans");
+            fonts.SetAttributeValue(word + "hAnsi", "DejaVu Sans");
+        }
     }
 
     private static string ReadComposedFooterMath(PdfPage page) => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,

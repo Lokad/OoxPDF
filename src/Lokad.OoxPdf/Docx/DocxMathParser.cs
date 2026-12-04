@@ -61,7 +61,7 @@ internal static partial class DocxMathParser
             bool unsupportedWrapper = mathWrapper && !item.Expanded &&
                 (!HasOnlyRoles(element, "e") || !(name == "phant"
                     ? IsVisibleTransparentPhantom(element, cancellationToken)
-                    : HasDefaultBoxBehavior(element, cancellationToken)));
+                    : HasTransparentBoxBehavior(element, cancellationToken)));
             if (!revisionRow && !sourceContainer && (!IsContainer(element.Name) || unsupportedWrapper))
             {
                 bool allowsDeletedText = item.RevisionOwner is null ? equationHasDeletionOwner : item.RevisionOwner == deletion;
