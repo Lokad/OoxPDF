@@ -434,12 +434,20 @@ internal sealed partial class PptxRenderer
 
     private static IReadOnlyDictionary<string, double> BuildCustomGeometryGuides(IReadOnlyList<PptxSceneCustomGuide> customGuides, double width, double height)
     {
+        const int angleUnitsPerDegree = 60000;
         var guides = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
         {
             ["w"] = width,
             ["h"] = height,
             ["ss"] = Math.Min(width, height),
-            ["ls"] = Math.Max(width, height)
+            ["ls"] = Math.Max(width, height),
+            ["cd2"] = 180 * angleUnitsPerDegree,
+            ["cd4"] = 90 * angleUnitsPerDegree,
+            ["cd8"] = 45 * angleUnitsPerDegree,
+            ["3cd4"] = 270 * angleUnitsPerDegree,
+            ["3cd8"] = 135 * angleUnitsPerDegree,
+            ["5cd8"] = 225 * angleUnitsPerDegree,
+            ["7cd8"] = 315 * angleUnitsPerDegree
         };
 
         foreach (PptxSceneCustomGuide guide in customGuides)

@@ -1106,6 +1106,22 @@ internal static partial class PptxShapesTests
         const string slidePart = "ppt/slides/slide1.xml";
         entries[slidePart] = entries[slidePart].Replace("wR=\"rx\" hR=\"ry\"", "wR=\"0.3mm\" hR=\"0.15mm\"", StringComparison.Ordinal);
         TestAssert.Equal(pdf, Render());
+
+        string slide = entries[slidePart];
+        foreach (var (guide, angle) in new[]
+        {
+            ("cd2", 10800000), ("cd4", 5400000), ("cd8", 2700000), ("3cd4", 16200000),
+            ("3cd8", 8100000), ("5cd8", 13500000), ("7cd8", 18900000)
+        })
+        {
+            string value = angle.ToString(CultureInfo.InvariantCulture);
+            entries[slidePart] = slide.Replace("swAng=\"sweep\"", $"swAng=\"{value}\"", StringComparison.Ordinal);
+            string numeric = Render();
+            entries[slidePart] = slide.Replace("swAng=\"sweep\"", $"swAng=\"{guide}\"", StringComparison.Ordinal);
+            TestAssert.Equal(numeric, Render());
+            entries[slidePart] = slide.Replace("fmla=\"val 10800000\"", $"fmla=\"val {guide}\"", StringComparison.Ordinal);
+            TestAssert.Equal(numeric, Render());
+        }
         TestAssert.True(diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_CUSTOM_GEOMETRY"), "Renderable custom arc geometry should not emit the unsupported diagnostic.");
 
         string Render()
