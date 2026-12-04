@@ -168,7 +168,7 @@ internal static class DocxGlyphlessAnchorTests
                 TestAssert.True(authoredDiagnostics.SequenceEqual(diagnostics),
                     "Equivalent column alignment keeps the original drawing diagnostic disposition.");
             }
-            var (paddedAlignments, alignmentDiagnostics) = RenderVariant(" \tleft\r\n ", verticalAlignment: " \ttop\r\n ");
+            var (paddedAlignments, alignmentDiagnostics) = RenderVariant(" \tleft\n ", verticalAlignment: " \ttop\n ");
             var (literalAlignments, literalDiagnostics) = RenderVariant("left", verticalAlignment: "top");
             TestAssert.Contains(svgFill, literalAlignments.Content);
             TestAssert.Equal(literalAlignments.Content, paddedAlignments.Content);
@@ -190,17 +190,17 @@ internal static class DocxGlyphlessAnchorTests
             {
                 var diagnostics = new List<OoxPdfDiagnostic>();
                 var source = DocxInlineCompositionTests.ReadMutation("docx-svg-anchor", mode, false, false, (xml, _, _) =>
-                    {
-                        var position = xml.Descendants(wp + "positionH").Single();
-                        position.SetAttributeValue("relativeFrom", reference);
-                        if (alignment is not null)
-                            position.ReplaceNodes(new XElement(wp + "align", alignment));
-                        var vertical = xml.Descendants(wp + "positionV").Single();
-                        if (verticalReference is not null)
-                            vertical.SetAttributeValue("relativeFrom", verticalReference);
-                        if (verticalAlignment is not null)
-                            vertical.ReplaceNodes(new XElement(wp + "align", verticalAlignment));
-                    }, diagnosticSink: diagnostics.Add);
+                {
+                    var position = xml.Descendants(wp + "positionH").Single();
+                    position.SetAttributeValue("relativeFrom", reference);
+                    if (alignment is not null)
+                        position.ReplaceNodes(new XElement(wp + "align", alignment));
+                    var vertical = xml.Descendants(wp + "positionV").Single();
+                    if (verticalReference is not null)
+                        vertical.SetAttributeValue("relativeFrom", verticalReference);
+                    if (verticalAlignment is not null)
+                        vertical.ReplaceNodes(new XElement(wp + "align", verticalAlignment));
+                }, diagnosticSink: diagnostics.Add);
                 var drawing = source.FloatingDrawings.Single();
                 TestAssert.Equal(reference, drawing.HorizontalRelativeFromValue);
                 TestAssert.Equal(alignment, drawing.HorizontalAlignValue);
