@@ -665,13 +665,13 @@ internal sealed partial class DocxLayoutEngine
             // Word ignores paragraph widow control inside tables. Apply that
             // rule to natural automatic rows and retain the other rows' fallback.
             bool isAutomaticBodyRow = !row.IsHeader && HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue);
-            // MS-OI29500: Word ignores cell paragraph keepLines. For a splittable
-            // exact row taller than a fresh page, let the existing split plan
-            // keep the declared height. Word's declared height limit is 31680 twips.
-            const double maximumWordExactRowHeight = 1584d;
-            bool splitsOversizedExactRow = !row.IsHeader && !row.CantSplit &&
-                HasExactTableRowHeight(row.HeightPoints, row.HeightRuleValue) &&
-                row.HeightPoints <= maximumWordExactRowHeight && rowHeight > maximumPageContentHeight + .001d;
+            // MS-OI29500: Word ignores cell paragraph keepLines. Let a splittable
+            // body row taller than a fresh page keep its existing height rule.
+            // Word's declared row-height limit is 31680 twips.
+            const double maximumWordDeclaredRowHeight = 1584d;
+            bool splitsOversizedDeclaredRow = !row.IsHeader && !row.CantSplit &&
+                HasPositiveDeclaredRowHeight(row) && row.HeightPoints <= maximumWordDeclaredRowHeight &&
+                rowHeight > maximumPageContentHeight + .001d;
             bool usesNaturalTextFragments = CanUseNaturalTextRowFragments(row);
             double repeatedHeaderHeight = headerRows.Sum(entry => frame.RowHeights[entry.RowIndex]);
             double[] cellWidths = GetTableRowCellWidths(row, frame.EffectiveColumns, frame.Scale);
@@ -883,7 +883,7 @@ internal sealed partial class DocxLayoutEngine
 
             bool RequiresAtomicParagraphKeep(DocxParagraphKeepRules rules, IEnumerable<DocxTextLineLayout> lines,
                 double? maximumContentHeight = null) =>
-                (rules.KeepNext == true || !isAutomaticBodyRow && !splitsOversizedExactRow && rules.KeepLines == true) &&
+                (rules.KeepNext == true || !isAutomaticBodyRow && !splitsOversizedDeclaredRow && rules.KeepLines == true) &&
                 !CanRelaxMeasuredKeep(lines, maximumContentHeight ?? maximumPageContentHeight);
 
             bool RequiresAtomicNextGroup(IReadOnlyList<DocxParagraph> paragraphs, IReadOnlyList<DocxTextLineLayout> lines,

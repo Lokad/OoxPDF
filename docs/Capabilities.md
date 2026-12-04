@@ -83,10 +83,10 @@ Horizontal cell spacing follows the row properties, then the table-property
 exception, then the table or style default. Vertical spacing and the exact
 border interactions remain approximate.
 An authored row height without a rule is a minimum height.
-Eligible exact-height body rows taller than a fresh page can continue
-across pages within their declared height. An unsplittable exact row can
-extend below the PDF page, and the converter reports text emitted past
-that edge.
+Eligible exact- and minimum-height body rows taller than a fresh page can
+continue across pages under their authored height rule. An unsplittable
+exact row can extend below the PDF page, and the converter reports text
+emitted past that edge.
 In an ordinary unmerged cell, direct `w:hideMark` suppresses the empty
 final line and preserves preceding text and spacing, cell padding, and row
 heights. Empty locked page counters and nonpainting clear paragraph shading

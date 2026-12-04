@@ -3561,7 +3561,7 @@
       "DocxOversizedCellKeepNext",
       "DocxFittingCellKeepNextPreservesTargetAndPageAdmission",
       "DocxOversizedCellKeepLines",
-      "=DocxOversizedExactCellKeepLinesUsesTheDeclaredHeightAcrossPages",
+      "=DocxOversizedDeclaredRowsIgnoreCellKeepLinesAcrossPages",
       "=DocxExactBodyRowsReportEmittedTextBelowThePage",
       "DocxDeclaredKeptRowsRetainTheirAtomicFallback",
       "=DocxTableLayoutStageIgnoresCellKeepLinesAtPageBoundary",

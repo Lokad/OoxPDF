@@ -176,7 +176,7 @@ internal static class DocxTableKeepContentTests
         {
             var paragraph = Paragraph(52, keep: !nextOnly);
             if (nextOnly) paragraph = paragraph with { KeepRules = paragraph.KeepRules with { KeepNext = true } };
-            var source = Document([paragraph], prefix: false, declaredRule: rule, cannotSplit: rule == "exact" && !nextOnly);
+            var source = Document([paragraph], prefix: false, declaredRule: rule, cannotSplit: rule != "header" && !nextOnly);
             var layout = Layout(source, mode);
             var row = layout.Pages.SelectMany(page => page.Items.OfType<DocxTableRowLayout>()).Single();
             if (rule == "header") TestAssert.True(row.IsHeader && row.Height > 180d, "An oversized repeating header retains its existing atomic fallback.");
@@ -185,21 +185,25 @@ internal static class DocxTableKeepContentTests
         }
     }
 
-    public static void DocxOversizedExactCellKeepLinesUsesTheDeclaredHeightAcrossPages()
+    public static void DocxOversizedDeclaredRowsIgnoreCellKeepLinesAcrossPages()
     {
         foreach (var mode in Modes)
+        foreach (string rule in new[] { "exact", "atLeast" })
         {
             var ordinary = Paragraph(52, keep: false);
             var kept = Paragraph(52, keep: true);
-            var baseline = Layout(Document([ordinary], prefix: false, declaredRule: "exact"), mode);
-            var actual = Layout(Document([kept], prefix: false, declaredRule: "exact"), mode);
-            TestAssert.True(actual.Pages.Count > 1, "The exact row can continue past a fresh page.");
+            var baseline = Layout(Document([ordinary], prefix: false, declaredRule: rule), mode);
+            var actual = Layout(Document([kept], prefix: false, declaredRule: rule), mode);
+            TestAssert.True(actual.Pages.Count > 1, "The declared row can continue past a fresh page.");
             TestAssert.Equal(baseline.Pages.Count, actual.Pages.Count);
             AssertLines(actual, kept, 52);
             TestAssert.True(SourceLines(baseline, ordinary).SequenceEqual(SourceLines(actual, kept)),
                 "The cell paragraph keep does not change the measured page owners.");
             var declaredHeight = actual.Pages.SelectMany(p => p.Items.OfType<DocxTableRowLayout>()).Sum(row => row.Height);
-            TestAssert.True(Math.Abs(declaredHeight - 600d) < .001d, "The fragments retain the authored height in total.");
+            var baselineHeight = baseline.Pages.SelectMany(p => p.Items.OfType<DocxTableRowLayout>()).Sum(row => row.Height);
+            TestAssert.Equal(baselineHeight, declaredHeight);
+            TestAssert.True(rule == "exact" ? Math.Abs(declaredHeight - 600d) < .001d : declaredHeight >= 599.999d,
+                "The row fragments honor the authored height rule.");
         }
     }
 
@@ -323,7 +327,7 @@ internal static class DocxTableKeepContentTests
             if (next)
                 for (int index = 0; index < 2; index++)
                     paragraphs[index] = paragraphs[index] with { KeepRules = paragraphs[index].KeepRules with { KeepNext = true } };
-            var layout = Layout(Document(paragraphs, false, rule, cannotSplit: rule == "exact" && !next), mode);
+            var layout = Layout(Document(paragraphs, false, rule, cannotSplit: rule != "header" && !next), mode);
             var row = layout.Pages.SelectMany(page => page.Items.OfType<DocxTableRowLayout>()).Single();
             TestAssert.Equal(1, row.FragmentCount);
             TestAssert.True(row.Height > 180d, "Unqualified header and declared-height fallbacks remain explicit; this does not claim visible completeness.");
