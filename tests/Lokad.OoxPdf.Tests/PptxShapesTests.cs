@@ -1357,9 +1357,8 @@ internal static partial class PptxShapesTests
             slideContent.AddAfterSelf(new XElement(presentation + "clrMapOvr", overrideMap));
         });
 
-        string literal = Render(line => line.Element(drawing + "solidFill")!.ReplaceNodes(
-            new XElement(drawing + "schemeClr", new XAttribute("val", "bg1"))));
-        string implicitSolid = Render(line => line.Element(drawing + "solidFill")!.Remove());
+        string literal = Render(UseMappedFill);
+        string implicitSolid = Render(RemoveFill);
         string noFill = Render(line => line.Element(drawing + "solidFill")!.ReplaceWith(new XElement(drawing + "noFill")));
         string absent = Render(line => line.Remove());
         const string outline = "1 0 1 RG\n1.25 w\n1 0 1 rg\n525.426 280.717 m";
@@ -1368,6 +1367,29 @@ internal static partial class PptxShapesTests
         TestAssert.Contains(outline, implicitSolid);
         TestAssert.Equal(absent, noFill);
         TestAssert.DoesNotContain(outline, noFill);
+
+        (int? Emus, string Points)[] widths = [(0, "0"), (null, "0.75")];
+        foreach (var (emus, points) in widths)
+        {
+            string explicitStroke = RenderOpenArc(UseMappedFill);
+            string implicitStroke = RenderOpenArc(RemoveFill);
+            TestAssert.Equal(explicitStroke, implicitStroke);
+            string stroke = $@"(?m)^1 0 1 RG\n{Regex.Escape(points)} w\n[-\d.]+ [-\d.]+ m\n(?:[-\d. ]+ c\n){{2}}S$";
+            TestAssert.True(Regex.IsMatch(implicitStroke, stroke),
+                $"The arc with {points}pt width paints its mapped stroke.");
+
+            string RenderOpenArc(Action<XElement> setFill) => Render(line =>
+            {
+                line.SetAttributeValue("w", emus);
+                line.Element(drawing + "tailEnd")!.Remove();
+                setFill(line);
+            });
+        }
+
+        void UseMappedFill(XElement line) => line.Element(drawing + "solidFill")!.ReplaceNodes(
+            new XElement(drawing + "schemeClr", new XAttribute("val", "bg1")));
+
+        void RemoveFill(XElement line) => line.Element(drawing + "solidFill")!.Remove();
 
         string Render(Action<XElement> change)
         {

@@ -21,19 +21,20 @@ internal sealed partial class PptxSceneBuilder
 
         XElement? themeLine = lineReference.Style;
         double? localWidth = PptxLineStyleReader.ReadWidth(explicitLine);
-        bool hasLocalColor = PptxColorResolver.TryReadSolidColorWithAlpha(explicitLine, theme, colorMap, out RgbColor color, out double alpha);
-        if (!hasLocalColor && !TryReadThemeLineColor(themeLine, lineReference.Reference, theme, colorMap, out color, out alpha))
+        bool hasLocalPaint = PptxColorResolver.TryReadSolidColorWithAlpha(explicitLine, theme, colorMap, out RgbColor color, out double alpha);
+        if (!hasLocalPaint && !TryReadThemeLineColor(themeLine, lineReference.Reference, theme, colorMap, out color, out alpha))
         {
             // A direct outline with an omitted fill choice defaults to solid.
             // Shapes with style or placeholder owners retain their inherited paint.
-            if (!allowImplicitSolidFill || localWidth is not > 0d || lineReference.Reference is not null ||
+            if (!allowImplicitSolidFill || localWidth is < 0d || lineReference.Reference is not null ||
                 explicitLine?.Elements().Any(IsLocalFill) != false || !theme.TryResolveColor("bg1", colorMap, out color))
                 return default;
             alpha = 1d;
+            hasLocalPaint = true;
         }
 
         double lineWidth = localWidth ?? PptxLineStyleReader.ReadWidth(themeLine) ??
-            (hasLocalColor ? PptxLineStyleReader.OfficeDefaultLineWidthPoints : 1d);
+            (hasLocalPaint ? PptxLineStyleReader.OfficeDefaultLineWidthPoints : 1d);
         return ReadSceneLineStyle(explicitLine, color, lineWidth, alpha,
             widthSpecifiedByDefault || localWidth.HasValue, themeLine);
     }
