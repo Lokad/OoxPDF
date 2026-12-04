@@ -15,8 +15,11 @@ internal static partial class DocxMathLayout
             ShapeValue: null or "centered" } delimiter &&
         (delimiter.ControlText is null || DocxMathRowLayout.HasSupportedTextFormatting(delimiter.ControlText, allowBold: false)) &&
         IsCharacter(delimiter.BeginCharacter) && IsCharacter(delimiter.EndCharacter) &&
-        (delimiter.Arguments.Count == 1 || IsCharacter(delimiter.SeparatorCharacter)) &&
-        delimiter.BeginCharacter.Length + delimiter.EndCharacter.Length > 0 ? delimiter : null;
+        (delimiter.Arguments.Count == 1 || IsCharacter(delimiter.SeparatorCharacter)) ? delimiter : null;
+
+    private static bool HasDelimiterMarks(DocxMathDelimiter delimiter) =>
+        delimiter.BeginCharacter.Length != 0 || delimiter.EndCharacter.Length != 0 ||
+        delimiter.Arguments.Count > 1 && delimiter.SeparatorCharacter.Length != 0;
 
     private static bool IsCharacter(string value) => value.Length == 0 ||
         Rune.TryGetRuneAt(value, 0, out Rune rune) && rune.Utf16SequenceLength == value.Length;
@@ -37,7 +40,8 @@ internal static partial class DocxMathLayout
             { runs = []; return false; }
             result.AddRange(sources);
         }
-        if (result.Count != 0) result[0] = result[0] with { ControlOwners = [delimiter, .. result[0].ControlOwners] };
+        if (result.Count != 0 && HasDelimiterMarks(delimiter))
+            result[0] = result[0] with { ControlOwners = [delimiter, .. result[0].ControlOwners] };
         runs = result; return true;
     }
 
@@ -56,34 +60,64 @@ internal static partial class DocxMathLayout
         Func<DocxMathRun, PdfFontResource?> resolveFont, CancellationToken token,
         out DocxMathBox? box, out string? fallback, Func<IDocxMathControl, PdfFontResource?>? resolveControlFont,
         Func<IDocxMathControl, OpenTypeFont?>? resolveControlMetrics,
-        IMemoryReservation? assemblyStorage = null)
+        OpenTypeFont? parentMetricsFont, double? rowControlSize, IMemoryReservation? assemblyStorage)
     {
         box = null;
-        if (!TryGetRuns(equation, token, out var sources))
+        if (!TryGetDelimiterRuns(equation, delimiter, token, out var sources))
         { fallback = "UnsupportedMathDelimiterSource"; return false; }
-        PdfFontResource? resource = ResolveControlResource(delimiter, sources, resolveFont, resolveControlFont);
-        if (resource is null || !resource.Font.Font.TryGetMathConstants(out var constants))
-        { fallback = "MissingMathDelimiterConstants"; return false; }
-        OpenTypeFont font = resource.Font.Font;
-        double size = ResolveControlSize(delimiter, equation, sources);
-        if (!double.IsFinite(size) || size <= 0d)
-        { fallback = "InvalidMathDelimiterSize"; return false; }
+
+        bool hasMarks = HasDelimiterMarks(delimiter);
+        if (!hasMarks && delimiter.Arguments.Count == 1)
+        {
+            // With no painted marks, the original operand owns its math frame.
+            return TryMeasure(equation with { Content = delimiter.Arguments[0] }, resolveFont, token,
+                out box, out fallback, parentMetricsFont, resolveControlFont, resolveControlMetrics, rowControlSize, assemblyStorage);
+        }
+
+        PdfFontResource? resource = null;
+        OpenTypeFont? font = null;
+        OpenTypeMathConstants constants = default;
+        double size = 0d;
+        if (hasMarks)
+        {
+            resource = ResolveControlResource(delimiter, sources, resolveFont, resolveControlFont);
+            font = resource?.Font.Font;
+            if (font is null || !font.TryGetMathConstants(out constants))
+            { fallback = "MissingMathDelimiterConstants"; return false; }
+            size = ResolveControlSize(delimiter, equation, sources);
+            if (!double.IsFinite(size) || size <= 0d)
+            { fallback = "InvalidMathDelimiterSize"; return false; }
+        }
+
         var children = new List<DocxMathBox>();
         double above = 0d, below = 0d;
         foreach (var argument in delimiter.Arguments)
         {
             token.ThrowIfCancellationRequested();
-            if (!TryMeasureBoxArgument(equation with { Content = argument }, resolveFont, font, size, token,
-                out var child, out fallback, resolveControlFont: resolveControlFont, resolveControlMetrics: resolveControlMetrics, assemblyStorage: assemblyStorage) || child is null)
+            var childEquation = equation with { Content = argument };
+            bool measured = font is null
+                ? TryMeasure(childEquation, resolveFont, token, out var child, out fallback, parentMetricsFont,
+                    resolveControlFont, resolveControlMetrics, rowControlSize, assemblyStorage)
+                : TryMeasureBoxArgument(childEquation, resolveFont, font, size, token, out child, out fallback,
+                    resolveControlFont: resolveControlFont, resolveControlMetrics: resolveControlMetrics, assemblyStorage: assemblyStorage);
+            if (!measured || child is null)
             { fallback ??= "UnsupportedMathDelimiterArgument"; return false; }
-            children.Add(child);above = Math.Max(above, child.AboveBaseline);below = Math.Max(below, child.BelowBaseline);
+            children.Add(child);
+            above = Math.Max(above, child.AboveBaseline);
+            below = Math.Max(below, child.BelowBaseline);
         }
-        double glyphSize = OfficePdfTextEmissionProfile.FontSize(size), scale = glyphSize / font.UnitsPerEm;
-        double axis = constants.GetValue(OpenTypeMathConstant.AxisHeight) * size / font.UnitsPerEm;
-        double height = children.Max(child => child.EnclosureHeight ??
-            2d * Math.Max(child.AboveBaseline - axis, child.BelowBaseline + axis));
-        if (!double.IsFinite(height) || height <= 0d)
-        { fallback = "InvalidMathDelimiterExtent"; return false; }
+        double glyphSize = 0d, scale = 0d, axis = 0d, height = 0d, subformulaMinimum = 0d;
+        if (font is not null)
+        {
+            glyphSize = OfficePdfTextEmissionProfile.FontSize(size);
+            scale = glyphSize / font.UnitsPerEm;
+            axis = constants.GetValue(OpenTypeMathConstant.AxisHeight) * size / font.UnitsPerEm;
+            subformulaMinimum = constants.DelimitedSubFormulaMinHeight * scale;
+            height = children.Max(child => child.EnclosureHeight ??
+                2d * Math.Max(child.AboveBaseline - axis, child.BelowBaseline + axis));
+            if (!double.IsFinite(height) || height <= 0d)
+            { fallback = "InvalidMathDelimiterExtent"; return false; }
+        }
         RgbColor? color = children.SelectMany(child => child.Glyphs).FirstOrDefault()?.Color;
         if (delimiter.ControlText is { } control) { color = DocxTextColor.Read(control.ColorHex); }
         var glyphs = new List<DocxMathGlyphPlacement>();
@@ -104,12 +138,11 @@ internal static partial class DocxMathLayout
         width = Math.Max(width, advance);
         if (!double.IsFinite(width) || !double.IsFinite(above) || !double.IsFinite(below) || width <= 0d)
         { fallback = "InvalidMathDelimiterExtent"; return false; }
-        double subformulaMinimum = constants.DelimitedSubFormulaMinHeight * scale;
         // Classification follows the painted enclosing mark, so a small fixed
         // delimiter stays an opening/closing atom even around taller content.
         bool subformula = subformulaMinimum > 0d && delimiterHeight >= subformulaMinimum;
         box = new(width, above, below, glyphs)
-        { BookmarkPoints = bookmarks is null ? [] : bookmarks, LogicalAdvance = advance == width ? null : advance, Rules = rules, ParentMetrics = new(font, size),
+        { BookmarkPoints = bookmarks is null ? [] : bookmarks, LogicalAdvance = advance == width ? null : advance, Rules = rules, ParentMetrics = font is null ? null : new(font, size),
             Edges = new(delimiter.BeginCharacter.Length > 0 ? (subformula ? DocxMathRowLayout.AtomKind.Inner : DocxMathRowLayout.AtomKind.Open) : children[0].Edges?.First ?? DocxMathRowLayout.AtomKind.Ordinary,
                 delimiter.EndCharacter.Length > 0 ? (subformula ? DocxMathRowLayout.AtomKind.Inner : DocxMathRowLayout.AtomKind.Close) : children[^1].Edges?.Last ?? DocxMathRowLayout.AtomKind.Ordinary,
                 delimiter.BeginCharacter.Length == 0 && children[0].Edges?.FirstNormalText == true) };
@@ -119,6 +152,7 @@ internal static partial class DocxMathLayout
         bool AppendDelimiter(string character)
         {
             if (character.Length == 0) { return true; }
+            if (resource is null || font is null) return false;
             token.ThrowIfCancellationRequested();
             int point = Rune.GetRuneAt(character, 0).Value;
             VerticalGlyphShape? shape;

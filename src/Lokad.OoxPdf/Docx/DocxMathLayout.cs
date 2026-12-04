@@ -234,7 +234,8 @@ internal static partial class DocxMathLayout
         if (GetNary(equation, token) is { } nary)
             return TryMeasureNary(equation, nary, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics, assemblyStorage: assemblyStorage);
         if (GetDelimiter(equation) is { } delimiter)
-            return TryMeasureDelimiter(equation, delimiter, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics, assemblyStorage: assemblyStorage);
+            return TryMeasureDelimiter(equation, delimiter, resolveFont, token, out box, out fallback,
+                resolveControlFont, resolveControlMetrics, parentMetricsFont, rowControlSize, assemblyStorage);
         if (GetRadical(equation) is { } radical)
             return TryMeasureRadical(equation, radical, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics, assemblyStorage: assemblyStorage);
         if (GetStructuredRow(equation, token) is { } compound)
@@ -376,9 +377,24 @@ internal static partial class DocxMathLayout
             ? fraction : null;
 
     public static bool NeedsParentFractionMetrics(DocxEquation equation, IReadOnlyList<DocxMathRunSource> runs,
-        CancellationToken token = default) =>
-        runs.Any(source => source.Run.Text.Text.Length != 0 && source.Run.NormalText) &&
-            (GetFraction(equation) is not null || GetStructuredRow(equation, token)?.Parts.Any(part => part.Structure is DocxMathFraction) == true);
+        CancellationToken token = default)
+    {
+        if (!runs.Any(source => source.Run.Text.Text.Length != 0 && source.Run.NormalText)) return false;
+        return NeedsMetrics(GetSingleSupportedChild(equation)) ||
+            GetStructuredRow(equation, token)?.Parts.Any(part => NeedsMetrics(part.Structure)) == true;
+
+        bool NeedsMetrics(DocxMathNode? structure) =>
+            GetSupportedFraction(structure) is not null ||
+            GetSupportedDelimiter(structure) is { } delimiter && !HasDelimiterMarks(delimiter) &&
+                delimiter.Arguments.Any(HasFractionOperand);
+
+        bool HasFractionOperand(DocxMathRow operand)
+        {
+            var child = equation with { Content = operand };
+            return GetFraction(child) is not null ||
+                GetStructuredRow(child, token)?.Parts.Any(part => part.Structure is DocxMathFraction) == true;
+        }
+    }
 
     private static DocxMathNode? GetSingleSupportedChild(DocxEquation equation) =>
         GetSingleSupportedChild(equation.Content);

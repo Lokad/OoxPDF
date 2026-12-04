@@ -216,6 +216,80 @@ internal static partial class DocxInlineCompositionTests
             new(word + "u", value is null ? null : new XAttribute(word + "val", value), details);
     }
 
+    public static void DocxMathMarklessDelimitersPreserveOperandsAndSeparators()
+    {
+        const string footerFixture = "Composition/composed-static-cell-report";
+        const string literalFixture = "docx-omml-delimiter-inline-one-sided";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new MathSymbolResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.AllMarkup ? OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup
+                    : OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+            var footer = Render(footerFixture, "word/footer1.xml", BindNormalFractionFont);
+            var wrappedFooter = Render(footerFixture, "word/footer1.xml", (xml, w, m) =>
+            {
+                BindNormalFractionFont(xml, w, m);
+                var fraction = xml.Descendants(m + "f").First();
+                fraction.ReplaceWith(new XElement(m + "d", MarklessProperties(m), new XElement(m + "e", new XElement(fraction))));
+            });
+            TestAssert.True(footer.Pages.Length >= 2, "The same footer must paint on multiple pages.");
+            foreach (var page in wrappedFooter.Pages)
+                CheckEditingMarkerFractionPaint(page, "rate", "time", "", count: 2);
+            AssertMathContentControlPages(footer.Pages, wrappedFooter.Pages);
+            TestAssert.True(footer.Diagnostics.SequenceEqual(wrappedFooter.Diagnostics),
+                "A markless wrapper keeps the footer fractions, their placement and their diagnostics.");
+
+            var literal = Render(literalFixture, "word/document.xml", (xml, _, m) =>
+            {
+                var delimiter = xml.Descendants(m + "d").Single();
+                delimiter.ReplaceWith(delimiter.Element(m + "e")!.Elements().Select(child => new XElement(child)).ToArray());
+            });
+            var wrappedLiteral = Render(literalFixture, "word/document.xml", (xml, _, m) =>
+                xml.Descendants(m + "dPr").Single().ReplaceWith(MarklessProperties(m)));
+            TestAssert.Equal(3, PortableRenderingTests.ReadPaintedSourceLabel(wrappedLiteral.Pages.Single(), "n+1", mathOnly: true).Count);
+            AssertMathContentControlPages(literal.Pages, wrappedLiteral.Pages);
+
+            var separated = Render("docx-omml-delimiter-row-inline-multiple", "word/document.xml", (xml, _, m) =>
+                xml.Descendants(m + "d").Single().AddFirst(MarklessProperties(m)));
+            TestAssert.Equal(7, PortableRenderingTests.ReadPaintedSourceLabel(separated.Pages.Single(), "n+1|k+2", mathOnly: true).Count);
+            TestAssert.True(separated.Diagnostics.All(item => item.Id != "DOCX_UNSUPPORTED_EQUATION"),
+                "The missing enclosing marks leave the default separator between both operands.");
+
+            var adjacent = Render("docx-omml-delimiter-row-inline-multiple", "word/document.xml", (xml, _, m) =>
+            {
+                var properties = MarklessProperties(m);
+                properties.Add(new XElement(m + "sepChr"));
+                xml.Descendants(m + "d").Single().AddFirst(properties);
+            });
+            TestAssert.Equal(6, PortableRenderingTests.ReadPaintedSourceLabel(adjacent.Pages.Single(), "n+1k+2", mathOnly: true).Count);
+            TestAssert.True(adjacent.Diagnostics.All(item => item.Id != "DOCX_UNSUPPORTED_EQUATION"),
+                "An explicitly absent separator leaves both operands visible.");
+
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(string fixture, string part,
+                Action<XDocument, XNamespace, XNamespace>? change = null)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var document = ReadMutation(fixture, mode, false, false, change,
+                    partOverride: part, diagnosticSink: diagnostics.Add);
+                var pages = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
+                return (pages, diagnostics);
+            }
+        }
+
+        static void BindNormalFractionFont(XDocument xml, XNamespace word, XNamespace math)
+        {
+            // The authored normal text uses a separate face from its fraction metrics.
+            foreach (var fonts in xml.Descendants(math + "f").Descendants(word + "rFonts"))
+            {
+                fonts.SetAttributeValue(word + "ascii", "DejaVu Sans");
+                fonts.SetAttributeValue(word + "hAnsi", "DejaVu Sans");
+            }
+        }
+
+        static XElement MarklessProperties(XNamespace math) =>
+            new(math + "dPr", new XElement(math + "begChr"), new XElement(math + "endChr"));
+    }
+
     private static string ReadComposedFooterMath(PdfPage page) => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
         usePageCoordinates: true, honorActualText: false, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
         .Where(show => show.Y < page.Height / 5d).Select(show => show.Text)).Normalize(NormalizationForm.FormKC);
