@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
@@ -262,7 +263,6 @@ internal static partial class DocxInlineCompositionTests
 
     public static void DocxDecimalZeroSectionStartSelectsEvenFooterInBothViews()
     {
-        const string fixture = "CompositionProbes/minimum-inactive-even-footer";
         const string footerPart = "/word/inactive-even-footer.xml";
         var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
@@ -293,26 +293,82 @@ internal static partial class DocxInlineCompositionTests
             (Lokad.OoxPdf.Pdf.PdfPage, List<OoxPdfDiagnostic>) Render(string format, int? start)
             {
                 var diagnostics = new List<OoxPdfDiagnostic>();
-                var document = ReadMutation(fixture, mode, false, false, (xml, w, _) =>
-                {
-                    xml.Descendants(w + "sectPr").Single().Add(new XElement(w + "pgNumType",
-                        new XAttribute(w + "fmt", format), start is { } value ? new XAttribute(w + "start", value) : null));
-                }, diagnosticSink: diagnostics.Add, packageChange: zip =>
-                {
-                    var entry = zip.GetEntry("word/settings.xml")!;
-                    XDocument settings;
-                    using (var stream = entry.Open()) settings = XDocument.Load(stream);
-                    XElement root = settings.Root!;
-                    root.Add(new XElement(root.Name.Namespace + "evenAndOddHeaders"));
-                    entry.Delete();
-                    using var output = zip.CreateEntry("word/settings.xml").Open();
-                    settings.Save(output);
-                });
+                var document = ReadEvenFooterSectionCounterReport(mode, format, start?.ToString(CultureInfo.InvariantCulture), diagnostics.Add);
                 var page = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
                 return (page, diagnostics);
             }
         }
     }
+
+    public static void DocxUnsignedSectionStartsKeepDisplayedFoliosAndStaticOwners()
+    {
+        const string footerPart = "/word/inactive-even-footer.xml";
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(resolver, mode, CachedMathGeometry(mode));
+            foreach (var (start, chapter, folio, even) in new[]
+            {
+                ("2", false, "2", true),
+                ("2147483648", false, "2147483648", true),
+                ("4294967295", false, "4294967295", false),
+                ("4294967296", false, "1", false),
+                ("-2", false, "1", false),
+                ("2", true, "1", false),
+            })
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var document = ReadEvenFooterSectionCounterReport(mode, "decimal", start, diagnostics.Add, (section, w) =>
+                {
+                    if (chapter) section.Element(w + "pgNumType")!.SetAttributeValue(w + "chapStyle", 1);
+                    section.AddBeforeSelf(new XElement(w + "p", Text("Folio "),
+                        new XElement(w + "fldSimple", new XAttribute(w + "instr", " PAGE "), Text("900")), Text(" end.")));
+
+                    XElement Text(string text) => new(w + "r",
+                        new XElement(w + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), text));
+                });
+                var page = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
+                string text = SectionCounterPageText(page);
+                TestAssert.Contains($"Folio{folio}end.", text);
+                if (even)
+                {
+                    TestAssert.Contains("Beforeinline", text);
+                    TestAssert.Contains("x+2y", text);
+                    TestAssert.Contains("afterequation.", text);
+                    TestAssert.DoesNotContain("Publicpassivefooter.", text);
+                }
+                else
+                {
+                    TestAssert.Contains("Publicpassivefooter.", text);
+                    TestAssert.DoesNotContain("Beforeinline", text);
+                }
+
+                TestAssert.Equal(even, diagnostics.Any(item => item.Id == "DOCX_APPROXIMATED_EQUATION" && item.PartName == footerPart));
+                TestAssert.True(diagnostics.All(item => item.Id != "DOCX_UNSUPPORTED_EQUATION"),
+                    "Section parity selects the authored footer without downgrading its equation.");
+            }
+        }
+    }
+
+    private static DocxDocument ReadEvenFooterSectionCounterReport(OoxPdfDocxMarkupMode mode, string format, string? start,
+        Action<OoxPdfDiagnostic> sink, Action<XElement, XNamespace>? edit = null) =>
+        ReadMutation("CompositionProbes/minimum-inactive-even-footer", mode, false, false, (xml, w, _) =>
+        {
+            XElement section = xml.Descendants(w + "sectPr").Single();
+            section.Add(new XElement(w + "pgNumType", new XAttribute(w + "fmt", format),
+                start is null ? null : new XAttribute(w + "start", start)));
+            edit?.Invoke(section, w);
+        }, diagnosticSink: sink, packageChange: zip =>
+        {
+            var entry = zip.GetEntry("word/settings.xml")!;
+            XDocument settings;
+            using (var stream = entry.Open()) settings = XDocument.Load(stream);
+            XElement root = settings.Root!;
+            root.Add(new XElement(root.Name.Namespace + "evenAndOddHeaders"));
+            entry.Delete();
+            using var output = zip.CreateEntry("word/settings.xml").Open();
+            settings.Save(output);
+        });
 
     public static void DocxPageSeparatedSectionStartsBindSharedStoriesAndPhysicalDestinations()
     {

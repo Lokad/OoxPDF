@@ -531,7 +531,7 @@ internal sealed partial class DocxLayoutEngine
             cancellationToken.ThrowIfCancellationRequested();
         }
         DocxEffectiveSectionSettings activeSectionSettings = FindSectionSettingsAtOrAfter(document.BodyElements, 0, sectionSettingsByElementIndex) ?? finalSectionSettings;
-        int pageNumberOffset = (activeSectionSettings.PageSettings.PageNumberStart ?? 1) - 1;
+        long pageNumberOffset = (activeSectionSettings.PageSettings.PageNumberStart ?? 1) - 1;
         int CurrentNotePageShift() => projectedNotePageShifts is not null && bodyFlowPageCount < projectedNotePageShifts.Length
             ? projectedNotePageShifts[bodyFlowPageCount] : 0;
         int ProjectCurrentPageNumber() => pages.Count + 1 + CurrentNotePageShift();
@@ -541,7 +541,7 @@ internal sealed partial class DocxLayoutEngine
         double x = ResolveActiveColumnFrame(page, activeColumnIndex).X;
         double width = ResolveActiveColumnFrame(page, activeColumnIndex).Width;
         double defaultTabStopPoints = document.Settings.DefaultTabStopPoints ?? WordDefaultTabStopPoints;
-        (DocxPageGeometry Geometry, int Number, int NumberOffset, int SectionStart)? staticPage = null;
+        (DocxPageGeometry Geometry, int Number, long NumberOffset, int SectionStart)? staticPage = null;
         (double Header, double Footer) staticClearances = default;
         double cursorY = ResolvePageStartCursor();
         double pendingSpacingAfter = 0d;

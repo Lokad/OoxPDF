@@ -85,7 +85,7 @@ internal sealed record DocxPageSettings(
     public double? GutterDistancePoints { get; init; }
     public string? GutterDistanceValue { get; init; }
     public bool GutterOnRight { get; init; }
-    internal int? PageNumberStart { get; init; }
+    internal long? PageNumberStart { get; init; }
     internal DocxCounterFormat PageNumberFormat { get; init; }
     public DocxNoteReferenceSettings FootnoteReferenceSettings { get; init; } = DocxNoteReferenceSettings.Empty;
     public DocxNoteReferenceSettings EndnoteReferenceSettings { get; init; } = DocxNoteReferenceSettings.Empty;

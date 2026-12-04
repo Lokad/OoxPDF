@@ -690,10 +690,10 @@ internal sealed partial class DocxReader
         XElement? titlePage = sectionProperties?.Element(WordprocessingNamespace + "titlePg");
         XElement? pageNumbering = sectionProperties?.Element(WordprocessingNamespace + "pgNumType");
         bool standaloneNumbering = pageNumbering?.Attribute(WordprocessingNamespace + "chapStyle") is null;
-        // A section restart selects the static story even when its folio format is unsupported.
-        int? pageNumberStart = standaloneNumbering &&
-            int.TryParse((string?)pageNumbering?.Attribute(WordprocessingNamespace + "start"),
-                NumberStyles.Integer, CultureInfo.InvariantCulture, out int start) && start >= 0 ? start : null;
+        // Word accepts an unsigned 32-bit restart, which also selects the static story.
+        long? pageNumberStart = standaloneNumbering &&
+            long.TryParse((string?)pageNumbering?.Attribute(WordprocessingNamespace + "start"),
+                NumberStyles.Integer, CultureInfo.InvariantCulture, out long start) && start is >= 0 and <= uint.MaxValue ? start : null;
         DocxCounterFormat numberingFormat = standaloneNumbering
             ? ((string?)pageNumbering?.Attribute(WordprocessingNamespace + "fmt")) switch
             {

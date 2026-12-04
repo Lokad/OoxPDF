@@ -1575,6 +1575,7 @@
     "=DocxLaterPagePictureKeepsEarlierNextColumnOwnership",
     "=DocxActiveSimplePicturePositionPreservesEarlierSectionPages",
     "=DocxPageSeparatedSectionStartsBindSharedStoriesAndPhysicalDestinations",
+    "=DocxUnsignedSectionStartsKeepDisplayedFoliosAndStaticOwners",
     "=DocxIncomingNextPageKeepsPaperAndNumberingAfterContinuousSection",
     "=DocxImplicitFinalSectionUsesItsOwnDefaults",
     "=DocxCurrentSectionsKeepGeometryWhenRevisionSnapshotsFollow",
