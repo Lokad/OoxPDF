@@ -81,7 +81,53 @@ internal static partial class PptxChartLabelDefaultsTests
         TestAssert.Equal(9, PptxChartPaletteTests.ReadColoredPaints(page.Content, strokes: true).Count());
     }
 
-    private static PdfPage RenderVisibilityCase(string input, bool key, bool value, Action<XElement>? customize = null)
+    public static void PptxPointDataLabelUsesSavedLocalCellWhenCacheIsAbsent()
+    {
+        const string chartPart = "ppt/charts/chart1.xml";
+        const string localCell = "Sheet1!$C$1";
+        var parts = ReadChartFixtureParts("pptx-ladder-11-chart-area-2series-port.pptx");
+        var original = XDocument.Parse(Encoding.UTF8.GetString(parts[chartPart]));
+        parts.Remove(chartPart);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+
+        var cached = Render(localCell, "Cost");
+        TestAssert.Equal("Cost", AreaLabelText(cached));
+        TestAssert.Equal(cached.Content, Render(localCell).Content);
+        TestAssert.Equal(cached.Content, Render(localCell, string.Empty).Content);
+
+        var conflict = Render(localCell, "Published");
+        TestAssert.Equal("Published", AreaLabelText(conflict));
+        TestAssert.Equal(conflict.Content, Render("Sheet1!$Z$99", "Published").Content);
+
+        var unavailable = Render("[Other.xlsx]Sheet1!$C$1");
+        TestAssert.Equal(string.Empty, AreaLabelText(unavailable));
+        TestAssert.Equal(unavailable.Content, Render("Sheet1!$C$1:$C$2").Content);
+        TestAssert.Equal(unavailable.Content, Render(localCell, deleted: true).Content);
+
+        PdfPage Render(string reference, string? cache = null, bool deleted = false)
+        {
+            var chart = new XDocument(original);
+            var source = new XElement(C + "strRef", new XElement(C + "f", reference));
+            if (cache is not null)
+                source.Add(new XElement(C + "strCache",
+                    new XElement(C + "ptCount", new XAttribute("val", cache.Length == 0 ? 0 : 1)),
+                    cache.Length == 0 ? null : new XElement(C + "pt",
+                        new XAttribute("idx", 0), new XElement(C + "v", cache))));
+
+            var point = new XElement(C + "dLbl", new XElement(C + "idx", new XAttribute("val", 2)),
+                deleted ? new XElement(C + "delete", new XAttribute("val", 1)) : null,
+                new XElement(C + "tx", source),
+                new XElement(C + "dLblPos", new XAttribute("val", "r")), DisabledComponents());
+            chart.Descendants(C + "areaChart").Single().Elements(C + "ser").First()
+                .Element(C + "cat")!.AddBeforeSelf(new XElement(C + "dLbls", point, DisabledComponents()));
+            return RenderChartPage(chart, parts, resolver);
+        }
+
+        static IEnumerable<XElement> DisabledComponents() =>
+            Components.Select(component => new XElement(C + component.Element, new XAttribute("val", 0)));
+    }
+
+    private static Dictionary<string, byte[]> ReadChartFixtureParts(string input)
     {
         using var archive = ZipFile.OpenRead(TestFixtures.PublicCasePath(input));
         var parts = new Dictionary<string, byte[]>();
@@ -92,6 +138,12 @@ internal static partial class PptxChartLabelDefaultsTests
             source.CopyTo(copy);
             parts.Add(entry.FullName, copy.ToArray());
         }
+        return parts;
+    }
+
+    private static PdfPage RenderVisibilityCase(string input, bool key, bool value, Action<XElement>? customize = null)
+    {
+        var parts = ReadChartFixtureParts(input);
         var xml = XDocument.Parse(Encoding.UTF8.GetString(parts["ppt/charts/chart1.xml"]));
         var plot = xml.Descendants(C + "plotArea").Single().Elements().Single(element => element.Name.LocalName.EndsWith("Chart", StringComparison.Ordinal));
         var labels = plot.Element(C + "dLbls");

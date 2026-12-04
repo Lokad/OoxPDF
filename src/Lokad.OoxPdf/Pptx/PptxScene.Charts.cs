@@ -229,6 +229,7 @@ internal sealed partial class PptxSceneBuilder
             }
 
             XElement? text = label.Element(ChartNamespace + "tx");
+            string? customText = ReadChartText(text, false);
             overrides.Add(new PptxSceneChartDataLabelOverride(
                 index,
                 ReadOptionalChartBoolean(label, "delete"),
@@ -240,7 +241,7 @@ internal sealed partial class PptxSceneBuilder
                 ReadOptionalChartBoolean(label, "showLegendKey"),
                 ReadOptionalChartBoolean(label, "showBubbleSize"),
                 ReadChartLeaderLines(label, theme, colorMap),
-                ReadChartText(text, false) ?? string.Empty,
+                customText ?? string.Empty,
                 ReadChartTextRuns(text, theme, colorMap),
                 ParseChartDataLabelPosition(ReadChartElementValue(label, "dLblPos")),
                 label.Element(ChartNamespace + "separator")?.Value,
@@ -251,7 +252,10 @@ internal sealed partial class PptxSceneBuilder
                 ReadChartShapeStyle(label.Element(ChartNamespace + "spPr"), theme, colorMap),
                 ReadChartPointTextScope(label))
             {
-                ShowCellRange = ReadShowDataLabelsRange(label)
+                ShowCellRange = ReadShowDataLabelsRange(label),
+                ReferencedCellFormula = customText is null && text?.Element(ChartNamespace + "rich") is null
+                    ? (string?)text?.Element(ChartNamespace + "strRef")?.Element(ChartNamespace + "f")
+                    : null
             });
         }
 

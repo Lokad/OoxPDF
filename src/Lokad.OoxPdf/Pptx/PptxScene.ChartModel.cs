@@ -106,7 +106,7 @@ internal sealed record PptxSceneChartPlot
 
     public IReadOnlyList<string> AxisIds { get; }
 
-    public IReadOnlyList<PptxSceneChartSeries> Series { get; }
+    public IReadOnlyList<PptxSceneChartSeries> Series { get; init; }
 
     public PptxSceneChartGrouping GroupingKind { get; }
 
@@ -136,7 +136,7 @@ internal sealed record PptxSceneChartPlot
 
     public double? FirstSliceAngle { get; }
 
-    public PptxSceneChartDataLabels DataLabels { get; }
+    public PptxSceneChartDataLabels DataLabels { get; init; }
 
     public XElement Source { get; }
 
@@ -276,6 +276,7 @@ internal sealed record PptxSceneChartDataLabelOverride(
     PptxSceneChartPointTextScope TextScope)
 {
     public bool? ShowCellRange { get; init; }
+    public string? ReferencedCellFormula { get; init; }
 }
 
 internal readonly record struct PptxSceneChartTextBodyProperties(

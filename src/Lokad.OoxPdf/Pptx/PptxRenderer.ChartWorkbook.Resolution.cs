@@ -20,7 +20,7 @@ internal sealed partial class PptxRenderer
         internal string? ReadLocalSingleCellText(string reference)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // Explicit titles use a single cell in this workbook. The general
+            // Explicit chart text uses a single cell in this workbook. The general
             // range resolver also accepts workbook qualifiers and unions.
             int separator = reference.LastIndexOf('!');
             if (separator <= 0 ||

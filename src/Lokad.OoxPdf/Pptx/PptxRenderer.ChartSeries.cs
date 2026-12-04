@@ -140,7 +140,7 @@ internal sealed partial class PptxRenderer
         HashSet<string> reportedHyperlinkIds)
     {
         if (chartWorkbook is not null)
-            sceneChart = ResolveWorkbookChartTitles(sceneChart, chartWorkbook, context.CancellationToken);
+            sceneChart = ResolveWorkbookChartText(sceneChart, chartWorkbook, context.CancellationToken);
 
         PptxColorMap chartColorMap = sceneChart.ColorMap;
 
@@ -191,7 +191,7 @@ internal sealed partial class PptxRenderer
             .ToArray() ?? [];
     }
 
-    private static PptxSceneChart ResolveWorkbookChartTitles(PptxSceneChart chart, ChartWorkbookData workbook, CancellationToken token)
+    private static PptxSceneChart ResolveWorkbookChartText(PptxSceneChart chart, ChartWorkbookData workbook, CancellationToken token)
     {
         var title = ResolveReferencedTitle(chart.Title);
         if (ReferenceEquals(title, chart.Title) && chart.Title.InferredSeriesNameFormula is { } formula &&
@@ -211,7 +211,52 @@ internal sealed partial class PptxRenderer
             axes[i] = axis with { Title = axisTitle };
         }
 
-        return axes is null && ReferenceEquals(title, chart.Title) ? chart : chart with { Title = title, Axes = axes ?? chart.Axes };
+        PptxSceneChartPlot[]? plots = null;
+        for (int i = 0; i < chart.Plots.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var plot = chart.Plots[i];
+            var plotLabels = ResolvePointLabels(plot.DataLabels);
+            PptxSceneChartSeries[]? series = null;
+            for (int j = 0; j < plot.Series.Count; j++)
+            {
+                token.ThrowIfCancellationRequested();
+                var source = plot.Series[j];
+                var seriesLabels = ResolvePointLabels(source.DataLabels);
+                if (ReferenceEquals(seriesLabels, source.DataLabels)) continue;
+                series ??= plot.Series.ToArray();
+                series[j] = source with { DataLabels = seriesLabels };
+            }
+            if (series is null && ReferenceEquals(plotLabels, plot.DataLabels)) continue;
+            plots ??= chart.Plots.ToArray();
+            plots[i] = plot with { DataLabels = plotLabels, Series = series ?? plot.Series };
+        }
+
+        return axes is null && plots is null && ReferenceEquals(title, chart.Title)
+            ? chart
+            : chart with { Title = title, Axes = axes ?? chart.Axes, Plots = plots ?? chart.Plots };
+
+        PptxSceneChartDataLabels ResolvePointLabels(PptxSceneChartDataLabels labels)
+        {
+            PptxSceneChartDataLabelOverride[]? overrides = null;
+            for (int i = 0; i < labels.Overrides.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var label = labels.Overrides[i];
+                if (label.IsDeleted == true || label.ReferencedCellFormula is not { } reference ||
+                    workbook.ReadLocalSingleCellText(reference) is not { } savedText)
+                    continue;
+
+                overrides ??= labels.Overrides.ToArray();
+                overrides[i] = label with
+                {
+                    CustomText = savedText,
+                    CustomTextRuns = [new PptxSceneChartTextRun(savedText, default)],
+                    ReferencedCellFormula = null
+                };
+            }
+            return overrides is null ? labels : labels with { Overrides = overrides };
+        }
 
         PptxSceneChartTitle ResolveReferencedTitle(PptxSceneChartTitle current) =>
             current.ReferencedCellFormula is { } reference && workbook.ReadLocalSingleCellText(reference) is { } savedText
