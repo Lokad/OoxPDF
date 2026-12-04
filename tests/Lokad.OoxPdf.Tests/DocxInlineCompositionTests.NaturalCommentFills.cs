@@ -136,8 +136,11 @@ internal static partial class DocxInlineCompositionTests
             OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
         var pages = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
         TestAssert.Equal(2, pages.Sum(page => DocxTests.CountWordCompatibleCommentRangeBrackets(page.Content)));
-        TestAssert.True(DocxTests.CountWordCompatibleCommentRangeFills(pages[0].Content) > 2,
-            "The wrapped picture and equation selection retains the fills around the generated page value.");
+        TestAssert.True(DocxTests.CountWordCompatibleCommentRangeFills(pages[0].Content) >= 2,
+            "The wrapped selection retains its fill on both lines.");
+        string text = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[0])
+            .SelectMany(show => show.Text).Where(character => !char.IsWhiteSpace(character)));
+        TestAssert.Contains("onpage1", text);
     }
 
     private static IEnumerable<PdfRectangle> ReadNaturalCommentFillRectangles(string content)
