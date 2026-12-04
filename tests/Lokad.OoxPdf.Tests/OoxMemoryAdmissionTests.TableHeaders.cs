@@ -45,6 +45,21 @@ internal static partial class OoxMemoryAdmissionTests
         long customColumns = LayoutTableFirstRequest(LayoutTableHeaderInput(1, cells: 1, columns: 2, customColumns: 3));
         TestAssert.True(wide > single && nested > single, "Header cells and nested source content contribute to the shared summary.");
         TestAssert.True(twoColumns > single && customColumns > twoColumns, "Reserve for headers repeated in equal or custom column frames.");
+        byte[] redundantColumns = LayoutTableHeaderInput(1, cells: 1, columns: 2, customColumns: 3, equalWidth: true);
+        TestAssert.Equal(twoColumns, LayoutTableFirstRequest(redundantColumns));
+        var pool = new TestMemoryBudget();
+        using (var operation = OoxConversionBudget.BeginScope(null, pool))
+        using (var input = new MemoryStream(redundantColumns))
+        using (var package = OoxPackage.Open(input, default))
+        {
+            var document = new DocxReader().Read(package, null, default, OoxPdfDocxMarkupMode.Final);
+            pool.Capacity = pool.Reserved + twoColumns;
+            var page = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, LayoutAdmissionMeasurer(), default).Pages.Single();
+            TestAssert.Equal(2, page.ColumnFrames.Count);
+            TestAssert.Equal(1, page.Items.OfType<DocxTableRowLayout>().Count(row => row.IsHeader));
+        }
+        TestAssert.Equal(0L, pool.Reserved);
         long noHeader = LayoutTableFirstRequest(LayoutTableHeaderInput(1, cells: 1, header: false));
         long lateFlag = LayoutTableFirstRequest(LayoutTableHeaderInput(1, cells: 1, header: false, lateHeader: true));
         TestAssert.Equal(noHeader, lateFlag); // Layout repeats only the leading header rows.
@@ -139,7 +154,8 @@ internal static partial class OoxMemoryAdmissionTests
         return request;
     }
 
-    private static byte[] LayoutTableHeaderInput(int pages, int cells = 64, int nestedCells = 0, int columns = 1, int customColumns = 0, bool header = true, bool lateHeader = false)
+    private static byte[] LayoutTableHeaderInput(int pages, int cells = 64, int nestedCells = 0, int columns = 1,
+        int customColumns = 0, bool header = true, bool lateHeader = false, bool? equalWidth = null)
     {
         const string w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         string text = "<w:p><w:r><w:rPr><w:sz w:val=\"12\"/></w:rPr><w:t>A</w:t></w:r></w:p>";
@@ -147,7 +163,10 @@ internal static partial class OoxMemoryAdmissionTests
         string head = string.Concat(Enumerable.Range(0, cells).Select(index => "<w:tc><w:tcPr><w:tcW w:w=\"146\" w:type=\"dxa\"/></w:tcPr>" + text + (index == 0 ? nested : "") + "</w:tc>"));
         string body = string.Concat(Enumerable.Range(0, pages).Select(index => "<w:tr><w:trPr><w:trHeight w:val=\"12000\" w:hRule=\"atLeast\"/><w:cantSplit/>" + (lateHeader && index == 0 ? "<w:tblHeader/>" : "") + "</w:trPr><w:tc><w:tcPr><w:gridSpan w:val=\"" + cells + "\"/></w:tcPr><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc></w:tr>"));
         string table = "<w:tbl><w:tblPr><w:tblW w:w=\"9360\" w:type=\"dxa\"/><w:tblCellMar><w:left w:w=\"0\" w:type=\"dxa\"/><w:right w:w=\"0\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid>" + string.Concat(Enumerable.Repeat("<w:gridCol w:w=\"146\"/>", cells)) + "</w:tblGrid><w:tr><w:trPr>" + (header ? "<w:tblHeader/>" : "") + "</w:trPr>" + head + "</w:tr>" + body + "</w:tbl>";
-        string cols = columns == 1 ? "" : "<w:cols w:num=\"" + columns + "\" w:equalWidth=\"" + (customColumns > 0 ? "0" : "1") + "\" w:space=\"0\">" + string.Concat(Enumerable.Repeat("<w:col w:w=\"2000\"/>", customColumns)) + "</w:cols>";
+        string equalWidthValue = (equalWidth ?? (customColumns == 0)) ? "1" : "0";
+        string cols = columns == 1 ? "" :
+            $"<w:cols w:num=\"{columns}\" w:equalWidth=\"{equalWidthValue}\" w:space=\"0\">" +
+            string.Concat(Enumerable.Repeat("<w:col w:w=\"2000\"/>", customColumns)) + "</w:cols>";
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string> {
             ["[Content_Types].xml"] = "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>",
             ["word/document.xml"] = $"<w:document xmlns:w=\"{w}\"><w:body>{table}<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:right=\"1440\"/>{cols}</w:sectPr></w:body></w:document>"

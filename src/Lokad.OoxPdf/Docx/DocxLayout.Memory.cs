@@ -26,9 +26,8 @@ internal sealed partial class DocxLayoutEngine
     private static long EstimatePagePlacementCapacity(DocxEffectiveSectionSettings section, long repeatedTableHeaderCapacity, CancellationToken token)
     {
         DocxPageSettings settings = section.PageSettings;
-        // An upper estimate of frame multiplicity, without repeating geometry's
-        // choice between declared equal columns and custom definitions.
-        int columns = Math.Max(1, Math.Max(section.SectionProperties.EffectiveColumnCount ?? 1, section.SectionProperties.ColumnDefinitions.Count));
+        // Repeated headers use the same effective column count as page placement.
+        int columns = Math.Max(1, section.SectionProperties.EffectiveColumnCount ?? 1);
         long capacity = checked(4096 + columns * repeatedTableHeaderCapacity);
         foreach (var drawing in settings.HeaderFloatingDrawingsByType.Values.Concat(settings.FooterFloatingDrawingsByType.Values).SelectMany(value => value))
         {
