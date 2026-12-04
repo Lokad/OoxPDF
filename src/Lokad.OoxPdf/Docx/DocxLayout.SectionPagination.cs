@@ -66,11 +66,14 @@ internal sealed partial class DocxLayoutEngine
     {
         if (current.PositionValue != next.PositionValue)
         {
-            // Endnote position is document-wide (§17.11.22). For footnotes,
-            // the omitted and explicit page-bottom positions agree.
-            if (kind == DocxRelatedStoryKind.Footnote &&
-                !(current.PlacesSectionFootnotesAtPageBottom && next.PlacesSectionFootnotesAtPageBottom))
-                return false;
+            // Endnote position is document-wide (§17.11.22). Word treats the
+            // footnote sectEnd position as beneathText (MS-OI29500 §17.18.34).
+            if (kind == DocxRelatedStoryKind.Footnote)
+            {
+                bool bothAtPageBottom = current.PlacesSectionFootnotesAtPageBottom && next.PlacesSectionFootnotesAtPageBottom;
+                bool bothBeneathText = IsBeneathText(current.PositionValue) && IsBeneathText(next.PositionValue);
+                if (!bothAtPageBottom && !bothBeneathText) return false;
+            }
             current = current with { PositionValue = next.PositionValue };
         }
 
@@ -97,6 +100,8 @@ internal sealed partial class DocxLayoutEngine
             current.NumberRestartValue is null or "continuous" &&
             next.NumberRestartValue is null or "continuous" &&
             (current with { NumberRestartValue = next.NumberRestartValue }) == next;
+
+        static bool IsBeneathText(string? position) => position is "beneathText" or "sectEnd";
     }
 
     private static bool HasMatchingStaticFrames(DocxPageSettings current, DocxPageSettings next,
