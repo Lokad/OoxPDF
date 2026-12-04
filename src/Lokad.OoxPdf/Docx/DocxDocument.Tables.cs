@@ -224,8 +224,12 @@ internal sealed record DocxTableCell(
 
     public bool HasHorizontalTextDirection => IsHorizontalTextDirection(TextDirectionValue);
 
-    // ISO/IEC 29500 defines the Transitional lrTb spelling as equivalent to tb.
-    public static bool IsHorizontalTextDirection(string? value) => value is null or "lrTb" or "tb";
+    // The rotated variants still advance horizontal lines. Rotation is a
+    // separate glyph-paint concern and does not determine cell flow.
+    public static bool IsHorizontalTextDirection(string? value) =>
+        value is null or "lrTb" or "tb" || RequestsEastAsianTextRotation(value);
+
+    public static bool RequestsEastAsianTextRotation(string? value) => value is "lrTbV" or "tbV";
 
     public static DocxTableCellVerticalAlignment ParseVerticalAlignment(string? value)
     {

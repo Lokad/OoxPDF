@@ -704,7 +704,7 @@ internal sealed partial class DocxReader
     private static bool IsUnsupportedTableCellTextDirection(XElement textDirection)
     {
         string? value = (string?)textDirection.Attribute(WordprocessingNamespace + "val");
-        return !DocxTableCell.IsHorizontalTextDirection(value);
+        return !DocxTableCell.IsHorizontalTextDirection(value) || DocxTableCell.RequestsEastAsianTextRotation(value);
     }
 
     private static bool HasUnsupportedTrackedChanges(XDocument document, bool reviewApproximation, CancellationToken token)

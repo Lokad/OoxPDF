@@ -427,12 +427,13 @@ internal static class DocxTableMathTests
             TestAssert.True(glyphs > 0, "The source fixture must paint its formulas.");
             int destinations = baseline.Pages.Sum(page => page.Annotations.Count(a => a.Destination.HasValue));
             TestAssert.True(!body || destinations > 0, "The body fixture must publish formula destinations.");
-            foreach (string token in new[] { "lrTb", "tb", "tbRl", "TB", "LRTB" })
+            foreach (string token in new[] { "lrTb", "tb", "lrTbV", "tbV", "tbRl", "TB", "LRTB" })
             {
                 var actual = Render(token);
-                bool horizontal = token is "lrTb" or "tb";
+                bool rotated = token is "lrTbV" or "tbV";
+                bool horizontal = token is "lrTb" or "tb" || rotated;
                 string context = $"{fixture}/{mode}/{token}";
-                TestAssert.Equal(body && !horizontal, actual.Diagnostics.Contains("DOCX_TABLE_TEXT_DIRECTION"));
+                TestAssert.Equal(body && (rotated || !horizontal), actual.Diagnostics.Contains("DOCX_TABLE_TEXT_DIRECTION"));
                 TestAssert.Equal(!horizontal, actual.Diagnostics.Contains("DOCX_UNSUPPORTED_EQUATION"));
                 if (!horizontal)
                 {
@@ -441,8 +442,8 @@ internal static class DocxTableMathTests
                     continue;
                 }
 
-                TestAssert.True(actual.Diagnostics.SequenceEqual(baseline.Diagnostics),
-                    "Equivalent horizontal direction preserves diagnostics: " + context);
+                TestAssert.True(actual.Diagnostics.Where(id => id != "DOCX_TABLE_TEXT_DIRECTION").SequenceEqual(baseline.Diagnostics),
+                    "Equivalent horizontal flow preserves the formula diagnostics: " + context);
                 TestAssert.Equal(baseline.Pages.Length, actual.Pages.Length);
                 foreach (var (expected, observed) in baseline.Pages.Zip(actual.Pages))
                 {
