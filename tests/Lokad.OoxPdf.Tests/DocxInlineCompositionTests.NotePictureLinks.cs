@@ -7,6 +7,86 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
+    public static void DocxPictureOnlyEndnoteBookmarkUsesItsPlacedPicture()
+    {
+        const string fixture = "Composition/composed-picture-navigation-report";
+        const string bodyBookmark = "ComposedCalculation";
+        const string noteBookmark = "NoteCalculation";
+        const string notePictureUri = "https://example.invalid/composed-picture/endnotes/55004";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = CachedMathGeometry(mode);
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode, geometry);
+            var control = Render(bodyBookmark);
+            var retargeted = Render(noteBookmark);
+            TestAssert.Equal(control.Pages.Length, retargeted.Pages.Length);
+            for (int page = 0; page < control.Pages.Length; page++)
+            {
+                TestAssert.Equal(control.Pages[page].Content, retargeted.Pages[page].Content);
+                TestAssert.Equal(control.Pages[page].Images.Count, retargeted.Pages[page].Images.Count);
+            }
+            TestAssert.True(control.Diagnostics.SequenceEqual(retargeted.Diagnostics),
+                "A different bookmark target preserves the composed report's rendering diagnostics.");
+
+            var (notePage, picture) = control.Pages.SelectMany((page, index) => page.Annotations
+                .Where(link => link.Uri == notePictureUri).Select(link => (index, link))).Single();
+            TestAssert.True(notePage > 0, "The endnote picture owns a later physical page than the source label.");
+            TestAssert.True(retargeted.Pages[notePage].Annotations.Contains(picture),
+                "Retargeting the body link preserves the painted picture's independent URI.");
+            var controlLinks = control.Pages[0].Annotations.Where(link => link.Destination is { PageIndex: 0 }).ToArray();
+            TestAssert.True(controlLinks.Length > 0, "The ordinary body bookmark publishes the source label's rectangles.");
+            PortableRenderingTests.ReadPaintedSourceLabel(retargeted.Pages[0], "See calculation.");
+            var automatic = control.Pages[0].Annotations.Single(link => link.Destination is { } target && target.PageIndex == notePage);
+            TestAssert.True(retargeted.Pages[0].Annotations.Contains(automatic),
+                "The automatic endnote marker keeps its original destination and click region.");
+
+            double scale = DocxRenderer.ResolveWordCompatiblePrintScale(retargeted.Document, DocxMarkupContext.FromMode(mode, geometry));
+            foreach (var original in controlLinks)
+            {
+                var link = retargeted.Pages[0].Annotations.Single(link => link.Destination is not null && SameArea(link, original));
+                var target = link.Destination!.Value;
+                TestAssert.Equal(notePage, target.PageIndex);
+                TestAssert.True(target.Left is double left && target.Top is double top &&
+                    Math.Abs(left - picture.X + 3d * scale) < .001d &&
+                    Math.Abs(top - picture.Y - picture.Height) < .001d,
+                    "The bookmark targets the picture's physical top and its leading viewport context.");
+            }
+
+            var hidden = Render(noteBookmark, hidePicture: true);
+            TestAssert.True(hidden.Pages.All(page => page.Annotations.All(link => link.Uri != notePictureUri)) &&
+                hidden.Pages[0].Annotations.All(link => link.Destination is null || controlLinks.All(original => !SameArea(link, original))),
+                "A hidden picture does not acquire a painted URI or a bookmark destination.");
+
+            (DocxDocument Document, PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(string target, bool hidePicture = false)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var document = ReadMutation(fixture, mode, false, false, (source, w, _) =>
+                    source.Descendants(w + "hyperlink").Single(link => (string?)link.Attribute(w + "anchor") == bodyBookmark)
+                        .SetAttributeValue(w + "anchor", target), diagnosticSink: diagnostics.Add,
+                    packageChange: zip => EditPart(zip, "word/endnotes.xml", source =>
+                    {
+                        XNamespace w = source.Name.Namespace;
+                        var note = source.Elements(w + "endnote").Single(element => (string?)element.Attribute(w + "id") == "1");
+                        var paragraph = note.Elements(w + "p").Single();
+                        var pictureRun = paragraph.Elements(w + "r").Single(run => run.Element(w + "drawing") is not null);
+                        paragraph.Elements().Where(child => child != pictureRun && child.Name != w + "pPr" &&
+                            child.Name != w + "bookmarkStart" && child.Name != w + "bookmarkEnd").Remove();
+                        if (hidePicture)
+                        {
+                            var properties = pictureRun.Element(w + "rPr");
+                            if (properties is null) pictureRun.AddFirst(properties = new XElement(w + "rPr"));
+                            properties.Add(new XElement(w + "vanish"));
+                        }
+                    }));
+                var pages = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
+                return (document, pages, diagnostics);
+            }
+        }
+
+        static bool SameArea(PdfLinkAnnotation left, PdfLinkAnnotation right) => left.X == right.X && left.Y == right.Y &&
+            left.Width == right.Width && left.Height == right.Height;
+    }
+
     public static void DocxPictureOnlyFootnoteKeepsItsBodyReferenceDestination()
     {
         const string fixture = "CompositionProbes/linked-footnote-picture-report";

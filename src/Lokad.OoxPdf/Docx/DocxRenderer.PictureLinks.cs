@@ -120,7 +120,7 @@ internal sealed partial class DocxRenderer
             {
                 token.ThrowIfCancellationRequested();
                 if (select(image.Image))
-                    yield return (PlaceInlineImageForPaint(map?.PrecompensateImage(image, pageNumber) ?? image, context), clip);
+                    yield return (PlaceRelatedStoryImageForPaint(image, map, pageNumber, context), clip);
             }
             // Drawing URI targets follow the row's chosen physical paint frame.
             foreach (var row in story.TableRows)
@@ -157,4 +157,8 @@ internal sealed partial class DocxRenderer
         }
 
     }
+
+    private static DocxInlineImageLayout PlaceRelatedStoryImageForPaint(DocxInlineImageLayout image,
+        FloatingTextBoxEmissionMap? map, int pageNumber, DocxMarkupContext context) =>
+        PlaceInlineImageForPaint(map?.PrecompensateImage(image, pageNumber) ?? image, context);
 }

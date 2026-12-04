@@ -1492,12 +1492,7 @@ internal sealed partial class DocxRenderer
                     foreach (DocxBookmarkAnchor bookmark in paragraph.BookmarkAnchors)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        if (string.IsNullOrEmpty(bookmark.Name)) continue;
-                        int placedOrder = placedSourceOrders?.GetValueOrDefault(bookmark.Name) ?? 0;
-                        if (destinations.ContainsKey(bookmark.Name) && (placedOrder == 0 || bookmark.SourceOrder <= placedOrder))
-                        {
-                            continue;
-                        }
+                        if (!CanSetBookmarkDestination(bookmark)) continue;
 
                         DocxInlineItem? targetItem = ResolveBookmarkInlineItem(paragraph, bookmark, cancellationToken,
                             out int itemIndex, out bool afterItem);
@@ -1650,11 +1645,20 @@ internal sealed partial class DocxRenderer
                             pageIndex, pageTextEmissionXOffset, pageTextEmissionBaselineOffset);
                 }
 
+                AddRelatedPictureBookmarkDestinations(page, pageIndex, pageNumber.Physical, pageMarkupContext);
                 AddPlacedTableBookmarkDestinations(page, pageDrawings, pageIndex, pageMarkupContext,
                     viewportContextPoints * textEmissionFontScale, destinations, cancellationToken);
             }
 
             return destinations;
+
+            bool CanSetBookmarkDestination(DocxBookmarkAnchor bookmark)
+            {
+                if (string.IsNullOrEmpty(bookmark.Name)) return false;
+                if (!destinations.ContainsKey(bookmark.Name)) return true;
+                int placedOrder = placedSourceOrders?.GetValueOrDefault(bookmark.Name) ?? 0;
+                return placedOrder > 0 && bookmark.SourceOrder > placedOrder;
+            }
 
             void SetBookmarkDestination(DocxBookmarkAnchor bookmark, PdfLinkDestination destination)
             {
@@ -1662,6 +1666,40 @@ internal sealed partial class DocxRenderer
                 destinations[name] = destination;
                 if (bookmark.SourceOrder > 0)
                     (placedSourceOrders ??= new(StringComparer.Ordinal))[name] = bookmark.SourceOrder;
+            }
+
+            void AddRelatedPictureBookmarkDestinations(DocxLayoutPage page, int pageIndex, int pageNumber, DocxMarkupContext context)
+            {
+                var paper = new PdfRectangle(0d, 0d, page.Width, page.Height);
+                foreach (var story in page.PlacedRelatedStories)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!IsNormalNoteStory(story.StoryLayout.Story)) continue;
+                    PlacedStoryPaintFrame? frame = null;
+                    foreach (var image in story.InlineImages)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        // A picture-only note paragraph can place an image without emitting a text line.
+                        if (image.SourceParagraph is not { Runs.Count: 0, BookmarkAnchors.Count: > 0 } paragraph ||
+                            image.Image is not { Bytes.Length: > 0, Opacity: > 0d, IsCroppedOut: false, RotationDegrees: 0d }) continue;
+                        frame ??= ResolvePlacedStoryPaintFrame(story, context, page.Height);
+                        var placed = PlaceRelatedStoryImageForPaint(image, frame.Value.Map, pageNumber, context);
+                        var picture = new PdfRectangle(placed.X, placed.Y, placed.Width, placed.Height);
+                        if (!ContainsPictureFrame(paper, picture) || !ContainsPictureFrame(frame.Value.Clip, picture) ||
+                            !ContainsInlinePictureFrame(placed, picture, usesImageClip: true)) continue;
+
+                        foreach (DocxBookmarkAnchor bookmark in paragraph.BookmarkAnchors)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (!CanSetBookmarkDestination(bookmark) ||
+                                ResolveBookmarkInlineItem(paragraph, bookmark, cancellationToken, out _, out bool afterItem) is not DocxInlinePicture target ||
+                                !ReferenceEquals(target.Image, image.Image)) continue;
+                            SetBookmarkDestination(bookmark, new PdfLinkDestination(pageIndex,
+                                picture.X + (afterItem ? picture.Width : 0d) - viewportContextPoints * textEmissionFontScale,
+                                picture.Y + picture.Height, Zoom: null));
+                        }
+                    }
+                }
             }
 
             void AddMathTargets(DocxParagraph paragraph, DocxPreparedMathParagraph math, double mathX, double baseline,
