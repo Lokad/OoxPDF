@@ -55,9 +55,10 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   adjustment remain unsupported.
 - Stored `HYPERLINK` results can link to bookmarks and absolute HTTP(S) addresses.
   An authored anchor becomes a URI fragment. Supported switches include `\l`,
-  `\o`, `\t`, `\n` and one `\* MERGEFORMAT`. `REF <bookmark> \h` can link
-  stored text to a bookmark. Complex fields need complete result runs within a
-  paragraph.
+  `\o`, `\t` and `\n`. `REF <bookmark> \h` and `PAGEREF <bookmark> \h` can
+  link stored text to a bookmark. These three fields retain the saved format
+  with one `\* MERGEFORMAT` or `\* CHARFORMAT` switch. Complex fields need
+  complete result runs within a paragraph.
 - General field execution, external images, floating charts, SmartArt, OLE and
   macros are unsupported. Other fields can retain usable saved results.
 

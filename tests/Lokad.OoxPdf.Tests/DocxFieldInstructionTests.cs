@@ -417,6 +417,8 @@ internal static class DocxFieldInstructionTests
         const string linkCode = @" REF CacheNorth \h ";
         const string formattedLinkCode = @" REF CacheNorth \h \* MERGEFORMAT ";
         const string leadingFormatLinkCode = " ref CacheNorth \\*\tmergeformat \\H ";
+        const string characterFormattedLinkCode = @" REF CacheNorth \h \* CHARFORMAT ";
+        const string leadingCharacterFormatLinkCode = " ref CacheNorth \\*\tcharformat \\H ";
         const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
         var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
             OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
@@ -430,24 +432,31 @@ internal static class DocxFieldInstructionTests
         TestAssert.Equal(0, ordinary.Page.Annotations.Count);
         foreach (bool complex in new[] { false, true })
         {
-            foreach (string instruction in new[] { linkCode, formattedLinkCode, leadingFormatLinkCode })
+            foreach (string instruction in new[] { linkCode, formattedLinkCode, leadingFormatLinkCode,
+                characterFormattedLinkCode, leadingCharacterFormatLinkCode })
             {
                 var linkedField = Render(instruction, complex: complex);
                 TestAssert.Equal(expected, linkedField.Page.Annotations.Single());
                 AssertSamePaint(linkedField);
             }
 
-            var insideOuterLink = Render(formattedLinkCode, existingAnchor: south, complex: complex);
-            TestAssert.Equal(outer.Page.Annotations.Single(), insideOuterLink.Page.Annotations.Single());
-            AssertSamePaint(insideOuterLink);
+            foreach (string instruction in new[] { formattedLinkCode, characterFormattedLinkCode })
+            {
+                var insideOuterLink = Render(instruction, existingAnchor: south, complex: complex);
+                TestAssert.Equal(outer.Page.Annotations.Single(), insideOuterLink.Page.Annotations.Single());
+                AssertSamePaint(insideOuterLink);
+            }
 
             foreach (var fallback in new[]
             {
                 Render(@" REF CacheNorth \h \x ", complex: complex),
                 Render(@" REF CacheNorth \* MERGEFORMAT ", complex: complex),
-                Render(@" REF CacheNorth \h \* CHARFORMAT ", complex: complex),
+                Render(@" REF CacheNorth \* CHARFORMAT ", complex: complex),
                 Render(@" REF CacheNorth \h \h \* MERGEFORMAT ", complex: complex),
                 Render(@" REF CacheNorth \* MERGEFORMAT \h \* MERGEFORMAT ", complex: complex),
+                Render(@" REF CacheNorth \* CHARFORMAT \h \* CHARFORMAT ", complex: complex),
+                Render(@" REF CacheNorth \* MERGEFORMAT \h \* CHARFORMAT ", complex: complex),
+                Render(@" REF CacheNorth \h \* CHARFORMATX ", complex: complex),
                 Render(@" REF MissingBookmark \h ", complex: complex),
                 Render(linkCode, nestedInField: true, complex: complex),
             })
@@ -482,9 +491,13 @@ internal static class DocxFieldInstructionTests
             "The saved folio differs from the physical page, and the enclosing link owns a different bookmark.");
         foreach (bool complex in new[] { false, true })
         {
-            var linked = Render(linkedPageRef, complex: complex, savedResult: savedPage);
-            TestAssert.Equal(expectedPageLink, linked.Page.Annotations.Single());
-            AssertSamePaint(linked, plainPageRef);
+            foreach (string instruction in new[] { linkedPageRef, @" PAGEREF CacheNorth \h \* CHARFORMAT ",
+                @" PAGEREF CacheNorth \* CHARFORMAT \h " })
+            {
+                var linked = Render(instruction, complex: complex, savedResult: savedPage);
+                TestAssert.Equal(expectedPageLink, linked.Page.Annotations.Single());
+                AssertSamePaint(linked, plainPageRef);
+            }
 
             var enclosed = Render(linkedPageRef, existingAnchor: south, complex: complex, savedResult: savedPage);
             TestAssert.Equal(expectedOuterLink, enclosed.Page.Annotations.Single());
@@ -607,6 +620,7 @@ internal static class DocxFieldInstructionTests
         const string screenTip = "\\o \"Open the calculation\" ";
         const string targetFrame = "\\t \"_blank\" ";
         const string mergeFormat = "\\* MERGEFORMAT ";
+        const string charFormat = "\\* CHARFORMAT ";
         (string Instruction, bool Links, bool Closed)[] encodingControls = complex
             ? [(bookmarkCode, false, false)]
             : [(" hyperlink \"\" \\L RowCalculation ", true, true)];
@@ -621,6 +635,8 @@ internal static class DocxFieldInstructionTests
             (bookmarkCode + screenTip + targetFrame + mergeFormat, true, true),
             (bookmarkCode + mergeFormat, true, true),
             (" HYPERLINK \\*\tmergeformat " + screenTip + "\\l \"RowCalculation\" ", true, true),
+            (bookmarkCode + charFormat, true, true),
+            (" HYPERLINK \\*\tcharformat " + screenTip + "\\l \"RowCalculation\" ", true, true),
             (" hyperlink \"\" \\L RowCalculation \\O \"Open the calculation\" ", true, true),
             (" hyperlink \"\" \\O \"Open the calculation\" \\L RowCalculation ", true, true),
             (" HYPERLINK " + screenTip + "\\l \"RowCalculation\" ", true, true),
@@ -638,6 +654,8 @@ internal static class DocxFieldInstructionTests
             (bookmarkCode + "\\t ", false, true),
             (bookmarkCode + "\\t \"\" ", false, true),
             (bookmarkCode + mergeFormat + mergeFormat, false, true),
+            (bookmarkCode + charFormat + charFormat, false, true),
+            (bookmarkCode + mergeFormat + charFormat, false, true),
             (bookmarkCode + "\\* \"MERGEFORMAT\" ", false, true),
             (bookmarkCode + "\\* MERGEFORMATX ", false, true),
             (" HYPERLINK \"other.docx\" " + externalBookmark, false, true),
@@ -681,6 +699,7 @@ internal static class DocxFieldInstructionTests
                 (" HYPERLINK " + address + " ", address),
                 (externalCode + externalBookmark, address + "#RowCalculation"),
                 (externalCode + externalBookmark + screenTip + targetFrame + mergeFormat, address + "#RowCalculation"),
+                (externalCode + externalBookmark + charFormat, address + "#RowCalculation"),
             })
             {
                 var result = Render(instruction);

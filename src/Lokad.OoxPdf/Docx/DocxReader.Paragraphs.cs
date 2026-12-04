@@ -2102,11 +2102,11 @@ internal sealed partial class DocxReader
             argument = argument[length..].TrimStart();
         }
 
-        // ScreenTips, window options and MERGEFORMAT preserve the link destination.
+        // ScreenTips, window options and saved-result formatting preserve the destination.
         string? bookmark = null;
         bool hasScreenTip = false;
         bool hasTargetFrame = false;
-        bool hasMergeFormat = false;
+        bool hasResultFormatting = false;
         while (!argument.IsEmpty)
         {
             if (argument.Length < 2 || argument[0] != '\\' ||
@@ -2140,10 +2140,9 @@ internal sealed partial class DocxReader
             {
                 hasTargetFrame = true;
             }
-            else if (option == '*' && !hasMergeFormat && !quoted &&
-                operand.Equals("MERGEFORMAT", StringComparison.OrdinalIgnoreCase))
+            else if (option == '*' && !hasResultFormatting && IsSavedLinkCharacterFormat(operand))
             {
-                hasMergeFormat = true;
+                hasResultFormatting = true;
             }
             else return null;
             argument = argument[end..].TrimStart();
@@ -2171,18 +2170,20 @@ internal sealed partial class DocxReader
         ReadOnlySpan<char> operandAndSwitch = ReadSpacedFieldArgument(instruction, "REF");
         if (operandAndSwitch.IsEmpty)
             operandAndSwitch = ReadSpacedFieldArgument(instruction, "PAGEREF");
-        // MERGEFORMAT preserves formatting when the result is updated. It can
-        // sit on either side of the link switch without changing saved paint.
-        bool trailingMergeFormat = RemoveMergeFormat(ref operandAndSwitch);
+        // The character-format switch can sit on either side of the link switch.
+        // The saved result runs already supply the paint used by this reader.
+        bool trailingResultFormatting = RemoveResultFormatting(ref operandAndSwitch);
         if (!RemoveTrailingToken(ref operandAndSwitch, @"\h")) return null;
-        if (!trailingMergeFormat) RemoveMergeFormat(ref operandAndSwitch);
+        if (!trailingResultFormatting) RemoveResultFormatting(ref operandAndSwitch);
         return ReadFieldBookmarkOperand(operandAndSwitch);
 
-        static bool RemoveMergeFormat(ref ReadOnlySpan<char> argument)
+        static bool RemoveResultFormatting(ref ReadOnlySpan<char> argument)
         {
-            var remaining = argument;
-            if (!RemoveTrailingToken(ref remaining, "MERGEFORMAT") || !RemoveTrailingToken(ref remaining, @"\*"))
-                return false;
+            int start = argument.Length;
+            while (start > 0 && !char.IsWhiteSpace(argument[start - 1])) start--;
+            if (start == 0 || !IsSavedLinkCharacterFormat(argument[start..])) return false;
+            var remaining = argument[..start].TrimEnd();
+            if (!RemoveTrailingToken(ref remaining, @"\*")) return false;
             argument = remaining;
             return true;
         }
@@ -2196,6 +2197,10 @@ internal sealed partial class DocxReader
             return true;
         }
     }
+
+    private static bool IsSavedLinkCharacterFormat(ReadOnlySpan<char> operand) =>
+        operand.Equals("MERGEFORMAT", StringComparison.OrdinalIgnoreCase) ||
+        operand.Equals("CHARFORMAT", StringComparison.OrdinalIgnoreCase);
 
     private static ReadOnlySpan<char> ReadSpacedFieldArgument(string? instruction, ReadOnlySpan<char> opcode)
     {
