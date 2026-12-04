@@ -292,7 +292,8 @@ internal readonly record struct PptxScenePatternFill(
     bool HasUnsupportedPattern,
     string Preset,
     RgbColor Foreground,
-    RgbColor Background);
+    RgbColor Background,
+    bool IsFullyTransparent = false);
 
 internal readonly record struct PptxSceneShapePictureFill(
     bool HasPicture,

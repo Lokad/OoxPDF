@@ -1789,6 +1789,59 @@ internal static partial class PptxShapesTests
         }
     }
 
+    public static void PptxFullyTransparentDiagonalPatternDoesNotCoverUnderlyingPaint()
+    {
+        const string zero = "<a:alpha val=\"0\"/>";
+        string noFill = Render("<a:noFill/>");
+        string opaque = Render(Pattern("", ""));
+        TestAssert.True(opaque != noFill, "An opaque pattern must paint over the lower shape.");
+        TestAssert.Equal(noFill, Render(Pattern(zero, "<a:alphaMod val=\"0\"/>")));
+        TestAssert.Equal(opaque, Render(Pattern(zero, "")));
+        TestAssert.Equal(opaque, Render(Pattern(zero + "<a:alphaOff val=\"50000\"/>", zero)));
+
+        static string Pattern(string foreground, string background) => $$"""
+            <a:pattFill prst="ltDnDiag">
+              <a:fgClr><a:srgbClr val="336699">{{foreground}}</a:srgbClr></a:fgClr>
+              <a:bgClr><a:srgbClr val="FFFFFF">{{background}}</a:srgbClr></a:bgClr>
+            </a:pattFill>
+            """;
+
+        static string Render(string fill)
+        {
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
+                ["_rels/.rels"] = PptxTests.PackageRelationship(),
+                ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
+                ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
+                ["ppt/slides/slide1.xml"] = $$"""
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                           xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                      <p:cSld><p:spTree>
+                        <p:sp><p:spPr>
+                          <a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm>
+                          <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="993311"/></a:solidFill>
+                        </p:spPr></p:sp>
+                        <p:sp><p:spPr>
+                          <a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm>
+                          <a:prstGeom prst="rect"/>{{fill}}
+                          <a:ln w="12700"><a:solidFill><a:srgbClr val="222222"/></a:solidFill></a:ln>
+                        </p:spPr><p:style>
+                          <a:lnRef idx="0"><a:schemeClr val="accent1"/></a:lnRef>
+                          <a:fillRef idx="1"><a:srgbClr val="AABBCC"/></a:fillRef>
+                          <a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>
+                          <a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef>
+                        </p:style></p:sp>
+                      </p:spTree></p:cSld>
+                    </p:sld>
+                    """
+            });
+            PdfPage page = PptxTests.RenderSingleSlidePage(input);
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return page.Content;
+        }
+    }
+
     public static void PptxSyntheticShapeStrokeDashPresetVariantsRender()
     {
         string[] dashValues = ["dot", "sysDot", "dash", "sysDash", "lgDash", "dashDot", "sysDashDot", "lgDashDot", "lgDashDotDot", "sysDashDotDot", "solid"];

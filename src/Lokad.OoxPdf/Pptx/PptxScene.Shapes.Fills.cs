@@ -146,13 +146,14 @@ internal sealed partial class PptxSceneBuilder
     private static PptxScenePatternFill ReadPatternFill(
         XElement patternFill, string preset, PptxTheme theme, PptxColorMap colorMap)
     {
-        RgbColor foreground = PptxColorResolver.TryReadSolidColorWithAlpha(patternFill.Element(DrawingNamespace + "fgClr"), theme, colorMap, out RgbColor foregroundColor, out _)
-            ? foregroundColor
-            : new RgbColor(0, 0, 0);
-        RgbColor background = PptxColorResolver.TryReadSolidColorWithAlpha(patternFill.Element(DrawingNamespace + "bgClr"), theme, colorMap, out RgbColor backgroundColor, out _)
-            ? backgroundColor
-            : new RgbColor(255, 255, 255);
-        return new PptxScenePatternFill(true, false, preset, foreground, background);
+        bool hasForeground = PptxColorResolver.TryReadSolidColorWithAlpha(patternFill.Element(DrawingNamespace + "fgClr"),
+            theme, colorMap, out RgbColor foreground, out double foregroundAlpha);
+        bool hasBackground = PptxColorResolver.TryReadSolidColorWithAlpha(patternFill.Element(DrawingNamespace + "bgClr"),
+            theme, colorMap, out RgbColor background, out double backgroundAlpha);
+        return new PptxScenePatternFill(true, false, preset,
+            hasForeground ? foreground : new RgbColor(0, 0, 0),
+            hasBackground ? background : new RgbColor(255, 255, 255),
+            IsFullyTransparent: hasForeground && hasBackground && foregroundAlpha == 0d && backgroundAlpha == 0d);
     }
 
     internal static bool IsSupportedDiagonalPatternFill(string? preset)

@@ -184,7 +184,7 @@ internal sealed partial class PptxRenderer
 
         RgbColor fill = fillStyle.Color;
         double fillAlpha = fillStyle.Alpha;
-        bool hasFill = fillStyle.HasFill;
+        bool hasFill = fillStyle.HasFill && !patternFill.IsFullyTransparent;
         GradientFill? gradientFill = gradientFillOverride;
         RgbColor stroke = line.Color;
         double lineWidth = line.Width;
@@ -512,7 +512,7 @@ internal sealed partial class PptxRenderer
             RenderShapePictureFill(graphics, images, pictureResource, presetFill, preset,
                 x, y, width, height, presetAdjustments, rawBounds);
         }
-        else if (patternFill.HasPattern)
+        else if (patternFill is { HasPattern: true, IsFullyTransparent: false })
         {
             graphics.SetFillRgb(patternFill.Background.Red, patternFill.Background.Green, patternFill.Background.Blue);
             DrawPresetFill(graphics, preset, x, y, width, height, presetAdjustments);
