@@ -11,7 +11,8 @@ internal sealed partial class PptxSceneBuilder
         PptxTheme theme,
         PptxColorMap colorMap,
         PptxFormatSchemeReference lineReference,
-        bool widthSpecifiedByDefault)
+        bool widthSpecifiedByDefault,
+        bool allowImplicitSolidFill = false)
     {
         if (explicitLine?.Element(DrawingNamespace + "noFill") is not null)
         {
@@ -23,7 +24,12 @@ internal sealed partial class PptxSceneBuilder
         bool hasLocalColor = PptxColorResolver.TryReadSolidColorWithAlpha(explicitLine, theme, colorMap, out RgbColor color, out double alpha);
         if (!hasLocalColor && !TryReadThemeLineColor(themeLine, lineReference.Reference, theme, colorMap, out color, out alpha))
         {
-            return default;
+            // A direct outline with an omitted fill choice defaults to solid.
+            // Shapes with style or placeholder owners retain their inherited paint.
+            if (!allowImplicitSolidFill || localWidth is not > 0d || lineReference.Reference is not null ||
+                explicitLine?.Elements().Any(IsLocalFill) != false || !theme.TryResolveColor("bg1", colorMap, out color))
+                return default;
+            alpha = 1d;
         }
 
         double lineWidth = localWidth ?? PptxLineStyleReader.ReadWidth(themeLine) ??

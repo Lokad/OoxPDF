@@ -291,6 +291,7 @@
     "PptxThemeOutlineMatchesAnEquivalentLocalOutline",
     "PptxSyntheticShapeExplicitLineColorInheritsStyleLineWidth",
     "PptxSyntheticShapeExplicitLineWithoutWidthUsesOfficeDefault",
+    "=PptxExplicitOutlineWithoutFillUsesMappedBackgroundColor",
     "PptxSyntheticConnectorExplicitLineWidthInheritsStyleLineColor",
     "PptxSyntheticArrowAndConnectorShapesRender",
     "=PptxSyntheticTriangleConnectorsPaintTheirOfficeMarkerWidths",

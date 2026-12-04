@@ -62,7 +62,8 @@ internal sealed partial class PptxSceneBuilder
             (fillReference.Reference is null ||
              fillReference.Style is { } style && style.Name != DrawingNamespace + "gradFill");
         XElement? explicitLine = shapeProperties?.Element(DrawingNamespace + "ln");
-        PptxSceneLineStyle line = ReadShapeLine(explicitLine, theme, colorMap, lineReference, widthSpecifiedByDefault: true);
+        PptxSceneLineStyle line = ReadShapeLine(explicitLine, theme, colorMap, lineReference,
+            widthSpecifiedByDefault: true, allowImplicitSolidFill: explicitLine is not null && !IsPlaceholder(shape));
         var (effectOwner, effectReference) = ResolveDrawingEffectSource(shape, shapeProperties, theme);
         bool inheritsGradient = inheritedGroupFill?.Name == DrawingNamespace + "gradFill" &&
             shapeProperties?.Elements().Any(element => IsLocalFill(element) && element.Name != DrawingNamespace + "grpFill") != true;

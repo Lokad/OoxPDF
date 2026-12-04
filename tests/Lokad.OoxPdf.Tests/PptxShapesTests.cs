@@ -1335,6 +1335,56 @@ internal static partial class PptxShapesTests
         }
     }
 
+    public static void PptxExplicitOutlineWithoutFillUsesMappedBackgroundColor()
+    {
+        XNamespace drawing = OoxNamespaces.DrawingNamespace;
+        XNamespace presentation = OoxNamespaces.PresentationNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-explicit-arc-stealth.pptx"),
+            "F5E5A3EC71A9AA59AF0DE4B8AD6B15F18616AC7083A4B8F5A55C5D878AA021FB");
+        var overrideMap = new XElement(drawing + "overrideClrMapping");
+        PptxInheritanceFixture.Edit(source, "ppt/slideMasters/slideMaster1.xml", master =>
+            overrideMap.ReplaceAttributes(master.Root!.Element(presentation + "clrMap")!.Attributes()));
+        overrideMap.SetAttributeValue("bg1", "accent1");
+        PptxInheritanceFixture.Edit(source, "ppt/theme/theme1.xml", theme =>
+            theme.Descendants(drawing + "clrScheme").Single().Element(drawing + "accent1")!.ReplaceNodes(
+                new XElement(drawing + "srgbClr", new XAttribute("val", "FF00FF"))));
+        PptxInheritanceFixture.Edit(source, "ppt/slides/slide1.xml", slide =>
+        {
+            XElement slideContent = slide.Root!.Element(presentation + "cSld")!;
+            slideContent.Element(presentation + "bg")!.Descendants(drawing + "srgbClr").Single()
+                .SetAttributeValue("val", "25334A");
+            slide.Root.Element(presentation + "clrMapOvr")?.Remove();
+            slideContent.AddAfterSelf(new XElement(presentation + "clrMapOvr", overrideMap));
+        });
+
+        string literal = Render(line => line.Element(drawing + "solidFill")!.ReplaceNodes(
+            new XElement(drawing + "schemeClr", new XAttribute("val", "bg1"))));
+        string implicitSolid = Render(line => line.Element(drawing + "solidFill")!.Remove());
+        string noFill = Render(line => line.Element(drawing + "solidFill")!.ReplaceWith(new XElement(drawing + "noFill")));
+        string absent = Render(line => line.Remove());
+        const string outline = "1 0 1 RG\n1.25 w\n1 0 1 rg\n525.426 280.717 m";
+
+        TestAssert.Equal(literal, implicitSolid);
+        TestAssert.Contains(outline, implicitSolid);
+        TestAssert.Equal(absent, noFill);
+        TestAssert.DoesNotContain(outline, noFill);
+
+        string Render(Action<XElement> change)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
+            {
+                XElement shape = slide.Descendants(presentation + "sp").Single(item =>
+                    (string?)item.Element(presentation + "nvSpPr")?.Element(presentation + "cNvPr")?.Attribute("id") == "7");
+                change(shape.Element(presentation + "spPr")!.Element(drawing + "ln")!);
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            PdfPage page = PptxTests.RenderSingleSlidePage(input);
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return page.Content.ReplaceLineEndings("\n");
+        }
+    }
+
     public static void PptxSyntheticPresetArcStealthTailUsesFilledOutline() =>
         CheckPresetArcStealthTail(
             """<a:gd name="adj1" fmla="val 16200000"/><a:gd name="adj2" fmla="val 19500000"/>""",
