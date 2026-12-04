@@ -155,7 +155,10 @@ internal static partial class DocxInlineCompositionTests
             foreach (var page in ordinary)
                 TestAssert.Contains("ratetimeratetime", ReadComposedFooterMath(page));
 
-            foreach (var property in new[] { Spacing("0"), Spacing("-0pt"), FitText("720"), FitText("36pt", "50") })
+            foreach (var property in new[] { Spacing("0"), Spacing("-0pt"), FitText("720"), FitText("36pt", "50"),
+                Underline("none"), Underline("none", new XAttribute(word + "color", "7E2544")),
+                Underline("none", new XAttribute(word + "color", "auto"), new XAttribute(word + "themeColor", "accent1"),
+                    new XAttribute(word + "themeTint", "6A"), new XAttribute(word + "themeShade", "b0")) })
             {
                 var neutral = Render(property, out var diagnostics);
                 AssertMathContentControlPages(ordinary, neutral);
@@ -164,12 +167,16 @@ internal static partial class DocxInlineCompositionTests
             }
 
             foreach (var property in new[] { Spacing("20"), Spacing("0unknown"), FitText(null), FitText("-1"),
-                FitText("31681"), FitText("bad"), FitText("720", "bad"), FitText("720", unknownAttribute: true) })
+                FitText("31681"), FitText("bad"), FitText("720", "bad"), FitText("720", unknownAttribute: true),
+                Underline("single", new XAttribute(word + "color", "7E2544")),
+                Underline(null, new XAttribute(word + "color", "7E2544")),
+                Underline("none", new XAttribute(word + "color", "7X2544")),
+                Underline("none", new XAttribute(word + "space", "5")) })
             {
                 var unsupported = Render(property, out var diagnostics);
                 TestAssert.True(diagnostics.Any(diagnostic =>
                     diagnostic.Id == "DOCX_UNSUPPORTED_EQUATION" && diagnostic.PartName == "/" + part),
-                    "A nonzero or malformed adjustment retains the existing fallback.");
+                    "An active or malformed control retains the existing fallback.");
                 TestAssert.Equal(ordinary.Length, unsupported.Length);
                 foreach (var page in unsupported)
                     TestAssert.Equal(1, ReadComposedFooterMath(page).Split("ratetime", StringSplitOptions.None).Length - 1);
@@ -192,6 +199,9 @@ internal static partial class DocxInlineCompositionTests
             value is null ? null : new XAttribute(word + "val", value),
             id is null ? null : new XAttribute(word + "id", id),
             unknownAttribute ? new XAttribute(word + "unknown", "1") : null);
+
+        XElement Underline(string? value, params XAttribute[] details) =>
+            new(word + "u", value is null ? null : new XAttribute(word + "val", value), details);
     }
 
     private static string ReadComposedFooterMath(PdfPage page) => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,

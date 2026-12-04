@@ -294,9 +294,11 @@ internal static partial class DocxMathParser
                 argument.Parent?.Name == MathNamespace + "f" && IsSignedZeroMeasure(value),
             _ => false
         };
+        bool border = property.Name == WordprocessingNamespace + "bdr";
+        bool hasDecorationDetails = border || property.Name == WordprocessingNamespace + "u";
         return neutral && property.Attributes().All(attribute =>
             attribute.IsNamespaceDeclaration || attribute.Name == WordprocessingNamespace + "val" ||
-            property.Name == WordprocessingNamespace + "bdr" && IsInactiveBorderDetail(attribute));
+            hasDecorationDetails && IsInactiveDecorationDetail(attribute, border));
 
         // A nonzero authored measure can round to zero during decimal parsing.
         static bool IsSignedZeroMeasure(string? source) =>
@@ -304,12 +306,12 @@ internal static partial class DocxMathParser
             (source.AsSpan().IndexOfAnyInRange('1', '9') < 0 &&
                 OoxUnits.ReadUniversalMeasurePoints(source, allowNegativeMeasure: true) == 0m);
 
-        // The size, spacing and color describe a border that nil and none
-        // explicitly suppress. Unknown or invalid details still need fallback.
-        static bool IsInactiveBorderDetail(XAttribute attribute) =>
+        // An explicitly suppressed border or underline owns no paint. Its
+        // valid color details are inert, and only a border has size and spacing.
+        static bool IsInactiveDecorationDetail(XAttribute attribute, bool border) =>
             attribute.Name.Namespace == WordprocessingNamespace && (attribute.Name.LocalName switch
             {
-                "sz" or "space" => uint.TryParse(attribute.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _),
+                "sz" or "space" when border => uint.TryParse(attribute.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _),
                 "color" => attribute.Value == "auto" || attribute.Value.Length == 6 && attribute.Value.All(Uri.IsHexDigit),
                 "themeColor" => DocxReader.IsThemeColorValue(attribute.Value),
                 "themeTint" or "themeShade" => attribute.Value.Length == 2 && attribute.Value.All(Uri.IsHexDigit),
