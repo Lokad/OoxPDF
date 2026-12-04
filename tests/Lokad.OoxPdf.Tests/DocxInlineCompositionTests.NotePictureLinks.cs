@@ -53,11 +53,15 @@ internal static partial class DocxInlineCompositionTests
             }
 
             var hidden = Render(noteBookmark, hidePicture: true);
-            TestAssert.True(hidden.Pages.All(page => page.Annotations.All(link => link.Uri != notePictureUri)) &&
-                hidden.Pages[0].Annotations.All(link => link.Destination is null || controlLinks.All(original => !SameArea(link, original))),
-                "A hidden picture does not acquire a painted URI or a bookmark destination.");
+            var empty = Render(noteBookmark, hidePicture: true, removePicture: true);
+            TestAssert.True(hidden.Pages.All(page => page.Annotations.All(link => link.Uri != notePictureUri)),
+                "A hidden picture does not publish its URI.");
+            AssertMathContentControlPages(empty.Pages, hidden.Pages);
+            TestAssert.True(empty.Diagnostics.SequenceEqual(hidden.Diagnostics),
+                "A hidden picture preserves the empty bookmark's existing placement and diagnostics.");
 
-            (DocxDocument Document, PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(string target, bool hidePicture = false)
+            (DocxDocument Document, PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(
+                string target, bool hidePicture = false, bool removePicture = false)
             {
                 var diagnostics = new List<OoxPdfDiagnostic>();
                 var document = ReadMutation(fixture, mode, false, false, (source, w, _) =>
@@ -77,6 +81,7 @@ internal static partial class DocxInlineCompositionTests
                             if (properties is null) pictureRun.AddFirst(properties = new XElement(w + "rPr"));
                             properties.Add(new XElement(w + "vanish"));
                         }
+                        if (removePicture) pictureRun.Element(w + "drawing")!.Remove();
                     }));
                 var pages = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
                 return (document, pages, diagnostics);
