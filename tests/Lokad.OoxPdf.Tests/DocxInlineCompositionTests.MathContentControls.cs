@@ -156,7 +156,7 @@ internal static partial class DocxInlineCompositionTests
                 CheckEditingMarkerFractionPaint(page, "rate", "time", "", count: 2);
 
             foreach (var property in new[] { Spacing("0"), Spacing("-0pt"), FitText("720"), FitText("36pt", "50"),
-                Kerning("0"), Shading("nil"),
+                Kerning("0"), Shading("nil"), VerticalAlignment("baseline"),
                 Underline("none"), Underline("none", new XAttribute(word + "color", "7E2544")),
                 Underline("none", new XAttribute(word + "color", "auto"), new XAttribute(word + "themeColor", "accent1"),
                     new XAttribute(word + "themeTint", "6A"), new XAttribute(word + "themeShade", "b0")) })
@@ -177,7 +177,7 @@ internal static partial class DocxInlineCompositionTests
 
             foreach (var property in new[] { Spacing("20"), Spacing("0unknown"), FitText(null), FitText("-1"),
                 FitText("31681"), FitText("bad"), FitText("720", "bad"), FitText("720", unknownAttribute: true),
-                Kerning("24"), Kerning("bad"),
+                Kerning("24"), Kerning("bad"), VerticalAlignment("superscript"), VerticalAlignment("subscript"),
                 Shading("clear", new XAttribute(word + "fill", "7E2544")),
                 Shading("solid", new XAttribute(word + "fill", "7E2544")),
                 Shading("nil", new XAttribute(word + "unknown", "1")),
@@ -209,6 +209,8 @@ internal static partial class DocxInlineCompositionTests
         XElement Spacing(string value) => new(word + "spacing", new XAttribute(word + "val", value));
 
         XElement Kerning(string value) => new(word + "kern", new XAttribute(word + "val", value));
+
+        XElement VerticalAlignment(string value) => new(word + "vertAlign", new XAttribute(word + "val", value));
 
         XElement Shading(string value, params XAttribute[] details) =>
             new(word + "shd", new XAttribute(word + "val", value), details);

@@ -282,6 +282,7 @@ internal static partial class DocxMathParser
             "outline" or "shadow" or "emboss" or "imprint" or "strike" or "dstrike" or "rtl" or "cs" or
                 "snapToGrid" or "vanish" or "specVanish" or "caps" or "smallCaps" => OoxBoolean.IsOff(value),
             "effect" or "em" or "u" or "highlight" => value == "none",
+            "vertAlign" => value == "baseline",
             "bdr" => value is "none" or "nil",
             "shd" => value == "nil",
             "w" => value is null ||
