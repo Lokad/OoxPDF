@@ -157,6 +157,10 @@ internal static class DocxGlyphlessAnchorTests
         {
             var (authored, authoredDiagnostics) = RenderVariant();
             TestAssert.Contains(svgFill, authored.Content);
+            var (paddedReferences, referenceDiagnostics) = RenderVariant(reference: " \tcolumn\r\n ", verticalReference: " \tparagraph\r\n ");
+            TestAssert.Equal(authored.Content, paddedReferences.Content);
+            TestAssert.True(authoredDiagnostics.SequenceEqual(referenceDiagnostics),
+                "Column and paragraph tokens keep their placement and diagnostic disposition with XML whitespace.");
             foreach (string alignment in new[] { "left", "inside" })
             {
                 var (placed, diagnostics) = RenderVariant(alignment);
@@ -164,26 +168,44 @@ internal static class DocxGlyphlessAnchorTests
                 TestAssert.True(authoredDiagnostics.SequenceEqual(diagnostics),
                     "Equivalent column alignment keeps the original drawing diagnostic disposition.");
             }
+            var (paddedAlignments, alignmentDiagnostics) = RenderVariant(" \tleft\r\n ", verticalAlignment: " \ttop\r\n ");
+            var (literalAlignments, literalDiagnostics) = RenderVariant("left", verticalAlignment: "top");
+            TestAssert.Contains(svgFill, literalAlignments.Content);
+            TestAssert.Equal(literalAlignments.Content, paddedAlignments.Content);
+            TestAssert.True(literalDiagnostics.SequenceEqual(alignmentDiagnostics),
+                "Equivalent alignment tokens retain the original SVG and diagnostic disposition.");
 
             var (fallback, fallbackDiagnostics) = RenderVariant("inside", "leftMargin");
             TestAssert.DoesNotContain(svgFill, fallback.Content);
             TestAssert.True(fallbackDiagnostics.Any(diagnostic => diagnostic.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
                 "Other relative frames retain the unsupported facing-alignment fallback.");
             PortableRenderingTests.ReadPaintedSourceLabels(fallback, ["Before", "After"]);
+            var (nonXmlWhitespace, nonXmlDiagnostics) = RenderVariant(reference: "\u00A0column\u00A0");
+            TestAssert.DoesNotContain(svgFill, nonXmlWhitespace.Content);
+            TestAssert.True(nonXmlDiagnostics.Any(diagnostic => diagnostic.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
+                "Nonbreaking spaces keep the unsupported relative-frame fallback.");
 
-            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) RenderVariant(string? alignment = null, string reference = "column")
+            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) RenderVariant(string? alignment = null, string reference = "column",
+                string? verticalReference = null, string? verticalAlignment = null)
             {
                 var diagnostics = new List<OoxPdfDiagnostic>();
-                var source = DocxInlineCompositionTests.ReadMutation("docx-svg-anchor", mode, false, false,
-                    alignment is null ? null : (xml, _, _) =>
+                var source = DocxInlineCompositionTests.ReadMutation("docx-svg-anchor", mode, false, false, (xml, _, _) =>
                     {
                         var position = xml.Descendants(wp + "positionH").Single();
                         position.SetAttributeValue("relativeFrom", reference);
-                        position.ReplaceNodes(new XElement(wp + "align", alignment));
+                        if (alignment is not null)
+                            position.ReplaceNodes(new XElement(wp + "align", alignment));
+                        var vertical = xml.Descendants(wp + "positionV").Single();
+                        if (verticalReference is not null)
+                            vertical.SetAttributeValue("relativeFrom", verticalReference);
+                        if (verticalAlignment is not null)
+                            vertical.ReplaceNodes(new XElement(wp + "align", verticalAlignment));
                     }, diagnosticSink: diagnostics.Add);
                 var drawing = source.FloatingDrawings.Single();
                 TestAssert.Equal(reference, drawing.HorizontalRelativeFromValue);
                 TestAssert.Equal(alignment, drawing.HorizontalAlignValue);
+                TestAssert.Equal(verticalReference ?? "paragraph", drawing.VerticalRelativeFromValue);
+                TestAssert.Equal(verticalAlignment, drawing.VerticalAlignValue);
                 var page = new DocxRenderer(resolver, mode, geometry).RenderPagesAsync(source, diagnostics.Add, default)
                     .ToBlockingEnumerable().Single();
                 return (page, diagnostics);
@@ -374,7 +396,8 @@ internal static class DocxGlyphlessAnchorTests
                 {
                     ("character", 18, "page", pageY),
                     ("page", pageX, "line", 120),
-                    ("character", 18, "line", 120)
+                    ("character", 18, "line", 120),
+                    (" \tcharacter\r\n ", 18, " \tline\r\n ", 120)
                 })
                 {
                     PdfPage page = RenderAt(horizontal, x, vertical, y);

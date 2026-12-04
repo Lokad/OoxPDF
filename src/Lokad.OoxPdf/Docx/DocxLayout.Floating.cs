@@ -651,7 +651,7 @@ internal sealed partial class DocxLayoutEngine
     private static bool IsCellWrapPicture(DocxFloatingDrawing drawing) =>
         drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom && drawing.Image is { RotationDegrees: 0d } &&
         OoxBoolean.IsTrue(drawing.LayoutInCellValue) &&
-        string.Equals(drawing.HorizontalRelativeFromValue, "character", StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(drawing.EffectiveHorizontalRelativeFromValue, "character", StringComparison.OrdinalIgnoreCase) &&
         string.Equals(drawing.EffectiveVerticalRelativeFromValue, "line", StringComparison.OrdinalIgnoreCase);
 
     internal static DocxLayout PlaceRepeatedHeaderDrawings(DocxLayout layout, double scale, CancellationToken token)
@@ -1210,7 +1210,6 @@ internal sealed partial class DocxLayoutEngine
         DocxRelatedStoryLayout? measuredTextBox = null)
     {
         var simplePosition = drawing.SimplePositionPoints;
-        bool useSimplePosition = simplePosition.HasValue;
         // Paragraph-opening anchors also work when the body line uses the
         // ordered media path. That path publishes its first line frame.
         if (textFrame is null && story is null && paragraphSpacingScale == 1d &&
@@ -1225,13 +1224,15 @@ internal sealed partial class DocxLayoutEngine
         }
         string? horizontalRelativeFrom = drawing.EffectiveHorizontalRelativeFromValue?.ToLowerInvariant();
         string? verticalRelativeFrom = drawing.EffectiveVerticalRelativeFromValue;
-        bool hasCharacterOffset = string.IsNullOrEmpty(drawing.HorizontalAlignValue) &&
+        string? horizontalAlign = drawing.EffectiveHorizontalAlignValue?.ToLowerInvariant();
+        string? verticalAlign = drawing.EffectiveVerticalAlignValue;
+        bool hasCharacterOffset = string.IsNullOrEmpty(horizontalAlign) &&
             (drawing.HorizontalOffsetValue is not null ||
                 DocxFloatingDrawing.IsSupportedTextRelativePercentageOffset(horizontalRelativeFrom, drawing.HorizontalOffsetFraction, horizontal: true));
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
             horizontalRelativeFrom, anchorPage, anchorPageIndex, textFrame?.ColumnIndex ?? sourceBlock?.FirstColumnIndex,
             hasCharacterOffset ? textFrame : null);
-        bool hasLineOffset = string.IsNullOrEmpty(drawing.EffectiveVerticalAlignValue) &&
+        bool hasLineOffset = string.IsNullOrEmpty(verticalAlign) &&
             (drawing.VerticalOffsetValue is not null ||
                 DocxFloatingDrawing.IsSupportedTextRelativePercentageOffset(verticalRelativeFrom, drawing.VerticalOffsetFraction, horizontal: false));
         DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(
@@ -1244,7 +1245,6 @@ internal sealed partial class DocxLayoutEngine
         double? distanceBottom = ReadEmuPoints(drawing.DistanceBottomValue);
         double? distanceLeft = ReadEmuPoints(drawing.DistanceLeftValue);
         double? distanceRight = ReadEmuPoints(drawing.DistanceRightValue);
-        string? horizontalAlign = useSimplePosition ? null : drawing.HorizontalAlignValue?.ToLowerInvariant();
         if (anchorPageIndex is { } pageIndex && DocxFloatingDrawing.SupportsFacingPageHorizontalAlignment(horizontalRelativeFrom))
         {
             bool oddPage = pageIndex % 2 == 0;
@@ -1258,7 +1258,7 @@ internal sealed partial class DocxLayoutEngine
         DocxAnchorPlacement horizontalPlacement = ResolveHorizontalPlacement(horizontalReference, extentWidth,
             horizontalAlign, horizontalOffset);
         DocxAnchorPlacement verticalPlacement = ResolveVerticalPlacement(verticalReference, extentHeight,
-            drawing.EffectiveVerticalAlignValue, verticalOffset);
+            verticalAlign, verticalOffset);
         double? placedX = horizontalPlacement.Position;
         double? placedTop = verticalPlacement.Position;
         DocxWrapExclusionFrame? wrapExclusion = CreateWrapExclusionFrame();

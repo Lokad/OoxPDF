@@ -111,7 +111,7 @@ internal sealed partial class DocxRenderer
         // uniform floating frame at the painted caret and line edges so that
         // the drawing's authored offsets and extent scale once during paint.
         double scale = context.WordCompatiblePrintScale;
-        if (string.Equals(drawing.Drawing.HorizontalRelativeFromValue, "character", StringComparison.OrdinalIgnoreCase) &&
+        if (string.Equals(drawing.Drawing.EffectiveHorizontalRelativeFromValue, "character", StringComparison.OrdinalIgnoreCase) &&
             drawing.HorizontalReferenceX is double x)
         {
             double designX = (x + ResolveTextEmissionXOffset(context)) / scale;

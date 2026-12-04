@@ -45,9 +45,10 @@ internal sealed record DocxFloatingDrawing(
     public double? HorizontalOffsetFraction { get; init; }
     public double? VerticalOffsetFraction { get; init; }
     public (double Left, double Top, double Right, double Bottom) WrapEffectExtentPoints { get; init; }
-    public string? EffectiveHorizontalRelativeFromValue => SimplePositionPoints.HasValue ? "page" : HorizontalRelativeFromValue;
-    public string? EffectiveVerticalRelativeFromValue => SimplePositionPoints.HasValue ? "page" : VerticalRelativeFromValue;
-    public string? EffectiveVerticalAlignValue => SimplePositionPoints.HasValue ? null : VerticalAlignValue;
+    public string? EffectiveHorizontalRelativeFromValue => SimplePositionPoints.HasValue ? "page" : OoxXml.TrimXmlToken(HorizontalRelativeFromValue);
+    public string? EffectiveVerticalRelativeFromValue => SimplePositionPoints.HasValue ? "page" : OoxXml.TrimXmlToken(VerticalRelativeFromValue);
+    public string? EffectiveHorizontalAlignValue => SimplePositionPoints.HasValue ? null : OoxXml.TrimXmlToken(HorizontalAlignValue);
+    public string? EffectiveVerticalAlignValue => SimplePositionPoints.HasValue ? null : OoxXml.TrimXmlToken(VerticalAlignValue);
 
     public static bool SupportsFacingPageHorizontalAlignment(string? reference) => reference is "page" or "margin" or "column";
 
@@ -60,9 +61,8 @@ internal sealed record DocxFloatingDrawing(
     public DocxParagraphDrawingOwner? ParagraphOwner { get; init; }
     public DocxDrawingTextSource? TextSource { get; init; }
     public string? SourcePartName { get; init; }
-    public bool NeedsSourcePosition => SimplePositionPoints is null &&
-        (IsTextRelativeReference(HorizontalRelativeFromValue, horizontal: true) ||
-         IsTextRelativeReference(VerticalRelativeFromValue, horizontal: false));
+    public bool NeedsSourcePosition => IsTextRelativeReference(EffectiveHorizontalRelativeFromValue, horizontal: true) ||
+        IsTextRelativeReference(EffectiveVerticalRelativeFromValue, horizontal: false);
 
     public static bool IsTextRelativeReference(string? reference, bool horizontal) =>
         string.Equals(reference, horizontal ? "character" : "line", StringComparison.OrdinalIgnoreCase);

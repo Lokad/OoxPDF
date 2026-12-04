@@ -405,7 +405,7 @@ internal sealed partial class DocxReader
 
         static bool IsTextRelativePosition(XElement? position, bool horizontal)
         {
-            string? reference = (string?)position?.Attribute("relativeFrom");
+            string? reference = ReadAnchorReferenceToken(position);
             return DocxFloatingDrawing.IsTextRelativeReference(reference, horizontal) &&
                 position?.Element(WordprocessingDrawingNamespace + "align") is null &&
                 (long.TryParse((string?)position?.Element(WordprocessingDrawingNamespace + "posOffset"),
@@ -562,13 +562,13 @@ internal sealed partial class DocxReader
             return false;
         }
 
-        string? relativeFrom = ((string?)position.Attribute("relativeFrom"))?.ToLowerInvariant();
+        string? relativeFrom = ReadAnchorReferenceToken(position)?.ToLowerInvariant();
         if (relativeFrom is null || !supportsRelativeFrom(relativeFrom))
         {
             return false;
         }
 
-        string? align = ((string?)position.Element(WordprocessingDrawingNamespace + "align"))?.ToLowerInvariant();
+        string? align = OoxXml.TrimXmlToken((string?)position.Element(WordprocessingDrawingNamespace + "align"))?.ToLowerInvariant();
         if (align is not null)
         {
             return supportsAlign(relativeFrom, align);

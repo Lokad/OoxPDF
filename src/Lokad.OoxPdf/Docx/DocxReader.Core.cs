@@ -417,7 +417,7 @@ internal sealed partial class DocxReader
             // coordinate frame. Static stories already have a selected page.
             bool needsPlacedOwner = cellOnly
                 ? paragraph.Ancestors(WordprocessingNamespace + "tc").Any()
-                : string.Equals((string?)anchor.Element(WordprocessingDrawingNamespace + "positionV")?.Attribute("relativeFrom"),
+                : string.Equals(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionV")),
                     "paragraph", StringComparison.OrdinalIgnoreCase);
             if (!needsPlacedOwner)
                 continue;
@@ -442,10 +442,11 @@ internal sealed partial class DocxReader
     }
 
     private static bool ReferencesDrawingSourcePosition(XElement anchor) =>
-        string.Equals((string?)anchor.Element(WordprocessingDrawingNamespace + "positionH")?.Attribute("relativeFrom"),
-            "character", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals((string?)anchor.Element(WordprocessingDrawingNamespace + "positionV")?.Attribute("relativeFrom"),
-            "line", StringComparison.OrdinalIgnoreCase);
+        DocxFloatingDrawing.IsTextRelativeReference(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionH")), horizontal: true) ||
+        DocxFloatingDrawing.IsTextRelativeReference(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionV")), horizontal: false);
+
+    private static string? ReadAnchorReferenceToken(XElement? position) =>
+        OoxXml.TrimXmlToken((string?)position?.Attribute("relativeFrom"));
 
     private static DocxFloatingDrawing ReadFloatingDrawing(
         XElement anchor,
