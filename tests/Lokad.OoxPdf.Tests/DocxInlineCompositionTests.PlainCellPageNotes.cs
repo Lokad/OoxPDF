@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -58,5 +59,43 @@ internal static partial class DocxInlineCompositionTests
     {
         if (!OperatingSystem.IsWindows()) TestAssert.Skip("Independent ordinary cell controls use installed Windows fonts.");
         CheckPageNoteMath(null, "cell-page-notes-plain-office.json");
+    }
+
+    public static void DocxCellNoteLinksRequireVisibleMarkerInk()
+    {
+        const string fixture = "CompositionProbes/cell-page-notes-plain-arial-11-zero";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, CachedMathGeometry(mode));
+            var fitting = Render(clipFirstRow: false);
+            var clipped = Render(clipFirstRow: true);
+            TestAssert.Equal(2, fitting.Length);
+            TestAssert.Equal(2, clipped.Length);
+            TestAssert.Equal(2, fitting[0].Annotations.Count);
+            TestAssert.Equal(2, fitting[1].Annotations.Count);
+
+            var firstNote = fitting[0].Annotations[0].Destination;
+            var secondNote = fitting[0].Annotations[1].Destination;
+            TestAssert.True(firstNote is { PageIndex: 0 } && secondNote is { PageIndex: 0 } && firstNote != secondNote,
+                "The fitting markers own distinct note destinations on page one.");
+            TestAssert.Equal(secondNote, clipped[0].Annotations.Single().Destination);
+            TestAssert.True(fitting[1].Annotations.Select(note => note.Destination)
+                    .SequenceEqual(clipped[1].Annotations.Select(note => note.Destination)),
+                "Both other-page markers keep their navigation.");
+            string text = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(clipped[0]).Select(show => show.Text));
+            TestAssert.Contains("Public destination Alpha.", text);
+            TestAssert.Contains("Public destination Bravo.", text);
+
+            PdfPage[] Render(bool clipFirstRow)
+            {
+                var source = ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+                {
+                    if (!clipFirstRow) return;
+                    xml.Descendants(w + "tr").First().AddFirst(new XElement(w + "trPr",
+                        new XElement(w + "trHeight", new XAttribute(w + "val", "280"), new XAttribute(w + "hRule", "exact"))));
+                });
+                return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+            }
+        }
     }
 }

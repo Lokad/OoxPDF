@@ -99,6 +99,64 @@ internal sealed partial class DocxRenderer
 
     private readonly record struct LinkPaintViewport(PdfRectangle Bounds, bool PreserveFittingPadding = false);
 
+    private static bool TryResolveTextLinkClip(LinkPaintViewport? clip, DocxTextEmissionSegment segment,
+        double width, CancellationToken token, out PdfRectangle? fragmentClip)
+    {
+        fragmentClip = null;
+        if (clip is null) return true;
+
+        var font = segment.Resource?.Embedded.Font;
+        double ascent = font is null ? segment.FontSize * PdfFallbackFont.AscentEm :
+            DocxLineMetrics.MeasureWindowsAscender(font, segment.FontSize);
+        double descent = font is null ? segment.FontSize * PdfFallbackFont.DescentEm :
+            DocxLineMetrics.MeasureWindowsDescender(font, segment.FontSize);
+        double bottom = segment.BaselineY - descent;
+        double top = segment.BaselineY + ascent;
+        if (!TryResolveLinkClip(clip, segment.X, segment.X + width, bottom, top, out fragmentClip)) return false;
+        if (font is null || fragmentClip is not { } viewport || viewport.Y <= bottom && viewport.Y + viewport.Height >= top)
+            return true;
+        return IntersectsVerticalLinkInk(segment, font, viewport, token);
+    }
+
+    private static bool TryResolveLinkClip(LinkPaintViewport? viewport, double left, double right, double bottom, double top,
+        out PdfRectangle? clip)
+    {
+        clip = null;
+        if (viewport is not { } paint) return true;
+        var bounds = paint.Bounds;
+        double boundsRight = bounds.X + bounds.Width, boundsTop = bounds.Y + bounds.Height;
+        if (!(Math.Max(left, bounds.X) < Math.Min(right, boundsRight) &&
+              Math.Max(bottom, bounds.Y) < Math.Min(top, boundsTop))) return false;
+
+        // A fully visible cell fragment retains its qualified padding.
+        if (!paint.PreserveFittingPadding || left < bounds.X || right > boundsRight || bottom < bounds.Y || top > boundsTop)
+            clip = bounds;
+        return true;
+    }
+
+    private static bool IntersectsVerticalLinkInk(DocxTextEmissionSegment segment, OpenTypeFont font,
+        PdfRectangle viewport, CancellationToken token)
+    {
+        // The nominal font box includes blank space above and below its
+        // glyphs. Keep the existing link padding, but require some ink
+        // when the viewport cuts into that box vertically.
+        double scale = DocxTextEmissionPlanner.CreateForEmissionSegment(segment).PdfFontSize / font.UnitsPerEm;
+        double bottom = viewport.Y;
+        double top = bottom + viewport.Height;
+        foreach (Rune rune in segment.Text.EnumerateRunes())
+        {
+            token.ThrowIfCancellationRequested();
+            if (Rune.IsWhiteSpace(rune)) continue;
+            ushort glyph = font.MapCodePoint(rune.Value);
+            if (glyph == 0) continue;
+            if (!font.TryGetGlyphBounds(glyph, out var ink)) return true;
+            if (ink.YMax > ink.YMin && segment.BaselineY + ink.YMax * scale > bottom &&
+                segment.BaselineY + ink.YMin * scale < top)
+                return true;
+        }
+        return false;
+    }
+
     // Every mapped line retains its placement container. A cell/textbox's local
     // story kind cannot replace the header/footer/note that owns its print frame.
     private static IEnumerable<(DocxTextLineLayout Line, DocxStoryId Owner, LinkPaintViewport? Viewport)> EnumerateRenderedPageLineSources(

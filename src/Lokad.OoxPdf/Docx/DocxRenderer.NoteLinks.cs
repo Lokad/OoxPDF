@@ -54,7 +54,8 @@ internal sealed partial class DocxRenderer
         double yOffset = ResolveTextEmissionBaselineOffset(pageContext);
         double xOffset = ResolveTextEmissionXOffset(pageContext);
         bool wordProfile = UsesWordCompatibleAllMarkupTextProfile(pageContext);
-        foreach (DocxTextLineLayout line in EnumerateBodyTextLines(page))
+        var paper = new PdfRectangle(0d, 0d, page.Width, page.Height);
+        foreach (var (line, cellClip, _) in EnumerateLinkLinesInItems(page.Items, null, pageContext, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (line.SourceParagraph is not { } paragraph || paragraph.InlineReferences.Count == 0) continue;
@@ -66,6 +67,9 @@ internal sealed partial class DocxRenderer
                         paragraph.Revisions.Count == 1 && ReferenceEquals(paragraph.Revisions[0], reference.Revision)) &&
                     !DocxInlineContent.HasContentRevisionRanges(paragraph) && paragraph.CommentRanges.Count == 0)).ToArray();
             if (references.Length == 0) continue;
+            LinkPaintViewport? viewport = cellClip is { } clip
+                ? new(IntersectPaintViewports(paper, clip), PreserveFittingPadding: true)
+                : null;
             IReadOnlyList<DocxTextEmissionSegment> segments = CreateTextEmissionSegments(line, fontResources,
                 pageNumber, pageCount, scale, yOffset, xOffset,
                 wordProfile, cancellationToken);
@@ -107,6 +111,7 @@ internal sealed partial class DocxRenderer
                     }
                     else continue;
                     double width = ResolveHyperlinkAnnotationWidth(marker, wordProfile);
+                    if (!TryResolveTextLinkClip(viewport, marker, width, cancellationToken, out _)) continue;
                     double inset = line.BodyLineBoxBaselineInsetPoints ?? line.OccupiedLineBox?.BaselineInset ??
                         DocxLineMetrics.ResolveTableCellFirstBaselineInset([paragraph], fontResources.TextMeasurer);
                     double top = line.BaselineY - yOffset + inset;
@@ -126,7 +131,7 @@ internal sealed partial class DocxRenderer
                     }
                     if (width > 0d && height > 0d)
                     {
-                        // Word's note links cover the paragraph slot, including a superscript mark.
+                        // Keep the paragraph-slot hitbox once the mark is visible.
                         double padding = 2.25d * scale;
                         yield return PdfLinkAnnotation.ToDestination(segment.X - padding, top - height,
                             width + 2d * padding, height, destination.Target);

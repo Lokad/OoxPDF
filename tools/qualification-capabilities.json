@@ -7336,6 +7336,7 @@
       "DocxRevisionNeutralityRetainsUnownedAndVisibleFallbacks",
       "DocxSimpleScriptPlainFramesRetainShapingAndUnknownTextFallbacks",
       "=DocxMinimumLeadingKeepsPaintAndNavigationFrames",
+      "=DocxCellNoteLinksRequireVisibleMarkerInk",
       "=DocxMinimumNavigationFramesMatchWord",
       "DocxMinimumBookmarksKeepSourceMetadataOutOfVisibleFrames",
       "DocxMinimumBodyLineLeadingKeepsCapacityAndParagraphTop",
