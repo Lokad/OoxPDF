@@ -1282,6 +1282,7 @@ internal sealed partial class DocxRenderer
         bool useWordCompatibleTextProfile = UsesWordCompatibleAllMarkupTextProfile(markupContext);
         FloatingDrawingPageIndex.PageIndexPair drawingPages = FloatingDrawingPageIndex.BuildPair(layout, cancellationToken);
         IReadOnlyDictionary<string, PdfLinkDestination> bookmarkDestinations = CreateBookmarkDestinations();
+        Dictionary<string, string?>? bookmarkAliases = null;
         var noteDestinations = CreateNoteDestinations(layout, markupContext, cancellationToken);
         IReadOnlyDictionary<DocxParagraph, NoteReferenceSpacing> noteSpacingParagraphs =
             noteDestinations.Count == 0 ? new Dictionary<DocxParagraph, NoteReferenceSpacing>() :
@@ -1426,6 +1427,29 @@ internal sealed partial class DocxRenderer
                 fontResources.FallbackFontResources,
                 graphics.Groups,
                 graphics.ShadingPatterns);
+        }
+
+        bool TryResolveBookmarkDestination(string? anchor, out PdfLinkDestination destination)
+        {
+            destination = default;
+            if (string.IsNullOrEmpty(anchor)) return false;
+            if (bookmarkDestinations.TryGetValue(anchor, out destination)) return true;
+            if (!Ascii.IsValid(anchor.AsSpan())) return false;
+
+            // Word resolves bookmark names without regard to capitalization.
+            // Exact names keep the placement already selected from the source.
+            if (bookmarkAliases is null)
+            {
+                bookmarkAliases = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+                foreach (string name in bookmarkDestinations.Keys)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (Ascii.IsValid(name.AsSpan()) && !bookmarkAliases.TryAdd(name, name))
+                        bookmarkAliases[name] = null;
+                }
+            }
+            return bookmarkAliases.TryGetValue(anchor, out string? exactName) && exactName is not null &&
+                bookmarkDestinations.TryGetValue(exactName, out destination);
         }
 
         IReadOnlyDictionary<string, PdfLinkDestination> CreateBookmarkDestinations()
@@ -1880,8 +1904,7 @@ internal sealed partial class DocxRenderer
                 void AddLinkFragment(DocxHyperlinkSpan link, double fragmentMinX, double fragmentMaxX,
                     double fragmentTop, double fragmentBl, double fragmentFs, PdfRectangle? fragmentClip)
                 {
-                    bool linkTargetEmittable = IsExternalHyperlink(link) ||
-                        (!string.IsNullOrEmpty(link.Anchor) && bookmarkDestinations.ContainsKey(link.Anchor));
+                    bool linkTargetEmittable = IsExternalHyperlink(link) || TryResolveBookmarkDestination(link.Anchor, out _);
                     if (!linkTargetEmittable)
                     {
                         return;
@@ -2085,8 +2108,7 @@ internal sealed partial class DocxRenderer
                 string target = string.IsNullOrEmpty(link.Anchor) ? link.Target! : link.Target + "#" + link.Anchor;
                 annotations.Add(PdfLinkAnnotation.ToUri(left, bottom, right - left, top - bottom, target));
             }
-            else if (!string.IsNullOrEmpty(link.Anchor) &&
-                bookmarkDestinations.TryGetValue(link.Anchor, out PdfLinkDestination mergedDestination))
+            else if (TryResolveBookmarkDestination(link.Anchor, out PdfLinkDestination mergedDestination))
                 annotations.Add(PdfLinkAnnotation.ToDestination(left, bottom, right - left, top - bottom, mergedDestination));
         }
 

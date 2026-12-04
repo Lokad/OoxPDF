@@ -81,6 +81,49 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxBookmarkLinkResolvesUniqueCapitalization()
+    {
+        const string fixture = "Composition/composed-static-cell-report";
+        const string exact = "ComposedCalculation";
+        const string lower = "composedcalculation";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var expected = Render(exact);
+            var targets = FirstPageTargets(expected);
+            TestAssert.True(targets.Length > 0, "The composed report supplies a placed calculation link.");
+            AssertMathContentControlPages(expected, Render(lower));
+
+            var collision = Render(exact, addCollision: true);
+            TestAssert.True(targets.SequenceEqual(FirstPageTargets(collision)), "An exact name retains its own target.");
+            var other = FirstPageTargets(Render(lower, addCollision: true));
+            TestAssert.Equal(targets.Length, other.Length);
+            TestAssert.True(!targets.SequenceEqual(other), "The other exact name resolves to its distinct target.");
+            TestAssert.Equal(0, FirstPageTargets(Render("COMPOSEDCALCULATION", addCollision: true)).Length);
+
+            PdfPage[] Render(string anchor, bool addCollision = false)
+            {
+                var doc = ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+                {
+                    var link = xml.Descendants(w + "hyperlink").Single(item => (string?)item.Attribute(w + "anchor") == exact);
+                    link.SetAttributeValue(w + "anchor", anchor);
+                    if (addCollision)
+                    {
+                        var run = xml.Root!.Element(w + "body")!.Elements(w + "p")
+                            .Elements(w + "r").First(item => item.Element(w + "t") is { Value.Length: > 0 });
+                        run.AddBeforeSelf(new XElement(w + "bookmarkStart", new XAttribute(w + "name", lower),
+                            new XAttribute(w + "id", "4701")));
+                        run.AddAfterSelf(new XElement(w + "bookmarkEnd", new XAttribute(w + "id", "4701")));
+                    }
+                });
+                return renderer.RenderPagesAsync(doc, null, default).ToBlockingEnumerable().ToArray();
+            }
+        }
+
+        static PdfLinkDestination[] FirstPageTargets(PdfPage[] pages) => pages[0].Annotations
+            .Select(link => link.Destination).OfType<PdfLinkDestination>().Where(target => target.PageIndex == 0).ToArray();
+    }
+
     public static void DocxInlineMetadataWrappersKeepResolvedParentFrames()
     {
         if (!OperatingSystem.IsWindows()) TestAssert.Skip("Parent frame comparison uses installed Windows fonts.");
