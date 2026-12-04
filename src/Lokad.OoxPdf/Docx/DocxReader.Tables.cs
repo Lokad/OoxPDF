@@ -33,8 +33,7 @@ internal sealed partial class DocxReader
         string? tableStyleId = ReadTableStyleId(tableProperties);
         XElement? tableWidth = tableProperties
             ?.Element(WordprocessingNamespace + "tblW");
-        XElement? tableIndent = tableProperties
-            ?.Element(WordprocessingNamespace + "tblInd");
+        XElement? tableIndent = ReadTableIndent(tableProperties);
         XElement? tableCellSpacing = tableProperties
             ?.Element(WordprocessingNamespace + "tblCellSpacing");
         var tableRevisions = new List<DocxRevisionInfo>();
@@ -86,15 +85,8 @@ internal sealed partial class DocxReader
             // Word uses the first row's width exception for the whole table (§17.4.64).
             tableWidth = exceptions?.Element(WordprocessingNamespace + "tblW") ?? tableWidth;
             tableLayout = ResolveFirstRowTableLayout(tableLayout, firstRow);
-            if (!hasJoinedFragments && exceptions?.Element(WordprocessingNamespace + "tblInd") is { } indentException)
-            {
-                // Standalone tables use the first row's indent exception (§17.4.51).
-                // Automatic and percentage indents leave the parent indent in effect.
-                string? type = (string?)indentException.Attribute(WordprocessingNamespace + "type");
-                if (!string.Equals(type, "auto", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(type, "pct", StringComparison.OrdinalIgnoreCase))
-                    tableIndent = indentException;
-            }
+            // Standalone tables use the first row's indent exception (§17.4.51).
+            if (!hasJoinedFragments) tableIndent = ReadTableIndent(exceptions) ?? tableIndent;
             break;
         }
         bool hasAuthoredIndent = tableIndent is not null || tableStyle.Table.IndentValue is not null;
@@ -119,7 +111,7 @@ internal sealed partial class DocxReader
                 (grids[index], joinedRows[index]) = CompleteJoinedTableGrid(part.Grid, part.Rows, part.AuthoredGridColumns,
                     markupMode, cancellationToken, recordContainingCellBookmarkEnd);
             }
-            var offsets = parts.Select(part => (ReadDxaWidth(part.Properties?.Element(WordprocessingNamespace + "tblInd"),
+            var offsets = parts.Select(part => (ReadDxaWidth(ReadTableIndent(part.Properties),
                     allowNegativeMeasure: true)
                 ?? tableStyle.Table.IndentPoints ?? 0d) - (resolvedTableIndentPoints ?? 0d)).ToArray();
             var joined = JoinTableGrids(grids, offsets, cancellationToken);
@@ -506,6 +498,15 @@ internal sealed partial class DocxReader
 
     private static string? ReadTableStyleId(XElement? properties) =>
         (string?)properties?.Element(WordprocessingNamespace + "tblStyle")?.Attribute(WordprocessingNamespace + "val");
+
+    private static XElement? ReadTableIndent(XElement? properties)
+    {
+        XElement? indent = properties?.Element(WordprocessingNamespace + "tblInd");
+        string? type = (string?)indent?.Attribute(WordprocessingNamespace + "type");
+        // These units are ignored and leave the inherited table indent in effect.
+        return string.Equals(type, "auto", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(type, "pct", StringComparison.OrdinalIgnoreCase) ? null : indent;
+    }
 
     private static (string? Id, DocxTableStyle? Style) SelectTableStyle(string? authoredId, DocxStyleSet styles) =>
         authoredId is not null && styles.TableStyles.TryGetValue(authoredId, out var style)

@@ -184,7 +184,7 @@ internal sealed partial class DocxReader
     private static DocxTableStyleProperties ReadTableStyleProperties(XElement? tableProperties)
     {
         XElement? tableWidth = tableProperties?.Element(WordprocessingNamespace + "tblW");
-        XElement? tableIndent = tableProperties?.Element(WordprocessingNamespace + "tblInd");
+        XElement? tableIndent = ReadTableIndent(tableProperties);
         XElement? tableCellSpacing = tableProperties?.Element(WordprocessingNamespace + "tblCellSpacing");
         return new DocxTableStyleProperties(
             ReadTableLayoutValue(tableProperties),

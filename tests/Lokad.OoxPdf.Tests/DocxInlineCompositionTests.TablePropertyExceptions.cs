@@ -53,6 +53,72 @@ internal static partial class DocxInlineCompositionTests
             renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
     }
 
+    public static void DocxIgnoredTableIndentsKeepInheritedPlacement()
+    {
+        const string fixture = "TableGridOrigins/table-signed-indent-style";
+        const string childId = "PublicIndentChild";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var renderer = MathContentControlRenderer(mode);
+        var original = ReadMutation(fixture, mode, false, false);
+        var expected = Render(original);
+        var inherited = Read();
+        AssertInheritedIndent(inherited);
+        AssertMathContentControlPages(expected, Render(inherited));
+
+        foreach (string type in new[] { "auto", "pct" })
+        {
+            var direct = Read(directType: type);
+            AssertInheritedIndent(direct);
+            AssertMathContentControlPages(expected, Render(direct));
+
+            var child = Read(childType: type);
+            AssertInheritedIndent(child);
+            AssertMathContentControlPages(expected, Render(child));
+        }
+
+        var zero = Read(directType: "dxa", directValue: "0");
+        TestAssert.Equal(0d, zero.Tables.Single().IndentPoints!.Value);
+        TestAssert.True(Render(zero).Single().Content != expected.Single().Content,
+            "An explicit zero overrides the style indent.");
+
+        static void AssertInheritedIndent(DocxDocument document)
+        {
+            DocxTable table = document.Tables.Single();
+            TestAssert.Equal(-36d, table.IndentPoints!.Value);
+            TestAssert.Equal("-720", table.IndentValue);
+            TestAssert.Equal("dxa", table.IndentType);
+        }
+
+        static DocxDocument Read(string? directType = null, string directValue = "2000", string? childType = null) =>
+            ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+            {
+                var properties = xml.Descendants(w + "tblPr").Single();
+                properties.Elements(w + "tblInd").Remove();
+                if (directType is not null)
+                    properties.Element(w + "tblBorders")!.AddBeforeSelf(Indent(w, directType, directValue));
+                if (childType is not null)
+                    properties.AddFirst(new XElement(w + "tblStyle", new XAttribute(w + "val", childId)));
+            }, packageChange: zip => EditPart(zip, "word/styles.xml", styles =>
+            {
+                XNamespace w = styles.Name.Namespace;
+                var parent = styles.Elements(w + "style").Single(style => (string?)style.Attribute(w + "styleId") == "TableNormal");
+                parent.SetAttributeValue(w + "customStyle", "1");
+                parent.Element(w + "name")!.SetAttributeValue(w + "val", "Public indent ancestor");
+                parent.Element(w + "tblPr")!.AddFirst(Indent(w, "dxa", "-720"));
+                if (childType is not null)
+                    styles.Add(new XElement(w + "style", new XAttribute(w + "type", "table"), new XAttribute(w + "styleId", childId),
+                        new XElement(w + "name", new XAttribute(w + "val", "Public indent child")),
+                        new XElement(w + "basedOn", new XAttribute(w + "val", "TableNormal")),
+                        new XElement(w + "tblPr", Indent(w, childType, "2000"))));
+            }));
+
+        static XElement Indent(XNamespace w, string type, string value) =>
+            new(w + "tblInd", new XAttribute(w + "type", type), new XAttribute(w + "w", value));
+
+        PdfPage[] Render(DocxDocument source) =>
+            renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+    }
+
     public static void DocxFirstRowFixedLayoutExceptionUsesTheSharedGrid()
     {
         const string fixture = "AdjacentTables/autofit-merged-long";
