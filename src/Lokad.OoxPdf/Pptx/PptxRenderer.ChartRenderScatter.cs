@@ -84,7 +84,8 @@ internal sealed partial class PptxRenderer
         bool bubble, IReadOnlyList<ChartSeriesFill?> seriesFills, IReadOnlyList<ChartSeriesStroke?> seriesStrokes,
         IReadOnlyList<ChartMarkerStyle> markerStyles, IReadOnlyList<ChartSeriesSmoothing> smoothSeries,
         IReadOnlyList<bool> seriesLineHidden, ChartValueExtents xExtents, ChartValueExtents yExtents,
-        ChartValueAxisRenderOptions xAxisOptions, ChartValueAxisRenderOptions yAxisOptions, CancellationToken cancellationToken,
+        ChartValueAxisRenderOptions xAxisOptions, ChartValueAxisRenderOptions yAxisOptions,
+        ChartAxisSource xAxis, ChartAxisSource yAxis, CancellationToken cancellationToken,
         PptxSceneChartPlot? scatterPlot = null, ChartBubbleSizing? bubbleSizing = null, double maxBubbleSize = 1d)
     {
         double plotX = plotBox.X;
@@ -96,8 +97,10 @@ internal sealed partial class PptxRenderer
         graphics.SetLineWidth(0.75d);
         double xAxisY = ChartValueToPlotCoordinate(yExtents, yAxisOptions.CrossingValue, plotY, plotHeight, yAxisOptions.Reversed);
         double yAxisX = ChartValueToPlotCoordinate(xExtents, xAxisOptions.CrossingValue, plotX, plotWidth, xAxisOptions.Reversed);
-        graphics.StrokeLine(plotX, xAxisY, plotX + plotWidth, xAxisY);
-        graphics.StrokeLine(yAxisX, plotY, yAxisX, plotY + plotHeight);
+        // An incomplete axis pair can share a scale fallback, but has no distinct paint owners.
+        bool independentAxes = !ReferenceEquals(xAxis.SceneAxis, yAxis.SceneAxis);
+        StrokeAxis(xAxis, plotX, xAxisY, plotX + plotWidth, xAxisY);
+        StrokeAxis(yAxis, yAxisX, plotY, yAxisX, plotY + plotHeight);
 
         {
             for (int seriesIndex = 0; seriesIndex < series.Count; seriesIndex++)
@@ -185,6 +188,23 @@ internal sealed partial class PptxRenderer
                     graphics.RestoreState();
                 }
             }
+        }
+
+        void StrokeAxis(ChartAxisSource axis, double x1, double y1, double x2, double y2)
+        {
+            ChartSeriesStroke? authoredStroke = independentAxes ? ToChartSeriesStroke(axis.SceneAxis?.Line ?? default, null) : null;
+            if (authoredStroke is not { } stroke)
+            {
+                graphics.StrokeLine(x1, y1, x2, y2);
+                return;
+            }
+            if (stroke.Alpha <= 0d) return;
+
+            graphics.SaveState();
+            if (stroke.Alpha < 1d) graphics.SetAlpha(1d, stroke.Alpha);
+            SetChartStroke(graphics, stroke);
+            graphics.StrokeLine(x1, y1, x2, y2);
+            graphics.RestoreState();
         }
 
         void FillBubbleInPlotClip(double pointX, double pointY, double radius)

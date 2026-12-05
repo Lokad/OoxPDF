@@ -107,7 +107,7 @@ internal sealed partial class PptxRenderer
         var (x, y) = (scatter.X, scatter.Y);
         RenderScatterChart(graphics, theme, colorMap, palette, plotBox, scatter.Series, scatter.Options.ConnectLines,
             bubble: false, scatter.Fills, scatter.Strokes, scatter.Markers, scatter.Options.SmoothSeries,
-            scatter.HiddenLines, x.Extents, y.Extents, x.Options, y.Options, context.CancellationToken, scatter.Plot);
+            scatter.HiddenLines, x.Extents, y.Extents, x.Options, y.Options, x.Source, y.Source, context.CancellationToken, scatter.Plot);
         await RenderScatterDataLabelsAsync(theme, colorMap, graphics, plotBox, scatter.Series, bubble: false,
             x.Extents, y.Extents, x.Options.Reversed, y.Options.Reversed, scatter.Fills,
             ReadSceneDataLabelOptions(chart, scatter.Plot), ReadSceneSeriesDataLabelOptions(chart, scatter.Plot),
@@ -328,7 +328,7 @@ internal sealed partial class PptxRenderer
                     : 1d;
                 RenderScatterChart(graphics, theme, colorMap, chartPalette, plotBox, bubbleSeries, connectLines: false,
                     bubble: true, seriesFills, seriesStrokes, [], [], [], xExtents, yExtents, xAxisOptions, yAxisOptions,
-                    context.CancellationToken, bubbleSizing: bubbleSizing, maxBubbleSize: maxBubbleSize);
+                    xValueAxis, yValueAxis, context.CancellationToken, bubbleSizing: bubbleSizing, maxBubbleSize: maxBubbleSize);
                 await RenderScatterDataLabelsAsync(
                     theme,
                     colorMap,

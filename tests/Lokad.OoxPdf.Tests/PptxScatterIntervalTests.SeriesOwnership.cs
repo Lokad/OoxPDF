@@ -149,6 +149,81 @@ internal static partial class PptxScatterIntervalTests
                 Math.Abs(stroke.End.X - stroke.Start.X) > 20d).ToArray();
     }
 
+    public static void PptxScatterAndBubbleOutlinesFollowTheirAuthoredValueAxes()
+    {
+        var defaultColor = new RgbColor(90, 90, 90);
+        var authoredColor = new RgbColor(255, 0, 255);
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        foreach (bool bubble in new[] { false, true })
+        {
+            var source = bubble
+                ? PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-11-chart-bubble-port.pptx"),
+                    "869A31FA10BE32C9056A1D443A941F15FDD1309E3F5A29E1ED83466238B17697")
+                : PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-11-chart-scatter-clusters-port.pptx"),
+                    "839FE4E213AD867622C479CC5C2228DAB7C1256C6BC06B02BD60701B2A42D90B");
+            // Exercise the Y outline on scatter and the X outline on bubble.
+            PdfPage baseline = Render(source);
+            var baselineStrokes = PptxLinePointStyleTests.ReadStrokeSegments(baseline).ToArray();
+            var target = baselineStrokes.Single(stroke => stroke.Color == defaultColor && stroke.Width == 0.75d &&
+                (bubble ? stroke.End.Y == stroke.Start.Y && stroke.End.X - stroke.Start.X > 100d
+                    : stroke.End.X == stroke.Start.X && stroke.End.Y - stroke.Start.Y > 100d));
+            var otherStrokes = baselineStrokes.Where(stroke => stroke != target).Select(Paint).ToArray();
+            var captions = Captions(baseline).ToArray();
+            var fills = PptxChartPaletteTests.ReadColoredPaints(baseline.Content).ToArray();
+            TestAssert.True(captions.Length > 0 && fills.Length > 0,
+                "The baseline has visible captions and series paint.");
+            int?[] opacities = bubble ? [45000, null] : [100000, 45000, 0, null];
+            foreach (int? opacity in opacities)
+            {
+                var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+                PptxInheritanceFixture.Edit(parts, "ppt/charts/chart1.xml", xml =>
+                {
+                    XNamespace a = OoxNamespaces.DrawingNamespace;
+                    string side = bubble ? "b" : "l";
+                    XElement axis = xml.Descendants(CurveC + "valAx").Single(item =>
+                        (string?)item.Element(CurveC + "axPos")?.Attribute("val") == side);
+                    TestAssert.True(axis.Element(CurveC + "spPr") is null,
+                        "The baseline axis uses automatic paint.");
+                    XElement paint = opacity is int alpha
+                        ? new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "FF00FF"),
+                            new XElement(a + "alpha", new XAttribute("val", alpha))))
+                        : new XElement(a + "noFill");
+                    (axis.Element(CurveC + "txPr") ?? axis.Element(CurveC + "crossAx")!)
+                        .AddBeforeSelf(new XElement(CurveC + "spPr", new XElement(a + "ln", new XAttribute("w", 47625), paint)));
+                });
+
+                PdfPage page = Render(parts);
+                var strokes = PptxLinePointStyleTests.ReadStrokeSegments(page).ToArray();
+                var authored = strokes.Where(stroke => stroke.Color == authoredColor).ToArray();
+                if (opacity is > 0)
+                {
+                    var stroke = authored.Single();
+                    TestAssert.Equal((target.Start, target.End, 3.75d, opacity.Value / 100000d),
+                        (stroke.Start, stroke.End, stroke.Width, stroke.Opacity));
+                }
+                else
+                {
+                    TestAssert.Equal(0, authored.Length);
+                }
+                TestAssert.True(otherStrokes.SequenceEqual(strokes.Where(stroke => stroke.Color != authoredColor).Select(Paint)),
+                    "The opposite axis, grid, ticks and other strokes retain their paint and geometry.");
+                TestAssert.True(captions.SequenceEqual(Captions(page)), "Axis paint preserves its captions.");
+                TestAssert.True(fills.SequenceEqual(PptxChartPaletteTests.ReadColoredPaints(page.Content)),
+                    "Axis paint preserves series fills.");
+            }
+        }
+
+        PdfPage Render(Dictionary<string, byte[]> parts)
+        {
+            using var stream = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(stream, fonts);
+        }
+
+        static PptxLinePointStyleTests.StrokeSegment Paint(PptxLinePointStyleTests.StrokeSegment stroke) => stroke with { PathIndex = 0 };
+        static IEnumerable<(string Text, double X, double Y)> Captions(PdfPage page) =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true).Select(show => (show.Text, show.X, show.Y));
+    }
+
     public static void PptxScatterStringReferenceKeepsMarkersWithoutItsCache()
     {
         const string chartPart = "ppt/charts/chart1.xml";
