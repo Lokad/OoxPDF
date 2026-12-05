@@ -11,6 +11,7 @@ internal sealed record DocxDocumentSettings(
     bool? MirrorMargins,
     bool HasCompatibilityMode)
 {
+    public int? CompatibilityMode { get; init; }
     public bool GutterAtTop { get; init; }
     public string? MathFontFamily { get; init; }
     public string? MathParagraphAlignmentValue { get; init; }

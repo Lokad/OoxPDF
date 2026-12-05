@@ -1,9 +1,11 @@
+using System.IO.Compression;
 using System.Xml.Linq;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Security.Cryptography;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Ooxml;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -78,6 +80,60 @@ internal static partial class DocxInlineCompositionTests
             for (int index = 0; index < edges.Length; index++)
                 TestAssert.True(Math.Abs(edges[index] - word[index]) <= .001m,
                     "Rotation must preserve the independently measured Office anchor across text faces and modes.");
+        }
+    }
+
+    public static void DocxInlineQuarterTurnMeasuresThePaintedWidthAndHeight()
+    {
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+        const long widthEmus = 2577600, heightEmus = 1160942;
+        double width = OoxUnits.EmuToPoints(widthEmus), height = OoxUnits.EmuToPoints(heightEmus);
+        foreach (string container in new[] { "body", "cell" })
+        foreach (int compatibilityMode in new[] { 12, 15 })
+        {
+            var mode = OoxPdfDocxMarkupMode.Final;
+            var source = ReadMutation("CompositionProbes/" + container, mode, false, false,
+                (xml, _, _) =>
+                {
+                    XElement transform = xml.Descendants(a + "xfrm").Single();
+                    transform.SetAttributeValue("rot", "5400000");
+                    foreach (XElement extent in new[] { xml.Descendants(wp + "extent").Single(), transform.Element(a + "ext")! })
+                    {
+                        extent.SetAttributeValue("cx", widthEmus);
+                        extent.SetAttributeValue("cy", heightEmus);
+                    }
+                },
+                packageChange: zip =>
+                {
+                    ZipArchiveEntry entry = zip.GetEntry("word/settings.xml")!;
+                    XDocument settings;
+                    using (var input = entry.Open()) settings = XDocument.Load(input);
+                    XElement compat = settings.Root!.Element(w + "compat") ?? new XElement(w + "compat");
+                    if (compat.Parent is null) settings.Root.Add(compat);
+                    compat.Add(new XElement(w + "compatSetting", new XAttribute(w + "name", "compatibilityMode"),
+                        new XAttribute(w + "uri", "http://schemas.microsoft.com/office/word"),
+                        new XAttribute(w + "val", compatibilityMode)));
+                    entry.Delete();
+                    using var output = zip.CreateEntry("word/settings.xml").Open();
+                    settings.Save(output);
+                });
+            var paragraphs = container == "body" ? source.Paragraphs :
+                source.Tables.SelectMany(table => table.Rows).SelectMany(row => row.Cells)
+                    .SelectMany(cell => cell.Paragraphs);
+            var image = paragraphs.SelectMany(paragraph => paragraph.Images).Single();
+            TestAssert.Equal(compatibilityMode == 15 ? height : width, image.WidthPoints);
+            TestAssert.Equal(compatibilityMode == 15 ? width : height, image.HeightPoints);
+
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+                OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+            var page = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+            var picture = ReadQuarterTurnRasterBounds(page);
+            TestAssert.True(Math.Abs((double)(picture.Right - picture.Left) - height) < .002d,
+                "The painted quarter turn uses the original height as its width.");
+            TestAssert.True(Math.Abs((double)(picture.Bottom - picture.Top) - width) < .002d,
+                "The painted quarter turn uses the original width as its height.");
         }
     }
 

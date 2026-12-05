@@ -904,6 +904,7 @@ internal sealed record DocxInlineImage(double WidthPoints, double HeightPoints, 
     public bool FlipVertical { get; init; }
     public double RotationDegrees { get; init; }
     public DocxPictureFrame? PictureFrame { get; init; }
+    public bool InlineExtentFollowsRotation { get; init; }
     // DrawingML SVG extensions can carry an ordinary raster preview. Retain
     // that authored fallback for a missing or unparseable vector image.
     public DocxInlineImage? RasterFallback { get; init; }

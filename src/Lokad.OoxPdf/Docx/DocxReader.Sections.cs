@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
+using Lokad.OoxPdf.Imaging;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pptx;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
@@ -165,7 +166,8 @@ internal sealed partial class DocxReader
             XElement? shapeOwner = inline.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData")
                 ?.Element(WordprocessingShapeNamespace + "wsp");
             XElement? textBoxContent = shapeOwner?.Element(WordprocessingShapeNamespace + "txbx")?.Element(WordprocessingNamespace + "txbxContent");
-            if (textBoxContent is null && ReadDrawingImage(inline, package, relationships, styles.RunThemeColors, revision, cancellationToken) is { } image)
+            if (textBoxContent is null && ReadDrawingImage(inline, package, relationships, styles.RunThemeColors,
+                revision, cancellationToken, useRotatedInlineExtents: documentSettings?.CompatibilityMode == 15) is { } image)
             {
                 AddImage(inline, image);
                 continue;
@@ -268,7 +270,8 @@ internal sealed partial class DocxReader
         OoxPackage package,
         IReadOnlyDictionary<string, OoxRelationship> relationships,
         IReadOnlyDictionary<string, string>? themeColors,
-        DocxRevisionInfo? revision, CancellationToken cancellationToken, XElement? backingBlip = null)
+        DocxRevisionInfo? revision, CancellationToken cancellationToken, XElement? backingBlip = null,
+        bool useRotatedInlineExtents = false)
     {
         XElement? extent = drawing.Element(WordprocessingDrawingNamespace + "extent");
         if (extent is null)
@@ -284,8 +287,10 @@ internal sealed partial class DocxReader
         OoxPart? vectorPart = ResolvePart(vectorId);
         bool useVector = vectorPart?.ContentType.Equals("image/svg+xml", StringComparison.OrdinalIgnoreCase) == true;
         OoxPart? imagePart = useVector ? vectorPart : previewPart;
-        double width = OoxUnits.EmuToPoints(OoxXml.ParseRequiredLong(extent, "cx", "DOCX"));
-        double height = OoxUnits.EmuToPoints(OoxXml.ParseRequiredLong(extent, "cy", "DOCX"));
+        long widthEmus = OoxXml.ParseRequiredLong(extent, "cx", "DOCX");
+        long heightEmus = OoxXml.ParseRequiredLong(extent, "cy", "DOCX");
+        double width = OoxUnits.EmuToPoints(widthEmus);
+        double height = OoxUnits.EmuToPoints(heightEmus);
         XElement? blipFill = previewBlip?.Parent;
         XElement? picture = blipFill is { Parent: { } owner } &&
             blipFill.Name == PictureNamespace + "blipFill" && owner.Name == PictureNamespace + "pic" ? owner : null;
@@ -314,6 +319,17 @@ internal sealed partial class DocxReader
             clickTarget = clickRelationship.Target;
         double rotation = pictureTransform?.Attribute("rot") is null ? 0d :
             OoxXml.ReadOptionalDouble(pictureTransform, "rot", double.NaN) / 60000d;
+        DocxPictureFrame? sourceFrame = pictureExtent is null ? null : new DocxPictureFrame(
+            OoxXml.ReadOptionalDouble(pictureExtent, "cx", double.NaN) / 12700d,
+            OoxXml.ReadOptionalDouble(pictureExtent, "cy", double.NaN) / 12700d);
+        // Word writes matching, unturned extents for some inline quarter turns.
+        // Flow must reserve the turned viewport before wrapping or fitting the picture.
+        bool turnInlineExtent = useRotatedInlineExtents && picture is not null &&
+            imagePart is { } part && OoxImageDecoder.IsSupportedContentType(part.ContentType) &&
+            Math.Abs(rotation % 180d) == 90d && sourceFrame is { IsUsable: true } &&
+            OoxUnits.ReadCoordinateEmus((string?)pictureExtent?.Attribute("cx")) == widthEmus &&
+            OoxUnits.ReadCoordinateEmus((string?)pictureExtent?.Attribute("cy")) == heightEmus;
+        if (turnInlineExtent) (width, height) = (height, width);
         return Create(imagePart) with
         {
             BackingFill = ReadRectangularDrawingBacking(picture?.Element(PictureNamespace + "spPr"), themeColors),
@@ -328,9 +344,7 @@ internal sealed partial class DocxReader
             FlipHorizontal = OoxXml.ParseOptionalBool(pictureTransform, "flipH"),
             FlipVertical = OoxXml.ParseOptionalBool(pictureTransform, "flipV"),
             RotationDegrees = double.IsFinite(rotation) ? rotation % 360d : rotation,
-            PictureFrame = pictureExtent is null ? null : new DocxPictureFrame(
-                OoxXml.ReadOptionalDouble(pictureExtent, "cx", double.NaN) / 12700d,
-                OoxXml.ReadOptionalDouble(pictureExtent, "cy", double.NaN) / 12700d)
+            PictureFrame = sourceFrame, InlineExtentFollowsRotation = turnInlineExtent
         };
         static DocxPictureRectangle ReadPictureRectangle(XElement? rectangle) => new(
             ReadRelativeFraction(rectangle, "l"), ReadRelativeFraction(rectangle, "t"),

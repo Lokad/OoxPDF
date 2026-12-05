@@ -149,6 +149,11 @@ internal sealed partial class DocxRenderer
         if (image.RotationDegrees == 0d || !double.IsFinite(image.RotationDegrees) ||
             image.PictureFrame is not { IsUsable: true } source) return null;
         var (x, y, width, height) = frame;
+        if (image.InlineExtentFollowsRotation)
+        {
+            double offset = (width - height) / 2d;
+            return new PdfRectangle(x + offset, y - offset, height, width);
+        }
         double scale = Math.Min(width / source.Width, height / source.Height);
         double paintWidth = source.Width * scale, paintHeight = source.Height * scale;
         double paintY = y + height - paintHeight;

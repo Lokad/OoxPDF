@@ -243,10 +243,11 @@ internal sealed partial class DocxReader
         bool? hasMirroredMargins = ReadOnOff(mirrorMargins);
         DocxNoteReferenceSettings footnoteReferenceSettings = ReadNoteReferenceSettings(root.Element(WordprocessingNamespace + "footnotePr"));
         DocxNoteReferenceSettings endnoteReferenceSettings = ReadNoteReferenceSettings(root.Element(WordprocessingNamespace + "endnotePr"));
-        bool hasCompatibilityMode = root.Element(WordprocessingNamespace + "compat")?
+        var compatibilitySettings = root.Element(WordprocessingNamespace + "compat")?
             .Elements(WordprocessingNamespace + "compatSetting")
-            .Any(setting => string.Equals((string?)setting.Attribute(WordprocessingNamespace + "name"),
-                "compatibilityMode", StringComparison.Ordinal)) == true;
+            .Where(setting => (string?)setting.Attribute(WordprocessingNamespace + "name") == "compatibilityMode");
+        XElement? compatibilityMode = compatibilitySettings?.FirstOrDefault(setting =>
+            (string?)setting.Attribute(WordprocessingNamespace + "uri") == "http://schemas.microsoft.com/office/word");
 
         return new DocxDocumentSettings(
             ReadTwipsAttribute(defaultTabStop, WordprocessingNamespace + "val"),
@@ -259,8 +260,9 @@ internal sealed partial class DocxReader
             endnoteReferenceSettings,
             (string?)mirrorMargins?.Attribute(WordprocessingNamespace + "val"),
             hasMirroredMargins,
-            hasCompatibilityMode)
+            compatibilitySettings?.Any() == true)
         {
+            CompatibilityMode = ReadNonNegativeIntAttribute(compatibilityMode, WordprocessingNamespace + "val"),
             GutterAtTop = ReadOnOff(root.Element(WordprocessingNamespace + "gutterAtTop")) == true &&
                 hasMirroredMargins != true &&
                 ReadOnOff(root.Element(WordprocessingNamespace + "bookFoldPrinting")) != true &&
