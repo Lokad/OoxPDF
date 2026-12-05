@@ -378,7 +378,7 @@ internal sealed partial class PdfEmbeddedFont
                 block.Span[used++] = (byte)' ';
             }
             first = false;
-            int width = (int)Math.Round(Font.GetAdvanceWidth(originalGlyph) * 1000d / Font.UnitsPerEm);
+            int width = GetPdfAdvanceWidth(originalGlyph);
             _ = cid.TryFormat(block.Span[used..], out int written, provider: CultureInfo.InvariantCulture);
             used += written;
             " ["u8.CopyTo(block.Span[used..]); used += 2;
@@ -410,8 +410,11 @@ internal sealed partial class PdfEmbeddedFont
         return TryGetCid(originalGlyph, out cid);
     }
 
+    private int GetPdfAdvanceWidth(ushort glyph) => (int)Math.Round(Font.GetAdvanceWidth(glyph) * 1000d / Font.UnitsPerEm);
+
     public (string? Operand, bool IsPositioned) EncodeGlyphText(string text, double characterSpacingPoints, double fontSize,
-        bool forcePositioningArray, bool kerningEnabled, double? nominalAdvanceFontSize = null)
+        bool forcePositioningArray, bool kerningEnabled, double? nominalAdvanceFontSize = null,
+        Func<ushort, double, int, bool>? stopObservingGlyphs = null)
     {
         double trackingAdjustment = Math.Abs(characterSpacingPoints) <= 0.001d || fontSize <= 0d
             ? 0d
@@ -419,6 +422,8 @@ internal sealed partial class PdfEmbeddedFont
         StringBuilder? positioning = null;
         var glyphChunk = new StringBuilder();
         ushort previousGlyph = 0;
+        double writtenAdvance = 0d;
+        int glyphIndex = 0;
         foreach (Rune rune in text.EnumerateRunes())
         {
             ushort glyph = Font.MapCodePoint(rune.Value);
@@ -443,14 +448,23 @@ internal sealed partial class PdfEmbeddedFont
 
                 if (Math.Abs(adjustment) > 0.001d)
                 {
+                    string writtenAdjustment = adjustment.ToString("0.###", CultureInfo.InvariantCulture);
                     positioning ??= new StringBuilder("[");
                     positioning.Append('<').Append(glyphChunk).Append("> ")
-                        .Append(adjustment.ToString("0.###", CultureInfo.InvariantCulture)).Append(' ');
+                        .Append(writtenAdjustment).Append(' ');
                     glyphChunk.Clear();
+                    if (stopObservingGlyphs is not null)
+                        writtenAdvance -= double.Parse(writtenAdjustment, CultureInfo.InvariantCulture);
                 }
+                if (stopObservingGlyphs is not null)
+                    writtenAdvance += GetPdfAdvanceWidth(previousGlyph);
             }
 
             glyphChunk.Append(cid.ToString("X4", CultureInfo.InvariantCulture));
+            // Report the pen in PDF width units. The caller applies the written
+            // font size and character spacing using the encoded glyph index.
+            if (stopObservingGlyphs is not null && stopObservingGlyphs(glyph, writtenAdvance, glyphIndex++))
+                stopObservingGlyphs = null;
             previousGlyph = glyph;
         }
 

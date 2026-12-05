@@ -305,6 +305,8 @@ internal sealed partial class DocxRenderer
                 bool checkOffPageRules = overhangsPaper && cellLayout.VisualOwnership == DocxTableCellVisualOwnership.OwnCell;
                 bool checkCellGlyphs = ownsCompleteCell && row.DeclaredHeightPoints is null && (row.HeightRuleValue is null or "auto");
                 MathTableClip? mathClip = null;
+                TableTextClip? textClip = checkClippedRow && checkOffPageRules && ownsCompleteCell && cellLayout.TextLines.Count != 0
+                    ? new(ResolveWrittenRectangle(viewport), ResolveWrittenRectangle(cellViewport)) : null;
                 foreach (DocxTextLineLayout line in cellLayout.TextLines)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -312,13 +314,16 @@ internal sealed partial class DocxRenderer
                         (line.Math is not null || line.InlineMath.Count != 0))
                         mathClip = new(viewport, cellViewport, checkOffPageRules, checkCellGlyphs);
                     bool inkBelow = RenderTextLine(line, graphics, fontResources, markupContext, pageNumber, pageCount,
-                        cancellationToken, cellBackground, checkBelow, mathClip);
-                    if (inkBelow || mathClip is { HasOffPageRule: true } or { HasClippedCellGlyph: true })
+                        cancellationToken, cellBackground, checkBelow, mathClip, textClip);
+                    if (inkBelow || textClip?.HasOffPageGlyph == true ||
+                        mathClip is { HasOffPageRule: true } or { HasClippedCellGlyph: true })
                     {
                         ReportClippedRow(inkBelow ? "An unsplit body table row places text below the PDF page." :
+                            textClip?.HasOffPageGlyph == true ? "A body table row places text outside the PDF page horizontally." :
                             mathClip!.HasOffPageRule ? "A body table row places an equation rule outside the PDF page horizontally." :
                             "An automatic body table row clips equation glyphs vertically at the cell boundary.");
                         mathClip = null;
+                        textClip = null;
                     }
                 }
 
@@ -396,6 +401,42 @@ internal sealed partial class DocxRenderer
 
     private static PdfRectangle ResolveWrittenRectangle(PdfRectangle rectangle) =>
         new(WrittenPoint(rectangle.X), WrittenPoint(rectangle.Y), WrittenPoint(rectangle.Width), WrittenPoint(rectangle.Height));
+
+    private sealed class TableTextClip(PdfRectangle page, PdfRectangle cell)
+    {
+        public bool HasOffPageGlyph { get; private set; }
+
+        public Func<ushort, double, int, bool>? CreateGlyphProbe(PdfEmbeddedFont embedded, DocxTextEmissionSegment segment,
+            DocxTextEmissionPlan plan, CancellationToken token)
+        {
+            if (HasOffPageGlyph || segment.IsTerminalLineSpace) return null;
+            OpenTypeFont font = embedded.Font;
+            double size = WrittenPoint(plan.PdfFontSize);
+            if (size <= 0d || font.UnitsPerEm == 0) return null;
+            double scale = size / font.UnitsPerEm;
+            double x = WrittenPoint(segment.X), y = WrittenPoint(segment.BaselineY);
+            double boldShift = segment.SyntheticBold ? WrittenPoint(segment.X + SyntheticBoldTextShiftPoints) - x : 0d;
+            double shear = segment.SyntheticItalic ? PdfGraphicsBuilder.SyntheticItalicShear : 0d;
+            double spacing = double.Parse(PdfGraphicsBuilder.FormatGlyphCharacterSpacing(plan.PdfCharacterSpacing),
+                CultureInfo.InvariantCulture);
+
+            return (glyph, advance, index) =>
+            {
+                token.ThrowIfCancellationRequested();
+                if (!font.TryGetGlyphBounds(glyph, out var bounds) ||
+                    bounds.XMin >= bounds.XMax || bounds.YMin >= bounds.YMax) return false;
+                double origin = x + advance * size / 1000d + index * spacing;
+                // Include both draws of synthetic bold and the transformed
+                // outline box for synthetic italic.
+                double left = origin + (bounds.XMin + shear * bounds.YMin) * scale;
+                double right = origin + (bounds.XMax + shear * bounds.YMax) * scale + boldShift;
+                double bottom = y + bounds.YMin * scale;
+                HasOffPageGlyph = IsPaintWhollyOutsidePaperHorizontally(
+                    new(left, bottom, right - left, (bounds.YMax - bounds.YMin) * scale), cell, page);
+                return HasOffPageGlyph;
+            };
+        }
+    }
 
     private static bool IsPaintWhollyOutsidePaperHorizontally(PdfRectangle paint, PdfRectangle cell, PdfRectangle page)
     {

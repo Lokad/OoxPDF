@@ -132,6 +132,7 @@ internal static class TestCatalog
             ? "docx-math-portable" : "docx-math", typeof(DocxInlineCompositionTests)),
         .. FromType(name => name is nameof(DocxTableMathTests.DocxWideBodyTableReportsOnlyOffPageEquationRulePaint)
             or nameof(DocxTableMathTests.DocxWideBodyTableReportsOnlyOffPageInlinePicturePaint)
+            or nameof(DocxTableMathTests.DocxWideBodyTableReportsOffPageTextPaint)
             ? "docx-math-portable" : "docx-math", typeof(DocxTableMathTests)),
         .. FromType(name => name.StartsWith("MathFont", StringComparison.Ordinal) ? "fonts" : "docx-math", typeof(DocxMathBoxTests)),
         .. FromType("docx-math-portable", typeof(DocxMathFractionTests)),

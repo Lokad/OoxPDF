@@ -13,12 +13,15 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxRenderer
 {
+    private const double SyntheticBoldTextShiftPoints = 0.35d;
+
     private static bool RenderTextEmissionSegment(
         DocxTextEmissionSegment segment,
         PdfGraphicsBuilder graphics,
         DocxMarkupContext markupContext,
         CancellationToken cancellationToken,
-        double? checkBelow)
+        double? checkBelow,
+        TableTextClip? textClip)
     {
         DocxTextRun style = segment.StyleRun;
         bool ShouldUseWordCompatibleRevisionDecorationProfile()
@@ -54,11 +57,13 @@ internal sealed partial class DocxRenderer
             segment.CompensatePdfCharacterSpacing,
             segment.IsTerminalLineSpace,
             segment.FontScale);
-        DrawRunGlyphText(graphics, resource, segment.Text, segment.X, segment.BaselineY, color, plan, segment.SyntheticItalic);
+        DrawRunGlyphText(graphics, resource, segment.Text, segment.X, segment.BaselineY, color, plan, segment.SyntheticItalic,
+            textClip?.CreateGlyphProbe(resource.Embedded, segment, plan, cancellationToken));
         if (!segment.IsTerminalLineSpace && segment.SyntheticBold)
         {
             graphics.BeginActualText(sourceCodePoint: null);
-            DrawRunGlyphText(graphics, resource, segment.Text, segment.X + 0.35d, segment.BaselineY, color, plan, segment.SyntheticItalic);
+            DrawRunGlyphText(graphics, resource, segment.Text, segment.X + SyntheticBoldTextShiftPoints,
+                segment.BaselineY, color, plan, segment.SyntheticItalic);
             graphics.EndActualText();
         }
 
@@ -605,7 +610,8 @@ internal sealed partial class DocxRenderer
         CancellationToken cancellationToken,
         RgbColor? background = null,
         double? checkBelow = null,
-        MathTableClip? mathClip = null)
+        MathTableClip? mathClip = null,
+        TableTextClip? textClip = null)
     {
         if (DocxInlineLineGeometry.IsNonPaintingSourceCarrier(line)) return false;
         background = ResolveParagraphBackground(line, background);
@@ -627,7 +633,7 @@ internal sealed partial class DocxRenderer
             UsesWordCompatibleAllMarkupTextProfile(markupContext), cancellationToken, background))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (RenderTextEmissionSegment(segment, graphics, markupContext, cancellationToken, checkBelow))
+            if (RenderTextEmissionSegment(segment, graphics, markupContext, cancellationToken, checkBelow, textClip))
             {
                 hasInkBelow = true;
                 checkBelow = null;

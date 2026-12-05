@@ -78,6 +78,7 @@ internal static class DocxTableMathTests
             {
                 var body = xml.Root!.Element(w + "body")!;
                 var (table, section) = ConfigureWideTwoColumnTable(body, w, fixedLayout, width, positioned);
+                if (fixedLayout && width is null) SetWideTableLabel(table, w, "Fits.");
                 var cellParagraph = table.Elements(w + "tr").Last().Elements(w + "tc").Last().Element(w + "p")!;
                 var fraction = cellParagraph.Element(m + "oMath")!;
                 if (withFractions) cellParagraph.ReplaceNodes(new XElement(fraction), new XElement(fraction));
@@ -182,6 +183,7 @@ internal static class DocxTableMathTests
                 XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
                 var body = xml.Root!.Element(w + "body")!;
                 var (table, section) = ConfigureWideTwoColumnTable(body, w, fixedLayout: true);
+                SetWideTableLabel(table, w, "Fits.");
                 var picture = body.Descendants(w + "r").Single(run => run.Element(w + "drawing") is not null);
                 if (missingPicture)
                     picture.Descendants(a + "blip").Single().SetAttributeValue(r + "embed", "missing-image");
@@ -195,6 +197,62 @@ internal static class DocxTableMathTests
                     table, section);
             });
     }
+
+    public static void DocxWideBodyTableReportsOffPageTextPaint()
+    {
+        const string diagnosticId = "DOCX_CLIPPED_BODY_TABLE_ROW";
+        const string label = "Accepted relationship";
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        DocxDocument source = Read(label);
+        PdfPage clipped = Render(source, diagnostics.Add);
+        TestAssert.True(HasOverhangingCellClip(clipped), "The fixed cell extends beyond the page.");
+        var warning = diagnostics.Single(item => item.Id == diagnosticId);
+        TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+        TestAssert.Equal("/word/document.xml", warning.PartName);
+        TestAssert.Equal<int?>(1, warning.PageIndex);
+        TestAssert.Equal("Clipped", warning.Fallback);
+        TestAssert.Contains("text outside the PDF page horizontally", warning.Message);
+        TestAssert.Contains(label, string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(clipped,
+            usePageCoordinates: true, honorActualText: true).Select(show => show.Text)));
+
+        PdfPage withoutSink = Render(source, null);
+        TestAssert.Equal(withoutSink.Content, clipped.Content);
+        TestAssert.True(clipped.Annotations.Any(annotation => annotation.Uri == "https://example.org/method") &&
+            withoutSink.Annotations.SequenceEqual(clipped.Annotations), "Diagnostics preserve navigation.");
+
+        diagnostics.Clear();
+        PdfPage fitting = Render(Read("Fits."), diagnostics.Add);
+        TestAssert.True(HasOverhangingCellClip(fitting), "The fitting label uses the same fixed grid.");
+        TestAssert.True(diagnostics.All(item => item.Id != diagnosticId), "Fitting ink leaves the row warning clear.");
+
+        diagnostics.Clear();
+        PdfPage automatic = Render(Read(label, fixedLayout: false), diagnostics.Add);
+        TestAssert.True(!HasOverhangingCellClip(automatic), "AutoFit keeps the label on the page.");
+        TestAssert.True(diagnostics.All(item => item.Id != diagnosticId), "The recovered row has no clipping warning.");
+
+        PdfPage Render(DocxDocument document, Action<OoxPdfDiagnostic>? sink) =>
+            renderer.RenderPagesAsync(document, sink, default).ToBlockingEnumerable().Single();
+
+        static DocxDocument Read(string text, bool fixedLayout = true) =>
+            DocxInlineCompositionTests.ReadMutation("Composition/composed-static-cell-report", mode, false, false, (xml, w, _) =>
+            {
+                var body = xml.Root!.Element(w + "body")!;
+                var (table, section) = ConfigureWideTwoColumnTable(body, w, fixedLayout);
+                SetWideTableLabel(table, w, text);
+                var methodLink = body.Descendants(w + "hyperlink").Single(link => link.Value == "public method notes");
+                var trailingCell = table.Elements(w + "tr").Last().Elements(w + "tc").Last();
+                trailingCell.Elements(w + "p").Last().ReplaceNodes(new XElement(w + "r", new XElement(w + "t", "Fits.")));
+                var columnBreak = new XElement(w + "p", new XElement(w + "r",
+                    new XElement(w + "br", new XAttribute(w + "type", "column"))));
+                body.ReplaceNodes(new XElement(w + "p", methodLink), columnBreak, table, section);
+            });
+    }
+
+    private static void SetWideTableLabel(XElement table, XNamespace w, string text) =>
+        table.Element(w + "tr")!.Elements(w + "tc").Last().Descendants(w + "t").Single().Value = text;
 
     private static (XElement Table, XElement Section) ConfigureWideTwoColumnTable(XElement body, XNamespace w,
         bool fixedLayout, int? width = null, bool positioned = false)

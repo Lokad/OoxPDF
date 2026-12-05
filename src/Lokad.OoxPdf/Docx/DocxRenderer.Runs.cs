@@ -21,11 +21,13 @@ internal sealed partial class DocxRenderer
         double baselineY,
         RgbColor color,
         DocxTextEmissionPlan plan,
-        bool syntheticItalic)
+        bool syntheticItalic,
+        Func<ushort, double, int, bool>? stopObservingGlyphs = null)
     {
         string emissionText = SubstituteUncoveredGlyphs(resource.Embedded, text);
         var (positioningArray, _) = resource.Embedded.EncodeGlyphText(emissionText, plan.PositioningCharacterSpacing,
-            plan.PdfFontSize, forcePositioningArray: true, kerningEnabled: plan.PairKerningEnabled, nominalAdvanceFontSize: plan.NominalAdvanceFontSize);
+            plan.PdfFontSize, forcePositioningArray: true, kerningEnabled: plan.PairKerningEnabled,
+            nominalAdvanceFontSize: plan.NominalAdvanceFontSize, stopObservingGlyphs: stopObservingGlyphs);
         if (positioningArray is not null)
         {
             graphics.DrawGlyphText(resource.Name, plan.PdfFontSize, x, baselineY, color.Red, color.Green,

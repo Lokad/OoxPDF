@@ -481,6 +481,9 @@ internal sealed class PdfGraphicsBuilder
         builder.AppendLine("ET");
     }
 
+    internal static string FormatGlyphCharacterSpacing(double value) =>
+        Math.Abs(value) > 0.001d ? PdfDocumentWriter.FormatNumber(value) : "0";
+
     public void DrawGlyphText(
         string fontResourceName,
         double fontSize,
@@ -503,7 +506,7 @@ internal sealed class PdfGraphicsBuilder
         string textOperator = isPositioned ? glyphOperand + " TJ" : '<' + glyphOperand + "> Tj";
         string name = PdfEmbeddedFont.SanitizeName(fontResourceName);
         string size = PdfDocumentWriter.FormatNumber(fontSize);
-        string spacing = Math.Abs(characterSpacing) > 0.001d ? PdfDocumentWriter.FormatNumber(characterSpacing) : "0";
+        string spacing = FormatGlyphCharacterSpacing(characterSpacing);
         string xPosition = PdfDocumentWriter.FormatNumber(x), yPosition = PdfDocumentWriter.FormatNumber(y);
         string stroke = textRenderingMode is 1 or 2 ? PdfDocumentWriter.FormatNumber(strokeWidth) : string.Empty;
         string shear = textRotationQuarterTurns == 0 ? PdfDocumentWriter.FormatNumber(italic ? SyntheticItalicShear : 0d) : string.Empty;
