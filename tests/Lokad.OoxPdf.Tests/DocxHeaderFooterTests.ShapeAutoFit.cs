@@ -191,7 +191,7 @@ internal static partial class DocxHeaderFooterTests
 
         static PdfRectangle ReadBoxBacking(PdfPage page)
         {
-            string fillOperator = "1 1 1 rg" + Environment.NewLine;
+            string fillOperator = "1 g" + Environment.NewLine;
             var fill = DocxNoteClippingTests.ReadPhysicalPaintFrames(page, includeVisibleFills: true)
                 .Single(frame => frame.Block.EndsWith(" re f", StringComparison.Ordinal) &&
                     page.Content.AsSpan(0, frame.ContentOffset).EndsWith(fillOperator, StringComparison.Ordinal));
