@@ -37,7 +37,8 @@ internal sealed partial class DocxRenderer
     }
 
     private static Func<ushort, double, int, bool> ObserveGlyphInk(PdfEmbeddedFont embedded,
-        DocxTextEmissionSegment segment, DocxTextEmissionPlan plan, CancellationToken token, Func<PdfRectangle?, bool> observe)
+        DocxTextEmissionSegment segment, DocxTextEmissionPlan plan, CancellationToken token,
+        Func<PdfRectangle?, double, bool> observe)
     {
         OpenTypeFont font = embedded.Font;
         double size = WrittenPoint(plan.PdfFontSize);
@@ -52,13 +53,13 @@ internal sealed partial class DocxRenderer
         {
             token.ThrowIfCancellationRequested();
             if (!font.TryGetGlyphBounds(glyph, out var bounds))
-                return !font.IsEmptyTrueTypeGlyph(glyph) && observe(null);
+                return !font.IsEmptyTrueTypeGlyph(glyph) && observe(null, 0d);
             if (bounds.XMin >= bounds.XMax || bounds.YMin >= bounds.YMax) return false;
             double origin = x + advance * size / 1000d + index * spacing;
             double left = origin + (bounds.XMin + shear * bounds.YMin) * scale;
             double right = origin + (bounds.XMax + shear * bounds.YMax) * scale + boldShift;
             double bottom = y + bounds.YMin * scale;
-            return observe(new PdfRectangle(left, bottom, right - left, (bounds.YMax - bounds.YMin) * scale));
+            return observe(new PdfRectangle(left, bottom, right - left, (bounds.YMax - bounds.YMin) * scale), origin);
         };
     }
 

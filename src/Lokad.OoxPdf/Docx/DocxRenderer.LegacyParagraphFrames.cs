@@ -1,3 +1,4 @@
+using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Docx;
@@ -123,6 +124,10 @@ internal sealed partial class DocxRenderer
         var paintFrame = ResolveFloatingTextBoxPaintFrame(drawing.Drawing, drawing.PlacedX!.Value, drawing.PlacedTop!.Value,
             drawing.ExtentWidthPoints!.Value, drawing.ExtentHeightPoints!.Value, context, page.Height);
         PdfRectangle clip = ResolveWrittenRectangle(paintFrame.Clip);
+        double clipRight = clip.X + clip.Width, clipTop = clip.Y + clip.Height;
+        // Word's page-relative frame keeps its clip when a leading glyph extends
+        // slightly past the edge. Allow one source unit for ink anchored inside it.
+        double leftOverhang = drawing.Drawing.VerticalRelativeFromValue == "page" ? OoxUnits.TwipsToPoints(1) : 0d;
         bool useWordCompatible = UsesWordCompatibleAllMarkupTextProfile(context);
         foreach (var source in drawing.TextBoxLayout!.TextLines)
         {
@@ -139,9 +144,10 @@ internal sealed partial class DocxRenderer
                 // the measured advance. Probe the actual PDF glyph placements.
                 var plan = DocxTextEmissionPlanner.CreateForEmissionSegment(segment);
                 bool clipped = false;
-                var observe = ObserveGlyphInk(embedded, segment, plan, token, paint => clipped =
-                    paint is not { } ink || ink.X < clip.X || ink.X + ink.Width > clip.X + clip.Width ||
-                    ink.Y < clip.Y || ink.Y + ink.Height > clip.Y + clip.Height);
+                var observe = ObserveGlyphInk(embedded, segment, plan, token, (paint, originX) => clipped =
+                    paint is not { } ink || ink.X + ink.Width > clipRight || ink.Y < clip.Y || ink.Y + ink.Height > clipTop ||
+                    ink.X < clip.X && (ink.X < clip.X - leftOverhang || originX < clip.X || originX >= clipRight ||
+                        ink.X + ink.Width / 2d <= clip.X));
                 embedded.EncodeGlyphText(SubstituteUncoveredGlyphs(embedded, segment.Text), plan.PositioningCharacterSpacing,
                     plan.PdfFontSize, forcePositioningArray: true, kerningEnabled: plan.PairKerningEnabled,
                     nominalAdvanceFontSize: plan.NominalAdvanceFontSize, stopObservingGlyphs: observe);
