@@ -2970,7 +2970,9 @@ internal sealed partial class DocxLayoutEngine
             ? ComputeTableRowFragmentHeights(rowHeight, fragmentBoundariesFromRowTop, continuationContentHeight, splitPitch)
             : cellFragments.Select(fragment => fragment.Height).ToArray();
         double minimumContinuationHeight = 0d;
-        if (row.HeightPoints is { } sourceMinimum && HasMinimumTableRowHeight(sourceMinimum, row.HeightRuleValue) &&
+        // A measured height without an authored value has no continuation floor.
+        if (row is { HeightValue: not null, HeightPoints: { } sourceMinimum } &&
+            HasMinimumTableRowHeight(sourceMinimum, row.HeightRuleValue) &&
             sourceColumnCount == 1 && !row.IsHeader && !row.Cells.Any(cell => cell.ParticipatesInVerticalMerge))
         {
             minimumContinuationHeight = sourceMinimum * paragraphSpacingScale +
