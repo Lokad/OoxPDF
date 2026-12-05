@@ -1423,64 +1423,152 @@ internal static class DocxTablesLayoutTests
         static DocxLayout Measure(int height, string? rule = null)
         {
             XNamespace w = OoxNamespaces.WordprocessingNamespace;
-            XElement RunProperties() => new(w + "rPr",
-                new XElement(w + "rFonts", new XAttribute(w + "ascii", "Arial"), new XAttribute(w + "hAnsi", "Arial"),
-                    new XAttribute(w + "cs", "Arial")),
-                new XElement(w + "sz", new XAttribute(w + "val", 20)), new XElement(w + "szCs", new XAttribute(w + "val", 20)));
-            XElement Paragraph(string text) => new(w + "p",
-                new XElement(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
-                    new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", "auto")), RunProperties()),
-                new XElement(w + "r", RunProperties(), new XElement(w + "t", text)));
-            XElement Width(string name, int twips) =>
-                new(w + name, new XAttribute(w + "w", twips), new XAttribute(w + "type", "dxa"));
-            XElement Cell(string prefix, int count) => new(w + "tc", new XElement(w + "tcPr", Width("tcW", 4800)),
-                Labels(prefix, 1, count).Select(Paragraph));
-            var borderNames = new[] { "top", "left", "bottom", "right", "insideH", "insideV" };
-            var source = new XElement(w + "document", new XElement(w + "body",
-                Enumerable.Range(1, 17).Select(index => Paragraph("before" + index.ToString(CultureInfo.InvariantCulture))),
-                new XElement(w + "tbl",
-                    new XElement(w + "tblPr", Width("tblW", 9600), new XElement(w + "tblBorders", borderNames.Select(side =>
+            return LayoutWordTablePaginationProbe(17, 2,
+                new XElement(w + "tr", new XElement(w + "trPr", new XElement(w + "trHeight",
+                    new XAttribute(w + "val", height * 20), rule is null ? null : new XAttribute(w + "hRule", rule))),
+                    Cell("left", 12), Cell("right", 6)),
+                new XElement(w + "tr", Cell("next", 2), Cell("beside", 1)));
+
+            XElement Cell(string prefix, int count) => WordTablePaginationProbeCell(4800, null,
+                Labels(prefix, 1, count).Select(label => WordTablePaginationProbeParagraph([label])));
+        }
+    }
+
+    public static void DocxSplitAutoRowAlignsTheTextRetainedOnItsFirstPage()
+    {
+        const double tolerance = 0.001d;
+        const double linePitch = 11.5d;
+        var aligned = Measure();
+        TestAssert.Equal(2, aligned.Pages.Count);
+        var prefixes = new[] { "top", "mid", "low" };
+        int[][] counts = [[17, 15, 15], [23, 21, 21]];
+        double[][] shifts = [[0d, 11.5d, 23d], [0d, 0d, 0d]];
+        var expectedStart = new[] { 1, 1, 1 };
+        for (int page = 0; page < 2; page++)
+        {
+            var alignedRow = aligned.Pages[page].Items.OfType<DocxTableRowLayout>().Single();
+            TestAssert.Equal(page, alignedRow.FragmentIndex);
+            TestAssert.Equal(2, alignedRow.FragmentCount);
+            double topBaseline = alignedRow.Cells[0].TextLines[0].BaselineY;
+            TestAssert.True(Math.Abs(alignedRow.Y + alignedRow.Height - topBaseline - 9.9d) < 0.1d,
+                $"Page {page + 1} must anchor its top-aligned cell at the fragment's starting baseline.");
+            for (int cell = 0; cell < prefixes.Length; cell++)
+            {
+                var alignedLines = alignedRow.Cells[cell].TextLines;
+                string[] expected = Labels(prefixes[cell], expectedStart[cell], counts[page][cell]).ToArray();
+                TestAssert.True(expected.SequenceEqual(alignedLines.Select(line => line.Text)),
+                    $"Page {page + 1}, cell {cell + 1} must retain every admitted source line in order.");
+                for (int line = 0; line < alignedLines.Count; line++)
+                {
+                    double expectedBaseline = topBaseline - shifts[page][cell] - line * linePitch;
+                    TestAssert.True(Math.Abs(alignedLines[line].BaselineY - expectedBaseline) < tolerance,
+                        $"Page {page + 1}, cell {cell + 1} line {line + 1} must apply the Word alignment to its retained text.");
+                }
+                expectedStart[cell] += expected.Length;
+            }
+        }
+
+        var continuation = aligned.Pages[1].Items.OfType<DocxTableRowLayout>().Single();
+        var after = aligned.Pages[1].Items.OfType<DocxTextLineLayout>().Single(line => line.Text == "after");
+        TestAssert.True(Math.Abs(aligned.Pages[1].Height - after.BaselineY - 331.7d) < 1d &&
+            after.BaselineY < continuation.Y &&
+            !aligned.Pages[0].Items.OfType<DocxTextLineLayout>().Any(line => line.Text == "after"),
+            "The following paragraph starts immediately after the continuation on page two.");
+        TestAssert.True(Enumerable.Range(1, 9).Select(index => "before" + index.ToString(CultureInfo.InvariantCulture))
+            .SequenceEqual(aligned.Pages[0].Items.OfType<DocxTextLineLayout>().Select(line => line.Text)),
+            "The nine preceding body lines stay on page one.");
+
+        static DocxLayout Measure()
+        {
+            XNamespace w = OoxNamespaces.WordprocessingNamespace;
+            return LayoutWordTablePaginationProbe(9, 3,
+                new XElement(w + "tr",
+                    WordTablePaginationProbeCell(3200, null, Labels("top", 1, 40).Select(label => WordTablePaginationProbeParagraph([label]))),
+                    WordTablePaginationProbeCell(3200, "center", Labels("mid", 1, 36).Chunk(3).Select(WordTablePaginationProbeParagraph)),
+                    WordTablePaginationProbeCell(3200, "bottom", Labels("low", 1, 36).Chunk(3).Select(WordTablePaginationProbeParagraph))));
+        }
+
+        static IEnumerable<string> Labels(string prefix, int start, int count) =>
+            Enumerable.Range(start, count).Select(index => prefix + index.ToString("D2", CultureInfo.InvariantCulture));
+    }
+
+    private static XElement WordTablePaginationProbeParagraph(string[] textLines)
+    {
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XElement RunProperties() => new(w + "rPr",
+            new XElement(w + "rFonts", new XAttribute(w + "ascii", "Arial"), new XAttribute(w + "hAnsi", "Arial"),
+                new XAttribute(w + "cs", "Arial")),
+            new XElement(w + "sz", new XAttribute(w + "val", 20)), new XElement(w + "szCs", new XAttribute(w + "val", 20)));
+        return new XElement(w + "p",
+            new XElement(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
+                new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", "auto")), RunProperties()),
+            Runs());
+
+        IEnumerable<XElement> Runs()
+        {
+            for (int index = 0; index < textLines.Length; index++)
+            {
+                if (index != 0) yield return new XElement(w + "r", RunProperties(), new XElement(w + "br"));
+                yield return new XElement(w + "r", RunProperties(), new XElement(w + "t", textLines[index]));
+            }
+        }
+    }
+
+    private static XElement WordTablePaginationProbeCell(int twips, string? alignment, IEnumerable<XElement> paragraphs)
+    {
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        return new XElement(w + "tc", new XElement(w + "tcPr",
+            new XElement(w + "tcW", new XAttribute(w + "w", twips), new XAttribute(w + "type", "dxa")),
+            alignment is null ? null : new XElement(w + "vAlign", new XAttribute(w + "val", alignment))), paragraphs);
+    }
+
+    private static DocxLayout LayoutWordTablePaginationProbe(int precedingCount, int columns, params XElement[] rows)
+    {
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        var borderNames = new[] { "top", "left", "bottom", "right", "insideH", "insideV" };
+        var source = new XElement(w + "document", new XElement(w + "body",
+            Enumerable.Range(1, precedingCount).Select(index =>
+                WordTablePaginationProbeParagraph(["before" + index.ToString(CultureInfo.InvariantCulture)])),
+            new XElement(w + "tbl",
+                new XElement(w + "tblPr", new XElement(w + "tblW", new XAttribute(w + "w", 9600), new XAttribute(w + "type", "dxa")),
+                    new XElement(w + "tblBorders", borderNames.Select(side =>
                         new XElement(w + side, new XAttribute(w + "val", "single"), new XAttribute(w + "sz", 4),
                             new XAttribute(w + "space", 0), new XAttribute(w + "color", "000000"))))),
-                    new XElement(w + "tblGrid", Enumerable.Repeat(4800, 2).Select(width =>
-                        new XElement(w + "gridCol", new XAttribute(w + "w", width)))),
-                    new XElement(w + "tr", new XElement(w + "trPr", new XElement(w + "trHeight",
-                        new XAttribute(w + "val", height * 20), rule is null ? null : new XAttribute(w + "hRule", rule))),
-                        Cell("left", 12), Cell("right", 6)),
-                    new XElement(w + "tr", Cell("next", 2), Cell("beside", 1))),
-                Paragraph("after"),
-                new XElement(w + "sectPr",
-                    new XElement(w + "pgSz", new XAttribute(w + "w", 11906), new XAttribute(w + "h", 8419),
-                        new XAttribute(w + "orient", "landscape")),
-                    new XElement(w + "pgMar", new[] { "top", "bottom", "left", "right" }.Select(side => new XAttribute(w + side, 1134)),
-                        new XAttribute(w + "header", 709), new XAttribute(w + "footer", 709), new XAttribute(w + "gutter", 0)))));
-            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
-            {
-                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>",
-                    """<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>""",
-                    StringComparison.Ordinal),
-                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
-                ["word/_rels/document.xml.rels"] = """
-                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                      <Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
-                    </Relationships>
-                    """,
-                ["word/settings.xml"] = """
-                    <w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                      <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>
-                    </w:settings>
-                    """,
-                ["word/document.xml"] = source.ToString(SaveOptions.DisableFormatting)
-            });
-            var document = DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final);
-            return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
-                .Create(document, new MinimumRowProbeMeasurer(), CancellationToken.None);
-        }
+                new XElement(w + "tblGrid", Enumerable.Repeat(9600 / columns, columns).Select(width =>
+                    new XElement(w + "gridCol", new XAttribute(w + "w", width)))),
+                rows),
+            WordTablePaginationProbeParagraph(["after"]),
+            new XElement(w + "sectPr",
+                new XElement(w + "pgSz", new XAttribute(w + "w", 11906), new XAttribute(w + "h", 8419),
+                    new XAttribute(w + "orient", "landscape")),
+                new XElement(w + "pgMar", new[] { "top", "bottom", "left", "right" }.Select(side => new XAttribute(w + side, 1134)),
+                    new XAttribute(w + "header", 709), new XAttribute(w + "footer", 709), new XAttribute(w + "gutter", 0)))));
+        using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+        {
+            ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>",
+                """<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>""",
+                StringComparison.Ordinal),
+            ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+            ["word/_rels/document.xml.rels"] = """
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                </Relationships>
+                """,
+            ["word/settings.xml"] = """
+                <w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>
+                </w:settings>
+                """,
+            ["word/document.xml"] = source.ToString(SaveOptions.DisableFormatting)
+        });
+        var document = DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final);
+        return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(document, new WordTablePaginationProbeMeasurer(), CancellationToken.None);
     }
 
     // The independently measured paragraph has a single-spaced 11.5pt
     // line box at 10pt. These short labels need only deterministic advances.
-    private sealed class MinimumRowProbeMeasurer : IDocxTextMeasurer, IDocxLineMetricsProvider
+    private sealed class WordTablePaginationProbeMeasurer : IDocxTextMeasurer, IDocxLineMetricsProvider
     {
         public double MeasureText(DocxTextRun? run, string text, double fontSize) => text.Length * fontSize / 2d;
         public double MeasureSingleLineHeight(DocxTextRun? run, double fontSize) => fontSize * 1.15d;

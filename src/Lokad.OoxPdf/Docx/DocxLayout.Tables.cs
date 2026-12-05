@@ -13,7 +13,8 @@ internal sealed partial class DocxLayoutEngine
     private const double MaximumWordDeclaredRowHeight = 1584d;
 
     private readonly record struct DocxCellSourceWindow(double Offset, double Height, int FirstLine, int LineCount, double LeadingInset,
-        int LeadingBoxIndex = -1, int TrailingBoxIndex = -1, bool CompletesContent = false, bool UsesNestedTextLines = false);
+        int LeadingBoxIndex = -1, int TrailingBoxIndex = -1, bool CompletesContent = false, bool UsesNestedTextLines = false,
+        double VerticalOffset = 0d);
     private sealed record DocxSplittableCellBox(int Index, IReadOnlyList<(double Top, double Bottom)> OccupiedChildren);
     private readonly record struct DocxCellAdmissionBand(double Top, double Bottom, int? Paragraph, int FirstLine, int LineCount,
         bool IncludesStandaloneBlock = false, DocxSplittableCellBox? SplittableBox = null, bool StartsOnFreshPage = false,
@@ -677,9 +678,11 @@ internal sealed partial class DocxLayoutEngine
             var currentPageNumber = getPageNumber();
             int? currentPageCount = frame.Context.PageCount;
             var laidOutCells = new List<(IReadOnlyList<DocxParagraph> Paragraphs, IReadOnlyList<DocxTextLineLayout> TextLines, double UsedHeight,
-                IReadOnlyList<DocxInlineTextBoxLayout> Boxes, double BaselineCorrection, IReadOnlyList<DocxTableRowLayout> NestedRows)>();
+                IReadOnlyList<DocxInlineTextBoxLayout> Boxes, double BaselineCorrection, IReadOnlyList<DocxTableRowLayout> NestedRows,
+                double VerticalAlignmentOffset)>();
             var splitLineBaselines = new List<double>();
             bool requiresMeasuredFragments = false;
+            bool canAlignFragments = isAutomaticBodyRow && sourceColumnCount == 1 && textMeasurer is not null && !row.CantSplit;
             double fragmentBaselineScale = ResolveTableRowFragmentBaselineScale(row, paragraphSpacingScale, fragmentCount: 2);
             for (int cellIndex = 0; cellIndex < row.Cells.Count; cellIndex++)
             {
@@ -691,7 +694,7 @@ internal sealed partial class DocxLayoutEngine
 
                 var measuredCell = LayoutTableCellContent(cell, 0d, 0d, cellWidths[cellIndex], rowHeight, rowTopPadding, textMeasurer, defaultTabStopPoints, currentPageNumber, currentPageCount, paragraphSpacingScale: paragraphSpacingScale, cellMemo: cellMemo, mathEquations: frame.Context.MathEquations, cancellationToken: cancellationToken,
                     parentCellContentWidth: frame.Context.ParentCellContentWidth, fitsNestedPictures: frame.Context.FitsNestedPictures);
-                ApplyTableCellWrap(frame.Context, cell, fragmented: true, ref measuredCell.Lines, ref measuredCell.PlacedImages,
+                var wrap = ApplyTableCellWrap(frame.Context, cell, fragmented: true, ref measuredCell.Lines, ref measuredCell.PlacedImages,
                     ref measuredCell.DrawingAnchors, ref measuredCell.UsedHeight, rowHeight, ref measuredCell.HiddenMarkBookmarks);
                 IReadOnlyList<DocxTextLineLayout> textLines = measuredCell.Lines;
                 requiresMeasuredFragments |= textLines.Any(line => line.Math is not null || line.InlineMath.Count != 0);
@@ -718,7 +721,17 @@ internal sealed partial class DocxLayoutEngine
                     correction = ResolveTableCellFirstBaselineInset(metricParagraphs, textMeasurer) * (1d - fragmentBaselineScale);
                     textLines = textLines.Select(line => line with { BaselineY = line.BaselineY + correction }).ToArray();
                 }
-                laidOutCells.Add((cellParagraphs, textLines, measuredCell.UsedHeight, measuredCell.PlacedBoxes, correction, measuredCell.NestedRows));
+                if (canAlignFragments && cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top)
+                {
+                    // For a non-top cell, only line-owned content has a fragment placement.
+                    canAlignFragments = !cell.HideEndCellMark && wrap is null && measuredCell.PlacedImages.Count == 0 &&
+                        measuredCell.PlacedBoxes.Count == 0 && measuredCell.NestedRows.Count == 0 &&
+                        measuredCell.DrawingAnchors.Count == 0 && cellParagraphs.All(paragraph =>
+                            paragraph is { InlineReferences.Count: 0, DrawingOwners.Count: 0, Images.Count: 0,
+                                InlineTextBoxes.Count: 0, Equations.Count: 0 });
+                }
+                laidOutCells.Add((cellParagraphs, textLines, measuredCell.UsedHeight, measuredCell.PlacedBoxes, correction,
+                    measuredCell.NestedRows, measuredCell.VerticalAlignmentOffset));
                 splitLineBaselines.AddRange(textLines.Select(line => line.BaselineY));
             }
 
@@ -744,7 +757,7 @@ internal sealed partial class DocxLayoutEngine
                 double fragmentBottomY = rowHeight - flooredFirstFragmentHeight;
                 double earlierHeight = flooredFirstFragmentHeight;
                 bool hasContentOnBothSides = false;
-                foreach (var (paragraphs, textLines, _, _, _, _) in laidOutCells)
+                foreach (var (paragraphs, textLines, _, _, _, _, _) in laidOutCells)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     foreach (IGrouping<int?, DocxTextLineLayout> group in textLines.GroupBy(line => line.SourceParagraphIndex))
@@ -958,12 +971,13 @@ internal sealed partial class DocxLayoutEngine
                 if (!HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) ||
                     laidOutCells.Count != row.Cells.Count || row.Cells.Any(cell =>
                         !DocxMathParagraphPolicy.IsSupportedCellProperties(cell) ||
-                        cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top ||
-                        cell.VerticalAlignmentValue is not (null or "top") ||
+                        cell.VerticalAlignmentValue is not (null or "top" or "center" or "bottom") ||
                         cell.Borders.Any(border => DocxTableBorderGeometry.ResolveVisibleWidth(border) > 0d && border.Value != "single") ||
                         DocxTableCellContent.GetBodyElements(cell).Any(element => element is not (DocxParagraphElement or DocxTableElement)) ||
                         (DocxFieldText.GetDependencies(DocxTableCellContent.GetBodyElements(cell), cancellationToken) & DocxCounterDependencies.PageNumber) != 0))
                     return false;
+                bool hasAlignedCells = row.Cells.Any(cell => cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top);
+                if (hasAlignedCells && !canAlignFragments) return false;
                 var topInsets = row.Cells.Select(cell => rowTopPadding + ResolveTableCellTopBorderContentInset(cell, paragraphSpacingScale)).ToArray();
                 double BottomInset(DocxTableCell cell, bool exposed) => ResolveTableCellVerticalPadding(cell.Margins.BottomPoints, paragraphSpacingScale) +
                     (exposed ? DocxTableBorderGeometry.ResolveVisibleWidth(DocxTableBorderGeometry.Find(cell.Borders, "bottom")) * paragraphSpacingScale : 0d);
@@ -973,6 +987,13 @@ internal sealed partial class DocxLayoutEngine
                 // Shared fragment reservation may exceed a cell's own source end.
                 // Unmatched collapsed/compound geometry keeps the prior fallback.
                 double naturalHeight = laidOutCells.Select((cell, index) => cell.UsedHeight + topInsets[index] + BottomInset(row.Cells[index], exposed: isTerminalSourceRow)).Max();
+                if (hasAlignedCells)
+                {
+                    // Match the source row's collapsed and terminal border advance.
+                    double contentHeight = laidOutCells.Select((cell, index) =>
+                        cell.UsedHeight + rowTopPadding + BottomInset(row.Cells[index], exposed: false)).Max();
+                    naturalHeight = ResolveTableRowHeight(row, contentHeight, paragraphSpacingScale, isTerminalSourceRow);
+                }
                 if (Math.Abs(naturalHeight - rowHeight) > .001d) return false;
                 double emptyFrameHeight = maximumPageContentHeight - repeatedHeaderHeight - finalBottomInset;
                 var bounds = new List<DocxCellAdmissionBand>[laidOutCells.Count];
@@ -1006,7 +1027,9 @@ internal sealed partial class DocxLayoutEngine
                         cancellationToken.ThrowIfCancellationRequested();
                         var line = sourceLines[lineIndex];
                         if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lower, out double upper)) return false;
-                        bands.Add(new(rowHeight - upper, rowHeight - lower, line.SourceParagraphIndex, lineIndex, 1));
+                        // Remove whole-row alignment from the source windows before admission.
+                        bands.Add(new(rowHeight - upper - cell.VerticalAlignmentOffset, rowHeight - lower - cell.VerticalAlignmentOffset,
+                            line.SourceParagraphIndex, lineIndex, 1));
                     }
                     if (cell.Boxes.Count != 0)
                     {
@@ -1289,6 +1312,17 @@ internal sealed partial class DocxLayoutEngine
                         more |= !complete;
                     }
                     if (height <= 0d) return false;
+                    if (hasAlignedCells && result.Count == 0)
+                    {
+                        // Word aligns each cell against the first fragment's admitted height.
+                        // Continued cells start from their unaligned source windows.
+                        for (int cellIndex = 0; cellIndex < windows.Length; cellIndex++)
+                        {
+                            var window = windows[cellIndex];
+                            double extra = Math.Max(0d, height - rowBottomPadding - window.Height);
+                            windows[cellIndex] = window with { VerticalOffset = ResolveVerticalContentOffset(row.Cells[cellIndex], extra) };
+                        }
+                    }
                     result.Add(new(height, windows));
                     if (!more) break;
                     capacity = pageHeights is not null && result.Count < pageHeights.Count ? pageHeights[result.Count] :
@@ -1571,7 +1605,7 @@ internal sealed partial class DocxLayoutEngine
                     if (cuts.Count >= MaxTableRowFragments - 1) return false;
                     double raw = consumed + FloorTableRowFragmentHeightToPitch(capacity, pitch);
                     double oldBottom = rowHeight - raw, cut = double.PositiveInfinity;
-                    foreach (var (_, lines, _, _, _, _) in laidOutCells)
+                    foreach (var (_, lines, _, _, _, _, _) in laidOutCells)
                     {
                         foreach (var line in lines)
                         {
@@ -1585,7 +1619,7 @@ internal sealed partial class DocxLayoutEngine
                     if (!double.IsFinite(cut) || cut <= consumed + .001d || cut > consumed + capacity + .001d) return false;
                     double bottom = rowHeight - cut, start = rowHeight - consumed;
                     bool hasEarlier = false, hasLater = false;
-                    foreach (var (paragraphs, lines, _, _, _, _) in laidOutCells)
+                    foreach (var (paragraphs, lines, _, _, _, _, _) in laidOutCells)
                     {
                         foreach (var line in lines)
                         {
@@ -3332,9 +3366,12 @@ internal sealed partial class DocxLayoutEngine
             double contentPaddingTop = rowTopPadding;
             double contentPaddingRight = ResolveTableCellHorizontalEdgeInset(contentCell, "right", contentCell.Margins.RightPoints, paragraphSpacingScale);
             double contentPaddingBottom = ResolveTableCellVerticalPadding(contentCell.Margins.BottomPoints, paragraphSpacingScale);
-            var (cellTextLines, cellPlacedImages, cellPlacedBoxes, cellNestedRows, cellUsedHeight, drawingAnchors, hiddenMarkBookmarks) = visualOwnership == DocxTableCellVisualOwnership.MissingVerticalMergeOwner
-                ? (Array.Empty<DocxTextLineLayout>(), Array.Empty<DocxInlineImageLayout>(), Array.Empty<DocxInlineTextBoxLayout>(), Array.Empty<DocxTableRowLayout>(), 0d, Array.Empty<DocxPlacedDrawingAnchor>(), null)
-                : LayoutTableCellContent(contentCell, cellX, contentY, cellWidth, contentHeight, rowTopPadding, textMeasurer, defaultTabStopPoints, counterPageNumber, pageCount, paragraphSpacingScale, cellMemo, currentPageIndex, tableContext.MathEquations, tableContext.CancellationToken, tableContext.ParentCellContentWidth, tableContext.FitsNestedPictures);
+            var (cellTextLines, cellPlacedImages, cellPlacedBoxes, cellNestedRows, cellUsedHeight, drawingAnchors, hiddenMarkBookmarks, _) = visualOwnership == DocxTableCellVisualOwnership.MissingVerticalMergeOwner
+                ? (Array.Empty<DocxTextLineLayout>(), Array.Empty<DocxInlineImageLayout>(), Array.Empty<DocxInlineTextBoxLayout>(), Array.Empty<DocxTableRowLayout>(), 0d, Array.Empty<DocxPlacedDrawingAnchor>(), null, 0d)
+                : LayoutTableCellContent(contentCell, cellX, contentY, cellWidth, contentHeight, rowTopPadding, textMeasurer,
+                    defaultTabStopPoints, counterPageNumber, pageCount, paragraphSpacingScale, cellMemo, currentPageIndex,
+                    tableContext.MathEquations, tableContext.CancellationToken, tableContext.ParentCellContentWidth,
+                    tableContext.FitsNestedPictures, alignContent: sourceWindow is null);
             DocxCellWrapClearance? appliedWrap = visualOwnership == DocxTableCellVisualOwnership.OwnCell
                 ? ApplyTableCellWrap(tableContext, contentCell, FragmentCount > 1,
                     ref cellTextLines, ref cellPlacedImages, ref drawingAnchors, ref cellUsedHeight,
@@ -3378,6 +3415,8 @@ internal sealed partial class DocxLayoutEngine
             IReadOnlyList<DocxTextLineLayout> textLines = ownedLines
                 .Where(line => IsTextLineVisibleInCellFragmentGeometry(line, fragmentContentY, fragmentContentHeight, FragmentIndex, FragmentCount))
                 .ToArray();
+            if (sourceWindow is { VerticalOffset: > 0d } alignedWindow)
+                textLines = ShiftTextLines(textLines, -alignedWindow.VerticalOffset, 0d);
             if (FragmentCount > 1 && drawingAnchors.Count != 0)
             {
                 // The first admitted line owns the drawing, even when the

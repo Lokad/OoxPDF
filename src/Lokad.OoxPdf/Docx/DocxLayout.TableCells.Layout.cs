@@ -420,7 +420,8 @@ internal sealed partial class DocxLayoutEngine
 
     internal static (IReadOnlyList<DocxTextLineLayout> Lines, IReadOnlyList<DocxInlineImageLayout> PlacedImages,
         IReadOnlyList<DocxInlineTextBoxLayout> PlacedBoxes, IReadOnlyList<DocxTableRowLayout> NestedRows,
-        double UsedHeight, IReadOnlyList<DocxPlacedDrawingAnchor> DrawingAnchors, DocxPlacedCellBookmarks? HiddenMarkBookmarks) LayoutTableCellContent(
+        double UsedHeight, IReadOnlyList<DocxPlacedDrawingAnchor> DrawingAnchors, DocxPlacedCellBookmarks? HiddenMarkBookmarks,
+        double VerticalAlignmentOffset) LayoutTableCellContent(
         DocxTableCell cell,
         double cellX,
         double cellY,
@@ -437,7 +438,8 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         CancellationToken cancellationToken = default,
         double? parentCellContentWidth = null,
-        bool fitsNestedPictures = false)
+        bool fitsNestedPictures = false,
+        bool alignContent = true)
     {
         var context = new DocxTableCellLayoutContext(
             TextMeasurer: textMeasurer,
@@ -453,7 +455,7 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<DocxBodyElement> bodyElements = DocxTableCellContent.GetBodyElements(cell);
         if (bodyElements.Count == 0)
         {
-            return ([], [], [], [], 0d, [], null);
+            return ([], [], [], [], 0d, [], null, 0d);
         }
 
         double paddingLeft = ResolveTableCellHorizontalEdgeInset(cell, "left", cell.Margins.LeftPoints, paragraphSpacingScale);
@@ -470,10 +472,11 @@ internal sealed partial class DocxLayoutEngine
             if (bookmarks.Count != 0)
             {
                 double freeHeight = Math.Max(0d, cellHeight - paddingTop - paddingBottom - spacing);
-                double top = paddingTop + markSpacing.AppliedBeforeSpacing + ResolveVerticalContentOffset(cell, freeHeight);
+                double top = paddingTop + markSpacing.AppliedBeforeSpacing;
+                if (alignContent) top += ResolveVerticalContentOffset(cell, freeHeight);
                 target = new(bookmarks, paddingLeft, top);
             }
-            return ([], [], [], [], spacing, [], target);
+            return ([], [], [], [], spacing, [], target, 0d);
         }
 
         IReadOnlyList<DocxParagraph> paragraphs = DocxTableCellContent.GetMetricParagraphs(bodyElements, hiddenMark is not null);
@@ -482,16 +485,20 @@ internal sealed partial class DocxLayoutEngine
         double startBaselineY = cellY + cellHeight - baselineInset - paddingTop;
         var dependencies = DocxFieldText.GetDependencies(bodyElements, context.CancellationToken);
         var (lines, usedHeight, placedImages, placedBoxes, nestedRows, anchors, hiddenMarkBookmarks) = ComputeTableCellContent(cell, cellX, cellWidth, cellHeight, context, bodyElements, paragraphs, hiddenMark is not null, paddingLeft, textWidth, startBaselineY, rowTopPadding, cellX, cellY + cellHeight, dependencies, pageIndex);
-        double extra = ResolveTableCellExtraVerticalSpace(paragraphs, cellHeight, paddingTop, paddingBottom, usedHeight, baselineInset);
-        double verticalOffset = ResolveVerticalContentOffset(cell, extra);
+        double verticalOffset = 0d;
+        if (alignContent && cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top)
+        {
+            double extra = ResolveTableCellExtraVerticalSpace(paragraphs, cellHeight, paddingTop, paddingBottom, usedHeight, baselineInset);
+            verticalOffset = ResolveVerticalContentOffset(cell, extra);
+        }
         return verticalOffset == 0d
-            ? (lines, placedImages, placedBoxes, nestedRows, usedHeight, anchors, hiddenMarkBookmarks)
+            ? (lines, placedImages, placedBoxes, nestedRows, usedHeight, anchors, hiddenMarkBookmarks, 0d)
             : (ShiftTextLines(lines, -verticalOffset, 0d), ShiftInlineImages(placedImages, -verticalOffset, 0d),
                 placedBoxes.Select(box => ShiftInlineTextBox(box, -verticalOffset, 0d)).ToArray(),
                 ShiftTableRows(nestedRows, -verticalOffset, 0d), usedHeight,
                 anchors.Count == 0 ? anchors : anchors.Select(anchor => anchor.TranslateY(-verticalOffset) with
                 { DrawingOnlyAlignmentOffset = anchor.DrawingOnlyAlignmentOffset + verticalOffset }).ToArray(),
-                hiddenMarkBookmarks is { } mark ? mark with { TopInset = mark.TopInset + verticalOffset } : null);
+                hiddenMarkBookmarks is { } mark ? mark with { TopInset = mark.TopInset + verticalOffset } : null, verticalOffset);
     }
 
     private static (IReadOnlyList<DocxTextLineLayout> Lines, double UsedHeight, IReadOnlyList<DocxInlineImageLayout> PlacedImages,

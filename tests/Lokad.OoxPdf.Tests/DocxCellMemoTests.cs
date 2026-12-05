@@ -206,7 +206,7 @@ internal static class DocxCellMemoTests
         int number, int count, double x = 10d, double y = 20d, double height = 240d, double width = 160d,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? math = null, CancellationToken token = default)
     {
-        var (lines, images, boxes, rows, usedHeight, _, _) = DocxLayoutEngine.LayoutTableCellContent(
+        var (lines, images, boxes, rows, usedHeight, _, _, _) = DocxLayoutEngine.LayoutTableCellContent(
             cell, x, y, width, height, 0d, measurer, 36d, number, count, 1d, memo, number - 1, math, token);
         return (lines, images, boxes, rows, usedHeight);
     }
