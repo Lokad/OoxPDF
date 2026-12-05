@@ -167,7 +167,10 @@ internal sealed partial class DocxLayoutEngine
         [NotNullWhen(true)] out IReadOnlyList<DocxMeasuredInlineLine>? lines)
     {
         lines = null;
-        if (context.TextMeasurer is null && !HasFontlessMediaComposition(paragraph)) return false;
+        var standaloneFontlessPicture = context.TextMeasurer is null &&
+            paragraph.InlineContent is [DocxInlinePicture { Image: var sourcePicture }] &&
+            IsStandaloneAuthoredCellPicture(paragraph, sourcePicture) ? sourcePicture : null;
+        if (context.TextMeasurer is null && standaloneFontlessPicture is null && !HasFontlessMediaComposition(paragraph)) return false;
         if (!DocxMathParagraphPolicy.NeedsOrderedInlineLayout(paragraph, context.MathEquations)) return false;
         double scale = context.ParagraphSpacingScale;
         double paragraphInset = context.TextMeasurer is null ? 0d : DocxLineMetrics.ResolveTableCellBodyBaselineOffset(fontSize, lineHeight,
@@ -183,7 +186,7 @@ internal sealed partial class DocxLayoutEngine
         if (!TryMeasureOrderedInlineAtoms(paragraph, context.MathEquations, context.TextMeasurer, fontSize,
             baselineInset, lineHeight, scale, context.CancellationToken, out var atoms,
             defaultTabStopPoints: context.DefaultTabStopPoints, pageNumber: context.PageNumber, pageCount: context.PageCount,
-            physicalTextBaselineInset: physicalBaseline)) return false;
+            physicalTextBaselineInset: physicalBaseline, allowStandaloneFontlessPicture: standaloneFontlessPicture is not null)) return false;
 
         // Fitted text can change glyph advances. An intrinsic picture or box
         // still needs a physical line slot, even when the line includes a caption.
@@ -202,11 +205,22 @@ internal sealed partial class DocxLayoutEngine
             IsUntransformedEmbeddedPicture(picture) && KeepsAuthoredNestedCellPictureExtent(paragraph, picture, context))
             firstWidth = Math.Max(firstWidth, pictureWidth);
 
-        return TryWrapOrderedInlineAtoms(atoms, firstWidth, nextWidth, context.CancellationToken, out lines,
+        if (!TryWrapOrderedInlineAtoms(atoms, firstWidth, nextWidth, context.CancellationToken, out var measuredLines,
             physicalTextBaselineInset: physicalBaseline,
             leadingDecimalTab: context.TextMeasurer is not null &&
                 ResolveImplicitCellDecimalStop(paragraph, fitText, scale, context.CancellationToken) is { } stop
-                ? (stop, firstFrameWidth) : null, bindDrawingPositions: true);
+                ? (stop, firstFrameWidth) : null, bindDrawingPositions: true)) return false;
+        if (standaloneFontlessPicture is not null)
+        {
+            // A standalone image can supply an owned line if its existing
+            // block extent and advance survive the ordered measurement.
+            var (width, height) = ResolveCellBlockImageSize(paragraph, standaloneFontlessPicture,
+                Math.Max(1d, firstFrameWidth), context);
+            if (measuredLines is not [var measured] || measured.Advance != width ||
+                measured.BaselineInset != height || measured.OccupiedHeight != height) return false;
+        }
+        lines = measuredLines;
+        return true;
 
         bool HasMediaFrame(DocxMeasuredInlineFragment fragment)
         {
@@ -404,10 +418,10 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken token, [NotNullWhen(true)] out DocxMeasuredInlineAtoms? atoms,
         double defaultTabStopPoints = WordDefaultTabStopPoints, DocxPageNumber? pageNumber = null, int? pageCount = null,
         bool allowStaticFallback = false, double? physicalTextBaselineInset = null, bool includeInlineTextBoxes = true,
-        (double First, double Next)? standaloneBodyPictureWidths = null)
+        (double First, double Next)? standaloneBodyPictureWidths = null, bool allowStandaloneFontlessPicture = false)
     {
         atoms = null;
-        if (measurer is null && !HasFontlessMediaComposition(paragraph, includeInlineTextBoxes)) return false;
+        if (measurer is null && !allowStandaloneFontlessPicture && !HasFontlessMediaComposition(paragraph, includeInlineTextBoxes)) return false;
         bool hasActualFieldInputs = (pageNumber is not null || pageCount is not null) &&
             paragraph.FieldReferences.All(field => !field.UsesPlaceholder || !field.Kind.IsDynamic() ||
                 DocxFieldText.CanResolve(field.Kind, pageNumber, pageCount)) &&

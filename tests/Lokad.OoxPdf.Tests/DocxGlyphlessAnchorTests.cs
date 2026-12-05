@@ -1894,14 +1894,17 @@ internal static class DocxGlyphlessAnchorTests
                 new XAttribute(w + "uri", "http://schemas.microsoft.com/office/word"), new XAttribute(w + "val", 15))))
             .ToString(SaveOptions.DisableFormatting));
 
-        var resolver = new PortableRenderingTests.PinnedResolver();
-        foreach (var (suffix, expected, widow) in new (int[], int[][], bool)[]
+        var noFont = new EmptyProgramResolver();
+        IFontResolver[] bothResolvers = [new PortableRenderingTests.PinnedResolver(), noFont];
+        foreach (var (leading, suffix, expected, widow) in new (int, int[], int[][], bool)[]
         {
-            ([400, 400], [[600], [400], [400]], false),
-            ([400, 400], [[600], [400], [400]], true),
-            ([400, 400, 50], [[600], [400], [400, 50]], false),
-            ([400, 400, 50], [[600], [400], [400, 50]], true),
-            ([200, 200, 200, 200], [[600], [200, 200], [200, 200]], true)
+            (600, [400, 400], [[600], [400], [400]], false),
+            (600, [400, 400], [[600], [400], [400]], true),
+            (600, [400, 400, 50], [[600], [400], [400, 50]], false),
+            (600, [400, 400, 50], [[600], [400], [400, 50]], true),
+            (600, [200, 200, 200, 200], [[600], [200, 200], [200, 200]], true),
+            // A short sole picture keeps its intrinsic block placement when no font is available.
+            (8, [], [[8]], true)
         })
         {
             XElement Paragraph(int[] heights, int firstId) => new(w + "p",
@@ -1914,22 +1917,27 @@ internal static class DocxGlyphlessAnchorTests
                         new XElement(wp + "docPr", new XAttribute("id", firstId + index), new XAttribute("name", "Row picture")),
                         new XElement(graphic))))));
 
+            XElement[] paragraphs = suffix.Length == 0
+                ? [Paragraph([leading], 1)]
+                : [Paragraph([leading], 1), Paragraph(suffix, 2)];
             var table = new XElement(w + "tbl",
                 new XElement(w + "tblPr", Width("tblW", 9040), new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed"))),
                 new XElement(w + "tblGrid", new[] { 2070, 4900, 2070 }
                     .Select(width => new XElement(w + "gridCol", new XAttribute(w + "w", width)))),
                 new XElement(w + "tr", Cell(2070, new XElement(w + "p")),
-                    Cell(4900, Paragraph([600], 1), Paragraph(suffix, 2)), Cell(2070, new XElement(w + "p"))));
+                    Cell(4900, paragraphs), Cell(2070, new XElement(w + "p"))));
             body.ReplaceNodes(table, section);
             parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
             string input = TestFixtures.WriteTempPackage(".docx", parts);
             try
             {
+                IFontResolver[] resolvers = suffix.Length == 0 ? [noFont] : bothResolvers;
+                foreach (IFontResolver resolver in resolvers)
                 foreach (var (mode, geometry) in Views())
                 {
                     var diagnostics = new List<OoxPdfDiagnostic>();
                     var pages = Render(input, resolver, mode, geometry, diagnostics.Add);
-                    string context = $"widow={widow}, pictures={string.Join(",", suffix)}, {mode}/{geometry}";
+                    string context = $"{resolver.GetType().Name}, widow={widow}, leading={leading}, suffix={string.Join(",", suffix)}, {mode}/{geometry}";
                     TestAssert.True(pages.Length == expected.Length,
                         $"Picture lines should occupy {expected.Length} physical pages, saw {pages.Length}. {context}");
                     TestAssert.True(diagnostics.Count == 0,
@@ -1937,6 +1945,7 @@ internal static class DocxGlyphlessAnchorTests
                     for (int pageIndex = 0; pageIndex < pages.Length; pageIndex++)
                     {
                         PdfPage page = pages[pageIndex];
+                        if (ReferenceEquals(resolver, noFont)) TestAssert.Equal(0, page.Fonts.Count);
                         var operations = page.Images.Select(image => "/" + image.ResourceName + " Do").ToHashSet(StringComparer.Ordinal);
                         var pictures = DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
                             .Where(frame => operations.Contains(frame.Block)).ToArray();

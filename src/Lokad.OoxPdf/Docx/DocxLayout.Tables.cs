@@ -661,14 +661,10 @@ internal sealed partial class DocxLayoutEngine
             splitPitch = 0d;
             selectedBoundaries = [];
             cellFragments = null;
-            if (textMeasurer is null)
-            {
-                return false;
-            }
-
             // Word ignores paragraph widow control inside tables. Apply that
             // rule to natural automatic rows and retain the other rows' fallback.
             bool isAutomaticBodyRow = !row.IsHeader && HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue);
+            if (textMeasurer is null && (!isAutomaticBodyRow || row.CantSplit)) return false;
             // MS-OI29500: Word ignores cell paragraph keepLines. Let a splittable
             // body row taller than a fresh page keep its existing height rule.
             bool splitsOversizedDeclaredRow = !row.IsHeader && !row.CantSplit &&
@@ -700,6 +696,21 @@ internal sealed partial class DocxLayoutEngine
                 IReadOnlyList<DocxTextLineLayout> textLines = measuredCell.Lines;
                 requiresMeasuredFragments |= textLines.Any(line => line.Math is not null || line.InlineMath.Count != 0);
                 IReadOnlyList<DocxParagraph> cellParagraphs = DocxBlockTraversal.EnumerateDirectParagraphs(DocxTableCellContent.GetBodyElements(cell)).ToArray();
+                if (textMeasurer is null)
+                {
+                    // This path can split only captured picture lines and
+                    // empty neighbors. Text and unmeasured objects still need
+                    // the existing fallback.
+                    bool hasOtherContent = measuredCell.PlacedBoxes.Count != 0 || measuredCell.NestedRows.Count != 0 ||
+                        measuredCell.DrawingAnchors.Count != 0 || measuredCell.PlacedImages.Any(image => image.SourceLineIndex is null) ||
+                        cellParagraphs.Any(paragraph => paragraph is not { ListLabel: null, Equations.Count: 0,
+                            InlineReferences.Count: 0, FieldReferences.Count: 0 } ||
+                            paragraph.Runs.Any(run => run.FieldKind is not null || run.Text.Length != 0));
+                    bool hasUnplacedOwners = textLines.Count == 0 && (measuredCell.HiddenMarkBookmarks is not null ||
+                        cellParagraphs.Any(paragraph => paragraph is not { Images.Count: 0, Shading: null,
+                            BookmarkAnchors.Count: 0, CommentRanges.Count: 0, RevisionRanges.Count: 0, Revisions.Count: 0 }));
+                    if (hasOtherContent || hasUnplacedOwners) return false;
+                }
                 double correction = 0d;
                 if (fragmentBaselineScale < 1d)
                 {
@@ -715,6 +726,7 @@ internal sealed partial class DocxLayoutEngine
             {
                 return true;
             }
+            if (textMeasurer is null) return false;
             // Measured fragments keep each complete equation in its line's own
             // source window. A baseline cut alone cannot establish that the box fits.
             if (requiresMeasuredFragments || HasPreparedNestedTableMath(row, frame.Context.MathEquations, cancellationToken)) return false;
@@ -969,7 +981,15 @@ internal sealed partial class DocxLayoutEngine
                 for (int cellIndex = 0; cellIndex < laidOutCells.Count; cellIndex++)
                 {
                     var cell = laidOutCells[cellIndex];
-                    if (!double.IsFinite(cell.UsedHeight) || cell.UsedHeight <= 0d) return false;
+                    if (!double.IsFinite(cell.UsedHeight) || cell.UsedHeight < 0d) return false;
+                    if (textMeasurer is null && cell.TextLines.Count == 0)
+                    {
+                        // Paintless neighbors need an empty source window.
+                        // The row still supplies their grid and borders.
+                        bounds[cellIndex] = [];
+                        continue;
+                    }
+                    if (cell.UsedHeight == 0d) return false;
                     DocxTableCellLayout? nestedText = null;
                     if (cell.Boxes.Count == 0 && cell.TextLines.All(DocxInlineLineGeometry.IsNonPaintingSourceCarrier) &&
                         cell.NestedRows is [var childRow] && childRow.Height <= pageHeight - topInsets[cellIndex] - finalBottomInset + .001d &&
