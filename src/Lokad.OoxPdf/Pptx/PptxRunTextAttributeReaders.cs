@@ -78,7 +78,7 @@ internal static class PptxRunTextAttributeReaders
     }
     internal static string? ReadTextCapsValue(XElement? runProperties, XElement? defaultRunProperties)
     {
-        return (string?)(runProperties?.Attribute("cap") ?? defaultRunProperties?.Attribute("cap"));
+        return OoxXml.TrimXmlToken((string?)(runProperties?.Attribute("cap") ?? defaultRunProperties?.Attribute("cap")));
     }
 
 }

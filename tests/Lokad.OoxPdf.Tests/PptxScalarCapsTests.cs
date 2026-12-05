@@ -55,6 +55,40 @@ internal static class PptxScalarCapsTests
             "Preparation and emission own the transformed characters, not stale lowercase outlines.");
     }
 
+    public static void PptxCapsTokensNormalizeXmlWhitespaceAfterRunPrecedence()
+    {
+        const string source = "aZ\U00010428";
+        const string uppercase = "AZ\U00010400";
+        var fontResolver = new ScalarResolver();
+        PdfPage normal = Render("none");
+        PdfPage all = Render("all");
+        PdfPage small = Render("small");
+        TestAssert.Equal(source, DocxPageFootnoteNumberingTests.DecodeText(normal));
+        TestAssert.Equal(uppercase, DocxPageFootnoteNumberingTests.DecodeText(all));
+        TestAssert.Equal(uppercase, DocxPageFootnoteNumberingTests.DecodeText(small));
+        TestAssert.DoesNotContain("19.2 Tf", all.Content);
+        TestAssert.Contains("19.2 Tf", small.Content);
+        TestAssert.Contains("24 Tf", small.Content);
+
+        TestAssert.Equal(all.Content, Render(" \tall\r\n ", inheritedCaps: "small").Content);
+        TestAssert.Equal(small.Content, Render(" \tsmall\r\n ", inheritedCaps: "all").Content);
+        TestAssert.Equal(small.Content, Render(null, inheritedCaps: " \tsmall\r\n ").Content);
+        TestAssert.Equal(normal.Content, Render(" \tnone\r\n ", inheritedCaps: "small").Content);
+        foreach (string invalid in new[] { "a ll", "\u00A0all\u00A0", "unknown" })
+            TestAssert.Equal(normal.Content, Render(invalid, inheritedCaps: "small").Content);
+
+        PdfPage Render(string? caps, string? inheritedCaps = null)
+        {
+            using var input = Input(source, caps, inheritedCaps);
+            using var package = OoxPackage.Open(input, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage page = new PptxRenderer(fontResolver).RenderPagesAsync(new PptxReader().Read(package, default), package,
+                diagnostics.Add, default).ToBlockingEnumerable().Single();
+            TestAssert.Equal(0, diagnostics.Count);
+            return page;
+        }
+    }
+
     private static (int CodePoint, double Size)[] Inspect(string text, string? caps, string? inheritedCaps = null)
     {
         using var input = Input(text, caps, inheritedCaps);
