@@ -462,11 +462,11 @@ internal sealed partial class DocxReader
     private static bool RecordsDrawingSourcePosition(XElement anchor) =>
         DocxFloatingDrawing.IsTextRelativeReference(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionH")), horizontal: true) ||
         DocxFloatingDrawing.IsTextRelativeReference(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionV")), horizontal: false) ||
-        IsBoundaryBodySquarePicture(anchor);
+        IsBoundaryBodyRectangularPicture(anchor);
 
-    // Paragraph-relative square pictures at a direct body boundary retain
+    // Paragraph-relative rectangular pictures at a direct body boundary retain
     // source ownership for page admission and measured continuation.
-    private static bool IsBoundaryBodySquarePicture(XElement anchor)
+    private static bool IsBoundaryBodyRectangularPicture(XElement anchor)
     {
         XNamespace wp = WordprocessingDrawingNamespace;
         XNamespace w = WordprocessingNamespace;
@@ -477,8 +477,49 @@ internal sealed partial class DocxReader
                 paragraph.Elements().FirstOrDefault(element => element.Name != w + "pPr") == run &&
                 run.Elements().FirstOrDefault(element => element.Name != w + "rPr") == drawing) &&
             string.Equals(ReadAnchorReferenceToken(anchor.Element(wp + "positionV")), "paragraph", StringComparison.OrdinalIgnoreCase) &&
-            DocxFloatingWrapKindExtensions.ReadSquareWrapSide((string?)anchor.Element(wp + "wrapSquare")?.Attribute("wrapText")) is not null &&
+            (DocxFloatingWrapKindExtensions.ReadSquareWrapSide((string?)anchor.Element(wp + "wrapSquare")?.Attribute("wrapText")) is not null ||
+             HasFullImageContour(anchor, anchor.Element(wp + "wrapTight") ?? anchor.Element(wp + "wrapThrough"))) &&
             anchor.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData")?.Element(PictureNamespace + "pic") is not null;
+    }
+
+    private static bool HasFullImageContour(XElement anchor, XElement? wrap)
+    {
+        XNamespace wp = WordprocessingDrawingNamespace;
+        if (wrap is null || wrap.Name != wp + "wrapTight" && wrap.Name != wp + "wrapThrough" ||
+            DocxFloatingWrapKindExtensions.ReadSquareWrapSide((string?)wrap.Attribute("wrapText")) != "bothsides" ||
+            anchor.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData")?.Element(PictureNamespace + "pic") is null ||
+            anchor.Elements().Where(element => element.Name.Namespace == wp &&
+                element.Name.LocalName.StartsWith("wrap", StringComparison.Ordinal)).Take(2).Count() != 1 ||
+            wrap.Elements().Take(2).ToArray() is not [var polygon] || polygon.Name != wp + "wrapPolygon" ||
+            anchor.Element(wp + "effectExtent") is { } effect && ReadEffectExtent(effect) != (0d, 0d, 0d, 0d))
+            return false;
+
+        foreach (string edge in new[] { "distT", "distB", "distL", "distR" })
+            if (!IsZeroOrOmitted(anchor.Attribute(edge)) || !IsZeroOrOmitted(wrap.Attribute(edge))) return false;
+
+        // Word measures these vertices in a normalized 21600-square. The
+        // format closes an omitted final segment back to the starting corner.
+        var points = polygon.Elements().Take(6).ToArray();
+        if (points.Length is not (4 or 5)) return false;
+        int first = -1, previous = -1, corners = 0;
+        for (int index = 0; index < points.Length; index++)
+        {
+            XElement point = points[index];
+            if (point.Name != wp + (index == 0 ? "start" : "lineTo") || point.HasElements ||
+                !long.TryParse((string?)point.Attribute("x"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long x) ||
+                !long.TryParse((string?)point.Attribute("y"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long y) ||
+                x is not (0 or 21600) || y is not (0 or 21600)) return false;
+            int corner = (x == 0 ? 0 : 1) | (y == 0 ? 0 : 2);
+            if (index == 0) first = corner;
+            else if ((previous ^ corner) is not (1 or 2)) return false;
+            if (index == 4) return corner == first && corners == 15;
+            corners |= 1 << corner;
+            previous = corner;
+        }
+        return corners == 15 && (previous ^ first) is 1 or 2;
+
+        static bool IsZeroOrOmitted(XAttribute? attribute) => attribute is null ||
+            long.TryParse(attribute.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long value) && value == 0;
     }
 
     private static string? ReadAnchorReferenceToken(XElement? position) =>
@@ -569,6 +610,7 @@ internal sealed partial class DocxReader
             HorizontalOffsetFraction = ReadPercentageOffset(positionH),
             VerticalOffsetFraction = ReadPercentageOffset(positionV),
             WrapEffectExtentPoints = effectExtent.GetValueOrDefault(),
+            HasFullImageContour = HasFullImageContour(anchor, wrap),
             LayoutBlockIndex = layoutBlockIndex,
             ParagraphOwner = anchor.Annotation<DocxParagraphDrawingOwner>(),
             TextSource = anchor.Annotation<DocxDrawingTextSource>(),

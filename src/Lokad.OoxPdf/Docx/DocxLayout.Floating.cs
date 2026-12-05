@@ -527,7 +527,7 @@ internal sealed partial class DocxLayoutEngine
             DocxLayoutSourceBlockBounds? continuationBlock = null;
             // An ending boundary can take the measured continuation frame
             // without making the source line itself the vertical basis.
-            bool usesContinuationParagraph = UsesParagraphSquarePicture(drawing, document.BodyElements) &&
+            bool usesContinuationParagraph = UsesParagraphRectangularPicture(drawing, document.BodyElements) &&
                 sourceBlock is { } paragraphBounds &&
                 paragraphBounds.FirstPageIndex < paragraphBounds.LastPageIndex;
             if (drawing.TextSource is { } source && (usesTextReference || usesContinuationParagraph))
@@ -549,7 +549,8 @@ internal sealed partial class DocxLayoutEngine
                             blocks = BuildSourceBlockIndex(pages, cancellationToken, frame.PageIndex);
                             continuationBlocks.Add(frame.PageIndex, blocks);
                         }
-                        if (blocks.TryGetValue(ownerBlock, out var continuation) && continuation.FirstColumnIndex == frame.ColumnIndex)
+                        if (blocks.TryGetValue(ownerBlock, out var continuation) && continuation.FirstColumnIndex == frame.ColumnIndex &&
+                            (!drawing.HasFullImageContour || HasFullWidthContour(drawing, pages[frame.PageIndex], frame.PageIndex)))
                             continuationBlock = continuation;
                     }
                 }
@@ -1582,14 +1583,14 @@ internal sealed partial class DocxLayoutEngine
         };
     }
 
-    private static Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?> IndexParagraphSquarePictures(
+    private static Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?> IndexParagraphRectangularPictures(
         DocxDocument document, CancellationToken cancellationToken)
     {
         var index = new Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?>();
         foreach (var drawing in document.FloatingDrawings)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (drawing.TextSource is { } source && UsesParagraphSquarePicture(drawing, document.BodyElements) &&
+            if (drawing.TextSource is { } source && UsesParagraphRectangularPicture(drawing, document.BodyElements) &&
                 !index.TryAdd(source, drawing))
                 index[source] = null;
         }
@@ -1602,7 +1603,8 @@ internal sealed partial class DocxLayoutEngine
         if (drawing.Image is not { IsCroppedOut: false, RotationDegrees: 0d, Opacity: > 0d, Bytes: { Length: > 0 } bytes } image ||
             !OoxImageDecoder.CanDecodePixels(image.ContentType, bytes) ||
             !string.IsNullOrEmpty(drawing.EffectiveVerticalAlignValue) ||
-            ReadEmuPoints(drawing.VerticalOffsetValue) is not double offset || offset < fragmentHeight)
+            ReadEmuPoints(drawing.VerticalOffsetValue) is not double offset || offset < fragmentHeight ||
+            drawing.HasFullImageContour && !HasFullWidthContour(drawing, page, pageIndex + 1))
             return false;
 
         // Both placements use the same picture resolver. Consider only a
@@ -1622,11 +1624,24 @@ internal sealed partial class DocxLayoutEngine
                 pageCount: null, textMeasurer: null, defaultTabStopPoints: 0d, paragraphSpacingScale: 1d, cancellationToken);
     }
 
-    private static bool UsesParagraphSquarePicture(DocxFloatingDrawing drawing, IReadOnlyList<DocxBodyElement> body) =>
-        !drawing.NeedsSourcePosition && drawing.Image is not null && drawing.SquareWrapSide is not null &&
+    internal static bool UsesParagraphRectangularPicture(DocxFloatingDrawing drawing, IReadOnlyList<DocxBodyElement> body) =>
+        !drawing.NeedsSourcePosition && drawing.Image is { } image &&
+        (drawing.SquareWrapSide is not null || drawing.HasFullImageContour && IsUntransformedEmbeddedPicture(image)) &&
         drawing.TextBoxBodyElements.Count == 0 &&
         string.Equals(drawing.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase) &&
         drawing.HasBodyParagraphOwner(body);
+
+    private static bool HasFullWidthContour(DocxFloatingDrawing drawing, DocxLayoutPage page, int pageIndex)
+    {
+        if (page.ColumnFrames.Count != 1 || !string.IsNullOrEmpty(drawing.EffectiveHorizontalAlignValue) ||
+            ReadEmuPoints(drawing.HorizontalOffsetValue) is not double offset ||
+            ReadEmuPoints(drawing.ExtentCxValue) is not (> 0d and double width)) return false;
+        var reference = ResolveHorizontalReferenceFrame(drawing.EffectiveHorizontalRelativeFromValue?.ToLowerInvariant(),
+            page, pageIndex, 0, null);
+        var position = ResolveHorizontalPlacement(reference, width, null, offset);
+        return position.Position is >= 0d and double left && left <= page.MarginLeft &&
+            left + width >= page.Width - page.MarginRight && left + width <= page.Width;
+    }
 
     private static double? ReadEmuPoints(string? value)
     {

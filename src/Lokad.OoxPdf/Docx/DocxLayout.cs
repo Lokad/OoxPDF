@@ -575,7 +575,7 @@ internal sealed partial class DocxLayoutEngine
         var continuationFooterTopByPage = new Dictionary<(DocxPageSettings, double, DocxPageNumber, int, int), (double Body, double Note, double? Physical, bool CompleteContent)>();
         var plainFootnoteFooterFrames = new Dictionary<(DocxPageSettings, double, double, double, double, double, double, int, int), DocxLayoutPage?>();
         bool hasFloatingDrawings = document.FloatingDrawings.Count != 0;
-        Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?>? paragraphSquarePictures = null;
+        Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?>? paragraphRectangularPictures = null;
         bool hasSourceSectionStarts = document.FinalSectionBreak is not null && document.Settings.MirrorMargins != true;
         bool useSourceSectionStarts = hasSourceSectionStarts && !hasFloatingDrawings;
         bool hasNormalNotes = document.RelatedStories.Any(story =>
@@ -2553,8 +2553,8 @@ internal sealed partial class DocxLayoutEngine
                         paragraph.Runs.Any(run => run.FieldKind == DocxFieldKind.Page))
                         return null;
 
-                    paragraphSquarePictures ??= IndexParagraphSquarePictures(document, cancellationToken);
-                    return paragraphSquarePictures.TryGetValue(source, out var drawing) && drawing is not null &&
+                    paragraphRectangularPictures ??= IndexParagraphRectangularPictures(document, cancellationToken);
+                    return paragraphRectangularPictures.TryGetValue(source, out var drawing) && drawing is not null &&
                         (drawing.LayoutBlockIndex ?? drawing.SourceBlockIndex) == elementIndex ? drawing : null;
                 }
 

@@ -45,6 +45,7 @@ internal sealed record DocxFloatingDrawing(
     public double? HorizontalOffsetFraction { get; init; }
     public double? VerticalOffsetFraction { get; init; }
     public (double Left, double Top, double Right, double Bottom) WrapEffectExtentPoints { get; init; }
+    public bool HasFullImageContour { get; init; }
     public string? EffectiveHorizontalRelativeFromValue => SimplePositionPoints.HasValue ? "page" : OoxXml.TrimXmlToken(HorizontalRelativeFromValue);
     public string? EffectiveVerticalRelativeFromValue => SimplePositionPoints.HasValue ? "page" : OoxXml.TrimXmlToken(VerticalRelativeFromValue);
     public string? EffectiveHorizontalAlignValue => SimplePositionPoints.HasValue ? null : OoxXml.TrimXmlToken(HorizontalAlignValue);

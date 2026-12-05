@@ -1098,8 +1098,9 @@ internal static class DocxGlyphlessAnchorTests
         XElement paragraph = document.Descendants(w + "p").Single();
         XElement anchor = paragraph.Descendants(wp + "anchor").Single();
         XElement drawingRun = paragraph.Element(w + "r")!;
+        XElement wrap = anchor.Element(wp + "wrapSquare")!;
         anchor.SetAttributeValue("behindDoc", 1);
-        anchor.Element(wp + "wrapSquare")!.AddAfterSelf(new XElement(wp + "docPr", new XAttribute("id", 1),
+        wrap.AddAfterSelf(new XElement(wp + "docPr", new XAttribute("id", 1),
             new XAttribute("name", "Square picture"), new XElement(a + "hlinkClick", new XAttribute(r + "id", "rIdPictureLink"))));
         foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
         anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 380 * 12700), new XAttribute("cy", 100 * 12700));
@@ -1138,6 +1139,10 @@ internal static class DocxGlyphlessAnchorTests
                 var link = split[1].Annotations.Single();
                 TestAssert.Equal(uri, link.Uri);
                 TestAssert.Equal(new PdfRectangle(60, 260, 380, 100), new PdfRectangle(link.X, link.Y, link.Width, link.Height));
+                var contour = Paint(prefix, prefix == 6000 ? "wrapTight" : "wrapThrough");
+                TestAssert.True(split.Select(page => page.Content).SequenceEqual(contour.Select(page => page.Content)),
+                    "A full-frame contour preserves all line and picture owners through the split.");
+                TestAssert.Equal(link, contour[1].Annotations.Single());
             }
 
             var fitting = Paint(1200);
@@ -1202,8 +1207,10 @@ internal static class DocxGlyphlessAnchorTests
             drawingRun.Remove();
             textRun.AddAfterSelf(drawingRun);
 
-            PdfPage[] Paint(int prefixHeight)
+            PdfPage[] Paint(int prefixHeight, string wrapName = "wrapSquare")
             {
+                wrap.Name = wp + wrapName;
+                wrap.ReplaceNodes(wrapName == "wrapSquare" ? null : FullImageWrapPolygon());
                 prefixSpacing.SetAttributeValue(w + "line", prefixHeight);
                 parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
                 var diagnostics = new List<OoxPdfDiagnostic>();
@@ -2044,6 +2051,15 @@ internal static class DocxGlyphlessAnchorTests
 
             if (behind == 1)
             {
+                TestAssert.Equal(fixedFrame.Content, Paint("wrapTight", "paragraph", 80, FullImageWrapPolygon(close: false)).Content);
+                TestAssert.Equal(fixedFrame.Content, Paint("wrapThrough", "paragraph", 80, FullImageWrapPolygon()).Content);
+                var inset = FullImageWrapPolygon();
+                inset.Elements().ElementAt(2).SetAttributeValue("x", 10800);
+                TestAssert.Equal(overlay.Content, Paint("wrapThrough", "paragraph", 80, inset).Content);
+                var open = FullImageWrapPolygon();
+                open.Elements().Last().SetAttributeValue("x", 21600);
+                TestAssert.Equal(overlay.Content, Paint("wrapTight", "paragraph", 80, open).Content);
+
                 // The new band fills the rest of page 1 and moves the second
                 // drawing's source. The verified fixed wrap must survive.
                 otherDrawingRun.Remove();
@@ -2059,13 +2075,15 @@ internal static class DocxGlyphlessAnchorTests
                 otherDrawingRun.Remove();
             }
 
-            PdfPage Paint(string wrapName, string reference, int offset) => PaintPages(wrapName, reference, offset).Single();
+            PdfPage Paint(string wrapName, string reference, int offset, XElement? polygon = null) =>
+                PaintPages(wrapName, reference, offset, polygon).Single();
 
-            PdfPage[] PaintPages(string wrapName, string reference, int offset)
+            PdfPage[] PaintPages(string wrapName, string reference, int offset, XElement? polygon = null)
             {
                 anchor.Element(wp + "positionV")!.ReplaceWith(Position("positionV", reference, offset));
                 wrap.Name = wp + wrapName;
-                wrap.SetAttributeValue("wrapText", wrapName == "wrapSquare" ? "bothSides" : null);
+                wrap.SetAttributeValue("wrapText", wrapName == "wrapNone" ? null : "bothSides");
+                wrap.ReplaceNodes(polygon);
                 parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
                 return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry);
             }
@@ -2076,6 +2094,15 @@ internal static class DocxGlyphlessAnchorTests
 
         XElement Spacing() => new(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "after", 0),
             new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", "auto")));
+    }
+
+    private static XElement FullImageWrapPolygon(bool close = true)
+    {
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        return new(wp + "wrapPolygon", Point("start", 0, 0), Point("lineTo", 0, 21600),
+            Point("lineTo", 21600, 21600), Point("lineTo", 21600, 0), close ? Point("lineTo", 0, 0) : null);
+
+        XElement Point(string name, int x, int y) => new(wp + name, new XAttribute("x", x), new XAttribute("y", y));
     }
 
     public static void DocxFloatingWrapClearsTableWhenPictureReachesBottomMargin()

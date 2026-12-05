@@ -815,10 +815,9 @@ internal sealed partial class DocxRenderer
                 ? CanFitLegacyParagraphFrame(document, layout, drawing, cancellationToken)
                 : usesFixedVerticalFrame || UsesSourceLine(drawing) && drawing.SourcePositionLine is not null;
             if (includeParagraphPictures && scope == LegacyWrapScope.All && !usesWrapFrame &&
-                markupContext.WordCompatiblePrintScale == 1d && side is not null &&
-                verticalReference == "paragraph" && !source.NeedsSourcePosition &&
-                source.Image is { IsCroppedOut: false, RotationDegrees: 0d } && source.TextBoxBodyElements.Count == 0 &&
-                source.HasBodyParagraphOwner(document.BodyElements))
+                markupContext.WordCompatiblePrintScale == 1d &&
+                source.Image is { IsCroppedOut: false, RotationDegrees: 0d } &&
+                DocxLayoutEngine.UsesParagraphRectangularPicture(source, document.BodyElements))
                 (paragraphPictures ??= []).Add(index);
             if (source.WrapKind != DocxFloatingWrapKind.TopAndBottom && side is null ||
                 !source.HasBodyParagraphOwner(document.BodyElements) || !usesWrapFrame ||
