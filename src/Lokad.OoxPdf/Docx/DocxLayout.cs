@@ -2451,8 +2451,16 @@ internal sealed partial class DocxLayoutEngine
                         ? Math.Max(0d, available - (DrawableAdvance(fragment) + inlineWidth)) : 0d;
                     if (effective.Alignment == DocxTextAlignment.Center) alignmentShift /= 2d;
                     double textX = frameX + textInset + alignmentShift;
+                    double labelX = frameX + labelStartOffset;
+                    // A plain aligned list line moves its first-line indent with the
+                    // text. A tab in that line keeps the marker at the paragraph origin.
+                    if (first && effective.Alignment == DocxTextAlignment.Center && paragraph.ListLabel is not null &&
+                        !string.IsNullOrWhiteSpace(fragment.Text) && !fragment.Text.Contains('\t'))
+                    {
+                        labelX += alignmentShift;
+                    }
                     var shape = CreateParagraphLineShape(paragraph, fragment, firstRun, first, final,
-                        frameX + labelStartOffset, textX, available, paragraphFontSize, textMeasurer,
+                        labelX, textX, available, paragraphFontSize, textMeasurer,
                         paragraphTabs, defaultParagraphTab, CurrentPageNumber(), inlineWidth);
                     return (shape, textX, available);
                 }

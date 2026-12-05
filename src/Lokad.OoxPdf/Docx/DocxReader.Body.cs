@@ -98,7 +98,6 @@ internal sealed partial class DocxReader
                     ? SplitParagraphAtRunBreaks(element, markupMode, VisibleBreak, HiddenBreak, cancellationToken,
                         retainEmptyColumnTail: true, retainFirstLine: hasListMarker)
                     : null;
-
                 // A first fragment can consume the preceding paragraph mark
                 // before the authored break places the rest of the paragraph.
                 bool canMergeLeadingFlow = !hasVisibleBreak || parts is [{ Paragraph: not null }, ..];
@@ -154,6 +153,7 @@ internal sealed partial class DocxReader
                             leadingInlineCommentBoundaries: i == 0 ? inlineCommentBoundaries : null);
                         bookmarksForFragment = null;
                     }
+                    MoveListMarkerAfterLeadingPageBreak(parts, paragraphs, cancellationToken);
                     for (int i = 0; i < parts.Count; i++)
                     {
                         ParagraphBreakPart part = parts[i];
@@ -565,7 +565,7 @@ internal sealed partial class DocxReader
         DocxNumberingIndent? sourceListIndent = null)
     {
         DocxParagraphIndent indent = paragraph.Indent;
-        if (part.StartsAfterBreak)
+        if (part.StartsAfterBreak && paragraph.ListLabel is null)
         {
             // A source paragraph keeps its continuation insets across a page or
             // column. Suppressing the repeated label must not discard its level's
@@ -587,9 +587,38 @@ internal sealed partial class DocxReader
         {
             SpacingBeforePoints = part.StartsAfterBreak ? 0d : paragraph.SpacingBeforePoints,
             SpacingAfterPoints = part.EndsBeforeBreak ? 0d : paragraph.SpacingAfterPoints,
-            ListLabel = part.StartsAfterBreak ? null : paragraph.ListLabel,
             Indent = indent
         };
+    }
+
+    private static void MoveListMarkerAfterLeadingPageBreak(IReadOnlyList<ParagraphBreakPart> parts,
+        DocxParagraph?[] paragraphs, CancellationToken cancellationToken)
+    {
+        if (parts is not [{ Paragraph: { } marker }, { BreakValue: { } leadingBreak }, ..] ||
+            !leadingBreak.Equals("page", StringComparison.OrdinalIgnoreCase) ||
+            marker.Elements().Any(child => child.Name != WordprocessingNamespace + "pPr") ||
+            paragraphs[0] is not { ListLabel: { } label, BookmarkAnchors.Count: 0, CommentRanges.Count: 0, SplitComments: null } owner)
+        {
+            return;
+        }
+
+        // A leading physical break takes the label to the first content line.
+        // Keep the marker row for a paragraph that consists of breaks alone.
+        for (int i = 2; i < parts.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (parts[i].BreakValue is { } value && !value.Equals("page", StringComparison.OrdinalIgnoreCase))
+                return;
+            if (paragraphs[i] is not { } target ||
+                target.Images.Count == 0 && target.InlineTextBoxes.Count == 0 && target.Equations.Count == 0 &&
+                target.DrawingOwners.Count == 0 && target.InlineReferences.Count == 0 &&
+                !target.Runs.Any(run => !run.EffectiveProperties.Hidden && !string.IsNullOrWhiteSpace(run.Text)))
+                continue;
+
+            paragraphs[i] = target with { ListLabel = label, SuppressHangingIndentTab = owner.SuppressHangingIndentTab };
+            paragraphs[0] = null;
+            return;
+        }
     }
 
     private static IReadOnlyList<ParagraphBreakPart> SplitParagraphAtRunBreaks(XElement paragraph, OoxPdfDocxMarkupMode markupMode,

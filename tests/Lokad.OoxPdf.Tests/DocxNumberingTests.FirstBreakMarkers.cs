@@ -20,11 +20,13 @@ internal static partial class DocxNumberingTests
                 .Where(element => element.Paragraph.ListLabel is not null).ToArray();
             TestAssert.True(numbered.Select(element => element.Paragraph.ListLabel!.Text).SequenceEqual(new[] { "1.", "2.", "3." }),
                 "A hard break cannot compact away a paragraph-owned marker or consume another numbering event.");
-            TestAssert.True(string.Concat(numbered[0].Paragraph.Runs.Select(run => run.Text)).Length == 0,
-                "The existing first source line owns the marker before the leading break, including a break-only paragraph.");
+            bool movesMarker = kind == "page" && !pure;
+            TestAssert.Equal(movesMarker ? "AFTER" : string.Empty,
+                string.Concat(numbered[0].Paragraph.Runs.Select(run => run.Text)));
             int markerIndex = source.BodyElements.ToList().IndexOf(numbered[0]);
             int breakIndex = source.BodyElements.ToList().FindIndex(element => element is DocxPageBreakElement or DocxManualBreakElement);
-            TestAssert.True(markerIndex < breakIndex, "Marker placement follows source first-line order.");
+            TestAssert.True(movesMarker ? markerIndex > breakIndex : markerIndex < breakIndex,
+                "A leading page break with following text moves the marker with its first line.");
             int events = source.BodyElements.OfType<DocxPageBreakElement>().Sum(element => element.BreakCount) +
                 source.BodyElements.OfType<DocxManualBreakElement>().Sum(element => element.BreakCount);
             TestAssert.Equal(count, events);
@@ -42,6 +44,7 @@ internal static partial class DocxNumberingTests
         foreach (string family in new[] { "decimal", "bullet" })
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
+            bool movesMarker = kind == "page" && !pure;
             var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
                 mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
                     OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
@@ -55,19 +58,56 @@ internal static partial class DocxNumberingTests
                 string marker = family == "bullet" ? "\u2022" : "1.";
                 if (family == "decimal") foreach (string label in new[] { "1.", "2.", "3." }) TestAssert.Contains(label, text);
                 else TestAssert.Equal(3, text.Count(character => character == '\u2022'));
-                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[0], usePageCoordinates: true, includeTextTransforms: true);
-                TestAssert.True(shows.Any(show => show.Text == marker), "The source first marker must paint on its initial frame.");
+                int pageIndex = 0;
+                if (movesMarker) pageIndex = breakKind == "before" ? 1 : count;
+                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[pageIndex], usePageCoordinates: true, includeTextTransforms: true);
+                TestAssert.True(shows.Any(show => show.Text == marker), "The marker must paint on the page owning its first line.");
                 var first = shows.First(show => show.Text == marker);
                 for (int page = 0; page < pages.Length; page++) PdfContentValidator.ValidatePage(pages[page], page, default);
                 return (first.X, first.Y, first.Size);
             }
-            var control = Marker("soft"); var actual = Marker(kind);
+            var control = Marker(movesMarker ? "before" : "soft"); var actual = Marker(kind);
             TestAssert.True(Math.Abs(control.X - actual.X) < .001d && Math.Abs(control.Y - actual.Y) < .001d && control.Size == actual.Size,
                 "A generated marker retains the measured source first line when only the following text restart changes: " + kind + "/" + pure + "/" + family);
             using var cancellation = new CancellationTokenSource(); cancellation.Cancel();
             TestAssert.Throws<OperationCanceledException>(() => renderer.RenderPagesAsync(
                 ReadFirstMarkerBreak(kind, pure, count, "runs", family, false, mode), null, cancellation.Token)
                 .ToBlockingEnumerable().ToArray());
+        }
+    }
+
+    public static void DocxCenteredNumberedHeadingKeepsItsMarkerBesideTextAfterPageBreak()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var heading = RenderHeading("page");
+            var before = RenderHeading("before");
+            TestAssert.True(Math.Abs(heading.MarkerX - before.MarkerX) < .001d &&
+                Math.Abs(heading.TextX - before.TextX) < .001d,
+                "The run break and paragraph break use the same aligned marker and text advances.");
+            TestAssert.True(Math.Abs(heading.TextX - heading.MarkerX - 18d) < .001d,
+                "The centered line retains the authored hanging distance between its marker and text.");
+            if (mode == OoxPdfDocxMarkupMode.Final)
+                TestAssert.Equal(heading, RenderHeading("page", deletedBetweenPageBreaks: true));
+
+            (double MarkerX, double TextX) RenderHeading(string breakKind, bool deletedBetweenPageBreaks = false)
+            {
+                var source = ReadFirstMarkerBreak(breakKind, false, 1, "runs", "decimal", false, mode,
+                    alignment: "center", deletedBetweenPageBreaks: deletedBetweenPageBreaks);
+                var pages = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+                TestAssert.Equal(deletedBetweenPageBreaks ? 3 : 2, pages.Length);
+                foreach (var page in pages[..^1])
+                    TestAssert.DoesNotContain("1.", DocxPageFootnoteNumberingTests.DecodeText(page));
+                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[^1], usePageCoordinates: true,
+                    includeTextTransforms: true).ToArray();
+                var marker = shows.Single(show => show.Text == "1.");
+                var text = shows.Single(show => show.Text == "AFTER");
+                TestAssert.Equal(text.Y, marker.Y);
+                return (marker.X, text.X);
+            }
         }
     }
 
@@ -88,10 +128,13 @@ internal static partial class DocxNumberingTests
     }
 
     private static DocxDocument ReadFirstMarkerBreak(string kind, bool pure, int count, string carrier, string family,
-        bool inserted, OoxPdfDocxMarkupMode mode, bool inCell = false)
+        bool inserted, OoxPdfDocxMarkupMode mode, bool inCell = false, string? alignment = null,
+        bool deletedBetweenPageBreaks = false)
     {
-        string breaks = string.Concat(Enumerable.Repeat(string.Concat(kind.Split('-').Select(value =>
+        string breaks = kind == "before" ? string.Empty : string.Concat(Enumerable.Repeat(string.Concat(kind.Split('-').Select(value =>
             "<w:r><w:br" + (value == "soft" ? "" : " w:type=\"" + value + "\"") + "/></w:r>")), count));
+        if (deletedBetweenPageBreaks)
+            breaks += "<w:del w:id=\"2\" w:author=\"Reviewer\"><w:r><w:delText>Removed</w:delText></w:r></w:del>" + breaks;
         breaks = carrier switch
         {
             "control" => "<w:sdt><w:sdtContent>" + breaks + "</w:sdtContent></w:sdt>",
@@ -100,6 +143,8 @@ internal static partial class DocxNumberingTests
         };
         string numberId = family == "unknown" ? "999" : family == "disabled" ? "0" : "1";
         string properties = "<w:numPr><w:numId w:val=\"" + numberId + "\"/></w:numPr>" +
+            (kind == "before" ? "<w:pageBreakBefore/>" : "") +
+            (alignment is null ? "" : "<w:jc w:val=\"" + alignment + "\"/>") +
             (inserted ? "<w:rPr><w:ins w:id=\"31\" w:author=\"Public reviewer\"/></w:rPr>" : "");
         string following = "<w:p><w:pPr><w:numPr><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>";
         string body = "<w:p><w:r><w:t>BEFORE</w:t></w:r></w:p><w:p><w:pPr>" + properties + "</w:pPr>" +

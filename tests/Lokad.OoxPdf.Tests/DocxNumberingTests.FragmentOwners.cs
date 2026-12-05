@@ -85,7 +85,8 @@ internal static partial class DocxNumberingTests
             }
             input.Position = 0;
             var document = new DocxReader().Read(OoxPackage.Open(input, default), null, default, mode);
-            var continuation = document.Paragraphs.Single(paragraph => paragraph.Equations.Count != 0 && paragraph.ListLabel is null);
+            var continuation = document.Paragraphs.First(paragraph => paragraph.Equations.Count != 0);
+            TestAssert.Equal(kind == "page", continuation.ListLabel is not null);
             TestAssert.True(continuation.ParagraphMarkRun is not null &&
                 DocxInlineContent.HasSupportedSourceOwner(continuation), "The actual numbered source owns the continuation revision.");
             TestAssert.Equal("Font: Bold", DocxRenderer.BuildWordCompatibleRunFormattingPreview(continuation, default));
