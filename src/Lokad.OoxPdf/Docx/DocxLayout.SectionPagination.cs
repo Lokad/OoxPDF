@@ -31,7 +31,10 @@ internal sealed partial class DocxLayoutEngine
         foreach (var drawing in document.FloatingDrawings)
         {
             token.ThrowIfCancellationRequested();
-            if (drawing.WrapKind != DocxFloatingWrapKind.None || drawing.Image is null ||
+            // The authored break separates a page-relative picture's exclusion
+            // from the earlier occupied page. The later page still resolves
+            // square wrapping with the picture's normal placement and frame.
+            if ((drawing.WrapKind != DocxFloatingWrapKind.None && drawing.SquareWrapSide is null) || drawing.Image is null ||
                 drawing.TextBoxBodyElements.Count != 0 || !drawing.HasBodyParagraphOwner(document.BodyElements) ||
                 !string.Equals(drawing.EffectiveHorizontalRelativeFromValue, "page", StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(drawing.EffectiveVerticalRelativeFromValue, "page", StringComparison.OrdinalIgnoreCase) ||

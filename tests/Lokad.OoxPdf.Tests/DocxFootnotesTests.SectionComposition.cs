@@ -399,6 +399,29 @@ internal static partial class DocxFootnotesTests
             TestAssert.Equal(1, hardBreak[0].Images.Count);
             TestAssert.Contains($"/{hardBreak[1].Images.Single().ResourceName} Do", hardBreak[1].Content);
 
+            var square = RenderNextColumnWithLaterPicture(mode, withPicture: true, useRunPageBreak: true,
+                editAnchor: anchor => SetSquareWrap(anchor, intersectsLaterText: false));
+            TestAssert.Equal(hardBreak.Length, square.Length);
+            for (int page = 0; page < hardBreak.Length; page++)
+                TestAssert.True(PhysicalSectionGlyphs(hardBreak[page]).SequenceEqual(PhysicalSectionGlyphs(square[page])) &&
+                    LinkOwners(hardBreak[page]).SequenceEqual(LinkOwners(square[page])),
+                    "A distant square exclusion preserves the source text and link owners across the authored break.");
+            TestAssert.Equal(PicturePaint(hardBreak[1]), PicturePaint(square[1]));
+
+            var intersecting = RenderNextColumnWithLaterPicture(mode, withPicture: true, useRunPageBreak: true,
+                editAnchor: anchor => SetSquareWrap(anchor, intersectsLaterText: true));
+            TestAssert.Equal(square.Length, intersecting.Length);
+            TestAssert.True(PhysicalSectionGlyphs(square[0]).SequenceEqual(PhysicalSectionGlyphs(intersecting[0])) &&
+                LinkOwners(square[0]).SequenceEqual(LinkOwners(intersecting[0])),
+                "A square exclusion acting on the later page keeps the earlier shared columns and destinations.");
+            var laterGlyphs = PortableRenderingTests.ReadPaintedSourceLabels(intersecting[1], ["LATER PICTURE PAGE"])[0];
+            var picture = PicturePaint(intersecting[1]);
+            TestAssert.True(laterGlyphs.All(glyph => glyph.Ink.X >= picture.M31 + picture.M11 - .001d ||
+                glyph.Ink.Y + glyph.Ink.Height <= picture.M32 + .001d || glyph.Ink.Y >= picture.M32 + picture.M22 - .001d),
+                "The later line clears the active square exclusion and retains every glyph.");
+            TestAssert.True(!PhysicalSectionGlyphs(square[1]).SequenceEqual(PhysicalSectionGlyphs(intersecting[1])),
+                "Moving the same square picture across the later text exercises actual wrap clearance.");
+
             var neighbouring = RenderNextColumnWithLaterPicture(mode, withPicture: true, neighbouringPicture: true);
             TestAssert.Equal(3, neighbouring.Length);
             TestAssert.True(PhysicalSectionGlyphs(neighbouring[1]).Any(g => g.Text == "SECOND SECTION WORDS") &&
@@ -409,6 +432,18 @@ internal static partial class DocxFootnotesTests
 
         static IEnumerable<(double X, double Y, double Width, double Height, int? DestinationPage)> LinkOwners(PdfPage page) =>
             page.Annotations.Select(link => (link.X, link.Y, link.Width, link.Height, link.Destination?.PageIndex));
+
+        static System.Numerics.Matrix3x2 PicturePaint(PdfPage page) => DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+            .Single(frame => frame.Block == $"/{page.Images.Single().ResourceName} Do").Transform;
+
+        static void SetSquareWrap(XElement anchor, bool intersectsLaterText)
+        {
+            XNamespace wp = anchor.Name.Namespace;
+            anchor.Element(wp + "wrapNone")!.ReplaceWith(new XElement(wp + "wrapSquare", new XAttribute("wrapText", "bothSides")));
+            if (!intersectsLaterText) return;
+            anchor.Element(wp + "positionH")!.Element(wp + "posOffset")!.Value = "914400"; // 72pt
+            anchor.Element(wp + "positionV")!.Element(wp + "posOffset")!.Value = "1092200"; // 86pt
+        }
     }
 
     private static PdfPage[] RenderNextColumnWithLaterPicture(OoxPdfDocxMarkupMode mode, bool withPicture,
