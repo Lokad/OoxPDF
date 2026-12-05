@@ -130,7 +130,8 @@ internal sealed class DocxColumnWrapBands
     public List<DocxVerticalWrapBand>? Vertical { get; set; }
     public List<DocxSideWrapBand>? Side { get; set; }
 
-    public double ResolveTableCursor(double top, double height, double left, double width, CancellationToken token)
+    public double ResolveTableCursor(double top, double height, double left, double width, int sourceBlockIndex,
+        CancellationToken token)
     {
         double right = left + width;
         // A table keeps its authored grid. Clear a band when that grid
@@ -143,7 +144,7 @@ internal sealed class DocxColumnWrapBands
             foreach (var band in sides)
             {
                 token.ThrowIfCancellationRequested();
-                if (band.IntersectsVertically(top, height) && band.BlocksRange(left, right))
+                if (band.AppliesToLine(top, height, sourceBlockIndex) && band.BlocksRange(left, right))
                     next = Math.Min(next, band.Bottom);
             }
             if (next == top) return top;
@@ -153,9 +154,10 @@ internal sealed class DocxColumnWrapBands
 }
 
 internal readonly record struct DocxSideWrapBand(double Top, double Bottom, double Left, double Right,
-    DocxSideWrapSide Side)
+    DocxSideWrapSide Side, int FirstSourceBlockIndex = 0)
 {
-    public bool IntersectsVertically(double top, double height) => top > Bottom && top - height < Top;
+    public bool AppliesToLine(double top, double height, int sourceBlockIndex) =>
+        sourceBlockIndex >= FirstSourceBlockIndex && top > Bottom && top - height < Top;
 
     public bool BlocksRange(double left, double right) => Side switch
     {
@@ -801,7 +803,7 @@ internal sealed partial class DocxLayoutEngine
         }
 
         DocxBodySideFrame ResolveBodySideFrame(IReadOnlyList<DocxSideWrapBand> bands, double top,
-            double height, double minimumWidth, double? continuationMinimumWidth = null)
+            double height, double minimumWidth, int sourceBlockIndex, double? continuationMinimumWidth = null)
         {
             while (true)
             {
@@ -811,7 +813,7 @@ internal sealed partial class DocxLayoutEngine
                 foreach (var band in bands)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!band.IntersectsVertically(top, height)) continue;
+                    if (!band.AppliesToLine(top, height, sourceBlockIndex)) continue;
                     if (band.Side == DocxSideWrapSide.Right) left = Math.Max(left, band.Right);
                     else if (band.Side == DocxSideWrapSide.Left) right = Math.Min(right, band.Left);
                     else hasGaps = true;
@@ -834,7 +836,7 @@ internal sealed partial class DocxLayoutEngine
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         if (band.Side != DocxSideWrapSide.Both || band.Right <= start ||
-                            !band.IntersectsVertically(top, height)) continue;
+                            !band.AppliesToLine(top, height, sourceBlockIndex)) continue;
                         if (band.Left >= right) break;
                         RetainInterval(start, band.Left - start);
                         start = Math.Max(start, band.Right);
@@ -1910,7 +1912,7 @@ internal sealed partial class DocxLayoutEngine
                     textMeasurer, defaultTabStopPoints, CurrentPageNumber, ref currentItems, ref cursorY, ResolveCurrentTableFrame, AdvanceTableBoundary, hasTableBoundaryContent, HasPageContent, MarkTableBoundaryContent, cancellationToken, paragraphSpacingScale, headerSourcePages, new DocxTableCellTextLinesMemo(),
                     resolveWrapCursor: floatingWrapBandsByPage is null ? null : (tableFrame, top, height) =>
                         ResolveBodyWrapBands()?.ResolveTableCursor(top, height, tableFrame.TableX,
-                            tableFrame.Context.ResolvedTableWidth, cancellationToken) ?? top,
+                            tableFrame.Context.ResolvedTableWidth, elementIndex, cancellationToken) ?? top,
                     resolveNoteFragments: noteAdmission is null ? null : (row, fragments) => noteAdmission.TryPlan(row, fragments,
                         NoteFrameBottom, cursorY, page.Height - page.MarginTop, cancellationToken),
                     resolveStaticContinuationCapacity: ResolveTableContinuationStaticCapacity(elementIndex, continuationNoteReserve));
@@ -2071,7 +2073,7 @@ internal sealed partial class DocxLayoutEngine
                     // A standalone formula is indivisible. Use the same clear
                     // interval as body text, sized for the complete formula.
                     double requiredWidth = leftInset + Math.Max(boxWidth, math.Box.Width * paragraphSpacingScale) + rightInset;
-                    return ResolveBodySideFrame(bands, top, advance, requiredWidth);
+                    return ResolveBodySideFrame(bands, top, advance, requiredWidth, elementIndex);
                 }
             }
 
@@ -2178,7 +2180,7 @@ internal sealed partial class DocxLayoutEngine
                                 return (shaped.Line, shaped.Profile, shaped.FontSize, currentFrame, splitTextX);
                             slotHeight = Math.Max(slotHeight, shaped.Line.OccupiedHeight);
                             var frame = ResolveBodySideFrame(sideBands, ResolveBodyWrapCursor(currentFrame.Top, slotHeight),
-                                slotHeight, inset + rightInset + 1d,
+                                slotHeight, inset + rightInset + 1d, elementIndex,
                                 bound.DisplayAlignment is null ? nextInset + rightInset + 1d : null);
                             if (frame.HasSameIntervals(currentFrame, matchOrigins: true))
                                 return (shaped.Line, shaped.Profile, shaped.FontSize, frame, splitTextX);
@@ -2530,7 +2532,8 @@ internal sealed partial class DocxLayoutEngine
                         sideSlotHeight = Math.Max(sideSlotHeight, extraAbove + extraBelow + lineAdvance);
                         double inset = (firstLine ? textStartOffset : continuationTextStartOffset) + rightInset;
                         double continuationInset = continuationTextStartOffset + rightInset;
-                        var frame = ResolveBodySideFrame(sideBands, candidateTop, sideSlotHeight, inset + 1d, continuationInset + 1d);
+                        var frame = ResolveBodySideFrame(sideBands, candidateTop, sideSlotHeight, inset + 1d, elementIndex,
+                            continuationInset + 1d);
                         sideRetryTop = frame.Top;
                         if (NeedsRewrap(lineIndex, frame))
                         {

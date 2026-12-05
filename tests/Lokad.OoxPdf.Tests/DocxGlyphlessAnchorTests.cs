@@ -1492,6 +1492,14 @@ internal static class DocxGlyphlessAnchorTests
         string between = string.Concat(Enumerable.Range(1, 4).Select(i => Paragraph($"Between frames {i}")));
         string later = between + Paragraph("RightAlpha", rightFrame) + Paragraph("RightBeta", rightFrame) +
             Paragraph("SecondOwner");
+        const string adjacentFirstText = "AdjacentFirst bright balcony cedar delta early fabric granite harbor island AdjacentTail";
+        const string wideRightFrame = """
+            <w:framePr w:w="5200" w:hSpace="283" w:wrap="around"
+                       w:vAnchor="text" w:hAnchor="margin" w:xAlign="right" w:y="0"/>
+            """;
+        string adjacentPrefix = prefix + Paragraph("LeftInk", leftFrame) + Paragraph(adjacentFirstText);
+        string adjacentOwner = Paragraph("NextOwner");
+        string adjacentGroup = Paragraph("WideAlpha", wideRightFrame) + Paragraph("WideBeta", wideRightFrame);
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var (mode, geometry) in Views())
         {
@@ -1517,6 +1525,63 @@ internal static class DocxGlyphlessAnchorTests
                 Regex.IsMatch(content, @"(?m)^[-\d.]+ [-\d.]+ 140 [\d.]+ re W n"),
                 "Both the left exact frame and the later measured frame must emit their clips.");
             TestAssert.Equal(1, laterOnly.Length);
+
+            var firstFrameOnly = RenderFrameBody(adjacentPrefix + adjacentOwner, 15840, resolver, mode, geometry);
+            var adjacent = RenderFrameBody(adjacentPrefix + adjacentGroup + adjacentOwner, 15840, resolver, mode, geometry);
+            TestAssert.Equal(1, adjacent.Length);
+            TestAssert.True(FindLabel(firstFrameOnly, "AdjacentFirst").Y - FindLabel(firstFrameOnly, "AdjacentTail").Y > 6d,
+                "The earlier owner must already wrap beside the left frame.");
+            // The later band initially starts on the last line of the reflowed owner.
+            // Its narrower interval must not change any line before its own source.
+            foreach (string word in adjacentFirstText.Split(' '))
+                TestAssert.Equal(FindLabel(firstFrameOnly, word), FindLabel(adjacent, word));
+            var adjacentAnchor = FindLabel(adjacent, "NextOwner");
+            var wideAlpha = FindLabel(adjacent, "WideAlpha");
+            TestAssert.Equal(FindLabel(firstFrameOnly, "NextOwner"), adjacentAnchor);
+            TestAssert.True(wideAlpha.X - adjacentAnchor.X > 80d && Math.Abs(wideAlpha.Y - adjacentAnchor.Y) < 2d &&
+                wideAlpha.Y - FindLabel(adjacent, "WideBeta").Y > 6d,
+                "The later frame must still paint beside its own paragraph.");
+        }
+    }
+
+    public static void DocxLegacyFrameNotBesideClearsFollowingParagraphWithoutMovingFrame()
+    {
+        const string sideFrame = """
+            <w:framePr w:w="3000" w:h="1600" w:hRule="exact" w:hSpace="283" w:wrap="around"
+                       w:vAnchor="text" w:hAnchor="margin" w:xAlign="left" w:y="0"/>
+            """;
+        const string blockingFrame = """
+            <w:framePr w:w="2400" w:wrap="notBeside" w:vAnchor="text" w:hAnchor="margin" w:x="2400" w:y="0"/>
+            """;
+        string prefix = Paragraph("BeforeBothFrames") + Paragraph("SideInk", sideFrame) +
+            Paragraph("SideOwner this is the ordinary paragraph with room for all words before SideTail") +
+            string.Concat(Enumerable.Range(1, 4).Select(i => Paragraph($"Between frames {i}")));
+        string following = Paragraph("ClearingOwner");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var pages = RenderFrameBody(prefix + Paragraph("BlockingInk", blockingFrame) + following,
+                15840, resolver, mode, geometry);
+            var reference = RenderFrameBody(prefix + following, 15840, resolver, mode, geometry);
+            var blocked = FindLabel(pages, "ClearingOwner");
+            var anchor = FindLabel(reference, "ClearingOwner");
+            var frame = FindLabel(pages, "BlockingInk");
+            TestAssert.Equal(1, blocked.Page);
+            TestAssert.Equal(1, frame.Page);
+            TestAssert.True(Math.Abs(frame.Y - anchor.Y) < 2d && Math.Abs(frame.X - 156d) < 1d,
+                "The frame must stay at the original paragraph anchor after its owner clears the wrap.");
+            TestAssert.Equal(anchor.X, blocked.X);
+            string content = pages.Single().Content;
+            Match clip = Regex.Matches(content, @"(?m)^156 (?<bottom>[-\d.]+) 120 [\d.]+ re W n").Single();
+            double bottom = double.Parse(clip.Groups["bottom"].Value, CultureInfo.InvariantCulture);
+            TestAssert.True(bottom - blocked.Y > 6d,
+                "Even the short owner that could fit beside the frame must begin below its clip.");
+            TestAssert.Equal(FindLabel(reference, "SideOwner"), FindLabel(pages, "SideOwner"));
+            TestAssert.Equal(FindLabel(reference, "SideTail"), FindLabel(pages, "SideTail"));
+            var side = FindLabel(pages, "SideInk");
+            var sideOwner = FindLabel(pages, "SideOwner");
+            TestAssert.True(sideOwner.X - side.X > 120d && Math.Abs(sideOwner.Y - side.Y) < 2d,
+                "The earlier frame must still paint beside its own paragraph.");
         }
     }
 

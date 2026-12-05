@@ -56,6 +56,7 @@ internal sealed record DocxFloatingDrawing(
     public IReadOnlyList<DocxBodyElement> TextBoxBodyElements { get; init; } = [];
     public bool UsesTextBoxShapeAutoFit { get; init; }
     public bool IsLegacyParagraphFrame { get; init; }
+    public bool IsLegacyTopAndBottomFrame => IsLegacyParagraphFrame && WrapKind == DocxFloatingWrapKind.TopAndBottom;
     public (RgbColor Color, double Alpha)? TextBoxBackingFill { get; init; }
     // SourceBlockIndex identifies the authored source. Layout uses the block
     // published after filtering, splitting and joining.

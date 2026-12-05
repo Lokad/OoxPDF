@@ -80,10 +80,11 @@ internal sealed partial class DocxReader
 
     private static DocxFloatingDrawing? ReadLegacyParagraphFrame(XElement frame, XElement? border)
     {
-        // A paragraph-relative square-wrap frame. Fixed heights use the authored
+        // A paragraph-relative frame. Fixed heights use the authored
         // viewport, with the same ink and page-ownership checks as measured frames.
         string? horizontalReference = ReadToken(frame, "hAnchor");
         string? align = ReadToken(frame, "xAlign");
+        string? wrap = ReadToken(frame, "wrap");
         string? heightRule = ReadToken(frame, "hRule");
         int? height = ReadFrameTwips(frame, "h");
         int? x = ReadFrameTwips(frame, "x");
@@ -99,7 +100,7 @@ internal sealed partial class DocxReader
             (heightRule == "exact" ? height is not > 0 :
                 frame.Attribute(WordprocessingNamespace + "h") is not null && height != 0) ||
             horizontalReference is not ("margin" or "page") || ReadToken(frame, "vAnchor") != "text" ||
-            ReadToken(frame, "wrap") != "around" ||
+            wrap is not ("around" or "notBeside") ||
             align is not (null or "left" or "center" or "right" or "inside" or "outside") ||
             align is null && x is null ||
             frame.Attribute(WordprocessingNamespace + "x") is not null && x is null ||
@@ -123,7 +124,8 @@ internal sealed partial class DocxReader
             HorizontalRelativeFromValue: horizontalReference, HorizontalAlignValue: align,
             HorizontalOffsetValue: x is int offset ? ToOffsetEmus(offset) : null,
             VerticalRelativeFromValue: "paragraph", VerticalAlignValue: null, VerticalOffsetValue: ToOffsetEmus(y ?? 0),
-            WrapKind: DocxFloatingWrapKind.Square, WrapTextValue: "bothSides", ImageRelationshipId: null, Image: null,
+            WrapKind: wrap == "around" ? DocxFloatingWrapKind.Square : DocxFloatingWrapKind.TopAndBottom,
+            WrapTextValue: wrap == "around" ? "bothSides" : null, ImageRelationshipId: null, Image: null,
             SourceParagraphIndex: null, SourceBlockIndex: null,
             TextBoxInsetLeftValue: inset, TextBoxInsetTopValue: inset, TextBoxInsetRightValue: inset, TextBoxInsetBottomValue: inset,
             TextBoxStrokeWidthEmuValue: strokeEmus.ToString(CultureInfo.InvariantCulture), TextBoxStrokeColorHex: strokeColor)
