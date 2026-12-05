@@ -146,6 +146,35 @@ internal static class OoxMissingFontTests
         TestAssert.Contains("U+4E2D", missing.Message);
     }
 
+    public static void DocxMissingEastAsianGlyphUsesAvailableFallbackFace()
+    {
+        const char bracket = '\uFF5F';
+        var fallback = OpenTypeFont.Load(TestFontBuilder.CreateFontWithFamilyNames((0x0409, "MS Mincho")));
+        var mappings = new Dictionary<ushort, int> { [fallback.MapCodePoint('(')] = bracket, [fallback.MapCodePoint('A')] = 0x0100 };
+        TestAssert.True(OpenTypeFontSubsetter.TryCreate(fallback, mappings, default, out var subset, out var reason),
+            reason ?? "Expected a font that covers both fallback probes.");
+        var resolver = new FontTests.FamilyFontResolver(new Dictionary<string, byte[]>
+        {
+            ["Arial"] = TestFontBuilder.CreateFontWithFamilyNames((0x0409, "Arial")),
+            ["MS Mincho"] = subset!.Bytes
+        }, "Arial");
+        using var input = File.OpenRead(WritePageBreakDocx($"A{bracket}B", "A\u0100B", "Covered"));
+        using var package = OoxPackage.Open(input, default);
+        var document = new DocxReader().Read(package, null, default, OoxPdfDocxMarkupMode.Final);
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        var pages = new DocxRenderer(resolver, OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
+        TestAssert.Equal(3, pages.Length);
+        var covered = DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[0], usePageCoordinates: true, honorActualText: false);
+        TestAssert.Equal($"A{bracket}B", string.Concat(covered.Select(show => show.Text)).Trim());
+        TestAssert.Equal("MS Mincho", covered.Single(show => show.Text == bracket.ToString()).Font.Font.FamilyName);
+        var uncovered = DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[1], usePageCoordinates: true, honorActualText: false);
+        TestAssert.Equal("A?B", string.Concat(uncovered.Select(show => show.Text)).Trim());
+        OoxPdfDiagnostic missing = diagnostics.Single(diagnostic => diagnostic.Id == "FONT_MISSING_GLYPHS");
+        TestAssert.Contains("U+0100", missing.Message);
+        TestAssert.DoesNotContain("U+FF5F", missing.Message);
+    }
+
     // Unresolvable runes retain a fallback advance and a diagnosed question mark
     // instead of disappearing or overlapping the following text.
     public static void UnresolvableRunesSubstituteQuestionMark()

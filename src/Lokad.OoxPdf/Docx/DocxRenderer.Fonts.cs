@@ -440,7 +440,9 @@ internal sealed partial class DocxRenderer
 
             var fonts = new List<OpenTypeFont>();
             var resolutions = new List<FontFaceResolution>();
-            foreach (FontFaceResolution candidate in DocxFontFallbackRules.ResolveCandidateResolutions(fontResolver, resolved.Run, resolved.ResolvedFamily, primaryResource.Resolution, documentFallback))
+            bool includeEastAsian = DocxFontFallbackRules.NeedsEastAsianFallback(coverageText, primaryFont, cancellationToken);
+            foreach (FontFaceResolution candidate in DocxFontFallbackRules.ResolveCandidateResolutions(fontResolver,
+                resolved.Run, resolved.ResolvedFamily, primaryResource.Resolution, documentFallback, includeEastAsian))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 OpenTypeFont? candidateFont = fonts.Count == 0 ? primaryFont : await LoadFontAsync(candidate, fontCache, cancellationToken).ConfigureAwait(false);

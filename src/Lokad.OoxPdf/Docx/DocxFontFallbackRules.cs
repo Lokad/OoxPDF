@@ -1,3 +1,4 @@
+using System.Text;
 using Lokad.OoxPdf.Fonts;
 
 namespace Lokad.OoxPdf.Docx;
@@ -50,31 +51,38 @@ internal static class DocxFontFallbackRules
         "Arial"
     ];
 
-    public static IReadOnlyList<string> PerCharacterFallbackFamilies(string? primaryFamily)
+    private static readonly string[] EastAsianFallbackOrder =
+    [
+        "MS Mincho",
+        "MS Gothic",
+        "Microsoft YaHei",
+        "WenQuanYi Zen Hei",
+        "IPAGothic"
+    ];
+
+    internal static bool NeedsEastAsianFallback(string text, OpenTypeFont primary, CancellationToken cancellationToken)
     {
-        var families = new List<string>();
-        foreach (string family in PerCharacterFallbackOrder)
+        foreach (Rune rune in text.EnumerateRunes())
         {
-            if (!string.Equals(family, primaryFamily, StringComparison.OrdinalIgnoreCase))
-            {
-                families.Add(family);
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (DocxScriptClassifier.IsEastAsianRune(rune.Value) && primary.MapCodePoint(rune.Value) == 0)
+                return true;
         }
-        return families;
+        return false;
     }
 
-    public static IReadOnlyList<FontFaceResolution> ResolveCandidateResolutions(IFontResolver fontResolver, DocxTextRun? run, string? primaryFamily, FontFaceResolution primaryResolution, FontFaceResolution? documentFallback)
+    public static IReadOnlyList<FontFaceResolution> ResolveCandidateResolutions(IFontResolver fontResolver, DocxTextRun? run,
+        string? primaryFamily, FontFaceResolution primaryResolution, FontFaceResolution? documentFallback, bool includeEastAsian)
     {
         var resolutions = new List<FontFaceResolution> { primaryResolution };
         bool bold = run is not null && run.Bold;
         bool italic = run is not null && run.Italic;
-        foreach (string family in PerCharacterFallbackFamilies(primaryFamily))
+        foreach (string family in PerCharacterFallbackOrder)
+            AddFamily(family);
+        if (includeEastAsian)
         {
-            FontFaceResolution candidate = fontResolver.Resolve(new FontRequest(family, bold, italic));
-            if (!ContainsResolution(resolutions, candidate))
-            {
-                resolutions.Add(candidate);
-            }
+            foreach (string family in EastAsianFallbackOrder)
+                AddFamily(family);
         }
 
         if (documentFallback is not null && !ContainsResolution(resolutions, documentFallback))
@@ -83,6 +91,14 @@ internal static class DocxFontFallbackRules
         }
 
         return resolutions;
+
+        void AddFamily(string family)
+        {
+            if (family.Equals(primaryFamily, StringComparison.OrdinalIgnoreCase)) return;
+            FontFaceResolution candidate = fontResolver.Resolve(new FontRequest(family, bold, italic));
+            if (!ContainsResolution(resolutions, candidate))
+                resolutions.Add(candidate);
+        }
     }
 
     private static bool ContainsResolution(IReadOnlyList<FontFaceResolution> resolutions, FontFaceResolution candidate)

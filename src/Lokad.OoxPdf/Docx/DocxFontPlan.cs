@@ -177,8 +177,9 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
     private readonly Dictionary<(string StableId, int FaceIndex), OpenTypeFont?> fonts;
     private readonly IFontResolver? fontResolver;
     private readonly bool resolveSourceAdvances;
-    private readonly Dictionary<(string StableId, int FaceIndex, string? PrimaryFamily, bool Bold, bool Italic), IReadOnlyList<OpenTypeFont?>> candidateChains = new();
+    private readonly Dictionary<(string StableId, int FaceIndex, string? PrimaryFamily, bool Bold, bool Italic, bool EastAsian), IReadOnlyList<OpenTypeFont?>> candidateChains = new();
     private readonly Dictionary<DocxTextRun, DocxResolvedRunTypeface> runsByReference = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<DocxTextRun> eastAsianFallbackRuns = new(ReferenceEqualityComparer.Instance);
 
     private DocxFontPlanTextMeasurer(DocxFontPlan plan, FontFaceResolution? fallbackResolution, CancellationToken cancellationToken, IFontResolver? fontResolver = null, Dictionary<(string StableId, int FaceIndex), OpenTypeFont?>? sharedFonts = null, bool resolveSourceAdvances = false)
     {
@@ -209,9 +210,14 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
             cancellationToken.ThrowIfCancellationRequested();
             if ((run.Resolution ?? fallbackResolution) is not { } resolution) continue;
             OpenTypeFont? font = await result.PrepareFontAsync(resolution).ConfigureAwait(false);
-            if (font is not null && !FontCoverageFallback.IsFullyCovered(
-                DocxFieldText.FontCoverageText(run.Run, plan.SectionNumberGlyphs), font, cancellationToken))
-                _ = await result.PrepareCandidateFontsAsync(run.Run, run, resolution, font).ConfigureAwait(false);
+            if (font is null) continue;
+            string coverageText = DocxFieldText.FontCoverageText(run.Run, plan.SectionNumberGlyphs);
+            if (!FontCoverageFallback.IsFullyCovered(coverageText, font, cancellationToken))
+            {
+                bool includeEastAsian = DocxFontFallbackRules.NeedsEastAsianFallback(coverageText, font, cancellationToken);
+                if (includeEastAsian) result.eastAsianFallbackRuns.Add(run.Run);
+                _ = await result.PrepareCandidateFontsAsync(run.Run, run, resolution, font, includeEastAsian).ConfigureAwait(false);
+            }
         }
         if (fallbackResolution is not null)
             _ = await result.PrepareFontAsync(fallbackResolution).ConfigureAwait(false);
@@ -412,14 +418,16 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
         DocxResolvedRunTypeface? resolved, FontFaceResolution resolution)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var key = GetCandidateChainKey(run, resolved, resolution);
+        bool includeEastAsian = resolved is not null && eastAsianFallbackRuns.Contains(resolved.Run);
+        var key = GetCandidateChainKey(run, resolved, resolution, includeEastAsian);
         return candidateChains.TryGetValue(key, out var chain) ? chain
             : throw new InvalidOperationException("Fallback fonts must be prepared before text measurement.");
     }
 
-    private async ValueTask<IReadOnlyList<OpenTypeFont?>> PrepareCandidateFontsAsync(DocxTextRun? run, DocxResolvedRunTypeface? resolved, FontFaceResolution resolution, OpenTypeFont primary)
+    private async ValueTask<IReadOnlyList<OpenTypeFont?>> PrepareCandidateFontsAsync(DocxTextRun? run,
+        DocxResolvedRunTypeface? resolved, FontFaceResolution resolution, OpenTypeFont primary, bool includeEastAsian)
     {
-        var key = GetCandidateChainKey(run, resolved, resolution);
+        var key = GetCandidateChainKey(run, resolved, resolution, includeEastAsian);
         if (candidateChains.TryGetValue(key, out IReadOnlyList<OpenTypeFont?>? cached))
         {
             return cached;
@@ -432,11 +440,13 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
         }
         else
         {
-            foreach (FontFaceResolution candidate in DocxFontFallbackRules.ResolveCandidateResolutions(fontResolver, run, key.PrimaryFamily, resolution, fallbackResolution))
+            foreach (FontFaceResolution candidate in DocxFontFallbackRules.ResolveCandidateResolutions(fontResolver,
+                run, key.PrimaryFamily, resolution, fallbackResolution, includeEastAsian))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 OpenTypeFont? candidateFont = candidates.Count == 0 ? primary : await PrepareFontAsync(candidate).ConfigureAwait(false);
-                if (candidateFont is not null && !candidates.Contains(candidateFont))
+                if (candidateFont is not null && (candidates.Count == 0 || candidateFont.HasTrueTypeOutlines) &&
+                    !candidates.Contains(candidateFont))
                 {
                     candidates.Add(candidateFont);
                 }
@@ -448,9 +458,9 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
         return chain;
     }
 
-    private static (string StableId, int FaceIndex, string? PrimaryFamily, bool Bold, bool Italic) GetCandidateChainKey(
-        DocxTextRun? run, DocxResolvedRunTypeface? resolved, FontFaceResolution resolution) =>
-        (resolution.Source.StableId, resolution.FontFaceIndex, resolved?.ResolvedFamily, run?.Bold == true, run?.Italic == true);
+    private static (string StableId, int FaceIndex, string? PrimaryFamily, bool Bold, bool Italic, bool EastAsian) GetCandidateChainKey(
+        DocxTextRun? run, DocxResolvedRunTypeface? resolved, FontFaceResolution resolution, bool includeEastAsian) =>
+        (resolution.Source.StableId, resolution.FontFaceIndex, resolved?.ResolvedFamily, run?.Bold == true, run?.Italic == true, includeEastAsian);
 
     private DocxResolvedRunTypeface? ResolveRun(DocxTextRun? run)
     {
