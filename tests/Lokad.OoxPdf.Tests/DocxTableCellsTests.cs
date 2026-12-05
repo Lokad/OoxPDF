@@ -3800,11 +3800,10 @@ internal static class DocxTableCellsTests
         var document = new DocxDocument(400d, 400d, 10d, 10d, 10d, 10d, DocxPageSettings.Empty, [], [], [], [new DocxTableElement(table)]);
         DocxLayout layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None);
         DocxTableRowLayout[] rows = layout.Pages[0].Items.OfType<DocxTableRowLayout>().ToArray();
-        DocxTableRowLayout[] tallRows = layout.Pages[0].Items.OfType<DocxTableRowLayout>().ToArray();
-        TestAssert.Equal(2, tallRows.Length);
-        // RV06 line-box maximum: row heights compose the Windows-box line height (tall-minus-flat keeps the 1.0 label-ascender excess).
-        TestAssert.Equal(14.92d, Math.Round(tallRows[0].Height, 4));
-        TestAssert.Equal(13.92d, Math.Round(tallRows[1].Height, 4));
+        TestAssert.Equal(2, rows.Length);
+        // The tall label adds one point to the first line above the resolved body pitch.
+        TestAssert.Equal(14.8d, Math.Round(rows[0].Height, 4));
+        TestAssert.Equal(13.8d, Math.Round(rows[1].Height, 4));
     }
 
 

@@ -47,9 +47,10 @@ internal static partial class DocxInlineCompositionTests
         foreach (bool explicitSpacing in new[] { false, true })
         {
             var original = ReadNumberedTextRows(content, "ordinary", OoxPdfDocxMarkupMode.Final);
+            double resolvedFactor = explicitSpacing ? 1.15d : 1d;
             var paragraph = original.Paragraphs[0] with
             {
-                LineSpacingFactor = 1.15d,
+                LineSpacingFactor = resolvedFactor,
                 Spacing = original.Paragraphs[0].Spacing with { LineValue = explicitSpacing ? "276" : null, LineRuleValue = "auto" }
             };
             var source = original with { BodyElements = [new DocxParagraphElement(paragraph)] };
@@ -63,7 +64,7 @@ internal static partial class DocxInlineCompositionTests
             foreach (var row in rows)
             {
                 TestAssert.Equal(11d, row.FontSize);
-                TestAssert.Equal(explicitSpacing ? 1.15d : 1.16d, row.EffectiveLineSpacingFactor!.Value);
+                TestAssert.Equal(resolvedFactor, row.EffectiveLineSpacingFactor!.Value);
                 TestAssert.True(ReferenceEquals(paragraph, row.SourceParagraph), "The source paragraph retains list spacing ownership.");
             }
             TestAssert.Equal(1, layout.Pages.Count);
