@@ -311,7 +311,7 @@ internal static partial class DocxInlineCompositionTests
             new(math + "dPr", new XElement(math + "begChr"), new XElement(math + "endChr"));
     }
 
-    public static void DocxMathNoBreakBoxPreservesSingleStackedFooterFraction()
+    public static void DocxMathNoBreakBoxesPreserveIndivisibleFractions()
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
@@ -331,18 +331,37 @@ internal static partial class DocxInlineCompositionTests
                 disabled.Diagnostics.SequenceEqual(enabled.Diagnostics),
                 "A box surrounding one stacked fraction preserves the ordinary footer diagnostics in both states.");
 
-            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(string? noBreak)
+            foreach (var (fixture, math, following) in new[]
+            {
+                ("CompositionProbes/fraction-control-stack-24", "x+2y", "After public math table."),
+                ("CompositionProbes/skewed-fraction-control20", "pq⁄", "Following prose.")
+            })
+            {
+                var off = Render("0", fixture, part: null);
+                var on = Render("1", fixture, part: null);
+                var controlPage = off.Pages.Single();
+                TestAssert.Equal(math, ReadFractionControlMath(controlPage));
+                TestAssert.Contains(following, DocxPageFootnoteNumberingTests.DecodeText(controlPage));
+                TestAssert.True(off.Diagnostics.All(item => item.Id != "DOCX_UNSUPPORTED_EQUATION"),
+                    "The disabled control must paint the entire supported fraction, including the skewed slash when present.");
+                AssertMathContentControlPages(off.Pages, on.Pages);
+                TestAssert.True(off.Diagnostics.SequenceEqual(on.Diagnostics),
+                    "Enabling noBreak preserves the complete fraction paint, surrounding prose and diagnostics.");
+            }
+
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(string? noBreak,
+                string fixture = "Composition/composed-static-cell-report", string? part = "word/footer1.xml")
             {
                 var diagnostics = new List<OoxPdfDiagnostic>();
-                var document = ReadMutation("Composition/composed-static-cell-report", mode, false, false, (xml, w, m) =>
+                var document = ReadMutation(fixture, mode, false, false, (xml, w, m) =>
                 {
-                    BindNormalFractionFont(xml, w, m);
+                    if (part is not null) BindNormalFractionFont(xml, w, m);
                     if (noBreak is null) return;
                     var fraction = xml.Descendants(m + "f").First();
                     fraction.ReplaceWith(new XElement(m + "box",
                         new XElement(m + "boxPr", new XElement(m + "noBreak", new XAttribute(m + "val", noBreak))),
                         new XElement(m + "e", new XElement(fraction))));
-                }, partOverride: "word/footer1.xml", diagnosticSink: diagnostics.Add);
+                }, partOverride: part, diagnosticSink: diagnostics.Add);
                 var pages = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
                 return (pages, diagnostics);
             }

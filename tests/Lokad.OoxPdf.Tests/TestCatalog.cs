@@ -127,7 +127,7 @@ internal static class TestCatalog
             or nameof(DocxInlineCompositionTests.DocxOrderedOverwidthPictureRetainsFittingSiblingEquations)
             or nameof(DocxInlineCompositionTests.DocxUnsignedSectionStartsKeepDisplayedFoliosAndStaticOwners)
             or nameof(DocxInlineCompositionTests.DocxSquareWrapKeepsStandaloneDisplayFractionVisible)
-            or nameof(DocxInlineCompositionTests.DocxMathNoBreakBoxPreservesSingleStackedFooterFraction)
+            or nameof(DocxInlineCompositionTests.DocxMathNoBreakBoxesPreserveIndivisibleFractions)
             or nameof(DocxInlineCompositionTests.DocxMathNoBreakBoxPreservesSingleInlineRadical)
             ? "docx-math-portable" : "docx-math", typeof(DocxInlineCompositionTests)),
         .. FromType(name => name is nameof(DocxTableMathTests.DocxWideBodyTableReportsOnlyOffPageEquationRulePaint)

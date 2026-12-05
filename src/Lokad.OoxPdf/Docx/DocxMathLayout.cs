@@ -373,7 +373,7 @@ internal static partial class DocxMathLayout
     private static DocxMathFraction? GetFraction(DocxEquation equation) => GetSupportedFraction(GetSingleSupportedChild(equation));
 
     private static DocxMathFraction? GetSupportedFraction(DocxMathNode? node) =>
-        node is DocxMathFraction { HasUnsupportedProperties: false, TypeValue: null or "bar" or "noBar" or "skw" } fraction
+        node is DocxMathFraction { HasUnsupportedProperties: false } fraction && DocxMathFraction.IsIndivisibleType(fraction.TypeValue)
             ? fraction : null;
 
     public static bool NeedsParentFractionMetrics(DocxEquation equation, IReadOnlyList<DocxMathRunSource> runs,

@@ -131,7 +131,7 @@ internal static partial class DocxMathParser
         if (!items.MoveNext()) return false;
         XElement child = items.Current;
         return !items.MoveNext() && (child.Name == MathNamespace + "rad" ||
-            child.Name == MathNamespace + "f" && (PropertyValue(child.Element(MathNamespace + "fPr"), "type") is null or "bar"));
+            child.Name == MathNamespace + "f" && DocxMathFraction.IsIndivisibleType(PropertyValue(child.Element(MathNamespace + "fPr"), "type")));
     }
 
     private static bool IsVisibleTransparentPhantom(XElement element, CancellationToken token)

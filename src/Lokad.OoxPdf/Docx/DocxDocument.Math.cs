@@ -61,6 +61,8 @@ internal sealed record DocxMathRun(DocxTextRun Text, string? MathStyleValue, str
 }
 internal sealed record DocxMathFraction(DocxMathRow Numerator, DocxMathRow Denominator, string? TypeValue) : DocxMathNode, IDocxMathControl
 {
+    public static bool IsIndivisibleType(string? type) => type is null or "bar" or "noBar" or "skw";
+
     public bool HasUnsupportedProperties { get; init; }
     // Empty arguments still have the authored control's metric/ink purpose.
     public DocxTextRun? ControlText { get; init; }
