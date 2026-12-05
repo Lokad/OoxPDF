@@ -1,3 +1,5 @@
+using Lokad.OoxPdf.Ooxml;
+
 namespace Lokad.OoxPdf.Pptx;
 
 internal static class PptxPresetColors
@@ -5,6 +7,7 @@ internal static class PptxPresetColors
     public static bool TryResolve(string? name, out RgbColor color)
     {
         color = default;
+        name = OoxXml.TrimXmlToken(name);
         if (name is null || name.Equals("rebeccapurple", StringComparison.OrdinalIgnoreCase))
             return false;
 

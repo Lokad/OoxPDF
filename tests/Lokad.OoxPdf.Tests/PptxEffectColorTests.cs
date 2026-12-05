@@ -13,6 +13,7 @@ internal static class PptxEffectColorTests
     {
         (string Preset, string Hex, string Operator)[] swatches =
         [
+            ("red", "FF0000", "1 0 0 rg"),
             ("DKBlue", "00008B", "0 0 0.545 rg"),
             ("ltBlue", "ADD8E6", "0.678 0.847 0.902 rg"),
             ("medPurple", "9370DB", "0.576 0.439 0.859 rg"),
@@ -23,13 +24,16 @@ internal static class PptxEffectColorTests
         ];
         PdfPage numeric = RenderSwatches("srgbClr", swatches.Select(swatch => swatch.Hex));
         PdfPage preset = RenderSwatches("prstClr", swatches.Select(swatch => swatch.Preset));
+        PdfPage padded = RenderSwatches("prstClr", swatches.Select(swatch => $" &#x9;{swatch.Preset}&#xA; "));
         foreach (var swatch in swatches)
             TestAssert.Contains(swatch.Operator, numeric.Content);
         TestAssert.True(numeric.ExtGStates.Any(state => state.FillAlpha == .5d), "Swatches retain their authored opacity.");
         TestAssert.Equal(numeric.Content, preset.Content);
         TestAssert.True(numeric.ExtGStates.SequenceEqual(preset.ExtGStates), "Presets retain the same paint state.");
+        TestAssert.Equal(preset.Content, padded.Content);
+        TestAssert.True(preset.ExtGStates.SequenceEqual(padded.ExtGStates), "XML token padding preserves preset opacity.");
 
-        foreach (string invalid in new[] { "unknown-color", "dkRebeccaPurple", "RebeccaPurple", " dkBlue ", "#00008B", "rgb(0,0,139)" })
+        foreach (string invalid in new[] { "unknown-color", "dkRebeccaPurple", "RebeccaPurple", "\u00A0dkBlue\u00A0", "#00008B", "rgb(0,0,139)" })
             TestAssert.True(!PptxPresetColors.TryResolve(invalid, out _), "Only DrawingML color keywords resolve here: " + invalid);
         TestAssert.True(RgbColor.TryParseCssColor(" RebeccaPurple ", out RgbColor css, out double opacity), "CSS retains its distinct keyword.");
         TestAssert.Equal(new RgbColor(102, 51, 153), css);
