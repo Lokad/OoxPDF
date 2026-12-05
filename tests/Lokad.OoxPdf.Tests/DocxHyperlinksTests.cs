@@ -266,6 +266,7 @@ internal static class DocxHyperlinksTests
     public static void DocxWordCompatibleAllMarkupUsesEmittedAdvanceForFloatingTextBoxHyperlinkAnnotations()
     {
         const string linkText = "LinkedWords";
+        const string linkUri = "https://example.invalid/textbox-word-compatible";
         DocxParagraph textBoxParagraph = new(
             [
                 new DocxTextRun("Before ", 10d, null, false, false, false, null, null),
@@ -285,10 +286,14 @@ internal static class DocxHyperlinksTests
         {
             Hyperlinks =
             [
-                new DocxHyperlinkSpan(null, "https://example.invalid/textbox-word-compatible", "External", null, 1, 1, 1, 1)
+                new DocxHyperlinkSpan(null, linkUri, "External", null, 1, 1, 1, 1)
             ]
         };
-        DocxFloatingDrawing drawing = DocxTests.CreateFloatingTextBoxDrawing([new DocxParagraphElement(textBoxParagraph)]);
+        // The link follows a prefix on the same line, leaving room for both sides of its padded hitbox.
+        var drawing = DocxTests.CreateFloatingTextBoxDrawing([new DocxParagraphElement(textBoxParagraph)]) with
+        {
+            ExtentCxValue = "2032000" // 160 pt
+        };
         DocxDocument document = new(
             612d,
             792d,
@@ -305,17 +310,18 @@ internal static class DocxHyperlinksTests
             MarkupMode = OoxPdfDocxMarkupMode.AllMarkup
         };
         var renderer = new DocxRenderer(
-            fontResolver: null,
+            fontResolver: new PortableRenderingTests.PinnedResolver(),
             markupMode: OoxPdfDocxMarkupMode.AllMarkup,
             markupGeometryMode: OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
 
-        DocxTextEmissionSegmentSnapshot linkSegment = renderer
-            .InspectTextEmission(document)
-            .Lines
-            .Single(line => line.StoryKind == "TextBox" && line.ContainerStoryKind == "Body")
-            .Segments
+        var bodyLines = renderer.InspectTextEmission(document).Lines
+            .Where(line => line.StoryKind == "TextBox" && line.ContainerStoryKind == "Body").ToArray();
+        TestAssert.True(bodyLines.Length == 1, $"The fixture emits one body textbox line, found {bodyLines.Length}.");
+        DocxTextEmissionSegmentSnapshot linkSegment = bodyLines[0].Segments
             .Single(segment => !segment.IsTerminalLineSpace && segment.TextLength == linkText.Length);
-        PdfLinkAnnotation annotation = renderer.RenderPagesAsync(document, null, CancellationToken.None).ToBlockingEnumerable().Single().Annotations.Single();
+        PdfLinkAnnotation annotation = renderer.RenderPagesAsync(document, null, CancellationToken.None)
+            .ToBlockingEnumerable().Single().Annotations.Single();
+        TestAssert.Equal(linkUri, annotation.Uri);
 
         TestAssert.True(
             Math.Abs(annotation.X - (linkSegment.X - (2.2d * 10d / 11d))) < 0.001d,
@@ -324,7 +330,7 @@ internal static class DocxHyperlinksTests
             Math.Abs(annotation.Width - (linkSegment.AdvanceProfile.PlannedEmittedAdvance + 2 * (2.2d * 10d / 11d))) < 0.001d,
             "Word-compatible all-markup floating text-box hyperlink annotations should cover the emitted glyph advance after positioned spacing.");
         TestAssert.True(
-            Math.Abs(annotation.Width - linkSegment.Width) > 0.05d,
+            Math.Abs(linkSegment.AdvanceProfile.PlannedEmittedAdvance - linkSegment.Width) > 0.05d,
             "The regression should exercise a floating text-box link whose emitted advance differs from the layout segment width.");
     }
 
