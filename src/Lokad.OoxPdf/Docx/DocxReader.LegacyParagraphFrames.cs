@@ -80,10 +80,12 @@ internal sealed partial class DocxReader
 
     private static DocxFloatingDrawing? ReadLegacyParagraphFrame(XElement frame, XElement? border)
     {
-        // A measured paragraph-relative square-wrap frame. Exact heights and
-        // other ownership rules keep their ordinary paragraph representation.
+        // A paragraph-relative square-wrap frame. Fixed heights use the authored
+        // viewport, with the same ink and page-ownership checks as measured frames.
         string? horizontalReference = ReadToken(frame, "hAnchor");
         string? align = ReadToken(frame, "xAlign");
+        string? heightRule = ReadToken(frame, "hRule");
+        int? height = ReadFrameTwips(frame, "h");
         int? x = ReadFrameTwips(frame, "x");
         int? y = ReadFrameTwips(frame, "y");
         int? hSpace = ReadFrameTwips(frame, "hSpace");
@@ -93,8 +95,9 @@ internal sealed partial class DocxReader
                 (attribute.Name.Namespace != WordprocessingNamespace || attribute.Name.LocalName is not
                     ("w" or "h" or "hRule" or "hAnchor" or "vAnchor" or "wrap" or "x" or "xAlign" or "y" or "hSpace" or "vSpace"))) ||
             ReadFrameTwips(frame, "w") is not int width || width <= 0 ||
-            ReadToken(frame, "hRule") is not (null or "auto") ||
-            frame.Attribute(WordprocessingNamespace + "h") is not null && ReadFrameTwips(frame, "h") != 0 ||
+            heightRule is not (null or "auto" or "exact") ||
+            (heightRule == "exact" ? height is not > 0 :
+                frame.Attribute(WordprocessingNamespace + "h") is not null && height != 0) ||
             horizontalReference is not ("margin" or "page") || ReadToken(frame, "vAnchor") != "text" ||
             ReadToken(frame, "wrap") != "around" ||
             align is not (null or "left" or "center" or "right" or "inside" or "outside") ||
@@ -107,6 +110,7 @@ internal sealed partial class DocxReader
             return null;
 
         long extent = FrameTwipsToEmus(width) + strokeEmus + 2 * paddingEmus;
+        string? fixedHeight = heightRule == "exact" ? ToOffsetEmus(height!.Value) : null;
         string inset = paddingEmus.ToString(CultureInfo.InvariantCulture);
         string horizontalGap = ToOffsetEmus(hSpace ?? 0);
         string verticalGap = ToOffsetEmus(vSpace ?? 0);
@@ -115,7 +119,7 @@ internal sealed partial class DocxReader
             DistanceLeftValue: horizontalGap, DistanceRightValue: horizontalGap,
             SimplePositionValue: "0", RelativeHeightValue: "0", BehindDocumentValue: "0", LockedValue: null,
             LayoutInCellValue: null, AllowOverlapValue: null,
-            ExtentCxValue: extent.ToString(CultureInfo.InvariantCulture), ExtentCyValue: null,
+            ExtentCxValue: extent.ToString(CultureInfo.InvariantCulture), ExtentCyValue: fixedHeight,
             HorizontalRelativeFromValue: horizontalReference, HorizontalAlignValue: align,
             HorizontalOffsetValue: x is int offset ? ToOffsetEmus(offset) : null,
             VerticalRelativeFromValue: "paragraph", VerticalAlignValue: null, VerticalOffsetValue: ToOffsetEmus(y ?? 0),

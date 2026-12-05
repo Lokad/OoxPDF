@@ -347,13 +347,18 @@ internal sealed partial class DocxRenderer
         double contentTop = placedTop - top;
         double contentWidth = Math.Max(0d, width - left - right);
         double contentHeight = Math.Max(0d, height - top - bottom);
+        // A legacy frame's paragraph insets position the text. Its physical
+        // outline owns the clip, including room for glyph overhang in the insets.
+        var viewport = drawing.IsLegacyParagraphFrame
+            ? (X: placedX, Top: placedTop, Width: width, Height: height)
+            : (X: contentX, Top: contentTop, Width: contentWidth, Height: contentHeight);
         if (FloatingTextBoxEmissionMap.TryCreate(context, pageHeight, out var map))
         {
-            var (clipX, clipY, clipWidth, clipHeight) = map.MapRectangle(contentX, contentTop, contentWidth, contentHeight);
+            var (clipX, clipY, clipWidth, clipHeight) = map.MapRectangle(viewport.X, viewport.Top, viewport.Width, viewport.Height);
             return new(contentX, contentTop, new PdfRectangle(clipX, clipY, clipWidth, clipHeight), map);
         }
 
-        return new(contentX, contentTop, new PdfRectangle(contentX, contentTop - contentHeight, contentWidth, contentHeight), null);
+        return new(contentX, contentTop, new PdfRectangle(viewport.X, viewport.Top - viewport.Height, viewport.Width, viewport.Height), null);
     }
 
     private static void RenderFloatingTextBox(

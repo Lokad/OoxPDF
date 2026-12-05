@@ -657,7 +657,8 @@ internal sealed partial class DocxRenderer
             }
 
             DocxLayout? TryWrap(DocxLayout reference, IReadOnlyDictionary<int, DocxPageWrapBands>? bands,
-                IReadOnlyList<(int Index, bool WrapsOwnLine)> drawings, IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? clearances)
+                IReadOnlyList<(int Index, bool WrapsOwnLine)> drawings, IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? clearances,
+                bool canReflowLegacyAnchors = true)
             {
                 DocxLayout displaced = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
                     first, fontResources.MathEquations, bands, clearances);
@@ -666,8 +667,19 @@ internal sealed partial class DocxRenderer
                     return null;
                 if (bands is null) return displaced;
                 if (!WrapBandsMatchPlacedPages(displaced, markupContext, bands, cancellationToken) ||
-                    KeepAdmittedWrapFrames(reference, displaced, drawings, cancellationToken) is not { } wrapped)
+                    KeepAdmittedWrapFrames(reference, displaced, drawings, cancellationToken) is not { } placement)
                     return null;
+                var (wrapped, reflowedLegacyAnchors) = placement;
+                if (reflowedLegacyAnchors)
+                {
+                    // An earlier exclusion can add lines before a later legacy
+                    // frame on the same page. Confirm the new bands once so
+                    // their paint and the body that wraps around them agree.
+                    if (!canReflowLegacyAnchors || ResolveFloatingWrapBands(document, wrapped, markupContext,
+                            cancellationToken, out var revisedDrawings) is not { } revisedBands ||
+                        !IncludesOriginalBodyBands(drawings, revisedDrawings, cancellationToken)) return null;
+                    return TryWrap(wrapped, revisedBands, revisedDrawings, clearances, canReflowLegacyAnchors: false);
+                }
                 return document.LegacyParagraphFrames.Count == 0 ? wrapped :
                     wrapped with { AdmittedLegacyParagraphFrames = AllLegacyParagraphFramesAdmitted(document, wrapped,
                         drawings, fontResources, markupContext, cancellationToken) };
@@ -880,10 +892,11 @@ internal sealed partial class DocxRenderer
         return true;
     }
 
-    private static DocxLayout? KeepAdmittedWrapFrames(DocxLayout first, DocxLayout displaced,
+    private static (DocxLayout Layout, bool ReflowedLegacyAnchors)? KeepAdmittedWrapFrames(DocxLayout first, DocxLayout displaced,
         IReadOnlyList<(int Index, bool WrapsOwnLine)> affectedDrawings, CancellationToken cancellationToken)
     {
         DocxFloatingDrawingLayout[]? retained = null;
+        bool reflowedLegacyAnchors = false;
         foreach (var (index, wrapsOwnLine) in affectedDrawings)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -894,6 +907,12 @@ internal sealed partial class DocxRenderer
                 original.AnchorColumnIndex != placed.AnchorColumnIndex)
                 return null;
             if (original.PlacedX == placed.PlacedX && original.PlacedTop == placed.PlacedTop) continue;
+
+            if (original.Drawing.IsLegacyParagraphFrame && original.PlacedX == placed.PlacedX && placed.PlacedTop is not null)
+            {
+                reflowedLegacyAnchors = true;
+                continue;
+            }
 
             if (!wrapsOwnLine || original.SourcePositionLine is not { } before || placed.SourcePositionLine is not { } after ||
                 before.SourceBlockIndex != after.SourceBlockIndex || before.SourceParagraphIndex != after.SourceParagraphIndex)
@@ -913,7 +932,7 @@ internal sealed partial class DocxRenderer
                 TextBoxLayout = placed.TextBoxLayout
             };
         }
-        return retained is null ? displaced : displaced with { FloatingDrawings = retained };
+        return (retained is null ? displaced : displaced with { FloatingDrawings = retained }, reflowedLegacyAnchors);
     }
 
     private DocxMarkupContext ResolveEffectiveMarkupContext(DocxDocument document, CancellationToken cancellationToken = default)

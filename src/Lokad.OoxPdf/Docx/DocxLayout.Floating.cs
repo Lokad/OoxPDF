@@ -1297,7 +1297,7 @@ internal sealed partial class DocxLayoutEngine
             horizontalAlign, horizontalOffset);
         DocxRelatedStoryLayout? textBoxLayout = measuredTextBox ?? CreateFloatingTextBoxLayout(
             anchorPageIndex is { } index ? anchorPage?.GetPageNumber(index + 1) ?? new DocxPageNumber(index + 1) : null);
-        if (drawing.IsLegacyParagraphFrame && textBoxLayout is { ContentHeight: > 0d } legacyFrame)
+        if (drawing.IsLegacyParagraphFrame && extentHeight is null && textBoxLayout is { ContentHeight: > 0d } legacyFrame)
         {
             var (_, topInset, _, bottomInset) = ResolveTextBoxContentInsets(drawing);
             extentHeight = legacyFrame.ContentHeight + topInset + bottomInset;

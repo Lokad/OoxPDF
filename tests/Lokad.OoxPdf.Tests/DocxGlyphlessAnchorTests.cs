@@ -1423,36 +1423,133 @@ internal static class DocxGlyphlessAnchorTests
                 "The first frame line must align with the following body's first baseline, and the second must follow inside the frame.");
         }
 
-        static (int Page, double X, double Y) FindLabel(PdfPage[] pages, string label) =>
-            pages.SelectMany((page, index) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
-                    .Where(show => show.Text.Contains(label, StringComparison.Ordinal))
-                    .Select(show => (Page: index + 1, show.X, show.Y)))
-                .Single();
+        PdfPage[] RenderBody(string body, int height, OoxPdfDocxMarkupMode mode, OoxPdfDocxMarkupGeometryMode geometry) =>
+            RenderFrameBody(body, height, resolver, mode, geometry);
+    }
 
-        PdfPage[] RenderBody(string body, int height, OoxPdfDocxMarkupMode mode, OoxPdfDocxMarkupGeometryMode geometry)
+    public static void DocxSingleExactLegacyTextFrameReservesAuthoredWrapHeight()
+    {
+        const string shading = """<w:shd w:val="clear" w:fill="12BFD8"/>""";
+        string prefix = Paragraph("BeforeFrame");
+        string body = Paragraph("FrameOwner") + Paragraph("BetweenLines") +
+            Paragraph("WrapFirst this is the ordinary paragraph with room for all words before WrapLast");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
         {
-            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
-            {
-                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
-                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
-                ["word/document.xml"] = $"""
-                    <w:document xmlns:w="{OoxNamespaces.WordprocessingNamespace}"><w:body>
-                      {body}
-                      <w:sectPr><w:pgSz w:w="12240" w:h="{height}"/>
-                        <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/>
-                      </w:sectPr>
-                    </w:body></w:document>
-                    """
-            });
-            using var package = OoxPackage.Open(input, default);
-            var document = new DocxReader().Read(package, null, default, mode);
-            return new DocxRenderer(resolver, mode, geometry).RenderPagesAsync(document, null, default)
-                .ToBlockingEnumerable().ToArray();
+            PdfPage[] tall = RenderFrameBody(prefix + Frame(1600) + body, 15840, resolver, mode, geometry);
+            PdfPage[] shortFit = RenderFrameBody(prefix + Frame(640) + body, 15840, resolver, mode, geometry);
+            CheckFrame(tall, 80d);
+            CheckFrame(shortFit, 32d);
+            TestAssert.True(FindLabel(tall, "WrapFirst").Y - FindLabel(tall, "WrapLast").Y > 6d,
+                "The empty part of the authored 80pt frame must still restrict body line width.");
+            TestAssert.Equal(FindLabel(shortFit, "WrapFirst").Y, FindLabel(shortFit, "WrapLast").Y);
+
+            PdfPage[] overflow = RenderFrameBody(prefix + Frame(100) + body, 15840, resolver, mode, geometry);
+            PdfPage[] ordinary = RenderFrameBody(prefix + Paragraph("FramedInk", shading) + body, 15840, resolver, mode, geometry);
+            TestAssert.Equal(ordinary.Single().Content, overflow.Single().Content);
+            foreach (string label in new[] { "BeforeFrame", "FramedInk", "FrameOwner", "BetweenLines", "WrapFirst", "WrapLast" })
+                TestAssert.Equal(FindLabel(ordinary, label), FindLabel(overflow, label));
         }
 
-        static string Paragraph(string text, string properties = "", string runProperties = "") =>
-            $"""<w:p><w:pPr>{properties}</w:pPr><w:r>{runProperties}<w:t>{text}</w:t></w:r></w:p>""";
+        static string Frame(int height) => Paragraph("FramedInk", $"""
+            <w:framePr w:w="3000" w:h="{height}" w:hRule="exact" w:hSpace="283" w:wrap="around"
+                       w:vAnchor="text" w:hAnchor="margin" w:xAlign="right" w:y="0"/>
+            {shading}
+            """);
+
+        static void CheckFrame(PdfPage[] pages, double height)
+        {
+            var label = FindLabel(pages, "FramedInk");
+            var owner = FindLabel(pages, "FrameOwner");
+            TestAssert.True(label.Page == 1 && owner.Page == 1 && label.X - owner.X > 180d &&
+                Math.Abs(label.Y - owner.Y) < 2d, "The single frame must align with its following paragraph on the right.");
+            string content = pages.Single().Content;
+            Match clip = Regex.Matches(content, @"(?m)^(?<rectangle>(?<x>[-\d.]+) [-\d.]+ (?<width>[-\d.]+) (?<height>[-\d.]+)) re W n")
+                .Single(match => Math.Abs(Coordinate(match, "x") - label.X) < 1d &&
+                    Math.Abs(Coordinate(match, "width") - 150d) < .01d && Math.Abs(Coordinate(match, "height") - height) < .01d);
+            string color = $"{PdfDocumentWriter.FormatColor(0x12)} {PdfDocumentWriter.FormatColor(0xBF)} {PdfDocumentWriter.FormatColor(0xD8)} rg";
+            Match fill = Regex.Match(content, $"(?m)^{Regex.Escape(color)}\\r?\\n{Regex.Escape(clip.Groups["rectangle"].Value)} re f\\r?$");
+            TestAssert.True(fill.Success && fill.Index < clip.Index,
+                "The authored shading must fill the full frame rectangle before its text is clipped and painted.");
+
+            static double Coordinate(Match match, string name) =>
+                double.Parse(match.Groups[name].Value, CultureInfo.InvariantCulture);
+        }
     }
+
+    public static void DocxLegacyFrameWrapKeepsLaterFrameWithDisplacedOwner()
+    {
+        const string leftFrame = """
+            <w:framePr w:w="3000" w:h="1600" w:hRule="exact" w:hSpace="283" w:wrap="around"
+                       w:vAnchor="text" w:hAnchor="margin" w:xAlign="left" w:y="0"/>
+            """;
+        const string rightFrame = """
+            <w:framePr w:w="2800" w:hSpace="283" w:wrap="around"
+                       w:vAnchor="text" w:hAnchor="margin" w:xAlign="right" w:y="0"/>
+            """;
+        string prefix = Paragraph("BeforeBothFrames");
+        string firstOwner = Paragraph("FirstOwner this is the ordinary paragraph with room for all words before FirstTail");
+        string between = string.Concat(Enumerable.Range(1, 4).Select(i => Paragraph($"Between frames {i}")));
+        string later = between + Paragraph("RightAlpha", rightFrame) + Paragraph("RightBeta", rightFrame) +
+            Paragraph("SecondOwner");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var pages = RenderFrameBody(prefix + Paragraph("LeftInk", leftFrame) + firstOwner + later,
+                15840, resolver, mode, geometry);
+            var laterOnly = RenderFrameBody(prefix + firstOwner + later, 15840, resolver, mode, geometry);
+            var left = FindLabel(pages, "LeftInk");
+            var first = FindLabel(pages, "FirstOwner");
+            var right = FindLabel(pages, "RightAlpha");
+            var second = FindLabel(pages, "SecondOwner");
+
+            TestAssert.True(first.X - left.X > 120d && Math.Abs(first.Y - left.Y) < 2d &&
+                first.Y - FindLabel(pages, "FirstTail").Y > 6d,
+                "The first frame must add a wrapped line beside its left frame.");
+            TestAssert.True(FindLabel(laterOnly, "SecondOwner").Y - second.Y > 6d,
+                "The first frame's added body line must displace the second owner on the same page.");
+            TestAssert.True(right.X - second.X > 180d && Math.Abs(right.Y - second.Y) < 2d &&
+                right.Y - FindLabel(pages, "RightBeta").Y > 6d,
+                "Both right-frame labels must paint with the displaced owner.");
+
+            string content = pages.Single().Content;
+            TestAssert.True(Regex.IsMatch(content, @"(?m)^[-\d.]+ [-\d.]+ 150 80 re W n") &&
+                Regex.IsMatch(content, @"(?m)^[-\d.]+ [-\d.]+ 140 [\d.]+ re W n"),
+                "Both the left exact frame and the later measured frame must emit their clips.");
+            TestAssert.Equal(1, laterOnly.Length);
+        }
+    }
+
+    private static (int Page, double X, double Y) FindLabel(PdfPage[] pages, string label) =>
+        pages.SelectMany((page, index) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                .Where(show => show.Text.Contains(label, StringComparison.Ordinal))
+                .Select(show => (Page: index + 1, show.X, show.Y)))
+            .Single();
+
+    private static PdfPage[] RenderFrameBody(string body, int height, IFontResolver resolver, OoxPdfDocxMarkupMode mode,
+        OoxPdfDocxMarkupGeometryMode geometry)
+    {
+        using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+        {
+            ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+            ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+            ["word/document.xml"] = $"""
+                <w:document xmlns:w="{OoxNamespaces.WordprocessingNamespace}"><w:body>
+                  {body}
+                  <w:sectPr><w:pgSz w:w="12240" w:h="{height}"/>
+                    <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/>
+                  </w:sectPr>
+                </w:body></w:document>
+                """
+        });
+        using var package = OoxPackage.Open(input, default);
+        var document = new DocxReader().Read(package, null, default, mode);
+        return new DocxRenderer(resolver, mode, geometry).RenderPagesAsync(document, null, default)
+            .ToBlockingEnumerable().ToArray();
+    }
+
+    private static string Paragraph(string text, string properties = "", string runProperties = "") =>
+        $"""<w:p><w:pPr>{properties}</w:pPr><w:r>{runProperties}<w:t>{text}</w:t></w:r></w:p>""";
 
     public static void DocxFloatingWrapClearsTableWhenPictureReachesBottomMargin()
     {

@@ -24,7 +24,17 @@ internal sealed partial class DocxRenderer
             Array.Copy(body, group.FirstMemberBlock, members, 0, group.MemberCount);
             // Leave the source slots in place for drawings, sections and links.
             Array.Fill(body, DocxFramedParagraphSlot.Instance, group.FirstMemberBlock, group.MemberCount);
-            drawings.Add(group.Drawing with { TextBoxBodyElements = members });
+            var drawing = group.Drawing;
+            if (drawing.ExtentCyValue is not null && members is [DocxParagraphElement
+                { Paragraph: { Shading: { } shading } paragraph }] &&
+                TryResolveShadingColor(shading.FillHex, shading.Value, shading.ColorHex, out var color))
+            {
+                // In a fixed single-paragraph frame the fill covers the whole
+                // box, including the space below the last line.
+                drawing = drawing with { TextBoxBackingFill = (color, 1d) };
+                members[0] = new DocxParagraphElement(paragraph with { Shading = null });
+            }
+            drawings.Add(drawing with { TextBoxBodyElements = members });
             selected.Add(group);
         }
         return body is null ? document : document with
