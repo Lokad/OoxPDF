@@ -1811,7 +1811,8 @@ internal sealed partial class DocxLayoutEngine
         var boundaryMinimumRowHeights = new double[table.Rows.Count];
         HashSet<int>? oversizedKeptRows = null;
         var mergeSpans = adjustAlignedMinimumMargins && alignedMinimumAvailableHeight is not null && textMeasurer is not null
-            ? FindCompleteMergeSpans(table, mathEquations, cancellationToken) : [];
+            ? FindCompleteMergeSpans(table, mathEquations, cancellationToken,
+                allowCenteredSource: allowAutomaticMinimumGridPlacement && paragraphSpacingScale == 1d && !table.HasFloatingPosition) : [];
         var unexpandedRowHeights = mergeSpans.Count == 0 ? [] : new double[table.Rows.Count];
         bool allowDeclaredTopMargins = allowAutomaticMinimumGridPlacement &&
             IsEligibleDeclaredTopContentTable(table, textMeasurer, paragraphSpacingScale);
@@ -3666,9 +3667,12 @@ internal sealed partial class DocxLayoutEngine
             // row is consumed once. Continuations retain the visual cell for
             // shading/borders, without resetting that source at another origin.
             bool ownsMergeSource = cell.IsVerticalMergeRestart && FragmentCount == 1;
+            bool usesCenteredSpan = FragmentCount == 1 && contentCell.VerticalAlignment == DocxTableCellVerticalAlignment.Center &&
+                tableContext.AdmittedMergeSpanHeights.ContainsKey(contentCell) &&
+                (ownsMergeSource || verticalMergeOwner is { CoveredBottom: not null });
             bool admittedMergeSource = (verticalMergeOwner is not null || ownsMergeSource) &&
                 (cellTextLines.Count != 0 || cellPlacedImages.Count != 0) &&
-                IsStaticTopAlignedMergeSource(contentCell) &&
+                (usesCenteredSpan || IsStaticTopAlignedMergeSource(contentCell)) &&
                 cellPlacedBoxes.Count == 0 &&
                 HasAdmittedMergeSourceFrame(table, tableContext, contentCell, verticalMergeOwner?.RowIndex ?? rowIndex,
                     rowHeights, cellTextLines, cellPlacedImages, contentY + contentHeight);

@@ -50,6 +50,60 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxInlineCompositionCenteredMergeUsesCoveredMinimumRow()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            const OoxPdfDocxMarkupGeometryMode geometry = OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout;
+            var centered = Read("center", "");
+            var top = Read("top", "");
+            var engine = new DocxLayoutEngine(geometry);
+            var expectedRows = Rows(top);
+            var actualRows = Rows(centered);
+            TestAssert.Equal(2, actualRows.Length);
+            TestAssert.True(actualRows.Zip(expectedRows).All(pair => Math.Abs(pair.First.Height - pair.Second.Height) < .001d),
+                $"Centering retains independent floors: {string.Join(",", actualRows.Select(row => row.Height))} vs {string.Join(",", expectedRows.Select(row => row.Height))}.");
+            TestAssert.True(actualRows[0].Height < actualRows[1].Height &&
+                actualRows[1].Height >= 144d && actualRows[0].Table.AdmittedMergeSpanHeights.Count == 1,
+                "The automatic restart does not reserve the centered source's total height a second time.");
+            TestAssert.Equal(0, Rows(Read("center", null))[0].Table.AdmittedMergeSpanHeights.Count);
+            TestAssert.Equal(0, Rows(Read("center", "exact"))[0].Table.AdmittedMergeSpanHeights.Count);
+
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
+            var (topY, topSide, topText) = Paint(top);
+            var (centerY, centerSide, centeredText) = Paint(centered);
+            TestAssert.True(centerY < topY - 1d && Math.Abs(centerSide - topSide) < .001d,
+                $"The renderer centers the merged content while its independent side cell retains its own baseline. Top and center y values {topY}/{centerY}; side values {topSide}/{centerSide}.");
+            TestAssert.Equal(topText, centeredText);
+
+            DocxTableRowLayout[] Rows(DocxDocument source) => engine.Create(source, new DocxTests.FamilyWidthTextMeasurer(), default)
+                .Pages.SelectMany(page => page.Items.OfType<DocxTableRowLayout>()).ToArray();
+
+            (double MergeY, double SideY, string Text) Paint(DocxDocument source)
+            {
+                var page = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true);
+                string text = string.Concat(shows.Select(show => show.Text));
+                TestAssert.Equal(1, text.Split("Public merged prose", StringSplitOptions.None).Length - 1);
+                var merged = shows.First(show => show.Text.StartsWith("Public merged prose", StringComparison.Ordinal));
+                return (merged.Y, shows.Single(show => show.Text == "Side row 1.").Y, text);
+            }
+
+            DocxDocument Read(string alignment, string? coveredHeightRule) =>
+                ReadMutation("CompositionProbes/merge-row-floor-wrap-run", mode, false, false,
+                    (xml, w, _) =>
+                    {
+                        var rows = xml.Root!.Element(w + "body")!.Element(w + "tbl")!.Elements(w + "tr").ToArray();
+                        var cell = rows[0].Element(w + "tc")!;
+                        cell.Element(w + "tcPr")!.Element(w + "vAlign")!.SetAttributeValue(w + "val", alignment);
+                        if (coveredHeightRule is not null)
+                            rows[1].AddFirst(new XElement(w + "trPr", new XElement(w + "trHeight",
+                                new XAttribute(w + "val", 2880),
+                                coveredHeightRule.Length == 0 ? null : new XAttribute(w + "hRule", coveredHeightRule))));
+                    });
+        }
+    }
+
     public static void DocxInlineCompositionMergedSourceRowFloorsMatchIndependentWord()
     {
         if (!OperatingSystem.IsWindows()) TestAssert.Skip("Independent merged-source flow requires installed Windows fonts.");

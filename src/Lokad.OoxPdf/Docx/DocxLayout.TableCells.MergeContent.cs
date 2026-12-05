@@ -20,10 +20,12 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static bool IsStaticTopAlignedMergeSource(DocxTableCell cell) =>
-        DocxFieldText.GetDependencies(DocxTableCellContent.GetBodyElements(cell)) == DocxCounterDependencies.None &&
-        DocxTableCellContent.GetBodyElements(cell).All(element => element is DocxParagraphElement) &&
-        (string.IsNullOrEmpty(cell.VerticalAlignmentValue) ||
+        IsStaticMergeSource(cell) && (string.IsNullOrEmpty(cell.VerticalAlignmentValue) ||
             string.Equals(cell.VerticalAlignmentValue, "top", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsStaticMergeSource(DocxTableCell cell) =>
+        DocxFieldText.GetDependencies(DocxTableCellContent.GetBodyElements(cell)) == DocxCounterDependencies.None &&
+        DocxTableCellContent.GetBodyElements(cell).All(element => element is DocxParagraphElement);
 
     private static void ProjectNestedMergeFragments(IList<DocxTableRowLayout> rows, double fragmentBottom, CancellationToken token)
     {
@@ -216,7 +218,8 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static Dictionary<DocxTableCell, MeasuredMergeSpan> FindCompleteMergeSpans(
-        DocxTable table, IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? math, CancellationToken token)
+        DocxTable table, IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? math, CancellationToken token,
+        bool allowCenteredSource)
     {
         var result = new Dictionary<DocxTableCell, MeasuredMergeSpan>(ReferenceEqualityComparer.Instance);
         if (!table.Rows.Any(row => row.Cells.Any(cell => cell.IsVerticalMergeRestart))) return result;
@@ -237,12 +240,16 @@ internal sealed partial class DocxLayoutEngine
             int gridColumn = table.Rows[first].GridBefore;
             foreach (var cell in table.Rows[first].Cells)
             {
-                if (cell.IsVerticalMergeRestart && IsStaticTopAlignedMergeSource(cell) &&
+                bool centered = cell.IsVerticalMergeRestart && allowCenteredSource &&
+                    cell.VerticalAlignment == DocxTableCellVerticalAlignment.Center &&
+                    IsStaticMergeSource(cell) && cell.Paragraphs.All(DocxPlainBodyFrame.HasPlainTextContent);
+                if (cell.IsVerticalMergeRestart && (centered || IsStaticTopAlignedMergeSource(cell)) &&
                     DocxMathParagraphPolicy.HasSupportedCellContentProperties(cell) &&
                     cell.Paragraphs.All(paragraph => paragraph.InlineTextBoxes.Count == 0) &&
                     cell.Paragraphs.SelectMany(p => p.Equations).All(equation => math?.ContainsKey(equation) == true))
                 {
                     int last = first;
+                    bool hasCoveredMinimum = false;
                     for (int next = first + 1; next < table.Rows.Count; next++)
                     {
                         token.ThrowIfCancellationRequested();
@@ -253,8 +260,13 @@ internal sealed partial class DocxLayoutEngine
                             p.Equations.Count != 0 || p.Images.Count != 0 || p.InlineTextBoxes.Count != 0))
                         { last = first; break; }
                         last = next;
+                        var covered = table.Rows[next];
+                        hasCoveredMinimum |= HasMinimumTableRowHeight(covered.HeightPoints, covered.HeightRuleValue);
                     }
-                    if (last > first) result.Add(cell, new(cell, first, last));
+                    // A centered restart still borrows authored
+                    // continuation height as part of its complete cell. Keep
+                    // automatic-only centered spans on their existing path.
+                    if (last > first && (!centered || hasCoveredMinimum)) result.Add(cell, new(cell, first, last));
                 }
                 gridColumn += Math.Max(1, cell.GridSpan);
             }
