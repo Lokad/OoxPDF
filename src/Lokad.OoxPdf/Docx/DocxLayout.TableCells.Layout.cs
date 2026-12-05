@@ -19,15 +19,18 @@ internal sealed partial class DocxLayoutEngine
         DocxInlineImage image, double availableWidth, DocxTableCellLayoutContext context)
     {
         double scale = context.ParagraphSpacingScale;
-        double authoredWidth = image.WidthPoints * scale;
         // A nested percentage track can clip an authored picture that fits in
         // the parent cell. The track does not scale its paint or row advance.
-        if (context.ParentCellContentWidth is { } parentWidth && authoredWidth <= parentWidth &&
-            IsStandaloneAuthoredCellPicture(paragraph, image))
-            return (authoredWidth, image.HeightPoints * scale);
+        if (KeepsAuthoredNestedCellPictureExtent(paragraph, image, context))
+            return (image.WidthPoints * scale, image.HeightPoints * scale);
 
         return ResolveInlineImageSize(image, availableWidth, scale);
     }
+
+    private static bool KeepsAuthoredNestedCellPictureExtent(DocxParagraph paragraph, DocxInlineImage image,
+        DocxTableCellLayoutContext context) =>
+        context.ParentCellContentWidth is { } parentWidth && image.WidthPoints * context.ParagraphSpacingScale <= parentWidth &&
+        IsStandaloneAuthoredCellPicture(paragraph, image);
 
     private static bool IsStandaloneAuthoredCellPicture(DocxParagraph paragraph, DocxInlineImage image) =>
         image.SourceRunIndex >= 0 && paragraph is { Images.Count: 1, InlineTextBoxes.Count: 0,

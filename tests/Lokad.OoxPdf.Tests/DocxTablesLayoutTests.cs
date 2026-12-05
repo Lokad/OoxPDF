@@ -1107,6 +1107,61 @@ internal static class DocxTablesLayoutTests
         }
     }
 
+
+    public static void DocxNestedClippedPictureKeepsAutomaticLineAdvance()
+    {
+        const double pictureWidth = 100d;
+        const double pictureHeight = 50d;
+        var picture = new DocxInlineImage(pictureWidth, pictureHeight, "image/png", TestFixtures.CreateTinyStoredRgbPng(), "plot.png")
+        { SourceRunIndex = 0 };
+        var paragraph = new DocxParagraph([], [picture], null, DocxTextAlignment.Center, null,
+            0d, 0d, 1.5d, null, DocxParagraphSpacing.Empty with { AfterValue = "0", LineValue = "360", LineRuleValue = "auto" },
+            DocxParagraphKeepRules.Empty, null)
+        { InlineContent = [new DocxInlinePicture(picture)] };
+        var inner = new DocxTableCell([paragraph], null, null, null, null, [], DocxTableCellMargins.Empty);
+        var nested = new DocxTable("fixed", [56d], [new DocxTableRow([inner], null)])
+        { PreferredWidthType = "pct", PreferredWidthValue = "2000" };
+        var outer = new DocxTableCell([], null, null, null, null, [], DocxTableCellMargins.Empty)
+        { BodyElements = [new DocxTableElement(nested)] };
+        var automatic = new DocxTable(null, [140d], [new DocxTableRow([outer], null)])
+        { PreferredWidthType = "auto", PreferredWidthValue = "0", Alignment = DocxTextAlignment.Center };
+        var fixedWidth = automatic with { LayoutValue = "fixed", PreferredWidthType = "dxa",
+            PreferredWidthValue = "2800", PreferredWidthPoints = 140d };
+        var successor = new DocxParagraphElement(DocxTests.CreateDocxLayoutParagraph("END CONTROL", 10d, 12d));
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
+            PdfPage autoPage = Render(automatic);
+            PdfPage fixedPage = Render(fixedWidth);
+            var autoPicture = ReadPicture(autoPage);
+            var fixedPicture = ReadPicture(fixedPage);
+            TestAssert.Equal(autoPicture.Transform.M32, fixedPicture.Transform.M32);
+            TestAssert.Equal(pictureWidth, (double)fixedPicture.Transform.M11);
+            TestAssert.Equal(pictureHeight, (double)fixedPicture.Transform.M22);
+            TestAssert.True(autoPicture.Clip.X + autoPicture.Clip.Width + .001d >=
+                autoPicture.Transform.M31 + pictureWidth, "AutoFit admits the full picture.");
+            TestAssert.True(fixedPicture.Clip.X + fixedPicture.Clip.Width + .001d <
+                fixedPicture.Transform.M31 + pictureWidth, "The fixed child retains the horizontal clip.");
+            TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(autoPage, "END CONTROL")
+                .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(fixedPage, "END CONTROL")),
+                "The picture's automatic line advance is the same at both track widths.");
+
+            PdfPage Render(DocxTable table)
+            {
+                var document = DocxTests.CreateLayoutTestDocument([new DocxTableElement(table), successor]) with { MarkupMode = mode };
+                return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+            }
+        }
+
+        static DocxNoteClippingTests.PhysicalPaintFrame ReadPicture(PdfPage page) =>
+            DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+                .Single(frame => frame.Block == "/" + page.Images.Single().ResourceName + " Do");
+    }
+
     public static void DocxTableLayoutStagePreservesMixedCellBodyOrderAroundNestedTables()
     {
         OpenTypeFont font = TestFontBuilder.LoadTestFont();

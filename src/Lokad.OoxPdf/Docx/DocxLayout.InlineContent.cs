@@ -194,6 +194,14 @@ internal sealed partial class DocxLayoutEngine
                 HasMediaFrame(fragment) || fragment.Source is DocxInlineBreak);
         double firstWidth = physicalWidth ? Math.Max(1d, firstFrameWidth) : ResolveTableCellTextWrapWidth(cell, fitText, firstFrameWidth);
         double nextWidth = physicalWidth ? Math.Max(1d, nextFrameWidth) : ResolveTableCellTextWrapWidth(cell, fitText, nextFrameWidth);
+        // A nested track can clip a sole raster without changing the source
+        // line advance. Leave the actual cell width in placement and paint.
+        if (context.TextMeasurer is not null && DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) &&
+            atoms.Fragments is [{ Source: DocxInlinePicture { Image: var picture }, Advance: var pictureWidth }] &&
+            picture is { ContentType: "image/png" or "image/jpeg", Opacity: > 0d, Revisions.Count: 0 } &&
+            IsUntransformedEmbeddedPicture(picture) && KeepsAuthoredNestedCellPictureExtent(paragraph, picture, context))
+            firstWidth = Math.Max(firstWidth, pictureWidth);
+
         return TryWrapOrderedInlineAtoms(atoms, firstWidth, nextWidth, context.CancellationToken, out lines,
             physicalTextBaselineInset: physicalBaseline,
             leadingDecimalTab: context.TextMeasurer is not null &&
