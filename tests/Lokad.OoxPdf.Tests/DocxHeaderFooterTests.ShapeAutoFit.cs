@@ -44,18 +44,37 @@ internal static partial class DocxHeaderFooterTests
             Render(shapeFit, wrap: "wrapTopAndBottom").Content);
         TestAssert.Equal(Render(noFit, textWrap: "none").Content, Render(shapeFit, textWrap: "none").Content);
 
-        PdfPage Render(string fit, int height = 30, string wrap = "wrapNone", string? textWrap = null)
+        PdfPage omittedAfter = Render(shapeFit, after: null, omitTerminalAfter: true);
+        PdfPage explicitZero = Render(shapeFit, omitTerminalAfter: true);
+        PdfPage inheritedAfter = Render(shapeFit, after: null, inheritedAfter: 120, omitTerminalAfter: true);
+        TestAssert.Equal(explicitZero.Content, omittedAfter.Content);
+        double[] omittedBaselines = HeaderBaselines(omittedAfter);
+        double[] inheritedBaselines = HeaderBaselines(inheritedAfter);
+        TestAssert.Equal(omittedBaselines[0], inheritedBaselines[0]);
+        TestAssert.True(Math.Abs(omittedBaselines[0] - omittedBaselines[1] - 20d) < .001d &&
+            Math.Abs(inheritedBaselines[0] - inheritedBaselines[1] - 26d) < .001d,
+            "An absent after side gives the exact 20-point paragraph pitch. The inherited 6 points retain their gap.");
+        TestAssert.Equal(8d, ReadBoxClip(omittedAfter).Height - fittedClip.Height);
+
+        PdfPage Render(string fit, int height = 30, string wrap = "wrapNone", string? textWrap = null,
+            int? after = 0, int? inheritedAfter = null, bool omitTerminalAfter = false)
         {
             string contentTypes = TestFixtures.DocxContentTypes.Replace("</Types>",
                 "<Override PartName=\"/word/header1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/></Types>",
                 StringComparison.Ordinal);
-            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            const string stylesType = "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>";
+            string stylesRelationship = inheritedAfter is null ? string.Empty :
+                $"<Relationship Id=\"rIdStyles\" Type=\"{RelationshipsNamespace}/styles\" Target=\"styles.xml\"/>";
+            if (inheritedAfter is not null)
+                contentTypes = contentTypes.Replace("</Types>", stylesType + "</Types>", StringComparison.Ordinal);
+            var parts = new Dictionary<string, string>
             {
                 ["[Content_Types].xml"] = contentTypes,
                 ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
                 ["word/_rels/document.xml.rels"] = $$"""
                     <Relationships xmlns="{{PackageRelationshipsNamespace}}">
                       <Relationship Id="rIdHeader" Type="{{RelationshipsNamespace}}/header" Target="header1.xml"/>
+                      {{stylesRelationship}}
                     </Relationships>
                     """,
                 ["word/document.xml"] = $$"""
@@ -82,22 +101,36 @@ internal static partial class DocxHeaderFooterTests
                               <a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="{{height * 12700}}"/></a:xfrm>
                               <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
                             </wps:spPr>
-                            <wps:txbx><w:txbxContent>{{Paragraph("HEADERFIRST")}}{{Paragraph("HEADERSECOND")}}{{Paragraph("HEADERTHIRD")}}</w:txbxContent></wps:txbx>
+                            <wps:txbx><w:txbxContent>{{Paragraph("HEADERFIRST", after)}}{{Paragraph("HEADERSECOND", after)}}{{Paragraph("HEADERTHIRD", omitTerminalAfter ? null : after)}}</w:txbxContent></wps:txbx>
                             <wps:bodyPr lIns="0" tIns="25400" rIns="0" bIns="38100"{{TextWrapAttribute(textWrap)}}><a:{{fit}}/></wps:bodyPr>
                           </wps:wsp></a:graphicData></a:graphic>
                         </wp:anchor>
                       </w:drawing></w:r></w:p>
                     </w:hdr>
                     """
-            });
+            };
+            if (inheritedAfter is not null)
+                parts["word/styles.xml"] = $$"""
+                    <w:styles xmlns:w="{{WordprocessingNamespace}}">
+                      <w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:after="{{inheritedAfter}}"/></w:pPr></w:pPrDefault></w:docDefaults>
+                    </w:styles>
+                    """;
+            using var input = TestFixtures.CreateZipPackage(parts);
             DocxDocument doc = DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final);
             return renderer.RenderPagesAsync(doc, null, default).ToBlockingEnumerable().Single();
         }
 
         static string TextWrapAttribute(string? wrap) => wrap is null ? string.Empty : $" wrap=\"{wrap}\"";
 
-        static string Paragraph(string text) =>
-            $"<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"400\" w:lineRule=\"exact\"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>";
+        static string Paragraph(string text, int? after)
+        {
+            string afterAttribute = after is null ? string.Empty : $" w:after=\"{after}\"";
+            return $"<w:p><w:pPr><w:spacing w:before=\"0\" w:line=\"400\" w:lineRule=\"exact\"{afterAttribute}/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>";
+        }
+
+        static double[] HeaderBaselines(PdfPage page) => PortableRenderingTests.ReadPaintedSourceLabels(
+                page, ["HEADERFIRST", "HEADERSECOND", "HEADERTHIRD"])
+            .Select(label => (double)label[0].Origin.Y).ToArray();
 
         static PdfRectangle ReadBoxClip(PdfPage page) => DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
             .Select(frame => frame.Clip).Where(clip => Math.Abs(clip.Width - 200d) < 0.001d).Distinct().Single();

@@ -675,7 +675,7 @@ internal sealed partial class DocxReader
             return [];
         }
 
-        return ReadRelatedStoryBodyElements(
+        var body = ReadRelatedStoryBodyElements(
             textBoxContent.Elements(),
             styles,
             numbering,
@@ -685,6 +685,20 @@ internal sealed partial class DocxReader
             documentSettings,
             markupMode,
             cancellationToken);
+        if (ReadTextBoxShapeProperties(textBoxContent) is not null)
+        {
+            // An unassigned after side contributes no inter-paragraph gap
+            // in WPS. Keep the existing terminal footprint used by box fitting.
+            for (int i = 0; i + 1 < body.Count; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (body[i] is DocxParagraphElement current && body[i + 1] is DocxParagraphElement &&
+                    !DocxParagraphSpacing.HasAfterSpacingSide(current.Paragraph.Spacing))
+                    body[i] = current with { Paragraph = current.Paragraph with { SpacingAfterPoints = 0d } };
+            }
+        }
+
+        return body;
     }
 
     private static bool IsBodyBlockElement(XElement element)

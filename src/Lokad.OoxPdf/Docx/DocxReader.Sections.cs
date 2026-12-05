@@ -77,7 +77,7 @@ internal sealed partial class DocxReader
         return OoxUnits.TwipsToPoints(twips);
     }
 
-    private static IReadOnlyList<DocxBodyElement> ReadRelatedStoryBodyElements(
+    private static List<DocxBodyElement> ReadRelatedStoryBodyElements(
         IEnumerable<XElement> elements,
         DocxStyleSet styles,
         DocxNumberingSet numbering,
@@ -226,16 +226,8 @@ internal sealed partial class DocxReader
                     UsesTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties, inline: true),
                 BackingFill = ReadTextBoxBacking(textBoxContent, styles.RunThemeColors),
                 BackingPicture = backingPicture is { Opacity: > 0d } ? backingPicture : null,
-                BodyElements = ReadRelatedStoryBodyElements(
-                    textBoxContent.Elements(),
-                    styles,
-                    numbering,
-                    new DocxNumberingCounters(),
-                    package,
-                    relationships,
-                    documentSettings,
-                    markupMode,
-                    cancellationToken)
+                BodyElements = ReadTextBoxBodyElements(
+                    textBoxContent, styles, numbering, documentSettings, package, relationships, markupMode, cancellationToken)
             });
         }
 
