@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
+using Lokad.OoxPdf.Imaging;
 using Lokad.OoxPdf.Ooxml;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
@@ -10,7 +11,8 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxReader
 {
-    private static (IReadOnlyList<DocxBodyElement> Elements, XElement? TerminalSectionProperties) ReadBodyElements(
+    private static (IReadOnlyList<DocxBodyElement> Elements, XElement? TerminalSectionProperties,
+        Dictionary<XElement, DocxFloatingDrawing>? FramedPictures) ReadBodyElements(
         XDocument document,
         DocxStyleSet styles,
         DocxNumberingSet numbering,
@@ -43,6 +45,7 @@ internal sealed partial class DocxReader
             }
 
         var elements = new List<DocxBodyElement>();
+        Dictionary<XElement, DocxFloatingDrawing>? framedPictures = null;
         XElement? lastSectionProperties = null;
         var flowFields = new List<DocxComplexFieldState>();
         var comments = projectCommentSelections ? new DocxCommentProjection(elements) : null;
@@ -211,17 +214,38 @@ internal sealed partial class DocxReader
                     continue;
                 }
 
+                bool canPlaceFramedPicture = paragraphProperties?.Element(WordprocessingNamespace + "framePr") is not null &&
+                    flowFields.Count == 0 && inheritedRevision is null &&
+                    FindMergePredecessor(elements, mergeDeletedMarks) is null;
                 DocxParagraph? paragraph = ReadParagraph(element, styles, numbering, numberingCounters, package, relationships, tableCellStyle: null, inlineReferenceCounters: inlineReferenceCounters, documentSettings: documentSettings, inheritedRevision: inheritedRevision, markupMode: markupMode, cancellationToken: cancellationToken,
                     leadingBookmarks: leadingBookmarks, flowFields: flowFields, retainUnmatchedCommentStarts: projectCommentSelections,
                     leadingInlineCommentBoundaries: inlineCommentBoundaries);
                 if (paragraph is not null)
                 {
+                    XElement? framedInline = null;
+                    DocxFloatingDrawing? framedPicture = canPlaceFramedPicture && flowFields.Count == 0
+                        ? ReadLegacyPictureFrame(element, paragraph, out framedInline) : null;
+                    if (framedPicture is not null)
+                    {
+                        // Only the picture leaves inline flow. An anchor-only paragraph
+                        // still places its resolved mark and keeps its source block.
+                        paragraph = paragraph with
+                        {
+                            Runs = [paragraph.ParagraphMarkRun!],
+                            Images = [],
+                            InlineContent = null,
+                            ParagraphMarkRun = null
+                        };
+                    }
                     bool allowStyleSeparator = !hasVisibleBreak &&
                         CanUseStyleSeparatorBoundary(paragraphProperties, inheritedRevision, scopedElement.LeadingCommentBoundaries);
                     int blockIndex = AppendFlowParagraph(elements, paragraph, mergeDeletedMarks, flowFields, cancellationToken,
                         comments, allowStyleSeparator && canConsumeStyleSeparator);
                     followsOrdinarySeparator = allowStyleSeparator && paragraph.HasStyleSeparator;
                     BindFloatingDrawingBlocks(element, null, floatingBlocks, blockIndex, cancellationToken);
+                    if (framedPicture is not null)
+                        (framedPictures ??= new(ReferenceEqualityComparer.Instance)).Add(framedInline!,
+                            framedPicture with { LayoutBlockIndex = blockIndex });
                 }
 
                 AppendSectionBreak(paragraphProperties, inheritedRevision, element);
@@ -247,7 +271,7 @@ internal sealed partial class DocxReader
 
         comments?.FinishGroup(cancellationToken);
         AddImplicitTerminalTableParagraph(elements);
-        return (elements, elements.LastOrDefault() is DocxSectionBreakElement ? lastSectionProperties : null);
+        return (elements, elements.LastOrDefault() is DocxSectionBreakElement ? lastSectionProperties : null, framedPictures);
 
         void AppendSectionBreak(XElement? paragraphProperties, DocxRevisionInfo? revision, XElement? carrier = null)
         {
@@ -270,6 +294,106 @@ internal sealed partial class DocxReader
                     yield return anchor;
             }
         }
+    }
+
+    private static DocxFloatingDrawing? ReadLegacyPictureFrame(XElement source, DocxParagraph paragraph, out XElement? inline)
+    {
+        inline = null;
+        if (source.Parent?.Name != WordprocessingNamespace + "body" ||
+            source.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is not { } frame ||
+            source.Elements().Take(3).ToArray() is not [var properties, var run] || properties != frame.Parent ||
+            properties.Elements().Skip(1).Any() || run.Name != WordprocessingNamespace + "r" ||
+            paragraph is not { Runs.Count: 0, ParagraphMarkRun.Text.Length: 0, Revisions.Count: 0,
+                BookmarkAnchors.Count: 0, CommentRanges.Count: 0, FieldReferences.Count: 0, InlineReferences.Count: 0,
+                Hyperlinks.Count: 0, ListLabel: null, Shading: null, HasDeletedParagraphMark: false } ||
+            paragraph.Images is not [{ Bytes.Length: > 0, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false,
+                IsCroppedOut: false, Crop.IsEmpty: true, Fill.IsEmpty: true, WidthPoints: > 0d, HeightPoints: > 0d,
+                Opacity: 1d, BackingFill: null, RasterFallback: null, Revisions.Count: 0 } image] ||
+            !(OoxImageDecoder.IsPngContentType(image.ContentType) || OoxImageDecoder.IsJpegContentType(image.ContentType)))
+            return null;
+
+        XElement? drawing = run.Elements().Take(3).ToArray() switch
+        {
+            [var onlyChild] => onlyChild,
+            [var runProperties, var child] when runProperties.Name == WordprocessingNamespace + "rPr" &&
+                runProperties.Element(WordprocessingNamespace + "rPrChange") is null => child,
+            _ => null
+        };
+        if (drawing?.Name != WordprocessingNamespace + "drawing" ||
+            drawing.Elements().Take(2).ToArray() is not [var pictureInline] ||
+            pictureInline.Name != WordprocessingDrawingNamespace + "inline")
+            return null;
+
+        if (ReadFrameTwips(frame, "x") is not int x || x < 0 ||
+            ReadFrameTwips(frame, "y") is not int y || y < 0 || frame.HasElements || frame.Value.Length != 0 ||
+            frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
+                (attribute.Name.Namespace != WordprocessingNamespace ||
+                 attribute.Name.LocalName is not ("hAnchor" or "vAnchor" or "wrap" or "x" or "y" or "hSpace" or "vSpace"))) ||
+            ReadToken(frame, "hAnchor") != "page" || ReadToken(frame, "vAnchor") != "page" ||
+            ReadToken(frame, "wrap") != "notBeside" ||
+            (frame.Attribute(WordprocessingNamespace + "hSpace") is not null && ReadFrameTwips(frame, "hSpace") is not >= 0) ||
+            (frame.Attribute(WordprocessingNamespace + "vSpace") is not null && ReadFrameTwips(frame, "vSpace") != 0) ||
+            SharesFrame(AdjacentElement(source, previous: true)) || SharesFrame(AdjacentElement(source, previous: false)))
+            return null;
+
+        XElement? payload = pictureInline.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData");
+        XElement? extent = pictureInline.Element(WordprocessingDrawingNamespace + "extent");
+        XElement? effects = pictureInline.Element(WordprocessingDrawingNamespace + "effectExtent");
+        var effectExtent = ReadEffectExtent(effects);
+        if (pictureInline.Elements(DrawingNamespace + "graphic").Skip(1).Any() ||
+            payload?.Parent?.Elements(DrawingNamespace + "graphicData").Skip(1).Any() == true ||
+            (string?)payload?.Attribute("uri") != PictureNamespace.NamespaceName ||
+            payload?.Elements().Take(2).ToArray() is not [var picture] || picture.Name != PictureNamespace + "pic" ||
+            picture.Element(PictureNamespace + "blipFill")?.Element(DrawingNamespace + "blip")?.Attribute(RelationshipsNamespace + "embed") is not { Value.Length: > 0 } embed ||
+            extent is null || effects is not null && effectExtent is null ||
+            pictureInline.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
+                attribute.Name.Namespace == XNamespace.None && (attribute.Name.LocalName is "distT" or "distB" or "distL" or "distR") &&
+                OoxUnits.ReadCoordinateEmus(attribute.Value) != 0))
+            return null;
+
+        inline = pictureInline;
+        return new DocxFloatingDrawing(
+            DistanceTopValue: "0", DistanceBottomValue: "0", DistanceLeftValue: "0", DistanceRightValue: "0",
+            SimplePositionValue: "0", RelativeHeightValue: "0", BehindDocumentValue: "0", LockedValue: "0",
+            LayoutInCellValue: "1", AllowOverlapValue: "1",
+            ExtentCxValue: (string?)extent.Attribute("cx"), ExtentCyValue: (string?)extent.Attribute("cy"),
+            HorizontalRelativeFromValue: "page", HorizontalAlignValue: null, HorizontalOffsetValue: ToOffsetEmus(x),
+            VerticalRelativeFromValue: "page", VerticalAlignValue: null, VerticalOffsetValue: ToOffsetEmus(y),
+            WrapKind: DocxFloatingWrapKind.TopAndBottom, WrapTextValue: null, ImageRelationshipId: embed.Value,
+            Image: image with { SourceRunIndex = -1, SourceRunStyle = null }, SourceParagraphIndex: null, SourceBlockIndex: null)
+        {
+            WrapEffectExtentPoints = effectExtent.GetValueOrDefault()
+        };
+
+        bool SharesFrame(XElement? neighbor)
+        {
+            if (neighbor is null) return false;
+            if (neighbor.Name != WordprocessingNamespace + "p")
+                return neighbor.Name != WordprocessingNamespace + "tbl" && neighbor.Name != WordprocessingNamespace + "sectPr";
+            XElement? other = neighbor.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr");
+            if (other is null) return false;
+            int? otherX = ReadFrameTwips(other, "x");
+            int? otherY = ReadFrameTwips(other, "y");
+            return (otherX is null || otherX == x) && (otherY is null || otherY == y);
+        }
+
+        static XElement? AdjacentElement(XElement element, bool previous)
+        {
+            for (XNode? node = previous ? element.PreviousNode : element.NextNode;
+                node is not null; node = previous ? node.PreviousNode : node.NextNode)
+                if (node is XElement sibling) return sibling;
+            return null;
+        }
+
+        static string? ReadToken(XElement element, string name) =>
+            OoxXml.TrimXmlToken((string?)element.Attribute(WordprocessingNamespace + name));
+
+        static int? ReadFrameTwips(XElement element, string name) =>
+            int.TryParse(ReadToken(element, name), NumberStyles.Integer, CultureInfo.InvariantCulture, out int twips) ? twips : null;
+
+        static string ToOffsetEmus(int twips) =>
+            (twips * (long)(OoxUnits.EmusPerInch / (OoxUnits.PointsPerInch * OoxUnits.TwipsPerPoint)))
+                .ToString(CultureInfo.InvariantCulture);
     }
 
     private static void BindFloatingDrawingBlocks(XElement source, IReadOnlyList<DocxRevisionScopedElement>? tableFragments,

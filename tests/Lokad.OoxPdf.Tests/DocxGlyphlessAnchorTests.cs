@@ -1258,6 +1258,63 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxDirectLegacyPictureFrameMatchesPageAnchorAndKeepsMark()
+    {
+        const string frame = """<w:framePr w:hSpace="187" w:wrap="notBeside" w:hAnchor="page" w:vAnchor="page" w:x="906" w:y="262"/>""";
+        const string payload = """
+            <wp:extent cx="904875" cy="1190625"/>
+            <wp:effectExtent l="0" t="0" r="9525" b="9525"/>
+            """;
+        const string picture = """
+            <wp:docPr id="1" name="Seal"/>
+            <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+              <pic:pic><pic:blipFill><a:blip r:embed="rIdImage1"/></pic:blipFill></pic:pic>
+            </a:graphicData></a:graphic>
+            """;
+        string inline = $"<wp:inline>{payload}{picture}</wp:inline>";
+        string anchor = $"""
+            <wp:anchor distT="0" distB="0" distL="0" distR="0" behindDoc="0" relativeHeight="0" layoutInCell="1" allowOverlap="1">
+              <wp:positionH relativeFrom="page"><wp:posOffset>575310</wp:posOffset></wp:positionH>
+              <wp:positionV relativeFrom="page"><wp:posOffset>166370</wp:posOffset></wp:positionV>
+              {payload}<wp:wrapTopAndBottom/>{picture}
+            </wp:anchor>
+            """;
+        string control = Document(anchor);
+        string framed = Document(inline, frame);
+        string ordinary = Document(inline);
+        const string blank = "<w:p/>";
+        string joined = Document(inline, frame, $"<w:p><w:pPr>{frame}</w:pPr></w:p>");
+        string unframedJoined = Document(inline, following: blank);
+        string mixed = Document(inline, frame, extraRunContent: "<w:t>Picture caption</w:t>");
+        string unframedMixed = Document(inline, extraRunContent: "<w:t>Picture caption</w:t>");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage actual = Render(framed, resolver, mode, geometry).Single();
+            PdfPage expected = Render(control, resolver, mode, geometry).Single();
+            PdfPage inlinePage = Render(ordinary, resolver, mode, geometry).Single();
+            TestAssert.Equal(expected.Content, actual.Content);
+            TestAssert.True(PaintedFrame(expected).SequenceEqual(PaintedFrame(actual)),
+                "The projected frame paints in the same rectangle as the explicit page anchor.");
+            TestAssert.True(!PaintedFrame(inlinePage).SequenceEqual(PaintedFrame(actual)),
+                "An ordinary inline image still follows paragraph flow.");
+            TestAssert.True(DocxCommentsTests.ReadEmbeddedGlyphTextShows(actual, usePageCoordinates: true)
+                .Any(show => show.Text.Trim() == "Following body label"),
+                "Moving the picture preserves visible text in the following paragraph.");
+            TestAssert.Equal(Render(unframedJoined, resolver, mode, geometry).Single().Content,
+                Render(joined, resolver, mode, geometry).Single().Content);
+            TestAssert.Equal(Render(unframedMixed, resolver, mode, geometry).Single().Content,
+                Render(mixed, resolver, mode, geometry).Single().Content);
+        }
+
+        static string Document(string drawing, string frame = "", string following = "", string extraRunContent = "") =>
+            TestFixtures.WriteDocxInlinePng($"""
+                <w:p><w:pPr>{frame}</w:pPr><w:r><w:drawing>{drawing}</w:drawing>{extraRunContent}</w:r></w:p>
+                {following}
+                <w:p><w:r><w:t>Following body label</w:t></w:r></w:p>
+                """, TestFixtures.CreateRgbPng(1, 1, [255, 0, 0]));
+    }
+
     public static void DocxFloatingWrapClearsTableWhenPictureReachesBottomMargin()
     {
         string[] labels = ["Merged source Alpha.", "Merged source Beta.", "Merged source Gamma.", "Merged source Delta.",

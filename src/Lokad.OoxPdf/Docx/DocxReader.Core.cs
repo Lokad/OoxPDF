@@ -81,7 +81,7 @@ internal sealed partial class DocxReader
             Dictionary<XElement, int>? floatingBlocks = TagParagraphDrawingOwners(document, cellOnly: true,
                 ref taggedDrawingOwners, cancellationToken) ? new(ReferenceEqualityComparer.Instance) : null;
             bookmarkPrecedenceOwner = DocxSourceXml.MarkMainStoryBookmarkPrecedence(document, cancellationToken);
-            var (bodyElements, terminalSectionProperties) = ReadBodyElements(document, styles, numbering, package, relationships, settings, documentSettings,
+            var (bodyElements, terminalSectionProperties, framedPictures) = ReadBodyElements(document, styles, numbering, package, relationships, settings, documentSettings,
                 revisionFilteringMarkupMode, cancellationToken, storyCache, floatingBlocks,
                 projectCommentSelections: markupMode == OoxPdfDocxMarkupMode.AllMarkup && markupContext.DrawsCommentMarkers &&
                     commentAnchorInventory.PackageAnchorIds.Count > 0);
@@ -119,8 +119,9 @@ internal sealed partial class DocxReader
             IReadOnlyList<DocxParagraph> headers = SelectDefaultHeaderFooterParagraphs(headerBodyElementsByType);
             IReadOnlyList<DocxParagraph> footers = SelectDefaultHeaderFooterParagraphs(footerBodyElementsByType);
             IReadOnlyList<DocxRelatedStory> relatedStories = ReadRelatedStories(package, documentPart.Name, styles, numbering, documentSettings, revisionFilteringMarkupMode, cancellationToken, diagnosticSink, warnedMustUnderstandParts, bodyElements, settings, modelStorage);
-            IReadOnlyList<DocxFloatingDrawing> floatingDrawings = floatingBlocks is null ? [] :
-                ReadFloatingDrawings(document, package, relationships, styles, numbering, documentSettings, revisionFilteringMarkupMode, cancellationToken, floatingBlocks);
+            IReadOnlyList<DocxFloatingDrawing> floatingDrawings = floatingBlocks is null && framedPictures is null ? [] :
+                ReadFloatingDrawings(document, package, relationships, styles, numbering, documentSettings,
+                    revisionFilteringMarkupMode, cancellationToken, floatingBlocks, framedPictures: framedPictures);
             cancellationToken.ThrowIfCancellationRequested();
 
             DocxSectionBreakElement ReadFinalSection(XElement properties) => ReadSectionBreak(properties, package,
@@ -337,13 +338,14 @@ internal sealed partial class DocxReader
         DocxDocumentSettings? documentSettings,
         OoxPdfDocxMarkupMode markupMode,
         CancellationToken cancellationToken,
-        IReadOnlyDictionary<XElement, int>? floatingBlocks = null, string? sourcePartName = null) =>
+        IReadOnlyDictionary<XElement, int>? floatingBlocks = null, string? sourcePartName = null,
+        IReadOnlyDictionary<XElement, DocxFloatingDrawing>? framedPictures = null) =>
         ReadFloatingDrawings(document, document.Root?
             .Element(WordprocessingNamespace + "body")?
             .Elements()
             .Where(static block => IsBodyBlockElement(block) || DocxSourceXml.IsRevisionContainer(block)) ?? [],
             package, relationships, styles, numbering, documentSettings, markupMode, cancellationToken, floatingBlocks,
-            sourcePartName);
+            sourcePartName, framedPictures);
 
     private static IReadOnlyList<DocxFloatingDrawing> ReadFloatingDrawings(
         XContainer source,
@@ -355,13 +357,16 @@ internal sealed partial class DocxReader
         DocxDocumentSettings? documentSettings,
         OoxPdfDocxMarkupMode markupMode,
         CancellationToken cancellationToken,
-        IReadOnlyDictionary<XElement, int>? floatingBlocks, string? sourcePartName = null)
+        IReadOnlyDictionary<XElement, int>? floatingBlocks, string? sourcePartName = null,
+        IReadOnlyDictionary<XElement, DocxFloatingDrawing>? framedPictures = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Dictionary<XElement, int>? paragraphIndexes = null;
         Dictionary<XElement, int>? blockIndexes = null;
         var drawings = new List<DocxFloatingDrawing>();
-        foreach (XElement anchor in EnumerateFloatingAnchors(source, cancellationToken))
+        var owners = EnumerateDrawingPayload(source, WordprocessingDrawingNamespace + "anchor", cancellationToken,
+            framedPictures is null ? null : framedPictures.ContainsKey);
+        foreach (XElement anchor in owners)
         {
             if (IsInsideExcludedRevisionContainer(anchor, markupMode) ||
                 anchor.Ancestors(WordprocessingNamespace + "tr")
@@ -373,6 +378,13 @@ internal sealed partial class DocxReader
             // Ordinals belong to the authored source, including hidden siblings.
             paragraphIndexes ??= IndexSources(EnumerateDrawingPayload(source, WordprocessingNamespace + "p", cancellationToken));
             blockIndexes ??= IndexSources(sourceBlocks);
+            int? paragraphIndex = FindSourceAncestorIndex(anchor, paragraphIndexes);
+            int? sourceBlockIndex = FindSourceAncestorIndex(anchor, blockIndexes);
+            if (framedPictures?.TryGetValue(anchor, out var framedPicture) == true)
+            {
+                drawings.Add(framedPicture with { SourceParagraphIndex = paragraphIndex, SourceBlockIndex = sourceBlockIndex });
+                continue;
+            }
             drawings.Add(ReadFloatingDrawing(
                 anchor,
                 package,
@@ -380,8 +392,8 @@ internal sealed partial class DocxReader
                 styles,
                 numbering,
                 documentSettings,
-                FindSourceAncestorIndex(anchor, paragraphIndexes),
-                FindSourceAncestorIndex(anchor, blockIndexes),
+                paragraphIndex,
+                sourceBlockIndex,
                 floatingBlocks?.TryGetValue(anchor, out int blockIndex) == true ? blockIndex : null,
                 FindInheritedRevision(anchor, markupMode),
                 markupMode,

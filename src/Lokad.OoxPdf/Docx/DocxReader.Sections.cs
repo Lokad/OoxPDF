@@ -496,12 +496,15 @@ internal sealed partial class DocxReader
     // recognized extension, such as the selected blip's SVG, has its own reader.
     private static bool IsInDrawingExtension(XElement element) => element.Ancestors(DrawingNamespace + "extLst").Any();
 
-    private static IEnumerable<XElement> EnumerateDrawingPayload(XContainer source, XName name, CancellationToken token)
+    private static IEnumerable<XElement> EnumerateDrawingPayload(XContainer source, XName name, CancellationToken token,
+        Func<XElement, bool>? includeAdditionalOwner = null)
     {
-        foreach (XElement element in source.Descendants(name))
+        var candidates = includeAdditionalOwner is null ? source.Descendants(name) : source.Descendants();
+        foreach (XElement element in candidates)
         {
             token.ThrowIfCancellationRequested();
-            if (!IsInDrawingExtension(element)) yield return element;
+            if ((element.Name == name || includeAdditionalOwner?.Invoke(element) == true) && !IsInDrawingExtension(element))
+                yield return element;
         }
     }
 
