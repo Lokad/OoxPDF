@@ -148,6 +148,45 @@ internal static partial class PptxChartsTests
         TestAssert.True(labelOverride.IsDeleted == true, "Expected point-level data label delete to be preserved.");
     }
 
+    public static void PptxChartPatternWhitespacePreservesVisibleWeave()
+    {
+        const string officeTile = "23C0FD5A6E9ADC0DDE6AF581E0AF58CD601B95A98362586D1971E2620E367879";
+        TestAssert.Equal(officeTile, RenderTile("pct70"));
+        TestAssert.Equal(officeTile, RenderTile(" &#x9;pct70&#xA; "));
+        TestAssert.True(RenderTile("&#xA0;pct70&#xA0;") != officeTile,
+            "Nonbreaking spaces keep the fallback rather than selecting the authored weave.");
+
+        static string RenderTile(string preset)
+        {
+            using var input = PptxTests.CreateSingleChartPackageStream($$"""
+                <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+                              xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <c:chart><c:plotArea><c:barChart>
+                    <c:barDir val="col"/><c:grouping val="clustered"/>
+                    <c:ser><c:idx val="0"/><c:order val="0"/>
+                      <c:spPr><a:pattFill prst="{{preset}}">
+                        <a:fgClr><a:srgbClr val="2F856A"/></a:fgClr>
+                        <a:bgClr><a:srgbClr val="BFBFBF"/></a:bgClr>
+                      </a:pattFill></c:spPr>
+                      <c:val><c:numLit><c:pt idx="0"><c:v>4</c:v></c:pt></c:numLit></c:val>
+                    </c:ser>
+                    <c:axId val="1"/><c:axId val="2"/>
+                  </c:barChart>
+                  <c:catAx><c:axId val="1"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx>
+                  <c:valAx><c:axId val="2"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>
+                  </c:plotArea></c:chart>
+                </c:chartSpace>
+                """);
+            PdfPage page = PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
+            PdfImageXObject tile = page.Patterns.Single().Pattern.Images.Single().Image;
+            TestAssert.Equal(16, tile.Width);
+            TestAssert.Equal(16, tile.Height);
+            using var payload = new MemoryStream(tile.Bytes);
+            using var rgb = new ZLibStream(payload, CompressionMode.Decompress);
+            return Convert.ToHexString(SHA256.HashData(rgb));
+        }
+    }
+
     public static void PptxSyntheticBarChartsRenderNativeCharts()
     {
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, byte[]>

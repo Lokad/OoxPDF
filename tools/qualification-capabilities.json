@@ -3387,6 +3387,7 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "pptx-scene-series-paint": [
+    "=PptxChartPatternWhitespacePreservesVisibleWeave",
     "BarScalarOptionsFollowSourceDefaultsAndClamps",
     "ScatterStyleFollowsSourceDefaults",
     "RadarStyleFollowsSourceDefaults",

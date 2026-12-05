@@ -103,7 +103,8 @@ internal sealed partial class PptxSceneBuilder
             return default;
         }
 
-        return ReadPatternFill(patternFill, (string?)patternFill.Attribute("prst") ?? "pct50", theme, colorMap);
+        string preset = OoxXml.TrimXmlToken((string?)patternFill.Attribute("prst")) ?? "pct50";
+        return ReadPatternFill(patternFill, preset, theme, colorMap);
     }
 
     private static PptxSceneChartMarker ReadChartMarker(XElement series, PptxTheme theme, PptxColorMap colorMap, PptxSceneChartPlotKind plotKind, int seriesIndex)
