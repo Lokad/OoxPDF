@@ -1784,6 +1784,63 @@ internal static class DocxTablesLayoutTests
             DocxTableBorderGeometry.ResolveVisibleWidth(DocxTableBorderGeometry.Find(row.Cells.Single().VisualCell.Borders, "bottom"));
     }
 
+    public static void DocxAdjacentPositionedTableClearBreakRetainsOneParagraphMark()
+    {
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var adjacent = Layout(mode, positioned: true);
+            TestAssert.Equal(1, adjacent.BreakLines.Length);
+            var mark = adjacent.BreakLines.Single();
+            TestAssert.Equal("\n", mark.SourceParagraph!.Runs.Single().Text);
+            TestAssert.Equal(16d, mark.LineHeight!.Value);
+            TestAssert.Equal(4d, mark.ParagraphBeforeSpacing!.Value);
+            TestAssert.Equal(6d, mark.ParagraphAfterSpacing!.Value);
+
+            var inline = Layout(mode, positioned: false);
+            var ordinaryBreak = Layout(mode, positioned: true, clear: false);
+            var separated = Layout(mode, positioned: true, spacer: true);
+            var twice = Layout(mode, positioned: true, count: 2);
+            foreach (var control in new[] { inline, ordinaryBreak, separated })
+                TestAssert.Equal(2, control.BreakLines.Length);
+            TestAssert.Equal(3, twice.BreakLines.Length);
+            TestAssert.True(Math.Abs(adjacent.Following - inline.Following - 16d) < .001d,
+                "The already consumed positioned-table fallback must cost exactly one less clear-only line.");
+            TestAssert.Equal(inline.Following, ordinaryBreak.Following);
+        }
+
+        (DocxTextLineLayout[] BreakLines, double Following) Layout(OoxPdfDocxMarkupMode mode, bool positioned, bool clear = true, bool spacer = false, int count = 1)
+        {
+            const int tableWidth = 4820;
+            var table = WordNestedTablePaginationProbeTable([tableWidth],
+            [
+                new XElement(w + "tr", WordTablePaginationProbeCell(tableWidth, null,
+                    [WordNestedTablePaginationProbeParagraph("TABLE CONTENT", 320)]))
+            ]);
+            if (positioned)
+                table.Element(w + "tblPr")!.AddFirst(new XElement(w + "tblpPr", new XAttribute(w + "vertAnchor", "text"),
+                    new XAttribute(w + "tblpY", 1)));
+
+            var paragraph = WordNestedTablePaginationProbeParagraph(null, 320);
+            XElement spacing = paragraph.Element(w + "pPr")!.Element(w + "spacing")!;
+            spacing.SetAttributeValue(w + "before", 80);
+            spacing.SetAttributeValue(w + "after", 120);
+            for (int i = 0; i < count; i++)
+                paragraph.Add(new XElement(w + "r", new XElement(w + "br", new XAttribute(w + "type", "textWrapping"),
+                    clear ? new XAttribute(w + "clear", "all") : null)));
+            var layout = LayoutWordTablePaginationProbe(new XElement(w + "document", new XElement(w + "body",
+                table, spacer ? WordNestedTablePaginationProbeParagraph(null, 320) : null,
+                paragraph, WordNestedTablePaginationProbeParagraph("FOLLOWING", 320))), mode);
+            var items = layout.Pages.Single().Items;
+            var row = items.OfType<DocxTableRowLayout>().Single();
+            TestAssert.Equal("TABLE CONTENT", row.Cells.Single().TextLines.Single().Text);
+            var body = items.OfType<DocxTextLineLayout>().ToArray();
+            int clearBlock = spacer ? 2 : 1;
+            return (body.Where(line => line.SourceBlockIndex == clearBlock).ToArray(),
+                body.Single(line => line.Text == "FOLLOWING").BaselineY);
+        }
+    }
+
     private static XElement WordNestedTablePaginationProbeParagraph(string? label, int? line = null)
     {
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
@@ -1886,7 +1943,8 @@ internal static class DocxTablesLayoutTests
                 new XAttribute(w + "space", 0), new XAttribute(w + "color", "000000"))));
     }
 
-    private static DocxLayout LayoutWordTablePaginationProbe(XElement source)
+    private static DocxLayout LayoutWordTablePaginationProbe(XElement source,
+        OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final)
     {
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
         {
@@ -1906,8 +1964,10 @@ internal static class DocxTablesLayoutTests
                 """,
             ["word/document.xml"] = source.ToString(SaveOptions.DisableFormatting)
         });
-        var document = DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final);
-        return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+        var document = DocxTests.ReadDocx(input, mode);
+        var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+            : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+        return new DocxLayoutEngine(geometry, wordCompatiblePrintScale: 1d)
             .Create(document, new WordTablePaginationProbeMeasurer(), CancellationToken.None);
     }
 

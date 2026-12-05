@@ -2406,8 +2406,21 @@ internal sealed partial class DocxLayoutEngine
                 }
             }
 
+            // The fallback has already consumed the positioned table's
+            // vertical space. Its directly adjacent clearance starts beside
+            // that table in Word, so only the empty paragraph mark follows it.
+            bool tableClearanceConsumed = paragraph is { HasOnlyClearAllBreak: true, Runs: [{ Text: "\n" }],
+                CommentRanges.Count: 0, InlineReferences.Count: 0, BookmarkAnchors.Count: 0,
+                Revisions.Count: 0, HasDeletedParagraphMark: false, PageBreakBefore: false, Shading: null, ListLabel: null } &&
+                keepRules.KeepLines != true && elementIndex > keepChainEndIndex &&
+                elementIndex > 0 && document.BodyElements[elementIndex - 1] is DocxTableElement { Table.HasFloatingPosition: true } &&
+                currentItems.LastOrDefault() is DocxTableRowLayout precedingRow &&
+                precedingRow.Table.SourceBlockIndex == elementIndex - 1 &&
+                page.ColumnFrames.Count == 1 && precedingRow.Table.ResolvedTableWidth < width &&
+                ResolveBodyWrapBands() is null;
             DocxPageNumber wrappedPage = CurrentPageNumber();
-            IReadOnlyList<DocxTextSpan> textSpans = textMeasurer is null ? [] : CreateTextSpans(paragraph.Runs, wrappedPage, null);
+            IReadOnlyList<DocxTextSpan> textSpans = textMeasurer is null || tableClearanceConsumed
+                ? [] : CreateTextSpans(paragraph.Runs, wrappedPage, null);
             DocxMidLinePlan? midLinePlan = null;
             if (textMeasurer is not null && textSpans.Count > 0)
             {

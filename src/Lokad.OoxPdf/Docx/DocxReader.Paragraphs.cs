@@ -489,6 +489,8 @@ internal sealed partial class DocxReader
             HasStyleSeparator = !isContinuationFragment && !continuesAfterBreak &&
                 ReadOnOff(paragraphMarkRunProperties?.Element(WordprocessingNamespace + "vanish")) == true &&
                 ReadOnOff(paragraphMarkRunProperties?.Element(WordprocessingNamespace + "specVanish")) == true,
+            HasOnlyClearAllBreak = runs is [{ Text: "\n", EffectiveProperties.Hidden: false }] &&
+                IsLoneClearAllBreak(paragraph, paragraphProperties),
             DeletedText = deletedText.ToString(),
             ParagraphMarkFontSize = paragraphMarkRun.SelectedFontSize ?? DocxDefaults.UnstyledRunFontSizePoints,
             ParagraphMarkRun = retainedMark
@@ -2714,6 +2716,18 @@ internal sealed partial class DocxReader
         font = null;
         character = '\uFFFD';
         return false;
+    }
+
+    private static bool IsLoneClearAllBreak(XElement paragraph, XElement? properties)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (properties?.Element(w + "sectPr") is not null || paragraph.Element(w + "r") is not { } run ||
+            paragraph.Elements().Any(child => child != properties && child != run) ||
+            run.Element(w + "br") is not { } lineBreak || !DocxSourceXml.IsTextWrappingBreak(lineBreak) ||
+            OoxXml.TrimXmlToken((string?)lineBreak.Attribute(w + "clear")) != "all")
+            return false;
+
+        return run.Elements().All(child => child == lineBreak || child.Name == w + "rPr");
     }
 
     private static string ReadRunTextChild(XElement child, bool includeInstructionText = false)
