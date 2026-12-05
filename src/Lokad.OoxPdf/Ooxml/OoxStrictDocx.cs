@@ -9,6 +9,9 @@ namespace Lokad.OoxPdf.Ooxml;
 // unchanged, and the reader retains the dialect warning.
 internal static class OoxStrictDocx
 {
+    private const string StrictWordDrawingNamespace = "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing";
+    private const string StrictTextBoxContentNamespace = "http://schemas.microsoft.com/office/word/2006/wordml";
+
     private sealed class StrictOrigin { }
     private static readonly StrictOrigin Origin = new();
 
@@ -24,7 +27,7 @@ internal static class OoxStrictDocx
         foreach (XElement element in root.DescendantsAndSelf())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            element.Name = NormalizeName(element.Name);
+            element.Name = NormalizeElementName(element);
             foreach (XAttribute attribute in element.Attributes().ToArray())
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -52,12 +55,41 @@ internal static class OoxStrictDocx
     private static XName NormalizeName(XName name) => Alias(name.NamespaceName) is { } target
         ? target + name.LocalName : name;
 
+    private static XName NormalizeElementName(XElement element)
+    {
+        XName name = element.Name;
+        if (name.NamespaceName == StrictWordDrawingNamespace)
+        {
+            // Word writes the direct shape payload in the same Strict namespace
+            // as its anchor/inline container. The graphicData owner distinguishes them.
+            if (name.LocalName == "wsp" && element.Parent is { } payload &&
+                payload.Name == DrawingNamespace + "graphicData" &&
+                (string?)payload.Attribute("uri") == WordprocessingShapeNamespace.NamespaceName &&
+                payload.Parent is { } graphic && graphic.Name == DrawingNamespace + "graphic" &&
+                graphic.Parent?.Name is { } container &&
+                (container == WordprocessingDrawingNamespace + "anchor" || container == WordprocessingDrawingNamespace + "inline"))
+                return WordprocessingShapeNamespace + "wsp";
+
+            if (element.Parent?.Name == WordprocessingShapeNamespace + "wsp" &&
+                name.LocalName is "cNvPr" or "cNvSpPr" or "spPr" or "style" or "txbx" or "bodyPr")
+                return WordprocessingShapeNamespace + name.LocalName;
+        }
+
+        // MS-ODRAWXML CT_TextboxInfo uses wne:txbxContent in Strict files.
+        if (name.NamespaceName == StrictTextBoxContentNamespace && name.LocalName == "txbxContent" &&
+            element.Parent is { } textBox && textBox.Name == WordprocessingShapeNamespace + "txbx" &&
+            textBox.Parent?.Name == WordprocessingShapeNamespace + "wsp")
+            return WordprocessingNamespace + "txbxContent";
+
+        return NormalizeName(name);
+    }
+
     private static XNamespace? Alias(string value) => value switch
     {
         "http://purl.oclc.org/ooxml/wordprocessingml/main" => WordprocessingNamespace,
         "http://purl.oclc.org/ooxml/drawingml/main" => DrawingNamespace,
         "http://purl.oclc.org/ooxml/drawingml/picture" => "http://schemas.openxmlformats.org/drawingml/2006/picture",
-        "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing" => WordprocessingDrawingNamespace,
+        StrictWordDrawingNamespace => WordprocessingDrawingNamespace,
         "http://purl.oclc.org/ooxml/officeDocument/math" => MathNamespace,
         "http://purl.oclc.org/ooxml/officeDocument/relationships" => RelationshipsNamespace,
         _ => null

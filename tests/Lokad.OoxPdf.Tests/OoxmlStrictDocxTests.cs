@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
+using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Ooxml;
 
 namespace Lokad.OoxPdf.Tests;
@@ -73,6 +74,92 @@ internal static class OoxmlStrictDocxTests
         XDocument unsupported = XDocument.Parse("""<p:presentation xmlns:p="http://purl.oclc.org/ooxml/presentationml/main"/>""");
         OoxStrictDocx.Normalize(unsupported, default);
         TestAssert.Equal("http://purl.oclc.org/ooxml/presentationml/main", unsupported.Root!.Name.NamespaceName);
+    }
+
+    public static void StrictDocxDirectDrawingTextBoxPreservesNativePaint()
+    {
+        const string strictWord = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+        const string strictDrawing = "http://purl.oclc.org/ooxml/drawingml/main";
+        const string strictWordDrawing = "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing";
+        const string canvas = "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas";
+        string shapeUri = OoxNamespaces.WordprocessingShapeNamespace.NamespaceName;
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            string transitional = Render(strict: false, mode);
+            TestAssert.Equal(transitional, Render(strict: true, mode));
+        }
+
+        // A nested shape with the same spelling does not turn its canvas into a supported direct box.
+        using var canvasXml = new MemoryStream(Encoding.UTF8.GetBytes(Document(strict: true, canvas)));
+        XDocument parsedCanvas = SafeXml.Load(canvasXml, default);
+        TestAssert.Equal(0, parsedCanvas.Descendants(OoxNamespaces.WordprocessingShapeNamespace + "wsp").Count());
+        TestAssert.Equal(1, parsedCanvas.Descendants(OoxNamespaces.WordprocessingDrawingNamespace + "wsp").Count());
+
+        string Render(bool strict, OoxPdfDocxMarkupMode mode)
+        {
+            using var stream = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/document.xml"] = Document(strict, shapeUri),
+            });
+            using var package = OoxPackage.Open(stream, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var document = new DocxReader().Read(package, diagnostics.Add, default, mode);
+            var geometry = mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var page = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry)
+                .RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+            PortableRenderingTests.ReadPaintedSourceLabel(page, "Box text");
+            PortableRenderingTests.ReadPaintedSourceLabel(page, "Following body");
+            TestAssert.True(page.Content.Contains("0.2 0.4 0.6 rg", StringComparison.Ordinal),
+                "The direct rectangular text box paints its authored backing.");
+            TestAssert.Equal(strict, diagnostics.Any(d => d.Id == "OOXML_STRICT_DIALECT"));
+            TestAssert.True(!diagnostics.Any(d => d.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
+                "The direct shape enters the existing supported floating text-box path.");
+            return page.Content;
+        }
+
+        string Document(bool strict, string uri)
+        {
+            string shape = """
+                <wps:wsp><wps:cNvSpPr txBox="1"/>
+                  <wps:spPr>
+                    <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                    <a:solidFill><a:srgbClr val="336699"/></a:solidFill>
+                    <a:ln><a:noFill/></a:ln>
+                  </wps:spPr>
+                  <wps:txbx><story:txbxContent><w:p><w:r><w:t>Box text</w:t></w:r></w:p></story:txbxContent></wps:txbx>
+                  <wps:bodyPr anchor="t" vert="horz" wrap="square"/>
+                </wps:wsp>
+                """;
+            if (uri == canvas)
+                shape = "<wp:wpc>" + shape + "</wp:wpc>";
+            return $$"""
+                <w:document xmlns:w="{{(strict ? strictWord : OoxNamespaces.WordprocessingNamespace.NamespaceName)}}"
+                  xmlns:a="{{(strict ? strictDrawing : OoxNamespaces.DrawingNamespace.NamespaceName)}}"
+                  xmlns:wp="{{(strict ? strictWordDrawing : OoxNamespaces.WordprocessingDrawingNamespace.NamespaceName)}}"
+                  xmlns:wps="{{(strict ? strictWordDrawing : shapeUri)}}"
+                  xmlns:story="{{(strict ? "http://schemas.microsoft.com/office/word/2006/wordml" : OoxNamespaces.WordprocessingNamespace.NamespaceName)}}">
+                  <w:body><w:p><w:r><w:drawing>
+                    <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1"
+                      behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
+                      <wp:simplePos x="0" y="0"/>
+                      <wp:positionH relativeFrom="page"><wp:posOffset>2540000</wp:posOffset></wp:positionH>
+                      <wp:positionV relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionV>
+                      <wp:extent cx="1524000" cy="381000"/>
+                      <wp:wrapNone/><wp:docPr id="1" name="Text box"/>
+                      <a:graphic><a:graphicData uri="{{uri}}">{{shape}}</a:graphicData></a:graphic>
+                    </wp:anchor>
+                  </w:drawing></w:r></w:p>
+                  <w:p><w:r><w:t>Following body</w:t></w:r></w:p>
+                  <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>
+                  </w:body>
+                </w:document>
+                """;
+        }
     }
 
     public static void StrictDocxOfficeCompositionMatchesTransitional()
