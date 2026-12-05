@@ -552,7 +552,7 @@ internal static partial class DocxFootnotesTests
             TestAssert.Contains("PUBLIC NOTE", string.Concat(pages.SelectMany(PhysicalSectionGlyphs).Select(x => x.Text)));
             TestAssert.Equal(1, pages.SelectMany(page => page.Annotations).Count(link => link.Destination.HasValue));
         }
-        foreach (string fallback in new[] { "margins", "columns", "header", "mirror", "unknown-final" })
+        foreach (string fallback in new[] { "margins", "columns", "header-distance", "mirror", "unknown-final" })
         {
             var source = ReadComposedSections("nextPage", "continuous", "picture", OoxPdfDocxMarkupMode.Final,
                 fallback: fallback);
@@ -643,10 +643,12 @@ internal static partial class DocxFootnotesTests
             AddPart("settings.xml", "settings", "rSettings", Encoding.UTF8.GetBytes(settings.ToString()));
         if (fallback == "margins") finalSection.Element(w + "pgMar")!.SetAttributeValue(w + "left", "1800");
         if (fallback == "columns") finalSection.Add(new XElement(w + "cols", new XAttribute(w + "num", "2")));
-        if (fallback == "header")
+        if (fallback is "header" or "header-distance")
         {
             firstSection.AddFirst(new XElement(w + "headerReference", new XAttribute(w + "type", "default"), new XAttribute(rel + "id", "rHeader")));
             AddPart("header.xml", "header", "rHeader", Encoding.UTF8.GetBytes(new XElement(w + "hdr", Paragraph("PUBLIC HEADER")).ToString()));
+            if (fallback == "header-distance")
+                finalSection.Element(w + "pgMar")!.SetAttributeValue(w + "header", "1080");
         }
         editBody?.Invoke(body);
         parts["[Content_Types].xml"] = Encoding.UTF8.GetBytes(types.ToString());

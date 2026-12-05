@@ -510,6 +510,8 @@ internal sealed partial class DocxLayoutEngine
         bool hasFloatingDrawings = document.FloatingDrawings.Count != 0;
         bool hasSourceSectionStarts = document.FinalSectionBreak is not null && document.Settings.MirrorMargins != true;
         bool useSourceSectionStarts = hasSourceSectionStarts && !hasFloatingDrawings;
+        bool hasNormalNotes = document.RelatedStories.Any(story =>
+            story.IsNormalStoryType && story.Kind is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote);
         int nextColumnPictureBoundary = hasSourceSectionStarts && hasFloatingDrawings
             ? FirstSeparatePagePictureBoundary(document, cancellationToken) : -1;
         bool useSimpleSectionFootnoteAdmission = useSourceSectionStarts &&
@@ -1668,7 +1670,7 @@ internal sealed partial class DocxLayoutEngine
                         {
                             DocxPageGeometry nextGeometry = ResolveSectionGeometry(document, following, reserveMarkupMargin,
                                 retuneReserveToPrintScale, reservePrintScale, pages.Count + 1);
-                            advanceSectionColumn = CanShareSectionColumn(
+                            advanceSectionColumn = CanShareSectionPage(
                                 page, nextGeometry, document, CurrentPageNumber(), pageSectionFirstPageNumber);
                         }
                     }
@@ -1695,9 +1697,16 @@ internal sealed partial class DocxLayoutEngine
                         }
                         else if (useSourceSectionStarts && page.ColumnFrames.Count == 1)
                         {
+                            bool withoutStaticStories = !HasStaticSectionContent(sectionBreak.PageSettings) &&
+                                !HasStaticSectionContent(following.PageSettings);
+                            // Title stories need the incoming first body page. Leave their
+                            // admission and note pagination with the established paths.
                             admitBoundary = nextGeometry.ColumnFrames.Count == 1 &&
-                                !HasStaticSectionContent(sectionBreak.PageSettings) && !HasStaticSectionContent(following.PageSettings) &&
-                                HasMatchingSectionPageBox(page, nextGeometry);
+                                (withoutStaticStories ? HasMatchingSectionPageBox(page, nextGeometry) :
+                                    !hasNormalNotes && nextGeometry.PageSettings.TitlePage != true &&
+                                    page.PageSettings.PageNumberFormat == nextGeometry.PageSettings.PageNumberFormat &&
+                                    CanShareSectionPage(page, nextGeometry, document,
+                                        CurrentPageNumber(), pageSectionFirstPageNumber));
                             if (admitBoundary)
                             {
                                 boundaryType = followingType;

@@ -1576,6 +1576,8 @@
     "DocxFontSlotsKeepSourceOffsetsAndLinkRevisionOwnership"
   ],
   "docx-section-start-ownership": [
+    "=DocxContinuousSectionKeepsInheritedStaticStoriesOnOnePage",
+    "=DocxContinuousSectionKeepsTheIncomingTitlePage",
     "=DocxLaterPagePictureKeepsEarlierNextColumnOwnership",
     "=DocxActiveSimplePicturePositionPreservesEarlierSectionPages",
     "=DocxPageSeparatedSectionStartsBindSharedStoriesAndPhysicalDestinations",

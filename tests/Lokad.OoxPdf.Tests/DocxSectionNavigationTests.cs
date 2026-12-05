@@ -37,6 +37,53 @@ internal static class DocxSectionNavigationTests
         }
     }
 
+    public static void DocxContinuousSectionKeepsInheritedStaticStoriesOnOnePage()
+    {
+        foreach (var mode in Modes)
+        {
+            PdfPage continuous = RenderSection("continuous", mode).Single();
+            PdfPage plain = RenderSection("continuous", mode, mergeSections: true).Single();
+            TestAssert.Equal(plain.Content, continuous.Content);
+            string text = Text(continuous);
+            TestAssert.Contains("SECTION ONE", text);
+            TestAssert.Contains("SECTION TWO", text);
+            TestAssert.Equal(1, text.Split("FIRST SECTION DEFAULT", StringSplitOptions.None).Length - 1);
+            TestAssert.Equal(1, text.Split("PUBLIC SHARED FOOTER", StringSplitOptions.None).Length - 1);
+            TestAssert.Equal(0, continuous.Annotations.Single().Destination!.Value.PageIndex);
+            TestAssert.True(plain.Annotations.SequenceEqual(continuous.Annotations),
+                "A continuous boundary with the same static stories preserves the link and its physical destination.");
+
+            PdfPage[] separate = RenderSection("nextPage", mode);
+            TestAssert.Equal(2, separate.Length);
+            TestAssert.Contains("SECTION TWO", Text(separate[1]));
+            TestAssert.Equal(1, separate[0].Annotations.Single().Destination!.Value.PageIndex);
+        }
+
+        static PdfPage[] RenderSection(string startType, OoxPdfDocxMarkupMode mode, bool mergeSections = false)
+        {
+            PdfPage[] pages = [];
+            WithMutation("two-default", (parts, xml) =>
+            {
+                XElement body = xml.Root!.Element(W + "body")!;
+                XElement[] paragraphs = body.Elements(W + "p").ToArray();
+                XElement firstProperties = paragraphs[0].Element(W + "pPr")!;
+                XElement outgoing = firstProperties.Element(W + "sectPr")!;
+                XElement incoming = body.Element(W + "sectPr")!;
+                firstProperties.AddFirst(new XElement(W + "spacing", new XAttribute(W + "after", 0)));
+                incoming.Elements(W + "headerReference").Remove();
+                incoming.Element(W + "type")!.SetAttributeValue(W + "val", startType);
+                LinkToSection(paragraphs[0], paragraphs[1], "ContinuousBodyTarget");
+                AddFooter(parts, mergeSections ? incoming : outgoing, "default", "PUBLIC SHARED FOOTER");
+                if (mergeSections)
+                {
+                    incoming.AddFirst(new XElement(outgoing.Element(W + "headerReference")!));
+                    outgoing.Remove();
+                }
+            }, path => pages = Render(path, mode));
+            return pages;
+        }
+    }
+
     public static void DocxSectionNavigationSelectsFirstThenDefaultAndEvenStories()
     {
         foreach (var mode in Modes)
@@ -61,6 +108,35 @@ internal static class DocxSectionNavigationTests
             TestAssert.Contains("FOOTER DEFAULT", Text(pages[2]));
             TestAssert.True(!Text(pages[3]).Contains("SECOND SECTION") && !Text(pages[3]).Contains("FOOTER"),
                 "An undefined even variant remains empty; the first variant applies only at the owning section's first page.");
+        });
+    }
+
+    public static void DocxContinuousSectionKeepsTheIncomingTitlePage()
+    {
+        foreach (var mode in Modes)
+        WithMutation("two-default", (_, xml) =>
+        {
+            XElement body = xml.Root!.Element(W + "body")!;
+            XElement[] paragraphs = body.Elements(W + "p").ToArray();
+            XElement outgoing = paragraphs[0].Element(W + "pPr")!.Element(W + "sectPr")!;
+            XElement incoming = body.Element(W + "sectPr")!;
+            var incomingFirst = incoming.Elements(W + "headerReference").Single(item => (string?)item.Attribute(W + "type") == "first");
+            incomingFirst.SetAttributeValue(R + "id", (string?)outgoing.Element(W + "headerReference")!.Attribute(R + "id"));
+            incoming.Element(W + "type")!.SetAttributeValue(W + "val", "continuous");
+            incoming.Add(new XElement(W + "titlePg"));
+            paragraphs[1].AddFirst(new XElement(W + "pPr", new XElement(W + "pageBreakBefore")));
+            incoming.AddBeforeSelf(new XElement(W + "p", new XElement(W + "pPr", new XElement(W + "pageBreakBefore")),
+                new XElement(W + "r", new XElement(W + "t", "SECTION TWO CONTINUATION"))));
+        }, path =>
+        {
+            PdfPage[] pages = Render(path, mode);
+            TestAssert.Equal(3, pages.Length);
+            TestAssert.Contains("SECTION ONE", Text(pages[0]));
+            TestAssert.Contains("SECTION TWO", Text(pages[1]));
+            TestAssert.Contains("FIRST SECTION DEFAULT", Text(pages[1]));
+            TestAssert.DoesNotContain("SECOND SECTION DEFAULT", Text(pages[1]));
+            TestAssert.Contains("SECTION TWO CONTINUATION", Text(pages[2]));
+            TestAssert.Contains("SECOND SECTION DEFAULT", Text(pages[2]));
         });
     }
 

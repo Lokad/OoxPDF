@@ -51,7 +51,7 @@ internal sealed partial class DocxLayoutEngine
         return -1;
     }
 
-    private static bool CanShareSectionColumn(DocxPageGeometry current, DocxPageGeometry next,
+    private static bool CanShareSectionPage(DocxPageGeometry current, DocxPageGeometry next,
         DocxDocument document, DocxPageNumber pageNumber, int currentSectionFirstPage)
     {
         var settings = document.Settings;
