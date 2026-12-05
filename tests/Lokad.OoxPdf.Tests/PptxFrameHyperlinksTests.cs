@@ -105,6 +105,69 @@ internal static class PptxFrameHyperlinksTests
         }
     }
 
+    public static void PptxExplicitZeroEmptyTableRowKeepsLineBoxAndFollowingLink()
+    {
+        foreach (var (endSize, topInset, bottomInset, expectedHeight) in
+            new (int?, int?, int?, int)[] { (null, null, null, 365760), (1000, 25400, 63500, 241300) })
+        {
+            PdfPage literal = Render(expectedHeight, endSize, topInset, bottomInset);
+            PdfPage zero = Render(0, endSize, topInset, bottomInset);
+            PdfPage missing = Render(null, endSize, topInset, bottomInset);
+            TestAssert.Equal(missing.Content, Render("0.00001pt", endSize, topInset, bottomInset).Content);
+            TestAssert.Equal(literal.Content, zero.Content);
+            TestAssert.True(zero.Annotations.SequenceEqual(literal.Annotations), "The following cell link shares the recovered row placement.");
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(zero, "Cell");
+            TestAssert.Equal(4, glyphs.Count);
+            PdfLinkAnnotation cellLink = zero.Annotations.Single(link => link.Uri == "https://example.invalid/cell");
+            TestAssert.True(glyphs.All(glyph => glyph.Ink.Y >= cellLink.Y - .01d &&
+                glyph.Ink.Y + glyph.Ink.Height <= cellLink.Y + cellLink.Height + .01d), "The moved cell link covers the visible glyphs.");
+            PdfLinkAnnotation missingHeightLink = missing.Annotations
+                .Single(link => link.Uri == "https://example.invalid/cell");
+            TestAssert.True(Math.Abs(missingHeightLink.Y - cellLink.Y - expectedHeight / 12700d) < .002d,
+                "Only an explicit zero height admits the empty table row to the measured line box.");
+        }
+
+        PdfPage centeredZero = Render(0, null, null, null, largeFrameSlack: true);
+        PdfPage centeredMissing = Render(null, null, null, null, largeFrameSlack: true);
+        TestAssert.Equal(centeredMissing.Content, centeredZero.Content);
+        TestAssert.True(centeredZero.Annotations.SequenceEqual(centeredMissing.Annotations),
+            "The explicit zero rule leaves the large-slack layout and centered cell links unchanged.");
+
+        static PdfPage Render(object? middleHeight, int? endSize, int? topInset, int? bottomInset, bool largeFrameSlack = false)
+        {
+            var parts = LinkedCellTableParts(linkFrame: true);
+            const string slidePart = "ppt/slides/slide1.xml";
+            var xml = XDocument.Parse(parts[slidePart]);
+            XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+            XElement closingRow = xml.Descendants(a + "tr").Single();
+            closingRow.SetAttributeValue("h", 457200);
+            if (largeFrameSlack)
+            {
+                xml.Descendants(a + "ext").Single().SetAttributeValue("cy", 1828800);
+                closingRow.Descendants(a + "tcPr").Single().SetAttributeValue("anchor", "ctr");
+            }
+            XElement openingRow = new(closingRow);
+            openingRow.Descendants(a + "t").Single().Value = "First";
+            openingRow.Descendants(a + "hlinkClick").Single().Remove();
+            XElement emptyRow = new(openingRow);
+            emptyRow.SetAttributeValue("h", middleHeight);
+            XElement emptyText = emptyRow.Descendants(a + "t").Single();
+            emptyText.Value = "";
+            emptyRow.Descendants(a + "rPr").Single().SetAttributeValue("sz", 1200);
+            if (endSize is int size) emptyRow.Descendants(a + "p").Single().Add(new XElement(a + "endParaRPr", new XAttribute("sz", size)));
+            XElement cellProperties = emptyRow.Descendants(a + "tcPr").Single();
+            cellProperties.SetAttributeValue("marT", topInset);
+            cellProperties.SetAttributeValue("marB", bottomInset);
+            closingRow.AddBeforeSelf(openingRow, emptyRow);
+            parts[slidePart] = xml.ToString();
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = Ooxml.OoxPackage.Open(input, default);
+            var document = new Pptx.PptxReader().Read(package, default);
+            return new Pptx.PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+        }
+    }
+
     public static void PptxHyperlinkTextColorKeepsShapeAndCellInkAndLinks()
     {
         const string uri = "{A12FA001-AC4F-418D-AE19-62706E023703}";

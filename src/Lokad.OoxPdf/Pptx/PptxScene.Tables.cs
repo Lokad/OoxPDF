@@ -79,7 +79,9 @@ internal sealed partial class PptxSceneBuilder
                 }
             }
 
-            rows.Add(new PptxSceneTableRow(cells));
+            bool hasExplicitZeroHeight = long.TryParse((string?)row.Attribute("h"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long declaredHeight) &&
+                declaredHeight == 0L;
+            rows.Add(new PptxSceneTableRow(cells, hasExplicitZeroHeight));
             rowIndex++;
         }
 
@@ -165,7 +167,7 @@ internal sealed partial class PptxSceneBuilder
         return 0;
     }
 
-    private static bool ParagraphHasVisibleTextContent(XElement paragraph)
+    internal static bool ParagraphHasVisibleTextContent(XElement paragraph)
     {
         return paragraph.Elements().Any(child =>
             (child.Name == DrawingNamespace + "r" &&

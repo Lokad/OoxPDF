@@ -383,9 +383,27 @@ internal sealed partial class PptxRenderer
         var textMeasurements = new Dictionary<XElement, TableCellTextMeasurement>();
         double[] minimumHeights = new double[rowHeights.Length];
         List<(int FirstRow, double Height)>?[]? mergedMinimums = null;
+        bool canFitEmptyRows = !hasFrameSlack && !sceneTable.RightToLeft &&
+            sceneTable.Source?.Ancestors(PresentationNamespace + "grpSp").Any() == false &&
+            sceneTable.Rows.Any(row =>
+            {
+                context.CancellationToken.ThrowIfCancellationRequested();
+                return row.HasExplicitZeroHeight;
+            }) && sceneTable.Rows.All(row => row.Cells.All(cell =>
+            {
+                context.CancellationToken.ThrowIfCancellationRequested();
+                return cell is { RowSpan: 1, ColumnSpan: 1, IsMergedContinuation: false };
+            }));
         for (int rowIndex = 0; rowIndex < sceneTable.Rows.Count; rowIndex++)
         {
-            IReadOnlyList<PptxSceneTableCell> cells = sceneTable.Rows[rowIndex].Cells;
+            PptxSceneTableRow row = sceneTable.Rows[rowIndex];
+            IReadOnlyList<PptxSceneTableCell> cells = row.Cells;
+            bool fitEmptyRow = canFitEmptyRows && row.HasExplicitZeroHeight && cells.Count == rawColumnWidths.Count &&
+                cells.All(cell =>
+                {
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    return IsSingleEmptyCellParagraph(cell);
+                });
             foreach (PptxSceneTableCell sceneCell in cells)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -399,7 +417,7 @@ internal sealed partial class PptxRenderer
                     .Skip(columnIndex)
                     .Take(columnSpan)
                     .Sum() * columnScale;
-                double minimumHeight = (await EstimateTableCellMinimumHeightAsync(sceneCell, columnWidth, sceneCell.StyleText).ConfigureAwait(false));
+                double minimumHeight = await EstimateTableCellMinimumHeightAsync(sceneCell, columnWidth, sceneCell.StyleText, fitEmptyRow).ConfigureAwait(false);
                 if (minimumHeight > PptxTextMetricRules.TextStateTolerance)
                 {
                     if (rowSpan <= 1)
@@ -490,7 +508,8 @@ internal sealed partial class PptxRenderer
             return grew;
         }
 
-        async ValueTask<double> EstimateTableCellMinimumHeightAsync(PptxSceneTableCell sceneCell, double width, PptxSceneTableCellTextStyle tableStyleTextStyle)
+        async ValueTask<double> EstimateTableCellMinimumHeightAsync(PptxSceneTableCell sceneCell, double width,
+            PptxSceneTableCellTextStyle tableStyleTextStyle, bool fitEmptyRow)
         {
             PptxTableCellTextFrame? tableTextFrame = BuildTableCellTextFrame(sceneCell, -1, -1, 1, 1, 1d, 1d, 1d, 1d, 0d, 0d, width, 1d, colorMap, tableStyleTextStyle);
             if (tableTextFrame is null)
@@ -501,6 +520,18 @@ internal sealed partial class PptxRenderer
             PptxTextFrameModel frame = await BuildTableCellTextFrameModelAsync(tableTextFrame, context, estimateVerticalOffset: false).ConfigureAwait(false);
             string? authoredOverflow = (string?)tableTextFrame.TextBody
                 .Element(OoxNamespaces.DrawingNamespace + "bodyPr")?.Attribute("vertOverflow");
+            if (fitEmptyRow && frame is { Orientation: PptxTextOrientation.Horizontal, ColumnCount: 1 } &&
+                frame.BodyProperties.VerticalAnchor == TextVerticalAnchor.Top &&
+                (HasAbsentAutofit(frame.BodyProperties) || HasNoAutoFit(frame.BodyProperties)) &&
+                !ClipsTextVerticalOverflow(ParseTextVerticalOverflow(authoredOverflow)) &&
+                frame.Paragraphs is [var empty] && UsesOrdinaryLineSpacing(empty) && empty.Bullet.Kind == PptxParagraphBulletKind.None)
+            {
+                // A zero-height empty row still has a paragraph line box.
+                // Resolve that line from the paragraph's end/default style.
+                double emptyLine = ReadParagraphAdvance(empty.Style.LineSpacing, empty.EndParagraphStyle.FontSize);
+                textMeasurements.Add(frame.TextBody, new TableCellTextMeasurement(frame.Paragraphs, emptyLine));
+                return frame.Insets.Top + emptyLine + frame.Insets.Bottom;
+            }
             if (!hasFrameSlack && (frame.BodyProperties.Orientation != PptxTextOrientation.Horizontal ||
                 frame.BodyProperties.ColumnCount != 1 ||
                 ClipsTextVerticalOverflow(ParseTextVerticalOverflow(authoredOverflow)) ||
@@ -519,6 +550,13 @@ internal sealed partial class PptxRenderer
 
             return frame.Insets.Top + textHeight + frame.Insets.Bottom;
         }
+    }
+
+    private static bool IsSingleEmptyCellParagraph(PptxSceneTableCell cell)
+    {
+        XElement? paragraph = cell.TextBody?.Element(DrawingNamespace + "p");
+        return paragraph is not null && !paragraph.ElementsAfterSelf(DrawingNamespace + "p").Any() &&
+            !PptxSceneBuilder.ParagraphHasVisibleTextContent(paragraph);
     }
 
     private static void DistributeSmallPositiveTableRowSlack(double[] rowHeights, double frameHeight, double rowHeightSlackFactor)

@@ -70,7 +70,7 @@ internal static class PptxBuiltInTableStyles
         };
 }
 
-internal sealed record PptxSceneTableRow(IReadOnlyList<PptxSceneTableCell> Cells);
+internal sealed record PptxSceneTableRow(IReadOnlyList<PptxSceneTableCell> Cells, bool HasExplicitZeroHeight);
 
 internal readonly record struct PptxSceneTableCell(
     int ColumnIndex,
