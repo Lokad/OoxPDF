@@ -92,6 +92,72 @@ internal static partial class PptxTextHyperlinksTests
         }
     }
 
+    public static void PptxAnchorCenterMovesThePaintedBlockAndItsLink()
+    {
+        foreach (string wrap in new[] { "square", "none" })
+        foreach (var (alignment, direction) in new[] { ("l", 1), ("ctr", 0), ("r", -1) })
+        {
+            var (absent, beforeLayout) = Render(alignment, wrap, "");
+            PdfPage disabled = Render(alignment, wrap, "anchorCtr=\"0\"").Page;
+            TestAssert.Equal(absent.Content, disabled.Content);
+            TestAssert.True(absent.Annotations.SequenceEqual(disabled.Annotations), "Disabled centering preserves the link.");
+            var (centered, afterLayout) = Render(alignment, wrap, "anchorCtr=\"1\"");
+            var before = DocxCommentsTests.ReadEmbeddedGlyphTextShows(absent).ToArray();
+            var after = DocxCommentsTests.ReadEmbeddedGlyphTextShows(centered).ToArray();
+            TestAssert.Equal("I|Wwwwwwwwww|Mmm", string.Join('|', after.Select(show => show.Text)));
+            TestAssert.True(before.Select(show => show.Y).SequenceEqual(after.Select(show => show.Y)), "Centering only moves text horizontally.");
+            double shift = after[0].X - before[0].X;
+            TestAssert.Equal(direction, Math.Sign(shift));
+            TestAssert.True(before.Zip(after).All(pair => Math.Abs(pair.Second.X - pair.First.X - shift) < .002d),
+                "Each line moves with the whole block and keeps its relative alignment.");
+            for (int line = 0; line < after.Length; line++)
+            {
+                var beforeLine = beforeLayout.Frames.Single().Paragraphs[line].Lines.Single();
+                var afterLine = afterLayout.Frames.Single().Paragraphs[line].Lines.Single();
+                TestAssert.True(Math.Abs(afterLine.StartX - beforeLine.StartX - shift) < .002d &&
+                    Math.Abs(afterLine.EndX - beforeLine.EndX - shift) < .002d &&
+                    Math.Abs(afterLine.NaturalEndX - beforeLine.NaturalEndX - shift) < .002d,
+                    "The inspected line bounds move with painted text.");
+                var span = afterLine.Spans.Single();
+                TestAssert.True(Math.Abs(span.X - after[line].X) < .002d && span.Atoms.Single().X == span.X,
+                    "The inspected span and atom agree with the PDF text position.");
+            }
+            if (direction == 0) TestAssert.Equal(absent.Content, centered.Content);
+            else
+            {
+                var centeredLine = DocxCommentsTests.ReadEmbeddedGlyphTextShows(Render("ctr", wrap, "").Page).ElementAt(1);
+                TestAssert.Equal(centeredLine.X, after[1].X);
+            }
+            TestAssert.Contains("72 0 432 540 re W* n", centered.Content);
+            PdfLinkAnnotation originalLink = absent.Annotations.Single();
+            PdfLinkAnnotation movedLink = centered.Annotations.Single();
+            TestAssert.Equal("https://example.invalid/centered-block", movedLink.Uri);
+            TestAssert.True(Math.Abs(movedLink.X - originalLink.X - shift) < .002d, "The link moves with the text.");
+            TestAssert.Equal(originalLink.Y, movedLink.Y);
+            TestAssert.True(Math.Abs(originalLink.Width - movedLink.Width) < .002d, "Translation preserves the link width.");
+            var glyph = PortableRenderingTests.ReadPaintedSourceLabel(centered, "I").Single().Ink;
+            TestAssert.True(glyph.X >= movedLink.X - .002d &&
+                glyph.X + glyph.Width <= movedLink.X + movedLink.Width + .002d, "The link covers the visible glyph.");
+        }
+
+        static (PdfPage Page, PptxTextLayoutSnapshot Layout) Render(string alignment, string wrap, string center)
+        {
+            var parts = RunLinkPackageParts($$"""
+                <a:p><a:pPr algn="{{alignment}}"/><a:r><a:rPr sz="1800"><a:hlinkClick r:id="rIdLink"/></a:rPr><a:t>I</a:t></a:r></a:p>
+                <a:p><a:pPr algn="{{alignment}}"/><a:r><a:rPr sz="1800"/><a:t>Wwwwwwwwww</a:t></a:r></a:p>
+                <a:p><a:pPr algn="{{alignment}}"/><a:r><a:rPr sz="1800"/><a:t>Mmm</a:t></a:r></a:p>
+                """,
+                """<Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/centered-block" TargetMode="External"/>""",
+                $"""<a:bodyPr {center} wrap="{wrap}" horzOverflow="clip" lIns="0" rIns="0" tIns="0" bIns="0"/>""");
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            var document = new PptxReader().Read(package, default);
+            var resolver = new PortableRenderingTests.PinnedResolver();
+            var page = new PptxRenderer(resolver).RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+            return (page, PptxRenderer.InspectTextLayout(document, package, 0, inspectionFonts: new PresentationFontResolver(resolver)));
+        }
+    }
+
     private static PdfPage RenderCroppedRunLink(double left, bool clips, string transformAttributes, bool missing,
         string text = "LONG-LINK", bool clipVertically = false, string? horizontalOverflow = null)
     {

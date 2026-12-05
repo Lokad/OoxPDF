@@ -15,9 +15,56 @@ internal sealed partial class PptxRenderer
     {
         PptxTextFrameLayout layout = (await BuildTextFrameLayoutAsync(flowFrame, document, advanceEstimator, allowWrapping, PptxTextColumnBreakMode.StrictFit, 0, 0).ConfigureAwait(false));
         var (mode, lineBalanceTarget, lineBalanceStartColumn) = ResolveOverflowColumnBalance(layout);
-        return mode == PptxTextColumnBreakMode.StrictFit
-            ? layout
-            : await BuildTextFrameLayoutAsync(flowFrame, document, advanceEstimator, allowWrapping, mode, lineBalanceTarget, lineBalanceStartColumn).ConfigureAwait(false);
+        if (mode != PptxTextColumnBreakMode.StrictFit)
+            layout = await BuildTextFrameLayoutAsync(flowFrame, document, advanceEstimator, allowWrapping, mode, lineBalanceTarget, lineBalanceStartColumn).ConfigureAwait(false);
+        return CenterTextBlock(layout, advanceEstimator.CancellationToken);
+    }
+
+    private static PptxTextFrameLayout CenterTextBlock(PptxTextFrameLayout layout, CancellationToken cancellationToken)
+    {
+        PptxTextFrameModel frame = layout.Model;
+        if (frame.BodyProperties is not { AnchorCenter: true, AnchorCenterSource: PptxTextBodyPropertySource.DirectBodyPr } ||
+            !UsesOrdinaryRectangularTextFlow(frame) || frame.Shape.Ancestors(PresentationNamespace + "grpSp").Any())
+            return layout;
+
+        // The aligned lines keep their relative positions. Center the enclosing
+        // text block against the inset frame, excluding trailing spaces.
+        double left = double.PositiveInfinity;
+        double right = double.NegativeInfinity;
+        foreach (var paragraph in layout.Paragraphs)
+        foreach (var line in paragraph.Lines)
+        foreach (var span in line.Spans)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var atom in span.Atoms)
+            {
+                if (!atom.Draw || atom.Kind != PptxTextAtomKind.Word) continue;
+                left = Math.Min(left, atom.X);
+                right = Math.Max(right, atom.X + atom.Width);
+            }
+        }
+        if (!(right > left) || right - left > frame.TextWidth) return layout;
+        double offset = frame.TextX - left + (frame.TextWidth - (right - left)) / 2d;
+        if (Math.Abs(offset) <= PptxTextMetricRules.TextStateTolerance) return layout;
+
+        return layout with
+        {
+            Paragraphs = layout.Paragraphs.Select(paragraph => paragraph with
+            {
+                Lines = paragraph.Lines.Select(line => line with
+                {
+                    StartX = line.StartX + offset,
+                    EndX = line.EndX + offset,
+                    NaturalEndX = line.NaturalEndX + offset,
+                    Spans = line.Spans.Select(span => span with
+                    {
+                        Run = span.Run with { X = span.Run.X + offset },
+                        EndX = span.EndX + offset,
+                        Atoms = OffsetAtoms(span.Atoms, offset)
+                    }).ToArray()
+                }).ToArray()
+            }).ToArray()
+        };
     }
 
     // RV03: word glue across run seams. A segment continues the current word
