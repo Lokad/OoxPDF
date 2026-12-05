@@ -111,10 +111,15 @@ internal static partial class DocxHeaderFooterTests
                 ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
                 : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
             var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
-            PdfPage fixedBox = Render("noAutofit");
+            PdfPage fixedBox = Render("noAutofit", horizontalOffset: 122, horizontalReference: "page");
             PdfPage fittedBox = Render("spAutoFit");
             PdfRectangle fixedFill = ReadBoxBacking(fixedBox);
             PdfRectangle fittedFill = ReadBoxBacking(fittedBox);
+            TestAssert.Equal(122d, fittedFill.X); // (612pt paper − 400pt table) / 2 + 16pt cell padding.
+            PdfRectangle offsetFill = ReadBoxBacking(Render("spAutoFit", horizontalOffset: 12));
+            TestAssert.Equal(fittedFill with { X = 134d }, offsetFill);
+            TestAssert.Equal(84d, ReadBoxBacking(Render("spAutoFit", horizontalOffset: 12, layoutInCell: false)).X);
+            TestAssert.Equal(272d, ReadBoxBacking(Render("spAutoFit", horizontalOffset: 200)).X);
             TestAssert.Equal(fixedFill.X, fittedFill.X);
             TestAssert.Equal(fixedFill.Width, fittedFill.Width);
             TestAssert.True(Math.Abs(fixedFill.Y + fixedFill.Height - fittedFill.Y - fittedFill.Height) < .002d &&
@@ -137,7 +142,8 @@ internal static partial class DocxHeaderFooterTests
             TestAssert.Equal(Render("noAutofit", textWrap: "none").Content,
                 Render("spAutoFit", textWrap: "none").Content);
 
-            PdfPage Render(string fit, string textWrap = "square")
+            PdfPage Render(string fit, string textWrap = "square", int horizontalOffset = 0,
+                bool layoutInCell = true, string horizontalReference = "column")
             {
                 using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
                 {
@@ -148,14 +154,16 @@ internal static partial class DocxHeaderFooterTests
                             xmlns:a="{{DrawingNamespace}}" xmlns:wps="{{WordprocessingShapeNamespace}}">
                           <w:body>
                             <w:tbl>
-                              <w:tblPr><w:tblW w:w="8000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+                              <w:tblPr><w:tblW w:w="8000" w:type="dxa"/><w:jc w:val="center"/><w:tblLayout w:type="fixed"/></w:tblPr>
                               <w:tblGrid><w:gridCol w:w="8000"/></w:tblGrid>
-                              <w:tr><w:tc><w:tcPr><w:tcW w:w="8000" w:type="dxa"/></w:tcPr>
+                              <w:tr><w:tc><w:tcPr><w:tcW w:w="8000" w:type="dxa"/>
+                                <w:tcMar><w:left w:w="320" w:type="dxa"/></w:tcMar>
+                              </w:tcPr>
                                 <w:p><w:r><w:drawing>
                                   <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1"
-                                      behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
+                                      behindDoc="0" locked="0" layoutInCell="{{(layoutInCell ? 1 : 0)}}" allowOverlap="1">
                                     <wp:simplePos x="0" y="0"/>
-                                    <wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH>
+                                    <wp:positionH relativeFrom="{{horizontalReference}}"><wp:posOffset>{{horizontalOffset * 12700}}</wp:posOffset></wp:positionH>
                                     <wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>
                                     <wp:extent cx="2540000" cy="1397000"/><wp:wrapSquare wrapText="bothSides"/>
                                     <wp:docPr id="1" name="Square cell box"/>

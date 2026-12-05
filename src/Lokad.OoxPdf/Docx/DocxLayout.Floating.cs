@@ -583,7 +583,7 @@ internal sealed partial class DocxLayoutEngine
                 unscaledTextMeasurer: unscaledTextMeasurer,
                 mathEquations: mathEquations,
                 textFrame: textFrame,
-                hasBodyCellAnchor: cellAnchor is not null);
+                bodyCellAnchor: cellAnchor);
 
             if (cellWrapPicture && textFrame is { } cellLine && cellAnchor is { } measured)
             {
@@ -1230,7 +1230,7 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         DocxDrawingTextFrame? textFrame = null,
         DocxRelatedStoryLayout? measuredTextBox = null,
-        bool hasBodyCellAnchor = false)
+        DocxMeasuredCellAnchor? bodyCellAnchor = null)
     {
         var simplePosition = drawing.SimplePositionPoints;
         // Paragraph-opening anchors also work when the body line uses the
@@ -1252,17 +1252,32 @@ internal sealed partial class DocxLayoutEngine
         bool hasCharacterOffset = string.IsNullOrEmpty(horizontalAlign) &&
             (drawing.HorizontalOffsetValue is not null ||
                 DocxFloatingDrawing.IsSupportedTextRelativePercentageOffset(horizontalRelativeFrom, drawing.HorizontalOffsetFraction, horizontal: true));
+        double? extentWidth = ReadEmuPoints(drawing.ExtentCxValue);
+        double? horizontalAbsoluteOffset = simplePosition?.X ?? ReadEmuPoints(drawing.HorizontalOffsetValue);
+        bool isSquareCellShapeAutoFit = drawing.UsesTextBoxShapeAutoFit && bodyCellAnchor is not null &&
+            drawing.SquareWrapSide == "bothsides" && OoxBoolean.IsTrue(drawing.LayoutInCellValue) &&
+            (drawing.BehindDocumentValue is null || OoxBoolean.IsOff(drawing.BehindDocumentValue)) && drawing.Image is null;
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
             horizontalRelativeFrom, anchorPage, anchorPageIndex, textFrame?.ColumnIndex ?? sourceBlock?.FirstColumnIndex,
             hasCharacterOffset ? textFrame : null);
+        if (isSquareCellShapeAutoFit && horizontalRelativeFrom == "column" && string.IsNullOrEmpty(horizontalAlign) &&
+            drawing.HorizontalOffsetFraction is null && horizontalAbsoluteOffset is >= 0d &&
+            extentWidth is > 0d && bodyCellAnchor is { Cell: { } cell })
+        {
+            // A fitting in-cell square box takes its absolute offset from the
+            // cell content edge, independently of paragraph indent and Y.
+            double start = cell.X + cell.ContentPaddingLeft;
+            double end = cell.X + cell.Width - cell.ContentPaddingRight;
+            if (horizontalAbsoluteOffset.Value + extentWidth.Value <= end - start + .000001d)
+                horizontalReference = new DocxAnchorReferenceFrame(start, end);
+        }
         bool hasLineOffset = string.IsNullOrEmpty(verticalAlign) &&
             (drawing.VerticalOffsetValue is not null ||
                 DocxFloatingDrawing.IsSupportedTextRelativePercentageOffset(verticalRelativeFrom, drawing.VerticalOffsetFraction, horizontal: false));
         DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(
             verticalRelativeFrom, anchorPage, anchorPageIndex, sourceBlock, hasLineOffset ? textFrame : null);
-        double? extentWidth = ReadEmuPoints(drawing.ExtentCxValue);
         double? extentHeight = ReadEmuPoints(drawing.ExtentCyValue);
-        double? horizontalOffset = simplePosition?.X ?? ResolveAnchorOffset(horizontalReference, drawing.HorizontalOffsetValue, drawing.HorizontalOffsetFraction);
+        double? horizontalOffset = horizontalAbsoluteOffset ?? horizontalReference?.Size * drawing.HorizontalOffsetFraction;
         double? verticalOffset = simplePosition?.Y ?? ResolveAnchorOffset(verticalReference, drawing.VerticalOffsetValue, drawing.VerticalOffsetFraction);
         double? distanceTop = ReadEmuPoints(drawing.DistanceTopValue);
         double? distanceBottom = ReadEmuPoints(drawing.DistanceBottomValue);
@@ -1286,10 +1301,7 @@ internal sealed partial class DocxLayoutEngine
         double? placedTop = verticalPlacement.Position;
         DocxRelatedStoryLayout? textBoxLayout = measuredTextBox ?? CreateFloatingTextBoxLayout(
             anchorPageIndex is { } index ? anchorPage?.GetPageNumber(index + 1) ?? new DocxPageNumber(index + 1) : null);
-        bool shrinkCellBox = drawing.UsesTextBoxShapeAutoFit && hasBodyCellAnchor &&
-            drawing.SquareWrapSide == "bothsides" && OoxBoolean.IsTrue(drawing.LayoutInCellValue) &&
-            (drawing.BehindDocumentValue is null || OoxBoolean.IsOff(drawing.BehindDocumentValue)) &&
-            drawing.Image is null && drawing.TextBoxBackingFill is { Alpha: 1d } &&
+        bool shrinkCellBox = isSquareCellShapeAutoFit && drawing.TextBoxBackingFill is { Alpha: 1d } &&
             drawing.TextBoxBodyElements is [DocxParagraphElement { Paragraph: {
                 Images.Count: 0, InlineTextBoxes.Count: 0, Equations.Count: 0, DrawingOwners.Count: 0 } }] &&
             textBoxLayout is { TextLines.Count: 1, HasResolvedCounterInputs: true };
