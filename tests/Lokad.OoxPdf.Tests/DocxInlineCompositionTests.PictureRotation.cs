@@ -89,9 +89,15 @@ internal static partial class DocxInlineCompositionTests
         XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
         const long widthEmus = 2577600, heightEmus = 1160942;
-        double width = OoxUnits.EmuToPoints(widthEmus), height = OoxUnits.EmuToPoints(heightEmus);
+        var rotations = new (int Mode, long Width, long Height, long PictureWidth, long PictureHeight, bool SwapExtent)[]
+        {
+            (12, widthEmus, heightEmus, widthEmus, heightEmus, false),
+            (15, widthEmus, heightEmus, widthEmus, heightEmus, true),
+            (15, 2328717, 1902268, 2334188, 1906737, true),
+            (15, heightEmus, widthEmus, widthEmus, heightEmus, false)
+        };
         foreach (string container in new[] { "body", "cell" })
-        foreach (int compatibilityMode in new[] { 12, 15 })
+        foreach (var rotation in rotations)
         {
             var mode = OoxPdfDocxMarkupMode.Final;
             var source = ReadMutation("CompositionProbes/" + container, mode, false, false,
@@ -99,11 +105,12 @@ internal static partial class DocxInlineCompositionTests
                 {
                     XElement transform = xml.Descendants(a + "xfrm").Single();
                     transform.SetAttributeValue("rot", "5400000");
-                    foreach (XElement extent in new[] { xml.Descendants(wp + "extent").Single(), transform.Element(a + "ext")! })
-                    {
-                        extent.SetAttributeValue("cx", widthEmus);
-                        extent.SetAttributeValue("cy", heightEmus);
-                    }
+                    XElement extent = xml.Descendants(wp + "extent").Single();
+                    extent.SetAttributeValue("cx", rotation.Width);
+                    extent.SetAttributeValue("cy", rotation.Height);
+                    XElement pictureExtent = transform.Element(a + "ext")!;
+                    pictureExtent.SetAttributeValue("cx", rotation.PictureWidth);
+                    pictureExtent.SetAttributeValue("cy", rotation.PictureHeight);
                 },
                 packageChange: zip =>
                 {
@@ -114,7 +121,7 @@ internal static partial class DocxInlineCompositionTests
                     if (compat.Parent is null) settings.Root.Add(compat);
                     compat.Add(new XElement(w + "compatSetting", new XAttribute(w + "name", "compatibilityMode"),
                         new XAttribute(w + "uri", "http://schemas.microsoft.com/office/word"),
-                        new XAttribute(w + "val", compatibilityMode)));
+                        new XAttribute(w + "val", rotation.Mode)));
                     entry.Delete();
                     using var output = zip.CreateEntry("word/settings.xml").Open();
                     settings.Save(output);
@@ -123,17 +130,21 @@ internal static partial class DocxInlineCompositionTests
                 source.Tables.SelectMany(table => table.Rows).SelectMany(row => row.Cells)
                     .SelectMany(cell => cell.Paragraphs);
             var image = paragraphs.SelectMany(paragraph => paragraph.Images).Single();
-            TestAssert.Equal(compatibilityMode == 15 ? height : width, image.WidthPoints);
-            TestAssert.Equal(compatibilityMode == 15 ? width : height, image.HeightPoints);
+            double width = OoxUnits.EmuToPoints(rotation.Width), height = OoxUnits.EmuToPoints(rotation.Height);
+            TestAssert.Equal(rotation.SwapExtent ? height : width, image.WidthPoints);
+            TestAssert.Equal(rotation.SwapExtent ? width : height, image.HeightPoints);
 
             var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
                 OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
             var page = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
             var picture = ReadQuarterTurnRasterBounds(page);
-            TestAssert.True(Math.Abs((double)(picture.Right - picture.Left) - height) < .002d,
-                "The painted quarter turn uses the original height as its width.");
-            TestAssert.True(Math.Abs((double)(picture.Bottom - picture.Top) - width) < .002d,
-                "The painted quarter turn uses the original width as its height.");
+            if (rotation.SwapExtent)
+            {
+                TestAssert.True(Math.Abs((double)(picture.Right - picture.Left) - height) < .002d,
+                    "The painted quarter turn uses the original height as its width.");
+                TestAssert.True(Math.Abs((double)(picture.Bottom - picture.Top) - width) < .002d,
+                    "The painted quarter turn uses the original width as its height.");
+            }
         }
     }
 

@@ -322,13 +322,12 @@ internal sealed partial class DocxReader
         DocxPictureFrame? sourceFrame = pictureExtent is null ? null : new DocxPictureFrame(
             OoxXml.ReadOptionalDouble(pictureExtent, "cx", double.NaN) / 12700d,
             OoxXml.ReadOptionalDouble(pictureExtent, "cy", double.NaN) / 12700d);
-        // Word writes matching, unturned extents for some inline quarter turns.
+        // Word can store the inline size in the unturned picture's proportions.
         // Flow must reserve the turned viewport before wrapping or fitting the picture.
         bool turnInlineExtent = useRotatedInlineExtents && picture is not null &&
             imagePart is { } part && OoxImageDecoder.IsSupportedContentType(part.ContentType) &&
             Math.Abs(rotation % 180d) == 90d && sourceFrame is { IsUsable: true } &&
-            OoxUnits.ReadCoordinateEmus((string?)pictureExtent?.Attribute("cx")) == widthEmus &&
-            OoxUnits.ReadCoordinateEmus((string?)pictureExtent?.Attribute("cy")) == heightEmus;
+            IsUniformPictureScale(pictureExtent, widthEmus, heightEmus);
         if (turnInlineExtent) (width, height) = (height, width);
         return Create(imagePart) with
         {
@@ -360,6 +359,18 @@ internal sealed partial class DocxReader
         }
         OoxPart? ResolvePart(string? id) => id is not null && relationships.TryGetValue(id, out OoxRelationship? relationship) &&
             !relationship.IsExternal && relationship.ResolvedTarget is { } target ? package.GetPart(target) : null;
+    }
+
+    private static bool IsUniformPictureScale(XElement? extent, long widthEmus, long heightEmus)
+    {
+        long sourceWidth = OoxUnits.ReadCoordinateEmus((string?)extent?.Attribute("cx")) ?? 0L;
+        long sourceHeight = OoxUnits.ReadCoordinateEmus((string?)extent?.Attribute("cy")) ?? 0L;
+        if (widthEmus <= 0 || heightEmus <= 0 || sourceWidth <= 0 || sourceHeight <= 0)
+            return false;
+
+        // Both whole-EMU extents must admit the same scale before rounding.
+        return (widthEmus - .5m) / sourceWidth <= (heightEmus + .5m) / sourceHeight &&
+            (heightEmus - .5m) / sourceHeight <= (widthEmus + .5m) / sourceWidth;
     }
 
     private static (RgbColor Color, double Alpha)? ReadTextBoxBacking(
