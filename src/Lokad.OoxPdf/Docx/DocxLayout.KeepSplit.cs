@@ -535,7 +535,8 @@ internal sealed partial class DocxLayoutEngine
         bool allowAutomaticMinimumGridPlacement,
         CancellationToken cancellationToken,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null, int? pageCount = null,
-        bool scaleMinimumBodyAdvances = false, bool fitStandaloneBodyPictures = false, bool allowJustifiedSpaceCompression = false)
+        bool scaleMinimumBodyAdvances = false, bool fitStandaloneBodyPictures = false, bool allowJustifiedSpaceCompression = false,
+        bool wrapDefaultTabsAtEdge = false)
     {
         double height = ParagraphHeight(paragraph);
         for (int index = 1; index < keepBlocks.Count; index++)
@@ -587,7 +588,8 @@ internal sealed partial class DocxLayoutEngine
             }
             double regular = EstimateParagraphContentHeight(value, availableWidth, textMeasurer, defaultTabStopPoints, pageNumber,
                 paragraphSpacingScale, scaleExactBodyAdvances, scaleMinimumBodyAdvances, cancellationToken,
-                mathEquations: mathEquations, pageCount: pageCount, allowJustifiedSpaceCompression: allowJustifiedSpaceCompression);
+                mathEquations: mathEquations, pageCount: pageCount, allowJustifiedSpaceCompression: allowJustifiedSpaceCompression,
+                wrapDefaultTabsAtEdge: wrapDefaultTabsAtEdge);
             if (!TryGetSinglePreparedMath(value, mathEquations, out DocxPreparedMathParagraph? math)) { return regular; }
             if (DocxMathParagraphPolicy.GetStandaloneRow(value) is not null)
                 return FitsMathDisplayWidth(value, math, availableWidth, paragraphSpacingScale) ? math.LineHeight * paragraphSpacingScale : regular;
@@ -685,7 +687,7 @@ internal sealed partial class DocxLayoutEngine
     private static double EstimateParagraphContentHeight(DocxParagraph paragraph, double availableWidth, IDocxTextMeasurer textMeasurer, double defaultTabStopPoints, DocxPageNumber? pageNumber, double fixedScale, bool scaleExactBodyAdvances,
         bool scaleMinimumBodyAdvances = false, CancellationToken cancellationToken = default,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null, int? pageCount = null,
-        bool allowJustifiedSpaceCompression = false)
+        bool allowJustifiedSpaceCompression = false, bool wrapDefaultTabsAtEdge = false)
     {
         double height = 0d;
         double fontSize = GetParagraphFontSize(paragraph);
@@ -709,7 +711,7 @@ internal sealed partial class DocxLayoutEngine
                 allowOverwideTokenBreaks: ShouldAllowCharacterLevelWordWrap(paragraph), dynamicFieldPageNumber: pageNumber,
                 cancellationToken: cancellationToken, inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, fixedScale),
                 sourceParagraph: paragraph, firstLineTabStops: ResolveFirstLineHangingTabStops(paragraph, tabStops, fixedScale),
-                allowJustifiedSpaceCompression: allowJustifiedSpaceCompression).ToArray();
+                allowJustifiedSpaceCompression: allowJustifiedSpaceCompression, wrapDefaultTabsAtEdge: wrapDefaultTabsAtEdge).ToArray();
             // Keep admission consumes the same occupied picture lines as body
             // placement, including the maximum expansion of adjacent pictures.
             // Exact fallback overhangs retain their conservative admission until

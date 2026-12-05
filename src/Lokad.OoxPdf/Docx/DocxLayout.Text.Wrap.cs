@@ -154,7 +154,8 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null,
         int sourceStartOffset = 0, DocxParagraph? sourceParagraph = null, bool firstLineHasContent = false,
         IReadOnlyList<double>? followingIntervalWidths = null, bool allowHanBreaks = true,
-        IReadOnlyList<DocxTabStop>? firstLineTabStops = null, bool allowJustifiedSpaceCompression = false)
+        IReadOnlyList<DocxTabStop>? firstLineTabStops = null, bool allowJustifiedSpaceCompression = false,
+        bool wrapDefaultTabsAtEdge = false)
     {
         string text = string.Concat(spans.Select(span => span.Text));
         int lineIndex = 0;
@@ -179,7 +180,8 @@ internal sealed partial class DocxLayoutEngine
                 firstLineHasContent && firstSegment, fragmentsPerRow, allowHanBreaks,
                 firstSegment && sourceStartOffset == 0 ? firstLineTabStops : null,
                 allowJustifiedSpaceCompression && sourceParagraph is { Images.Count: 0, InlineTextBoxes.Count: 0, Equations.Count: 0 } &&
-                sourceParagraph.EffectiveProperties.Alignment == DocxTextAlignment.Justified))
+                sourceParagraph.EffectiveProperties.Alignment == DocxTextAlignment.Justified,
+                wrapDefaultTabsAtEdge))
             {
                 yielded = true;
                 if (fragments is not null)
@@ -237,7 +239,8 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken,
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null, DocxParagraph? sourceParagraph = null,
         bool firstLineHasContent = false, int fragmentsPerRow = 1, bool allowHanBreaks = true,
-        IReadOnlyList<DocxTabStop>? firstLineTabStops = null, bool allowJustifiedSpaceCompression = false)
+        IReadOnlyList<DocxTabStop>? firstLineTabStops = null, bool allowJustifiedSpaceCompression = false,
+        bool wrapDefaultTabsAtEdge = false)
     {
         // slice widths are memoized by text coordinates for this segment so
         // repeated measures of the same slice (whole-token checks, preferred/overwide
@@ -315,6 +318,12 @@ internal sealed partial class DocxLayoutEngine
         int lineIndex = 0;
         bool canCompress = allowJustifiedSpaceCompression && fragmentsPerRow == 1 && imageOffsets.Length == 0 &&
             !segmentHasHiddenBreaks && !segmentHasDynamicFields;
+        bool canWrapDefaultTabs = wrapDefaultTabsAtEdge && fragmentsPerRow == 1 && imageOffsets.Length == 0 &&
+            defaultTabStopPoints > 0d && tabStops.Count == 0 && firstLineTabStops is null or { Count: 0 } &&
+            !segmentHasHiddenBreaks && !segmentHasDynamicFields &&
+            sourceParagraph is { EffectiveProperties.Alignment: DocxTextAlignment.Left, ListLabel: null,
+                FieldReferences.Count: 0, InlineReferences.Count: 0,
+                Images.Count: 0, InlineTextBoxes.Count: 0, Equations.Count: 0 };
         IReadOnlyList<DocxTextSpan>? compressedSpans = null;
         int compressedStart = -1;
         int compressedEnd = -1;
@@ -324,6 +333,24 @@ internal sealed partial class DocxLayoutEngine
             cancellationToken.ThrowIfCancellationRequested();
             TextToken token = tokens[tokenIndex];
             int candidateLength = token.Start + token.Length - lineStart;
+            if (canWrapDefaultTabs && lineHasNonWhitespace && token.IsBreakableWhitespace &&
+                token.Length > 1 && tokenIndex + 1 < tokens.Count &&
+                text.AsSpan(token.Start, token.Length).IndexOfAnyExcept('\t') < 0 &&
+                DefaultTabsThroughEdge(token, tokens[tokenIndex + 1]) is int tabsThroughEdge)
+            {
+                // The tab reaching the right edge belongs to this line. Later tabs
+                // keep their source indices and advance from the next line's origin.
+                int nextStart = token.Start + tabsThroughEdge;
+                yield return MakeLine(lineStart, nextStart - lineStart);
+                tokens[tokenIndex] = token with { Start = nextStart, Length = token.Length - tabsThroughEdge };
+                lineStart = nextStart;
+                lineLength = 0;
+                lineHasNonWhitespace = false;
+                lineIndex++;
+                tokenIndex--;
+                continue;
+            }
+
             if ((lineLength > 0 && lineHasNonWhitespace || lineLength == 0 && imageOffsets.Length != 0) &&
                 !token.IsBreakableWhitespace &&
                 !TryFitCandidateLine(tokenIndex, token, candidateLength))
@@ -457,6 +484,32 @@ internal sealed partial class DocxLayoutEngine
             return MeasureWrapSlice(memo, segmentHasHiddenBreaks, segmentHasDynamicFields, spans, lineStart, length,
                 fontSize, textMeasurer, stops ?? tabStops, defaultTabStopPoints, preserveTerminalSoftHyphen: false,
                 dynamicFieldPageNumber, spanStarts);
+        }
+
+        int? DefaultTabsThroughEdge(TextToken tabs, TextToken following)
+        {
+            double limit = maxWidth(lineIndex);
+            double continuationLimit = maxWidth(lineIndex + 1);
+            if (following.IsBreakableWhitespace || Math.Abs(continuationLimit - limit) > LineWidthTolerance)
+                return null;
+
+            double firstStop = ResolveNextTabStop(MeasureLineSlice(lineLength), tabStops, defaultTabStopPoints).PositionPoints;
+            double stopIndex = Math.Round((limit - firstStop) / defaultTabStopPoints);
+            if (!(stopIndex >= 0d && stopIndex < tabs.Length - 1) ||
+                Math.Abs(firstStop + stopIndex * defaultTabStopPoints - limit) > LineWidthTolerance)
+                return null;
+
+            int consumedTabs = (int)stopIndex + 1;
+            int nextStart = tabs.Start + consumedTabs;
+            if (Math.Abs(MeasureLineSlice(nextStart - lineStart) - limit) > LineWidthTolerance)
+                return null;
+
+            // Measure the first continuation token with the remaining tabs. A
+            // line-leading tab field would otherwise bypass normal overflow checks.
+            double advance = MeasureWrapSlice(measureMemo, segmentHasHiddenBreaks, segmentHasDynamicFields, spans,
+                nextStart, following.Start + following.Length - nextStart, fontSize, textMeasurer, tabStops,
+                defaultTabStopPoints, preserveTerminalSoftHyphen: false, dynamicFieldPageNumber, spanStarts);
+            return FitsLineWidth(advance, continuationLimit) ? consumedTabs : null;
         }
 
         bool TryFitCandidateLine(int tokenIndex, TextToken token, int length)

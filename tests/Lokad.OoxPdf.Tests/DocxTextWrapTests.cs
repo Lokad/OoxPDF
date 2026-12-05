@@ -901,6 +901,72 @@ internal static class DocxTextWrapTests
         TestAssert.Equal(longWord, string.Concat(continued.SelectMany(line => line.Spans).Select(span => span.Text)));
     }
 
+    public static void DocxDefaultTabsCrossLineEdgeWithoutDroppingContinuationIndent()
+    {
+        const string firstLabel = "FIRST LABEL";
+        const string secondLabel = "SECOND LABEL";
+        string nineTabs = new('\t', 9);
+        string fourteenTabs = new('\t', 14);
+        var measurer = new DocxTests.FamilyWidthTextMeasurer();
+
+        foreach (var geometry in new[] { OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout,
+                     OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup })
+        {
+            var wrapped = Layout([nineTabs, firstLabel, fourteenTabs[..5], fourteenTabs[5..], secondLabel]);
+            var explicitBreak = Layout([nineTabs, firstLabel, fourteenTabs[..4], "\n", nineTabs, secondLabel]);
+            TestAssert.True(wrapped.Length == 2, $"Default tabs retain two lines in {geometry}: " +
+                string.Join(" | ", wrapped.Select(line => line.Text.Replace("\t", "[TAB]", StringComparison.Ordinal))));
+            TestAssert.True(explicitBreak.Length == 2, $"The explicit line break retains two lines in {geometry}: " +
+                string.Join(" | ", explicitBreak.Select(line => line.Text.Replace("\t", "[TAB]", StringComparison.Ordinal))));
+            double leadingOrigin = Find(Layout([nineTabs, secondLabel]).Single(), secondLabel).X;
+            if (geometry == OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                TestAssert.Equal(360d, leadingOrigin);
+            foreach (var (index, label) in new[] { (0, firstLabel), (1, secondLabel) })
+            {
+                TestAssert.Equal(leadingOrigin, Find(wrapped[index], label).X);
+                TestAssert.Equal(Find(explicitBreak[index], label).X, Find(wrapped[index], label).X);
+                TestAssert.Equal(explicitBreak[index].BaselineY, wrapped[index].BaselineY);
+            }
+
+            var custom = Layout([nineTabs, firstLabel, fourteenTabs, secondLabel],
+                [new DocxTabStop(36d, "720", "left", null)]);
+            TestAssert.Equal(custom[1].X, Find(custom[1], secondLabel).X);
+            var mixed = Layout([nineTabs, firstLabel, " " + fourteenTabs, secondLabel]);
+            TestAssert.Equal(mixed[1].X, Find(mixed[1], secondLabel).X);
+
+            // The nine retained tabs leave 216pt on the continuation. This
+            // unbroken 300pt token fits only when the continuation starts at the left margin.
+            string wideLabel = new('M', 60);
+            var wide = Layout([nineTabs, firstLabel, fourteenTabs, wideLabel]);
+            var wideControl = Layout([nineTabs, firstLabel, fourteenTabs[..4], "\n", wideLabel]);
+            TestAssert.Equal(2, wide.Length);
+            TestAssert.Equal(wide[1].X, Find(wide[1], wideLabel).X);
+            TestAssert.Equal(Find(wideControl[1], wideLabel).X, Find(wide[1], wideLabel).X);
+            TestAssert.Equal(wideControl[1].BaselineY, wide[1].BaselineY);
+
+            DocxTextLineLayout[] Layout(string[] text, IReadOnlyList<DocxTabStop>? tabStops = null)
+            {
+                DocxParagraph paragraph = new(
+                    text.Select((part, index) => new DocxTextRun(part, 10d, null, false, false, false, null, null)
+                    {
+                        SourceRunIndex = index
+                    }).ToArray(),
+                    [], null, DocxTextAlignment.Left, null, 0d, 0d, 1d, null,
+                    DocxParagraphSpacing.Empty, DocxParagraphKeepRules.Empty, null)
+                {
+                    TabStops = tabStops ?? []
+                };
+                var document = new DocxDocument(612d, 792d, 36d, 36d, 36d, 36d,
+                    DocxPageSettings.Empty, [], [], [], [new DocxParagraphElement(paragraph)]);
+                return new DocxLayoutEngine(geometry).Create(document, measurer, CancellationToken.None)
+                    .Pages.Single().Items.OfType<DocxTextLineLayout>().ToArray();
+            }
+        }
+
+        static DocxTextSegmentLayout Find(DocxTextLineLayout line, string text) =>
+            line.Segments.Single(segment => segment.Text == text);
+    }
+
     public static void DocxHanWrapKeepsFittingPrefixAtLeftTabAcrossSourceRuns()
     {
         DocxTextLineLayout[] singleRun = Layout(["[1]\t", "甲乙丙丁"], []);
@@ -1928,7 +1994,7 @@ internal static class DocxTextWrapTests
         try
         {
             object? result = wrap.Invoke(null, [token, spans, 0, token.Length, widths, 11d, measurer,
-                Array.Empty<DocxTabStop>(), 36d, allowOverwide, null, cancellationToken, null, null, false, 1, true, null, false]);
+                Array.Empty<DocxTabStop>(), 36d, allowOverwide, null, cancellationToken, null, null, false, 1, true, null, false, false]);
             return ((System.Collections.IEnumerable)result!).Cast<DocxWrappedTextLine>().ToArray();
         }
         catch (TargetInvocationException ex)

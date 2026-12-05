@@ -2139,7 +2139,8 @@ internal sealed partial class DocxLayoutEngine
                         cancellationToken, mathEquations, knownPageCount,
                         scaleMinimumBodyAdvances: UsesPrintedBodyFrame() && unscaledTextMeasurer is IDocxLineMetricsProvider,
                         fitStandaloneBodyPictures: page.ColumnFrames.Count == 1,
-                        allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15);
+                        allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15,
+                        wrapDefaultTabsAtEdge: ResolveBodyWrapBands() is null);
                     double keptTop = ResolveBodyWrapCursor(cursorY, keepHeight);
                     if (keptTop - keepHeight < keepBottom)
                     {
@@ -2531,7 +2532,8 @@ internal sealed partial class DocxLayoutEngine
                     ShouldAllowCharacterLevelWordWrap(paragraph), CurrentPageNumber(), cancellationToken,
                     inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, paragraphSpacingScale),
                     sourceStartOffset: tableClearanceConsumed ? 1 : 0, sourceParagraph: paragraph, firstLineTabStops: firstLineTabs,
-                    allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15).ToArray();
+                    allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15,
+                    wrapDefaultTabsAtEdge: ResolveBodyWrapBands() is null).ToArray();
                 DocxMidLineMath? inlineMath = TryGetSinglePreparedMath(paragraph, mathEquations, out var preparedMath) &&
                     !preparedMath.Equation.Display
                     ? WrapInlineMath(paragraph, preparedMath, textSpans, ref lines, paragraphWidth, continuationParagraphWidth,
@@ -2567,7 +2569,8 @@ internal sealed partial class DocxLayoutEngine
                         ShouldAllowCharacterLevelWordWrap(paragraph), CurrentPageNumber(), cancellationToken,
                         sourceStartOffset: sourceStart, sourceParagraph: paragraph, followingIntervalWidths: followingWidths,
                         firstLineTabStops: index == 0 ? firstLineTabs : null,
-                        allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15);
+                        allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15,
+                        wrapDefaultTabsAtEdge: ResolveBodyWrapBands() is null);
                     lines = lines.Take(index).Concat(remaining).ToArray();
                     wrappedFrame = frame;
                 }
