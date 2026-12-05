@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using Lokad.OoxPdf.Fonts;
+using Lokad.OoxPdf.Imaging;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
 using Lokad.OoxPdf.Pptx;
@@ -527,10 +528,8 @@ internal sealed partial class DocxLayoutEngine
             // A source token without a line/character reference is retained for
             // eligible terminal body pictures. Use it only for an already placed
             // continuation, without making the line itself the vertical basis.
-            bool usesContinuationParagraph = !drawing.NeedsSourcePosition && drawing.Image is not null &&
-                drawing.SquareWrapSide is not null && drawing.TextBoxBodyElements.Count == 0 &&
-                string.Equals(drawing.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase) &&
-                drawing.HasBodyParagraphOwner(document.BodyElements) && sourceBlock is { } paragraphBounds &&
+            bool usesContinuationParagraph = UsesTerminalParagraphSquarePicture(drawing, document.BodyElements) &&
+                sourceBlock is { } paragraphBounds &&
                 paragraphBounds.FirstPageIndex < paragraphBounds.LastPageIndex;
             if (drawing.TextSource is { } source && (usesTextReference || usesContinuationParagraph))
             {
@@ -1581,6 +1580,52 @@ internal sealed partial class DocxLayoutEngine
             _ => reference
         };
     }
+
+    private static Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?> IndexTerminalParagraphPictures(
+        DocxDocument document, CancellationToken cancellationToken)
+    {
+        var index = new Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?>();
+        foreach (var drawing in document.FloatingDrawings)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (drawing.TextSource is { } source && UsesTerminalParagraphSquarePicture(drawing, document.BodyElements) &&
+                !index.TryAdd(source, drawing))
+                index[source] = null;
+        }
+        return index;
+    }
+
+    private bool CanRecoverParagraphPictureOnFreshPage(DocxFloatingDrawing drawing, DocxLayoutPage page,
+        int pageIndex, double paragraphTop, double freshTop, double fragmentHeight, CancellationToken cancellationToken)
+    {
+        if (drawing.Image is not { IsCroppedOut: false, RotationDegrees: 0d, Opacity: > 0d, Bytes: { Length: > 0 } bytes } image ||
+            !OoxImageDecoder.CanDecodePixels(image.ContentType, bytes) ||
+            !string.IsNullOrEmpty(drawing.EffectiveVerticalAlignValue) ||
+            ReadEmuPoints(drawing.VerticalOffsetValue) is not double offset || offset < fragmentHeight)
+            return false;
+
+        // Both placements use the same picture resolver. Consider only a
+        // physical overflow that a fresh frame can recover.
+        var current = Place(pageIndex, paragraphTop);
+        if (current is not { PlacedTop: double top, ExtentHeightPoints: > 0d and double currentHeight } ||
+            top - currentHeight >= 0d) return false;
+
+        var fresh = Place(pageIndex + 1, freshTop);
+        return fresh is { PlacedX: >= 0d and double left, PlacedTop: double ceiling,
+            ExtentWidthPoints: > 0d and double width, ExtentHeightPoints: > 0d and double height } &&
+            left + width <= page.Width && ceiling <= page.Height && ceiling - height >= 0d;
+
+        DocxFloatingDrawingLayout Place(int index, double origin) =>
+            CreateFloatingDrawingLayout(drawing, page, index, index, index, 0,
+                new DocxLayoutSourceBlockBounds(index, index, 0, origin, origin - fragmentHeight), story: null,
+                pageCount: null, textMeasurer: null, defaultTabStopPoints: 0d, paragraphSpacingScale: 1d, cancellationToken);
+    }
+
+    private static bool UsesTerminalParagraphSquarePicture(DocxFloatingDrawing drawing, IReadOnlyList<DocxBodyElement> body) =>
+        !drawing.NeedsSourcePosition && drawing.Image is not null && drawing.SquareWrapSide is not null &&
+        drawing.TextBoxBodyElements.Count == 0 &&
+        string.Equals(drawing.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase) &&
+        drawing.HasBodyParagraphOwner(body);
 
     private static double? ReadEmuPoints(string? value)
     {

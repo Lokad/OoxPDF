@@ -1084,21 +1084,32 @@ internal static class DocxGlyphlessAnchorTests
 
     public static void DocxTerminalSquarePictureUsesMeasuredParagraphContinuation()
     {
+        const string uri = "https://example.invalid/terminal-picture";
         var parts = ReadParts(CreateDocument());
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
         XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        var relationships = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["word/_rels/document.xml.rels"]));
+        relationships.Add(new XElement(relationships.Name.Namespace + "Relationship", new XAttribute("Id", "rIdPictureLink"),
+            new XAttribute("Type", r.NamespaceName + "/hyperlink"), new XAttribute("Target", uri), new XAttribute("TargetMode", "External")));
+        parts["word/_rels/document.xml.rels"] = TestFixtures.Utf8(relationships.ToString(SaveOptions.DisableFormatting));
         var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
         XElement paragraph = document.Descendants(w + "p").Single();
         XElement anchor = paragraph.Descendants(wp + "anchor").Single();
         XElement drawingRun = paragraph.Element(w + "r")!;
         anchor.SetAttributeValue("behindDoc", 1);
+        anchor.Element(wp + "wrapSquare")!.AddAfterSelf(new XElement(wp + "docPr", new XAttribute("id", 1),
+            new XAttribute("name", "Square picture"), new XElement(a + "hlinkClick", new XAttribute(r + "id", "rIdPictureLink"))));
         foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
         anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 380 * 12700), new XAttribute("cy", 100 * 12700));
         anchor.Element(wp + "positionH")!.ReplaceWith(Position("positionH", "margin", 0));
         anchor.Element(wp + "positionV")!.ReplaceWith(Position("positionV", "paragraph", 80));
-        document.Descendants(w + "pgSz").Single().ReplaceAttributes(new XAttribute(w + "w", 10000), new XAttribute(w + "h", 10000));
+        XElement size = document.Descendants(w + "pgSz").Single();
+        size.ReplaceAttributes(new XAttribute(w + "w", 10000), new XAttribute(w + "h", 10000));
+        XElement margins = document.Descendants(w + "pgMar").Single();
         foreach (string edge in new[] { "top", "right", "bottom", "left" })
-            document.Descendants(w + "pgMar").Single().SetAttributeValue(w + edge, 1200);
+            margins.SetAttributeValue(w + edge, 1200);
 
         XElement prefixSpacing = new(w + "spacing", new XAttribute(w + "lineRule", "exact"), new XAttribute(w + "line", 6600));
         paragraph.AddBeforeSelf(new XElement(w + "p", new XElement(w + "pPr", prefixSpacing)));
@@ -1115,18 +1126,43 @@ internal static class DocxGlyphlessAnchorTests
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var (mode, geometry) in Views())
         {
-            var split = Paint(6600);
-            TestAssert.Equal(2, split.Length);
-            TestAssert.Equal(0, split[0].Images.Count);
-            string first = ReadPageText(split[0]);
-            string second = ReadPageText(split[1]);
-            TestAssert.Equal("Anchorline1Anchorline2Anchorline3", first);
-            TestAssert.Equal("Anchorline4Anchorline5Afteranchor", second);
-            CheckFrame(split[1], 260);
+            foreach (int prefix in new[] { 6000, 6600 })
+            {
+                var split = Paint(prefix);
+                TestAssert.Equal(2, split.Length);
+                TestAssert.Equal(0, split[0].Images.Count);
+                TestAssert.Equal(0, split[0].Annotations.Count);
+                TestAssert.Equal("Anchorline1Anchorline2Anchorline3", ReadPageText(split[0]));
+                TestAssert.Equal("Anchorline4Anchorline5Afteranchor", ReadPageText(split[1]));
+                CheckFrame(split[1], 260);
+                var link = split[1].Annotations.Single();
+                TestAssert.Equal(uri, link.Uri);
+                TestAssert.Equal(new PdfRectangle(60, 260, 380, 100), new PdfRectangle(link.X, link.Y, link.Width, link.Height));
+            }
 
             var fitting = Paint(1200);
             TestAssert.Equal(1, fitting.Length);
             CheckFrame(fitting[0], 192);
+
+            // Move the paper edge without changing the usable body frame.
+            size.SetAttributeValue(w + "h", 11200);
+            margins.SetAttributeValue(w + "bottom", 2400);
+            var insidePaper = Paint(6000);
+            CheckFrame(insidePaper[0], 12);
+            TestAssert.Equal(0, insidePaper[1].Images.Count);
+            TestAssert.Equal("Anchorline1Anchorline2Anchorline3Anchorline4Anchorline5", ReadPageText(insidePaper[0]));
+            TestAssert.Equal("Afteranchor", ReadPageText(insidePaper[1]));
+            size.SetAttributeValue(w + "h", 10000);
+            margins.SetAttributeValue(w + "bottom", 1200);
+
+            // Its authored 80pt offset leaves too little paper even on a fresh page.
+            anchor.Element(wp + "extent")!.SetAttributeValue("cy", 400 * 12700);
+            var oversized = Paint(6000);
+            TestAssert.Equal(1, oversized[0].Images.Count);
+            TestAssert.Equal(0, oversized[1].Images.Count);
+            TestAssert.Equal("Anchorline1Anchorline2Anchorline3Anchorline4Anchorline5", ReadPageText(oversized[0]));
+            TestAssert.Equal("Afteranchor", ReadPageText(oversized[1]));
+            anchor.Element(wp + "extent")!.SetAttributeValue("cy", 100 * 12700);
 
             PdfPage[] Paint(int prefixHeight)
             {
