@@ -1941,7 +1941,7 @@ internal static class DocxPageTests
             ?? throw new InvalidOperationException("Expected source-block index.");
         try
         {
-            return build.Invoke(null, [pages, CancellationToken.None])!;
+            return build.Invoke(null, [pages, CancellationToken.None, null])!;
         }
         catch (System.Reflection.TargetInvocationException ex)
         {
