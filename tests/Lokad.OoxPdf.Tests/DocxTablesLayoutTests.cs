@@ -609,6 +609,32 @@ internal static class DocxTablesLayoutTests
         TestAssert.True(Math.Abs(row.Cells[1].Width - 90d) < 1d, "Fixed-layout columns should keep grid widths. Width1=" + row.Cells[1].Width.ToString(CultureInfo.InvariantCulture));
     }
 
+    public static void DocxAutoFitTableAlignsTheResolvedGrid()
+    {
+        DocxTableCell Cell(string text) => new([DocxTests.CreateDocxLayoutParagraph(text, 10d, 12d)],
+            null, null, null, null, [], DocxTableCellMargins.Empty);
+
+        var rows = new[] { new DocxTableRow([Cell("AA"), Cell("AAAA")], null) };
+        foreach (var alignment in new[] { DocxTextAlignment.Left, DocxTextAlignment.Center, DocxTextAlignment.Right })
+        {
+            var table = new DocxTable(null, [75d, 75d], rows) { Alignment = alignment };
+            var document = DocxTests.CreateLayoutTestDocument([new DocxTableElement(table)]);
+            var page = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, new DocxTests.FamilyWidthTextMeasurer(), default).Pages.Single();
+            var cells = page.Items.OfType<DocxTableRowLayout>().Single().Cells;
+            double left = cells[0].X;
+            double right = cells[^1].X + cells[^1].Width;
+            TestAssert.True(right - left < 150d, "AutoFit must shrink the saved grid before alignment.");
+            double error = alignment switch
+            {
+                DocxTextAlignment.Center => (left + right) / 2d - page.Width / 2d,
+                DocxTextAlignment.Right => right - (page.Width - page.MarginRight),
+                _ => left - page.MarginLeft
+            };
+            TestAssert.True(Math.Abs(error) < .001d, "The resolved grid is aligned in the body frame.");
+        }
+    }
+
     public static void DocxTableLayoutStageKeepsAutoPreferredCellWidths()
     {
         // Companion guard: explicit preferred cell widths win over measured content.

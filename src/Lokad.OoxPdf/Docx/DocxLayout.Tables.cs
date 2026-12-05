@@ -1853,16 +1853,14 @@ internal sealed partial class DocxLayoutEngine
         double targetTableWidth = ResolveTargetTableWidth();
         if (fitStandalonePictures && TryMeasureNestedPercentagePictures(table, fixedScale, cancellationToken) is { } pictureWidth)
             targetTableWidth = Math.Max(targetTableWidth, Math.Min(pictureWidth, tableAvailableWidth));
-        double preferredTableWidth = targetTableWidth;
         bool fitsNestedPictures = false;
-        IReadOnlyList<double> effectiveColumns = GetEffectiveTableColumnWidths(preferredTableWidth);
-        // A table that adopted a nested picture's natural width uses that width
-        // for its aligned origin as well as its tracks.
-        double alignmentWidth = fitsNestedPictures ? targetTableWidth : preferredTableWidth;
+        IReadOnlyList<double> effectiveColumns = GetEffectiveTableColumnWidths(targetTableWidth);
+        // AutoFit can replace the preferred width while resolving the tracks.
+        // Alignment places the resulting grid in the owning container.
         gridX = table.Alignment switch
         {
-            DocxTextAlignment.Center => x + (availableWidth - alignmentWidth) / 2d,
-            DocxTextAlignment.Right => x + availableWidth - alignmentWidth,
+            DocxTextAlignment.Center => x + (availableWidth - targetTableWidth) / 2d,
+            DocxTextAlignment.Right => x + availableWidth - targetTableWidth,
             _ => gridX
         };
         double rawTableWidth = effectiveColumns.Sum();
