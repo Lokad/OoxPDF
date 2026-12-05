@@ -18,7 +18,7 @@ internal sealed partial class DocxLayoutEngine
     private sealed record DocxSplittableCellBox(int Index, IReadOnlyList<(double Top, double Bottom)> OccupiedChildren);
     private readonly record struct DocxCellAdmissionBand(double Top, double Bottom, int? Paragraph, int FirstLine, int LineCount,
         bool IncludesStandaloneBlock = false, DocxSplittableCellBox? SplittableBox = null, bool StartsOnFreshPage = false,
-        int? FollowingParagraph = null, int? PrecedingParagraph = null);
+        int? FollowingParagraph = null, int? PrecedingParagraph = null, double ClosingInset = 0d);
     private sealed record DocxCellOwnedRowFragment(double Height, IReadOnlyList<DocxCellSourceWindow> Cells)
     {
         public IReadOnlyList<DocxFootnoteHeadReservation> FootnoteReservations { get; init; } = [];
@@ -1026,6 +1026,14 @@ internal sealed partial class DocxLayoutEngine
                         (nestedTextSources ??= new DocxTableCellLayout?[laidOutCells.Count])[cellIndex] = sourceCell;
                     }
                     var sourceLines = nestedText?.TextLines ?? cell.TextLines;
+                    // A plain terminal mark owns no height or navigation. The
+                    // complete child rows can supply this cell's admission bands.
+                    double childClosingInset = nestedText is null && cell.NestedRows.Count > 1 &&
+                        sourceLines is [var terminalLine] && DocxInlineLineGeometry.IsNonPaintingSourceCarrier(terminalLine) &&
+                        DocxTableCellContent.GetBodyElements(row.Cells[cellIndex]) is [DocxTableElement, DocxParagraphElement terminal] &&
+                        terminal.Paragraph.BookmarkAnchors.Count == 0
+                        ? ResolveUniformChildClosingInset(cell.NestedRows) : 0d;
+                    if (childClosingInset > 0d) sourceLines = [];
                     var sourceParagraphs = nestedText?.Cell.Paragraphs ?? cell.Paragraphs;
                     var bands = new List<DocxCellAdmissionBand>(sourceLines.Count);
                     for (int lineIndex = 0; lineIndex < sourceLines.Count; lineIndex++)
@@ -1136,9 +1144,9 @@ internal sealed partial class DocxLayoutEngine
                             bool useMeasuredEdges = followingParagraph.HasValue && childTable.Table.Rows is [var declaredRow] &&
                                 HasPositiveDeclaredRowHeight(declaredRow);
                             if (!TryMeasureChildRows(cell.NestedRows, ref nextRow, cellBottom, cellTop,
-                                out double bottom, out double top, shareRowEdges: useMeasuredEdges)) return false;
+                                out double bottom, out double top, shareRowEdges: useMeasuredEdges || childClosingInset > 0d)) return false;
                             double childCapacity = pageHeight - topInsets[cellIndex] - finalBottomInset;
-                            if (top - bottom <= childCapacity + .001d)
+                            if (childClosingInset == 0d && top - bottom <= childCapacity + .001d)
                             {
                                 AddChildBand();
                                 continue;
@@ -1154,7 +1162,7 @@ internal sealed partial class DocxLayoutEngine
                                     ? followingParagraph : null;
                                 if (top - bottom <= childCapacity + .001d)
                                 {
-                                    AddChildBand(following: joinedParagraph);
+                                    AddChildBand(following: joinedParagraph, closingInset: firstRow < nextRow ? childClosingInset : 0d);
                                     continue;
                                 }
                                 // An oversized group starts on a fresh page. Fitting
@@ -1171,11 +1179,11 @@ internal sealed partial class DocxLayoutEngine
                                     })) return false;
                             }
 
-                            void AddChildBand(int? following = null, bool startsOnFreshPage = false)
+                            void AddChildBand(int? following = null, bool startsOnFreshPage = false, double closingInset = 0d)
                             {
                                 bands.Add(new(rowHeight - top, rowHeight - bottom, null, 0, 0,
                                     IncludesStandaloneBlock: true, StartsOnFreshPage: startsOnFreshPage,
-                                    FollowingParagraph: following, PrecedingParagraph: precedingParagraph));
+                                    FollowingParagraph: following, PrecedingParagraph: precedingParagraph, ClosingInset: closingInset));
                                 precedingParagraph = null;
                             }
                         }
@@ -1243,13 +1251,14 @@ internal sealed partial class DocxLayoutEngine
                         var nestedText = nestedTextSources?[cellIndex];
                         var sourceLines = nestedText?.TextLines ?? cell.TextLines;
                         var sourceParagraphs = nestedText?.Cell.Paragraphs ?? cell.Paragraphs;
+                        int sourceLineCount = bands.Count == 0 ? 0 : bands[^1].FirstLine + bands[^1].LineCount;
                         int first = nextBands[cellIndex], end = first;
                         if (first == bands.Count)
                         {
-                            windows[cellIndex] = new(starts[cellIndex], 0d, sourceLines.Count, 0, 0d, UsesNestedTextLines: nestedText is not null);
+                            windows[cellIndex] = new(starts[cellIndex], 0d, sourceLineCount, 0, 0d, UsesNestedTextLines: nestedText is not null);
                             continue;
                         }
-                        while (end < bands.Count && bands[end].Bottom - starts[cellIndex] + rowBottomPadding <= capacity + .001d)
+                        while (end < bands.Count && bands[end].Bottom - starts[cellIndex] + rowBottomPadding + bands[end].ClosingInset <= capacity + .001d)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             if (bands[end].StartsOnFreshPage && (end > first || result.Count == 0 && capacity < pageHeight - .001d)) break;
@@ -1257,7 +1266,7 @@ internal sealed partial class DocxLayoutEngine
                         }
                         double emptyContentHeight = emptyFrameHeight - topInsets[cellIndex];
                         int firstLine = bands[first].FirstLine;
-                        int endLine = end == bands.Count ? sourceLines.Count : bands[end].FirstLine;
+                        int endLine = end == bands.Count ? sourceLineCount : bands[end].FirstLine;
                         // Word permits progress when moving the opening
                         // paragraph would retry the same split on another page.
                         // Earlier cell or body content can justify moving it.
@@ -1275,7 +1284,7 @@ internal sealed partial class DocxLayoutEngine
                             while (end > first &&
                                 (bands[end - 1].FirstLine >= keptEnd || bands[end - 1].FirstLine + bands[end - 1].LineCount > keptEnd))
                                 end--;
-                            endLine = end == bands.Count ? sourceLines.Count : bands[end].FirstLine;
+                            endLine = end == bands.Count ? sourceLineCount : bands[end].FirstLine;
                         }
                         else if (end < bands.Count && bands[end].SplittableBox is { } box)
                         {
@@ -1306,7 +1315,9 @@ internal sealed partial class DocxLayoutEngine
                         bool complete = end == bands.Count;
                         double cut = complete ? cell.UsedHeight + topInsets[cellIndex] : (insideBoxCut ?? bands[end].Top) - topInsets[cellIndex];
                         double contentHeight = (complete ? cell.UsedHeight + topInsets[cellIndex] : insideBoxCut ?? bands[end - 1].Bottom) - starts[cellIndex];
-                        double occupied = contentHeight + rowBottomPadding;
+                        // The child table closes inside the outer row's own bottom band.
+                        double closingInset = end > first && insideBoxCut is null ? bands[end - 1].ClosingInset : 0d;
+                        double occupied = contentHeight + rowBottomPadding + closingInset;
                         if (!double.IsFinite(occupied) || occupied <= 0d || occupied > capacity + .001d) return false;
                         height = Math.Max(height, occupied);
                         // Source visibility excludes padding: a taller neighbor cannot expose
@@ -1342,6 +1353,26 @@ internal sealed partial class DocxLayoutEngine
                 }
                 fragments = result;
                 return result.Count > 1;
+            }
+
+            double ResolveUniformChildClosingInset(IReadOnlyList<DocxTableRowLayout> rows)
+            {
+                double? width = null;
+                foreach (var child in rows)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (child.IsHeader) return 0d;
+                    foreach (var cell in child.Cells)
+                    {
+                        if (cell.Cell.ParticipatesInVerticalMerge) return 0d;
+                        var bottom = DocxTableBorderGeometry.Find(cell.VisualCell.Borders, "bottom");
+                        if (DocxTableBorderGeometry.Classify(bottom?.Value) != DocxTableBorderKind.Single) return 0d;
+                        double edge = DocxTableBorderGeometry.ResolveVisibleWidth(bottom);
+                        if (width is { } known && edge != known) return 0d;
+                        width = edge;
+                    }
+                }
+                return width.GetValueOrDefault() * paragraphSpacingScale;
             }
 
             DocxTableCellLayout? TryUseNestedTextLines(DocxTableCell outerCell, DocxTableRowLayout child)
