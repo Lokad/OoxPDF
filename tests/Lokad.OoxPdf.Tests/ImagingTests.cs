@@ -27,7 +27,7 @@ internal static class ImagingTests
         foreach (string jpeg in new[] { "image/jpeg", "image/jpg", "IMAGE/JPEG" })
         {
             TestAssert.True(OoxImageDecoder.IsJpegContentType(jpeg), "Expected JPEG classification for " + jpeg);
-            TestAssert.True(OoxImageDecoder.IsSupportedContentType(jpeg), "Expected supported classification for " + jpeg);
+            TestAssert.True(OoxImageDecoder.CanDecodePixels(jpeg, []), "Expected supported classification for " + jpeg);
         }
 
         TestAssert.True(OoxImageDecoder.IsPngContentType("image/png"), "Expected PNG classification.");
@@ -35,7 +35,7 @@ internal static class ImagingTests
         TestAssert.True(OoxImageDecoder.IsBmpContentType("image/x-ms-bmp"), "Expected BMP classification.");
         foreach (string other in new[] { "image/gif", "image/svg+xml", "image/webp", "application/octet-stream" })
         {
-            TestAssert.True(!OoxImageDecoder.IsSupportedContentType(other), "Expected unsupported classification for " + other);
+            TestAssert.True(!OoxImageDecoder.CanDecodePixels(other, []), "Expected unsupported classification for " + other);
         }
     }
 

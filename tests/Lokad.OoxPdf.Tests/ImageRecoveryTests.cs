@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Text;
 using Lokad.OoxPdf.Diagnostics;
+using Lokad.OoxPdf.Imaging;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -26,6 +28,73 @@ internal static class ImageRecoveryTests
             TestAssert.DoesNotContain("/Subtype /Image", pdf);
             TestAssert.Equal(1, diagnostics.Count(d => d.Id == "IMAGE_UNSUPPORTED_FORMAT" && d.Severity == OoxPdfSeverity.Error));
             TestAssert.True(diagnostics.All(d => d.Id != "PPTX_NODE_RENDER_FAILED"), "BMP errors must use image recovery.");
+        }
+    }
+
+    public static void EmfRasterPicturesMatchOpaqueBmpAcrossContainersAndEffects()
+    {
+        byte[] bmp = CreateEmfControlBitmap();
+        ReadOnlySpan<byte> expectedRgb = [25, 50, 200, 100, 140, 180, 25, 200, 80, 255, 125, 35];
+        byte[][] emfs = [WrapBitmapInEmf(bmp), WrapBitmapInEmf(bmp, paddedRight: true)];
+        foreach (byte[] emf in emfs)
+        {
+            using var decoded = OoxImageDecoder.DecodePixelsOwned("image/x-emf", emf);
+            TestAssert.Equal(2, decoded.Width);
+            TestAssert.Equal(2, decoded.Height);
+            TestAssert.True(decoded.Rgb.AsSpan().SequenceEqual(expectedRgb),
+                "Both bottom-up source rows must decode in visual order with the original colors.");
+            TestAssert.True(decoded.Alpha is null, "The fourth BI_RGB byte is unused in an opaque raster EMF.");
+        }
+
+        foreach (var (pptx, effect) in new[] { (false, ""), (true, ""), (true, "recolor") })
+        {
+            var baseline = RenderRasterPicture(pptx, effect, bmp, "bmp");
+            string pdf = Encoding.Latin1.GetString(baseline.Pdf);
+            TestAssert.Contains("/Subtype /Image", pdf);
+            TestAssert.DoesNotContain("/SMask", pdf);
+            TestAssert.Equal(0, baseline.Diagnostics.Count);
+
+            foreach (byte[] emf in emfs)
+            {
+                var result = RenderRasterPicture(pptx, effect, emf, "emf");
+                TestAssert.Equal(0, result.Diagnostics.Count);
+                TestAssert.True(baseline.Pdf.SequenceEqual(result.Pdf),
+                    $"A full-frame raster EMF must retain opaque BMP paint: PPTX={pptx}, effect={effect}.");
+            }
+        }
+    }
+
+    public static void EmfOutsideRasterSubsetUsesImageRecovery()
+    {
+        byte[] bmp = CreateEmfControlBitmap();
+        const int bitmapRecord = 108;
+        (string Name, byte[] Emf)[] cases =
+        [
+            ("non-copy operation", Change((bitmapRecord + 68, 0x00660046))),
+            ("cropped source", Change((16, 0), (bitmapRecord + 16, 0),
+                (bitmapRecord + 32, 1), (bitmapRecord + 40, 1), (bitmapRecord + 72, 1))),
+            ("translated destination", Change((8, 1), (16, 2), (bitmapRecord + 8, 1),
+                (bitmapRecord + 16, 2), (bitmapRecord + 24, 1))),
+            ("additional mapping record", WrapBitmapInEmf(bmp, alsoSetMapMode: true)),
+            ("incorrect envelope size", Change((48, 108))),
+        ];
+        foreach (var (pptx, effect) in new[] { (false, ""), (true, "recolor") })
+        foreach (var (name, emf) in cases)
+        {
+            var result = RenderRasterPicture(pptx, effect, emf, "emf");
+            string pdf = Encoding.Latin1.GetString(result.Pdf);
+            TestAssert.Contains("%PDF-", pdf);
+            TestAssert.DoesNotContain("/Subtype /Image", pdf);
+            TestAssert.Equal(1, result.Diagnostics.Count(d => d.Id == "IMAGE_UNSUPPORTED_FORMAT" && d.Severity == OoxPdfSeverity.Error));
+            TestAssert.True(result.Diagnostics.All(d => d.Id != "PPTX_NODE_RENDER_FAILED"),
+                $"Rejected EMF must use image recovery: {name}, PPTX={pptx}.");
+        }
+
+        byte[] Change(params (int Offset, int Value)[] fields)
+        {
+            byte[] emf = WrapBitmapInEmf(bmp);
+            foreach (var (offset, value) in fields) WriteEmfField(emf, offset, value);
+            return emf;
         }
     }
 
@@ -126,12 +195,81 @@ internal static class ImageRecoveryTests
         }
     }
 
+    private static byte[] CreateEmfControlBitmap() => TestFixtures.CreateRgbaBmp(2, 2,
+        [25, 50, 200, 0, 100, 140, 180, 255, 25, 200, 80, 90, 255, 125, 35, 40]);
+
+    private static (byte[] Pdf, List<OoxPdfDiagnostic> Diagnostics) RenderRasterPicture(
+        bool pptx, string effect, byte[] image, string extension)
+    {
+        using var input = TestFixtures.CreateZipPackage(PictureEntries(pptx, effect, image, extension));
+        using var output = new MemoryStream();
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        OoxPdfConverter.Convert(input, output, new OoxPdfOptions
+        {
+            InputKind = pptx ? OoxPdfInputKind.Pptx : OoxPdfInputKind.Docx,
+            FontResolver = new PortableRenderingTests.PinnedResolver(),
+            DiagnosticSink = diagnostics.Add
+        });
+        return (output.ToArray(), diagnostics);
+    }
+
+    private static byte[] WrapBitmapInEmf(byte[] bmp, bool paddedRight = false, bool alsoSetMapMode = false)
+    {
+        const int headerSize = 108, bitmapHeaderOffset = 80, dibHeaderSize = 40, eofSize = 20;
+        int width = paddedRight ? 3 : 2;
+        int pixelBytes = bmp.Length - 54;
+        int pixelsOffset = bitmapHeaderOffset + dibHeaderSize;
+        int bitmapSize = pixelsOffset + pixelBytes;
+        int bitmapRecord = headerSize + (alsoSetMapMode ? 12 : 0);
+        int eof = bitmapRecord + bitmapSize;
+        byte[] emf = new byte[eof + eofSize];
+        WriteFields(0,
+        [
+            1, headerSize, // EMR_HEADER
+            0, 0, width - 1, 1, // inclusive pixel bounds
+            0, 0, width * 25, 50, // frame in hundredths of a millimeter
+            0x464D4520, 0x00010000, emf.Length, alsoSetMapMode ? 4 : 3,
+            1, 0, 0, 0, // handles, description length and offset, palette entries
+            1000, 1000, 250, 250, // device pixels and millimeters
+            0, 0, 0, 250000, 250000 // no pixel format or OpenGL, device micrometers
+        ]);
+        if (alsoSetMapMode)
+            WriteFields(headerSize, [17, 12, 1]); // EMR_SETMAPMODE, MM_TEXT
+
+        WriteFields(bitmapRecord,
+        [
+            81, bitmapSize, // EMR_STRETCHDIBITS
+            0, 0, width - 1, 1, // inclusive pixel bounds
+            0, 0, 0, 0, width, 2, // destination and source origins, source size
+            bitmapHeaderOffset, dibHeaderSize, pixelsOffset, pixelBytes,
+            0, 0x00CC0020, width, 2 // RGB_COLORS, SRCCOPY, destination size
+        ]);
+        bmp.AsSpan(14).CopyTo(emf.AsSpan(bitmapRecord + bitmapHeaderOffset));
+        WriteEmfField(emf, bitmapRecord + bitmapHeaderOffset + 20, pixelBytes);
+
+        WriteFields(eof, [14, eofSize, 0, 0, eofSize]); // EMR_EOF
+        return emf;
+
+        void WriteFields(int offset, ReadOnlySpan<int> values)
+        {
+            foreach (int value in values)
+            {
+                WriteEmfField(emf, offset, value);
+                offset += sizeof(int);
+            }
+        }
+    }
+
+    private static void WriteEmfField(byte[] emf, int offset, int value) =>
+        BinaryPrimitives.WriteInt32LittleEndian(emf.AsSpan(offset, 4), value);
+
     private static Dictionary<string, byte[]> PictureEntries(bool pptx, string effect, byte[] image, string extension = "png")
     {
         var entries = pptx ? JpegPassthroughTests.PptxEntries() : JpegPassthroughTests.DocxEntries();
+        string contentType = extension == "emf" ? "image/x-emf" : "image/" + extension;
         foreach (string name in entries.Keys.ToArray())
         {
-            string xml = Encoding.UTF8.GetString(entries[name]).Replace("image/jpeg", "image/" + extension)
+            string xml = Encoding.UTF8.GetString(entries[name]).Replace("image/jpeg", contentType)
                 .Replace("Extension=\"jpg\"", "Extension=\"" + extension + "\"").Replace("probe.jpg", "probe." + extension);
             if (name == "ppt/slides/slide1.xml")
             {

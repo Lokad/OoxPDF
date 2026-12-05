@@ -105,7 +105,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 ## Images, fonts and remaining correctness gaps
 
 - Managed rendering handles PNG, supported JPEG and BMP, and a bounded SVG
-  subset. TrueType outlines embed. CFF faces need an embeddable fallback.
+  subset. An EMF that contains a single opaque, full-frame RGB bitmap copy
+  can use the raster path. General vector EMF remains unsupported.
+  TrueType outlines embed. CFF faces need an embeddable fallback.
   Missing glyphs use diagnosed replacement. See [font resolution](Fonts.md).
 - SVG supports common shapes and Bézier paths, transforms, solid paint, supported
   linear and radial gradients, same-document reuse and group opacity. A path

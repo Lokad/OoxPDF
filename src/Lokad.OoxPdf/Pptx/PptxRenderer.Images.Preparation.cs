@@ -124,7 +124,7 @@ internal sealed partial class PptxRenderer
             {
                 // D02: shared pixel decoding; unsupported types keep the silent
                 // PDF-clipping fallback (no diagnostic), exactly as before.
-                if (!OoxImageDecoder.IsSupportedContentType(imageResource.ContentType))
+                if (!OoxImageDecoder.CanDecodePixels(imageResource.ContentType, imageResource.Bytes))
                 {
                     return new(null);
                 }

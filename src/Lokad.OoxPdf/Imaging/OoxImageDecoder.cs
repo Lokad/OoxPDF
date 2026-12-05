@@ -4,8 +4,8 @@ namespace Lokad.OoxPdf.Imaging;
 
 /// <summary>
 /// Shared Office content-image decoding (D02). JPEG passes through as DCTDecode;
-/// PNG and BMP decode to RGB(A) pixels. PPTX transformations borrow decoded planes
-/// through DecodePixelsOwned. Per-format diagnostics (with
+/// PNG, BMP and single-bitmap EMF wrappers decode to RGB(A) pixels.
+/// PPTX transformations borrow decoded planes through DecodePixelsOwned. Per-format diagnostics (with
 /// page/slide location and severity) and PPTX crop/recolor policy stay in the
 /// renderers. Throws <see cref="InvalidDataException"/> for corrupt data and
 /// <see cref="NotSupportedException"/> for unknown content types.
@@ -23,8 +23,13 @@ internal static class OoxImageDecoder
         contentType.Equals("image/bmp", StringComparison.OrdinalIgnoreCase) ||
         contentType.Equals("image/x-ms-bmp", StringComparison.OrdinalIgnoreCase);
 
-    public static bool IsSupportedContentType(string contentType) =>
-        IsJpegContentType(contentType) || IsPngContentType(contentType) || IsBmpContentType(contentType);
+    private static bool IsEmfContentType(string contentType) =>
+        contentType.Equals("image/emf", StringComparison.OrdinalIgnoreCase) ||
+        contentType.Equals("image/x-emf", StringComparison.OrdinalIgnoreCase);
+
+    public static bool CanDecodePixels(string contentType, ReadOnlySpan<byte> bytes) =>
+        IsJpegContentType(contentType) || IsPngContentType(contentType) || IsBmpContentType(contentType) ||
+        IsEmfContentType(contentType) && EmfRasterImage.TryReadDib(bytes, out _, out _);
 
     public static PdfImageXObject Decode(string contentType, byte[] bytes, CancellationToken cancellationToken = default)
     {
@@ -57,6 +62,11 @@ internal static class OoxImageDecoder
         if (IsJpegContentType(contentType))
         {
             return JpegImage.ReadOwned(bytes, cancellationToken);
+        }
+
+        if (IsEmfContentType(contentType) && EmfRasterImage.TryReadDib(bytes, out var info, out var bits))
+        {
+            return BmpImage.ReadDibOwned(info, bits, cancellationToken, "EMF bitmap");
         }
 
         throw new NotSupportedException("Unsupported image content type.");

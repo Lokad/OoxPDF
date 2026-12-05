@@ -340,7 +340,7 @@ internal sealed partial class DocxReader
         // Word can store the inline size in the unturned picture's proportions.
         // Flow reserves the corresponding line slot before wrapping or fitting.
         bool turnInlineExtent = useRotatedInlineExtents && picture is not null &&
-            imagePart is { } part && OoxImageDecoder.IsSupportedContentType(part.ContentType) &&
+            imagePart is { } part && OoxImageDecoder.CanDecodePixels(part.ContentType, part.Bytes) &&
             UsesTransposedPictureExtent(rotation, drawing.Element(WordprocessingDrawingNamespace + "effectExtent")) &&
             sourceFrame is { IsUsable: true } &&
             IsUniformPictureScale(pictureExtent, widthEmus, heightEmus);
