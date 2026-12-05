@@ -72,6 +72,83 @@ internal static partial class PptxScatterIntervalTests
                 double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture))).ToArray();
     }
 
+    public static void PptxScatterConnectionOpacityDoesNotHideAuthoredPointMarker()
+    {
+        const string chartPart = "ppt/charts/chart1.xml";
+        var parts = ReadChartParts("pptx-ladder-11-chart-scatter-clusters-port.pptx");
+        var xml = XDocument.Parse(Encoding.UTF8.GetString(parts[chartPart]));
+        XElement series = xml.Descendants(CurveC + "scatterChart").Single().Elements(CurveC + "ser").First();
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XElement connection = series.Element(CurveC + "spPr")!.Element(a + "ln")!;
+        TestAssert.True(connection.Element(a + "noFill") is not null, "The donor starts with its connection hidden.");
+        var markerColor = new XElement(a + "srgbClr", new XAttribute("val", "FF00FF"));
+        series.Element(CurveC + "xVal")!.AddBeforeSelf(new XElement(CurveC + "dPt",
+            new XElement(CurveC + "idx", new XAttribute("val", 2)),
+            new XElement(CurveC + "marker",
+                new XElement(CurveC + "symbol", new XAttribute("val", "plus")),
+                new XElement(CurveC + "size", new XAttribute("val", 10)),
+                new XElement(CurveC + "spPr", new XElement(a + "noFill"),
+                    new XElement(a + "ln", new XAttribute("w", 38100),
+                        new XElement(a + "solidFill", markerColor))))));
+
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        PdfPage hiddenConnection = Render();
+        var marker = ReadMarker(hiddenConnection);
+        TestAssert.Equal(2, marker.Length);
+        TestAssert.True(marker.All(stroke => stroke.Width == 3d && stroke.Opacity == 1d),
+            "The point owns an opaque 3-point outline.");
+        string[] labels = BubbleText(hiddenConnection, "CL");
+        TestAssert.Contains("Cluster A", string.Concat(labels));
+        TestAssert.Contains("Cluster B", string.Concat(labels));
+
+        var alpha = new XElement(a + "alpha", new XAttribute("val", 100000));
+        connection.ReplaceNodes(new XElement(a + "solidFill",
+            new XElement(a + "srgbClr", new XAttribute("val", "123456"), alpha)));
+        PdfPage opaquePage = Render();
+        var opaque = ReadConnection(opaquePage);
+        TestAssert.True(opaque.Length > 0, "The opaque connection paints the connecting path.");
+        foreach (int opacity in new[] { 100000, 0, 50000 })
+        {
+            alpha.SetAttributeValue("val", opacity);
+            PdfPage page = opacity == 100000 ? opaquePage : Render();
+            TestAssert.True(marker.SequenceEqual(ReadMarker(page)),
+                "Changing the series connection opacity must leave both point-marker strokes intact.");
+            TestAssert.True(labels.SequenceEqual(BubbleText(page, "CL")), "The series labels keep their text.");
+            var strokes = ReadConnection(page);
+            if (opacity == 0)
+            {
+                TestAssert.Equal(0, strokes.Length);
+            }
+            else
+            {
+                TestAssert.True(opaque.Select(stroke => (stroke.Start, stroke.End, stroke.Width))
+                    .SequenceEqual(strokes.Select(stroke => (stroke.Start, stroke.End, stroke.Width))),
+                    "The visible connecting path retains its geometry.");
+                TestAssert.True(strokes.All(stroke => stroke.Opacity == opacity / 100000d),
+                    "The connection retains its authored opacity.");
+            }
+        }
+
+        markerColor.Add(new XElement(a + "alpha", new XAttribute("val", 65000)));
+        TestAssert.True(marker.Select(stroke => (stroke.Width, 0.65d, stroke.Start, stroke.End))
+            .SequenceEqual(ReadMarker(Render())), "Only the marker's own opacity controls its strokes.");
+
+        PdfPage Render()
+        {
+            parts[chartPart] = TestFixtures.Utf8(xml.ToString(SaveOptions.DisableFormatting));
+            using var stream = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(stream, fonts);
+        }
+
+        static (double Width, double Opacity, (double X, double Y) Start, (double X, double Y) End)[] ReadMarker(PdfPage page) =>
+            PptxLinePointStyleTests.ReadStrokeSegments(page).Where(stroke => stroke.Color == new RgbColor(255, 0, 255))
+                .Select(stroke => (stroke.Width, stroke.Opacity, stroke.Start, stroke.End)).ToArray();
+
+        static PptxLinePointStyleTests.StrokeSegment[] ReadConnection(PdfPage page) =>
+            PptxLinePointStyleTests.ReadStrokeSegments(page).Where(stroke => stroke.Color == new RgbColor(18, 52, 86) &&
+                Math.Abs(stroke.End.X - stroke.Start.X) > 20d).ToArray();
+    }
+
     public static void PptxScatterStringReferenceKeepsMarkersWithoutItsCache()
     {
         const string chartPart = "ppt/charts/chart1.xml";

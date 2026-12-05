@@ -120,7 +120,8 @@ internal sealed partial class PptxRenderer
                 // (Office smooth connects render 2.25); marker
                 // fills and outlines keep their own sizes through the marker path.
                 ChartSeriesStroke stroke = ChartSeriesStrokeColor(theme, colorMap, chartPalette, seriesIndex, seriesStrokes, ChartLineDefaultStrokeWidth);
-                if (fill.Alpha < 1d || stroke.Alpha < 1d)
+                bool bubbleHasAlpha = bubble && (fill.Alpha < 1d || stroke.Alpha < 1d);
+                if (bubbleHasAlpha)
                 {
                     graphics.SaveState();
                     graphics.SetAlpha(fill.Alpha, stroke.Alpha);
@@ -132,7 +133,7 @@ internal sealed partial class PptxRenderer
                 ChartSeriesStroke scatterStroke = defaultSeriesStroke ? stroke with { Cap = stroke.Cap ?? 1, Join = stroke.Join ?? 1, Color = ApplyUnstyledLineStrokeTint(stroke.Color) } : stroke;
                 SetChartStroke(graphics, scatterStroke);
                 graphics.SetFillRgb(fill.Color.Red, fill.Color.Green, fill.Color.Blue);
-                if (connectLines && !IsLineHiddenSeries(seriesIndex, seriesLineHidden))
+                if (connectLines && stroke.Alpha > 0d && !IsLineHiddenSeries(seriesIndex, seriesLineHidden))
                 {
                     var points = new List<(double X, double Y)>(sourcePoints.Count);
                     foreach (ScatterPoint point in sourcePoints)
@@ -140,7 +141,16 @@ internal sealed partial class PptxRenderer
                         (double pointX, double pointY, _) = ResolveScatterPointGeometry(plotBox, point, bubble, xExtents, yExtents, maxBubbleSize, xAxisOptions.Reversed, yAxisOptions.Reversed, bubbleSizing);
                         points.Add((pointX, pointY));
                     }
+                    if (stroke.Alpha < 1d)
+                    {
+                        graphics.SaveState();
+                        graphics.SetAlpha(1d, stroke.Alpha);
+                    }
                     StrokeScatterChartPathInPlotClip(graphics, plotBox, points, IsSmoothSeries(seriesIndex, smoothSeries));
+                    if (stroke.Alpha < 1d)
+                    {
+                        graphics.RestoreState();
+                    }
                 }
 
                 foreach (ScatterPoint point in sourcePoints)
@@ -159,13 +169,18 @@ internal sealed partial class PptxRenderer
                             marker = ResolveAuthoredPointMarker(authored, seriesMarker);
                             if (authored.Line.WidthSpecified) outlineWidth = authored.Line.Width;
                         }
+                        // Only the fallback marker fill uses the series fill's opacity.
+                        if (marker.Fill is null && fill.Alpha < 1d)
+                        {
+                            marker = marker with { Fill = fill };
+                        }
                         DrawChartMarkerInPlotClip(graphics, plotBox, pointX, pointY, marker, fill.Color,
                             scatterStroke.Color, outlineWidth);
                     }
 
                 }
 
-                if (fill.Alpha < 1d || stroke.Alpha < 1d)
+                if (bubbleHasAlpha)
                 {
                     graphics.RestoreState();
                 }
