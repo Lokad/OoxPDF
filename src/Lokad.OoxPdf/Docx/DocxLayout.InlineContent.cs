@@ -44,6 +44,7 @@ internal sealed record DocxMeasuredInlineAtoms(DocxParagraph Paragraph,
     double FontSize, double BaselineInset, double LineHeight, double Scale, double DefaultTabStopPoints,
     IReadOnlyList<DocxTabStop> TabStops, IReadOnlyList<int> CounterFragmentIndices)
 {
+    public IReadOnlyList<DocxTabStop>? FirstLineTabStops { get; init; }
     public DocxPageNumber? BoundPageNumber { get; init; }
     public int? BoundPageCount { get; init; }
     public IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? MathEquations { get; init; }
@@ -662,12 +663,13 @@ internal sealed partial class DocxLayoutEngine
             !double.IsFinite(fragment.BaselineInset) || fragment.BaselineInset < 0d ||
             !double.IsFinite(fragment.OccupiedHeight) || fragment.OccupiedHeight < fragment.BaselineInset)) return false;
 
-        atoms = new(paragraph, measured, measurer, fontSize, baselineInset, lineHeight, scale, defaultTabStopPoints,
-            hasTabs ? ScaleTabStopPositions(paragraph.TabStops, scale) : [],
+        var tabStops = hasTabs ? ScaleTabStopPositions(paragraph.TabStops, scale) : [];
+        atoms = new(paragraph, measured, measurer, fontSize, baselineInset, lineHeight, scale, defaultTabStopPoints, tabStops,
             measured.Select((fragment, index) => (fragment, index))
                 .Where(item => item.fragment.CounterDependencies != DocxCounterDependencies.None)
                 .Select(item => item.index).ToArray())
             { BoundPageNumber = pageNumber, BoundPageCount = pageCount, MathEquations = equations,
+                FirstLineTabStops = hasTabs ? ResolveFirstLineHangingTabStops(paragraph, tabStops, scale) : null,
                 AutomaticSpacingPoints = automaticSpacing,
                 DisplayAlignment = paragraph.Equations.Count == 0 ? null :
                     DocxMathParagraphPolicy.ResolveParagraphDisplayAlignment(paragraph, token) };
@@ -899,7 +901,8 @@ internal sealed partial class DocxLayoutEngine
                 double defaultStop = defaultTabStopPoints * scale;
                 // Resolve only positioning stops. Bar stops are decorative, and
                 // an unused stop cannot affect admission of this inline content.
-                var tabStop = ResolveNextTabStop(advance, tabStops, defaultStop);
+                var activeStops = cursor.LineIndex == 0 && output.Count == 0 ? atoms.FirstLineTabStops ?? tabStops : tabStops;
+                var tabStop = ResolveNextTabStop(advance, activeStops, defaultStop);
                 if (!SupportsOrderedTabStop(tabStop)) return false;
                 double available = output.Count == 0 ? firstWidth : nextWidth;
                 if (!TryPlaceTab(tabStop, index + 1, advance, available, out double start))

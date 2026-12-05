@@ -2612,10 +2612,10 @@ internal sealed partial class DocxLayoutEngine
                 }
                 // Empty source runs acquire a space for line-height/painting.
                 // That paragraph mark is not intrinsic content width.
+                var tabStops = ScaleTabStopPositions(paragraph.EffectiveProperties.TabStops, fixedScale);
+                tabStops = ResolveFirstLineHangingTabStops(paragraph, tabStops, fixedScale) ?? tabStops;
                 double textWidth = paragraph.Runs.Any(run => run.Text.Length != 0 || run.FieldKind is not null)
-                    ? MeasureTextSpansForLayout(textSpans, fontSize, textMeasurer,
-                        ScaleTabStopPositions(paragraph.EffectiveProperties.TabStops, fixedScale),
-                        defaultTabStopPoints * fixedScale, pageNumber)
+                    ? MeasureTextSpansForLayout(textSpans, fontSize, textMeasurer, tabStops, defaultTabStopPoints * fixedScale, pageNumber)
                     : 0d;
                 // Affined pictures consume width beside text, just as in the
                 // live cell wrapper; separate block pictures keep the maximum.

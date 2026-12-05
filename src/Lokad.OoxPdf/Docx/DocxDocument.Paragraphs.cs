@@ -22,6 +22,7 @@ internal sealed record DocxParagraph(
     public DocxParagraphIndent Indent { get; init; } = DocxParagraphIndent.Empty;
     public DocxParagraphIndent DirectIndent { get; init; } = DocxParagraphIndent.Empty;
     public IReadOnlyList<DocxTabStop> TabStops { get; init; } = [];
+    public bool SuppressHangingIndentTab { get; init; }
     public bool? SnapToGrid { get; init; }
     public string? SnapToGridValue { get; init; }
     public bool PageBreakBefore { get; init; }

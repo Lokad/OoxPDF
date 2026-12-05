@@ -243,7 +243,8 @@ internal sealed partial class DocxReader
         bool? hasMirroredMargins = ReadOnOff(mirrorMargins);
         DocxNoteReferenceSettings footnoteReferenceSettings = ReadNoteReferenceSettings(root.Element(WordprocessingNamespace + "footnotePr"));
         DocxNoteReferenceSettings endnoteReferenceSettings = ReadNoteReferenceSettings(root.Element(WordprocessingNamespace + "endnotePr"));
-        var compatibilitySettings = root.Element(WordprocessingNamespace + "compat")?
+        XElement? compatibility = root.Element(WordprocessingNamespace + "compat");
+        var compatibilitySettings = compatibility?
             .Elements(WordprocessingNamespace + "compatSetting")
             .Where(setting => (string?)setting.Attribute(WordprocessingNamespace + "name") == "compatibilityMode");
         XElement? compatibilityMode = compatibilitySettings?.FirstOrDefault(setting =>
@@ -263,6 +264,7 @@ internal sealed partial class DocxReader
             compatibilitySettings?.Any() == true)
         {
             CompatibilityMode = ReadNonNegativeIntAttribute(compatibilityMode, WordprocessingNamespace + "val"),
+            SuppressHangingIndentTab = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "noTabHangInd")) == true,
             GutterAtTop = ReadOnOff(root.Element(WordprocessingNamespace + "gutterAtTop")) == true &&
                 hasMirroredMargins != true &&
                 ReadOnOff(root.Element(WordprocessingNamespace + "bookFoldPrinting")) != true &&

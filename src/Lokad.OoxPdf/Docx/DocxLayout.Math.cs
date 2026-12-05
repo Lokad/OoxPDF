@@ -25,7 +25,8 @@ internal sealed partial class DocxLayoutEngine
         if (source is null) { return null; }
         int sourceLine = source.Value.LineIndex;
         double before = MeasureTextSpansForLayout(SliceTextSpans(lines[sourceLine].Spans, 0, source.Value.CharOffset),
-            fontSize, measurer, ScaleTabStopPositions(paragraph.TabStops, scale), defaultTabStop * scale, pageNumber);
+            fontSize, measurer, lines[sourceLine].TabStopsOverride ?? ScaleTabStopPositions(paragraph.TabStops, scale),
+            defaultTabStop * scale, pageNumber);
         if (before + width > (sourceLine == 0 ? firstWidth : continuationWidth)) { return null; }
         DocxTextSpan? following = spans.FirstOrDefault(span => span.SourceTextRunIndex >= math.Equation.SourceRunIndex && span.Text.Length != 0);
         if (following is null || !char.IsWhiteSpace(following.Text[0])) { return null; }
@@ -48,7 +49,7 @@ internal sealed partial class DocxLayoutEngine
         DocxWrappedTextLine[] wrapped = WrapTextLines(marked, firstWidth, continuationWidth, fontSize, measurer,
             ScaleTabStopPositions(paragraph.TabStops, scale), defaultTabStop * scale,
             ShouldAllowCharacterLevelWordWrap(paragraph), pageNumber, cancellationToken,
-            inlineImageWidths: [(position, width)]).ToArray();
+            inlineImageWidths: [(position, width)], firstLineTabStops: lines[0].TabStopsOverride).ToArray();
         for (int index = 0; index < wrapped.Length; index++)
         {
             if (index == sourceLine && wrapped[index].InlineObjectCharOffset is { } offset)
@@ -92,7 +93,7 @@ internal sealed partial class DocxLayoutEngine
         double maximum = index == 0 ? firstWidth : continuationWidth;
         double width = math.Box.Width * scale;
         double textWidth = MeasureTextSpansForLayout(lines[index].Spans, fontSize, measurer,
-            ScaleTabStopPositions(paragraph.TabStops, scale), defaultTabStop * scale, pageNumber);
+            lines[index].TabStopsOverride ?? ScaleTabStopPositions(paragraph.TabStops, scale), defaultTabStop * scale, pageNumber);
         return textWidth + width <= maximum
             ? new DocxMidLineMath(math, index, source.Value.CharOffset, width) : null;
     }

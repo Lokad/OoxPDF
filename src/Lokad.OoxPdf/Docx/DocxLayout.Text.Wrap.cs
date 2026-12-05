@@ -153,7 +153,8 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken = default,
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null,
         int sourceStartOffset = 0, DocxParagraph? sourceParagraph = null, bool firstLineHasContent = false,
-        IReadOnlyList<double>? followingIntervalWidths = null, bool allowHanBreaks = true)
+        IReadOnlyList<double>? followingIntervalWidths = null, bool allowHanBreaks = true,
+        IReadOnlyList<DocxTabStop>? firstLineTabStops = null)
     {
         string text = string.Concat(spans.Select(span => span.Text));
         int lineIndex = 0;
@@ -175,7 +176,8 @@ internal sealed partial class DocxLayoutEngine
             foreach (DocxWrappedTextLine line in WrapWords(text, spans, segmentStart, segmentLength, Width,
                 fontSize, textMeasurer, tabStops, defaultTabStopPoints, allowOverwideTokenBreaks,
                 dynamicFieldPageNumber, cancellationToken, inlineImageWidths, sourceParagraph,
-                firstLineHasContent && firstSegment, fragmentsPerRow, allowHanBreaks))
+                firstLineHasContent && firstSegment, fragmentsPerRow, allowHanBreaks,
+                firstSegment && sourceStartOffset == 0 ? firstLineTabStops : null))
             {
                 yielded = true;
                 if (fragments is not null)
@@ -232,7 +234,8 @@ internal sealed partial class DocxLayoutEngine
         DocxPageNumber? dynamicFieldPageNumber,
         CancellationToken cancellationToken,
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null, DocxParagraph? sourceParagraph = null,
-        bool firstLineHasContent = false, int fragmentsPerRow = 1, bool allowHanBreaks = true)
+        bool firstLineHasContent = false, int fragmentsPerRow = 1, bool allowHanBreaks = true,
+        IReadOnlyList<DocxTabStop>? firstLineTabStops = null)
     {
         // slice widths are memoized by text coordinates for this segment so
         // repeated measures of the same slice (whole-token checks, preferred/overwide
@@ -243,6 +246,7 @@ internal sealed partial class DocxLayoutEngine
         // dynamic fields), and emergency tokens structurally contain no tabs (they
         // split tokens), which still does not certify shaping monotonicity.
         var measureMemo = new Dictionary<(int Start, int Length, bool PreserveTerminalSoftHyphen), double>();
+        Dictionary<(int Start, int Length, bool PreserveTerminalSoftHyphen), double>? firstLineMeasureMemo = null;
         // RV13: per-token-chain average advance keyed by token end. Remainders
         // produced while wrapping one chain share its end, so the first full
         // measure of a chain lets later remainders skip their full measure.
@@ -305,13 +309,9 @@ internal sealed partial class DocxLayoutEngine
         // width lookups logarithmic; text measurement and memoization stay untouched.
         var imageWrapIndex = BuildInlineImageWrapIndex(inlineImageWidths);
         int[] imageOffsets = imageWrapIndex.Offsets;
-        Func<int, double>? measureImagePrefix = imageOffsets.Length == 0 ? null : offset =>
-            MeasureWrapSlice(measureMemo, segmentHasHiddenBreaks, segmentHasDynamicFields, spans,
-                lineStart, offset - lineStart, fontSize, textMeasurer, tabStops, defaultTabStopPoints,
-                preserveTerminalSoftHyphen: false, dynamicFieldPageNumber, spanStarts);
-
         bool lineHasNonWhitespace = false;
         int lineIndex = 0;
+        Func<int, double>? measureImagePrefix = imageOffsets.Length == 0 ? null : offset => MeasureLineSlice(offset - lineStart);
         for (int tokenIndex = 0; tokenIndex < tokens.Count; tokenIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -319,7 +319,7 @@ internal sealed partial class DocxLayoutEngine
             int candidateLength = token.Start + token.Length - lineStart;
             if ((lineLength > 0 && lineHasNonWhitespace || lineLength == 0 && imageOffsets.Length != 0) &&
                 !token.IsBreakableWhitespace &&
-                !FitsLineWidth(MeasureWrapSlice(measureMemo, segmentHasHiddenBreaks, segmentHasDynamicFields, spans, lineStart, candidateLength, fontSize, textMeasurer, tabStops, defaultTabStopPoints, preserveTerminalSoftHyphen: false, dynamicFieldPageNumber, spanStarts) + ImageWidthInRange(imageWrapIndex, lineStart, lineStart + candidateLength), maxWidth(lineIndex)))
+                !FitsLineWidth(MeasureLineSlice(candidateLength) + ImageWidthInRange(imageWrapIndex, lineStart, lineStart + candidateLength), maxWidth(lineIndex)))
             {
                 // RV05: image-driven breaking. A line-owning image that overflows the remainder
                 // breaks onto the next line at its own offset (words stay whole); overwide images
@@ -330,7 +330,7 @@ internal sealed partial class DocxLayoutEngine
 
                 if (imageBreakOffset > lineStart)
                 {
-                    yield return CreateWrappedTextLine(text, spans, lineStart, imageBreakOffset - lineStart, false, spanStarts);
+                    yield return MakeLine(lineStart, imageBreakOffset - lineStart);
                     lineIndex++;
                     lineStart = imageBreakOffset;
                     lineLength = 0;
@@ -345,12 +345,12 @@ internal sealed partial class DocxLayoutEngine
                 if (lineLength > 0)
                 {
                     // Word also breaks an overlong token after a hyphen (or slash) when the prefix fits the remaining width; previously only line-leading overwide tokens used preferred breaks.
-                    double usedWidth = MeasureWrapSlice(measureMemo, segmentHasHiddenBreaks, segmentHasDynamicFields, spans, lineStart, lineLength, fontSize, textMeasurer, tabStops, defaultTabStopPoints, preserveTerminalSoftHyphen: false, dynamicFieldPageNumber, spanStarts) + ImageWidthInRange(imageWrapIndex, lineStart, lineStart + lineLength);
+                    double usedWidth = MeasureLineSlice(lineLength) + ImageWidthInRange(imageWrapIndex, lineStart, lineStart + lineLength);
                     double remainingWidth = maxWidth(lineIndex) - usedWidth;
                     if (remainingWidth > 0d &&
                         TryFindPreferredTokenBreak(text, spans, token, remainingWidth, fontSize, textMeasurer, tabStops, defaultTabStopPoints, dynamicFieldPageNumber, measureMemo, segmentHasHiddenBreaks, segmentHasDynamicFields, cancellationToken, spanStarts, chainAverages, breakOpportunities, out int preferredBreakLength, out _))
                     {
-                        yield return CreateWrappedTextLine(text, spans, lineStart, lineLength + preferredBreakLength, endsWithIntraTokenBreak: true, spanStarts);
+                        yield return MakeLine(lineStart, lineLength + preferredBreakLength, endsWithIntraTokenBreak: true);
                         lineIndex++;
                         lineStart = token.Start + preferredBreakLength;
                         lineLength = 0;
@@ -361,7 +361,7 @@ internal sealed partial class DocxLayoutEngine
                         continue;
                     }
 
-                    yield return CreateWrappedTextLine(text, spans, lineStart, lineLength, false, spanStarts);
+                    yield return MakeLine(lineStart, lineLength);
                     lineIndex++;
                     lineStart = token.Start;
                     lineLength = 0;
@@ -406,7 +406,7 @@ internal sealed partial class DocxLayoutEngine
                          tabStops, defaultTabStopPoints, dynamicFieldPageNumber, measureMemo, segmentHasHiddenBreaks,
                          segmentHasDynamicFields, cancellationToken, spanStarts, out breakLength)))
                 {
-                    yield return CreateWrappedTextLine(text, spans, token.Start, breakLength, endsWithIntraTokenBreak: true, spanStarts);
+                    yield return MakeLine(token.Start, breakLength, endsWithIntraTokenBreak: true);
                     lineIndex++;
                     lineStart = token.Start + breakLength;
                     lineHasNonWhitespace = false;
@@ -433,12 +433,29 @@ internal sealed partial class DocxLayoutEngine
                     maxWidth(lineIndex), maxWidth(lineIndex + 1), measureImagePrefix, cancellationToken, includeEnd: true,
                     sourceParagraph: sourceParagraph);
                 if (imageBreakOffset <= lineStart) break;
-                yield return CreateWrappedTextLine(text, spans, lineStart, imageBreakOffset - lineStart, false, spanStarts);
+                yield return MakeLine(lineStart, imageBreakOffset - lineStart);
                 lineIndex++;
                 lineLength -= imageBreakOffset - lineStart;
                 lineStart = imageBreakOffset;
             }
-            yield return CreateWrappedTextLine(text, spans, lineStart, lineLength, false, spanStarts);
+            yield return MakeLine(lineStart, lineLength);
+        }
+
+        double MeasureLineSlice(int length)
+        {
+            // The first-line list changes the width of slices containing a tab.
+            // Whole-token measures contain no tabs and keep the ordinary memo.
+            var stops = lineIndex == 0 ? firstLineTabStops : null;
+            var memo = stops is null ? measureMemo : firstLineMeasureMemo ??= new();
+            return MeasureWrapSlice(memo, segmentHasHiddenBreaks, segmentHasDynamicFields, spans, lineStart, length,
+                fontSize, textMeasurer, stops ?? tabStops, defaultTabStopPoints, preserveTerminalSoftHyphen: false,
+                dynamicFieldPageNumber, spanStarts);
+        }
+
+        DocxWrappedTextLine MakeLine(int start, int length, bool endsWithIntraTokenBreak = false)
+        {
+            var line = CreateWrappedTextLine(text, spans, start, length, endsWithIntraTokenBreak, spanStarts);
+            return lineIndex == 0 && firstLineTabStops is not null ? line with { TabStopsOverride = firstLineTabStops } : line;
         }
 
         bool CanEmergencyBreakWord(TextToken token)

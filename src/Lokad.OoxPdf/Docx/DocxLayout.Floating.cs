@@ -261,7 +261,11 @@ internal sealed partial class DocxLayoutEngine
         double continuationParagraphWidth = Math.Max(1d, bodyWidth - continuationTextStartOffset - GetParagraphRightInset(paragraph, fixedScale));
         DocxTextRun firstRun = paragraph.Runs[0];
         var storyTabStops = ScaleTabStopPositions(effective.TabStops, fixedScale);
-        DocxWrappedTextLine[] lines = WrapTextLines(textSpans, paragraphWidth, continuationParagraphWidth, fontSize, textMeasurer, storyTabStops, defaultTabStopPoints * fixedScale, allowOverwideTokenBreaks: ShouldAllowCharacterLevelWordWrap(paragraph), dynamicFieldPageNumber: pageNumber, inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans), sourceParagraph: paragraph).ToArray();
+        double defaultStoryTab = defaultTabStopPoints * fixedScale;
+        DocxWrappedTextLine[] lines = WrapTextLines(textSpans, paragraphWidth, continuationParagraphWidth,
+            fontSize, textMeasurer, storyTabStops, defaultStoryTab, ShouldAllowCharacterLevelWordWrap(paragraph), pageNumber,
+            inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans), sourceParagraph: paragraph,
+            firstLineTabStops: ResolveFirstLineHangingTabStops(paragraph, storyTabStops, fixedScale)).ToArray();
         // Auto insets take max(hheaAscender, 0.94em) for footnote/endnote stories
         // (Word 16.0 endnote grids); comment stories keep legacy (unprobed).
         // RV06 shape probes (Word 16.0, eighteen families) plus take battery (a12
@@ -348,14 +352,15 @@ internal sealed partial class DocxLayoutEngine
                 }
             }
             double lineHeight = activeProfile.LineHeight;
-            double lineWidth = MeasureTextSpansForLayout(line.Spans, fontSize, textMeasurer, storyTabStops, defaultTabStopPoints * fixedScale, pageNumber) + (storyMidLinePlan?.LineImageWidths[lineIndex] ?? 0d);
+            var lineTabs = line.TabStopsOverride ?? storyTabStops;
+            double lineWidth = MeasureTextSpansForLayout(line.Spans, fontSize, textMeasurer, lineTabs, defaultStoryTab, pageNumber) + (storyMidLinePlan?.LineImageWidths[lineIndex] ?? 0d);
             // RV05 calibration (Word 16.0): image top pins to the natural line top.
             double extraAbove = IsExactLineSpacing(paragraph.EffectiveProperties) ? 0d : (storyMidLinePlan?.ShiftAboveHeights[lineIndex] ?? 0d);
             cursorY -= extraAbove;
             // RV06 footnote-align probe: Office centers/rights drawable related-story
             // text too, letting trailing spaces overflow past the edge.
             double lineAlignWidth = effective.Alignment is DocxTextAlignment.Center or DocxTextAlignment.Right
-                ? MeasureDrawableTextSpansForLayout(line.Spans, fontSize, textMeasurer, storyTabStops, defaultTabStopPoints * fixedScale, pageNumber) + (storyMidLinePlan?.LineImageWidths[lineIndex] ?? 0d)
+                ? MeasureDrawableTextSpansForLayout(line.Spans, fontSize, textMeasurer, lineTabs, defaultStoryTab, pageNumber) + (storyMidLinePlan?.LineImageWidths[lineIndex] ?? 0d)
                 : lineWidth;
             double lineX = effective.Alignment switch
             {
@@ -391,8 +396,8 @@ internal sealed partial class DocxLayoutEngine
                 paragraphWidth,
                 fontSize,
                 textMeasurer,
-                storyTabStops,
-                defaultTabStopPoints * fixedScale,
+                lineTabs,
+                defaultStoryTab,
                 pageNumber, storyMidLinePlan?.LineImageWidths[lineIndex] ?? 0d);
             IReadOnlyList<DocxTextSegmentLayout> emissionSegments = lineShape.Segments;
             if (storyMidLinePlan is not null && storyMidLinePlan.ImagesByLine[lineIndex].Count != 0)
@@ -400,7 +405,9 @@ internal sealed partial class DocxLayoutEngine
                 var imageShifts = new List<(double BoundaryX, double Shift)>();
                 foreach (DocxMidLineImage placed in storyMidLinePlan.ImagesByLine[lineIndex])
                 {
-                    double beforeWidth = MeasureMidLineBeforeWidth(line.Spans, placed.LineCharOffset, paragraph, firstLine, lineIndex == lines.Length - 1, paragraphWidth, fontSize, textMeasurer, storyTabStops, defaultTabStopPoints * fixedScale, pageNumber, storyMidLinePlan.LineImageWidths[lineIndex]);
+                    double beforeWidth = MeasureMidLineBeforeWidth(line.Spans, placed.LineCharOffset, paragraph,
+                        firstLine, lineIndex == lines.Length - 1, paragraphWidth, fontSize, textMeasurer,
+                        lineTabs, defaultStoryTab, pageNumber, storyMidLinePlan.LineImageWidths[lineIndex]);
                     imageShifts.Add((beforeWidth, placed.Width));
                     placedImages.Add(new DocxInlineImageLayout(
                         placed.Image,

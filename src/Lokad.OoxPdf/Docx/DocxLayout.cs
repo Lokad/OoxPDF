@@ -2357,11 +2357,16 @@ internal sealed partial class DocxLayoutEngine
                 DocxBodySideFrame FullFrame() => new(x, width, 0d, null);
                 var wrappedFrame = FullFrame();
                 var paragraphTabs = ScaleTabStopPositions(effective.TabStops, paragraphSpacingScale);
+                var firstLineTabs = ResolveFirstLineHangingTabStops(paragraph, paragraphTabs, paragraphSpacingScale);
                 double defaultParagraphTab = defaultTabStopPoints * paragraphSpacingScale;
                 DocxTextRun firstRun = paragraph.Runs[0];
                 bool firstLine = true;
                 double continuationParagraphWidth = Math.Max(1d, width - continuationTextStartOffset - rightInset);
-                DocxWrappedTextLine[] lines = WrapTextLines(textSpans, paragraphWidth, continuationParagraphWidth, paragraphFontSize, textMeasurer, ScaleTabStopPositions(effective.TabStops, paragraphSpacingScale), defaultTabStopPoints * paragraphSpacingScale, allowOverwideTokenBreaks: ShouldAllowCharacterLevelWordWrap(paragraph), dynamicFieldPageNumber: CurrentPageNumber(), cancellationToken, inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, paragraphSpacingScale), sourceParagraph: paragraph).ToArray();
+                DocxWrappedTextLine[] lines = WrapTextLines(textSpans, paragraphWidth, continuationParagraphWidth,
+                    paragraphFontSize, textMeasurer, paragraphTabs, defaultParagraphTab,
+                    ShouldAllowCharacterLevelWordWrap(paragraph), CurrentPageNumber(), cancellationToken,
+                    inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, paragraphSpacingScale),
+                    sourceParagraph: paragraph, firstLineTabStops: firstLineTabs).ToArray();
                 DocxMidLineMath? inlineMath = TryGetSinglePreparedMath(paragraph, mathEquations, out var preparedMath) &&
                     !preparedMath.Equation.Display
                     ? WrapInlineMath(paragraph, preparedMath, textSpans, ref lines, paragraphWidth, continuationParagraphWidth,
@@ -2395,12 +2400,14 @@ internal sealed partial class DocxLayoutEngine
                     var remaining = WrapTextLines(textSpans, firstWidth, nextWidth, paragraphFontSize, textMeasurer,
                         paragraphTabs, defaultParagraphTab,
                         ShouldAllowCharacterLevelWordWrap(paragraph), CurrentPageNumber(), cancellationToken,
-                        sourceStartOffset: sourceStart, followingIntervalWidths: followingWidths);
+                        sourceStartOffset: sourceStart, followingIntervalWidths: followingWidths,
+                        firstLineTabStops: index == 0 ? firstLineTabs : null);
                     lines = lines.Take(index).Concat(remaining).ToArray();
                     wrappedFrame = frame;
                 }
                 double DrawableAdvance(DocxWrappedTextLine fragment) => MeasureDrawableTextSpansForLayout(
-                    fragment.Spans, paragraphFontSize, textMeasurer, paragraphTabs, defaultParagraphTab, CurrentPageNumber());
+                    fragment.Spans, paragraphFontSize, textMeasurer, fragment.TabStopsOverride ?? paragraphTabs,
+                    defaultParagraphTab, CurrentPageNumber());
                 bool FitsSideFrame(DocxWrappedTextLine line, DocxBodySideFrame frame, double inset, double continuationInset)
                 {
                     if (DrawableAdvance(line) > frame.Width - inset) return false;
@@ -2618,7 +2625,7 @@ internal sealed partial class DocxLayoutEngine
                     {
                         double before = MeasureMidLineBeforeWidth(line.Spans, inlineMath.LineCharOffset, paragraph,
                             firstLine, lineIndex == lines.Length - 1, paragraphWidth, paragraphFontSize, textMeasurer,
-                            ScaleTabStopPositions(effective.TabStops, paragraphSpacingScale), defaultTabStopPoints * paragraphSpacingScale,
+                            line.TabStopsOverride ?? paragraphTabs, defaultParagraphTab,
                             CurrentPageNumber(), inlineMath.Width);
                         emissionSegments = ShiftSegmentsPastMidLineImages(emissionSegments, line.Spans, paragraph, firstLine,
                             lineX, [(before, inlineMath.Width)]);
@@ -2634,7 +2641,9 @@ internal sealed partial class DocxLayoutEngine
                         lineImages = new List<DocxInlineImageLayout>();
                         foreach (DocxMidLineImage placed in midLinePlan.ImagesByLine[lineIndex])
                         {
-                            double beforeWidth = MeasureMidLineBeforeWidth(line.Spans, placed.LineCharOffset, paragraph, firstLine, lineIndex == lines.Length - 1, paragraphWidth, paragraphFontSize, textMeasurer, ScaleTabStopPositions(effective.TabStops, paragraphSpacingScale), defaultTabStopPoints * paragraphSpacingScale, CurrentPageNumber(), midLinePlan?.LineImageWidths[lineIndex] ?? 0d);
+                            double beforeWidth = MeasureMidLineBeforeWidth(line.Spans, placed.LineCharOffset, paragraph,
+                                firstLine, lastLine, paragraphWidth, paragraphFontSize, textMeasurer,
+                                line.TabStopsOverride ?? paragraphTabs, defaultParagraphTab, CurrentPageNumber(), midLinePlan.LineImageWidths[lineIndex]);
                             imageShifts.Add((beforeWidth, placed.Width));
                             // RV05 calibration (Word 16.0 fnimg probe): Office image bottoms sit
                             // at the text baseline, so midline images anchor by the line baseline

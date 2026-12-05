@@ -441,6 +441,7 @@ internal sealed partial class DocxReader
             Indent = resolvedParagraph.Indent,
             DirectIndent = directParagraph.Indent,
             TabStops = resolvedParagraph.TabStops,
+            SuppressHangingIndentTab = isContinuationFragment || documentSettings?.SuppressHangingIndentTab == true,
             SnapToGrid = resolvedParagraph.SnapToGrid,
             SnapToGridValue = resolvedParagraph.SnapToGridValue,
             PageBreakBefore = resolvedParagraph.PageBreakBefore == true,

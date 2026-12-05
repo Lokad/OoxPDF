@@ -93,6 +93,24 @@ internal sealed partial class DocxLayoutEngine
             .ToArray();
     }
 
+    private static IReadOnlyList<DocxTabStop>? ResolveFirstLineHangingTabStops(DocxParagraph paragraph,
+        IReadOnlyList<DocxTabStop> authoredStops, double scale)
+    {
+        if (paragraph.SuppressHangingIndentTab || paragraph.ListLabel is not null ||
+            paragraph.EffectiveProperties.Indent.HangingPoints is not > 0d ||
+            !paragraph.Runs.Any(run => run.Text.Contains('\t')))
+            return null;
+
+        // The implicit stop lies at the continuation origin in the first
+        // line's coordinates. The authored stop list retains its own basis.
+        double position = GetParagraphTextStartOffset(paragraph, scale) - GetParagraphFirstLineIndentOffset(paragraph, scale);
+        if (position <= .001d || authoredStops.Any(stop => stop.PositionPoints is { } authored &&
+            Math.Abs(authored - position) <= .001d && (IsPositioningTabStop(stop.Kind) || stop.Kind == DocxTabStopKind.Clear)))
+            return null;
+
+        return [.. authoredStops, new DocxTabStop(position, null, "left", null)];
+    }
+
     private static IReadOnlyList<DocxTextSegmentLayout> CreateTextSegments(
         IReadOnlyList<DocxTextSpan> spans,
         double lineX,

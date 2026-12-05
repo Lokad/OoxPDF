@@ -998,6 +998,102 @@ internal static class DocxTextWrapTests
         }
     }
 
+    public static void DocxOrdinaryHangingTabUsesContinuationOriginUnlessSuppressed()
+    {
+        const string text = "甲乙丙丁戊己庚辛壬";
+        const string disabled = "<w:noTabHangInd/>";
+        const string explicitOff = "<w:noTabHangInd w:val=\"0\"/>";
+        const string authoredStop = "<w:tabs><w:tab w:val=\"left\" w:pos=\"480\" w:leader=\"dot\"/></w:tabs>";
+        var measurer = new DocxTests.FamilyWidthTextMeasurer();
+
+        foreach (var (compatibility, tabs, suppressed, firstAdvance, firstCount) in new[]
+        {
+            ("", "", false, 24d, 6),
+            (explicitOff, "", false, 24d, 6),
+            (disabled, "", true, 36d, 3),
+            ("", authoredStop, false, 24d, 6),
+            (disabled, authoredStop, true, 24d, 6)
+        })
+        {
+            var document = ReadOrdinaryHangingTab(compatibility, tabs, text);
+            var paragraph = document.Paragraphs.Single();
+            TestAssert.Equal(suppressed, document.Settings.SuppressHangingIndentTab);
+            TestAssert.Equal(suppressed, paragraph.SuppressHangingIndentTab);
+            TestAssert.Equal(tabs.Length == 0 ? 0 : 1, paragraph.TabStops.Count);
+            if (tabs.Length != 0)
+                TestAssert.Equal("dot", paragraph.TabStops.Single().LeaderValue);
+
+            var lines = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, measurer, CancellationToken.None)
+                .Pages.Single().Items.OfType<DocxTextLineLayout>().ToArray();
+            TestAssert.Equal(2, lines.Length);
+            TestAssert.Equal("A\t" + text[..firstCount], lines[0].Text);
+            TestAssert.Equal(text[firstCount..], lines[1].Text);
+            TestAssert.Equal(firstAdvance, lines[0].Segments.Single(segment => segment.Text.StartsWith('甲')).X - lines[0].X);
+            TestAssert.Equal(24d, lines[1].X - lines[0].X);
+        }
+    }
+
+    public static void DocxOrdinaryHangingTabAgreesWithOrderedPictureMeasurement()
+    {
+        var measurer = new DocxTests.FamilyWidthTextMeasurer();
+        foreach (var (compatibility, advance) in new[] { ("", 24d), ("<w:noTabHangInd/>", 36d) })
+        {
+            var paragraph = ReadOrdinaryHangingTab(compatibility, "", "B").Paragraphs.Single();
+            var image = new DocxInlineImage(10d, 10d, "image/png", null, "frame.png")
+            {
+                SourceRunIndex = paragraph.Runs.Max(run => run.SourceRunIndex) + 1
+            };
+            paragraph = paragraph with
+            {
+                Images = [image],
+                InlineContent = DocxInlineContent.FromPrefix(paragraph.Runs, [image], CancellationToken.None)
+            };
+            TestAssert.True(DocxLayoutEngine.TryMeasureOrderedInlineContent(paragraph, null, measurer,
+                10d, 54d, 30d, 10d, 12d, 1d, CancellationToken.None, out var ordered),
+                "The left tab and following picture fit on one ordered line.");
+            var line = TestAssert.NotNull(ordered).Single();
+            TestAssert.Equal(advance + 5d + image.WidthPoints, line.Advance);
+            TestAssert.Equal("AB", string.Concat(line.Fragments.SelectMany(fragment => fragment.Text).Select(span => span.Text)));
+            TestAssert.Equal(image, line.Fragments.Select(fragment => fragment.Source).OfType<DocxInlinePicture>().Single().Image);
+        }
+    }
+
+    private static DocxDocument ReadOrdinaryHangingTab(string compatibility, string tabs, string text)
+    {
+        const string w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        const string rel = "http://schemas.openxmlformats.org/package/2006/relationships";
+        const string r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        using var stream = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+        {
+            ["[Content_Types].xml"] =
+                "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
+                "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
+                "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
+                "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>" +
+                "<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/>" +
+                "</Types>",
+            ["_rels/.rels"] =
+                $"<Relationships xmlns=\"{rel}\"><Relationship Id=\"main\" Type=\"{r}/officeDocument\" Target=\"word/document.xml\"/></Relationships>",
+            ["word/_rels/document.xml.rels"] =
+                $"<Relationships xmlns=\"{rel}\"><Relationship Id=\"settings\" Type=\"{r}/settings\" Target=\"settings.xml\"/></Relationships>",
+            ["word/settings.xml"] = $"<w:settings xmlns:w=\"{w}\"><w:compat>{compatibility}</w:compat></w:settings>",
+            ["word/document.xml"] = $"""
+                <w:document xmlns:w="{w}"><w:body>
+                  <w:p>
+                    <w:pPr>{tabs}<w:ind w:left="480" w:hanging="480"/></w:pPr>
+                    <w:r><w:t>A</w:t><w:tab/><w:t>{text}</w:t></w:r>
+                  </w:p>
+                  <w:sectPr><w:pgSz w:w="1480" w:h="4000"/>
+                    <w:pgMar w:left="200" w:right="200" w:top="200" w:bottom="200"/>
+                  </w:sectPr>
+                </w:body></w:document>
+                """
+        });
+        using var package = OoxPackage.Open(stream, CancellationToken.None);
+        return new DocxReader().Read(package, null, CancellationToken.None, OoxPdfDocxMarkupMode.Final);
+    }
+
     public static void DocxParagraphLayoutWordWrapOffBreaksOverwideLatinTokens()
     {
         var paragraph = new DocxParagraph(
@@ -1636,7 +1732,7 @@ internal static class DocxTextWrapTests
         try
         {
             object? result = wrap.Invoke(null, [token, spans, 0, token.Length, widths, 11d, measurer,
-                Array.Empty<DocxTabStop>(), 36d, allowOverwide, null, cancellationToken, null, null, false, 1, true]);
+                Array.Empty<DocxTabStop>(), 36d, allowOverwide, null, cancellationToken, null, null, false, 1, true, null]);
             return ((System.Collections.IEnumerable)result!).Cast<DocxWrappedTextLine>().ToArray();
         }
         catch (TargetInvocationException ex)

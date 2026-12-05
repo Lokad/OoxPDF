@@ -231,6 +231,7 @@ internal sealed record DocxWrappedTextLine(
 {
     public int? InlineObjectCharOffset { get; init; }
     public int SourceTextStart { get; init; }
+    public IReadOnlyList<DocxTabStop>? TabStopsOverride { get; init; }
     public IReadOnlyList<DocxWrappedTextLine> FollowingFragments { get; init; } = [];
     public IEnumerable<DocxTextSpan> RowSpans => FollowingFragments.Count == 0 ? Spans :
         Spans.Concat(FollowingFragments.SelectMany(fragment => fragment.Spans));

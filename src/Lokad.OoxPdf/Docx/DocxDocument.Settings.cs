@@ -12,6 +12,7 @@ internal sealed record DocxDocumentSettings(
     bool HasCompatibilityMode)
 {
     public int? CompatibilityMode { get; init; }
+    public bool SuppressHangingIndentTab { get; init; }
     public bool GutterAtTop { get; init; }
     public string? MathFontFamily { get; init; }
     public string? MathParagraphAlignmentValue { get; init; }

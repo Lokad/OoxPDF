@@ -616,9 +616,10 @@ internal sealed partial class DocxLayoutEngine
             double firstWidth = Math.Max(1d, availableWidth - GetParagraphFirstLineTextStartOffset(value, size, textMeasurer, paragraphSpacingScale, defaultTabStopPoints) - GetParagraphRightInset(value, paragraphSpacingScale));
             double nextWidth = Math.Max(1d, availableWidth - GetParagraphTextStartOffset(value, paragraphSpacingScale) - GetParagraphRightInset(value, paragraphSpacingScale));
             IReadOnlyList<DocxTextSpan> spans = CreateTextSpans(value.Runs, pageNumber, null);
+            var tabStops = ScaleTabStopPositions(value.TabStops, paragraphSpacingScale);
             DocxWrappedTextLine[] lines = WrapTextLines(spans, firstWidth, nextWidth, size, textMeasurer,
-                ScaleTabStopPositions(value.TabStops, paragraphSpacingScale), defaultTabStopPoints * paragraphSpacingScale,
-                ShouldAllowCharacterLevelWordWrap(value), pageNumber, cancellationToken).ToArray();
+                tabStops, defaultTabStopPoints * paragraphSpacingScale, ShouldAllowCharacterLevelWordWrap(value), pageNumber,
+                cancellationToken, firstLineTabStops: ResolveFirstLineHangingTabStops(value, tabStops, paragraphSpacingScale)).ToArray();
             int proseLineCount = lines.Length;
             if (WrapInlineMath(value, math, spans, ref lines, firstWidth, nextWidth, size, textMeasurer, paragraphSpacingScale,
                 defaultTabStopPoints, pageNumber ?? 1, cancellationToken) is null) { return regular; }
@@ -721,7 +722,12 @@ internal sealed partial class DocxLayoutEngine
             double textStartOffset = GetParagraphFirstLineTextStartOffset(paragraph, fontSize, textMeasurer, fixedScale, defaultTabStopPoints);
             double firstParagraphWidth = Math.Max(1d, availableWidth - textStartOffset - GetParagraphRightInset(paragraph, fixedScale));
             double continuationParagraphWidth = Math.Max(1d, availableWidth - GetParagraphTextStartOffset(paragraph, fixedScale) - GetParagraphRightInset(paragraph, fixedScale));
-            var lines = WrapTextLines(textSpans, firstParagraphWidth, continuationParagraphWidth, fontSize, textMeasurer, ScaleTabStopPositions(paragraph.EffectiveProperties.TabStops, fixedScale), defaultTabStopPoints * fixedScale, allowOverwideTokenBreaks: ShouldAllowCharacterLevelWordWrap(paragraph), dynamicFieldPageNumber: pageNumber, cancellationToken: cancellationToken, inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, fixedScale), sourceParagraph: paragraph).ToArray();
+            var tabStops = ScaleTabStopPositions(paragraph.EffectiveProperties.TabStops, fixedScale);
+            var lines = WrapTextLines(textSpans, firstParagraphWidth, continuationParagraphWidth, fontSize, textMeasurer,
+                tabStops, defaultTabStopPoints * fixedScale,
+                allowOverwideTokenBreaks: ShouldAllowCharacterLevelWordWrap(paragraph), dynamicFieldPageNumber: pageNumber,
+                cancellationToken: cancellationToken, inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, fixedScale),
+                sourceParagraph: paragraph, firstLineTabStops: ResolveFirstLineHangingTabStops(paragraph, tabStops, fixedScale)).ToArray();
             // Keep admission consumes the same occupied picture lines as body
             // placement, including the maximum expansion of adjacent pictures.
             // Exact fallback overhangs retain their conservative admission until
@@ -879,6 +885,7 @@ internal sealed partial class DocxLayoutEngine
         double lineImageWidth = 0d,
         double? leadingTabAdvance = null)
     {
+        tabStops = line.TabStopsOverride ?? tabStops;
         double lineWidth = MeasureTextSpansForLayout(line.Spans, fontSize, textMeasurer, tabStops, defaultTabStopPoints, dynamicFieldPageNumber);
         double drawableLineWidth = MeasureDrawableTextSpansForLayout(line.Spans, fontSize, textMeasurer, tabStops, defaultTabStopPoints, dynamicFieldPageNumber);
         bool justifyLine = leadingTabAdvance is null && (paragraph.ListLabel is null || !firstLine) &&

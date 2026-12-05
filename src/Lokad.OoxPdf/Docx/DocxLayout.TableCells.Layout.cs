@@ -275,7 +275,13 @@ internal sealed partial class DocxLayoutEngine
                     double textStartOffset = GetParagraphFirstLineTextStartOffset(paragraph, fontSize, textMeasurer, paragraphSpacingScale, defaultTabStopPoints);
                     double firstParagraphWidth = ResolveTableCellTextWrapWidth(cell, fitText, textWidth - textStartOffset - GetParagraphRightInset(paragraph, paragraphSpacingScale));
                     double continuationParagraphWidth = ResolveTableCellTextWrapWidth(cell, fitText, textWidth - GetParagraphTextStartOffset(paragraph, paragraphSpacingScale) - GetParagraphRightInset(paragraph, paragraphSpacingScale));
-                    DocxWrappedTextLine[] estimateLines = WrapTextLines(textSpans, firstParagraphWidth, continuationParagraphWidth, fontSize, textMeasurer, ScaleTabStopPositions(paragraph.EffectiveProperties.TabStops, paragraphSpacingScale), defaultTabStopPoints * paragraphSpacingScale, allowOverwideTokenBreaks: true, dynamicFieldPageNumber: pageNumber, inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, paragraphSpacingScale), sourceParagraph: paragraph).ToArray();
+                    var tabStops = ScaleTabStopPositions(paragraph.EffectiveProperties.TabStops, paragraphSpacingScale);
+                    DocxWrappedTextLine[] estimateLines = WrapTextLines(textSpans, firstParagraphWidth, continuationParagraphWidth,
+                        fontSize, textMeasurer, tabStops,
+                        defaultTabStopPoints * paragraphSpacingScale, allowOverwideTokenBreaks: true, dynamicFieldPageNumber: pageNumber,
+                        inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, paragraphSpacingScale),
+                        sourceParagraph: paragraph,
+                        firstLineTabStops: ResolveFirstLineHangingTabStops(paragraph, tabStops, paragraphSpacingScale)).ToArray();
                     estimateLines = RemoveHiddenCellEndLine(estimateLines, textSpans, cell, paragraph, elementIndex == bodyElements.Count - 1);
                     DocxMidLineMath? inlineMath = WrapTableInlineMath(paragraph, textSpans, ref estimateLines,
                         firstParagraphWidth, continuationParagraphWidth, fontSize, measureContext);
@@ -769,7 +775,10 @@ internal sealed partial class DocxLayoutEngine
                         tabStops,
                         defaultTabStop,
                         allowOverwideTokenBreaks: true,
-                        dynamicFieldPageNumber: context.PageNumber, inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, context.ParagraphSpacingScale), sourceParagraph: paragraph).ToArray();
+                        dynamicFieldPageNumber: context.PageNumber,
+                        inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, context.ParagraphSpacingScale),
+                        sourceParagraph: paragraph,
+                        firstLineTabStops: ResolveFirstLineHangingTabStops(paragraph, tabStops, context.ParagraphSpacingScale)).ToArray();
                     wrappedLines = RemoveHiddenCellEndLine(wrappedLines, textSpans, cell, paragraph, elementIndex == bodyElements.Count - 1);
                     DocxMidLineMath? inlineMath = WrapTableInlineMath(paragraph, textSpans, ref wrappedLines,
                         ResolveTableCellTextWrapWidth(cell, fitText, paragraphWidth), ResolveTableCellTextWrapWidth(cell, fitText, continuationParagraphWidth), fontSize, context);
@@ -825,11 +834,12 @@ internal sealed partial class DocxLayoutEngine
                         double mathWidth = inlineMath?.LineIndex == lineIndex ? inlineMath.Width : 0d;
                         double inlineWidth = (midLinePlan?.LineImageWidths[lineIndex] ?? 0d) + mathWidth;
                         double? leadingTabAdvance = firstLine ? leadingDecimalAdvance : null;
-                        double lineWidth = MeasureTextSpansForLayout(line.Spans, fontSize, measurer, tabStops, defaultTabStop, context.PageNumber) + inlineWidth;
+                        var lineTabs = line.TabStopsOverride ?? tabStops;
+                        double lineWidth = MeasureTextSpansForLayout(line.Spans, fontSize, measurer, lineTabs, defaultTabStop, context.PageNumber) + inlineWidth;
                         // RV06 table-align probe: Office centers/rights the drawable cell
                         // text too, letting trailing spaces overflow past the edge.
                         double lineAlignWidth = paragraph.EffectiveProperties.Alignment is DocxTextAlignment.Center or DocxTextAlignment.Right
-                            ? MeasureDrawableTextSpansForLayout(line.Spans, fontSize, measurer, tabStops, defaultTabStop, context.PageNumber) + inlineWidth
+                            ? MeasureDrawableTextSpansForLayout(line.Spans, fontSize, measurer, lineTabs, defaultTabStop, context.PageNumber) + inlineWidth
                             : lineWidth;
                         lineAlignWidth += leadingTabAdvance ?? 0d;
                         double lineX = paragraph.EffectiveProperties.Alignment switch
@@ -864,7 +874,7 @@ internal sealed partial class DocxLayoutEngine
                         {
                             double before = MeasureMidLineBeforeWidth(line.Spans, inlineMath.LineCharOffset, paragraph,
                                 firstLine, lineIndex == wrappedLines.Length - 1, paragraphWidth, fontSize, measurer,
-                                tabStops, defaultTabStop, context.PageNumber, inlineMath.Width);
+                                lineTabs, defaultTabStop, context.PageNumber, inlineMath.Width);
                             emissionSegments = ShiftSegmentsPastMidLineImages(emissionSegments, line.Spans, paragraph,
                                 firstLine, lineX, [(before, inlineMath.Width)]);
                             mathOffset = lineX + before - lineShape.X;
@@ -874,7 +884,9 @@ internal sealed partial class DocxLayoutEngine
                             var imageShifts = new List<(double BoundaryX, double Shift)>();
                             foreach (DocxMidLineImage placed in midLinePlan.ImagesByLine[lineIndex])
                             {
-                                double beforeWidth = MeasureMidLineBeforeWidth(line.Spans, placed.LineCharOffset, paragraph, firstLine, lineIndex == wrappedLines.Length - 1, paragraphWidth, fontSize, measurer, tabStops, defaultTabStop, context.PageNumber, midLinePlan.LineImageWidths[lineIndex]);
+                                double beforeWidth = MeasureMidLineBeforeWidth(line.Spans, placed.LineCharOffset, paragraph,
+                                    firstLine, lineIndex == wrappedLines.Length - 1, paragraphWidth, fontSize, measurer,
+                                    lineTabs, defaultTabStop, context.PageNumber, midLinePlan.LineImageWidths[lineIndex]);
                                 imageShifts.Add((beforeWidth, placed.Width));
                                 // RV06 cellmidline size matrix (Word 16.0, blue-bounds raster measurement):
                                 // Office cell image bottoms sit at the text baseline (medium bounds 679.0
