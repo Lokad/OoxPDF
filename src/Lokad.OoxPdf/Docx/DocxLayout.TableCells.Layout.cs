@@ -15,6 +15,22 @@ internal sealed partial class DocxLayoutEngine
     private static double ResolveCellImageBlockAdvance(DocxInlineImage image, double height) =>
         height + (image.SourceRunIndex < 0 ? InlineImageParagraphGapPoints : 0d);
 
+    private static (double Width, double Height) ResolveCellBlockImageSize(DocxParagraph paragraph,
+        DocxInlineImage image, double availableWidth, DocxTableCellLayoutContext context)
+    {
+        double scale = context.ParagraphSpacingScale;
+        double authoredWidth = image.WidthPoints * scale;
+        // A nested percentage track can clip an authored picture that fits in
+        // the parent cell. The track does not scale its paint or row advance.
+        if (context.ParentCellContentWidth is { } parentWidth && authoredWidth <= parentWidth &&
+            image.SourceRunIndex >= 0 && paragraph is { Images.Count: 1, InlineTextBoxes.Count: 0,
+                Equations.Count: 0, InlineReferences.Count: 0, ListLabel: null } &&
+            paragraph.Runs.All(run => run.Text.Length == 0 && run.FieldKind is null))
+            return (authoredWidth, image.HeightPoints * scale);
+
+        return ResolveInlineImageSize(image, availableWidth, scale);
+    }
+
     // R16: small immutable cell-layout environment shared by the cell measure and
     // layout passes. Metrics (width-independent scales), dynamic field state (page
     // inputs), and shared services (measurer, memo) travel as one value instead of a
@@ -30,7 +46,8 @@ internal sealed partial class DocxLayoutEngine
         int? PageCount,
         DocxTableCellTextLinesMemo? CellMemo,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? MathEquations = null,
-        CancellationToken CancellationToken = default);
+        CancellationToken CancellationToken = default,
+        double? ParentCellContentWidth = null);
 
     // Word hangs the full top-border width above cell content (border probes 2026-09-06: top-term deltas 0.96/1.08/0.58 vs widths 1.0/1.0/0.5); horizontal edges keep the half-width content inset.
     // W6-a1: fixed table geometry joins scaled space; fixedScale reuses the layout
@@ -92,7 +109,8 @@ internal sealed partial class DocxLayoutEngine
         int? pageCount,
         double paragraphSpacingScale,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        double? parentCellContentWidth = null)
     {
         var measureContext = new DocxTableCellLayoutContext(
             TextMeasurer: textMeasurer,
@@ -102,7 +120,8 @@ internal sealed partial class DocxLayoutEngine
             PageCount: pageCount,
             CellMemo: null,
             MathEquations: mathEquations,
-            CancellationToken: cancellationToken);
+            CancellationToken: cancellationToken,
+            ParentCellContentWidth: parentCellContentWidth);
         IReadOnlyList<DocxBodyElement> bodyElements = DocxTableCellContent.GetBodyElements(cell);
         var hiddenMark = DocxTableCellContent.GetHiddenEndCellMark(cell, bodyElements, cancellationToken);
         double paddingTop = rowTopPadding ?? ResolveTableCellVerticalPadding(cell.Margins.TopPoints, paragraphSpacingScale);
@@ -284,7 +303,7 @@ internal sealed partial class DocxLayoutEngine
                 }
 
                 DocxInlineImage image = paragraph.Images[estimateImageIndex];
-                var (imageWidth, imageHeight) = ResolveInlineImageSize(image, textWidth, paragraphSpacingScale);
+                var (imageWidth, imageHeight) = ResolveCellBlockImageSize(paragraph, image, textWidth, measureContext);
 
                 contentHeight += ResolveCellImageBlockAdvance(image, imageHeight);
             }
@@ -361,7 +380,8 @@ internal sealed partial class DocxLayoutEngine
             paragraphSpacingScale: context.ParagraphSpacingScale,
             mathEquations: context.MathEquations,
             cancellationToken: context.CancellationToken,
-            anchorAuthoredCellText: false);
+            anchorAuthoredCellText: false,
+            isNestedInCell: true);
         return frame.RowHeights.Sum();
     }
 
@@ -382,7 +402,8 @@ internal sealed partial class DocxLayoutEngine
         DocxTableCellTextLinesMemo? cellMemo = null,
         int pageIndex = 0,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        double? parentCellContentWidth = null)
     {
         var context = new DocxTableCellLayoutContext(
             TextMeasurer: textMeasurer,
@@ -392,7 +413,8 @@ internal sealed partial class DocxLayoutEngine
             PageCount: pageCount,
             CellMemo: cellMemo,
             MathEquations: mathEquations,
-            CancellationToken: cancellationToken);
+            CancellationToken: cancellationToken,
+            ParentCellContentWidth: parentCellContentWidth);
         IReadOnlyList<DocxBodyElement> bodyElements = DocxTableCellContent.GetBodyElements(cell);
         if (bodyElements.Count == 0)
         {
@@ -504,7 +526,8 @@ internal sealed partial class DocxLayoutEngine
                 var frame = CreateTableLayoutFrame(tableElement.Table, nestedTableIndex++, sourceBlockIndex: -1,
                     cellX + paddingLeft, textWidth, cellHeight, measurer, context.DefaultTabStopPoints,
                     context.CancellationToken, context.PageNumber, context.PageCount,
-                    context.ParagraphSpacingScale, mathEquations: context.MathEquations, anchorAuthoredCellText: false);
+                    context.ParagraphSpacingScale, mathEquations: context.MathEquations, anchorAuthoredCellText: false,
+                    isNestedInCell: true);
                 for (int rowIndex = 0; rowIndex < tableElement.Table.Rows.Count; rowIndex++)
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();
@@ -926,7 +949,7 @@ internal sealed partial class DocxLayoutEngine
                 DocxInlineImage image = paragraph.Images[imageIndex];
                 double paragraphX = cellX + paddingLeft + GetParagraphStartOffset(paragraph, context.ParagraphSpacingScale);
                 double paragraphWidth = Math.Max(1d, textWidth - GetParagraphStartOffset(paragraph, context.ParagraphSpacingScale) - GetParagraphRightInset(paragraph, context.ParagraphSpacingScale));
-                var (imageWidth, imageHeight) = ResolveInlineImageSize(image, paragraphWidth, context.ParagraphSpacingScale);
+                var (imageWidth, imageHeight) = ResolveCellBlockImageSize(paragraph, image, paragraphWidth, context);
 
                 double imageX = paragraph.EffectiveProperties.Alignment switch
                 {

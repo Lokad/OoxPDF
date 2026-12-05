@@ -1591,11 +1591,14 @@ internal sealed partial class DocxLayoutEngine
         bool anchorAuthoredCellText = true,
         IReadOnlyList<DocxPageNumber?>? headerSourcePages = null,
         IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances = null,
-        double? physicalPageRight = null, double? physicalBodyHeight = null)
+        double? physicalPageRight = null, double? physicalBodyHeight = null,
+        bool isNestedInCell = false)
     {
         DocxResolvedTableGrid grid = ResolveTableGrid(table, x, availableWidth, paragraphSpacingScale,
             textMeasurer, defaultTabStopPoints, pageNumber, pageCount, commentMarkerLabels, mathEquations,
             cancellationToken, anchorAuthoredCellText, headerSourcePages, physicalPageRight);
+        double? parentCellContentWidth = isNestedInCell && table.EffectivePreferredWidth.Kind == DocxTableWidthKind.Percent
+            ? availableWidth : null;
         var sourceMeasurements = paragraphSpacingScale is > 0d and < 1d
             ? new DocxTableRowMeasurement[table.Rows.Count] : [];
         var tableContext = new DocxTableLayoutContext(
@@ -1615,7 +1618,8 @@ internal sealed partial class DocxLayoutEngine
             table.CellSpacingPoints,
             table.LayoutValue,
             table.Revisions) { PageCount = pageCount, PageContentHeight = pageContentHeight, MathEquations = mathEquations, CancellationToken = cancellationToken,
-                SourceMeasurements = sourceMeasurements, CellWrapClearances = cellWrapClearances };
+                SourceMeasurements = sourceMeasurements, CellWrapClearances = cellWrapClearances,
+                ParentCellContentWidth = parentCellContentWidth };
         var rowHeights = new double[table.Rows.Count];
         var rowBottomMargins = new double[table.Rows.Count];
         var boundaryMinimumRowHeights = new double[table.Rows.Count];
@@ -1641,7 +1645,7 @@ internal sealed partial class DocxLayoutEngine
             double contentHeight = row.Cells
                 .Select((cell, columnIndex) =>
                 {
-                    DocxTableCellContentHeight measured = MeasureTableCellContentHeight(cell, cellWidths[columnIndex], textMeasurer, defaultTabStopPoints, rowTopPadding, rowPageNumber, pageCount, paragraphSpacingScale, mathEquations, cancellationToken);
+                    DocxTableCellContentHeight measured = MeasureTableCellContentHeight(cell, cellWidths[columnIndex], textMeasurer, defaultTabStopPoints, rowTopPadding, rowPageNumber, pageCount, paragraphSpacingScale, mathEquations, cancellationToken, parentCellContentWidth);
                     double full = measured.Resolve(adjustAlignedMinimumMargins && paragraphSpacingScale == 1d &&
                         IsEligibleTableMinimumCell(table, row, cell, textMeasurer));
                     if (cellWrapClearances?.GetValueOrDefault(cell) is { } clearance) full += clearance.Amount;
@@ -1653,7 +1657,7 @@ internal sealed partial class DocxLayoutEngine
                         unexpanded = MeasureMergeCellMarkHeight(cell, rowTopPadding, paragraphSpacingScale, textMeasurer) ??
                             MeasureTableCellContentHeight(cell, cellWidths[columnIndex], textMeasurer,
                                 defaultTabStopPoints, rowTopPadding, rowPageNumber, pageCount, paragraphSpacingScale,
-                                mathEquations: null, cancellationToken).Resolve(false);
+                                mathEquations: null, cancellationToken, parentCellContentWidth).Resolve(false);
                     }
                     else
                     {
@@ -3150,7 +3154,7 @@ internal sealed partial class DocxLayoutEngine
             double contentPaddingBottom = ResolveTableCellVerticalPadding(contentCell.Margins.BottomPoints, paragraphSpacingScale);
             var (cellTextLines, cellPlacedImages, cellPlacedBoxes, cellNestedRows, cellUsedHeight, drawingAnchors, hiddenMarkBookmarks) = visualOwnership == DocxTableCellVisualOwnership.MissingVerticalMergeOwner
                 ? (Array.Empty<DocxTextLineLayout>(), Array.Empty<DocxInlineImageLayout>(), Array.Empty<DocxInlineTextBoxLayout>(), Array.Empty<DocxTableRowLayout>(), 0d, Array.Empty<DocxPlacedDrawingAnchor>(), null)
-                : LayoutTableCellContent(contentCell, cellX, contentY, cellWidth, contentHeight, rowTopPadding, textMeasurer, defaultTabStopPoints, counterPageNumber, pageCount, paragraphSpacingScale, cellMemo, currentPageIndex, tableContext.MathEquations, tableContext.CancellationToken);
+                : LayoutTableCellContent(contentCell, cellX, contentY, cellWidth, contentHeight, rowTopPadding, textMeasurer, defaultTabStopPoints, counterPageNumber, pageCount, paragraphSpacingScale, cellMemo, currentPageIndex, tableContext.MathEquations, tableContext.CancellationToken, tableContext.ParentCellContentWidth);
             DocxCellWrapClearance? appliedWrap = visualOwnership == DocxTableCellVisualOwnership.OwnCell
                 ? ApplyTableCellWrap(tableContext, contentCell, FragmentCount > 1,
                     ref cellTextLines, ref cellPlacedImages, ref drawingAnchors, ref cellUsedHeight,

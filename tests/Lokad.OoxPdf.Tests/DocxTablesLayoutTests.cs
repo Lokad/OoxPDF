@@ -1029,6 +1029,40 @@ internal static class DocxTablesLayoutTests
         TestAssert.True(emissionLines.Single().TextLength >= "Nested".Length, "Nested table-cell text should participate in renderer text-emission enumeration.");
     }
 
+    public static void DocxNestedPercentageCellKeepsPictureSizeWithinParentWidth()
+    {
+        foreach (double pictureWidth in new[] { 48d, 120d, 240d })
+        {
+            var picture = new DocxInlineImage(pictureWidth, pictureWidth / 2d, "image/png", null, "plot.png")
+            { SourceRunIndex = 0 };
+            var paragraph = new DocxParagraph([], [picture], null, DocxTextAlignment.Center, null,
+                0d, 0d, 1d, null, DocxParagraphSpacing.Empty, DocxParagraphKeepRules.Empty, null);
+            var nestedCell = new DocxTableCell([paragraph], null, null, null, null, [], DocxTableCellMargins.Empty);
+            var nestedTable = new DocxTable("fixed", [80d], [new DocxTableRow([nestedCell], null)])
+            { PreferredWidthType = "pct", PreferredWidthValue = "2000" };
+            var outerCell = new DocxTableCell([], null, null, null, null, [], DocxTableCellMargins.Empty)
+            { BodyElements = [new DocxTableElement(nestedTable)] };
+            var outerTable = new DocxTable("fixed", [200d], [new DocxTableRow([outerCell], null)]);
+            var document = DocxTests.CreateLayoutTestDocument([new DocxTableElement(outerTable)]);
+            var layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, embedded: null, cancellationToken: default);
+            var parent = layout.Pages.Single().Items.OfType<DocxTableRowLayout>().Single();
+            var row = parent.Cells.Single().NestedRows.Single();
+            var cell = row.Cells.Single();
+            var image = cell.InlineImages.Single();
+
+            double contentWidth = cell.Width - cell.ContentPaddingLeft - cell.ContentPaddingRight;
+            double expectedWidth = pictureWidth <= 200d ? pictureWidth : contentWidth;
+            TestAssert.True(Math.Abs(image.Width - expectedWidth) < .001d, "Picture width follows the owning layout frame.");
+            TestAssert.True(Math.Abs(image.Height - expectedWidth / 2d) < .001d, "Picture height preserves the authored aspect ratio.");
+            TestAssert.True(row.Height + .001d >= image.Height && parent.Height + .001d >= row.Height,
+                "Both row measurements include the picture's occupied height.");
+            if (pictureWidth == 120d)
+                TestAssert.True(image.X + image.Width > cell.X + cell.Width,
+                    "The cell boundary clips the image without resizing it.");
+        }
+    }
+
     public static void DocxTableLayoutStagePreservesMixedCellBodyOrderAroundNestedTables()
     {
         OpenTypeFont font = TestFontBuilder.LoadTestFont();
