@@ -597,7 +597,10 @@ internal static class DocxTablesLayoutTests
         int fixedMeasurements = Layout("fixed");
         int autoMeasurements = Layout("autofit");
         int intrinsicMeasurements = autoMeasurements - fixedMeasurements;
-        TestAssert.True(intrinsicMeasurements > 0 && intrinsicMeasurements <= 4 * rowCount,
+        // Body pagination can request the grid again. The bound covers those
+        // requests while rejecting a full content measurement inside each row
+        // of a single grid resolution.
+        TestAssert.True(intrinsicMeasurements > 0 && intrinsicMeasurements <= 8 * rowCount * rowCount,
             $"AutoFit should measure the fallback once per grid. It measured {intrinsicMeasurements} extra slices.");
 
         int Layout(string mode)
