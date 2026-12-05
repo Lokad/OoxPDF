@@ -351,27 +351,25 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
 
         // A system substitute for a missing Latin face keeps the normal Latin
         // line box. Otherwise the face's declared code pages select its box.
-        bool eastAsianFace = HasEastAsianCodePage(font);
-        if (resolved.Source != DocxTypefaceResolutionSource.ResolverFallback && eastAsianFace)
-            return MeasureFace(font);
-
         bool hasEastAsianFallback = eastAsianFallbackRuns.Contains(resolved.Run);
-        if (!eastAsianFace && !hasEastAsianFallback) return 0d;
-        bool hasEastAsianText = false;
-        foreach (Rune rune in text.EnumerateRunes())
+        bool eastAsianFace = HasEastAsianCodePage(font);
+        double height = eastAsianFace && resolved.Source != DocxTypefaceResolutionSource.ResolverFallback
+            ? MeasureFace(font) : 0d;
+        if (!hasEastAsianFallback)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!DocxScriptClassifier.IsEastAsianRune(rune.Value)) continue;
-            hasEastAsianText = true;
-            // The resolved run face supplies the strut when it covers the
-            // script. A covering face supplies it for a substituted run.
-            if (eastAsianFace && font.MapCodePoint(rune.Value) != 0)
-                return MeasureFace(font);
+            if (height > 0d || !eastAsianFace) return height;
+            foreach (Rune rune in text.EnumerateRunes())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (DocxScriptClassifier.IsEastAsianRune(rune.Value) && font.MapCodePoint(rune.Value) != 0)
+                    return MeasureFace(font);
+            }
+            return 0d;
         }
 
-        if (!hasEastAsianText || !hasEastAsianFallback) return 0d;
+        // Use the glyph coverage chosen for this fragment. The line takes the
+        // maximum across fragments, so dividing a run keeps the same height.
         IReadOnlyList<OpenTypeFont?> candidates = ResolveCandidateFonts(run, resolved, resolution);
-        double fallbackHeight = 0d;
         foreach (FontCoverageSpan span in FontCoverageFallback.SplitByCoverage(text, candidates, cancellationToken))
         {
             if (span.FontIndex >= 0 && candidates[span.FontIndex] is { } candidate && HasEastAsianCodePage(candidate))
@@ -380,12 +378,12 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (!DocxScriptClassifier.IsEastAsianRune(rune.Value)) continue;
-                    fallbackHeight = Math.Max(fallbackHeight, MeasureFace(candidate));
+                    height = Math.Max(height, MeasureFace(candidate));
                     break;
                 }
             }
         }
-        return fallbackHeight;
+        return height;
 
         // Windows rendering measures the gap-free hhea box of East Asian
         // faces. The paragraph's automatic spacing factor is applied later.

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
@@ -109,6 +110,90 @@ internal static partial class FontTests
             TestAssert.Equal(expected, lines[0].LineHeight);
             TestAssert.True(Math.Abs(lines[0].BaselineY - lines[1].BaselineY - expected) < .000001d,
                 "Page flow uses the measured East Asian height between visible text lines.");
+        }
+    }
+
+    public static void DocxEastAsianLineHeightUsesTallestCoveredFaceAcrossRunSplits()
+    {
+        const string primaryFamily = "Compact Han";
+        const string missingFamily = "Missing Han";
+        const string fallbackFamily = "MS Mincho";
+        const double fontSize = 12d;
+        const string han = "漢語";
+        byte[] primary = CreateFace('漢', 800);
+        byte[] fallback = CreateFace('語', 1200);
+        var primaryFont = OpenTypeFont.Load(primary);
+        var fallbackFont = OpenTypeFont.Load(fallback);
+        TestAssert.Equal((ushort)0, primaryFont.MapCodePoint('語'));
+        TestAssert.Equal((ushort)0, fallbackFont.MapCodePoint('漢'));
+        TestAssert.True(primaryFont.MapCodePoint('漢') != 0 && fallbackFont.MapCodePoint('語') != 0,
+            "The two East Asian faces must cover different Han glyphs.");
+        var resolver = new FamilyFontResolver(new Dictionary<string, byte[]>
+        {
+            [primaryFamily] = primary,
+            [fallbackFamily] = fallback
+        }, primaryFamily);
+        double primaryHeight = fontSize * 83d / 64d;
+        double fallbackHeight = (1200d + 200d) * fontSize / TestFontBuilder.UnitsPerEm * (83d / 64d);
+
+        foreach (string family in new[] { missingFamily, primaryFamily })
+        {
+            var packed = Layout(family, split: false);
+            var split = Layout(family, split: true);
+            TestAssert.Equal(2, packed.Length);
+            TestAssert.Equal(2, split.Length);
+            TestAssert.Equal(han, packed[0].Text);
+            TestAssert.Equal(han, split[0].Text);
+            TestAssert.Equal("A", packed[1].Text);
+            TestAssert.Equal("A", split[1].Text);
+            foreach (var lines in new[] { packed, split })
+            {
+                TestAssert.Equal(fallbackHeight, lines[0].LineHeight);
+                TestAssert.Equal(primaryHeight, lines[1].LineHeight);
+            }
+            TestAssert.Equal(packed[1].BaselineY - packed[0].BaselineY, split[1].BaselineY - split[0].BaselineY);
+        }
+
+        DocxTextLineLayout[] Layout(string family, bool split)
+        {
+            var mixed = new DocxTextRun(han, fontSize, null, false, false, false, null, family);
+            var first = DocxTests.CreateFontPlanParagraph(split
+                ? [mixed with { Text = "漢" }, mixed with { Text = "語" }]
+                : [mixed]);
+            var latin = mixed with { Text = "A", FontFamily = primaryFamily };
+            var document = DocxTests.CreateFontPlanDocument(
+                [first, DocxTests.CreateFontPlanParagraph(latin)], new DocxFontCatalog([], DocxThemeFonts.Empty));
+            var plan = DocxFontPlan.Create(document, resolver, CancellationToken.None);
+            var resolved = plan.Runs.First();
+            TestAssert.Equal(family == missingFamily ? DocxTypefaceResolutionSource.ResolverFallback
+                : DocxTypefaceResolutionSource.Primary, resolved.Source);
+            TestAssert.Equal(primaryFamily, resolved.ResolvedFamily);
+            var measurer = DocxFontPlanTextMeasurer.CreateAsync(plan, null, CancellationToken.None, resolver)
+                .GetAwaiter().GetResult();
+            return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, measurer, CancellationToken.None)
+                .Pages.Single().Items.OfType<DocxTextLineLayout>().ToArray();
+        }
+
+        static byte[] CreateFace(char hanGlyph, short ascent)
+        {
+            byte[] font = TestFontBuilder.CreateTestFont();
+            var (offset, length) = TestFontBuilder.GetTableRange(font, "OS/2");
+            var os2 = new byte[86];
+            font.AsSpan(offset, length).CopyTo(os2);
+            os2[79] = 4; // Simplified Chinese code page, bit 18.
+            font = TestFontBuilder.ReplaceTable(font, "OS/2", os2);
+            int hhea = TestFontBuilder.GetTableRange(font, "hhea").Offset;
+            BinaryPrimitives.WriteInt16BigEndian(font.AsSpan(hhea + 4), ascent);
+
+            // Reuse the synthetic format-12 emoji group for one Han character.
+            int cmap = TestFontBuilder.GetTableRange(font, "cmap").Offset;
+            int format12 = cmap + checked((int)BinaryPrimitives.ReadUInt32BigEndian(font.AsSpan(cmap + 16)));
+            int lastGroup = format12 + 16 + (checked((int)BinaryPrimitives.ReadUInt32BigEndian(font.AsSpan(format12 + 12))) - 1) * 12;
+            TestAssert.Equal(0x1F600u, BinaryPrimitives.ReadUInt32BigEndian(font.AsSpan(lastGroup)));
+            BinaryPrimitives.WriteUInt32BigEndian(font.AsSpan(lastGroup), hanGlyph);
+            BinaryPrimitives.WriteUInt32BigEndian(font.AsSpan(lastGroup + 4), hanGlyph);
+            return font;
         }
     }
 
