@@ -497,13 +497,16 @@ internal sealed partial class PptxRenderer
             ? (color, alpha) : null;
     }
 
-    private static TextVerticalAnchor ParseTextVerticalAnchor(string? anchor)
+    private static TextVerticalAnchor ParseTextVerticalAnchor(string? anchor, bool useSlideImportFallback)
     {
         if (string.IsNullOrEmpty(anchor)) return TextVerticalAnchor.Top;
         string? token = OoxXml.TrimXmlToken(anchor);
         if (string.Equals(token, "t", StringComparison.OrdinalIgnoreCase)) return TextVerticalAnchor.Top;
         if (string.Equals(token, "ctr", StringComparison.OrdinalIgnoreCase)) return TextVerticalAnchor.Middle;
         if (string.Equals(token, "b", StringComparison.OrdinalIgnoreCase)) return TextVerticalAnchor.Bottom;
+        // Office does not author these standard tokens. Its slide-shape import
+        // lays out both with the same line positions as literal bottom anchoring.
+        if (useSlideImportFallback && token is "just" or "dist") return TextVerticalAnchor.Bottom;
         return TextVerticalAnchor.Unknown;
     }
 

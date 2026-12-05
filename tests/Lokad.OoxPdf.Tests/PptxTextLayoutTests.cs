@@ -1643,6 +1643,42 @@ internal static class PptxTextLayoutTests
             "Expected overflow-enabled companion frame to keep its second line.");
     }
 
+    public static void PptxSlideShapeDistributeAndJustifyUseBottomImportPlacement()
+    {
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        var parts = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-03-text-anchor-overflow.pptx"),
+            "08B06557C34FA2DD9F5BEA15DF1BBA2389276617E1D5CA64F865BE0FBDBC5A7A");
+        foreach (int height in new[] { 1371600, 228600 })
+        {
+            PdfPage bottom = Render("b", height);
+            PdfPage top = Render("t", height);
+            TestAssert.True(bottom.Content != top.Content, "The control must distinguish bottom paint from top paint.");
+            TestAssert.Equal(bottom.Content, Render("just", height).Content);
+            TestAssert.Equal(bottom.Content, Render("dist", height).Content);
+            TestAssert.Equal(bottom.Content, Render(" \tdist\n ", height).Content);
+            TestAssert.Equal(top.Content, Render("future", height).Content);
+            TestAssert.Equal(top.Content, Render("\u00A0dist", height).Content);
+            TestAssert.Equal(top.Content, Render("j ust", height).Content);
+        }
+
+        PdfPage Render(string anchor, int height)
+        {
+            PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", xml =>
+            {
+                XElement shape = xml.Descendants(p + "sp").Single(item =>
+                    (string?)item.Element(p + "nvSpPr")?.Element(p + "cNvPr")?.Attribute("name") == "Bottom Anchor");
+                shape.Element(p + "txBody")!.Element(a + "bodyPr")!.SetAttributeValue("anchor", anchor);
+                shape.Element(p + "spPr")!.Element(a + "xfrm")!.Element(a + "ext")!.SetAttributeValue("cy", height);
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            PptxDocument document = new PptxReader().Read(package, default);
+            return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+        }
+    }
+
     public static void PptxCustomTextRectangleOwnsVerticalClip()
     {
         const string slidePart = "ppt/slides/slide1.xml";

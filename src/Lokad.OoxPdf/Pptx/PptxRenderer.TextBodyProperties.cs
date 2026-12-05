@@ -47,7 +47,8 @@ internal sealed partial class PptxRenderer
             ParseTextOrientation(orientation),
             orientation,
             orientationSource,
-            ParseTextVerticalAnchor(verticalAnchor),
+            ParseTextVerticalAnchor(verticalAnchor, useSlideImportFallback:
+                textBody.Name == PresentationNamespace + "txBody" && verticalAnchorSource == PptxTextBodyPropertySource.DirectBodyPr),
             verticalAnchor,
             verticalAnchorSource,
             anchorCenter is null ? null : OoxBoolean.IsTrue(anchorCenter),
