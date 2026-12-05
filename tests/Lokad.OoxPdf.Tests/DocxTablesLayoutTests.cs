@@ -1711,6 +1711,79 @@ internal static class DocxTablesLayoutTests
             new XAttribute(w + "space", 0), new XAttribute(w + "color", eighths == 0 ? "auto" : "000000"));
     }
 
+    public static void DocxPageClosingBodyTableRowsReserveAndPaintExteriorBottomBorder()
+    {
+        // WordCraft #6544 A–H, Word for Windows 16.0.20625. Each section
+        // leaves a measured remainder just below the sixth one-line row.
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        var cases = new (string Name, int Inside, int Outer, int RoomTwips, int OpeningCount)[]
+        {
+            ("A", 4, 24, 70, 6), ("B", 4, 24, 40, 5), ("C", 24, 4, 40, 6), ("D", 24, 4, 20, 6),
+            ("E", 4, 0, 5, 6), ("F", 24, 0, 30, 6), ("G", 4, 4, 15, 6), ("H", 4, 4, 5, 5),
+            // These controls exercise a first row that already pays its top.
+            ("I", 0, 24, 70, 6), ("J", 0, 24, 40, 5)
+        };
+        var source = new XElement(w + "document", new XElement(w + "body", cases.SelectMany(CreateSection), Section(nextPage: false)));
+        DocxLayout layout = LayoutWordTablePaginationProbe(source);
+        TestAssert.Equal(cases.Length * 2, layout.Pages.Count);
+        for (int index = 0; index < cases.Length; index++)
+        {
+            var (name, inside, outer, _, count) = cases[index];
+            var first = layout.Pages[index * 2].Items.OfType<DocxTableRowLayout>().ToArray();
+            var secondPage = layout.Pages[index * 2 + 1];
+            var continuation = secondPage.Items.OfType<DocxTableRowLayout>().ToArray();
+            TestAssert.True(Enumerable.Range(1, count).Select(number => Label(name, number)).SequenceEqual(first.Select(Text)) &&
+                Enumerable.Range(count + 1, 8 - count).Select(number => Label(name, number)).SequenceEqual(continuation.Select(Text)),
+                $"Case {name} has {count} opening rows and {8 - count} continuation rows.");
+
+            double outerWidth = outer / 8d * .96d;
+            double insideWidth = inside / 8d * .96d;
+            TestAssert.True(Math.Abs(BottomWidth(first[^1]) - outerWidth) < .001d && Math.Abs(BottomWidth(continuation[^1]) - outerWidth) < .001d,
+                $"Case {name} closes the page and the table with the same authored exterior edge.");
+            var closingLine = first[^1].Cells.Single().TextLines.Single();
+            TestAssert.True(DocxInlineLineGeometry.TryGetOccupiedBounds(closingLine, out double occupiedBottom, out _) &&
+                occupiedBottom >= first[^1].Y + outerWidth - .001d,
+                $"Case {name} leaves the closing row's complete line above its exterior edge.");
+            TestAssert.True(first.Take(first.Length - 1).Concat(continuation.Take(continuation.Length - 1))
+                .All(row => Math.Abs(BottomWidth(row) - insideWidth) < .001d),
+                $"Case {name} retains its authored interior edge between ordinary rows on each page.");
+            var after = secondPage.Items.OfType<DocxTextLineLayout>().Single(line => line.Text == ".");
+            TestAssert.True(after.BaselineY < continuation[^1].Y, $"Case {name} keeps the section-ending paragraph below the table.");
+        }
+
+        XElement[] CreateSection((string Name, int Inside, int Outer, int RoomTwips, int OpeningCount) probe)
+        {
+            var (name, inside, outer, room, _) = probe;
+            int sixRowsAndLeadingBorders = 6 * 230 + 5 * inside * 20 / 8 + outer * 20 / 8;
+            var filler = WordTablePaginationProbeParagraph([name]);
+            var spacing = filler.Element(w + "pPr")!.Element(w + "spacing")!;
+            spacing.SetAttributeValue(w + "line", 13958 - sixRowsAndLeadingBorders - room);
+            spacing.SetAttributeValue(w + "lineRule", "exact");
+            var borders = new XElement(w + "tblBorders", new[] { "top", "left", "bottom", "right" }.Select(edge => Border(edge, outer)),
+                Border("insideH", inside), Border("insideV", inside));
+            var table = new XElement(w + "tbl", new XElement(w + "tblPr",
+                new XElement(w + "tblW", new XAttribute(w + "w", 4000), new XAttribute(w + "type", "dxa")), borders),
+                new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", 4000))),
+                Enumerable.Range(1, 8).Select(number => new XElement(w + "tr",
+                    WordTablePaginationProbeCell(4000, null, [WordTablePaginationProbeParagraph([Label(name, number)])]))));
+            var after = WordTablePaginationProbeParagraph(["."], 4);
+            after.Element(w + "pPr")!.Add(Section(nextPage: true));
+            return [filler, table, after];
+        }
+
+        XElement Section(bool nextPage) => new(w + "sectPr", nextPage ? new XElement(w + "type", new XAttribute(w + "val", "nextPage")) : null,
+            new XElement(w + "pgSz", new XAttribute(w + "w", 11906), new XAttribute(w + "h", 16838)),
+            new XElement(w + "pgMar", new[] { "top", "right", "bottom", "left" }.Select(edge => new XAttribute(w + edge, 1440)),
+                nextPage ? new[] { new XAttribute(w + "header", 709), new XAttribute(w + "footer", 709), new XAttribute(w + "gutter", 0) } : null));
+        XElement Border(string edge, int eighths) => eighths == 0 ? new(w + edge, new XAttribute(w + "val", "nil")) :
+            new(w + edge, new XAttribute(w + "val", "single"), new XAttribute(w + "sz", eighths),
+                new XAttribute(w + "space", 0), new XAttribute(w + "color", "000000"));
+        static string Label(string name, int number) => name + "row" + number.ToString(CultureInfo.InvariantCulture);
+        static string Text(DocxTableRowLayout row) => row.Cells.Single().TextLines.Single().Text;
+        static double BottomWidth(DocxTableRowLayout row) =>
+            DocxTableBorderGeometry.ResolveVisibleWidth(DocxTableBorderGeometry.Find(row.Cells.Single().VisualCell.Borders, "bottom"));
+    }
+
     private static XElement WordNestedTablePaginationProbeParagraph(string? label, int? line = null)
     {
         XNamespace w = OoxNamespaces.WordprocessingNamespace;

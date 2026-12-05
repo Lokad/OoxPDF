@@ -10,6 +10,9 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxReader
 {
+    private static readonly DocxTableCellBorder MissingExteriorTop = new("top", "none", null, null);
+    private static readonly DocxTableCellBorder MissingExteriorBottom = new("bottom", "none", null, null);
+
     private static DocxTable? ReadTable(
         DocxRevisionScopedElement source,
         DocxStyleSet styles,
@@ -318,7 +321,8 @@ internal sealed partial class DocxReader
                         cellIndex,
                         rowCount,
                         cellElements.Count,
-                        out var pageOpeningTopBorder);
+                        out var pageOpeningTopBorder,
+                        out var pageClosingBottomBorder);
                     var (margins, gridAnchorMargins) = ResolveCellMargins(cellProperties);
                     int gridSpan = gridMappings is null ? sourceSpan : Math.Max(1,
                         gridMappings[sourceIndex][nextSourceColumn] - gridMappings[sourceIndex][sourceColumn]);
@@ -362,6 +366,7 @@ internal sealed partial class DocxReader
                         BodyElements = cellBodyElements,
                         Revisions = cellRevisions,
                         PageOpeningTopBorder = pageOpeningTopBorder,
+                        PageClosingBottomBorder = pageClosingBottomBorder,
                         TextFitScopeIsAmbiguous = resolvedFitText && !KeepsDirectCellParagraphOrder(cell, paragraphs.Count, cancellationToken),
                         HideEndCellMark = cellProperties?.Element(WordprocessingNamespace + "hMerge") is null &&
                             ReadOnOff(cellProperties?.Element(WordprocessingNamespace + "hideMark")) == true,
@@ -1116,7 +1121,8 @@ internal sealed partial class DocxReader
         int cellIndex,
         int rowCount,
         int cellCount,
-        out DocxTableCellBorder? pageOpeningTopBorder)
+        out DocxTableCellBorder? pageOpeningTopBorder,
+        out DocxTableCellBorder? pageClosingBottomBorder)
     {
         var resolved = new Dictionary<string, DocxTableCellBorder>(StringComparer.OrdinalIgnoreCase);
         AddBorders(resolved, ResolveTableBordersForCell(styleTableBorders, rowIndex, cellIndex, rowCount, cellCount));
@@ -1129,17 +1135,24 @@ internal sealed partial class DocxReader
         {
             // InsideH owns the normal shared edge. A fresh page opens with
             // the current cell's top override or its table's exterior edge.
-            DocxTableCellBorder? exterior = DocxTableBorderGeometry.Find(directBorders, "top") ??
-                DocxTableBorderGeometry.Find(tableBorders, "top") ?? DocxTableBorderGeometry.Find(styleTableBorders, "top");
+            DocxTableCellBorder? exterior = ResolveExteriorEdge("top");
             DocxTableCellBorder? interior = resolved.GetValueOrDefault("top");
             if (exterior != interior)
-                pageOpeningTopBorder = exterior ?? new DocxTableCellBorder("top", "none", null, null);
+                pageOpeningTopBorder = exterior ?? MissingExteriorTop;
         }
+        // Keep the exterior edge available before this source row's bottom
+        // is resolved as an inside border. Null keeps unknown owners deferred.
+        pageClosingBottomBorder = rowIndex < rowCount - 1 && rowTableBorders.Count == 0 &&
+            DocxTableBorderGeometry.Find(styleBorders, "bottom") is null
+            ? ResolveExteriorEdge("bottom") ?? MissingExteriorBottom : null;
         return new[] { "top", "bottom", "left", "right" }
             .Where(resolved.ContainsKey)
             .Select(edge => resolved[edge])
             .Concat(resolved.Where(pair => !IsCanonicalCellBorderEdge(pair.Key)).Select(pair => pair.Value))
             .ToArray();
+
+        DocxTableCellBorder? ResolveExteriorEdge(string edge) => DocxTableBorderGeometry.Find(directBorders, edge) ??
+            DocxTableBorderGeometry.Find(tableBorders, edge) ?? DocxTableBorderGeometry.Find(styleTableBorders, edge);
 
         void AddCellBorderLayer(IReadOnlyList<DocxTableCellBorder> borders)
         {
