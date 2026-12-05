@@ -1663,6 +1663,88 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage[] ordinary = Render(null, before: 12, after: 0);
+            double inset = 756d - FindLabel(ordinary, "FirstPreceding").Y;
+            double linePitch = FindLabel(ordinary, "FirstFollowing").Y - FindLabel(ordinary, "SecondFollowing").Y;
+            foreach (int offset in new[] { 18, 26 })
+            {
+                PdfPage[] wrapped = Render(offset, before: 12, after: 0);
+                TestAssert.Equal(FindLabel(ordinary, "RuleOwner"), FindLabel(wrapped, "RuleOwner"));
+                double bottom = RuleBottom(wrapped.Single());
+                double baseline = FindLabel(wrapped, "FirstFollowing").Y;
+                TestAssert.True(Math.Abs(bottom - baseline - (12d + inset)) < .01d,
+                    "The following paragraph starts one fresh before-space below the unchanged rule bottom.");
+                TestAssert.True(Math.Abs(baseline - FindLabel(wrapped, "SecondFollowing").Y - linePitch) < .01d, "The later line keeps the ordinary line pitch.");
+            }
+
+            PdfPage[] after = Render(18, before: 0, after: 12);
+            PdfPage[] ordinaryAfter = Render(null, before: 0, after: 12);
+            TestAssert.Equal(RuleBottom(Render(18, before: 12, after: 0).Single()), RuleBottom(after.Single()));
+            foreach (string label in new[] { "RuleOwner", "FirstFollowing", "SecondFollowing" })
+                TestAssert.Equal(FindLabel(ordinaryAfter, label), FindLabel(after, label));
+
+            PdfPage[] crossesOwner = Render(2, before: 12, after: 0);
+            TestAssert.Equal(ordinary.Single().Content, crossesOwner.Single().Content);
+            foreach (string effect in new[] { "-6350", "invalid" })
+                TestAssert.Equal(ordinary.Single().Content, Render(18, before: 12, after: 0, effect).Single().Content);
+
+            TestAssert.Equal(Render(null, before: 12, after: 0, compressedOwner: true).Single().Content,
+                Render(8, before: 12, after: 0, compressedOwner: true).Single().Content);
+
+            string legacy = Paragraph("ExistingFrame", """
+                <w:framePr w:w="2000" w:wrap="around" w:vAnchor="text" w:hAnchor="margin" w:xAlign="right"/>
+                """) + Paragraph("ExistingFrameOwner");
+            PdfPage withLegacy = Render(null, before: 12, after: 0, prefix: legacy).Single();
+            TestAssert.Contains(" re W n", withLegacy.Content);
+            TestAssert.Equal(withLegacy.Content, Render(18, before: 12, after: 0, prefix: legacy).Single().Content);
+
+            PdfPage[] Render(int? offset, int before, int after, string bottomEffect = "0", bool compressedOwner = false,
+                string prefix = "")
+            {
+                string anchor = offset is { } y ? Rule(y, bottomEffect) : string.Empty;
+                return RenderFrameBody(prefix + Paragraph("FirstPreceding", Spacing(0, 0)) +
+                    $"<w:p><w:pPr>{Spacing(0, after, compressedOwner)}</w:pPr>{anchor}<w:r><w:t>RuleOwner</w:t></w:r></w:p>" +
+                    Paragraph("FirstFollowing", Spacing(before, 0)) + Paragraph("SecondFollowing", Spacing(0, 0)),
+                    15840, resolver, mode, geometry);
+            }
+        }
+
+        static string Spacing(int before, int after, bool compressed = false)
+        {
+            string line = compressed ? " w:line=\"120\" w:lineRule=\"auto\"" : "";
+            return $"""<w:spacing w:before="{before * 20}" w:after="{after * 20}"{line}/>""";
+        }
+
+        static double RuleBottom(PdfPage page)
+        {
+            var match = Regex.Match(page.Content, @"(?m)^72 (?<y>[-\d.]+) 144 0\.5 re f\b");
+            TestAssert.True(match.Success, "Expected the full authored rule rectangle.");
+            return double.Parse(match.Groups["y"].Value, CultureInfo.InvariantCulture);
+        }
+
+        static string Rule(int y, string bottomEffect) => $"""
+            <w:r><w:drawing xmlns:wp="{OoxNamespaces.WordprocessingDrawingNamespace}"
+                            xmlns:a="{OoxNamespaces.DrawingNamespace}" xmlns:wps="{OoxNamespaces.WordprocessingShapeNamespace}">
+              <wp:anchor behindDoc="0" simplePos="0">
+                <wp:positionH relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionH>
+                <wp:positionV relativeFrom="paragraph"><wp:posOffset>{y * 12700}</wp:posOffset></wp:positionV>
+                <wp:extent cx="1828800" cy="6350"/><wp:effectExtent l="0" t="0" r="0" b="{bottomEffect}"/>
+                <wp:wrapTopAndBottom/><wp:docPr id="1" name="Rule"/>
+                <a:graphic><a:graphicData uri="{OoxNamespaces.WordprocessingShapeNamespace}">
+                  <wps:wsp><wps:cNvSpPr/><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                    <a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:ln><a:noFill/></a:ln>
+                  </wps:spPr><wps:bodyPr/></wps:wsp>
+                </a:graphicData></a:graphic>
+              </wp:anchor>
+            </w:drawing></w:r>
+            """;
+    }
+
     public static void DocxLegacyFrameNotBesideClearsFollowingParagraphWithoutMovingFrame()
     {
         const string sideFrame = """

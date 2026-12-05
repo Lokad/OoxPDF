@@ -777,13 +777,15 @@ internal sealed partial class DocxRenderer
         affectedDrawings = [];
         bool? separateHeaders = null;
         Dictionary<int, DocxPageWrapBands>? bandsByPage = null;
+        List<int>? bodyRules = null;
         var drawings = layout.FloatingDrawings;
         for (int index = 0; index < drawings.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var drawing = drawings[index];
             var source = drawing.Drawing;
-            if (scope == LegacyWrapScope.SideParagraphFrames && source.IsLegacyTopAndBottomFrame ||
+            if (scope != LegacyWrapScope.All && source.IsBodyWrapRectangle ||
+                scope == LegacyWrapScope.SideParagraphFrames && source.IsLegacyTopAndBottomFrame ||
                 scope != LegacyWrapScope.All && source.IsFixedLegacyParagraphFrame) continue;
             string? side = source.SquareWrapSide;
             string? verticalReference = source.EffectiveVerticalRelativeFromValue?.ToLowerInvariant();
@@ -791,6 +793,11 @@ internal sealed partial class DocxRenderer
                 verticalReference is "topmargin" or "bottommargin" && source.WrapKind == DocxFloatingWrapKind.TopAndBottom &&
                 drawing.VerticalPlacementSource == DocxAnchorPlacementSource.Offset &&
                 source.VerticalOffsetFraction is null && !source.NeedsSourcePosition;
+            if (source.IsBodyWrapRectangle)
+            {
+                if (markupContext.WordCompatiblePrintScale == 1d) (bodyRules ??= []).Add(index);
+                continue;
+            }
             bool usesWrapFrame = source.IsLegacyParagraphFrame
                 ? CanFitLegacyParagraphFrame(document, layout, drawing, cancellationToken)
                 : usesFixedVerticalFrame || UsesSourceLine(drawing) && drawing.SourcePositionLine is not null;
@@ -878,6 +885,31 @@ internal sealed partial class DocxRenderer
             }
             if (affectsColumn) affectedDrawings.Add((index, intersectsSourceLine && wrapsSourceColumn));
         }
+        // Preserve the existing wrap retry when body or cell bands already
+        // participate. A rule is admitted only by a separately verified retry.
+        if (bodyRules is not null && affectedDrawings.Count == 0 &&
+            !drawings.Any(drawing => drawing.CellWrapClearance is not null))
+        {
+            var ruleLines = new BodyWrapLineIndex();
+            foreach (int index in bodyRules)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (TryMeasureBodyWrapRectangle(document, layout, drawings[index], ruleLines, cancellationToken) is not { } rule)
+                    continue;
+                var page = layout.Pages[rule.Page];
+                var frame = bandsByPage?.GetValueOrDefault(rule.Page);
+                if (frame is null)
+                {
+                    frame = new(page.ColumnFrames, new DocxColumnWrapBands?[page.ColumnFrames.Count], null, null);
+                    (bandsByPage ??= []).Add(rule.Page, frame);
+                }
+                var bands = frame.ColumnBands[rule.Column] ??= new();
+                var clearances = bands.ParagraphClearanceTops ??= new();
+                clearances[rule.FollowingBlock] = Math.Min(
+                    clearances.GetValueOrDefault(rule.FollowingBlock, double.PositiveInfinity), rule.Top);
+                affectedDrawings.Add((index, false));
+            }
+        }
         if (bandsByPage is not null)
             foreach (var frame in bandsByPage.Values)
                 foreach (var bands in frame.ColumnBands)
@@ -934,6 +966,7 @@ internal sealed partial class DocxRenderer
     {
         DocxFloatingDrawingLayout[]? retained = null;
         bool reflowedLegacyAnchors = false;
+        BodyWrapLineIndex? bodyRuleLines = null;
         foreach (var (index, wrapsOwnLine) in affectedDrawings)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -943,6 +976,14 @@ internal sealed partial class DocxRenderer
             if (!ReferenceEquals(original.Drawing, placed.Drawing) || original.AnchorPageIndex != placed.AnchorPageIndex ||
                 original.AnchorColumnIndex != placed.AnchorColumnIndex)
                 return null;
+            if (original.Drawing.IsBodyWrapRectangle)
+            {
+                if (original.PlacedX != placed.PlacedX || original.PlacedTop != placed.PlacedTop ||
+                    !BodyWrapRectangleClearsFollowingParagraph(displaced, placed, bodyRuleLines ??= new(), cancellationToken)) return null;
+                retained ??= displaced.FloatingDrawings.ToArray();
+                retained[index] = placed with { AdmittedBodyWrapRectangle = true };
+                continue;
+            }
             if (original.PlacedX == placed.PlacedX && original.PlacedTop == placed.PlacedTop) continue;
 
             bool legacyTopAndBottom = original.Drawing.IsLegacyTopAndBottomFrame;
@@ -1317,8 +1358,9 @@ internal sealed partial class DocxRenderer
                         Feature: "table cell picture wrap", Fallback: "Approximation"));
                     reportedCellWrap = true;
                 }
-                if (!reportedIgnored && (drawing.Drawing.NeedsSourcePosition || drawing.Drawing.IsPageHeaderWrapRectangle) &&
-                    (drawing.PlacedX is null || drawing.PlacedTop is null))
+                if (!reportedIgnored && ((drawing.Drawing.NeedsSourcePosition || drawing.Drawing.IsPageHeaderWrapRectangle) &&
+                    (drawing.PlacedX is null || drawing.PlacedTop is null) ||
+                    drawing.Drawing.IsBodyWrapRectangle && !drawing.AdmittedBodyWrapRectangle))
                 {
                     diagnosticSink(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_FLOATING_DRAWING", OoxPdfSeverity.Warning,
                         "Unsupported DOCX feature 'floating drawing' was detected and ignored or approximated.",

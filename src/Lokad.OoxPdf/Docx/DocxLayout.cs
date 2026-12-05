@@ -103,6 +103,7 @@ internal sealed record DocxFloatingDrawingLayout(
 {
     // The measured body line owning a paragraph-top reference, when resolved.
     public DocxTextLineLayout? AnchorTextLine { get; init; }
+    public bool AdmittedBodyWrapRectangle { get; init; }
     public DocxTextLineLayout? SourcePositionLine { get; init; }
     public bool ApproximatesCellWrap { get; init; }
     public DocxCellWrapClearance? CellWrapClearance { get; init; }
@@ -129,6 +130,7 @@ internal sealed class DocxColumnWrapBands
 {
     public List<DocxVerticalWrapBand>? Vertical { get; set; }
     public List<DocxSideWrapBand>? Side { get; set; }
+    public Dictionary<int, double>? ParagraphClearanceTops { get; set; }
 
     public static DocxBodySideFrame ResolveSideFrame(IReadOnlyList<DocxSideWrapBand> bands,
         IReadOnlyList<DocxVerticalWrapBand>? vertical, double x, double width, double top, double height,
@@ -2009,6 +2011,8 @@ internal sealed partial class DocxLayoutEngine
                         (predecessor?.SpacingAfterPoints ?? 0d) * paragraphSpacingScale);
             }
             double paragraphTop = cursorY;
+            if (ResolveBodyWrapBands()?.ParagraphClearanceTops?.TryGetValue(elementIndex, out double clearanceTop) == true)
+                cursorY = Math.Min(cursorY, clearanceTop);
             cursorY -= spacingProfile.AppliedBeforeSpacing;
             pendingSpacingAfter = 0d;
             double paragraphFontSize = GetParagraphFontSize(paragraph);

@@ -56,6 +56,7 @@ internal sealed record DocxFloatingDrawing(
     public IReadOnlyList<DocxBodyElement> TextBoxBodyElements { get; init; } = [];
     public bool UsesTextBoxShapeAutoFit { get; init; }
     public bool IsPageHeaderWrapRectangle { get; init; }
+    public bool IsBodyWrapRectangle { get; init; }
     public bool IsLegacyParagraphFrame { get; init; }
     public bool IsFixedLegacyParagraphFrame => IsLegacyParagraphFrame && VerticalRelativeFromValue is "page" or "margin";
     public bool IsLegacyTopAndBottomFrame => IsLegacyParagraphFrame && WrapKind == DocxFloatingWrapKind.TopAndBottom;

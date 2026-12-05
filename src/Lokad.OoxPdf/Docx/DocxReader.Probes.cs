@@ -379,7 +379,8 @@ internal sealed partial class DocxReader
             return true;
         }
 
-        if (supportsPageHeaderWrap && ReadPageHeaderWrapRectangle(anchor) is not null) return false;
+        if (supportsPageHeaderWrap && ReadPageHeaderWrapRectangle(anchor) is not null ||
+            hasPageOwner && ReadBodyWrapRectangle(anchor) is not null) return false;
         bool hasImage = HasSupportedFloatingDrawingImage(anchor, relationships, token);
         if (!hasImage &&
             !EnumerateDrawingPayload(anchor, WordprocessingNamespace + "txbxContent", token).Any(content => content.HasElements))
