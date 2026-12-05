@@ -499,6 +499,19 @@ internal static partial class FontTests
         TestAssert.Equal(minus, font.MapCodePoint(0x2212));
     }
 
+    public static void OpenTypeParserMapsWingdingsCheckSymbolCmap()
+    {
+        string fontsDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts");
+        string wingdings = Path.Combine(fontsDirectory, "wingding.ttf");
+        if (!File.Exists(wingdings))
+            TestAssert.Skip("The Windows Wingdings font is unavailable.");
+
+        OpenTypeFont font = OpenTypeFont.Load(File.ReadAllBytes(wingdings));
+        ushort checkMark = font.MapCodePoint(0xF0FC);
+        TestAssert.True(checkMark > 0, "Expected the authored Wingdings check-mark glyph.");
+        TestAssert.Equal(checkMark, font.MapCodePoint(0x2713));
+    }
+
     public static void FontCoverageFallbackSplitsByGlyphCoverage()
     {
         string fontsDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts");

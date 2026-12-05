@@ -9,10 +9,14 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxNumberingTests
 {
-    public static void DocxSymbolMinusBulletPaintsPortableUnicodeWithoutChangingSource()
+    public static void DocxSymbolMinusBulletPaintsPortableUnicodeWithoutChangingSource() =>
+        AssertLegacyBulletPaintsPortableUnicode("\uF02D", "\u2212", "Symbol", "Wingdings");
+
+    public static void DocxWingdingsCheckBulletPaintsPortableUnicodeWithoutChangingSource() =>
+        AssertLegacyBulletPaintsPortableUnicode("\uF0FC", "\u2713", "Wingdings", "Symbol");
+
+    private static void AssertLegacyBulletPaintsPortableUnicode(string privateMarker, string unicode, string family, string otherFamily)
     {
-        const string privateMarker = "\uF02D";
-        const string minus = "\u2212";
         const string prose = "Independent list item";
         var resolver = new PortableBulletResolver();
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
@@ -21,36 +25,36 @@ internal static partial class DocxNumberingTests
                 ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
                 : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
             var renderer = new DocxRenderer(resolver, mode, geometry);
-            var literal = Render(minus, "DejaVu Sans");
-            var symbol = Render(privateMarker, "Symbol");
-            var literalInk = PortableRenderingTests.ReadPaintedSourceLabels(literal.Page, [minus, prose]);
-            var symbolInk = PortableRenderingTests.ReadPaintedSourceLabels(symbol.Page, [minus, prose]);
+            var literal = Render(unicode, "DejaVu Sans");
+            var symbol = Render(privateMarker, family);
+            var literalInk = PortableRenderingTests.ReadPaintedSourceLabels(literal.Page, [unicode, prose]);
+            var symbolInk = PortableRenderingTests.ReadPaintedSourceLabels(symbol.Page, [unicode, prose]);
             TestAssert.True(literalInk[0].SequenceEqual(symbolInk[0]) && literalInk[1].SequenceEqual(symbolInk[1]),
-                "The portable Symbol minus matches the literal Unicode bullet's visible glyph and following text placement.");
+                "The legacy symbol matches the literal Unicode bullet's visible glyph and following text placement.");
             TestAssert.True(symbolInk[0][0].Origin.X < symbolInk[1][0].Origin.X &&
                 symbolInk[0][0].Origin.Y == symbolInk[1][0].Origin.Y,
-                "The generated minus paints before its paragraph text on the same baseline.");
+                "The generated symbol paints before its paragraph text on the same baseline.");
             TestAssert.True(literal.Diagnostics.Concat(symbol.Diagnostics).All(d => d.Id != "FONT_MISSING_GLYPHS"),
                 "Both spellings have complete visible glyph coverage in the pinned substitute.");
 
-            var wingdings = Render(privateMarker, "Wingdings");
-            PortableRenderingTests.ReadPaintedSourceLabel(wingdings.Page, prose);
-            string wingdingsText = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(wingdings.Page)
+            var other = Render(privateMarker, otherFamily);
+            PortableRenderingTests.ReadPaintedSourceLabel(other.Page, prose);
+            string otherText = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(other.Page)
                 .Select(show => show.Text));
-            TestAssert.DoesNotContain(minus, wingdingsText);
-            TestAssert.Contains("U+F02D", wingdings.Diagnostics.Single(d => d.Id == "FONT_MISSING_GLYPHS").Message);
+            TestAssert.DoesNotContain(unicode, otherText);
+            TestAssert.Contains($"U+{(int)privateMarker[0]:X4}", other.Diagnostics.Single(d => d.Id == "FONT_MISSING_GLYPHS").Message);
 
-            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string marker, string family)
+            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string marker, string markerFamily)
             {
                 string level = FormatLevel(0, "bullet", 1, marker, $$"""
                     <w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>
-                    <w:rPr><w:rFonts w:ascii="{{family}}" w:hAnsi="{{family}}"/></w:rPr>
+                    <w:rPr><w:rFonts w:ascii="{{markerFamily}}" w:hAnsi="{{markerFamily}}"/></w:rPr>
                     """);
                 var document = ReadFormatNumbering(level, FormatParagraph(0), mode: mode);
                 var label = TestAssert.NotNull(document.Paragraphs.Single().ListLabel);
                 TestAssert.Equal(marker, label.Text);
                 TestAssert.Equal(marker, label.LevelTextValue);
-                TestAssert.Equal(family, label.Style.Fonts.Ascii);
+                TestAssert.Equal(markerFamily, label.Style.Fonts.Ascii);
                 var diagnostics = new List<OoxPdfDiagnostic>();
                 var page = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
                 return (page, diagnostics);

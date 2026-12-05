@@ -23,12 +23,13 @@ internal static class DocxFontResolver
         return new DocxTypefaceCandidates(primary, alternate, theme, preferTheme && theme is not null);
     }
 
-    internal static bool UsesExplicitSymbolTypeface(DocxTextRun run)
+    internal static char? DecodeExplicitSymbol(DocxTextRun run, char marker)
     {
         DocxEffectiveRunProperties effective = run.EffectiveProperties;
         var (family, theme, preferTheme) = SelectSlot(effective.Fonts, effective.FontFamily, DocxFontSlot.HighAnsi);
-        return !effective.ForceComplexScript && AdobeSymbolEncoding.IsSymbolFamily(family) &&
-            (!preferTheme || theme is null);
+        if (effective.ForceComplexScript || preferTheme && theme is not null) return null;
+        var (encoded, unicode) = LegacySymbolEncoding.GetMapping(family);
+        return unicode != '\0' && marker == encoded ? unicode : null;
     }
 
     public static bool SameTypefaceSelection(DocxRunFonts fonts, string? fontFamily, DocxFontSlot left, DocxFontSlot right)
