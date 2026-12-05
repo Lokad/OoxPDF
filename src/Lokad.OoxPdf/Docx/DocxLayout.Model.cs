@@ -419,9 +419,10 @@ internal sealed record DocxPlacedCellBookmarks(
         this with { LeftInset = LeftInset * scale, TopInset = TopInset * scale };
 }
 
-internal readonly record struct DocxPlacedDrawingAnchor(DocxParagraphDrawingOwner Owner, double Top, double Bottom)
+internal readonly record struct DocxPlacedDrawingAnchor(DocxParagraphDrawingOwner Owner, double Top, double Bottom,
+    double? DrawingOnlyAlignmentOffset = null)
 {
-    public DocxPlacedDrawingAnchor TranslateY(double delta) => new(Owner, Top + delta, Bottom + delta);
+    public DocxPlacedDrawingAnchor TranslateY(double delta) => this with { Top = Top + delta, Bottom = Bottom + delta };
 
     public static IReadOnlyList<DocxPlacedDrawingAnchor> TranslateY(IReadOnlyList<DocxPlacedDrawingAnchor> anchors, double delta) =>
         anchors.Count == 0 || delta == 0d ? anchors : anchors.Select(anchor => anchor.TranslateY(delta)).ToArray();

@@ -764,7 +764,7 @@ internal sealed partial class DocxLayoutEngine
         int PageIndex, int? ColumnIndex, double CharacterX, double Top, double Bottom, DocxTextLineLayout Line);
 
     private sealed record DocxMeasuredCellAnchor(DocxLayoutSourceBlockBounds Bounds, DocxTableCellClipSnapshot Clip,
-        DocxTableCellLayout Cell, DocxTableRowLayout Row);
+        DocxTableCellLayout Cell, DocxTableRowLayout Row, double? DrawingOnlyAlignmentOffset);
 
     private static bool TryMeasureCellPicture(DocxFloatingDrawingLayout drawing, DocxDrawingTextFrame source,
         DocxTableCellClipSnapshot clip, double scale, out PdfRectangle exclusion)
@@ -941,7 +941,8 @@ internal sealed partial class DocxLayoutEngine
                 int? column = ResolveItemColumnIndex(page, row);
                 bool admitted = false;
                 foreach (var (anchor, clip, _, cell, ownerRow) in EnumerateCellDrawingAnchors(row, null, cancellationToken))
-                    admitted |= anchors.TryAdd(anchor.Owner, new(new(pageIndex, pageIndex, column, anchor.Top, anchor.Bottom), clip, cell, ownerRow));
+                    admitted |= anchors.TryAdd(anchor.Owner, new(new(pageIndex, pageIndex, column, anchor.Top, anchor.Bottom),
+                        clip, cell, ownerRow, anchor.DrawingOnlyAlignmentOffset));
                 if (!usePrintedLines || !admitted) continue;
 
                 // The row's finalized lines include its Review projection and
@@ -1259,6 +1260,7 @@ internal sealed partial class DocxLayoutEngine
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
             horizontalRelativeFrom, anchorPage, anchorPageIndex, textFrame?.ColumnIndex ?? sourceBlock?.FirstColumnIndex,
             hasCharacterOffset ? textFrame : null);
+        bool usesCellContentEdge = false;
         if (isSquareCellShapeAutoFit && horizontalRelativeFrom == "column" && string.IsNullOrEmpty(horizontalAlign) &&
             drawing.HorizontalOffsetFraction is null && horizontalAbsoluteOffset is >= 0d &&
             extentWidth is > 0d && bodyCellAnchor is { Cell: { } cell })
@@ -1268,13 +1270,26 @@ internal sealed partial class DocxLayoutEngine
             double start = cell.X + cell.ContentPaddingLeft;
             double end = cell.X + cell.Width - cell.ContentPaddingRight;
             if (horizontalAbsoluteOffset.Value + extentWidth.Value <= end - start + .000001d)
+            {
                 horizontalReference = new DocxAnchorReferenceFrame(start, end);
+                usesCellContentEdge = true;
+            }
         }
         bool hasLineOffset = string.IsNullOrEmpty(verticalAlign) &&
             (drawing.VerticalOffsetValue is not null ||
                 DocxFloatingDrawing.IsSupportedTextRelativePercentageOffset(verticalRelativeFrom, drawing.VerticalOffsetFraction, horizontal: false));
         DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(
             verticalRelativeFrom, anchorPage, anchorPageIndex, sourceBlock, hasLineOffset ? textFrame : null);
+        if (usesCellContentEdge && string.Equals(verticalRelativeFrom, "paragraph", StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrEmpty(verticalAlign) && drawing.VerticalOffsetValue is not null && drawing.VerticalOffsetFraction is null &&
+            bodyCellAnchor is { Cell.Cell.VerticalAlignment: DocxTableCellVerticalAlignment.Center,
+                DrawingOnlyAlignmentOffset: double alignment } && alignment > 0d &&
+            verticalReference is { } paragraphFrame)
+        {
+            // In a drawing-only cell, centering shifts the empty line. The box
+            // still takes its offset from the paragraph's unaligned origin.
+            verticalReference = new(paragraphFrame.Start + alignment, paragraphFrame.End + alignment);
+        }
         double? extentHeight = ReadEmuPoints(drawing.ExtentCyValue);
         double? horizontalOffset = horizontalAbsoluteOffset ?? horizontalReference?.Size * drawing.HorizontalOffsetFraction;
         double? verticalOffset = simplePosition?.Y ?? ResolveAnchorOffset(verticalReference, drawing.VerticalOffsetValue, drawing.VerticalOffsetFraction);

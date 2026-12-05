@@ -488,7 +488,9 @@ internal sealed partial class DocxLayoutEngine
             ? (lines, placedImages, placedBoxes, nestedRows, usedHeight, anchors, hiddenMarkBookmarks)
             : (ShiftTextLines(lines, -verticalOffset, 0d), ShiftInlineImages(placedImages, -verticalOffset, 0d),
                 placedBoxes.Select(box => ShiftInlineTextBox(box, -verticalOffset, 0d)).ToArray(),
-                ShiftTableRows(nestedRows, -verticalOffset, 0d), usedHeight, DocxPlacedDrawingAnchor.TranslateY(anchors, -verticalOffset),
+                ShiftTableRows(nestedRows, -verticalOffset, 0d), usedHeight,
+                anchors.Count == 0 ? anchors : anchors.Select(anchor => anchor.TranslateY(-verticalOffset) with
+                { DrawingOnlyAlignmentOffset = anchor.DrawingOnlyAlignmentOffset + verticalOffset }).ToArray(),
                 hiddenMarkBookmarks is { } mark ? mark with { TopInset = mark.TopInset + verticalOffset } : null);
     }
 
@@ -1081,9 +1083,12 @@ internal sealed partial class DocxLayoutEngine
 
             void RecordDrawingAnchors()
             {
-                if (anchors is null) return;
+                if (anchors is null || paragraph.DrawingOwners.Count == 0) return;
+                bool drawingOnly = bodyElements.Count == 1 && paragraph is { Images.Count: 0, InlineTextBoxes.Count: 0, Equations.Count: 0,
+                    InlineReferences.Count: 0, FieldReferences.Count: 0, ListLabel: null } &&
+                    paragraph.Runs.All(run => run.Text.Length == 0);
                 foreach (var owner in paragraph.DrawingOwners)
-                    anchors.Add(new(owner, paragraphTop, cursorY + cellFirstBaselineInset));
+                    anchors.Add(new(owner, paragraphTop, cursorY + cellFirstBaselineInset, drawingOnly ? 0d : null));
             }
         }
 

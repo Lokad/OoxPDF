@@ -175,9 +175,24 @@ internal static partial class DocxHeaderFooterTests
             TestAssert.Equal(Render("noAutofit", textWrap: "none").Content,
                 Render("spAutoFit", textWrap: "none").Content);
 
+            PdfRectangle drawingOnlyTop = ReadBoxBacking(Render("spAutoFit", anchorOnly: true, cellAlignment: "top"));
+            PdfRectangle drawingOnlyCentered = ReadBoxBacking(Render("spAutoFit", anchorOnly: true, cellAlignment: "center"));
+            TestAssert.Equal(drawingOnlyTop, drawingOnlyCentered);
+            PdfRectangle topText = ReadBoxBacking(Render("spAutoFit", cellAlignment: "top"));
+            PdfRectangle centeredText = ReadBoxBacking(Render("spAutoFit", cellAlignment: "center"));
+            TestAssert.True(centeredText.Y < topText.Y - 1d,
+                "A floating box with inline cell content keeps the centered paragraph origin.");
+            PdfRectangle centeredOutsideCell = ReadBoxBacking(Render("spAutoFit", anchorOnly: true,
+                cellAlignment: "center", layoutInCell: false));
+            TestAssert.True(centeredOutsideCell.Y < drawingOnlyCentered.Y - 1d,
+                "The cell-owned fallback does not move a box outside that ownership rule.");
+
             PdfPage Render(string fit, string textWrap = "square", int horizontalOffset = 0,
-                bool layoutInCell = true, string horizontalReference = "column")
+                bool layoutInCell = true, string horizontalReference = "column", bool anchorOnly = false,
+                string? cellAlignment = null)
             {
+                string minimumHeight = cellAlignment is null ? "" : """<w:trPr><w:trHeight w:val="3200" w:hRule="atLeast"/></w:trPr>""";
+                string verticalAlignment = cellAlignment is null ? "" : $"<w:vAlign w:val=\"{cellAlignment}\"/>";
                 using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
                 {
                     ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
@@ -189,8 +204,9 @@ internal static partial class DocxHeaderFooterTests
                             <w:tbl>
                               <w:tblPr><w:tblW w:w="8000" w:type="dxa"/><w:jc w:val="center"/><w:tblLayout w:type="fixed"/></w:tblPr>
                               <w:tblGrid><w:gridCol w:w="8000"/></w:tblGrid>
-                              <w:tr><w:tc><w:tcPr><w:tcW w:w="8000" w:type="dxa"/>
+                              <w:tr>{{minimumHeight}}<w:tc><w:tcPr><w:tcW w:w="8000" w:type="dxa"/>
                                 <w:tcMar><w:left w:w="320" w:type="dxa"/></w:tcMar>
+                                {{verticalAlignment}}
                               </w:tcPr>
                                 <w:p><w:r><w:drawing>
                                   <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1"
@@ -210,8 +226,8 @@ internal static partial class DocxHeaderFooterTests
                                       <wps:bodyPr wrap="{{textWrap}}" lIns="63500" tIns="38100" rIns="63500" bIns="38100"><a:{{fit}}/></wps:bodyPr>
                                     </wps:wsp></a:graphicData></a:graphic>
                                   </wp:anchor>
-                                </w:drawing><w:t>ANCHORLABEL</w:t></w:r></w:p>
-                                {{Paragraph("UPPERLABEL")}}{{Paragraph("MIDDLELABEL")}}{{Paragraph("LOWERLABEL")}}
+                                </w:drawing>{{(anchorOnly ? "" : "<w:t>ANCHORLABEL</w:t>")}}</w:r></w:p>
+                                {{(anchorOnly ? "" : Paragraph("UPPERLABEL") + Paragraph("MIDDLELABEL") + Paragraph("LOWERLABEL"))}}
                               </w:tc></w:tr>
                             </w:tbl>
                             {{Paragraph("AFTERTABLE")}}
