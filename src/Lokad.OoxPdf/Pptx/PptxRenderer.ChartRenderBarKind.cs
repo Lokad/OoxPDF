@@ -39,7 +39,8 @@ internal sealed partial class PptxRenderer
                 IReadOnlyList<ChartSeriesFill?> seriesFills = ReadSceneSeriesFills(barPlot);
                 ChartAxesStyle axesStyle = ReadSceneChartAxesStyle(sceneChart, barPlot);
                 ChartShapeStyle plotAreaStyle = ToChartShapeStyle(sceneChart.PlotAreaStyle);
-                ChartAxisSource valueAxisSource = ReadChartValueAxesForPlot(sceneChart, barPlot).FirstOrDefault();
+                IReadOnlyList<ChartAxisSource> valueAxes = ReadChartValueAxesForPlot(sceneChart, barPlot);
+                ChartAxisSource valueAxisSource = valueAxes.FirstOrDefault();
                 PptxSceneChartAxis? valueSceneAxis = valueAxisSource.SceneAxis;
                 bool percentStacked = IsPercentStackedChartGrouping(barOptions.Grouping);
                 bool sharedValueAxis = HasSharedCartesianChartValueAxis(sceneChart, valueSceneAxis);
@@ -49,10 +50,19 @@ internal sealed partial class PptxRenderer
                     ? GetSharedCartesianChartValueExtents(sceneChart, barPlot, primaryDataExtents,
                         workbook, plotVisibleOnly, context.CancellationToken)
                     : primaryDataExtents;
-                ChartValueExtents valueExtents = ReadCartesianChartValueAxisExtents(sceneChart, valueSceneAxis, dataExtents, percentStacked, ResolveBarValueAxisHeadroom(horizontalBars, percentStacked), PptxChartMetricRules.AxisNiceNearMaximumHeadroomRatio);
-                ChartValueAxisRenderOptions valueAxisOptions = ReadSceneChartValueAxisRenderOptions(valueSceneAxis, valueExtents, percentStacked);
-                valueAxisOptions = valueAxisOptions with { TickPolicy = ReadCartesianChartAxisTickPolicy(sceneChart, valueSceneAxis, valueExtents, percentStacked) };
                 ChartAxisSource categoryAxis = ReadChartCategoryAxisForPlot(sceneChart, barPlot);
+                ChartValueExtents? nearPositiveData = dataExtents is { Min: 0d, Max: > 0d } && categoryAxis.SceneAxis?.CrossesAt is null &&
+                    barPlot.AxisIds.Count != 0 && valueAxes.Count == 1 &&
+                    CanUseAutomaticColumnScale(sceneChart, valueSceneAxis, allowDefaultOrientation: true)
+                    ? ReadNearPositiveChartData(barSeriesVectors, context.CancellationToken) : null;
+                var nearPositiveScale = ResolveNearPositiveChartScale(nearPositiveData, valueSceneAxis, PptxChartMetricRules.AxisNiceTickTargetCount);
+                ChartValueExtents valueExtents = nearPositiveScale?.Extents ?? ReadCartesianChartValueAxisExtents(sceneChart, valueSceneAxis, dataExtents, percentStacked, ResolveBarValueAxisHeadroom(horizontalBars, percentStacked), PptxChartMetricRules.AxisNiceNearMaximumHeadroomRatio);
+                ChartValueAxisRenderOptions valueAxisOptions = ReadSceneChartValueAxisRenderOptions(valueSceneAxis, valueExtents, percentStacked);
+                valueAxisOptions = valueAxisOptions with
+                {
+                    Units = nearPositiveScale?.Units ?? valueAxisOptions.Units,
+                    TickPolicy = ReadCartesianChartAxisTickPolicy(sceneChart, valueSceneAxis, valueExtents, percentStacked)
+                };
                 bool ownsColumnCategories = barOptions.Grouping == PptxSceneChartGrouping.Clustered &&
                     CanOwnColumnCategoryPlacement(sceneChart, categoryAxis, valueAxisSource);
                 bool categoryAxisReversed = ReadSceneValueAxisReversed(categoryAxis.SceneAxis);
@@ -152,8 +162,8 @@ internal sealed partial class PptxRenderer
                     axesStyle = axesStyle with { ValueAxisBottomSide = !numeric.AxisHighSide };
                 IReadOnlyList<ChartIndexedTextPoint?> categoryLabels = ReadSharedCategoryLabels(barPlot, workbook, plotVisibleOnly);
                 ChartLayout chartLayout = (await GetBarChartLayoutAsync(document, theme, bounds, sceneChart, barPlot, barOptions, workbook, plotVisibleOnly, categoryLabels, fontResolver, resolvedCategory, sourceLegend, numericPlacement, context: context,
-                    resolvedValueScale: sharedValueAxis || horizontalBars && CanOwnCartesianChartSourceRange(sceneChart, valueSceneAxis)
-                        ? (valueExtents, valueAxisOptions.Units) : null).ConfigureAwait(false));
+                    resolvedValueScale: nearPositiveScale ?? (sharedValueAxis || horizontalBars && CanOwnCartesianChartSourceRange(sceneChart, valueSceneAxis)
+                        ? (valueExtents, valueAxisOptions.Units) : null)).ConfigureAwait(false));
                 chartLayout = await PrepareDefaultAxisTitleBandsAsync(chartLayout, theme, sceneChart, fontResolver).ConfigureAwait(false);
                 ChartTextStyle legendTextStyle = ReadSceneChartLegendTextStyle(theme, sceneChart);
                 chartLayout = await AdmitAutomaticBarRightLegendAsync(chartLayout, sceneChart, legendEntries,
@@ -188,7 +198,7 @@ internal sealed partial class PptxRenderer
                     scaleLegendBand = !chartLayout.ManualPlotLayoutApplied ? null :
                         !chartLayout.Legend.Visible || chartLayout.Legend.Overlay ? 0d : measuredLegendAllocation;
                 if (await MeasureAutomaticColumnScaleAsync(theme, sceneChart, valueAxisSource, categoryAxis,
-                    dataExtents, chartLayout, scaleLegendBand, fontResolver).ConfigureAwait(false) is { } scale &&
+                    dataExtents, nearPositiveData, chartLayout, scaleLegendBand, fontResolver).ConfigureAwait(false) is { } scale &&
                     (scale.Extents != valueExtents || scale.Units != valueAxisOptions.Units))
                 {
                     valueExtents = scale.Extents;

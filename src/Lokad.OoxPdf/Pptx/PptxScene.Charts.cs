@@ -398,7 +398,7 @@ internal sealed partial class PptxSceneBuilder
             string crosses = ReadChartElementValue(axis, "crosses");
             string crossBetween = ReadChartElementValue(axis, "crossBetween");
             XElement? scaling = axis.Element(ChartNamespace + "scaling");
-            string orientation = ReadChartElementValue(scaling, "orientation");
+            string? orientation = ReadOptionalChartValueAttribute(scaling?.Element(ChartNamespace + "orientation"));
             string tickLabelPosition = ReadChartElementValue(axis, "tickLblPos");
             string majorTickMark = ReadChartElementValue(axis, "majorTickMark");
             double? crossesAt = ReadChartElementDoubleWithValue(axis, "crossesAt").Value;
@@ -420,7 +420,7 @@ internal sealed partial class PptxSceneBuilder
                 crosses,
                 crossesAt,
                 crossBetween,
-                orientation,
+                orientation ?? string.Empty,
                 isDeleted,
                 scaling is not null,
                 IsInvalidAxisNumber(minimum) || IsInvalidAxisNumber(maximum) || IsInvalidAxisNumber(majorUnit),
@@ -446,6 +446,7 @@ internal sealed partial class PptxSceneBuilder
                 ReadChartTitleElement(axis.Element(ChartNamespace + "title"), theme, colorMap),
                 hasLogarithmicScale: hasLogarithmicScale) with
             {
+                HasOrientationValue = orientation is not null,
                 TextBodyProperties = ReadChartTextBodyProperties(axis)
             });
         }

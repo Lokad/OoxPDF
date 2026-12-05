@@ -45,18 +45,27 @@ internal sealed partial class PptxRenderer
                     lineStyleId, themeLineWidth, context.CancellationToken);
                 ChartAxesStyle axesStyle = ReadSceneChartAxesStyle(sceneChart, linePlot);
                 ChartShapeStyle plotAreaStyle = ToChartShapeStyle(sceneChart.PlotAreaStyle);
-                ChartAxisSource valueAxis = ReadChartValueAxesForPlot(sceneChart, linePlot).FirstOrDefault();
+                IReadOnlyList<ChartAxisSource> valueAxes = ReadChartValueAxesForPlot(sceneChart, linePlot);
+                ChartAxisSource valueAxis = valueAxes.FirstOrDefault();
+                ChartAxisSource categoryAxis = ReadChartCategoryAxisForPlot(sceneChart, linePlot);
                 bool categoryPointsOnTickMarks = ResolveSceneCategoryAxisLabelsOnTickMarks(valueAxis.SceneAxis);
                 ChartValueExtents dataExtents = GetSharedLineChartValueExtents(
                     linePlot, lineOptions.Stacked, lineOptions.PercentStacked, workbook, plotVisibleOnly, lineSeriesVectors);
-                ChartValueExtents valueExtents = ReadCartesianChartValueAxisExtents(sceneChart, valueAxis.SceneAxis, dataExtents,
+                double valueTickTargetCount = GetValueAxisAutoTickTargetCount(false, true, false);
+                var nearPositiveScale = !lineOptions.Stacked && sceneChart.Plots.Count == 1 && linePlot.AxisIds.Count != 0 &&
+                    valueAxes.Count == 1 && categoryAxis.SceneAxis?.CrossesAt is null &&
+                    CanUseCartesianChartSourceIntervals(sceneChart, valueAxis.SceneAxis) &&
+                    CanUseAutomaticLinearScale(valueAxis.SceneAxis, allowDefaultOrientation: true) && dataExtents is { Min: 0d, Max: > 0d }
+                    ? ResolveNearPositiveChartScale(ReadNearPositiveChartData(lineSeriesVectors, context.CancellationToken),
+                        valueAxis.SceneAxis, valueTickTargetCount)
+                    : null;
+                ChartValueExtents valueExtents = nearPositiveScale?.Extents ?? ReadCartesianChartValueAxisExtents(sceneChart, valueAxis.SceneAxis, dataExtents,
                     lineOptions.PercentStacked, useNearMaximumHeadroom: !lineOptions.PercentStacked,
                     nearMaximumHeadroomRatio: PptxChartMetricRules.AxisNiceNearMaximumHeadroomRatio);
-                double valueTickTargetCount = GetValueAxisAutoTickTargetCount(false, true, false);
                 ChartValueAxisRenderOptions valueAxisOptions = ReadSceneChartValueAxisRenderOptions(valueAxis.SceneAxis, valueExtents, lineOptions.PercentStacked);
                 valueAxisOptions = valueAxisOptions with
                 {
-                    Units = ResolveAutomaticChartAxisUnits(valueAxisOptions.Units, valueExtents, valueTickTargetCount),
+                    Units = nearPositiveScale?.Units ?? ResolveAutomaticChartAxisUnits(valueAxisOptions.Units, valueExtents, valueTickTargetCount),
                     TickPolicy = ReadCartesianChartAxisTickPolicy(sceneChart, valueAxis.SceneAxis, valueExtents, lineOptions.PercentStacked)
                 };
                 bool pointLegend = sceneChart.Plots.Count == 1 && sourceSeries.Count == 1 && pointAppearance is not null;
@@ -69,7 +78,7 @@ internal sealed partial class PptxRenderer
                     : null;
                 ChartLayout chartLayout = await GetCartesianChartLayoutAsync(document, theme, bounds, sceneChart, workbook,
                     plotVisibleOnly, fontResolver, resolvedValueExtents: valueExtents, context: context,
-                    legendOverride: legendOverride).ConfigureAwait(false);
+                    legendOverride: legendOverride, resolvedValueUnits: nearPositiveScale?.Units).ConfigureAwait(false);
                 chartLayout = await PrepareDefaultAxisTitleBandsAsync(chartLayout, theme, sceneChart, fontResolver).ConfigureAwait(false);
                 ChartTextStyle legendTextStyle = ReadSceneChartLegendTextStyle(theme, sceneChart);
                 ChartLegendBox? preparedLegendBox;
@@ -79,7 +88,6 @@ internal sealed partial class PptxRenderer
                 {
                     valueAxisOptions = valueAxisOptions with { CrossingValue = categoryPlacement.CrossingValue };
                 }
-                ChartAxisSource categoryAxis = ReadChartCategoryAxisForPlot(sceneChart, linePlot);
                 bool categoryAxisReversed = ReadSceneValueAxisReversed(categoryAxis.SceneAxis);
                 var categoryLabels = ReadSharedCategoryLabels(linePlot, workbook, plotVisibleOnly);
                 chartLayout = await PrepareCartesianCategoryFramesAsync(chartLayout, theme, sceneChart,

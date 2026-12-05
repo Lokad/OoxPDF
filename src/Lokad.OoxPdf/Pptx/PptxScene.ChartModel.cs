@@ -537,6 +537,8 @@ internal sealed record PptxSceneChartAxis
 
     public PptxSceneChartAxisOrientation OrientationKind { get; }
 
+    public bool HasOrientationValue { get; init; }
+
     public bool? IsDeleted { get; }
 
     public bool HasScaling { get; }

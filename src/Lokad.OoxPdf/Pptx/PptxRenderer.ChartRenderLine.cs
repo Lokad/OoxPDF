@@ -353,7 +353,7 @@ internal sealed partial class PptxRenderer
         return Math.Min(presetRight, frameRight - reserveWidth);
     }
 
-    private static async ValueTask<ChartLayout> GetCartesianChartLayoutAsync(PptxDocument document, PptxTheme theme, ShapeBounds bounds, PptxSceneChart sceneChart, ChartWorkbookData? workbook, bool plotVisibleOnly, PresentationFontResolver? fontResolver, ChartValueExtents? resolvedValueExtents, double? scatterXTickTargetCount = null, PptxRenderContext? context = null, ChartLegendLayout? legendOverride = null)
+    private static async ValueTask<ChartLayout> GetCartesianChartLayoutAsync(PptxDocument document, PptxTheme theme, ShapeBounds bounds, PptxSceneChart sceneChart, ChartWorkbookData? workbook, bool plotVisibleOnly, PresentationFontResolver? fontResolver, ChartValueExtents? resolvedValueExtents, double? scatterXTickTargetCount = null, PptxRenderContext? context = null, ChartLegendLayout? legendOverride = null, ChartAxisUnits? resolvedValueUnits = null)
     {
         ChartFrameBox frame = GetChartFrameBox(document, bounds);
         string? title = sceneChart.Title.Text;
@@ -586,7 +586,7 @@ internal sealed partial class PptxRenderer
                 // Hidden labels still supply scale/crossing data, without
                 // requesting their font or constructing a label measurement.
                 if (!IsSceneChartAxisLabelVisible(valueAxis.SceneAxis)) return (0d, tickStyle);
-                ChartAxisUnits axisUnits = ReadPercentStackedAxisUnits(valueAxis.SceneAxis, percentStacked);
+                ChartAxisUnits axisUnits = resolvedValueUnits ?? ReadPercentStackedAxisUnits(valueAxis.SceneAxis, percentStacked);
                 IReadOnlyList<double> tickValues = GetChartAxisTickValuesCore(valueExtents, axisUnits.MajorUnit, includeEndpoints: true, PptxChartMetricRules.AxisNiceVerticalValueTickTargetCount, ReadCartesianChartAxisTickPolicy(sceneChart, valueAxis.SceneAxis, valueExtents, percentStacked), context: context);
                 string[] tickLabels = tickValues
                     .Select(value => FormatSceneChartAxisLabel(value, valueAxis.SceneAxis, sceneChart.Options.Date1904 == true, percentStacked ? "0%" : null))

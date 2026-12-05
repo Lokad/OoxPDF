@@ -80,6 +80,80 @@ internal static class PptxChartAxesTests
             .Select(m => m.Value).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
     }
 
+    public static void PptxNearPositiveChartAxesMatchExplicitPublishedBounds()
+    {
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        const string chartPart = "ppt/charts/chart1.xml";
+        var renderer = new PptxRenderer(new PortableRenderingTests.PinnedResolver());
+        foreach (var (fixture, hash, values, names, title, firstTick, lastTick, tickStep) in
+            new (string, string, int[], string[], string, int, int, int)[]
+        {
+            ("line-markers", "A8160F9500F58632CF6E9D77FA2DA72C217CFE556B089B9B7DFD7F8516403C87",
+                [2140, 2205, 2480], ["Jul", "Aug", "Sep"], "Narrow line", 1900, 2600, 100),
+            ("column-clustered", "4CAD9D1F14D26EA74F3FF64907A5E29FAAC3D7A308DA59B00FF4E3C0DA2C9F90",
+                [3480, 4120], ["Shanghai - Hamburg", "Ningbo - Rotterdam"], "Narrow columns", 3000, 4200, 200)
+        })
+        {
+            var parts = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath($"pptx-ladder-11-chart-{fixture}-port.pptx"), hash);
+            PptxInheritanceFixture.Edit(parts, "ppt/presentation.xml",
+                xml => xml.Descendants(p + "sldSz").Single().SetAttributeValue("cx", 12192000));
+            PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", xml =>
+            {
+                var frame = xml.Descendants(p + "graphicFrame").Single().Element(p + "xfrm")!;
+                frame.Element(a + "off")!.SetAttributeValue("x", 457200);
+                var extent = frame.Element(a + "ext")!;
+                extent.SetAttributeValue("cx", 8046720); // 633.6pt
+                extent.SetAttributeValue("cy", 4389120); // 345.6pt
+            });
+            PptxInheritanceFixture.Edit(parts, chartPart, xml =>
+            {
+                var series = xml.Descendants(c + "ser").ToArray();
+                foreach (var extra in series.Skip(1)) extra.Remove();
+                var first = series[0];
+                // Bind both renders to the same complete point sequence instead
+                // of the donor's original workbook.
+                xml.Root!.Elements(c + "externalData").Remove();
+                first.Element(c + "tx")!.ReplaceNodes(new XElement(c + "v", title));
+                first.Element(c + "cat")!.ReplaceNodes(new XElement(c + "strLit",
+                    new XElement(c + "ptCount", new XAttribute("val", names.Length)),
+                    names.Select((name, index) => Point(index, name))));
+                first.Element(c + "val")!.ReplaceNodes(new XElement(c + "numLit", new XElement(c + "formatCode", "General"),
+                    new XElement(c + "ptCount", new XAttribute("val", values.Length)),
+                    values.Select((value, index) => Point(index, value.ToString(CultureInfo.InvariantCulture)))));
+            });
+            PdfPage automatic = Render(parts);
+            PptxInheritanceFixture.Edit(parts, chartPart, xml =>
+            {
+                var axis = xml.Descendants(c + "valAx").Single();
+                axis.Element(c + "scaling")!.Add(new XElement(c + "max", new XAttribute("val", lastTick)),
+                    new XElement(c + "min", new XAttribute("val", firstTick)));
+                axis.Add(new XElement(c + "majorUnit", new XAttribute("val", tickStep)));
+            });
+            PdfPage authored = Render(parts);
+            var expected = Enumerable.Range(0, 1 + (lastTick - firstTick) / tickStep)
+                .Select(index => (firstTick + index * tickStep).ToString(CultureInfo.InvariantCulture));
+            var measured = DocxCommentsTests.ReadEmbeddedGlyphTextShows(automatic, usePageCoordinates: true,
+                fontResourceFilter: name => name.StartsWith("CVA", StringComparison.Ordinal))
+                .Select(show => show.Text).Order(StringComparer.Ordinal);
+            TestAssert.True(expected.SequenceEqual(measured),
+                $"Automatic {fixture} scaling must paint the published value ticks {firstTick}..{lastTick} in steps of {tickStep}.");
+            TestAssert.True(automatic.Content == authored.Content,
+                $"Automatic {fixture} scaling must match the painted data and axes of the explicit control.");
+        }
+
+        XElement Point(int index, string value) =>
+            new(c + "pt", new XAttribute("idx", index), new XElement(c + "v", value));
+        PdfPage Render(Dictionary<string, byte[]> parts)
+        {
+            PdfPage? page = null;
+            PptxInheritanceFixture.WithDeck(parts, (document, package) =>
+                page = renderer.RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single());
+            return page ?? throw new InvalidOperationException("The chart fixture did not render a page.");
+        }
+    }
+
     public static void PptxColumnAxisPositionPreservesTheDataZeroOrigin()
     {
         foreach (bool negative in new[] { false, true })
