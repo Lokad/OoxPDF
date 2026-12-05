@@ -138,6 +138,9 @@ internal sealed partial class DocxRenderer
             return inner.MeasureText(run, text, fontSize) * textScale;
         }
 
+        public double MeasureTextBoundary(DocxTextRun left, Rune last, DocxTextRun right, Rune first, double fontSize) =>
+            inner.MeasureTextBoundary(left, last, right, first, fontSize) * textScale;
+
         public double MeasureSingleLineHeight(DocxTextRun? run, double fontSize)
         {
             return inner is IDocxLineMetricsProvider lineMetrics

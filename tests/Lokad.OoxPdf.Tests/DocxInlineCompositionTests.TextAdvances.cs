@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Lokad.OoxPdf.Docx;
@@ -70,6 +71,65 @@ internal static partial class DocxInlineCompositionTests
             TestAssert.Equal(12d, emission.NominalAdvanceFontSize!.Value);
             TestAssert.True(source.PairKerningEnabled && !source.UseLogicalSizeForPdfAdvances,
                 "Resolved rendering purposes leave raw/derived eligibility state unchanged.");
+        }
+    }
+
+    public static void DocxInlineCompositionMixedCoverageBoundariesKeepOwnedGlyphAdvances()
+    {
+        const string han = "\U00020000";
+        const string family = "Primary face";
+        const double fontSize = 12d, spacing = .5d;
+        byte[] primary = TestFontBuilder.CreateTestFont();
+        byte[] fallback = primary.ToArray();
+        // Repoint the test font's supplementary cmap entry to a Han scalar
+        // covered only by the East Asian fallback chain.
+        int cmap = TestFontBuilder.GetTableRange(fallback, "cmap").Offset;
+        int format12 = cmap + checked((int)BinaryPrimitives.ReadUInt32BigEndian(fallback.AsSpan(cmap + 16)));
+        int lastGroup = format12 + 16 + (checked((int)BinaryPrimitives.ReadUInt32BigEndian(fallback.AsSpan(format12 + 12))) - 1) * 12;
+        TestAssert.Equal(0x1F600u, BinaryPrimitives.ReadUInt32BigEndian(fallback.AsSpan(lastGroup)));
+        BinaryPrimitives.WriteUInt32BigEndian(fallback.AsSpan(lastGroup), 0x20000u);
+        BinaryPrimitives.WriteUInt32BigEndian(fallback.AsSpan(lastGroup + 4), 0x20000u);
+        TestAssert.Equal((ushort)0, OpenTypeFont.Load(primary).MapCodePoint(0x20000));
+        TestAssert.True(OpenTypeFont.Load(fallback).MapCodePoint(0x20000) != 0, "The fallback covers the supplementary source glyph.");
+
+        var resolver = new FontTests.FamilyFontResolver(new Dictionary<string, byte[]>
+        {
+            [family] = primary,
+            ["MS Mincho"] = fallback
+        }, family);
+        var runs = new[] { "A", "B", han }.Select((text, index) =>
+            new DocxTextRun(text, fontSize, null, false, false, false, null, family)
+            {
+                SourceRunIndex = index,
+                CharacterSpacingPoints = spacing,
+                KerningMinimumHalfPointsValue = "16"
+            }).ToArray();
+        var paragraph = DocxTests.CreateFontPlanParagraph(runs);
+        var document = DocxTests.CreateFontPlanDocument([paragraph], new DocxFontCatalog([], DocxThemeFonts.Empty));
+        var plan = DocxFontPlan.Create(document, resolver, default);
+        var measurer = DocxFontPlanTextMeasurer.CreateAsync(plan, null, default, resolver, resolveSourceAdvances: true)
+            .GetAwaiter().GetResult();
+        double widthA = measurer.MeasureText(runs[0], "A", fontSize);
+        double widthB = measurer.MeasureText(runs[1], "B", fontSize);
+        double widthHan = measurer.MeasureText(runs[2], han, fontSize);
+
+        foreach (double scale in new[] { 1d, .8d })
+        {
+            IDocxTextMeasurer scaled = scale == 1d ? measurer : new DocxRenderer.ScaledDocxTextMeasurer(measurer, scale, scale);
+            TestAssert.True(DocxLayoutEngine.TryMeasureOrderedInlineContent(paragraph, null, scaled,
+                fontSize, 100d, 100d, 10d, 14d, scale, default, out var lines, allowStaticFallback: true),
+                "Ordinary static text keeps its ordered source boundaries.");
+            var line = TestAssert.NotNull(lines).Single();
+            var fragments = line.Fragments.Where(fragment => fragment.Source is DocxInlineText).ToArray();
+            TestAssert.Equal("AB" + han, string.Concat(fragments.SelectMany(fragment => fragment.Text).Select(span => span.Text)));
+            TestAssert.True(fragments.Select(fragment => ((DocxInlineText)fragment.Source).Run)
+                .SequenceEqual(runs, ReferenceEqualityComparer.Instance), "Each scalar retains its actual source owner.");
+            TestAssert.True(Math.Abs(fragments[1].LeadingAdvance - scale * (spacing - .6d)) < .000001d,
+                "The real primary-face AB pair kerns across matching source runs.");
+            TestAssert.True(Math.Abs(fragments[2].LeadingAdvance - scale * spacing) < .000001d,
+                "The cross-face boundary retains authored spacing without kerning or a foreign fallback lookup.");
+            TestAssert.True(Math.Abs(line.Advance - scale * (widthA + widthB + widthHan + 2d * spacing - .6d)) < .000001d,
+                "The composed line uses both prepared face advances.");
         }
     }
 

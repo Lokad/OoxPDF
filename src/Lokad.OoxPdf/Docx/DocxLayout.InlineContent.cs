@@ -1241,10 +1241,8 @@ internal sealed partial class DocxLayoutEngine
             // replacement scalars for malformed input, as the text measurer does.
             System.Text.Rune.DecodeLastFromUtf16(before.Text, out var last, out _);
             System.Text.Rune.DecodeFromUtf16(after.Text, out var first, out _);
-            string lastText = last.ToString(), firstText = first.ToString();
-            double Measure(string value) => MeasureTextSpansForLayout([before with { Text = value }],
-                fontSize, RequireTextMeasurer(), [], 36d, null);
-            return Measure(lastText + firstText) - Measure(lastText) - Measure(firstText);
+            return RequireTextMeasurer().MeasureTextBoundary(
+                before.StyleRun, last, after.StyleRun, first, GetTextSpanFontSize(before, fontSize));
         }
         void Flush(DocxInlineSourceCursor endCursor, bool explicitBreak = false)
         {

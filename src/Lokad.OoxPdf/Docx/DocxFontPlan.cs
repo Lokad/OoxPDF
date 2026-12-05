@@ -307,6 +307,43 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
         return DocxTextSpacing.AddCharacterSpacing(widthPoints, run, text);
     }
 
+    public double MeasureTextBoundary(DocxTextRun left, Rune last, DocxTextRun right, Rune first, double fontSize)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        double spacing = left.EffectiveProperties.CharacterSpacingPoints;
+        if (!UsesPairKerning(left) || !UsesPairKerning(right)) return spacing;
+
+        // The coverage chain for one run need not include the next run's
+        // scalar. Kerning belongs to the two glyphs only when they share a face.
+        var (leftFont, leftGlyph) = ResolveCoveredGlyph(left, last);
+        if (leftFont is null) return spacing;
+        var (rightFont, rightGlyph) = ResolveCoveredGlyph(right, first);
+        return ReferenceEquals(leftFont, rightFont)
+            ? spacing + leftFont.GetKerning(leftGlyph, rightGlyph) * fontSize / leftFont.UnitsPerEm
+            : spacing;
+    }
+
+    private (OpenTypeFont? Font, ushort Glyph) ResolveCoveredGlyph(DocxTextRun run, Rune rune)
+    {
+        DocxResolvedRunTypeface? resolved = ResolveRun(run);
+        if ((resolved?.Resolution ?? fallbackResolution) is not { } resolution ||
+            LoadFont(resolution) is not { UnitsPerEm: > 0 } primary) return default;
+
+        ushort glyph = primary.MapCodePoint(rune.Value);
+        if (glyph != 0) return (primary, glyph);
+
+        IReadOnlyList<OpenTypeFont?> candidates = ResolveCandidateFonts(run, resolved, resolution);
+        for (int i = 1; i < candidates.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (candidates[i] is not { } candidate) continue;
+            glyph = candidate.MapCodePoint(rune.Value);
+            if (glyph != 0) return candidate.UnitsPerEm == 0 ? default : (candidate, glyph);
+        }
+
+        return default;
+    }
+
     private double MeasureSingleFontText(DocxTextRun? run, string text, double fontSize, OpenTypeFont font) =>
         DocxTextSpacing.AddCharacterSpacing(MeasureSingleFontRawText(text, fontSize, font, UsesPairKerning(run)), run, text);
 

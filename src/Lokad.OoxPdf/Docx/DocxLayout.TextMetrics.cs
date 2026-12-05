@@ -15,6 +15,15 @@ internal interface IDocxTextMeasurer
 {
     double MeasureText(DocxTextRun? run, string text, double fontSize);
 
+    // Single-face measurers may measure the edge pair together. Measurers
+    // that select multiple faces must use the prepared owner of each glyph.
+    double MeasureTextBoundary(DocxTextRun left, Rune last, DocxTextRun right, Rune first, double fontSize)
+    {
+        string leftText = last.ToString(), rightText = first.ToString();
+        return MeasureText(left, leftText + rightText, fontSize) -
+            MeasureText(left, leftText, fontSize) - MeasureText(right, rightText, fontSize);
+    }
+
     // RV06 separator probes (Word 16.0): footnote and endnote separator rules follow
     // OS/2 strikeout geometry, with the rule top at the strikeout position and the rule
     // thickness at the strikeout size. Providers without font metrics keep the default,
@@ -581,6 +590,11 @@ internal sealed class MissingFontRoutingMeasurer(IDocxTextMeasurer? inner, DocxF
             ? inner.MeasureText(run, text, fontSize)
             : fallback.MeasureText(run, text, fontSize);
     }
+
+    public double MeasureTextBoundary(DocxTextRun left, Rune last, DocxTextRun right, Rune first, double fontSize) =>
+        inner is not null && !fallbackFaces.ContainsKey(left) && !fallbackFaces.ContainsKey(right)
+            ? inner.MeasureTextBoundary(left, last, right, first, fontSize)
+            : left.EffectiveProperties.CharacterSpacingPoints;
 
     public double MeasureSingleLineHeight(DocxTextRun? run, double fontSize)
     {
