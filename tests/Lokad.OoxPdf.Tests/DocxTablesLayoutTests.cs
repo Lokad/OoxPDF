@@ -586,6 +586,49 @@ internal static class DocxTablesLayoutTests
         TestAssert.True(Math.Abs(row.Cells[1].Width - 144d) < 1d, "Auto-layout columns should share width by content. Width1=" + row.Cells[1].Width.ToString(CultureInfo.InvariantCulture));
     }
 
+    public static void DocxAutoFitTableMeasuresZeroAdvanceFallbackOncePerGrid()
+    {
+        const int rowCount = 12;
+        DocxTableCell Cell(string text) => new([DocxTests.CreateDocxLayoutParagraph(text, 10d, 12d)],
+            null, null, null, null, [], DocxTableCellMargins.Empty);
+        DocxTableRow[] rows = Enumerable.Range(0, rowCount)
+            .Select(_ => new DocxTableRow([Cell("A"), Cell("B")], 12d)).ToArray();
+
+        int fixedMeasurements = Layout("fixed");
+        int autoMeasurements = Layout("autofit");
+        int intrinsicMeasurements = autoMeasurements - fixedMeasurements;
+        TestAssert.True(intrinsicMeasurements > 0 && intrinsicMeasurements <= 4 * rowCount,
+            $"AutoFit should measure the fallback once per grid. It measured {intrinsicMeasurements} extra slices.");
+
+        int Layout(string mode)
+        {
+            var table = new DocxTable(mode, [60d, 90d], rows);
+            var document = DocxTests.CreateLayoutTestDocument([new DocxTableElement(table)]);
+            var measurer = new ZeroAdvanceMeasurer();
+            var placedRows = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, measurer, CancellationToken.None)
+                .Pages.SelectMany(page => page.Items).OfType<DocxTableRowLayout>().ToArray();
+            TestAssert.Equal(rowCount, placedRows.Length);
+            foreach (var row in placedRows)
+            {
+                TestAssert.Equal(60d, row.Cells[0].Width);
+                TestAssert.Equal(90d, row.Cells[1].Width);
+            }
+            return measurer.Calls;
+        }
+    }
+
+    private sealed class ZeroAdvanceMeasurer : IDocxTextMeasurer
+    {
+        public int Calls { get; private set; }
+
+        public double MeasureText(DocxTextRun? run, string text, double fontSize)
+        {
+            Calls++;
+            return 0d;
+        }
+    }
+
     public static void DocxTableLayoutStageKeepsFixedLayoutGridWidths()
     {
         // Companion guard: explicit fixed layout keeps grid widths regardless of content.

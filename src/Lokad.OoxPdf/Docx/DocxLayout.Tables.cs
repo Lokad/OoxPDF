@@ -2229,6 +2229,7 @@ internal sealed partial class DocxLayoutEngine
             double?[] preferredWidths = new double?[columnCount];
             foreach (DocxTableRow row in table.Rows)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 int gridColumnIndex = row.GridBefore;
                 foreach (DocxTableCell cell in row.Cells)
                 {
@@ -2264,28 +2265,29 @@ internal sealed partial class DocxLayoutEngine
                 {
                     return preferredWidths.Select(width => width ?? 0d).ToArray();
                 }
+            }
 
-                IReadOnlyList<double>? autoContentColumns = TryResolveAutoLayoutContentColumns(
-                    table,
-                    preferredTableWidth,
-                    tableAvailableWidth,
-                    textMeasurer,
-                    defaultTabStopPoints,
-                    pageNumber,
-                    pageCount,
-                    fixedScale,
-                    commentMarkerLabels,
-                    mathEquations,
-                    cancellationToken,
-                    headerSourcePages,
-                    out fitsNestedPictures);
-                if (autoContentColumns is not null)
-                {
-                    // The content calculation owns the resolved width: automatic
-                    // tables can shrink, while authored widths retain their floor.
-                    targetTableWidth = autoContentColumns.Sum();
-                    return autoContentColumns;
-                }
+            // Content sizing examines the entire table and declines any positive
+            // preferred cell width. Resolve the authored tracks first, then
+            // measure content once if they did not provide a complete grid.
+            IReadOnlyList<double>? autoContentColumns = TryResolveAutoLayoutContentColumns(
+                table,
+                preferredTableWidth,
+                tableAvailableWidth,
+                textMeasurer,
+                defaultTabStopPoints,
+                pageNumber,
+                pageCount,
+                fixedScale,
+                commentMarkerLabels,
+                mathEquations,
+                cancellationToken,
+                headerSourcePages,
+                out fitsNestedPictures);
+            if (autoContentColumns is not null)
+            {
+                targetTableWidth = autoContentColumns.Sum();
+                return autoContentColumns;
             }
 
             if (!table.HasExplicitGrid)
