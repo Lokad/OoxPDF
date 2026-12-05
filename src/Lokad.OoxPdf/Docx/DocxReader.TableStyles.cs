@@ -172,7 +172,7 @@ internal sealed partial class DocxReader
             {
                 Margins = ReadDefaultCellMargins(tableProperties)
             },
-            ReadTableBorders(tableProperties),
+            ReadTableBorders(tableProperties, runThemeColors),
             conditional)
         {
             Row = ReadTableRowStyle(style.Element(WordprocessingNamespace + "trPr")),
@@ -282,7 +282,7 @@ internal sealed partial class DocxReader
             (string?)cellProperties
                 ?.Element(WordprocessingNamespace + "vAlign")
                 ?.Attribute(WordprocessingNamespace + "val"),
-            ReadTableCellBorders(cellProperties),
+            ReadTableCellBorders(cellProperties, runThemeColors),
             DocxTableCellMargins.Empty,
             ReadOnOff(noWrap),
             (string?)noWrap?.Attribute(WordprocessingNamespace + "val"),

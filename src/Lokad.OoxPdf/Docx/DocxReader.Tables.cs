@@ -141,7 +141,7 @@ internal sealed partial class DocxReader
             bool usesFixedRowLayout = IsFixedTableLayout(partLayoutValue);
             var leadingBookmarks = part.LeadingBookmarks;
             DocxTableCellMargins partMargins = ReadDefaultCellMargins(part.Properties);
-            IReadOnlyList<DocxTableCellBorder> partBorders = ReadTableBorders(part.Properties);
+            IReadOnlyList<DocxTableCellBorder> partBorders = ReadTableBorders(part.Properties, styles.RunThemeColors);
             ReadOnlyMemory<DocxTableColumnBookmark> carriedBookmarks = default;
             Dictionary<string, int>? columnBookmarkEndRows = null;
             for (int partRowIndex = 0; partRowIndex < part.Rows.Length; partRowIndex++)
@@ -151,7 +151,7 @@ internal sealed partial class DocxReader
                 XElement row = rowElement.Element;
                 XElement? rowExceptions = row.Element(WordprocessingNamespace + "tblPrEx");
                 DocxTableLook rowLook = ReadRowTableLook(row, part.Properties);
-                IReadOnlyList<DocxTableCellBorder> rowTableBorders = ReadTableBorders(rowExceptions);
+                IReadOnlyList<DocxTableCellBorder> rowTableBorders = ReadTableBorders(rowExceptions, styles.RunThemeColors);
                 XElement? rowProperties = row.Element(WordprocessingNamespace + "trPr");
                 if (alignment is DocxTextAlignment.Center or DocxTextAlignment.Right &&
                     ReadAlignment(ReadAlignmentValue(rowProperties) ?? ReadAlignmentValue(rowExceptions)) is { } rowAlignment &&
@@ -307,7 +307,7 @@ internal sealed partial class DocxReader
                     string? resolvedFitTextValue = fitText is not null
                         ? (string?)fitText.Attribute(WordprocessingNamespace + "val")
                         : conditionalStyle.FitTextValue;
-                    IReadOnlyList<DocxTableCellBorder> directBorders = ReadTableCellBorders(cellProperties);
+                    IReadOnlyList<DocxTableCellBorder> directBorders = ReadTableCellBorders(cellProperties, styles.RunThemeColors);
                     IReadOnlyList<DocxTableCellBorder> borders = ResolveTableCellBorders(
                         directBorders,
                         conditionalStyle.Borders,
@@ -967,14 +967,16 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static IReadOnlyList<DocxTableCellBorder> ReadTableCellBorders(XElement? cellProperties)
+    private static IReadOnlyList<DocxTableCellBorder> ReadTableCellBorders(
+        XElement? cellProperties, IReadOnlyDictionary<string, string>? themeColors)
     {
-        return ReadBorderElements(cellProperties?.Element(WordprocessingNamespace + "tcBorders"));
+        return ReadBorderElements(cellProperties?.Element(WordprocessingNamespace + "tcBorders"), themeColors);
     }
 
-    private static IReadOnlyList<DocxTableCellBorder> ReadTableBorders(XElement? tableProperties)
+    private static IReadOnlyList<DocxTableCellBorder> ReadTableBorders(
+        XElement? tableProperties, IReadOnlyDictionary<string, string>? themeColors)
     {
-        return ReadBorderElements(tableProperties?.Element(WordprocessingNamespace + "tblBorders"));
+        return ReadBorderElements(tableProperties?.Element(WordprocessingNamespace + "tblBorders"), themeColors);
     }
 
     private static DocxTableLook ReadTableLook(XElement? tableProperties)
@@ -1077,7 +1079,8 @@ internal sealed partial class DocxReader
         };
     }
 
-    private static IReadOnlyList<DocxTableCellBorder> ReadBorderElements(XElement? borders)
+    private static IReadOnlyList<DocxTableCellBorder> ReadBorderElements(
+        XElement? borders, IReadOnlyDictionary<string, string>? themeColors)
     {
         if (borders is null)
         {
@@ -1095,7 +1098,8 @@ internal sealed partial class DocxReader
             .Select(border => new DocxTableCellBorder(
                 border.Name.LocalName,
                 (string?)border.Attribute(WordprocessingNamespace + "val"),
-                (string?)border.Attribute(WordprocessingNamespace + "color"),
+                ReadUnadjustedThemeColor(border, themeColors, "themeColor", "themeTint", "themeShade") ??
+                    (string?)border.Attribute(WordprocessingNamespace + "color"),
                 (string?)border.Attribute(WordprocessingNamespace + "sz")))
             .ToArray();
     }

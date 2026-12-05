@@ -186,6 +186,110 @@ internal static class DocxAutomaticColorTests
                 themed ? new XAttribute(w + "themeFill", role) : null);
     }
 
+    public static void DocxTableBordersHonorUnadjustedThemeColorsAcrossOwners()
+    {
+        XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        const string styleId = "ThemeBorderProbe";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            PdfPage literalBlack = Paint(Read(mode, themed: false));
+            PdfPage themeOverWhite = Paint(Read(mode, themed: true));
+            PdfPage literalWhite = Paint(Read(mode, themed: false, gridColor: "FFFFFF"));
+
+            TestAssert.Equal(literalBlack.Content, themeOverWhite.Content);
+            TestAssert.True(literalBlack.Content != literalWhite.Content, "The literal-white grid changes the native paint.");
+            string text = DocxPageFootnoteNumberingTests.DecodeText(themeOverWhite);
+            foreach (string label in new[] { "Region", "North", "South" })
+                TestAssert.Contains(label, text);
+
+            DocxDocument composed = Read(mode, themed: true, composed: true);
+            var cells = composed.Tables.Single().Rows.Select(row => row.Cells).ToArray();
+            AssertColor(cells[0][0], "left", "000000");    // Table style grid.
+            AssertColor(cells[0][0], "top", "E97132");     // First-row conditional style.
+            AssertColor(cells[0][0], "right", "156082");   // Direct cell override.
+            AssertColor(cells[1][0], "bottom", "0F9ED5");  // Table style cell default.
+            AssertColor(cells[1][0], "right", "196B24");   // Row table exception.
+            AssertColor(cells[2][0], "bottom", "A52A2A");  // Unresolved theme role.
+            AssertColor(cells[2][1], "bottom", "008080");  // Explicit theme tint.
+            AssertColor(cells[2][2], "bottom", "9400D3");  // Explicit theme shade.
+            TestAssert.Equal(Paint(Read(mode, themed: false, composed: true)).Content, Paint(composed).Content);
+
+            PdfPage Paint(DocxDocument document) =>
+                renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+        }
+
+        static void AssertColor(DocxTableCell cell, string edge, string expected) =>
+            TestAssert.Equal(expected, cell.Borders.Single(border => border.Edge == edge).Color);
+
+        DocxDocument Read(OoxPdfDocxMarkupMode mode, bool themed, bool composed = false, string gridColor = "000000")
+        {
+            XElement? styleGrid = null;
+            return DocxInlineCompositionTests.ReadMutation("docx-tables", mode, false, false, (xml, _, _) =>
+            {
+                XElement table = xml.Descendants(w + "tbl").Single();
+                XElement properties = table.Element(w + "tblPr")!;
+                XElement grid = properties.Element(w + "tblBorders")!;
+                foreach (XElement edge in grid.Elements()) SetColor(edge, gridColor, "dark1", themed);
+                if (!composed) return;
+
+                styleGrid = new XElement(grid);
+                grid.Remove();
+                properties.AddFirst(new XElement(w + "tblStyle", new XAttribute(w + "val", styleId)));
+                properties.Element(w + "tblLook")!.SetAttributeValue(w + "firstRow", "1");
+                var rows = table.Elements(w + "tr").ToArray();
+                AddCellBorder(rows[0].Element(w + "tc")!, Border("right", "156082", "accent1", themed));
+                rows[1].AddFirst(new XElement(w + "tblPrEx",
+                    new XElement(w + "tblBorders", Border("insideV", "196B24", "accent3", themed))));
+                var finalCells = rows[2].Elements(w + "tc").ToArray();
+                AddCellBorder(finalCells[0], Border("bottom", "A52A2A", "none", themed, preserveLiteral: true));
+                AddCellBorder(finalCells[1], Border("bottom", "008080", "accent2", themed,
+                    preserveLiteral: true, adjustment: "themeTint"));
+                AddCellBorder(finalCells[2], Border("bottom", "9400D3", "accent2", themed,
+                    preserveLiteral: true, adjustment: "themeShade"));
+            }, packageChange: zip =>
+            {
+                if (!composed) return;
+                var entry = zip.GetEntry("word/styles.xml")!;
+                XDocument styles;
+                using (var stream = entry.Open()) styles = XDocument.Load(stream);
+                styles.Root!.Add(new XElement(w + "style", new XAttribute(w + "type", "table"),
+                    new XAttribute(w + "styleId", styleId), new XElement(w + "name", new XAttribute(w + "val", styleId)),
+                    new XElement(w + "tblPr", styleGrid ?? throw new InvalidOperationException("The donor must supply table borders.")),
+                    CellStyle(Border("bottom", "0F9ED5", "accent4", themed)),
+                    new XElement(w + "tblStylePr", new XAttribute(w + "type", "firstRow"),
+                        CellStyle(Border("top", "E97132", "accent2", themed)))));
+                entry.Delete();
+                using var output = zip.CreateEntry("word/styles.xml").Open();
+                styles.Save(output);
+            });
+        }
+
+        void AddCellBorder(XElement cell, XElement border) =>
+            cell.Element(w + "tcPr")!.Element(w + "tcW")!.AddAfterSelf(new XElement(w + "tcBorders", border));
+
+        XElement CellStyle(XElement border) => new(w + "tcPr", new XElement(w + "tcBorders", border));
+
+        XElement Border(string edge, string literal, string role, bool themed,
+            bool preserveLiteral = false, string? adjustment = null)
+        {
+            var border = new XElement(w + edge, new XAttribute(w + "val", "single"), new XAttribute(w + "sz", "4"));
+            SetColor(border, literal, role, themed, preserveLiteral, adjustment);
+            return border;
+        }
+
+        void SetColor(XElement border, string literal, string role, bool themed,
+            bool preserveLiteral = false, string? adjustment = null)
+        {
+            border.SetAttributeValue(w + "color", themed && !preserveLiteral ? "FFFFFF" : literal);
+            if (!themed) return;
+            border.SetAttributeValue(w + "themeColor", role);
+            if (adjustment is not null) border.SetAttributeValue(w + adjustment, "80");
+        }
+    }
+
     public static void DocxAutomaticColorPaintsSupportedShadingOwnershipInBothModes()
     {
         using var oracle = JsonDocument.Parse(File.ReadAllText(Path.Combine(Cases, "office.json")));
