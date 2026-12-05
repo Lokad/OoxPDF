@@ -17,6 +17,7 @@ internal sealed record DocxLayout(
     IReadOnlyDictionary<int, double> FooterContentTopByPage)
 {
     internal bool UsesSourceOwnedFootnoteReserve { get; init; }
+    internal bool AdmittedLegacyParagraphFrames { get; init; }
 
     internal (double Header, double Footer) GetBodyStaticClearances(int pageIndex)
     {

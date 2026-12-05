@@ -55,6 +55,7 @@ internal sealed record DocxFloatingDrawing(
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
     public IReadOnlyList<DocxBodyElement> TextBoxBodyElements { get; init; } = [];
     public bool UsesTextBoxShapeAutoFit { get; init; }
+    public bool IsLegacyParagraphFrame { get; init; }
     public (RgbColor Color, double Alpha)? TextBoxBackingFill { get; init; }
     // SourceBlockIndex identifies the authored source. Layout uses the block
     // published after filtering, splitting and joining.
@@ -99,6 +100,13 @@ internal abstract record DocxBodyElement
 }
 
 internal sealed record DocxParagraphElement(DocxParagraph Paragraph) : DocxBodyElement;
+
+internal sealed record DocxFramedParagraphSlot : DocxBodyElement
+{
+    public static DocxFramedParagraphSlot Instance { get; } = new();
+}
+
+internal sealed record DocxLegacyParagraphFrame(int FirstMemberBlock, int MemberCount, DocxFloatingDrawing Drawing);
 
 internal sealed record DocxTableElement(DocxTable Table) : DocxBodyElement;
 

@@ -1315,6 +1315,145 @@ internal static class DocxGlyphlessAnchorTests
                 """, TestFixtures.CreateRgbPng(1, 1, [255, 0, 0]));
     }
 
+    public static void DocxGroupedLegacyTextFrameWrapsAtFollowingParagraph()
+    {
+        const string frame = """
+            <w:framePr w:w="3000" w:hSpace="283" w:wrap="around"
+                       w:vAnchor="text" w:hAnchor="margin" w:xAlign="right" w:y="0"/>
+            """;
+        const string following = "AnchorFirst this is the ordinary paragraph with room for all words before AnchorLast";
+        string prefix = Paragraph("BeforeFrame");
+        string group = Paragraph("FrameAlpha", frame) + Paragraph("FrameBeta", frame);
+        const string exactLine = """<w:spacing w:after="0" w:line="400" w:lineRule="exact"/>""";
+        string filler = string.Concat(Enumerable.Range(1, 8).Select(i => Paragraph($"Filler {i}", exactLine)));
+        const string longAlpha = "FrameAlpha frames preserve these separate words across the lines of the tall frame AlphaEnd";
+        const string longBeta = "FrameBeta the second group paragraph also needs several more lines before BetaEnd";
+        const string compressed = """<w:spacing w:after="0" w:line="20" w:lineRule="exact"/>""";
+        const string largeGlyphs = """<w:rPr><w:sz w:val="48"/></w:rPr>""";
+        const string table = """
+            <w:tbl>
+              <w:tblPr><w:tblW w:w="10800" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+              <w:tblGrid><w:gridCol w:w="5400"/><w:gridCol w:w="5400"/></w:tblGrid>
+              <w:tr>
+                <w:tc><w:tcPr><w:tcW w:w="5400" w:type="dxa"/></w:tcPr>
+                  <w:p><w:r><w:t>Left cell</w:t></w:r></w:p>
+                </w:tc>
+                <w:tc><w:tcPr><w:tcW w:w="5400" w:type="dxa"/></w:tcPr>
+                  <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>Right cell</w:t></w:r></w:p>
+                </w:tc>
+              </w:tr>
+            </w:tbl>
+            """;
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage[] pages = RenderBody(prefix + group + Paragraph(following), 15840, mode, geometry);
+            TestAssert.Equal(1, pages.Length);
+            CheckAlignedGroup(pages, expectedPage: 1);
+            var first = FindLabel(pages, "AnchorFirst");
+            var last = FindLabel(pages, "AnchorLast");
+            TestAssert.True(first.Y - last.Y > 6d, "The following paragraph must wrap beside the group.");
+
+            var unframed = RenderBody(prefix + Paragraph("FrameAlpha") + Paragraph("FrameBeta") + Paragraph(following),
+                15840, mode, geometry);
+            TestAssert.Equal(FindLabel(unframed, "AnchorFirst").Y, FindLabel(unframed, "AnchorLast").Y);
+
+            var nextPage = RenderBody(prefix + group + Paragraph(following, "<w:pageBreakBefore/>"),
+                15840, mode, geometry);
+            TestAssert.Equal(2, nextPage.Length);
+            TestAssert.Equal(1, FindLabel(nextPage, "BeforeFrame").Page);
+            CheckAlignedGroup(nextPage, expectedPage: 2);
+
+            string bottomAnchor = Paragraph("BottomAnchor");
+            var shortPage = RenderBody(filler + bottomAnchor, 5200, mode, geometry);
+            var nearBottom = FindLabel(shortPage, "BottomAnchor");
+            TestAssert.True(nearBottom.Page == 1 && nearBottom.Y < 65d,
+                "The short following paragraph must fit near the bottom of the first page.");
+            var fallback = RenderBody(filler + Paragraph(longAlpha, frame) + Paragraph(longBeta, frame) + bottomAnchor,
+                5200, mode, geometry);
+            var unframedBottom = RenderBody(filler + Paragraph(longAlpha) + Paragraph(longBeta) + bottomAnchor,
+                5200, mode, geometry);
+            TestAssert.Equal(unframedBottom.Length, fallback.Length);
+            foreach (string label in new[] { "FrameAlpha", "AlphaEnd", "FrameBeta", "BetaEnd", "BottomAnchor" })
+                TestAssert.Equal(FindLabel(unframedBottom, label), FindLabel(fallback, label));
+
+            string shortOwner = Paragraph("ShortOwner");
+            CheckOrdinaryFallback(
+                Paragraph("LargeGlyphs", frame + compressed, largeGlyphs) + Paragraph("FrameBeta", frame) + shortOwner,
+                Paragraph("LargeGlyphs", compressed, largeGlyphs) + Paragraph("FrameBeta") + shortOwner,
+                mode, geometry, "LargeGlyphs", "FrameBeta", "ShortOwner");
+            var adjacentTable = RenderBody(prefix + Paragraph(longAlpha, frame) + Paragraph(longBeta, frame) + shortOwner + table,
+                15840, mode, geometry);
+            TestAssert.Equal(1, adjacentTable.Length);
+            var tableOwner = FindLabel(adjacentTable, "ShortOwner");
+            var firstFrameLabel = FindLabel(adjacentTable, "FrameAlpha");
+            var lastFrameLabel = FindLabel(adjacentTable, "BetaEnd");
+            var rightCell = FindLabel(adjacentTable, "Right cell");
+            TestAssert.True(firstFrameLabel.X - tableOwner.X > 180d && rightCell.Y < lastFrameLabel.Y - 6d,
+                "A full-width table clears the admitted frame and keeps its right-cell text visible.");
+            CheckOrdinaryFallback(
+                Paragraph("FrameAlpha", frame) + Paragraph("FrameBeta", frame.Replace("3000", "2800", StringComparison.Ordinal)) + shortOwner,
+                Paragraph("FrameAlpha") + Paragraph("FrameBeta") + shortOwner,
+                mode, geometry, "FrameAlpha", "FrameBeta", "ShortOwner");
+        }
+
+        void CheckOrdinaryFallback(string framed, string ordinary, OoxPdfDocxMarkupMode mode,
+            OoxPdfDocxMarkupGeometryMode geometry, params string[] labels)
+        {
+            PdfPage[] expected = RenderBody(prefix + ordinary, 15840, mode, geometry);
+            PdfPage[] actual = RenderBody(prefix + framed, 15840, mode, geometry);
+            TestAssert.Equal(expected.Length, actual.Length);
+            for (int page = 0; page < expected.Length; page++)
+                TestAssert.Equal(expected[page].Content, actual[page].Content);
+            foreach (string label in labels)
+                TestAssert.Equal(FindLabel(expected, label), FindLabel(actual, label));
+        }
+
+        static void CheckAlignedGroup(PdfPage[] pages, int expectedPage)
+        {
+            var alpha = FindLabel(pages, "FrameAlpha");
+            var beta = FindLabel(pages, "FrameBeta");
+            var body = FindLabel(pages, "AnchorFirst");
+            TestAssert.Equal(expectedPage, alpha.Page);
+            TestAssert.Equal(expectedPage, beta.Page);
+            TestAssert.Equal(expectedPage, body.Page);
+            TestAssert.True(alpha.X - body.X > 180d && Math.Abs(alpha.X - beta.X) < 1d,
+                "Both paragraphs must use the same frame at the right margin.");
+            TestAssert.True(Math.Abs(alpha.Y - body.Y) < 2d && alpha.Y - beta.Y > 6d,
+                "The first frame line must align with the following body's first baseline, and the second must follow inside the frame.");
+        }
+
+        static (int Page, double X, double Y) FindLabel(PdfPage[] pages, string label) =>
+            pages.SelectMany((page, index) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                    .Where(show => show.Text.Contains(label, StringComparison.Ordinal))
+                    .Select(show => (Page: index + 1, show.X, show.Y)))
+                .Single();
+
+        PdfPage[] RenderBody(string body, int height, OoxPdfDocxMarkupMode mode, OoxPdfDocxMarkupGeometryMode geometry)
+        {
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/document.xml"] = $"""
+                    <w:document xmlns:w="{OoxNamespaces.WordprocessingNamespace}"><w:body>
+                      {body}
+                      <w:sectPr><w:pgSz w:w="12240" w:h="{height}"/>
+                        <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/>
+                      </w:sectPr>
+                    </w:body></w:document>
+                    """
+            });
+            using var package = OoxPackage.Open(input, default);
+            var document = new DocxReader().Read(package, null, default, mode);
+            return new DocxRenderer(resolver, mode, geometry).RenderPagesAsync(document, null, default)
+                .ToBlockingEnumerable().ToArray();
+        }
+
+        static string Paragraph(string text, string properties = "", string runProperties = "") =>
+            $"""<w:p><w:pPr>{properties}</w:pPr><w:r>{runProperties}<w:t>{text}</w:t></w:r></w:p>""";
+    }
+
     public static void DocxFloatingWrapClearsTableWhenPictureReachesBottomMargin()
     {
         string[] labels = ["Merged source Alpha.", "Merged source Beta.", "Merged source Gamma.", "Merged source Delta.",

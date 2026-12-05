@@ -81,7 +81,7 @@ internal sealed partial class DocxReader
             Dictionary<XElement, int>? floatingBlocks = TagParagraphDrawingOwners(document, cellOnly: true,
                 ref taggedDrawingOwners, cancellationToken) ? new(ReferenceEqualityComparer.Instance) : null;
             bookmarkPrecedenceOwner = DocxSourceXml.MarkMainStoryBookmarkPrecedence(document, cancellationToken);
-            var (bodyElements, terminalSectionProperties, framedPictures) = ReadBodyElements(document, styles, numbering, package, relationships, settings, documentSettings,
+            var (bodyElements, terminalSectionProperties, framedPictures, legacyParagraphFrames) = ReadBodyElements(document, styles, numbering, package, relationships, settings, documentSettings,
                 revisionFilteringMarkupMode, cancellationToken, storyCache, floatingBlocks,
                 projectCommentSelections: markupMode == OoxPdfDocxMarkupMode.AllMarkup && markupContext.DrawsCommentMarkers &&
                     commentAnchorInventory.PackageAnchorIds.Count > 0);
@@ -189,6 +189,7 @@ internal sealed partial class DocxReader
                 footers,
                 bodyElements)
             {
+                LegacyParagraphFrames = legacyParagraphFrames,
                 FontCatalog = fontCatalog,
                 MainPartName = documentPart.Name,
                 ReportedUnsupportedFloatingDrawing = reportedUnsupportedFloatingDrawing,

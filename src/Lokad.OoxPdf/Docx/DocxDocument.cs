@@ -36,6 +36,7 @@ internal sealed record DocxDocument(
     public OoxPdfDocxMarkupMode MarkupMode { get; init; } = OoxPdfDocxMarkupMode.Final;
     public DocxSectionBreakElement? FinalSectionBreak { get; init; }
     public DocxParagraph? EmptyFinalSectionParagraph { get; init; }
+    internal IReadOnlyList<DocxLegacyParagraphFrame> LegacyParagraphFrames { get; init; } = [];
     public IReadOnlyList<DocxParagraph> Paragraphs => DocxBlockTraversal.EnumerateDirectParagraphs(BodyElements).ToArray();
     public IReadOnlyList<DocxTable> Tables => DocxBlockTraversal.EnumerateBodyTables(BodyElements).ToArray();
 

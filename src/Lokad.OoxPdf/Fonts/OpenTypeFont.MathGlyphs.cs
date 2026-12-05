@@ -29,6 +29,9 @@ internal sealed partial class OpenTypeFont
         return bounds.XMin <= bounds.XMax && bounds.YMin <= bounds.YMax;
     }
 
+    internal bool IsEmptyTrueTypeGlyph(ushort glyph) =>
+        TryGetGlyphTableRange(glyph, out _, out int length) && length == 0;
+
     public bool TryGetMathItalicCorrection(ushort glyph, out short correction)
     {
         correction = 0;

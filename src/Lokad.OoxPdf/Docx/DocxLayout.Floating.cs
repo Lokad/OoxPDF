@@ -1295,12 +1295,17 @@ internal sealed partial class DocxLayoutEngine
         }
         DocxAnchorPlacement horizontalPlacement = ResolveHorizontalPlacement(horizontalReference, extentWidth,
             horizontalAlign, horizontalOffset);
+        DocxRelatedStoryLayout? textBoxLayout = measuredTextBox ?? CreateFloatingTextBoxLayout(
+            anchorPageIndex is { } index ? anchorPage?.GetPageNumber(index + 1) ?? new DocxPageNumber(index + 1) : null);
+        if (drawing.IsLegacyParagraphFrame && textBoxLayout is { ContentHeight: > 0d } legacyFrame)
+        {
+            var (_, topInset, _, bottomInset) = ResolveTextBoxContentInsets(drawing);
+            extentHeight = legacyFrame.ContentHeight + topInset + bottomInset;
+        }
         DocxAnchorPlacement verticalPlacement = ResolveVerticalPlacement(verticalReference, extentHeight,
             verticalAlign, verticalOffset);
         double? placedX = horizontalPlacement.Position;
         double? placedTop = verticalPlacement.Position;
-        DocxRelatedStoryLayout? textBoxLayout = measuredTextBox ?? CreateFloatingTextBoxLayout(
-            anchorPageIndex is { } index ? anchorPage?.GetPageNumber(index + 1) ?? new DocxPageNumber(index + 1) : null);
         bool shrinkCellBox = isSquareCellShapeAutoFit && drawing.TextBoxBackingFill is { Alpha: 1d } &&
             drawing.TextBoxBodyElements is [DocxParagraphElement { Paragraph: {
                 Images.Count: 0, InlineTextBoxes.Count: 0, Equations.Count: 0, DrawingOwners.Count: 0 } }] &&

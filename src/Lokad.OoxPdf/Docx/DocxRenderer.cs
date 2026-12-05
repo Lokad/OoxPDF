@@ -396,16 +396,20 @@ internal sealed partial class DocxRenderer
 
     private static async ValueTask<(DocxDocument Document, DocxFontResources FontResources, DocxLayout Layout)> PreparePageNumberedLayoutAsync(
         DocxDocument document, IFontResolver resolver, DocxMarkupContext context, OoxPdfDocxMarkupGeometryMode geometry,
-        Action<OoxPdfDiagnostic>? diagnostics, CancellationToken cancellationToken)
+        Action<OoxPdfDiagnostic>? diagnostics, CancellationToken cancellationToken,
+        Dictionary<(string StableId, int FaceIndex), OpenTypeFont?>? retainedFontPrograms = null)
     {
         document = DocxFinalSectionParagraph.Materialize(document, cancellationToken,
             geometry == OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup ? context.WordCompatiblePrintScale : 1d);
+        DocxDocument original = document;
+        if (context.WordCompatiblePrintScale == 1d && document.LegacyParagraphFrames.Count != 0)
+            document = ProjectLegacyParagraphFrames(document, cancellationToken);
         List<OoxPdfDiagnostic>? messages = diagnostics is null ? null : [];
         // Source identities/face indices retain immutable programs throughout
         // this preparation. Changed numbering/kerning needs new subsets; a count
         // retry can retain unchanged preparation. Ownership ends with
         // this conversion; nothing is shared across converters or resolvers.
-        var fontCache = new Dictionary<(string StableId, int FaceIndex), OpenTypeFont?>();
+        var fontCache = retainedFontPrograms ?? new Dictionary<(string StableId, int FaceIndex), OpenTypeFont?>();
         var first = await PrepareNoteAdjustedLayoutAsync(document, resolver, context, geometry, messages is null ? null : messages.Add, cancellationToken,
             fontCache).ConfigureAwait(false);
         if (first.FontResources.DeferredPageCountEquations.Count != 0 ||
@@ -449,6 +453,12 @@ internal sealed partial class DocxRenderer
                 }
             }
         }
+        // A failed wrap admission leaves the originally parsed paragraphs available.
+        // Retry ordinary flow once before diagnostics or any pages are published.
+        if (!ReferenceEquals(document, original) && !first.Layout.AdmittedLegacyParagraphFrames)
+            return await PreparePageNumberedLayoutAsync(original with { LegacyParagraphFrames = [] }, resolver,
+                context, geometry, diagnostics, cancellationToken, fontCache).ConfigureAwait(false);
+
         if (diagnostics is not null && messages is not null)
             // Bounded font/layout retries may repeat the same preparation
             // warning. Preserve distinct source/page diagnostics in first order.
@@ -655,8 +665,12 @@ internal sealed partial class DocxRenderer
                     !CellWrapsMatchPlacedDrawings(first.FloatingDrawings, displaced.FloatingDrawings, clearances, cancellationToken))
                     return null;
                 if (bands is null) return displaced;
-                return WrapBandsMatchPlacedPages(displaced, markupContext, bands, cancellationToken)
-                    ? KeepAdmittedWrapFrames(reference, displaced, drawings, cancellationToken) : null;
+                if (!WrapBandsMatchPlacedPages(displaced, markupContext, bands, cancellationToken) ||
+                    KeepAdmittedWrapFrames(reference, displaced, drawings, cancellationToken) is not { } wrapped)
+                    return null;
+                return document.LegacyParagraphFrames.Count == 0 ? wrapped :
+                    wrapped with { AdmittedLegacyParagraphFrames = AllLegacyParagraphFramesAdmitted(document, wrapped,
+                        drawings, fontResources, markupContext, cancellationToken) };
             }
         }
 
@@ -734,9 +748,10 @@ internal sealed partial class DocxRenderer
                 verticalReference is "topmargin" or "bottommargin" && source.WrapKind == DocxFloatingWrapKind.TopAndBottom &&
                 drawing.VerticalPlacementSource == DocxAnchorPlacementSource.Offset &&
                 source.VerticalOffsetFraction is null && !source.NeedsSourcePosition;
+            bool usesOwnedParagraphFrame = source.IsLegacyParagraphFrame && CanFitLegacyParagraphFrame(layout, drawing, cancellationToken);
             if (source.WrapKind != DocxFloatingWrapKind.TopAndBottom && side is null ||
                 !source.HasBodyParagraphOwner(document.BodyElements) ||
-                (!usesFixedVerticalFrame && !(UsesSourceLine(drawing) && drawing.SourcePositionLine is not null)) ||
+                (!usesFixedVerticalFrame && !usesOwnedParagraphFrame && !(UsesSourceLine(drawing) && drawing.SourcePositionLine is not null)) ||
                 drawing.AnchorPageIndex is not int pageIndex || drawing.WrapExclusionTop is not double top ||
                 drawing.WrapExclusionHeight is not double height || height <= 0d || drawing.WrapExclusionX is not double x ||
                 drawing.WrapExclusionWidth is not double width || width <= 0d)

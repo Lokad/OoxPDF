@@ -1,0 +1,120 @@
+using Lokad.OoxPdf.Pdf;
+
+namespace Lokad.OoxPdf.Docx;
+
+internal sealed partial class DocxRenderer
+{
+    private static DocxDocument ProjectLegacyParagraphFrames(DocxDocument document, CancellationToken token)
+    {
+        DocxBodyElement[]? body = null;
+        List<DocxFloatingDrawing>? drawings = null;
+        List<DocxLegacyParagraphFrame>? selected = null;
+        foreach (var group in document.LegacyParagraphFrames)
+        {
+            token.ThrowIfCancellationRequested();
+            // A preceding keep chain can own the original members. Retain its
+            // flow until a frame placement rule also accounts for that chain.
+            if (group.FirstMemberBlock > 0 && document.BodyElements[group.FirstMemberBlock - 1] is
+                DocxParagraphElement { Paragraph.KeepRules.KeepNext: true }) continue;
+
+            body ??= document.BodyElements.ToArray();
+            drawings ??= [.. document.FloatingDrawings];
+            selected ??= [];
+            var members = new DocxBodyElement[group.MemberCount];
+            Array.Copy(body, group.FirstMemberBlock, members, 0, group.MemberCount);
+            // Leave the source slots in place for drawings, sections and links.
+            Array.Fill(body, DocxFramedParagraphSlot.Instance, group.FirstMemberBlock, group.MemberCount);
+            drawings.Add(group.Drawing with { TextBoxBodyElements = members });
+            selected.Add(group);
+        }
+        return body is null ? document : document with
+        {
+            BodyElements = body, FloatingDrawings = drawings!, LegacyParagraphFrames = selected!
+        };
+    }
+
+    private static bool AllLegacyParagraphFramesAdmitted(DocxDocument document, DocxLayout layout,
+        IReadOnlyList<(int Index, bool WrapsOwnLine)> wrapped, DocxFontResources fonts, DocxMarkupContext context,
+        CancellationToken token)
+    {
+        int admitted = 0;
+        foreach (var (index, _) in wrapped)
+        {
+            token.ThrowIfCancellationRequested();
+            var drawing = layout.FloatingDrawings[index];
+            if (!drawing.Drawing.IsLegacyParagraphFrame) continue;
+            if (!CanFitLegacyParagraphFrame(layout, drawing, token) ||
+                !LegacyFrameTextFitsViewport(layout, drawing, fonts, context, token)) return false;
+            admitted++;
+        }
+        return admitted == document.LegacyParagraphFrames.Count;
+    }
+
+    private static bool CanFitLegacyParagraphFrame(DocxLayout layout, DocxFloatingDrawingLayout drawing, CancellationToken token)
+    {
+        if (drawing is not { AnchorPageIndex: int pageIndex, AnchorTextLine: not null,
+            PlacedX: double left, PlacedTop: double top, ExtentWidthPoints: double width,
+            ExtentHeightPoints: double height, TextBoxLayout: { HasResolvedCounterInputs: true, TextLines.Count: > 0 } story } ||
+            !double.IsFinite(left + top + width + height) || width <= 0d || height <= 0d)
+            return false;
+
+        var page = layout.Pages[pageIndex];
+        var (header, footer) = layout.GetBodyStaticClearances(pageIndex);
+        double bottom = top - height;
+        if (left < 0d || left + width > page.Width || top > page.Height - page.MarginTop - header + .000001d ||
+            bottom < page.MarginBottom + footer - .000001d)
+            return false;
+
+        foreach (var note in page.PlacedRelatedStories)
+        {
+            token.ThrowIfCancellationRequested();
+            if (note.StoryLayout.Story.Kind == DocxRelatedStoryKind.Footnote && bottom < note.TopY &&
+                left < note.X + note.Width && left + width > note.X) return false;
+        }
+
+        var (leftInset, _, rightInset, _) = DocxLayoutEngine.ResolveTextBoxContentInsets(drawing.Drawing);
+        double contentWidth = width - leftInset - rightInset;
+        foreach (var line in story.TextLines)
+        {
+            token.ThrowIfCancellationRequested();
+            if (line.X < -.000001d || line.X + line.Width > contentWidth + .000001d) return false;
+        }
+        return true;
+    }
+
+    private static bool LegacyFrameTextFitsViewport(DocxLayout layout, DocxFloatingDrawingLayout drawing,
+        DocxFontResources fonts, DocxMarkupContext context, CancellationToken token)
+    {
+        int index = drawing.AnchorPageIndex!.Value;
+        var page = layout.Pages[index];
+        var paintFrame = ResolveFloatingTextBoxPaintFrame(drawing.Drawing, drawing.PlacedX!.Value, drawing.PlacedTop!.Value,
+            drawing.ExtentWidthPoints!.Value, drawing.ExtentHeightPoints!.Value, context, page.Height);
+        PdfRectangle clip = ResolveWrittenRectangle(paintFrame.Clip);
+        bool useWordCompatible = UsesWordCompatibleAllMarkupTextProfile(context);
+        foreach (var source in drawing.TextBoxLayout!.TextLines)
+        {
+            var line = paintFrame.PlaceLine(source);
+            var segments = CreateTextEmissionSegments(line, fonts, page.GetPageNumber(index + 1), layout.Pages.Count,
+                1d, 0d, 0d, useWordCompatible, token);
+            foreach (var segment in segments)
+            {
+                token.ThrowIfCancellationRequested();
+                if (segment.IsTerminalLineSpace || string.IsNullOrWhiteSpace(segment.Text)) continue;
+                if (segment.Resource is not { Embedded: { } embedded }) return false;
+
+                // Exact-height line slots and italic bearings can extend beyond
+                // the measured advance. Probe the actual PDF glyph placements.
+                var plan = DocxTextEmissionPlanner.CreateForEmissionSegment(segment);
+                bool clipped = false;
+                var observe = ObserveGlyphInk(embedded, segment, plan, token, paint => clipped =
+                    paint is not { } ink || ink.X < clip.X || ink.X + ink.Width > clip.X + clip.Width ||
+                    ink.Y < clip.Y || ink.Y + ink.Height > clip.Y + clip.Height);
+                embedded.EncodeGlyphText(SubstituteUncoveredGlyphs(embedded, segment.Text), plan.PositioningCharacterSpacing,
+                    plan.PdfFontSize, forcePositioningArray: true, kerningEnabled: plan.PairKerningEnabled,
+                    nominalAdvanceFontSize: plan.NominalAdvanceFontSize, stopObservingGlyphs: observe);
+                if (clipped) return false;
+            }
+        }
+        return true;
+    }
+}

@@ -409,32 +409,11 @@ internal sealed partial class DocxRenderer
         public Func<ushort, double, int, bool>? CreateGlyphProbe(PdfEmbeddedFont embedded, DocxTextEmissionSegment segment,
             DocxTextEmissionPlan plan, CancellationToken token)
         {
-            if (HasOffPageGlyph || segment.IsTerminalLineSpace) return null;
-            OpenTypeFont font = embedded.Font;
-            double size = WrittenPoint(plan.PdfFontSize);
-            if (size <= 0d || font.UnitsPerEm == 0) return null;
-            double scale = size / font.UnitsPerEm;
-            double x = WrittenPoint(segment.X), y = WrittenPoint(segment.BaselineY);
-            double boldShift = segment.SyntheticBold ? WrittenPoint(segment.X + SyntheticBoldTextShiftPoints) - x : 0d;
-            double shear = segment.SyntheticItalic ? PdfGraphicsBuilder.SyntheticItalicShear : 0d;
-            double spacing = double.Parse(PdfGraphicsBuilder.FormatGlyphCharacterSpacing(plan.PdfCharacterSpacing),
-                CultureInfo.InvariantCulture);
+            if (HasOffPageGlyph || segment.IsTerminalLineSpace || WrittenPoint(plan.PdfFontSize) <= 0d ||
+                embedded.Font.UnitsPerEm == 0) return null;
 
-            return (glyph, advance, index) =>
-            {
-                token.ThrowIfCancellationRequested();
-                if (!font.TryGetGlyphBounds(glyph, out var bounds) ||
-                    bounds.XMin >= bounds.XMax || bounds.YMin >= bounds.YMax) return false;
-                double origin = x + advance * size / 1000d + index * spacing;
-                // Include both draws of synthetic bold and the transformed
-                // outline box for synthetic italic.
-                double left = origin + (bounds.XMin + shear * bounds.YMin) * scale;
-                double right = origin + (bounds.XMax + shear * bounds.YMax) * scale + boldShift;
-                double bottom = y + bounds.YMin * scale;
-                HasOffPageGlyph = IsPaintWhollyOutsidePaperHorizontally(
-                    new(left, bottom, right - left, (bounds.YMax - bounds.YMin) * scale), cell, page);
-                return HasOffPageGlyph;
-            };
+            return ObserveGlyphInk(embedded, segment, plan, token, paint => HasOffPageGlyph =
+                paint is { } bounds && IsPaintWhollyOutsidePaperHorizontally(bounds, cell, page));
         }
     }
 

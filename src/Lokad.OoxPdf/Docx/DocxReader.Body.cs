@@ -12,7 +12,7 @@ namespace Lokad.OoxPdf.Docx;
 internal sealed partial class DocxReader
 {
     private static (IReadOnlyList<DocxBodyElement> Elements, XElement? TerminalSectionProperties,
-        Dictionary<XElement, DocxFloatingDrawing>? FramedPictures) ReadBodyElements(
+        Dictionary<XElement, DocxFloatingDrawing>? FramedPictures, IReadOnlyList<DocxLegacyParagraphFrame> LegacyParagraphFrames) ReadBodyElements(
         XDocument document,
         DocxStyleSet styles,
         DocxNumberingSet numbering,
@@ -46,6 +46,8 @@ internal sealed partial class DocxReader
 
         var elements = new List<DocxBodyElement>();
         Dictionary<XElement, DocxFloatingDrawing>? framedPictures = null;
+        List<DocxLegacyParagraphFrame>? legacyParagraphFrames = null;
+        PendingLegacyParagraphFrame? pendingLegacyFrame = null;
         XElement? lastSectionProperties = null;
         var flowFields = new List<DocxComplexFieldState>();
         var comments = projectCommentSelections ? new DocxCommentProjection(elements) : null;
@@ -217,6 +219,8 @@ internal sealed partial class DocxReader
                 bool canPlaceFramedPicture = paragraphProperties?.Element(WordprocessingNamespace + "framePr") is not null &&
                     flowFields.Count == 0 && inheritedRevision is null &&
                     FindMergePredecessor(elements, mergeDeletedMarks) is null;
+                bool canTrackLegacyFrame = (canPlaceFramedPicture || pendingLegacyFrame is not null) &&
+                    comments is null && inheritedRevision is null && flowFields.Count == 0;
                 DocxParagraph? paragraph = ReadParagraph(element, styles, numbering, numberingCounters, package, relationships, tableCellStyle: null, inlineReferenceCounters: inlineReferenceCounters, documentSettings: documentSettings, inheritedRevision: inheritedRevision, markupMode: markupMode, cancellationToken: cancellationToken,
                     leadingBookmarks: leadingBookmarks, flowFields: flowFields, retainUnmatchedCommentStarts: projectCommentSelections,
                     leadingInlineCommentBoundaries: inlineCommentBoundaries);
@@ -246,6 +250,9 @@ internal sealed partial class DocxReader
                     if (framedPicture is not null)
                         (framedPictures ??= new(ReferenceEqualityComparer.Instance)).Add(framedInline!,
                             framedPicture with { LayoutBlockIndex = blockIndex });
+                    if (canTrackLegacyFrame && framedPicture is null && flowFields.Count == 0)
+                        TrackLegacyParagraphFrame(element, paragraph, blockIndex, ref pendingLegacyFrame,
+                            ref legacyParagraphFrames, cancellationToken);
                 }
 
                 AppendSectionBreak(paragraphProperties, inheritedRevision, element);
@@ -271,7 +278,8 @@ internal sealed partial class DocxReader
 
         comments?.FinishGroup(cancellationToken);
         AddImplicitTerminalTableParagraph(elements);
-        return (elements, elements.LastOrDefault() is DocxSectionBreakElement ? lastSectionProperties : null, framedPictures);
+        return (elements, elements.LastOrDefault() is DocxSectionBreakElement ? lastSectionProperties : null,
+            framedPictures, legacyParagraphFrames ?? []);
 
         void AppendSectionBreak(XElement? paragraphProperties, DocxRevisionInfo? revision, XElement? carrier = null)
         {
@@ -333,7 +341,7 @@ internal sealed partial class DocxReader
             ReadToken(frame, "wrap") != "notBeside" ||
             (frame.Attribute(WordprocessingNamespace + "hSpace") is not null && ReadFrameTwips(frame, "hSpace") is not >= 0) ||
             (frame.Attribute(WordprocessingNamespace + "vSpace") is not null && ReadFrameTwips(frame, "vSpace") != 0) ||
-            SharesFrame(AdjacentElement(source, previous: true)) || SharesFrame(AdjacentElement(source, previous: false)))
+                SharesFrame(AdjacentSourceElement(source, previous: true)) || SharesFrame(AdjacentSourceElement(source, previous: false)))
             return null;
 
         XElement? payload = pictureInline.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData");
@@ -377,23 +385,6 @@ internal sealed partial class DocxReader
             return (otherX is null || otherX == x) && (otherY is null || otherY == y);
         }
 
-        static XElement? AdjacentElement(XElement element, bool previous)
-        {
-            for (XNode? node = previous ? element.PreviousNode : element.NextNode;
-                node is not null; node = previous ? node.PreviousNode : node.NextNode)
-                if (node is XElement sibling) return sibling;
-            return null;
-        }
-
-        static string? ReadToken(XElement element, string name) =>
-            OoxXml.TrimXmlToken((string?)element.Attribute(WordprocessingNamespace + name));
-
-        static int? ReadFrameTwips(XElement element, string name) =>
-            int.TryParse(ReadToken(element, name), NumberStyles.Integer, CultureInfo.InvariantCulture, out int twips) ? twips : null;
-
-        static string ToOffsetEmus(int twips) =>
-            (twips * (long)(OoxUnits.EmusPerInch / (OoxUnits.PointsPerInch * OoxUnits.TwipsPerPoint)))
-                .ToString(CultureInfo.InvariantCulture);
     }
 
     private static void BindFloatingDrawingBlocks(XElement source, IReadOnlyList<DocxRevisionScopedElement>? tableFragments,

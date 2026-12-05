@@ -36,6 +36,32 @@ internal sealed partial class DocxRenderer
         }
     }
 
+    private static Func<ushort, double, int, bool> ObserveGlyphInk(PdfEmbeddedFont embedded,
+        DocxTextEmissionSegment segment, DocxTextEmissionPlan plan, CancellationToken token, Func<PdfRectangle?, bool> observe)
+    {
+        OpenTypeFont font = embedded.Font;
+        double size = WrittenPoint(plan.PdfFontSize);
+        double scale = size / font.UnitsPerEm;
+        double x = WrittenPoint(segment.X), y = WrittenPoint(segment.BaselineY);
+        double boldShift = segment.SyntheticBold ? WrittenPoint(segment.X + SyntheticBoldTextShiftPoints) - x : 0d;
+        double shear = segment.SyntheticItalic ? PdfGraphicsBuilder.SyntheticItalicShear : 0d;
+        double spacing = double.Parse(PdfGraphicsBuilder.FormatGlyphCharacterSpacing(plan.PdfCharacterSpacing),
+            CultureInfo.InvariantCulture);
+
+        return (glyph, advance, index) =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (!font.TryGetGlyphBounds(glyph, out var bounds))
+                return !font.IsEmptyTrueTypeGlyph(glyph) && observe(null);
+            if (bounds.XMin >= bounds.XMax || bounds.YMin >= bounds.YMax) return false;
+            double origin = x + advance * size / 1000d + index * spacing;
+            double left = origin + (bounds.XMin + shear * bounds.YMin) * scale;
+            double right = origin + (bounds.XMax + shear * bounds.YMax) * scale + boldShift;
+            double bottom = y + bounds.YMin * scale;
+            return observe(new PdfRectangle(left, bottom, right - left, (bounds.YMax - bounds.YMin) * scale));
+        };
+    }
+
     // Preparation reports missing glyphs once per family. The subset carries
     // a question mark when the face provides one and a covered run needs it.
     private static string SubstituteUncoveredGlyphs(PdfEmbeddedFont embedded, string text)
