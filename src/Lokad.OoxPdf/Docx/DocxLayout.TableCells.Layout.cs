@@ -23,13 +23,16 @@ internal sealed partial class DocxLayoutEngine
         // A nested percentage track can clip an authored picture that fits in
         // the parent cell. The track does not scale its paint or row advance.
         if (context.ParentCellContentWidth is { } parentWidth && authoredWidth <= parentWidth &&
-            image.SourceRunIndex >= 0 && paragraph is { Images.Count: 1, InlineTextBoxes.Count: 0,
-                Equations.Count: 0, InlineReferences.Count: 0, ListLabel: null } &&
-            paragraph.Runs.All(run => run.Text.Length == 0 && run.FieldKind is null))
+            IsStandaloneAuthoredCellPicture(paragraph, image))
             return (authoredWidth, image.HeightPoints * scale);
 
         return ResolveInlineImageSize(image, availableWidth, scale);
     }
+
+    private static bool IsStandaloneAuthoredCellPicture(DocxParagraph paragraph, DocxInlineImage image) =>
+        image.SourceRunIndex >= 0 && paragraph is { Images.Count: 1, InlineTextBoxes.Count: 0,
+            Equations.Count: 0, InlineReferences.Count: 0, ListLabel: null } &&
+        paragraph.Runs.All(run => run.Text.Length == 0 && run.FieldKind is null);
 
     // R16: small immutable cell-layout environment shared by the cell measure and
     // layout passes. Metrics (width-independent scales), dynamic field state (page
@@ -47,7 +50,8 @@ internal sealed partial class DocxLayoutEngine
         DocxTableCellTextLinesMemo? CellMemo,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? MathEquations = null,
         CancellationToken CancellationToken = default,
-        double? ParentCellContentWidth = null);
+        double? ParentCellContentWidth = null,
+        bool FitsNestedPictures = false);
 
     // Word hangs the full top-border width above cell content (border probes 2026-09-06: top-term deltas 0.96/1.08/0.58 vs widths 1.0/1.0/0.5); horizontal edges keep the half-width content inset.
     // W6-a1: fixed table geometry joins scaled space; fixedScale reuses the layout
@@ -110,7 +114,8 @@ internal sealed partial class DocxLayoutEngine
         double paragraphSpacingScale,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         CancellationToken cancellationToken = default,
-        double? parentCellContentWidth = null)
+        double? parentCellContentWidth = null,
+        bool fitsNestedPictures = false)
     {
         var measureContext = new DocxTableCellLayoutContext(
             TextMeasurer: textMeasurer,
@@ -121,7 +126,8 @@ internal sealed partial class DocxLayoutEngine
             CellMemo: null,
             MathEquations: mathEquations,
             CancellationToken: cancellationToken,
-            ParentCellContentWidth: parentCellContentWidth);
+            ParentCellContentWidth: parentCellContentWidth,
+            FitsNestedPictures: fitsNestedPictures);
         IReadOnlyList<DocxBodyElement> bodyElements = DocxTableCellContent.GetBodyElements(cell);
         var hiddenMark = DocxTableCellContent.GetHiddenEndCellMark(cell, bodyElements, cancellationToken);
         double paddingTop = rowTopPadding ?? ResolveTableCellVerticalPadding(cell.Margins.TopPoints, paragraphSpacingScale);
@@ -381,7 +387,8 @@ internal sealed partial class DocxLayoutEngine
             mathEquations: context.MathEquations,
             cancellationToken: context.CancellationToken,
             anchorAuthoredCellText: false,
-            isNestedInCell: true);
+            isNestedInCell: true,
+            fitStandalonePictures: context.FitsNestedPictures);
         return frame.RowHeights.Sum();
     }
 
@@ -403,7 +410,8 @@ internal sealed partial class DocxLayoutEngine
         int pageIndex = 0,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         CancellationToken cancellationToken = default,
-        double? parentCellContentWidth = null)
+        double? parentCellContentWidth = null,
+        bool fitsNestedPictures = false)
     {
         var context = new DocxTableCellLayoutContext(
             TextMeasurer: textMeasurer,
@@ -414,7 +422,8 @@ internal sealed partial class DocxLayoutEngine
             CellMemo: cellMemo,
             MathEquations: mathEquations,
             CancellationToken: cancellationToken,
-            ParentCellContentWidth: parentCellContentWidth);
+            ParentCellContentWidth: parentCellContentWidth,
+            FitsNestedPictures: fitsNestedPictures);
         IReadOnlyList<DocxBodyElement> bodyElements = DocxTableCellContent.GetBodyElements(cell);
         if (bodyElements.Count == 0)
         {
@@ -490,7 +499,8 @@ internal sealed partial class DocxLayoutEngine
         if (cellMemo is not null &&
             cellMemo.TryGetRelativeLines(cell, cellWidth, measurer, context.DefaultTabStopPoints, rowTopPadding, context.ParagraphSpacingScale, context.PageNumber, context.PageCount, dependencies,
                 out var cachedRelative, out var cachedPlaced, out var cachedBoxes, out double cachedUsedHeight,
-                out var cachedRows, out var cachedMarkBookmarks, nestedPageHeight, anchors))
+                out var cachedRows, out var cachedMarkBookmarks, nestedPageHeight, anchors,
+                (context.ParentCellContentWidth, context.FitsNestedPictures)))
         {
             return (ShiftTextLines(cachedRelative, originY, originX), cachedUsedHeight,
                 ShiftInlineImages(cachedPlaced, originY, originX, pageIndex),
@@ -527,7 +537,7 @@ internal sealed partial class DocxLayoutEngine
                     cellX + paddingLeft, textWidth, cellHeight, measurer, context.DefaultTabStopPoints,
                     context.CancellationToken, context.PageNumber, context.PageCount,
                     context.ParagraphSpacingScale, mathEquations: context.MathEquations, anchorAuthoredCellText: false,
-                    isNestedInCell: true);
+                    isNestedInCell: true, fitStandalonePictures: context.FitsNestedPictures);
                 for (int rowIndex = 0; rowIndex < tableElement.Table.Rows.Count; rowIndex++)
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();
@@ -1051,7 +1061,8 @@ internal sealed partial class DocxLayoutEngine
 
         if (cellMemo is not null)
         {
-            cellMemo.StoreRelativeLines(cell, cellWidth, measurer, context.DefaultTabStopPoints, rowTopPadding, context.ParagraphSpacingScale, context.PageNumber, context.PageCount, dependencies, lines, placedImages, placedBoxes, originX, originY, usedHeight, nestedRows, nestedPageHeight, anchors, hiddenMarkBookmarks);
+            cellMemo.StoreRelativeLines(cell, cellWidth, measurer, context.DefaultTabStopPoints, rowTopPadding, context.ParagraphSpacingScale, context.PageNumber, context.PageCount, dependencies, lines, placedImages, placedBoxes, originX, originY, usedHeight, nestedRows, nestedPageHeight, anchors, hiddenMarkBookmarks,
+                (context.ParentCellContentWidth, context.FitsNestedPictures));
         }
 
         return (lines, usedHeight, placedImages, placedBoxes, nestedRows, anchors ?? [], hiddenMarkBookmarks);

@@ -1058,8 +1058,26 @@ internal static class DocxTablesLayoutTests
             TestAssert.True(row.Height + .001d >= image.Height && parent.Height + .001d >= row.Height,
                 "Both row measurements include the picture's occupied height.");
             if (pictureWidth == 120d)
+            {
                 TestAssert.True(image.X + image.Width > cell.X + cell.Width,
                     "The cell boundary clips the image without resizing it.");
+
+                var automaticTable = outerTable with { LayoutValue = null, Alignment = DocxTextAlignment.Center };
+                var automaticDocument = DocxTests.CreateLayoutTestDocument([new DocxTableElement(automaticTable)]);
+                PdfEmbeddedFont embedded = PdfEmbeddedFont.Create(TestFontBuilder.LoadTestFont(), ['A'], default);
+                var page = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                    .Create(automaticDocument, embedded, default).Pages.Single();
+                var automaticParent = page.Items.OfType<DocxTableRowLayout>().Single().Cells.Single();
+                var automaticChild = automaticParent.NestedRows.Single().Cells.Single();
+                var automaticImage = automaticChild.InlineImages.Single();
+                TestAssert.True(automaticParent.Width < parent.Cells.Single().Width,
+                    "AutoFit sizes the parent from the measurable nested block.");
+                TestAssert.True(Math.Abs(automaticImage.X + automaticImage.Width / 2d - page.Width / 2d) < .001d,
+                    "The parent centers its measured width in the page.");
+                TestAssert.True(Math.Abs(automaticImage.Width - image.Width) < .001d &&
+                    automaticImage.X + automaticImage.Width <= automaticChild.X + automaticChild.Width + .001d,
+                    "The natural nested width admits the full authored picture.");
+            }
         }
     }
 

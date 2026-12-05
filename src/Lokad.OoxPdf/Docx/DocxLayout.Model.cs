@@ -365,6 +365,7 @@ internal sealed record DocxTableLayoutContext(
     public int? PageCount { get; init; }
     public double PageContentHeight { get; init; }
     public double? ParentCellContentWidth { get; init; }
+    public bool FitsNestedPictures { get; init; }
     public IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? MathEquations { get; init; }
     public CancellationToken CancellationToken { get; init; }
     public IReadOnlyList<DocxTableRowMeasurement> SourceMeasurements { get; init; } = [];

@@ -431,7 +431,10 @@ internal sealed partial class DocxLayoutEngine
         double TargetTableWidth,
         IReadOnlyList<double> EffectiveColumns,
         double Scale,
-        IReadOnlyList<double> ResolvedColumnWidths);
+        IReadOnlyList<double> ResolvedColumnWidths)
+    {
+        public bool FitsNestedPictures { get; init; }
+    }
 
     public DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode markupGeometryMode, double wordCompatiblePrintScale = WordCompatibleAllMarkupParagraphSpacingScale, IReadOnlyDictionary<string, string>? commentMarkerLabels = null, bool useCompleteFootnoteReserve = false, OoxPdfDocxMarkupGeometryMode? requestedGeometryMode = null, int? knownPageCount = null)
     {

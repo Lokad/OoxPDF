@@ -693,7 +693,8 @@ internal sealed partial class DocxLayoutEngine
                     continue;
                 }
 
-                var measuredCell = LayoutTableCellContent(cell, 0d, 0d, cellWidths[cellIndex], rowHeight, rowTopPadding, textMeasurer, defaultTabStopPoints, currentPageNumber, currentPageCount, paragraphSpacingScale: paragraphSpacingScale, cellMemo: cellMemo, mathEquations: frame.Context.MathEquations, cancellationToken: cancellationToken);
+                var measuredCell = LayoutTableCellContent(cell, 0d, 0d, cellWidths[cellIndex], rowHeight, rowTopPadding, textMeasurer, defaultTabStopPoints, currentPageNumber, currentPageCount, paragraphSpacingScale: paragraphSpacingScale, cellMemo: cellMemo, mathEquations: frame.Context.MathEquations, cancellationToken: cancellationToken,
+                    parentCellContentWidth: frame.Context.ParentCellContentWidth, fitsNestedPictures: frame.Context.FitsNestedPictures);
                 ApplyTableCellWrap(frame.Context, cell, fragmented: true, ref measuredCell.Lines, ref measuredCell.PlacedImages,
                     ref measuredCell.DrawingAnchors, ref measuredCell.UsedHeight, rowHeight, ref measuredCell.HiddenMarkBookmarks);
                 IReadOnlyList<DocxTextLineLayout> textLines = measuredCell.Lines;
@@ -1592,11 +1593,11 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<DocxPageNumber?>? headerSourcePages = null,
         IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances = null,
         double? physicalPageRight = null, double? physicalBodyHeight = null,
-        bool isNestedInCell = false)
+        bool isNestedInCell = false, bool fitStandalonePictures = false)
     {
         DocxResolvedTableGrid grid = ResolveTableGrid(table, x, availableWidth, paragraphSpacingScale,
             textMeasurer, defaultTabStopPoints, pageNumber, pageCount, commentMarkerLabels, mathEquations,
-            cancellationToken, anchorAuthoredCellText, headerSourcePages, physicalPageRight);
+            cancellationToken, anchorAuthoredCellText, headerSourcePages, physicalPageRight, fitStandalonePictures);
         double? parentCellContentWidth = isNestedInCell && table.EffectivePreferredWidth.Kind == DocxTableWidthKind.Percent
             ? availableWidth : null;
         var sourceMeasurements = paragraphSpacingScale is > 0d and < 1d
@@ -1619,7 +1620,7 @@ internal sealed partial class DocxLayoutEngine
             table.LayoutValue,
             table.Revisions) { PageCount = pageCount, PageContentHeight = pageContentHeight, MathEquations = mathEquations, CancellationToken = cancellationToken,
                 SourceMeasurements = sourceMeasurements, CellWrapClearances = cellWrapClearances,
-                ParentCellContentWidth = parentCellContentWidth };
+                ParentCellContentWidth = parentCellContentWidth, FitsNestedPictures = grid.FitsNestedPictures };
         var rowHeights = new double[table.Rows.Count];
         var rowBottomMargins = new double[table.Rows.Count];
         var boundaryMinimumRowHeights = new double[table.Rows.Count];
@@ -1645,7 +1646,7 @@ internal sealed partial class DocxLayoutEngine
             double contentHeight = row.Cells
                 .Select((cell, columnIndex) =>
                 {
-                    DocxTableCellContentHeight measured = MeasureTableCellContentHeight(cell, cellWidths[columnIndex], textMeasurer, defaultTabStopPoints, rowTopPadding, rowPageNumber, pageCount, paragraphSpacingScale, mathEquations, cancellationToken, parentCellContentWidth);
+                    DocxTableCellContentHeight measured = MeasureTableCellContentHeight(cell, cellWidths[columnIndex], textMeasurer, defaultTabStopPoints, rowTopPadding, rowPageNumber, pageCount, paragraphSpacingScale, mathEquations, cancellationToken, parentCellContentWidth, grid.FitsNestedPictures);
                     double full = measured.Resolve(adjustAlignedMinimumMargins && paragraphSpacingScale == 1d &&
                         IsEligibleTableMinimumCell(table, row, cell, textMeasurer));
                     if (cellWrapClearances?.GetValueOrDefault(cell) is { } clearance) full += clearance.Amount;
@@ -1657,7 +1658,7 @@ internal sealed partial class DocxLayoutEngine
                         unexpanded = MeasureMergeCellMarkHeight(cell, rowTopPadding, paragraphSpacingScale, textMeasurer) ??
                             MeasureTableCellContentHeight(cell, cellWidths[columnIndex], textMeasurer,
                                 defaultTabStopPoints, rowTopPadding, rowPageNumber, pageCount, paragraphSpacingScale,
-                                mathEquations: null, cancellationToken, parentCellContentWidth).Resolve(false);
+                                mathEquations: null, cancellationToken, parentCellContentWidth, grid.FitsNestedPictures).Resolve(false);
                     }
                     else
                     {
@@ -1752,7 +1753,7 @@ internal sealed partial class DocxLayoutEngine
         int? pageCount, IReadOnlyDictionary<string, string>? commentMarkerLabels,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
         CancellationToken cancellationToken, bool anchorAuthoredCellText,
-        IReadOnlyList<DocxPageNumber?>? headerSourcePages, double? physicalPageRight)
+        IReadOnlyList<DocxPageNumber?>? headerSourcePages, double? physicalPageRight, bool fitStandalonePictures)
     {
         // W6-a1: fixed table geometry joins scaled space (fixed lengths times the layout
         // scale) so the uniform shift-composition maps frames like body text. Percent and
@@ -1850,27 +1851,34 @@ internal sealed partial class DocxLayoutEngine
         }
 
         double targetTableWidth = ResolveTargetTableWidth();
-        // Center and right align the resolved grid in the owning container.
-        // Table indentation only applies at the leading edge.
+        if (fitStandalonePictures && TryMeasureNestedPercentagePictures(table, fixedScale, cancellationToken) is { } pictureWidth)
+            targetTableWidth = Math.Max(targetTableWidth, Math.Min(pictureWidth, tableAvailableWidth));
+        double preferredTableWidth = targetTableWidth;
+        bool fitsNestedPictures = false;
+        IReadOnlyList<double> effectiveColumns = GetEffectiveTableColumnWidths(preferredTableWidth);
+        // A table that adopted a nested picture's natural width uses that width
+        // for its aligned origin as well as its tracks.
+        double alignmentWidth = fitsNestedPictures ? targetTableWidth : preferredTableWidth;
         gridX = table.Alignment switch
         {
-            DocxTextAlignment.Center => x + (availableWidth - targetTableWidth) / 2d,
-            DocxTextAlignment.Right => x + availableWidth - targetTableWidth,
+            DocxTextAlignment.Center => x + (availableWidth - alignmentWidth) / 2d,
+            DocxTextAlignment.Right => x + availableWidth - alignmentWidth,
             _ => gridX
         };
-        IReadOnlyList<double> effectiveColumns = GetEffectiveTableColumnWidths(targetTableWidth);
         double rawTableWidth = effectiveColumns.Sum();
         double scale = rawTableWidth <= 0d ? 1d : targetTableWidth / rawTableWidth;
         double[] resolvedColumns = effectiveColumns.Select(width => width * scale).ToArray();
         if (resolvedColumns.Length > 1 && TryHonorNoWrapWidthFloors(resolvedColumns, textMeasurer))
-            return new DocxResolvedTableGrid(gridX, targetTableWidth, resolvedColumns, 1d, resolvedColumns);
+            return new DocxResolvedTableGrid(gridX, targetTableWidth, resolvedColumns, 1d, resolvedColumns)
+            { FitsNestedPictures = fitsNestedPictures };
         if (physicalPageRight is { } right && alignToLeading && gridX >= 0d && gridX + targetTableWidth > right + 0.001d &&
             table.LayoutValue is null or "autofit" && !table.HasFloatingPosition &&
             table.EffectivePreferredWidth.Kind == DocxTableWidthKind.Dxa && textMeasurer is { } measurer &&
             TryFitColumnGrid(right - gridX, measurer) is { } fitted)
             return fitted;
 
-        return new DocxResolvedTableGrid(gridX, targetTableWidth, effectiveColumns, scale, resolvedColumns);
+        return new DocxResolvedTableGrid(gridX, targetTableWidth, effectiveColumns, scale, resolvedColumns)
+        { FitsNestedPictures = fitsNestedPictures };
 
         DocxResolvedTableGrid? TryFitColumnGrid(double paperWidth, IDocxTextMeasurer measurer)
         {
@@ -2059,7 +2067,8 @@ internal sealed partial class DocxLayoutEngine
                     commentMarkerLabels,
                     mathEquations,
                     cancellationToken,
-                    headerSourcePages);
+                    headerSourcePages,
+                    out fitsNestedPictures);
                 if (autoContentColumns is not null)
                 {
                     // The content calculation owns the resolved width: automatic
@@ -2076,6 +2085,33 @@ internal sealed partial class DocxLayoutEngine
 
             return gridPoints;
         }
+    }
+
+    private static double? TryMeasureNestedPercentagePictures(DocxTable table, double scale, CancellationToken cancellationToken)
+    {
+        if (table.EffectivePreferredWidth.Kind != DocxTableWidthKind.Percent || table.ColumnWidthsPoints.Count != 1 ||
+            table.HasFloatingPosition || table.IndentPoints is not (null or 0d)) return null;
+
+        double width = 0d;
+        foreach (DocxTableRow row in table.Rows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (row.GridBefore != 0 || row.Cells.Count != 1 || table.ResolveCellSpacing(row) is > 0d ||
+                row.Cells[0] is not { GridSpan: 1, ParticipatesInVerticalMerge: false, HasHorizontalTextDirection: true } cell)
+                return null;
+
+            double cellInsets = ResolveTableCellHorizontalEdgeInset(cell, "left", cell.Margins.LeftPoints, scale) +
+                ResolveTableCellHorizontalEdgeInset(cell, "right", cell.Margins.RightPoints, scale);
+            foreach (DocxBodyElement block in DocxTableCellContent.GetBodyElements(cell))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (block is not DocxParagraphElement { Paragraph: var paragraph } || paragraph.Images.Count != 1 ||
+                    !IsStandaloneAuthoredCellPicture(paragraph, paragraph.Images[0])) return null;
+                double paragraphInsets = GetParagraphStartOffset(paragraph, scale) + GetParagraphRightInset(paragraph, scale);
+                width = Math.Max(width, paragraph.Images[0].WidthPoints * scale + paragraphInsets + cellInsets);
+            }
+        }
+        return width > 0d ? width : null;
     }
 
     // Office A/B (comment-table autofit probes: baseline/long/short/words plus comment
@@ -2097,8 +2133,10 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<string, string>? commentMarkerLabels,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
         CancellationToken cancellationToken,
-        IReadOnlyList<DocxPageNumber?>? headerSourcePages)
+        IReadOnlyList<DocxPageNumber?>? headerSourcePages,
+        out bool fitsNestedPictures)
     {
+        fitsNestedPictures = false;
         if (textMeasurer is null)
         {
             return null;
@@ -2191,6 +2229,8 @@ internal sealed partial class DocxLayoutEngine
 
         bool hasDeletedContent = false;
         bool hasUnmeasuredBlocks = false;
+        bool automaticWidth = table.EffectivePreferredWidth is (DocxTableWidthKind.Auto, not > 0d);
+        List<(int Column, double Width)>? nestedPictureWidths = null;
         for (int rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
         {
             DocxTableRow row = table.Rows[rowIndex];
@@ -2202,7 +2242,15 @@ internal sealed partial class DocxLayoutEngine
                 var (first, count, singlesOnly) = ContentColumns(start, end);
                 if (count <= 0) return null;
                 start = end;
-                hasUnmeasuredBlocks |= DocxTableCellContent.GetBodyElements(cell).Any(element => element is DocxTableElement);
+                foreach (DocxBodyElement block in DocxTableCellContent.GetBodyElements(cell))
+                {
+                    if (block is not DocxTableElement nested) continue;
+                    if (!automaticWidth || count != 1 ||
+                        TryMeasureNestedPercentagePictures(nested.Table, fixedScale, cancellationToken) is not { } width)
+                        hasUnmeasuredBlocks = true;
+                    else
+                        (nestedPictureWidths ??= []).Add((first, width));
+                }
                 double cellVisibleMax = MeasureTableCellMaxContentWidth(cell, textMeasurer, defaultTabStopPoints,
                     rowPageNumber, pageCount, fixedScale, commentMarkerLabels, mathEquations, cancellationToken).GetValueOrDefault();
                 double cellDeletedTotal = MeasureTableCellDeletedTextWidth(cell, textMeasurer);
@@ -2223,6 +2271,22 @@ internal sealed partial class DocxLayoutEngine
                 }
                 else spanningMaxima.Add((first, count, singlesOnly, cellVisibleMax + cellDeletedTotal, inset));
             }
+        }
+        if (!hasUnmeasuredBlocks && nestedPictureWidths is not null)
+        {
+            // Fit only when the parent can pay for every measured column's
+            // natural extent. A nested percentage is otherwise a track limit.
+            double[] natural = (double[])columnMaxima.Clone();
+            foreach (var (column, width) in nestedPictureWidths)
+                natural[column] = Math.Max(natural[column], width);
+            ExtendSpans(natural, spanningMaxima);
+            for (int column = 0; column < natural.Length; column++) natural[column] += contentInsets[column];
+            if (natural.Sum() <= availableTableWidth)
+            {
+                fitsNestedPictures = true;
+                return ProjectColumns(natural);
+            }
+            hasUnmeasuredBlocks = true;
         }
         if (hasUnmeasuredBlocks && table.Rows.Any(row => row.Cells.Any(cell => cell.GridSpan > 1))) return null;
         ExtendSpans(columnMaxima, spanningMaxima);
@@ -2264,7 +2328,7 @@ internal sealed partial class DocxLayoutEngine
         double totalContentInset = contentInsets.Sum();
         // Nested blocks do not yet expose intrinsic width here. Preserve their
         // existing width floor rather than shrinking around unmeasured content.
-        if (!hasUnmeasuredBlocks && table.EffectivePreferredWidth is (DocxTableWidthKind.Auto, not > 0d))
+        if (!hasUnmeasuredBlocks && automaticWidth)
         {
             if (totalContent + totalContentInset <= availableTableWidth)
             {
@@ -3154,7 +3218,7 @@ internal sealed partial class DocxLayoutEngine
             double contentPaddingBottom = ResolveTableCellVerticalPadding(contentCell.Margins.BottomPoints, paragraphSpacingScale);
             var (cellTextLines, cellPlacedImages, cellPlacedBoxes, cellNestedRows, cellUsedHeight, drawingAnchors, hiddenMarkBookmarks) = visualOwnership == DocxTableCellVisualOwnership.MissingVerticalMergeOwner
                 ? (Array.Empty<DocxTextLineLayout>(), Array.Empty<DocxInlineImageLayout>(), Array.Empty<DocxInlineTextBoxLayout>(), Array.Empty<DocxTableRowLayout>(), 0d, Array.Empty<DocxPlacedDrawingAnchor>(), null)
-                : LayoutTableCellContent(contentCell, cellX, contentY, cellWidth, contentHeight, rowTopPadding, textMeasurer, defaultTabStopPoints, counterPageNumber, pageCount, paragraphSpacingScale, cellMemo, currentPageIndex, tableContext.MathEquations, tableContext.CancellationToken, tableContext.ParentCellContentWidth);
+                : LayoutTableCellContent(contentCell, cellX, contentY, cellWidth, contentHeight, rowTopPadding, textMeasurer, defaultTabStopPoints, counterPageNumber, pageCount, paragraphSpacingScale, cellMemo, currentPageIndex, tableContext.MathEquations, tableContext.CancellationToken, tableContext.ParentCellContentWidth, tableContext.FitsNestedPictures);
             DocxCellWrapClearance? appliedWrap = visualOwnership == DocxTableCellVisualOwnership.OwnCell
                 ? ApplyTableCellWrap(tableContext, contentCell, FragmentCount > 1,
                     ref cellTextLines, ref cellPlacedImages, ref drawingAnchors, ref cellUsedHeight,

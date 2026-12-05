@@ -38,12 +38,14 @@ internal sealed partial class DocxLayoutEngine
             out IReadOnlyList<DocxTableRowLayout> relativeNestedRows,
             out DocxPlacedCellBookmarks? hiddenMarkBookmarks,
             double nestedPageHeight = 0d,
-            List<DocxPlacedDrawingAnchor>? relativeAnchors = null)
+            List<DocxPlacedDrawingAnchor>? relativeAnchors = null,
+            (double? ParentWidth, bool FitChildren) pictureGeometry = default)
         {
             if (entries.TryGetValue(
                 new MemoKey(cell, cellWidth, measurer, defaultTabStopPoints, rowTopPadding, paragraphSpacingScale, nestedPageHeight),
                 out StoredLines? stored) && stored is not null &&
-                stored.CounterInputs == ResolveCounterInputs(pageNumber, pageCount, dependencies))
+                stored.CounterInputs == ResolveCounterInputs(pageNumber, pageCount, dependencies) &&
+                stored.PictureGeometry == pictureGeometry)
             {
                 relativeLines = stored.Lines;
                 relativePlacedImages = stored.PlacedImages;
@@ -83,7 +85,8 @@ internal sealed partial class DocxLayoutEngine
             IReadOnlyList<DocxTableRowLayout> absoluteNestedRows,
             double nestedPageHeight = 0d,
             IReadOnlyList<DocxPlacedDrawingAnchor>? absoluteAnchors = null,
-            DocxPlacedCellBookmarks? hiddenMarkBookmarks = null)
+            DocxPlacedCellBookmarks? hiddenMarkBookmarks = null,
+            (double? ParentWidth, bool FitChildren) pictureGeometry = default)
         {
             IReadOnlyList<DocxTextLineLayout> relative = ShiftTextLines(absoluteLines, -originY, -originX);
             IReadOnlyList<DocxInlineImageLayout> relativePlaced = ShiftInlineImages(absolutePlacedImages, -originY, -originX);
@@ -92,7 +95,7 @@ internal sealed partial class DocxLayoutEngine
             entries[new MemoKey(cell, cellWidth, measurer, defaultTabStopPoints, rowTopPadding, paragraphSpacingScale, nestedPageHeight)] =
                 new StoredLines(relative, relativePlaced, relativeBoxes, relativeRows, usedHeight,
                     ResolveCounterInputs(pageNumber, pageCount, dependencies),
-                    DocxPlacedDrawingAnchor.TranslateY(absoluteAnchors ?? [], -originY), hiddenMarkBookmarks);
+                    DocxPlacedDrawingAnchor.TranslateY(absoluteAnchors ?? [], -originY), hiddenMarkBookmarks, pictureGeometry);
         }
 
         private static (DocxPageNumber? PageNumber, int? PageCount) ResolveCounterInputs(
@@ -161,9 +164,10 @@ internal sealed partial class DocxLayoutEngine
         private sealed class StoredLines(IReadOnlyList<DocxTextLineLayout> lines, IReadOnlyList<DocxInlineImageLayout> placedImages,
             IReadOnlyList<DocxInlineTextBoxLayout> placedBoxes, IReadOnlyList<DocxTableRowLayout> nestedRows, double usedHeight,
             (DocxPageNumber? PageNumber, int? PageCount) counterInputs, IReadOnlyList<DocxPlacedDrawingAnchor> drawingAnchors,
-            DocxPlacedCellBookmarks? hiddenMarkBookmarks)
+            DocxPlacedCellBookmarks? hiddenMarkBookmarks, (double? ParentWidth, bool FitChildren) pictureGeometry)
         {
             public (DocxPageNumber? PageNumber, int? PageCount) CounterInputs { get; } = counterInputs;
+            public (double? ParentWidth, bool FitChildren) PictureGeometry { get; } = pictureGeometry;
 
             public IReadOnlyList<DocxInlineTextBoxLayout> PlacedBoxes { get; } = placedBoxes;
             public IReadOnlyList<DocxTextLineLayout> Lines { get; } = lines;
