@@ -48,6 +48,8 @@ internal sealed partial class DocxReader
         Dictionary<XElement, DocxFloatingDrawing>? framedPictures = null;
         List<DocxLegacyParagraphFrame>? legacyParagraphFrames = null;
         PendingLegacyParagraphFrame? pendingLegacyFrame = null;
+        PendingLegacyParagraphFrame? pendingLegacyTableFrame = null;
+        XElement? precedingLegacyPictureFrame = null;
         XElement? lastSectionProperties = null;
         var flowFields = new List<DocxComplexFieldState>();
         var comments = projectCommentSelections ? new DocxCommentProjection(elements) : null;
@@ -223,7 +225,8 @@ internal sealed partial class DocxReader
                 bool canPlaceFramedPicture = paragraphProperties?.Element(WordprocessingNamespace + "framePr") is not null &&
                     flowFields.Count == 0 && inheritedRevision is null &&
                     FindMergePredecessor(elements, mergeDeletedMarks) is null;
-                bool canTrackLegacyFrame = (canPlaceFramedPicture || pendingLegacyFrame is not null) &&
+                bool canTrackLegacyFrame = (canPlaceFramedPicture || pendingLegacyFrame is not null ||
+                    pendingLegacyTableFrame is not null) &&
                     comments is null && inheritedRevision is null && flowFields.Count == 0;
                 DocxParagraph? paragraph = ReadParagraph(element, styles, numbering, numberingCounters, package, relationships, tableCellStyle: null, inlineReferenceCounters: inlineReferenceCounters, documentSettings: documentSettings, inheritedRevision: inheritedRevision, markupMode: markupMode, cancellationToken: cancellationToken,
                     leadingBookmarks: leadingBookmarks, flowFields: flowFields, retainUnmatchedCommentStarts: projectCommentSelections,
@@ -267,11 +270,14 @@ internal sealed partial class DocxReader
                     followsOrdinarySeparator = allowStyleSeparator && paragraph.HasStyleSeparator;
                     BindFloatingDrawingBlocks(element, null, floatingBlocks, blockIndex, cancellationToken);
                     if (framedPicture is not null)
+                    {
                         (framedPictures ??= new(ReferenceEqualityComparer.Instance)).Add(framedInline!,
                             framedPicture with { LayoutBlockIndex = blockIndex });
+                    }
                     if (canTrackLegacyFrame && framedPicture is null && flowFields.Count == 0)
-                        TrackLegacyParagraphFrame(element, paragraph, blockIndex, ref pendingLegacyFrame,
-                            ref legacyParagraphFrames, cancellationToken);
+                        TrackLegacyParagraphFrame(element, paragraph, blockIndex, precedingLegacyPictureFrame,
+                            ref pendingLegacyFrame, ref pendingLegacyTableFrame, ref legacyParagraphFrames, cancellationToken);
+                    precedingLegacyPictureFrame = framedPicture is null ? null : element;
                 }
 
                 AppendSectionBreak(paragraphProperties, inheritedRevision, element);
@@ -281,7 +287,7 @@ internal sealed partial class DocxReader
                 flowFields.Clear();
                 // A table or external import interrupts the projected paragraph
                 // sequence. Its content needs its own selection ownership.
-                pendingLegacyFrame = null;
+                pendingLegacyTableFrame = null;
                 if (element.Name == WordprocessingNamespace + "tbl")
                 {
                     DocxTable? table = ReadTable(scopedElement, styles, numbering, numberingCounters, package, relationships,
@@ -291,10 +297,13 @@ internal sealed partial class DocxReader
                         BindFloatingDrawingBlocks(element, tableFragments, floatingBlocks, elements.Count, cancellationToken);
                         if (comments is null && inheritedRevision is null && tableFragments is null &&
                             scopedElement.LeadingBookmarks is not { Count: > 0 })
-                            pendingLegacyFrame = ReadLegacyTableFrame(element, table, elements.Count, cancellationToken);
+                            pendingLegacyTableFrame = ReadLegacyTableFrame(element, table, elements.Count, cancellationToken);
                         elements.Add(DocxBodyElementFactory.CreateTable(table));
                     }
                 }
+                if (pendingLegacyTableFrame is null || pendingLegacyFrame is not { Drawing.IsAutomaticPageLegacyFrame: true } frame ||
+                    AdjacentSourceElement(element, previous: true) != frame.LastParagraph)
+                    pendingLegacyFrame = null;
                 comments?.FinishGroup(cancellationToken);
             }
         }

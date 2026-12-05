@@ -11,44 +11,58 @@ internal sealed partial class DocxReader
         XElement LastParagraph, int FirstBlock, int Count, DocxFloatingDrawing Drawing);
 
     private static void TrackLegacyParagraphFrame(XElement source, DocxParagraph paragraph, int block,
-        ref PendingLegacyParagraphFrame? pending, ref List<DocxLegacyParagraphFrame>? frames, CancellationToken token)
+        XElement? precedingLegacyPictureFrame, ref PendingLegacyParagraphFrame? pending, ref PendingLegacyParagraphFrame? pendingTable,
+        ref List<DocxLegacyParagraphFrame>? frames, CancellationToken token)
     {
         var current = pending;
-        pending = null;
+        var table = pendingTable;
+        pending = pendingTable = null;
         if (source.Parent?.Name != WordprocessingNamespace + "body" || paragraph.HasDeletedParagraphMark ||
             paragraph.HasStyleSeparator || paragraph.Revisions.Count != 0 || paragraph.PropertyRevision is not null)
             return;
 
         XElement? preceding = AdjacentSourceElement(source, previous: true);
-        if (current?.LastParagraph != preceding) current = null;
+        if (table?.LastParagraph != preceding) table = null;
         XElement? properties = source.Element(WordprocessingNamespace + "pPr");
         XElement? frame = properties?.Element(WordprocessingNamespace + "framePr");
+        bool crossesFramedTable = frame is null && table is not null && current is { Drawing.IsAutomaticPageLegacyFrame: true } &&
+            AdjacentSourceElement(table.LastParagraph, previous: true) == current.LastParagraph;
+        if (!crossesFramedTable && current?.LastParagraph != preceding) current = null;
+
         if (frame is null)
         {
-            bool followsFramedTable = current?.LastParagraph.Name == WordprocessingNamespace + "tbl";
-            if (current is not null && block == current.FirstBlock + current.Count + (paragraph.PageBreakBefore ? 1 : 0) &&
-                (followsFramedTable
-                    ? !paragraph.PageBreakBefore && properties?.Element(WordprocessingNamespace + "sectPr") is null
-                    : paragraph.Runs.Any(run => !string.IsNullOrWhiteSpace(run.Text))))
-            {
+            // A measured page frame can end before another positioned frame.
+            // Their shared following paragraph owns their page, not their geometry.
+            bool ordinaryAnchor = !paragraph.PageBreakBefore && properties?.Element(WordprocessingNamespace + "sectPr") is null;
+            bool pageAutomatic = current is { Drawing.IsAutomaticPageLegacyFrame: true };
+            if (current is not null &&
+                block == current.FirstBlock + current.Count + (crossesFramedTable || paragraph.PageBreakBefore ? 1 : 0) &&
+                (pageAutomatic ? ordinaryAnchor : paragraph.Runs.Any(run => !string.IsNullOrWhiteSpace(run.Text))))
                 (frames ??= []).Add(new(current.FirstBlock, current.Count, current.Drawing with { LayoutBlockIndex = block }));
-            }
+            if (table is not null && ordinaryAnchor && block == table.FirstBlock + table.Count)
+                (frames ??= []).Add(new(table.FirstBlock, table.Count, table.Drawing with { LayoutBlockIndex = block }));
             return;
         }
 
         if (paragraph.PageBreakBefore || paragraph.KeepRules.KeepNext == true || paragraph.ListLabel is not null ||
             paragraph.BookmarkAnchors.Count != 0 || paragraph.CommentRanges.Count != 0 ||
-            properties!.Element(WordprocessingNamespace + "sectPr") is not null || !HasOnlyParagraphText(source, token))
+            properties!.Element(WordprocessingNamespace + "sectPr") is not null)
             return;
 
         XElement? border = properties.Element(WordprocessingNamespace + "pBdr");
         if (current is not null && block == current.FirstBlock + current.Count &&
-            SameFrameAttributes(current.Properties, frame) && XNode.DeepEquals(current.Border, border))
+            (SameFrameAttributes(current.Properties, frame) ||
+             current.Drawing.IsAutomaticPageLegacyFrame &&
+             SamePageFrameWithUnstatedHorizontalProperties(current.Properties, frame)) &&
+            XNode.DeepEquals(current.Border, border))
         {
-            pending = current with { LastParagraph = source, Count = current.Count + 1 };
+            if (HasOnlyParagraphText(source, token, allowSmartTags: current.Drawing.IsAutomaticPageLegacyFrame))
+                pending = current with { LastParagraph = source, Count = current.Count + 1 };
         }
-        else if (preceding?.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is null &&
-            ReadLegacyParagraphFrame(frame, border) is { } drawing)
+        else if (ReadLegacyParagraphFrame(frame, border) is { } drawing &&
+            (preceding?.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is null ||
+             ReferenceEquals(preceding, precedingLegacyPictureFrame) && drawing.IsAutomaticPageLegacyFrame) &&
+            HasOnlyParagraphText(source, token, allowSmartTags: drawing.IsAutomaticPageLegacyFrame))
         {
             pending = new(frame, border, source, block, 1, drawing);
         }
@@ -125,24 +139,47 @@ internal sealed partial class DocxReader
         return new(firstFrame, null, source, block, 1, drawing);
     }
 
-    private static bool HasOnlyParagraphText(XElement source, CancellationToken token, bool allowTabs = true)
+    private static bool HasOnlyParagraphText(XElement source, CancellationToken token, bool allowTabs = true, bool allowSmartTags = false)
     {
+        XNamespace w = WordprocessingNamespace;
         foreach (XElement child in source.Elements())
         {
             token.ThrowIfCancellationRequested();
-            if (child.Name == WordprocessingNamespace + "pPr") continue;
-            if (child.Name != WordprocessingNamespace + "r") return false;
-            foreach (XElement runChild in child.Elements())
+            if (child.Name == w + "pPr") continue;
+            if (allowSmartTags && child.Name == w + "smartTag")
             {
-                token.ThrowIfCancellationRequested();
-                if (runChild.Name == WordprocessingNamespace + "rPr" &&
-                    runChild.Element(WordprocessingNamespace + "rPrChange") is null) continue;
-                if (runChild.Name != WordprocessingNamespace + "t" &&
-                    (!allowTabs || runChild.Name != WordprocessingNamespace + "tab"))
-                    return false;
+                var pending = new Stack<XElement>();
+                pending.Push(child);
+                while (pending.TryPop(out var stored))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (stored.Name == w + "smartTag")
+                    {
+                        foreach (var nested in DocxSourceXml.StoredChildren(stored))
+                        {
+                            token.ThrowIfCancellationRequested();
+                            pending.Push(nested);
+                        }
+                    }
+                    else if (!IsPlainRun(stored)) return false;
+                }
             }
+            else if (!IsPlainRun(child)) return false;
         }
         return true;
+
+        bool IsPlainRun(XElement run)
+        {
+            if (run.Name != w + "r") return false;
+            foreach (XElement runChild in run.Elements())
+            {
+                token.ThrowIfCancellationRequested();
+                if (runChild.Name == w + "rPr" && runChild.Element(w + "rPrChange") is null) continue;
+                if (runChild.Name != w + "t" && (!allowTabs || runChild.Name != w + "tab"))
+                    return false;
+            }
+            return true;
+        }
     }
 
     private static bool SameFrameAttributes(XElement left, XElement right)
@@ -151,6 +188,26 @@ internal sealed partial class DocxReader
         return !right.HasElements && right.Value.Length == 0 &&
             right.Attributes().Count(attribute => !attribute.IsNamespaceDeclaration) == attributes.Count() &&
             attributes.All(attribute => (string?)right.Attribute(attribute.Name) == attribute.Value);
+    }
+
+    private static bool SamePageFrameWithUnstatedHorizontalProperties(XElement first, XElement next)
+    {
+        XNamespace w = WordprocessingNamespace;
+        var horizontalAnchor = next.Attribute(w + "hAnchor");
+        var horizontalGap = next.Attribute(w + "hSpace");
+        if (next.HasElements || next.Value.Length != 0 ||
+            horizontalAnchor is not null && ReadToken(next, "hAnchor") != "page" ||
+            horizontalGap is not null && (ReadFrameTwips(next, "hSpace") is not int gap ||
+                gap != (ReadFrameTwips(first, "hSpace") ?? 0)))
+            return false;
+
+        var firstGeometry = first.Attributes().Where(IsGeometry);
+        var nextGeometry = next.Attributes().Where(IsGeometry);
+        return firstGeometry.Count() == nextGeometry.Count() &&
+            firstGeometry.All(attribute => (string?)next.Attribute(attribute.Name) == attribute.Value);
+
+        bool IsGeometry(XAttribute attribute) => !attribute.IsNamespaceDeclaration &&
+            attribute.Name != w + "hAnchor" && attribute.Name != w + "hSpace";
     }
 
     private static DocxFloatingDrawing? ReadLegacyParagraphFrame(XElement frame, XElement? border)
@@ -171,6 +228,8 @@ internal sealed partial class DocxReader
         XAttribute? anchorLock = frame.Attribute(WordprocessingNamespace + "anchorLock");
         // Explicit auto ignores the stored height. Word treats an omitted rule
         // with a positive height as a minimum, which this path does not lay out.
+        bool automaticPageFrame = horizontalReference == "page" && verticalReference == "page" &&
+            wrap == "notBeside" && heightRule is (null or "auto") && y is >= 0;
         bool invalidHeight = heightRule == "exact" ? height is not > 0 :
             frame.Attribute(WordprocessingNamespace + "h") is not null &&
             (height is null or < 0 || heightRule is null && height != 0);
@@ -184,7 +243,7 @@ internal sealed partial class DocxReader
             heightRule is not (null or "auto" or "exact") ||
             invalidHeight ||
             horizontalReference is not ("margin" or "page") ||
-            verticalReference != "text" && (verticalReference is not ("margin" or "page") ||
+            !automaticPageFrame && verticalReference != "text" && (verticalReference is not ("margin" or "page") ||
                 heightRule != "exact" || wrap != "around" || y is not >= 0) ||
             wrap is not ("around" or "notBeside") ||
             align is not (null or "left" or "center" or "right" or "inside" or "outside") ||

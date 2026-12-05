@@ -2002,6 +2002,76 @@ internal static class DocxGlyphlessAnchorTests
             """;
     }
 
+    public static void DocxAutoPageLegacyFrameKeepsItsMarksAcrossAFramedTable()
+    {
+        const string sealFrame = """
+            <w:framePr w:wrap="notBeside" w:vAnchor="page" w:hAnchor="page" w:x="900" w:y="260"/>
+            """;
+        const string tableFrame = """
+            <w:framePr w:wrap="notBeside" w:vAnchor="page" w:hAnchor="page" w:x="900" w:y="2160"/>
+            """;
+        const string spacing = """<w:spacing w:line="320" w:lineRule="exact" w:after="0"/>""";
+        string before = $"<w:p><w:pPr>{sealFrame}</w:pPr>{TestFixtures.DocxInlinePngRun}</w:p>";
+        string table = $"""
+            <w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="fixed"/></w:tblPr>
+              <w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid>
+              <w:tr><w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/></w:tcPr>
+                {Paragraph("LeftTableLabel", tableFrame + spacing)}
+              </w:tc></w:tr>
+            </w:tbl>
+            """;
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var framed = Paint(Group(4000));
+            var shorter = Paint(Group(4000, finalMark: false));
+            var anchor = FindLabel(framed, "BodyOwner");
+            TestAssert.Equal(1, anchor.Page);
+            TestAssert.Equal(1, FindLabel(framed, "SmartTagLabel").Page);
+            TestAssert.Equal(200d, FindLabel(framed, "SmartTagLabel").X);
+            TestAssert.Equal(200d, FindLabel(framed, "SecondFrameLabel").X);
+            TestAssert.Equal(FindLabel(shorter, "SmartTagLabel"), FindLabel(framed, "SmartTagLabel"));
+            TestAssert.Equal(16d, FrameHeight(framed) - FrameHeight(shorter));
+            TestAssert.Equal(FindLabel(shorter, "LeftTableLabel"), FindLabel(framed, "LeftTableLabel"));
+            TestAssert.True(PaintedFrame(framed.Single()).SequenceEqual(PaintedFrame(shorter.Single())),
+                "The separately authored picture remains at its page frame.");
+            TestAssert.True(anchor.Y < FindLabel(framed, "LeftTableLabel").Y,
+                "The shared following paragraph stays below the positioned table.");
+
+            var unframed = Paint(Group(null));
+            var overflow = Paint(Group(11800));
+            TestAssert.Equal(unframed.Single().Content, overflow.Single().Content);
+            TestAssert.Equal(FindLabel(framed, "LeftTableLabel"), FindLabel(overflow, "LeftTableLabel"));
+
+            PdfPage[] Paint(string body) => Render(TestFixtures.WriteDocxInlinePng(before + body + table +
+                "<w:p/>" + Paragraph("BodyOwner"), TestFixtures.CreateRgbPng(1, 1, [255, 0, 0])), resolver, mode, geometry);
+        }
+
+        static string Group(int? x, bool finalMark = true)
+        {
+            const string metadata = """
+                <w:smartTag w:uri="urn:schemas-microsoft-com:office:smarttags" w:element="place">
+                  <w:smartTag w:uri="urn:schemas-microsoft-com:office:smarttags" w:element="PlaceName">
+                    <w:r><w:t>SmartTagLabel</w:t></w:r>
+                  </w:smartTag>
+                </w:smartTag>
+                """;
+            string geometry = $"w:w=\"3000\" w:wrap=\"notBeside\" w:vAnchor=\"page\" w:x=\"{x}\" w:y=\"960\"";
+            string first = x is null ? "" : $"<w:framePr {geometry} w:hAnchor=\"page\" w:hSpace=\"180\"/>";
+            string continuation = x is null ? "" : $"<w:framePr {geometry}/>";
+            return $"<w:p><w:pPr>{first}{spacing}</w:pPr>{metadata}</w:p>" +
+                Paragraph("SecondFrameLabel", continuation + spacing) +
+                (finalMark ? $"<w:p><w:pPr>{continuation}{spacing}</w:pPr></w:p>" : "");
+        }
+
+        static double FrameHeight(PdfPage[] pages)
+        {
+            Match clip = Regex.Match(pages.Single().Content, @"(?m)^200 [-\d.]+ 150 (?<height>[\d.]+) re W n");
+            TestAssert.True(clip.Success, "The central frame must publish its measured viewport at the authored page X.");
+            return double.Parse(clip.Groups["height"].Value, CultureInfo.InvariantCulture);
+        }
+    }
+
     private static (int Page, double X, double Y) FindLabel(PdfPage[] pages, string label) =>
         pages.SelectMany((page, index) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
                 .Where(show => show.Text.Contains(label, StringComparison.Ordinal))

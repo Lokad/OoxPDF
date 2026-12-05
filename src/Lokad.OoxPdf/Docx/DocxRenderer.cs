@@ -459,13 +459,19 @@ internal sealed partial class DocxRenderer
         if (!ReferenceEquals(document, original) && !first.Layout.AdmittedLegacyParagraphFrames)
         {
             DocxLegacyParagraphFrame[] fallbackFrames = [];
-            if (document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsFixedLegacyParagraphFrame))
+            if (document.LegacyParagraphFrames.Any(IsAutomaticPageParagraphFrame))
+                fallbackFrames = original.LegacyParagraphFrames.Where(frame => !IsAutomaticPageParagraphFrame(frame)).ToArray();
+            else if (document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsFixedLegacyParagraphFrame))
                 fallbackFrames = original.LegacyParagraphFrames.Where(frame => !frame.Drawing.IsFixedLegacyParagraphFrame).ToArray();
             else if (document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsLegacyTopAndBottomFrame))
                 fallbackFrames = original.LegacyParagraphFrames.Where(frame => !frame.Drawing.IsLegacyTopAndBottomFrame).ToArray();
             return await PreparePageNumberedLayoutAsync(original with { LegacyParagraphFrames = fallbackFrames }, resolver,
                 context, geometry, diagnostics, cancellationToken, fontCache).ConfigureAwait(false);
         }
+
+        bool IsAutomaticPageParagraphFrame(DocxLegacyParagraphFrame frame) =>
+            frame.Drawing.IsAutomaticPageLegacyFrame &&
+            original.BodyElements[frame.FirstMemberBlock] is DocxParagraphElement;
 
         if (diagnostics is not null && messages is not null)
             // Bounded font/layout retries may repeat the same preparation
