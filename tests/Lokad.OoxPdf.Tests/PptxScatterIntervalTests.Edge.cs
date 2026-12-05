@@ -104,8 +104,7 @@ internal static partial class PptxScatterIntervalTests
         xml.Descendants(CurveC + "x").Single().SetAttributeValue("val", xFactor.ToString("R", CultureInfo.InvariantCulture));
         xml.Descendants(CurveC + "w").Single().SetAttributeValue("val", width.ToString("R", CultureInfo.InvariantCulture));
         xml.Descendants(CurveC + "wMode").Single().SetAttributeValue("val", widthMode);
-        // Distinguish grids from axes for the existing lightweight line reader,
-        // which groups grayscale strokes. Native coordinate vectors are unchanged.
+        // Keep grid paint distinct from axis paint in the geometry probes.
         XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
         foreach (var grid in xml.Descendants(CurveC + "majorGridlines"))
         {
@@ -126,9 +125,12 @@ internal static partial class PptxScatterIntervalTests
     }
     private static (double[] X, double[] Y) EdgeAxes(PdfPage page)
     {
-        var lines = PptxColumnIntervalTests.Lines(page).Where(p => p.Color == default).ToArray();
-        return (lines.Single(p => Math.Abs(p.V[1] - p.V[3]) < .001d && Math.Abs(p.V[0] - p.V[2]) > 100d).V,
-            lines.Single(p => Math.Abs(p.V[0] - p.V[2]) < .001d && Math.Abs(p.V[1] - p.V[3]) > 100d).V);
+        // The source assigns a distinct solid outline to each value axis.
+        var xColor = new RgbColor(0, 170, 0);
+        var yColor = new RgbColor(255, 0, 0);
+        var lines = PptxColumnIntervalTests.Lines(page);
+        return (lines.Single(p => p.Color == xColor && Math.Abs(p.V[1] - p.V[3]) < .001d && Math.Abs(p.V[0] - p.V[2]) > 100d).V,
+            lines.Single(p => p.Color == yColor && Math.Abs(p.V[0] - p.V[2]) < .001d && Math.Abs(p.V[1] - p.V[3]) > 100d).V);
     }
     private static (string Text, double X, double Y) EdgeValueLabel(PdfPage page)
     {
