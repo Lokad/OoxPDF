@@ -1894,7 +1894,7 @@ internal static class DocxGlyphlessAnchorTests
                 new XAttribute(w + "uri", "http://schemas.microsoft.com/office/word"), new XAttribute(w + "val", 15))))
             .ToString(SaveOptions.DisableFormatting));
 
-        var resolver = new EmptyProgramResolver();
+        var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var (suffix, expected, widow) in new (int[], int[][], bool)[]
         {
             ([400, 400], [[600], [400], [400]], false),
