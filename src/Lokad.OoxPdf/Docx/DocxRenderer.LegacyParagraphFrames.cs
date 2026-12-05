@@ -4,8 +4,10 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxRenderer
 {
-    private static DocxDocument ProjectLegacyParagraphFrames(DocxDocument document, CancellationToken token)
+    private static DocxDocument ProjectLegacyParagraphFrames(DocxDocument document, CancellationToken token,
+        bool placePictureFrameMark, out bool projectedPictureFrameMark)
     {
+        projectedPictureFrameMark = false;
         DocxBodyElement[]? body = null;
         List<DocxFloatingDrawing>? drawings = null;
         List<DocxLegacyParagraphFrame>? selected = null;
@@ -25,6 +27,27 @@ internal sealed partial class DocxRenderer
             // Leave the source slots in place for drawings, sections and links.
             Array.Fill(body, DocxFramedParagraphSlot.Instance, group.FirstMemberBlock, group.MemberCount);
             var drawing = group.Drawing;
+            // A leading picture paragraph and the next page frame can be
+            // distinct frames on the same initial page. Keep their source slots
+            // and use the same measured following body anchor to place both.
+            if (placePictureFrameMark && group.FirstMemberBlock == 1 &&
+                drawing.IsAutomaticPageLegacyFrame && members[0] is DocxParagraphElement &&
+                body[0] is DocxParagraphElement pictureParagraph)
+            {
+                int pictureIndex = drawings.FindIndex(static source =>
+                    source is { LayoutBlockIndex: 0, LegacyPictureFrameHorizontalSpacePoints: not null });
+                if (pictureIndex >= 0)
+                {
+                    var picture = drawings[pictureIndex];
+                    drawings[pictureIndex] = picture with
+                    {
+                        LayoutBlockIndex = drawing.LayoutBlockIndex,
+                        TextBoxBodyElements = [pictureParagraph]
+                    };
+                    body[0] = DocxFramedParagraphSlot.Instance;
+                    projectedPictureFrameMark = true;
+                }
+            }
             if (drawing.ExtentCyValue is not null && members is [DocxParagraphElement
                 { Paragraph: { Shading: { } shading } paragraph }] &&
                 TryResolveShadingColor(shading.FillHex, shading.Value, shading.ColorHex, out var color))
@@ -48,16 +71,41 @@ internal sealed partial class DocxRenderer
         CancellationToken token)
     {
         int admitted = 0;
+        bool admittedPictureMark = false;
         foreach (var (index, _) in wrapped)
         {
             token.ThrowIfCancellationRequested();
             var drawing = layout.FloatingDrawings[index];
+            if (drawing.Drawing.HasLegacyPictureFrameMark)
+            {
+                var page = layout.Pages[0];
+                if (drawing is not { AnchorPageIndex: 0, PageStartIndex: 0, PageEndIndex: 0, AnchorColumnIndex: 0,
+                        AnchorTextLine: not null, TextBoxLayout.TextLines: [{ Text.Length: 0, Width: 0d } mark] } ||
+                    page.ColumnFrames.Count != 1 || ResolveLegacyPictureMarkViewport(drawing) is not { } clip ||
+                    clip.X < 0d || clip.Y < 0d || clip.X + clip.Width > page.Width || clip.Y + clip.Height > page.Height ||
+                    (ResolveFontResource(mark.StyleRun, fonts) is null && !fonts.FallbackFaces.ContainsKey(mark.StyleRun)))
+                    return false;
+                admittedPictureMark = true;
+            }
             if (!drawing.Drawing.IsLegacyParagraphFrame) continue;
             if (!CanFitLegacyParagraphFrame(document, layout, drawing, token) ||
                 !LegacyFrameTextFitsViewport(layout, drawing, fonts, context, token)) return false;
             admitted++;
         }
-        return admitted == document.LegacyParagraphFrames.Count;
+        return admitted == document.LegacyParagraphFrames.Count &&
+            (admittedPictureMark || !document.FloatingDrawings.Any(drawing => drawing.HasLegacyPictureFrameMark));
+    }
+
+    private static PdfRectangle? ResolveLegacyPictureMarkViewport(DocxFloatingDrawingLayout drawing)
+    {
+        if (drawing is not { PlacedX: double x, PlacedTop: double top, ExtentWidthPoints: double width,
+                ExtentHeightPoints: double height, Drawing.LegacyPictureFrameHorizontalSpacePoints: double gap })
+            return null;
+        var (left, above, right, below) = drawing.Drawing.WrapEffectExtentPoints;
+        var clip = new PdfRectangle(x - left - gap, top - height - below,
+            width + left + right + 2d * gap, height + above + below);
+        return clip.Width > 0d && clip.Height > 0d && double.IsFinite(clip.X + clip.Y + clip.Width + clip.Height)
+            ? clip : null;
     }
 
     private static bool CanFitLegacyParagraphFrame(DocxDocument document, DocxLayout layout,

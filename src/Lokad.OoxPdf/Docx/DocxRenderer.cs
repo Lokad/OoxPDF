@@ -398,13 +398,15 @@ internal sealed partial class DocxRenderer
     private static async ValueTask<(DocxDocument Document, DocxFontResources FontResources, DocxLayout Layout)> PreparePageNumberedLayoutAsync(
         DocxDocument document, IFontResolver resolver, DocxMarkupContext context, OoxPdfDocxMarkupGeometryMode geometry,
         Action<OoxPdfDiagnostic>? diagnostics, CancellationToken cancellationToken,
-        Dictionary<(string StableId, int FaceIndex), OpenTypeFont?>? retainedFontPrograms = null)
+        Dictionary<(string StableId, int FaceIndex), OpenTypeFont?>? retainedFontPrograms = null,
+        bool placePictureFrameMark = true)
     {
         document = DocxFinalSectionParagraph.Materialize(document, cancellationToken,
             geometry == OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup ? context.WordCompatiblePrintScale : 1d);
         DocxDocument original = document;
+        bool projectedPictureFrameMark = false;
         if (context.WordCompatiblePrintScale == 1d && document.LegacyParagraphFrames.Count != 0)
-            document = ProjectLegacyParagraphFrames(document, cancellationToken);
+            document = ProjectLegacyParagraphFrames(document, cancellationToken, placePictureFrameMark, out projectedPictureFrameMark);
         List<OoxPdfDiagnostic>? messages = diagnostics is null ? null : [];
         // Source identities/face indices retain immutable programs throughout
         // this preparation. Changed numbering/kerning needs new subsets; a count
@@ -458,6 +460,9 @@ internal sealed partial class DocxRenderer
         // paragraph-relative frames independently of fixed page geometry.
         if (!ReferenceEquals(document, original) && !first.Layout.AdmittedLegacyParagraphFrames)
         {
+            if (projectedPictureFrameMark)
+                return await PreparePageNumberedLayoutAsync(original, resolver, context, geometry, diagnostics,
+                    cancellationToken, fontCache, placePictureFrameMark: false).ConfigureAwait(false);
             DocxLegacyParagraphFrame[] fallbackFrames = [];
             if (document.LegacyParagraphFrames.Any(IsAutomaticPageParagraphFrame))
                 fallbackFrames = original.LegacyParagraphFrames.Where(frame => !IsAutomaticPageParagraphFrame(frame)).ToArray();

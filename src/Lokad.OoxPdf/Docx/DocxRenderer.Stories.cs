@@ -320,7 +320,21 @@ internal sealed partial class DocxRenderer
                 (drawingClip is { } viewport ? navigation.ClipTo(viewport) : navigation).RecordUri(image, axisAlignedFrame);
         }
 
-        if (drawing.TextBoxLayout is { } textBoxLayout)
+        if (drawing.Drawing.HasLegacyPictureFrameMark &&
+            drawing.TextBoxLayout?.TextLines is [var mark] && ResolveLegacyPictureMarkViewport(drawing) is { } markClip)
+        {
+            // The paragraph ends after its inline picture, including the
+            // authored effect extent. The mark uses its own resolved style.
+            var (_, _, right, _) = drawing.Drawing.WrapEffectExtentPoints;
+            double x = placedX + width + right - ResolveTextEmissionXOffset(markupContext);
+            double y = markClip.Y + ResolveTextEmissionBaselineOffset(markupContext);
+            var placedMark = mark.Translate(x - mark.X, y - mark.BaselineY) with { EmitsTerminalParagraphMark = true };
+            graphics.SaveState();
+            graphics.ClipRectangle(markClip.X, markClip.Y, markClip.Width, markClip.Height);
+            RenderTextLine(placedMark, graphics, fontResources, markupContext, pageNumber, pageCount, cancellationToken);
+            graphics.RestoreState();
+        }
+        else if (drawing.TextBoxLayout is { } textBoxLayout)
         {
             RenderFloatingTextBox(drawing, textBoxLayout, placedX, placedTop, width, height, graphics, pageImages, fontResources, markupContext, pageNumber, pageCount, diagnosticSink, cancellationToken, imageCache, ref imageIndex, navigation, drawingClip);
         }

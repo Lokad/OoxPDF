@@ -2005,13 +2005,15 @@ internal static class DocxGlyphlessAnchorTests
     public static void DocxAutoPageLegacyFrameKeepsItsMarksAcrossAFramedTable()
     {
         const string sealFrame = """
-            <w:framePr w:wrap="notBeside" w:vAnchor="page" w:hAnchor="page" w:x="900" w:y="260"/>
+            <w:framePr w:wrap="notBeside" w:vAnchor="page" w:hAnchor="page" w:x="900" w:y="260" w:hSpace="160"/>
             """;
         const string tableFrame = """
             <w:framePr w:wrap="notBeside" w:vAnchor="page" w:hAnchor="page" w:x="900" w:y="2160"/>
             """;
         const string spacing = """<w:spacing w:line="320" w:lineRule="exact" w:after="0"/>""";
-        string before = $"<w:p><w:pPr>{sealFrame}</w:pPr>{TestFixtures.DocxInlinePngRun}</w:p>";
+        string seal = TestFixtures.DocxInlinePngRun.Replace("<a:graphic>",
+            """<wp:effectExtent l="0" t="0" r="6350" b="9525"/><a:graphic>""", StringComparison.Ordinal);
+        string before = $"<w:p><w:pPr>{sealFrame}</w:pPr>{seal}</w:p>";
         string table = $"""
             <w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="fixed"/></w:tblPr>
               <w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid>
@@ -2037,14 +2039,26 @@ internal static class DocxGlyphlessAnchorTests
                 "The separately authored picture remains at its page frame.");
             TestAssert.True(anchor.Y < FindLabel(framed, "LeftTableLabel").Y,
                 "The shared following paragraph stays below the positioned table.");
+            var placedMarks = SpaceOrigins(framed);
+            TestAssert.True(placedMarks.Contains((117.5d, 706.25d)),
+                "The picture paragraph paints its source mark at the bottom right of the page-placed picture effect box.");
+            TestAssert.Equal(1, placedMarks.Count(mark => mark.X == 72d));
 
             var unframed = Paint(Group(null));
             var overflow = Paint(Group(11800));
             TestAssert.Equal(unframed.Single().Content, overflow.Single().Content);
             TestAssert.Equal(FindLabel(framed, "LeftTableLabel"), FindLabel(overflow, "LeftTableLabel"));
+            TestAssert.True(!SpaceOrigins(overflow).Contains((117.5d, 706.25d)),
+                "Rejecting the automatic frame keeps the picture paragraph mark in ordinary flow.");
 
-            PdfPage[] Paint(string body) => Render(TestFixtures.WriteDocxInlinePng(before + body + table +
-                "<w:p/>" + Paragraph("BodyOwner"), TestFixtures.CreateRgbPng(1, 1, [255, 0, 0])), resolver, mode, geometry);
+            string offPaperPicture = before.Replace("w:x=\"900\"", "w:x=\"11000\"", StringComparison.Ordinal);
+            var rejectedMark = Paint(Group(4000), offPaperPicture);
+            TestAssert.Equal(FindLabel(framed, "SmartTagLabel"), FindLabel(rejectedMark, "SmartTagLabel"));
+            TestAssert.Equal(FindLabel(framed, "LeftTableLabel"), FindLabel(rejectedMark, "LeftTableLabel"));
+            TestAssert.Equal(2, SpaceOrigins(rejectedMark).Count(mark => mark.X == 72d));
+
+            PdfPage[] Paint(string body, string? picture = null) => Render(TestFixtures.WriteDocxInlinePng((picture ?? before) +
+                body + table + "<w:p/>" + Paragraph("BodyOwner"), TestFixtures.CreateRgbPng(1, 1, [255, 0, 0])), resolver, mode, geometry);
         }
 
         static string Group(int? x, bool finalMark = true)
@@ -2063,6 +2077,10 @@ internal static class DocxGlyphlessAnchorTests
                 Paragraph("SecondFrameLabel", continuation + spacing) +
                 (finalMark ? $"<w:p><w:pPr>{continuation}{spacing}</w:pPr></w:p>" : "");
         }
+
+        static (double X, double Y)[] SpaceOrigins(PdfPage[] pages) =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages.Single(), usePageCoordinates: true)
+                .Where(show => show.Text == " ").Select(show => (show.X, show.Y)).ToArray();
 
         static double FrameHeight(PdfPage[] pages)
         {

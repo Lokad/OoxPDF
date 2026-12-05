@@ -59,6 +59,8 @@ internal sealed record DocxFloatingDrawing(
     public bool IsPageHeaderWrapRectangle { get; init; }
     public bool IsBodyWrapRectangle { get; init; }
     public bool IsLegacyParagraphFrame { get; init; }
+    public double? LegacyPictureFrameHorizontalSpacePoints { get; init; }
+    public bool HasLegacyPictureFrameMark => LegacyPictureFrameHorizontalSpacePoints.HasValue && TextBoxBodyElements.Count != 0;
     public bool IsFixedLegacyParagraphFrame => IsLegacyParagraphFrame && VerticalRelativeFromValue is "page" or "margin";
     public bool IsAutomaticPageLegacyFrame => IsLegacyParagraphFrame && VerticalRelativeFromValue == "page" &&
         WrapKind == DocxFloatingWrapKind.TopAndBottom && ExtentCyValue is null;

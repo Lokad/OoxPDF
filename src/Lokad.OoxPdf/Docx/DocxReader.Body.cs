@@ -405,7 +405,8 @@ internal sealed partial class DocxReader
             WrapKind: DocxFloatingWrapKind.TopAndBottom, WrapTextValue: null, ImageRelationshipId: embed.Value,
             Image: image with { SourceRunIndex = -1, SourceRunStyle = null }, SourceParagraphIndex: null, SourceBlockIndex: null)
         {
-            WrapEffectExtentPoints = effectExtent.GetValueOrDefault()
+            WrapEffectExtentPoints = effectExtent.GetValueOrDefault(),
+            LegacyPictureFrameHorizontalSpacePoints = (ReadFrameTwips(frame, "hSpace") ?? 0) / 20d
         };
 
         bool SharesFrame(XElement? neighbor)
