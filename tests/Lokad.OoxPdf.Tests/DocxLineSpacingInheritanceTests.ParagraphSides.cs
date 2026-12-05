@@ -32,7 +32,8 @@ internal static partial class DocxLineSpacingInheritanceTests
             foreach (var paragraph in paragraphs)
             {
                 TestAssert.Equal(sample.Expected ?? 0d, paragraph.SpacingBeforePoints);
-                TestAssert.Equal(sample.Expected ?? 8d, paragraph.SpacingAfterPoints);
+                // This probe has document paragraph defaults in every origin.
+                TestAssert.Equal(sample.Expected ?? 0d, paragraph.SpacingAfterPoints);
                 TestAssert.Equal(sample.Absolute, paragraph.Spacing.BeforeValue);
                 TestAssert.Equal(sample.Absolute, paragraph.Spacing.AfterValue);
                 TestAssert.Equal(sample.Lines, paragraph.Spacing.BeforeLinesValue);
