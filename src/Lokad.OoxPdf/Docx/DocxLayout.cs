@@ -2424,9 +2424,9 @@ internal sealed partial class DocxLayoutEngine
             DocxMidLinePlan? midLinePlan = null;
             if (textMeasurer is not null && textSpans.Count > 0)
             {
-                double textStartOffset = GetParagraphFirstLineTextStartOffset(paragraph, paragraphFontSize, textMeasurer, paragraphSpacingScale, defaultTabStopPoints);
+                var (textStartOffset, labelStartOffset) = ResolveParagraphFirstLineOffsets(paragraph, paragraphFontSize,
+                    textMeasurer, paragraphSpacingScale, defaultTabStopPoints, alignBodyListMarker: true);
                 double continuationTextStartOffset = GetParagraphTextStartOffset(paragraph, paragraphSpacingScale);
-                double labelStartOffset = GetParagraphLabelStartOffset(paragraph, paragraphSpacingScale);
                 double rightInset = GetParagraphRightInset(paragraph, paragraphSpacingScale);
                 double paragraphWidth = Math.Max(1d, width - textStartOffset - rightInset);
                 DocxBodySideFrame FullFrame() => new(x, width, 0d, null);

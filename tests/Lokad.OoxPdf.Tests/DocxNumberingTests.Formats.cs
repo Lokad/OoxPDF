@@ -149,6 +149,55 @@ internal static partial class DocxNumberingTests
         }
     }
 
+    public static void DocxRightAlignedBodyListMarkersRetainSuffixAndContinuation()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var right = Paint("right");
+            var left = Paint("left");
+            TestAssert.Equal(left, Paint(null));
+            TestAssert.Equal(right, Paint("end"));
+            TestAssert.True(right.FirstMarker < left.FirstMarker && right.SecondMarker < right.FirstMarker,
+                "The longer marker extends farther left from the same numbering anchor.");
+            TestAssert.True(Math.Abs(right.FirstText - right.Continuation) < .001d &&
+                Math.Abs(right.SecondText - right.Continuation) < .001d && left.FirstText > left.Continuation,
+                "Right-aligned markers clear the hanging indent without consuming another suffix tab.");
+
+            var explicitTab = Paint("right", numberingTab: true);
+            TestAssert.Equal(right.FirstMarker, explicitTab.FirstMarker);
+            TestAssert.True(explicitTab.FirstText > right.FirstText, "An authored numbering tab still owns the suffix position.");
+
+            var rightSpace = Paint("right", "space");
+            var leftSpace = Paint("left", "space");
+            TestAssert.True(Math.Abs(leftSpace.FirstText - rightSpace.FirstText -
+                (leftSpace.FirstMarker - rightSpace.FirstMarker)) < .01d,
+                $"A space suffix retains its gap measured from the painted marker edge: {leftSpace} vs {rightSpace}.");
+            TestAssert.Equal(Paint("left", bidi: true), Paint("right", bidi: true));
+            TestAssert.Equal(Paint("left", inCell: true), Paint("right", inCell: true));
+
+            (double FirstMarker, double SecondMarker, double FirstText, double SecondText, double Continuation)
+                Paint(string? justification, string suffix = "tab", bool numberingTab = false, bool bidi = false, bool inCell = false)
+            {
+                string alignment = justification is null ? "" : $"<w:lvlJc w:val=\"{justification}\"/>";
+                string properties = "<w:numPr><w:numId w:val=\"1\"/></w:numPr>" +
+                    (numberingTab ? "<w:tabs><w:tab w:val=\"num\" w:pos=\"1080\"/></w:tabs>" : "") +
+                    (bidi ? "<w:bidi/>" : "") + "<w:ind w:left=\"720\" w:hanging=\"90\"/>";
+                string items = $"<w:p><w:pPr>{properties}</w:pPr><w:r><w:t>First word</w:t><w:br/><w:t>Continuation</w:t></w:r></w:p>" +
+                    $"<w:p><w:pPr>{properties}</w:pPr><w:r><w:t>Second word</w:t></w:r></w:p>";
+                if (inCell) items = "<w:tbl><w:tblGrid><w:gridCol w:w=\"5000\"/></w:tblGrid><w:tr><w:tc>" + items + "</w:tc></w:tr></w:tbl>";
+                var document = ReadFormatNumbering(FormatLevel(0, "decimal", 9, "%1.",
+                    $"<w:suff w:val=\"{suffix}\"/>{alignment}"), items, mode: mode);
+                var page = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false);
+                double X(string text) => shows.Single(show => show.Text == text).X;
+                return (X("9."), X("10."), X("First word"), X("Second word"), X("Continuation"));
+            }
+        }
+    }
+
     private static void AssertFormatLabels(DocxDocument document, string[] expected) =>
         TestAssert.True(document.Paragraphs.Select(p => p.ListLabel?.Text).SequenceEqual(expected),
             "Expected " + string.Join(" | ", expected) + "; actual " + string.Join(" | ", document.Paragraphs.Select(p => p.ListLabel?.Text)));

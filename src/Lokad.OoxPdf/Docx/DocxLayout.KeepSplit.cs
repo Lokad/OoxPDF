@@ -699,7 +699,8 @@ internal sealed partial class DocxLayoutEngine
         if (textSpans.Count != 0)
         {
             bool useLineMetrics = UsesBodyTextLineMetrics(paragraph, profile, textMeasurer);
-            double textStartOffset = GetParagraphFirstLineTextStartOffset(paragraph, fontSize, textMeasurer, fixedScale, defaultTabStopPoints);
+            double textStartOffset = ResolveParagraphFirstLineOffsets(paragraph, fontSize, textMeasurer, fixedScale,
+                defaultTabStopPoints, alignBodyListMarker: true).Text;
             double firstParagraphWidth = Math.Max(1d, availableWidth - textStartOffset - GetParagraphRightInset(paragraph, fixedScale));
             double continuationParagraphWidth = Math.Max(1d, availableWidth - GetParagraphTextStartOffset(paragraph, fixedScale) - GetParagraphRightInset(paragraph, fixedScale));
             var tabStops = ScaleTabStopPositions(paragraph.EffectiveProperties.TabStops, fixedScale);
@@ -762,12 +763,25 @@ internal sealed partial class DocxLayoutEngine
         return Math.Max(0d, paragraph.ResolveLeftIndent(paragraph.ListLabel?.Indent).Points ?? 0d) * fixedScale;
     }
 
-    private static double GetParagraphFirstLineTextStartOffset(DocxParagraph paragraph, double fontSize, IDocxTextMeasurer? textMeasurer, double fixedScale, double defaultTabStopPoints)
+    private static double GetParagraphFirstLineTextStartOffset(DocxParagraph paragraph, double fontSize,
+        IDocxTextMeasurer? textMeasurer, double fixedScale, double defaultTabStopPoints) =>
+        ResolveParagraphFirstLineOffsets(paragraph, fontSize, textMeasurer, fixedScale, defaultTabStopPoints).Text;
+
+    private static (double Text, double Label) ResolveParagraphFirstLineOffsets(DocxParagraph paragraph, double fontSize,
+        IDocxTextMeasurer? textMeasurer, double fixedScale, double defaultTabStopPoints, bool alignBodyListMarker = false)
     {
-        if (paragraph.ListLabel is null || textMeasurer is null)
-        {
-            return GetParagraphFirstLineIndentOffset(paragraph, fixedScale);
-        }
+        if (paragraph.ListLabel is not { } label || textMeasurer is null)
+            return (GetParagraphFirstLineIndentOffset(paragraph, fixedScale), 0d);
+
+        double anchor = GetParagraphLabelStartOffset(paragraph, fixedScale);
+        double labelWidth = MeasureListLabel(label, paragraph.Runs.FirstOrDefault(), fontSize, textMeasurer);
+        bool alignsRight = alignBodyListMarker &&
+            (OoxXml.TrimXmlToken(label.JustificationValue) is "right" or "end") &&
+            !label.RightToLeft && label.NumberingChange is null && label.DecorationSource?.Revision is null &&
+            paragraph.Revisions.Count == 0 && !DocxInlineContent.HasContentRevisionRanges(paragraph) &&
+            paragraph.Equations.Count == 0 && paragraph.Images.Count == 0 && paragraph.InlineTextBoxes.Count == 0;
+        double labelStart = alignsRight ? anchor - labelWidth : anchor;
+        double labelEnd = alignsRight ? anchor : anchor + labelWidth;
 
         bool IsNumberingTabSuffix(DocxListLabel label)
         {
@@ -780,25 +794,22 @@ internal sealed partial class DocxLayoutEngine
             return label.SuffixValue.Equals("space", StringComparison.OrdinalIgnoreCase);
         }
 
-        if (IsNumberingTabSuffix(paragraph.ListLabel))
+        if (IsNumberingTabSuffix(label))
         {
-            var (left, firstLine, _) = ResolveListStartIndent(paragraph, paragraph.ListLabel.Indent);
+            var (left, firstLine, _) = ResolveListStartIndent(paragraph, label.Indent);
             double textStart = Math.Max(0d, left + firstLine) * fixedScale;
             double preferred = Math.Max(textStart, GetNumberingTabPosition() ?? 0d);
-            // A suffix tab follows the complete painted label, whether it is
-            // one current counter or a retained previous/current pair.
-            double prefixEnd = GetParagraphLabelStartOffset(paragraph, fixedScale) +
-                MeasureListLabel(paragraph.ListLabel, paragraph.Runs.FirstOrDefault(), fontSize, textMeasurer);
-            return prefixEnd < preferred - .001d ? preferred : Math.Max(preferred,
-                ResolveNextTabStop(prefixEnd, ScaleTabStopPositions(paragraph.TabStops, fixedScale),
+            // The suffix follows the measured right edge of the painted marker.
+            double text = labelEnd < preferred - .001d ? preferred : Math.Max(preferred,
+                ResolveNextTabStop(labelEnd, ScaleTabStopPositions(paragraph.TabStops, fixedScale),
                     defaultTabStopPoints * fixedScale).PositionPoints);
+            return (text, labelStart);
         }
 
-        double gap = IsNumberingSpaceSuffix(paragraph.ListLabel)
+        double gap = IsNumberingSpaceSuffix(label)
             ? textMeasurer.MeasureText(paragraph.Runs.FirstOrDefault(), " ", fontSize)
             : 0d;
-        return Math.Max(0d, GetParagraphLabelStartOffset(paragraph, fixedScale) +
-            MeasureListLabel(paragraph.ListLabel, paragraph.Runs.FirstOrDefault(), fontSize, textMeasurer) + gap);
+        return (Math.Max(0d, labelEnd + gap), labelStart);
 
         double? GetNumberingTabPosition()
         {

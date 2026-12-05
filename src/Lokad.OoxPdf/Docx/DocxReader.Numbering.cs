@@ -45,7 +45,7 @@ internal sealed partial class DocxReader
     private static DocxListLabel? CreateListLabel(
         (string NumberId, string AbstractId, int Level, DocxNumberingLevel Definition)? sourceNumbering,
         XElement? paragraphProperties, DocxNumberingSet numbering, DocxNumberingCounters counters, DocxStyleSet styles, string? paragraphStyleId, DocxTableCellStyle? tableCellStyle, DocxResolvedRunProperties paragraphMarkRun,
-        bool trackOriginal, bool? originalIncluded, DocxRevisionInfo? markInsertion)
+        bool trackOriginal, bool? originalIncluded, DocxRevisionInfo? markInsertion, bool paragraphRightToLeft)
     {
         if (sourceNumbering is not { } source) return null;
         var (numId, abstractId, level, numberingLevel) = source;
@@ -61,7 +61,9 @@ internal sealed partial class DocxReader
         return new DocxListLabel(labelText, numberingLevel.Format, numberingLevel.IgnoredLevelText ?? numberingLevel.Text,
             numberingLevel.Suffix, numId, level, numberingLevel.Indent, labelStyle)
         {
-            NumberingChange = change
+            NumberingChange = change,
+            JustificationValue = numberingLevel.JustificationValue,
+            RightToLeft = paragraphRightToLeft || numberingLevel.RightToLeft
         };
     }
 
@@ -455,6 +457,8 @@ internal sealed partial class DocxReader
         string mappedText = ResolveNumberingSymbolText(text, style, fontCatalog);
         return new DocxNumberingLevel(format, ignore ? string.Empty : mappedText, suffix, start, ReadNumberingIndent(level), style)
         {
+            JustificationValue = (string?)level.Element(WordprocessingNamespace + "lvlJc")?.Attribute(WordprocessingNamespace + "val"),
+            RightToLeft = ReadOnOff(level.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "bidi")) == true,
             ParagraphStyleId = (string?)level.Element(WordprocessingNamespace + "pStyle")?.Attribute(WordprocessingNamespace + "val"),
             IsLegal = ReadOnOff(level.Element(WordprocessingNamespace + "isLgl")) == true,
             RestartLevel = restart,
@@ -535,6 +539,8 @@ internal sealed partial class DocxReader
         public bool IsLegal { get; init; }
         public int? RestartLevel { get; init; }
         public string? IgnoredLevelText { get; init; }
+        public string? JustificationValue { get; init; }
+        public bool RightToLeft { get; init; }
     }
 
     private static DocxNumberingIndent ReadNumberingIndent(XElement level)

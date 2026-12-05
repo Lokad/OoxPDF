@@ -981,7 +981,7 @@ internal sealed partial class DocxReader
         {
             var label = CreateListLabel(sourceNumbering, paragraphProperties, numbering, numberingCounters, styles, paragraphStyleId, tableCellStyle, paragraphMarkRun,
                 DocxMarkupContext.FromMode(markupMode).AppliesInlineRevisionStyle,
-                originalNumberingIncluded, numberingMarkInsertion);
+                originalNumberingIncluded, numberingMarkInsertion, resolvedParagraph.RightToLeft == true);
             // A marker without its own paragraph/mark revision owns the resolved
             // paragraph color, not the first text run's authored or review ink.
             // Word inherits underline only from the numbering level. Keep the
