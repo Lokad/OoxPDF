@@ -83,18 +83,24 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
-    public static void DocxInlineQuarterTurnMeasuresThePaintedWidthAndHeight()
+    public static void DocxInlinePictureTurnsUseTheMeasuredLineFrame()
     {
         XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
         XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
         const long widthEmus = 2577600, heightEmus = 1160942;
-        var rotations = new (int Mode, long Width, long Height, long PictureWidth, long PictureHeight, bool SwapExtent)[]
+        var rotations = new (int Mode, int Angle, long Width, long Height, long PictureWidth, long PictureHeight,
+            bool SwapExtent, int? EffectLeftEmus)[]
         {
-            (12, widthEmus, heightEmus, widthEmus, heightEmus, false),
-            (15, widthEmus, heightEmus, widthEmus, heightEmus, true),
-            (15, 2328717, 1902268, 2334188, 1906737, true),
-            (15, heightEmus, widthEmus, widthEmus, heightEmus, false)
+            (12, 90, widthEmus, heightEmus, widthEmus, heightEmus, false, null),
+            (15, 90, widthEmus, heightEmus, widthEmus, heightEmus, true, null),
+            (15, 90, 2328717, 1902268, 2334188, 1906737, true, null),
+            (15, 90, heightEmus, widthEmus, widthEmus, heightEmus, false, null),
+            (12, 45, widthEmus, heightEmus, widthEmus, heightEmus, false, null),
+            (15, 45, widthEmus, heightEmus, widthEmus, heightEmus, true, null),
+            (15, 135, widthEmus, heightEmus, widthEmus, heightEmus, false, null),
+            (15, 225, widthEmus, heightEmus, widthEmus, heightEmus, true, 0),
+            (15, 45, widthEmus, heightEmus, widthEmus, heightEmus, false, 12700)
         };
         foreach (string container in new[] { "body", "cell" })
         foreach (var rotation in rotations)
@@ -104,10 +110,14 @@ internal static partial class DocxInlineCompositionTests
                 (xml, _, _) =>
                 {
                     XElement transform = xml.Descendants(a + "xfrm").Single();
-                    transform.SetAttributeValue("rot", "5400000");
+                    transform.SetAttributeValue("rot", rotation.Angle * 60000);
                     XElement extent = xml.Descendants(wp + "extent").Single();
                     extent.SetAttributeValue("cx", rotation.Width);
                     extent.SetAttributeValue("cy", rotation.Height);
+                    extent.Parent!.Element(wp + "effectExtent")?.Remove();
+                    if (rotation.EffectLeftEmus is { } effect)
+                        extent.AddAfterSelf(new XElement(wp + "effectExtent", new XAttribute("l", effect),
+                            new XAttribute("t", 0), new XAttribute("r", 0), new XAttribute("b", 0)));
                     XElement pictureExtent = transform.Element(a + "ext")!;
                     pictureExtent.SetAttributeValue("cx", rotation.PictureWidth);
                     pictureExtent.SetAttributeValue("cy", rotation.PictureHeight);
@@ -137,6 +147,12 @@ internal static partial class DocxInlineCompositionTests
             var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
                 OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
             var page = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+            if (rotation.Angle != 90)
+            {
+                TestAssert.Equal(1, page.Images.Count);
+                TestAssert.Contains("0.707107", page.Content);
+                continue;
+            }
             var picture = ReadQuarterTurnRasterBounds(page);
             if (rotation.SwapExtent)
             {

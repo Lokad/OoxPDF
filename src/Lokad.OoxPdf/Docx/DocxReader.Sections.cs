@@ -323,10 +323,11 @@ internal sealed partial class DocxReader
             OoxXml.ReadOptionalDouble(pictureExtent, "cx", double.NaN) / 12700d,
             OoxXml.ReadOptionalDouble(pictureExtent, "cy", double.NaN) / 12700d);
         // Word can store the inline size in the unturned picture's proportions.
-        // Flow must reserve the turned viewport before wrapping or fitting the picture.
+        // Flow reserves the corresponding line slot before wrapping or fitting.
         bool turnInlineExtent = useRotatedInlineExtents && picture is not null &&
             imagePart is { } part && OoxImageDecoder.IsSupportedContentType(part.ContentType) &&
-            Math.Abs(rotation % 180d) == 90d && sourceFrame is { IsUsable: true } &&
+            UsesTransposedPictureExtent(rotation, drawing.Element(WordprocessingDrawingNamespace + "effectExtent")) &&
+            sourceFrame is { IsUsable: true } &&
             IsUniformPictureScale(pictureExtent, widthEmus, heightEmus);
         if (turnInlineExtent) (width, height) = (height, width);
         return Create(imagePart) with
@@ -343,7 +344,7 @@ internal sealed partial class DocxReader
             FlipHorizontal = OoxXml.ParseOptionalBool(pictureTransform, "flipH"),
             FlipVertical = OoxXml.ParseOptionalBool(pictureTransform, "flipV"),
             RotationDegrees = double.IsFinite(rotation) ? rotation % 360d : rotation,
-            PictureFrame = sourceFrame, InlineExtentFollowsRotation = turnInlineExtent
+            PictureFrame = sourceFrame, UsesTransposedInlineExtent = turnInlineExtent
         };
         static DocxPictureRectangle ReadPictureRectangle(XElement? rectangle) => new(
             ReadRelativeFraction(rectangle, "l"), ReadRelativeFraction(rectangle, "t"),
@@ -359,6 +360,18 @@ internal sealed partial class DocxReader
         }
         OoxPart? ResolvePart(string? id) => id is not null && relationships.TryGetValue(id, out OoxRelationship? relationship) &&
             !relationship.IsExternal && relationship.ResolvedTarget is { } target ? package.GetPart(target) : null;
+    }
+
+    private static bool UsesTransposedPictureExtent(double rotation, XElement? effectExtent)
+    {
+        double halfTurn = rotation % 180d;
+        if (halfTurn < 0d) halfTurn += 180d;
+
+        // Word's line slot changes orientation at 45 degrees and changes
+        // back at 135. Keep the existing fallback for an oblique picture
+        // whose source records extra room for drawing effects.
+        return halfTurn == 90d || halfTurn is >= 45d and < 135d &&
+            (effectExtent is null || ReadEffectExtent(effectExtent) is (0d, 0d, 0d, 0d));
     }
 
     private static bool IsUniformPictureScale(XElement? extent, long widthEmus, long heightEmus)
