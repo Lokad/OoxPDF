@@ -1673,8 +1673,9 @@ internal sealed partial class DocxLayoutEngine
                         {
                             DocxPageGeometry nextGeometry = ResolveSectionGeometry(document, following, reserveMarkupMargin,
                                 retuneReserveToPrintScale, reservePrintScale, pages.Count + 1);
-                            advanceSectionColumn = CanShareSectionPage(
-                                page, nextGeometry, document, CurrentPageNumber(), pageSectionFirstPageNumber);
+                            advanceSectionColumn = HasMatchingSectionBodyFrames(page, nextGeometry, document) &&
+                                HasMatchingStaticFrames(page.PageSettings, nextGeometry.PageSettings,
+                                    CurrentPageNumber(), pageSectionFirstPageNumber);
                         }
                     }
                     else if (followingType != DocxSectionBreakType.Continuous)
@@ -1702,21 +1703,37 @@ internal sealed partial class DocxLayoutEngine
                         {
                             bool withoutStaticStories = !HasStaticSectionContent(sectionBreak.PageSettings) &&
                                 !HasStaticSectionContent(following.PageSettings);
-                            // Title stories need the incoming first body page. Leave their
-                            // admission and note pagination with the established paths.
                             // Floating drawings do not by themselves require a physical break.
-                            // Notes and static stories keep their existing admission policy.
                             bool supportsContinuousBoundary = useSourceSectionStarts ||
                                 withoutStaticStories && !hasNormalNotes && !HasStaticSectionContent(page.PageSettings);
+                            // An occupied page keeps its static stories. An incoming title
+                            // story cannot take over that page or replay on a later page.
+                            bool retainsOpenPageStories = HasPageContent() &&
+                                document.BodyElements[elementIndex + 1] is not DocxPageBreakElement { SourceKind: DocxBreakSourceKind.PageBreakBefore } &&
+                                nextGeometry.PageSettings.PageNumberStart is null &&
+                                HasMatchingStaticDistances(page.PageSettings, nextGeometry.PageSettings);
                             admitBoundary = supportsContinuousBoundary && nextGeometry.ColumnFrames.Count == 1 &&
                                 (withoutStaticStories ? HasMatchingSectionPageBox(page, nextGeometry) :
-                                    !hasNormalNotes && nextGeometry.PageSettings.TitlePage != true &&
+                                    !hasNormalNotes &&
                                     page.PageSettings.PageNumberFormat == nextGeometry.PageSettings.PageNumberFormat &&
-                                    CanShareSectionPage(page, nextGeometry, document,
-                                        CurrentPageNumber(), pageSectionFirstPageNumber));
+                                    HasMatchingSectionBodyFrames(page, nextGeometry, document) &&
+                                    (retainsOpenPageStories || nextGeometry.PageSettings.TitlePage != true &&
+                                        HasMatchingStaticFrames(page.PageSettings, nextGeometry.PageSettings,
+                                            CurrentPageNumber(), pageSectionFirstPageNumber)));
                             if (admitBoundary)
                             {
                                 boundaryType = followingType;
+                                // An explicit break has already opened this page. A bare
+                                // section carrier alone does not give it to the old section.
+                                if (retainsOpenPageStories && !withoutStaticStories &&
+                                    sectionBreak.HasBareParagraphMark && elementIndex >= 2 &&
+                                    document.BodyElements[elementIndex - 2] is DocxPageBreakElement { SourceKind: DocxBreakSourceKind.RunBreak } &&
+                                    currentItems is [DocxTextLineLayout { Text: "" or " ", SourceBlockIndex: int sourceBlock,
+                                        SourceParagraph: { BookmarkAnchors.Count: 0, CommentRanges.Count: 0, Shading: null } }] &&
+                                    sourceBlock == elementIndex - 1)
+                                {
+                                    currentItems.Clear();
+                                }
                             }
                         }
                     }

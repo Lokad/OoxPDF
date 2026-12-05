@@ -224,7 +224,7 @@ internal sealed partial class DocxReader
                     BindFloatingDrawingBlocks(element, null, floatingBlocks, blockIndex, cancellationToken);
                 }
 
-                AppendSectionBreak(paragraphProperties, inheritedRevision);
+                AppendSectionBreak(paragraphProperties, inheritedRevision, element);
             }
             else
             {
@@ -249,11 +249,16 @@ internal sealed partial class DocxReader
         AddImplicitTerminalTableParagraph(elements);
         return (elements, elements.LastOrDefault() is DocxSectionBreakElement ? lastSectionProperties : null);
 
-        void AppendSectionBreak(XElement? paragraphProperties, DocxRevisionInfo? revision)
+        void AppendSectionBreak(XElement? paragraphProperties, DocxRevisionInfo? revision, XElement? carrier = null)
         {
             if (paragraphProperties?.Element(WordprocessingNamespace + "sectPr") is not { } sectionProperties) return;
             lastSectionProperties = sectionProperties;
-            elements.Add(ReadSectionBreak(sectionProperties, package, relationships, styles, numbering, settings, markupMode, cancellationToken, storyCache, revision));
+            var section = ReadSectionBreak(sectionProperties, package, relationships, styles, numbering,
+                settings, markupMode, cancellationToken, storyCache, revision);
+            if (revision is null && carrier is not null && !carrier.Elements().Skip(1).Any() &&
+                !paragraphProperties.Elements().Skip(1).Any())
+                section = section with { HasBareParagraphMark = true };
+            elements.Add(section);
             numberingCounters.RestartSection(numbering.SectionRestartGroups, cancellationToken);
         }
 

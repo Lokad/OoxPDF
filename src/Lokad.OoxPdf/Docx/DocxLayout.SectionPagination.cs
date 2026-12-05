@@ -51,8 +51,8 @@ internal sealed partial class DocxLayoutEngine
         return -1;
     }
 
-    private static bool CanShareSectionPage(DocxPageGeometry current, DocxPageGeometry next,
-        DocxDocument document, DocxPageNumber pageNumber, int currentSectionFirstPage)
+    private static bool HasMatchingSectionBodyFrames(DocxPageGeometry current, DocxPageGeometry next,
+        DocxDocument document)
     {
         var settings = document.Settings;
         if (settings.MirrorMargins == true &&
@@ -65,8 +65,7 @@ internal sealed partial class DocxLayoutEngine
             HasMatchingSectionNoteSettings(current.PageSettings.FootnoteReferenceSettings,
                 next.PageSettings.FootnoteReferenceSettings, settings.FootnoteReferenceSettings, DocxRelatedStoryKind.Footnote) &&
             HasMatchingSectionNoteSettings(current.PageSettings.EndnoteReferenceSettings,
-                next.PageSettings.EndnoteReferenceSettings, settings.EndnoteReferenceSettings, DocxRelatedStoryKind.Endnote) &&
-            HasMatchingStaticFrames(current.PageSettings, next.PageSettings, pageNumber, currentSectionFirstPage);
+                next.PageSettings.EndnoteReferenceSettings, settings.EndnoteReferenceSettings, DocxRelatedStoryKind.Endnote);
     }
 
     private static bool HasMatchingSectionNoteSettings(DocxNoteReferenceSettings current,
@@ -132,12 +131,18 @@ internal sealed partial class DocxLayoutEngine
             double? currentDistance, double? nextDistance) =>
             SameSource(currentBody, nextBody) && SameSource(currentDrawings, nextDrawings) &&
             (currentBody.Count == 0 && currentDrawings.Count == 0 ||
-                (currentDistance ?? DocxDefaults.HeaderFooterDistancePoints) ==
-                (nextDistance ?? DocxDefaults.HeaderFooterDistancePoints));
+                HasMatchingStaticDistance(currentDistance, nextDistance));
 
         static bool SameSource<T>(IReadOnlyList<T> current, IReadOnlyList<T> incoming) =>
             ReferenceEquals(current, incoming) || current.Count == 0 && incoming.Count == 0;
     }
+
+    private static bool HasMatchingStaticDistances(DocxPageSettings current, DocxPageSettings next) =>
+        HasMatchingStaticDistance(current.HeaderDistancePoints, next.HeaderDistancePoints) &&
+        HasMatchingStaticDistance(current.FooterDistancePoints, next.FooterDistancePoints);
+
+    private static bool HasMatchingStaticDistance(double? current, double? next) =>
+        (current ?? DocxDefaults.HeaderFooterDistancePoints) == (next ?? DocxDefaults.HeaderFooterDistancePoints);
 
     private static bool HasMatchingSectionPageBox(DocxPageGeometry current, DocxPageGeometry next) =>
         HasMatchingSectionPaperSize(current, next) &&

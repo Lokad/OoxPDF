@@ -137,6 +137,8 @@ internal sealed record DocxSectionBreakElement(
     string? ColumnSpaceValue,
     IReadOnlyList<DocxSectionColumn> ColumnDefinitions) : DocxBodyElement
 {
+    public bool HasBareParagraphMark { get; init; }
+
     internal static int? ParseColumnCount(string? value) =>
         int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) ? count : null;
 

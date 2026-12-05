@@ -114,29 +114,48 @@ internal static class DocxSectionNavigationTests
     public static void DocxContinuousSectionKeepsTheIncomingTitlePage()
     {
         foreach (var mode in Modes)
-        WithMutation("two-default", (_, xml) =>
+        foreach (string start in new[] { "shared", "after-break", "break-before" })
+        WithMutation("two-title", (parts, xml) =>
         {
             XElement body = xml.Root!.Element(W + "body")!;
             XElement[] paragraphs = body.Elements(W + "p").ToArray();
             XElement outgoing = paragraphs[0].Element(W + "pPr")!.Element(W + "sectPr")!;
             XElement incoming = body.Element(W + "sectPr")!;
-            var incomingFirst = incoming.Elements(W + "headerReference").Single(item => (string?)item.Attribute(W + "type") == "first");
-            incomingFirst.SetAttributeValue(R + "id", (string?)outgoing.Element(W + "headerReference")!.Attribute(R + "id"));
             incoming.Element(W + "type")!.SetAttributeValue(W + "val", "continuous");
-            incoming.Add(new XElement(W + "titlePg"));
-            paragraphs[1].AddFirst(new XElement(W + "pPr", new XElement(W + "pageBreakBefore")));
+            AddFooter(parts, incoming, "default", "CONTINUOUS DEFAULT FOOTER");
+            AddFooter(parts, incoming, "first", "CONTINUOUS TITLE FOOTER");
+            if (start == "after-break")
+            {
+                outgoing.Remove();
+                paragraphs[0].AddAfterSelf(Break(), new XElement(W + "p", new XElement(W + "pPr", outgoing)));
+            }
+            if (start == "break-before")
+                paragraphs[1].AddFirst(new XElement(W + "pPr", new XElement(W + "pageBreakBefore")));
             incoming.AddBeforeSelf(new XElement(W + "p", new XElement(W + "pPr", new XElement(W + "pageBreakBefore")),
                 new XElement(W + "r", new XElement(W + "t", "SECTION TWO CONTINUATION"))));
         }, path =>
         {
             PdfPage[] pages = Render(path, mode);
-            TestAssert.Equal(3, pages.Length);
+            bool sharesPage = start == "shared";
+            TestAssert.Equal(sharesPage ? 2 : 3, pages.Length);
             TestAssert.Contains("SECTION ONE", Text(pages[0]));
-            TestAssert.Contains("SECTION TWO", Text(pages[1]));
-            TestAssert.Contains("FIRST SECTION DEFAULT", Text(pages[1]));
-            TestAssert.DoesNotContain("SECOND SECTION DEFAULT", Text(pages[1]));
-            TestAssert.Contains("SECTION TWO CONTINUATION", Text(pages[2]));
-            TestAssert.Contains("SECOND SECTION DEFAULT", Text(pages[2]));
+            TestAssert.Contains("FIRST SECTION DEFAULT", Text(pages[0]));
+            string startPage = Text(pages[sharesPage ? 0 : 1]);
+            TestAssert.Contains("SECTION TWO", startPage);
+            TestAssert.DoesNotContain("SECOND SECTION DEFAULT", startPage);
+            if (sharesPage)
+            {
+                TestAssert.DoesNotContain("SECOND SECTION FIRST", string.Concat(pages.Select(Text)));
+                TestAssert.DoesNotContain("CONTINUOUS TITLE FOOTER", string.Concat(pages.Select(Text)));
+            }
+            else
+            {
+                TestAssert.Contains("SECOND SECTION FIRST", startPage);
+                TestAssert.Contains("CONTINUOUS TITLE FOOTER", startPage);
+            }
+            TestAssert.Contains("SECTION TWO CONTINUATION", Text(pages[^1]));
+            TestAssert.Contains("SECOND SECTION DEFAULT", Text(pages[^1]));
+            TestAssert.Contains("CONTINUOUS DEFAULT FOOTER", Text(pages[^1]));
         });
     }
 
