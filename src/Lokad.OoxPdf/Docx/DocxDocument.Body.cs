@@ -60,7 +60,7 @@ internal sealed record DocxFloatingDrawing(
     public bool IsBodyWrapRectangle { get; init; }
     public bool IsLegacyParagraphFrame { get; init; }
     public bool IsFixedLegacyParagraphFrame => IsLegacyParagraphFrame && VerticalRelativeFromValue is "page" or "margin";
-    public bool IsLegacyTopAndBottomFrame => IsLegacyParagraphFrame && WrapKind == DocxFloatingWrapKind.TopAndBottom;
+    public bool IsLegacyTopAndBottomFrame => IsLegacyParagraphFrame && !IsFixedLegacyParagraphFrame && WrapKind == DocxFloatingWrapKind.TopAndBottom;
     public (RgbColor Color, double Alpha)? TextBoxBackingFill { get; init; }
     // SourceBlockIndex identifies the authored source. Layout uses the block
     // published after filtering, splitting and joining.

@@ -65,7 +65,7 @@ internal sealed partial class DocxRenderer
     {
         if (drawing is not { AnchorPageIndex: int pageIndex, AnchorTextLine: not null,
             PlacedX: double left, PlacedTop: double top, ExtentWidthPoints: double width,
-            ExtentHeightPoints: double height, TextBoxLayout: { HasResolvedCounterInputs: true, TextLines.Count: > 0 } story } ||
+            ExtentHeightPoints: double height, TextBoxLayout: { HasResolvedCounterInputs: true } story } ||
             !double.IsFinite(left + top + width + height) || width <= 0d || height <= 0d)
             return false;
 
@@ -105,6 +105,29 @@ internal sealed partial class DocxRenderer
             }
         }
 
+        if (drawing.Drawing.TextBoxBodyElements is [DocxTableElement])
+        {
+            if (story.TableRows is not [{ FragmentCount: 1, Cells: [_] } row] ||
+                row.Table.TableX < -.000001d || row.Table.TableX + row.Table.ResolvedTableWidth > width + .000001d ||
+                row.Y + row.Height > .000001d || row.Y < -height - .000001d)
+                return false;
+
+            // Body wrapping handles ordinary flow. Independently positioned
+            // drawings must leave the entire table viewport visible.
+            foreach (var other in layout.FloatingDrawings.Concat(layout.StaticFloatingDrawings))
+            {
+                token.ThrowIfCancellationRequested();
+                if (ReferenceEquals(drawing.Drawing, other.Drawing) || other.AnchorPageIndex != pageIndex ||
+                    other is not { PlacedX: double otherLeft, PlacedTop: double otherTop,
+                        ExtentWidthPoints: double otherWidth, ExtentHeightPoints: double otherHeight }) continue;
+                if (left < otherLeft + otherWidth && left + width > otherLeft &&
+                    top > otherTop - otherHeight && bottom < otherTop) return false;
+            }
+            return true;
+        }
+
+        if (story.TextLines.Count == 0) return false;
+
         var (leftInset, _, rightInset, _) = DocxLayoutEngine.ResolveTextBoxContentInsets(drawing.Drawing);
         double contentWidth = width - leftInset - rightInset;
         foreach (var line in story.TextLines)
@@ -126,7 +149,8 @@ internal sealed partial class DocxRenderer
         double clipRight = clip.X + clip.Width, clipTop = clip.Y + clip.Height;
         bool allowsLeadingBearing = drawing.Drawing.VerticalRelativeFromValue == "page";
         bool useWordCompatible = UsesWordCompatibleAllMarkupTextProfile(context);
-        foreach (var source in drawing.TextBoxLayout!.TextLines)
+        var story = drawing.TextBoxLayout!;
+        foreach (var source in story.TextLines.Concat(story.TableRows.SelectMany(row => row.Cells.SelectMany(cell => cell.TextLines))))
         {
             var line = paintFrame.PlaceLine(source);
             var segments = CreateTextEmissionSegments(line, fonts, page.GetPageNumber(index + 1), layout.Pages.Count,

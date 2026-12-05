@@ -25,8 +25,11 @@ internal sealed partial class DocxReader
         XElement? frame = properties?.Element(WordprocessingNamespace + "framePr");
         if (frame is null)
         {
+            bool followsFramedTable = current?.LastParagraph.Name == WordprocessingNamespace + "tbl";
             if (current is not null && block == current.FirstBlock + current.Count + (paragraph.PageBreakBefore ? 1 : 0) &&
-                paragraph.Runs.Any(run => !string.IsNullOrWhiteSpace(run.Text)))
+                (followsFramedTable
+                    ? !paragraph.PageBreakBefore && properties?.Element(WordprocessingNamespace + "sectPr") is null
+                    : paragraph.Runs.Any(run => !string.IsNullOrWhiteSpace(run.Text))))
             {
                 (frames ??= []).Add(new(current.FirstBlock, current.Count, current.Drawing with { LayoutBlockIndex = block }));
             }
@@ -49,6 +52,77 @@ internal sealed partial class DocxReader
         {
             pending = new(frame, border, source, block, 1, drawing);
         }
+    }
+
+    private static PendingLegacyParagraphFrame? ReadLegacyTableFrame(XElement source, DocxTable table, int block, CancellationToken token)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (source.Parent?.Name != w + "body" ||
+            table is not { LayoutValue: "fixed", HasFloatingPosition: false, Revisions.Count: 0,
+                Alignment: DocxTextAlignment.Left, HasExplicitGrid: true, ColumnWidthsPoints: [> 0d],
+                Rows: [{ IsHeader: false, Revisions.Count: 0, Cells: [var cell] }] } ||
+            cell is not { GridSpan: 1, HasVerticalMerge: false, TextDirectionValue: null or "lrTb", Revisions.Count: 0 } ||
+            cell.Paragraphs.Count == 0 || cell.Paragraphs.Any(p => p.Revisions.Count != 0 || p.PageBreakBefore ||
+                p.ListLabel is not null || p.InlineReferences.Count != 0 || p.BookmarkAnchors.Count != 0))
+            return null;
+
+        var row = source.Element(w + "tr");
+        var sourceCell = row?.Element(w + "tc");
+        if (source.Element(w + "tblGrid") is not { } columnGrid ||
+            columnGrid.Element(w + "gridCol") is not { } grid || columnGrid.Elements().Skip(1).Any() || ReadFrameTwips(grid, "w") is not int width || width <= 0 ||
+            row is null || sourceCell is null ||
+            source.Elements().Any(child => child != row && child.Name != w + "tblPr" && child.Name != w + "tblGrid") ||
+            row.Elements().Any(child => child != sourceCell && child.Name != w + "trPr") ||
+            sourceCell.Elements().Any(child => child.Name != w + "p" && child.Name != w + "tcPr"))
+            return null;
+
+        XElement? firstFrame = null;
+        int? left = null, top = null, gap = null;
+        bool usesPageLeft = false;
+        foreach (var paragraph in sourceCell.Elements(w + "p"))
+        {
+            token.ThrowIfCancellationRequested();
+            var properties = paragraph.Element(w + "pPr");
+            if (properties?.Element(w + "framePr") is not { } frame ||
+                properties.Element(w + "pBdr") is not null || !HasOnlyParagraphText(paragraph, token, allowTabs: false) ||
+                frame.HasElements || frame.Value.Length != 0 ||
+                frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
+                    (attribute.Name.Namespace != w || attribute.Name.LocalName is not ("vAnchor" or "hAnchor" or "x" or "y" or "wrap" or "hSpace"))) ||
+                ReadToken(frame, "vAnchor") != "page" || ReadToken(frame, "wrap") != "notBeside" ||
+                ReadToken(frame, "hAnchor") is not (null or "page") ||
+                ReadFrameTwips(frame, "x") is not int x || x < 0 ||
+                ReadFrameTwips(frame, "y") is not int y || y < 0 ||
+                firstFrame is not null && (left != x || top != y))
+                return null;
+            if (frame.Attribute(w + "hSpace") is not null)
+            {
+                if (ReadFrameTwips(frame, "hSpace") is not int distance || distance < 0 ||
+                    gap is not null && gap != distance) return null;
+                gap = distance;
+            }
+            usesPageLeft |= ReadToken(frame, "hAnchor") == "page";
+            firstFrame ??= frame;
+            left = x;
+            top = y;
+        }
+        if (firstFrame is null || !usesPageLeft) return null;
+
+        // A complete, single-cell table with a common direct page frame
+        // belongs to that frame as a unit. The table still owns all cell
+        // measurements, while the shared floating story measures its height.
+        var drawing = new DocxFloatingDrawing(
+            DistanceTopValue: "0", DistanceBottomValue: "0",
+            DistanceLeftValue: ToOffsetEmus(gap ?? 0), DistanceRightValue: ToOffsetEmus(gap ?? 0),
+            SimplePositionValue: "0", RelativeHeightValue: "0", BehindDocumentValue: "0", LockedValue: null,
+            LayoutInCellValue: null, AllowOverlapValue: null,
+            ExtentCxValue: ToOffsetEmus(width), ExtentCyValue: null,
+            HorizontalRelativeFromValue: "page", HorizontalAlignValue: null, HorizontalOffsetValue: ToOffsetEmus(left!.Value),
+            VerticalRelativeFromValue: "page", VerticalAlignValue: null, VerticalOffsetValue: ToOffsetEmus(top!.Value),
+            WrapKind: DocxFloatingWrapKind.TopAndBottom, WrapTextValue: null, ImageRelationshipId: null, Image: null,
+            SourceParagraphIndex: null, SourceBlockIndex: null, TextBoxInsetLeftValue: "0", TextBoxInsetTopValue: "0",
+            TextBoxInsetRightValue: "0", TextBoxInsetBottomValue: "0")
+        { IsLegacyParagraphFrame = true };
+        return new(firstFrame, null, source, block, 1, drawing);
     }
 
     private static bool HasOnlyParagraphText(XElement source, CancellationToken token, bool allowTabs = true)

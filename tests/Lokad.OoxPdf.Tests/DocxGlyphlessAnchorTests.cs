@@ -1951,6 +1951,57 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxLegacyFramedTableOwnsItsMeasuredGridAndCellClip()
+    {
+        const string frame = """
+            <w:framePr w:wrap="notBeside" w:vAnchor="page" w:hAnchor="page" w:hSpace="180" w:x="1000" w:y="1040"/>
+            """;
+        const string inheritedHorizontalFrame = """
+            <w:framePr w:wrap="notBeside" w:vAnchor="page" w:x="1000" w:y="1040"/>
+            """;
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var ordinary = Render(Table(null, null));
+            var framed = Render(Table(frame, inheritedHorizontalFrame));
+            double top = 740d;
+            var first = FindLabel(framed, "FrameRowFirst");
+            var second = FindLabel(framed, "FrameRowSecond");
+            var owner = FindLabel(framed, "TableOwner");
+            TestAssert.Equal(1, first.Page);
+            TestAssert.Equal(1, second.Page);
+            TestAssert.Equal(1, owner.Page);
+            var clip = Regex.Matches(framed.Single().Content, @"(?m)^50 (?<bottom>[-\d.]+) 120 (?<height>[\d.]+) re W n")
+                .Select(match => (Bottom: double.Parse(match.Groups["bottom"].Value, CultureInfo.InvariantCulture),
+                    Height: double.Parse(match.Groups["height"].Value, CultureInfo.InvariantCulture)))
+                .First(rect => Math.Abs(rect.Bottom + rect.Height - top) < .001d);
+            TestAssert.True(first.X >= 50d && first.Y < top && first.Y > second.Y &&
+                second.Y > clip.Bottom && owner.Y < clip.Bottom, "Both row labels and their cell clip must move together, with the following owner below.");
+            TestAssert.True(Math.Abs(first.Y - second.Y - (FindLabel(ordinary, "FrameRowFirst").Y -
+                FindLabel(ordinary, "FrameRowSecond").Y)) < .002d, "A table's measured cell-line pitch survives projection.");
+
+            string disagreement = inheritedHorizontalFrame.Replace("w:y=\"1040\"", "w:y=\"1060\"", StringComparison.Ordinal);
+            TestAssert.Equal(ordinary.Single().Content, Render(Table(frame, disagreement)).Single().Content);
+            TestAssert.Equal(ordinary.Single().Content, Render(Table(frame, null)).Single().Content);
+            string beyondPaper = frame.Replace("w:x=\"1000\"", "w:x=\"10400\"", StringComparison.Ordinal);
+            TestAssert.Equal(ordinary.Single().Content, Render(Table(beyondPaper, beyondPaper)).Single().Content);
+
+            PdfPage[] Render(string table) => RenderFrameBody(table + Paragraph("TableOwner") + Paragraph("TableAfter"),
+                15840, resolver, mode, geometry);
+        }
+
+        static string Table(string? first, string? second) => $"""
+            <w:tbl>
+              <w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="fixed"/></w:tblPr>
+              <w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid>
+              <w:tr><w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/></w:tcPr>
+                {Paragraph("FrameRowFirst", first ?? string.Empty)}
+                {Paragraph("FrameRowSecond", second ?? string.Empty)}
+              </w:tc></w:tr>
+            </w:tbl>
+            """;
+    }
+
     private static (int Page, double X, double Y) FindLabel(PdfPage[] pages, string label) =>
         pages.SelectMany((page, index) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
                 .Where(show => show.Text.Contains(label, StringComparison.Ordinal))

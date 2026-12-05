@@ -281,6 +281,7 @@ internal sealed partial class DocxReader
                 flowFields.Clear();
                 // A table or external import interrupts the projected paragraph
                 // sequence. Its content needs its own selection ownership.
+                pendingLegacyFrame = null;
                 if (element.Name == WordprocessingNamespace + "tbl")
                 {
                     DocxTable? table = ReadTable(scopedElement, styles, numbering, numberingCounters, package, relationships,
@@ -288,6 +289,9 @@ internal sealed partial class DocxReader
                     if (table is not null)
                     {
                         BindFloatingDrawingBlocks(element, tableFragments, floatingBlocks, elements.Count, cancellationToken);
+                        if (comments is null && inheritedRevision is null && tableFragments is null &&
+                            scopedElement.LeadingBookmarks is not { Count: > 0 })
+                            pendingLegacyFrame = ReadLegacyTableFrame(element, table, elements.Count, cancellationToken);
                         elements.Add(DocxBodyElementFactory.CreateTable(table));
                     }
                 }
