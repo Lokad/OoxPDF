@@ -96,6 +96,59 @@ internal static partial class PptxScatterIntervalTests
                 "Series composition must keep the shared source geometry.");
     }
 
+    public static void PptxBubbleAuthoredOutlineSurvivesAHiddenFill()
+    {
+        BubbleCase sample = BubbleCases().Single(c => c.Id == "bubble-heldout-two-series");
+        PdfPage original = RenderBubble(sample);
+        var defaultCircles = BubbleCircles(original).Where(circle => circle.Radius > 8d).ToArray();
+        TestAssert.Equal(4, defaultCircles.Length);
+        TestAssert.Equal(0, BubbleCircles(original, outlined: true).Length);
+        var neighbors = defaultCircles.Skip(2).ToArray();
+        string[] labels = AutoLabels(original);
+        string[] names = BubbleText(original, "CL");
+
+        (int? Fill, int? Stroke)[] cases = [(100000, 100000), (null, 100000), (0, 100000), (null, 45000), (null, 0), (null, null)];
+        foreach (var (fill, stroke) in cases)
+        {
+            PdfPage page = RenderBubble(sample, xml =>
+            {
+                XNamespace a = OoxNamespaces.DrawingNamespace;
+                XElement series = xml.Descendants(CurveC + "ser").First();
+                series.Element(CurveC + "invertIfNegative")!.AddBeforeSelf(new XElement(CurveC + "spPr",
+                    Paint("00E040", fill), new XElement(a + "ln", new XAttribute("w", 50800), Paint("FF00FF", stroke))));
+
+                XElement Paint(string rgb, int? opacity) => opacity is int alpha
+                    ? new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", rgb),
+                        new XElement(a + "alpha", new XAttribute("val", alpha))))
+                    : new XElement(a + "noFill");
+            });
+            var filled = BubbleCircles(page).Where(circle => circle.Radius > 8d).ToArray();
+            var outlined = BubbleCircles(page, outlined: true).Where(circle => circle.Radius > 8d).ToArray();
+            if (stroke is > 0)
+            {
+                TestAssert.True(outlined.SequenceEqual(defaultCircles.Take(2)), "Both outlined marks keep their original circle geometry.");
+                TestAssert.True(filled.SequenceEqual(neighbors), "Only the authored series gains an outline.");
+                string content = page.Content.ReplaceLineEndings("\n");
+                TestAssert.Contains("1 0 1 RG\n4 w\n", content);
+                if (fill is null or 0 || stroke != 100000)
+                {
+                    var alpha = page.ExtGStates.Single(state => state.FillAlpha == (fill ?? 0) / 100000d &&
+                        state.StrokeAlpha == stroke.Value / 100000d);
+                    TestAssert.Contains($"/{alpha.ResourceName} gs\n1 0 1 RG\n4 w\n", content);
+                }
+            }
+            else
+            {
+                TestAssert.Equal(0, outlined.Length);
+                TestAssert.True(filled.SequenceEqual(defaultCircles), "Suppressing the stroke keeps every original circle frame.");
+            }
+            TestAssert.True(labels.SequenceEqual(AutoLabels(page)) && names.SequenceEqual(BubbleText(page, "CL")),
+                "Bubble paint keeps the axis labels and legend names.");
+            TestAssert.True(BubbleText(page, "CSD").Contains(sample.ExpectedValueLabel),
+                "Bubble paint keeps the authored value label.");
+        }
+    }
+
     public static void PptxBubbleTextCacheEncodingKeepsOrdinalCenters()
     {
         BubbleCase sample = BubbleCases().Single(c => c.Id == "bubble-query-base");
@@ -248,10 +301,10 @@ internal static partial class PptxScatterIntervalTests
     private static string[] BubbleText(PdfPage page, string role) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, false,
         fontResourceFilter: name => name.StartsWith(role, StringComparison.Ordinal)).Select(s => s.Text).ToArray();
 
-    // Only the fixture's four-arc filled circles are inspected. This is not a
-    // general PDF parser; coordinates include the full path before plot clipping.
-    private static (double X, double Y, double Radius)[] BubbleCircles(PdfPage page) =>
-        Regex.Matches(page.Content, @"(?<path>[-\d.]+ [-\d.]+ m(?:\s+[-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ c){4})\s+(?:h\s+)?f(?:\*)?")
+    // Inspect the fixture's four-arc circles before plot clipping.
+    private static (double X, double Y, double Radius)[] BubbleCircles(PdfPage page, bool outlined = false) =>
+        Regex.Matches(page.Content, @"(?<path>[-\d.]+ [-\d.]+ m(?:\s+[-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ c){4})\s+(?:h\s+)?" +
+            (outlined ? @"B\*" : @"f\*?"))
             .Select(m => Regex.Matches(m.Groups["path"].Value, @"-?\d+(?:\.\d+)?").Select(n => double.Parse(n.Value, CultureInfo.InvariantCulture)).ToArray())
             .Select(v => { var x = v.Where((_, i) => i % 2 == 0).ToArray(); var y = v.Where((_, i) => i % 2 != 0).ToArray();
                 return ((x.Min() + x.Max()) / 2d, (y.Min() + y.Max()) / 2d, (x.Max() - x.Min()) / 2d); }).ToArray();

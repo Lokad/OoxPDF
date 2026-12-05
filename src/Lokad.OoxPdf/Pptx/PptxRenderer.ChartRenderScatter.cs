@@ -133,6 +133,7 @@ internal sealed partial class PptxRenderer
                 // Unstyled series strokes default to round caps/joins; explicitly styled
                 // lines keep DrawingML attr defaults (combo contract).
                 bool defaultSeriesStroke = seriesIndex >= seriesStrokes.Count || seriesStrokes[seriesIndex] is null;
+                bool outlineBubble = bubble && !defaultSeriesStroke && stroke.Alpha > 0d;
                 ChartSeriesStroke scatterStroke = defaultSeriesStroke ? stroke with { Cap = stroke.Cap ?? 1, Join = stroke.Join ?? 1, Color = ApplyUnstyledLineStrokeTint(stroke.Color) } : stroke;
                 SetChartStroke(graphics, scatterStroke);
                 graphics.SetFillRgb(fill.Color.Red, fill.Color.Green, fill.Color.Blue);
@@ -161,7 +162,7 @@ internal sealed partial class PptxRenderer
                     (double pointX, double pointY, double radius) = ResolveScatterPointGeometry(plotBox, point, bubble, xExtents, yExtents, maxBubbleSize, xAxisOptions.Reversed, yAxisOptions.Reversed, bubbleSizing);
                     if (bubble)
                     {
-                        if (radius > 0d) FillBubbleInPlotClip(pointX, pointY, radius);
+                        if (radius > 0d) PaintBubbleInPlotClip(pointX, pointY, radius, outlineBubble);
                     }
                     else
                     {
@@ -207,9 +208,14 @@ internal sealed partial class PptxRenderer
             graphics.RestoreState();
         }
 
-        void FillBubbleInPlotClip(double pointX, double pointY, double radius)
+        void PaintBubbleInPlotClip(double pointX, double pointY, double radius, bool outline)
         {
-            RenderInChartPlotAreaClip(graphics, plotBox, () => graphics.FillEllipseEvenOdd(pointX - radius, pointY - radius, radius * 2d, radius * 2d));
+            RenderInChartPlotAreaClip(graphics, plotBox, () =>
+            {
+                graphics.AppendEllipsePath(pointX - radius, pointY - radius, radius * 2d, radius * 2d);
+                if (outline) graphics.FillAndStrokeCurrentPathEvenOdd();
+                else graphics.FillCurrentPathEvenOdd();
+            });
         }
 
     }
