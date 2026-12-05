@@ -34,6 +34,22 @@ internal sealed partial class DocxLayoutEngine
             Equations.Count: 0, InlineReferences.Count: 0, ListLabel: null } &&
         paragraph.Runs.All(run => run.Text.Length == 0 && run.FieldKind is null);
 
+    private static DocxWrappedTextLine[] RemoveHiddenCellEndLine(DocxWrappedTextLine[] lines,
+        IReadOnlyList<DocxTextSpan> spans, DocxTableCell cell, DocxParagraph paragraph, bool isLastBlock)
+    {
+        // After a terminal soft break, only the end mark occupies the final
+        // empty line. hideMark excludes that line from the cell's height.
+        if (!isLastBlock || !cell.HideEndCellMark || cell.ParticipatesInVerticalMerge || lines.Length < 2 ||
+            lines[^1] is not { Text.Length: 0, Spans.Count: 0 } last ||
+            spans.LastOrDefault(span => span.Text.Length != 0)?.Text.EndsWith('\n') != true ||
+            last.SourceTextStart != spans.Sum(span => span.Text.Length) ||
+            !DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) || !DocxPlainBodyFrame.HasPlainTextContent(paragraph) ||
+            paragraph.DrawingOwners.Count != 0 || paragraph.BookmarkAnchors.Count != 0 || paragraph.InlineReferences.Count != 0)
+            return lines;
+
+        return lines[..^1];
+    }
+
     // R16: small immutable cell-layout environment shared by the cell measure and
     // layout passes. Metrics (width-independent scales), dynamic field state (page
     // inputs), and shared services (measurer, memo) travel as one value instead of a
@@ -260,6 +276,7 @@ internal sealed partial class DocxLayoutEngine
                     double firstParagraphWidth = ResolveTableCellTextWrapWidth(cell, fitText, textWidth - textStartOffset - GetParagraphRightInset(paragraph, paragraphSpacingScale));
                     double continuationParagraphWidth = ResolveTableCellTextWrapWidth(cell, fitText, textWidth - GetParagraphTextStartOffset(paragraph, paragraphSpacingScale) - GetParagraphRightInset(paragraph, paragraphSpacingScale));
                     DocxWrappedTextLine[] estimateLines = WrapTextLines(textSpans, firstParagraphWidth, continuationParagraphWidth, fontSize, textMeasurer, ScaleTabStopPositions(paragraph.EffectiveProperties.TabStops, paragraphSpacingScale), defaultTabStopPoints * paragraphSpacingScale, allowOverwideTokenBreaks: true, dynamicFieldPageNumber: pageNumber, inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, paragraphSpacingScale), sourceParagraph: paragraph).ToArray();
+                    estimateLines = RemoveHiddenCellEndLine(estimateLines, textSpans, cell, paragraph, elementIndex == bodyElements.Count - 1);
                     DocxMidLineMath? inlineMath = WrapTableInlineMath(paragraph, textSpans, ref estimateLines,
                         firstParagraphWidth, continuationParagraphWidth, fontSize, measureContext);
                     containsMath |= inlineMath is not null;
@@ -753,6 +770,7 @@ internal sealed partial class DocxLayoutEngine
                         defaultTabStop,
                         allowOverwideTokenBreaks: true,
                         dynamicFieldPageNumber: context.PageNumber, inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, context.ParagraphSpacingScale), sourceParagraph: paragraph).ToArray();
+                    wrappedLines = RemoveHiddenCellEndLine(wrappedLines, textSpans, cell, paragraph, elementIndex == bodyElements.Count - 1);
                     DocxMidLineMath? inlineMath = WrapTableInlineMath(paragraph, textSpans, ref wrappedLines,
                         ResolveTableCellTextWrapWidth(cell, fitText, paragraphWidth), ResolveTableCellTextWrapWidth(cell, fitText, continuationParagraphWidth), fontSize, context);
                     double? leadingDecimalAdvance = paragraph.Images.Count == 0 && paragraph.Equations.Count == 0 &&

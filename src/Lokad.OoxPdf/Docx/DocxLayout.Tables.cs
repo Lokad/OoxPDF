@@ -13,7 +13,7 @@ internal sealed partial class DocxLayoutEngine
     private const double MaximumWordDeclaredRowHeight = 1584d;
 
     private readonly record struct DocxCellSourceWindow(double Offset, double Height, int FirstLine, int LineCount, double LeadingInset,
-        int LeadingBoxIndex = -1, int TrailingBoxIndex = -1, bool CompletesContent = false);
+        int LeadingBoxIndex = -1, int TrailingBoxIndex = -1, bool CompletesContent = false, bool UsesNestedTextLines = false);
     private sealed record DocxSplittableCellBox(int Index, IReadOnlyList<(double Top, double Bottom)> OccupiedChildren);
     private readonly record struct DocxCellAdmissionBand(double Top, double Bottom, int? Paragraph, int FirstLine, int LineCount,
         bool IncludesStandaloneBlock = false, DocxSplittableCellBox? SplittableBox = null, bool StartsOnFreshPage = false,
@@ -839,7 +839,9 @@ internal sealed partial class DocxLayoutEngine
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var window = fragment.Cells[cellIndex];
-                        lines.AddRange(laidOutCells[cellIndex].TextLines.Skip(window.FirstLine).Take(window.LineCount));
+                        var cell = laidOutCells[cellIndex];
+                        var sourceLines = window.UsesNestedTextLines ? cell.NestedRows[0].Cells[0].TextLines : cell.TextLines;
+                        lines.AddRange(sourceLines.Skip(window.FirstLine).Take(window.LineCount));
                     }
                     result.Add(lines);
                 }
@@ -847,7 +849,8 @@ internal sealed partial class DocxLayoutEngine
             }
 
             int ResolveKeepBoundary(IReadOnlyList<DocxParagraph> paragraphs, IReadOnlyList<DocxTextLineLayout> lines,
-                int first, int end, double? maximumContentHeight = null, IReadOnlySet<int>? keepsToChildren = null)
+                int first, int end, double? maximumContentHeight = null, IReadOnlySet<int>? keepsToChildren = null,
+                bool naturalNestedRow = false)
             {
                 // Work backwards so moving a target also reconsiders its kept
                 // predecessor. Stop at a legal source boundary, not a partial
@@ -863,7 +866,7 @@ internal sealed partial class DocxLayoutEngine
                     if (before == 0) continue;
                     if (after != 0)
                     {
-                        bool widow = UsesCellWidowControl(rules);
+                        bool widow = !naturalNestedRow && UsesCellWidowControl(rules);
                         if (RequiresAtomicParagraphKeep(rules, group.Select(item => item.Line), maximumContentHeight) ||
                             widow && (before == 1 || before == 2 && after == 1))
                             end = Math.Max(first, group.First().Index);
@@ -959,15 +962,26 @@ internal sealed partial class DocxLayoutEngine
                 double emptyFrameHeight = maximumPageContentHeight - repeatedHeaderHeight - finalBottomInset;
                 var bounds = new List<DocxCellAdmissionBand>[laidOutCells.Count];
                 HashSet<int>?[]? keepsToChildren = null;
+                DocxTableCellLayout?[]? nestedTextSources = null;
                 for (int cellIndex = 0; cellIndex < laidOutCells.Count; cellIndex++)
                 {
                     var cell = laidOutCells[cellIndex];
                     if (!double.IsFinite(cell.UsedHeight) || cell.UsedHeight <= 0d) return false;
-                    var bands = new List<DocxCellAdmissionBand>(cell.TextLines.Count);
-                    for (int lineIndex = 0; lineIndex < cell.TextLines.Count; lineIndex++)
+                    DocxTableCellLayout? nestedText = null;
+                    if (cell.Boxes.Count == 0 && cell.TextLines.All(DocxInlineLineGeometry.IsNonPaintingSourceCarrier) &&
+                        cell.NestedRows is [var childRow] && childRow.Height <= pageHeight - topInsets[cellIndex] - finalBottomInset + .001d &&
+                        TryUseNestedTextLines(row.Cells[cellIndex], childRow) is { } sourceCell)
+                    {
+                        nestedText = sourceCell;
+                        (nestedTextSources ??= new DocxTableCellLayout?[laidOutCells.Count])[cellIndex] = sourceCell;
+                    }
+                    var sourceLines = nestedText?.TextLines ?? cell.TextLines;
+                    var sourceParagraphs = nestedText?.Cell.Paragraphs ?? cell.Paragraphs;
+                    var bands = new List<DocxCellAdmissionBand>(sourceLines.Count);
+                    for (int lineIndex = 0; lineIndex < sourceLines.Count; lineIndex++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        var line = cell.TextLines[lineIndex];
+                        var line = sourceLines[lineIndex];
                         if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lower, out double upper)) return false;
                         bands.Add(new(rowHeight - upper, rowHeight - lower, line.SourceParagraphIndex, lineIndex, 1));
                     }
@@ -1029,7 +1043,7 @@ internal sealed partial class DocxLayoutEngine
                             bands.Add(new(top, bottom, paragraph, 0, 0, IncludesStandaloneBlock: true, SplittableBox: splittable));
                         }
                     }
-                    if (cell.NestedRows.Count != 0)
+                    if (cell.NestedRows.Count != 0 && nestedText is null)
                     {
                         // The planner can move a complete child table through the same
                         // source window as a line or box. Notes and unresolved drawing
@@ -1110,7 +1124,7 @@ internal sealed partial class DocxLayoutEngine
                             }
                         }
                     }
-                    bool hasStandaloneBlocks = bands.Count > cell.TextLines.Count;
+                    bool hasStandaloneBlocks = bands.Count > sourceLines.Count;
                     if (hasStandaloneBlocks) bands.Sort(static (a, b) => a.Top.CompareTo(b.Top));
                     if (bands.Count == 0) return false;
                     int nextLine = 0;
@@ -1123,7 +1137,7 @@ internal sealed partial class DocxLayoutEngine
                             span.Bottom > cell.UsedHeight + topInsets[cellIndex] + .001d) return false;
                         if (hasStandaloneBlocks && span.Paragraph is { } paragraph)
                         {
-                            if (paragraph < previousParagraph || paragraph >= cell.Paragraphs.Count) return false;
+                            if (paragraph < previousParagraph || paragraph >= sourceParagraphs.Count) return false;
                             previousParagraph = paragraph;
                         }
                         if (span.LineCount == 0) bands[bandIndex] = span with { FirstLine = nextLine };
@@ -1131,7 +1145,7 @@ internal sealed partial class DocxLayoutEngine
                         nextLine += span.LineCount;
                     }
                     if (hasStandaloneBlocks && !row.IsHeader &&
-                        !TryJoinDrawingKeepGroups(cell.Paragraphs, bands, emptyFrameHeight - topInsets[cellIndex],
+                        !TryJoinDrawingKeepGroups(sourceParagraphs, bands, emptyFrameHeight - topInsets[cellIndex],
                             keepsToChildren?[cellIndex])) return false;
                     double previousBottom = 0d;
                     foreach (var span in bands)
@@ -1170,10 +1184,13 @@ internal sealed partial class DocxLayoutEngine
                     {
                         var cell = laidOutCells[cellIndex];
                         var bands = bounds[cellIndex];
+                        var nestedText = nestedTextSources?[cellIndex];
+                        var sourceLines = nestedText?.TextLines ?? cell.TextLines;
+                        var sourceParagraphs = nestedText?.Cell.Paragraphs ?? cell.Paragraphs;
                         int first = nextBands[cellIndex], end = first;
                         if (first == bands.Count)
                         {
-                            windows[cellIndex] = new(starts[cellIndex], 0d, cell.TextLines.Count, 0, 0d);
+                            windows[cellIndex] = new(starts[cellIndex], 0d, sourceLines.Count, 0, 0d, UsesNestedTextLines: nestedText is not null);
                             continue;
                         }
                         while (end < bands.Count && bands[end].Bottom - starts[cellIndex] + rowBottomPadding <= capacity + .001d)
@@ -1184,9 +1201,9 @@ internal sealed partial class DocxLayoutEngine
                         }
                         double emptyContentHeight = emptyFrameHeight - topInsets[cellIndex];
                         int firstLine = bands[first].FirstLine;
-                        int endLine = end == bands.Count ? cell.TextLines.Count : bands[end].FirstLine;
-                        int keptEnd = ResolveKeepBoundary(cell.Paragraphs, cell.TextLines, firstLine, endLine, emptyContentHeight,
-                            keepsToChildren?[cellIndex]);
+                        int endLine = end == bands.Count ? sourceLines.Count : bands[end].FirstLine;
+                        int keptEnd = ResolveKeepBoundary(sourceParagraphs, sourceLines, firstLine, endLine, emptyContentHeight,
+                            keepsToChildren?[cellIndex], naturalNestedRow: nestedText is not null);
                         double ownedTop = continuingBoxTops[cellIndex] ?? bands[first].Top;
                         double? insideBoxCut = null;
                         if (keptEnd != endLine)
@@ -1195,7 +1212,7 @@ internal sealed partial class DocxLayoutEngine
                             while (end > first &&
                                 (bands[end - 1].FirstLine >= keptEnd || bands[end - 1].FirstLine + bands[end - 1].LineCount > keptEnd))
                                 end--;
-                            endLine = end == bands.Count ? cell.TextLines.Count : bands[end].FirstLine;
+                            endLine = end == bands.Count ? sourceLines.Count : bands[end].FirstLine;
                         }
                         else if (end < bands.Count && bands[end].SplittableBox is { } box)
                         {
@@ -1234,7 +1251,8 @@ internal sealed partial class DocxLayoutEngine
                         int leadingBoxIndex = continuingBoxTops[cellIndex] is null ? -1 : bands[first].SplittableBox!.Index;
                         int trailingBoxIndex = insideBoxCut is null ? -1 : bands[end].SplittableBox!.Index;
                         windows[cellIndex] = new(starts[cellIndex], contentHeight, firstLine, endLine - firstLine,
-                            ownedTop - starts[cellIndex], leadingBoxIndex, trailingBoxIndex, CompletesContent: complete);
+                            ownedTop - starts[cellIndex], leadingBoxIndex, trailingBoxIndex, CompletesContent: complete,
+                            UsesNestedTextLines: nestedText is not null);
                         starts[cellIndex] = cut;
                         nextBands[cellIndex] = end;
                         continuingBoxTops[cellIndex] = insideBoxCut;
@@ -1249,6 +1267,28 @@ internal sealed partial class DocxLayoutEngine
                 }
                 fragments = result;
                 return result.Count > 1;
+            }
+
+            DocxTableCellLayout? TryUseNestedTextLines(DocxTableCell outerCell, DocxTableRowLayout child)
+            {
+                // A sole plain-text child can consume the parent cell's existing
+                // line windows. Keep independent child blocks, merged cells and
+                // paint which requires more than a line window on the row path.
+                var blocks = DocxTableCellContent.GetBodyElements(outerCell);
+                if (blocks.Count == 0 || blocks[0] is not DocxTableElement ||
+                    blocks.Count != 1 && (blocks.Count != 2 || !DocxTableCellContent.IsTerminalNestedTableMark(blocks, 1, cancellationToken)) ||
+                    child.CantSplit || child.IsHeader || child.RevisionCount != 0 || child.BookmarkAnchors is { Count: > 0 } ||
+                    !HasAutomaticTableRowHeight(child.DeclaredHeightPoints, child.HeightRuleValue) ||
+                    child.Cells is not [var cell] || !DocxMathParagraphPolicy.IsSupportedCellProperties(cell.Cell) ||
+                    cell.Cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top ||
+                    cell.InlineImages.Count != 0 || cell.InlineTextBoxes.Count != 0 || cell.NestedRows.Count != 0 ||
+                    cell.DrawingAnchors.Count != 0 || cell.HiddenMarkBookmarks is not null ||
+                    cell.Cell.Borders.Any(border => DocxTableBorderGeometry.ResolveVisibleWidth(border) > 0d) ||
+                    cell.Cell.Paragraphs.Any(paragraph => paragraph is { InlineReferences.Count: > 0 } or { Equations.Count: > 0 } or
+                        { Hyperlinks.Count: > 0 } or { CommentRanges.Count: > 0 } or
+                        { BookmarkAnchors.Count: > 0 } or { EffectiveProperties.KeepRules.KeepLines: true }) ||
+                    cell.TextLines.Count < 2 || !HasCompleteMeasuredChildRows([child])) return null;
+                return cell;
             }
 
             bool HasCompleteMeasuredChildRows(IReadOnlyList<DocxTableRowLayout> rows) =>
@@ -3247,9 +3287,12 @@ internal sealed partial class DocxLayoutEngine
             double fragmentContentY = visualY, fragmentContentHeight = visualHeight;
             if (sourceWindow is { } window)
             {
-                if (window.FirstLine > cellTextLines.Count - window.LineCount)
-                    throw new InvalidOperationException("DOCX cell source lines changed during fragment placement.");
-                ownedLines = cellTextLines.Skip(window.FirstLine).Take(window.LineCount).ToArray();
+                if (!window.UsesNestedTextLines)
+                {
+                    if (window.FirstLine > cellTextLines.Count - window.LineCount)
+                        throw new InvalidOperationException("DOCX cell source lines changed during fragment placement.");
+                    ownedLines = cellTextLines.Skip(window.FirstLine).Take(window.LineCount).ToArray();
+                }
                 fragmentContentY = Math.Max(visualY, cursorY - window.Height);
                 fragmentContentHeight = Math.Max(0d, Math.Min(visualY + visualHeight, cursorY) - fragmentContentY);
             }
@@ -3295,12 +3338,12 @@ internal sealed partial class DocxLayoutEngine
                     VerticalOverlap(box.BoxTop - box.BoxHeight, box.BoxHeight, fragmentContentY, fragmentContentHeight) > .001d)
                     inlineTextBoxes.Add(box);
             }
-            var nestedTableRows = cellNestedRows
-                .Where(nestedRow => sourceWindow is null
+            var nestedTableRows = sourceWindow is { UsesNestedTextLines: true } childWindow
+                ? SliceNestedTextRow(cellNestedRows, childWindow, fragmentContentY, fragmentContentHeight, FragmentIndex, FragmentCount)
+                : cellNestedRows.Where(nestedRow => sourceWindow is null
                     ? VerticalOverlap(nestedRow.Y, nestedRow.Height, visualY, visualHeight) > 0.001d
                     : nestedRow.Y >= fragmentContentY - .001d &&
-                        nestedRow.Y + nestedRow.Height <= fragmentContentY + fragmentContentHeight + .001d)
-                .ToArray();
+                        nestedRow.Y + nestedRow.Height <= fragmentContentY + fragmentContentHeight + .001d).ToArray();
             if (sourceWindow is not null)
                 ProjectNestedMergeFragments(nestedTableRows, fragmentContentY, tableContext.CancellationToken);
             // Complete measured source content already admitted by its restart
@@ -3355,7 +3398,7 @@ internal sealed partial class DocxLayoutEngine
                 DrawingAnchors = drawingAnchors,
                 HiddenMarkBookmarks = hiddenMarkBookmarks,
                 OwnsAdmittedMergeSource = ownsMergeSource && admittedMergeSource,
-                OwnsCompleteNestedRows = sourceWindow is not null && nestedTableRows.Length != 0,
+                OwnsCompleteNestedRows = sourceWindow is { UsesNestedTextLines: false } && nestedTableRows.Length != 0,
                 WrapClearance = appliedWrap,
                 WrapSourceTopOffset = appliedWrap?.FromFragmentedRow == true
                     ? contentY + contentHeight - cursorY + fragmentBaselineCorrection : 0d
@@ -3386,6 +3429,27 @@ internal sealed partial class DocxLayoutEngine
             RevisionCount: CountTableRowSourceRevisions(row),
             Revisions: CollectTableRowSourceRevisions(row),
             Story: Story) { BookmarkAnchors = row.BookmarkAnchors };
+    }
+
+    private static DocxTableRowLayout[] SliceNestedTextRow(IReadOnlyList<DocxTableRowLayout> rows, DocxCellSourceWindow window,
+        double fragmentBottom, double fragmentHeight, int fragmentIndex, int fragmentCount)
+    {
+        if (window.LineCount == 0) return [];
+        if (rows is not [var row] || row.Cells is not [var cell] || window.FirstLine > cell.TextLines.Count - window.LineCount)
+            throw new InvalidOperationException("DOCX nested cell source lines changed during fragment placement.");
+        double top = Math.Min(row.Y + row.Height, fragmentBottom + fragmentHeight);
+        double bottom = Math.Max(row.Y, fragmentBottom);
+        return [row with
+        {
+            Y = bottom,
+            Height = top - bottom,
+            FragmentIndex = fragmentIndex,
+            FragmentCount = fragmentCount,
+            FragmentReason = "PageBoundary",
+            FragmentOffsetFromRowTop = row.Y + row.Height - top,
+            Cells = [cell with { Y = bottom, Height = top - bottom,
+                TextLines = cell.TextLines.Skip(window.FirstLine).Take(window.LineCount).ToArray() }]
+        }];
     }
 
     private static DocxInlineTextBoxLayout SliceInlineTextBox(DocxInlineTextBoxLayout box, double top, double bottom, CancellationToken token)

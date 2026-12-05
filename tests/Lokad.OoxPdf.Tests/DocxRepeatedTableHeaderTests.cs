@@ -437,6 +437,63 @@ internal static class DocxRepeatedTableHeaderTests
     public static void DocxSplitTableRowKeepsCompleteNestedTableAndFollowingProse() =>
         AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true);
 
+    public static void DocxNestedTextRowFollowsItsOwnCantSplit()
+    {
+        string[] labels = ["Comment line one", "Comment line two", "Comment line three", "Metadata one", "Metadata two"];
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), OoxPdfDocxMarkupMode.Final,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        foreach (int prefix in new[] { 300, 330 })
+        foreach (bool cantSplit in new[] { false, true })
+        {
+            var source = DocxInlineCompositionTests.ReadMutation("docx-omml-table-inline-fraction", OoxPdfDocxMarkupMode.Final,
+                false, false, (xml, w, _) =>
+                {
+                    XAttribute Number(string name, int value) => new(w + name, value);
+                    XElement Spacing(int line, string rule) => new(w + "spacing", Number("before", 0), Number("after", 0),
+                        Number("line", line), new XAttribute(w + "lineRule", rule));
+                    XElement Paragraph(string[] lines, bool trailingBreak)
+                    {
+                        var run = new XElement(w + "r", new XElement(w + "rPr", new XElement(w + "sz", Number("val", 24))));
+                        foreach (string line in lines)
+                        {
+                            if (run.Elements(w + "t").Any()) run.Add(new XElement(w + "br"));
+                            run.Add(new XElement(w + "t", line));
+                        }
+                        if (trailingBreak) run.Add(new XElement(w + "br"));
+                        return new(w + "p", new XElement(w + "pPr", Spacing(240, "auto")), run);
+                    }
+                    XElement Table(bool keep, params XElement[] children) => new(w + "tbl",
+                        new XElement(w + "tblPr", new XElement(w + "tblW", Number("w", 7600), new XAttribute(w + "type", "dxa"))),
+                        new XElement(w + "tblGrid", new XElement(w + "gridCol", Number("w", 7600))),
+                        new XElement(w + "tr", keep ? new XElement(w + "trPr", new XElement(w + "cantSplit")) : null,
+                            new XElement(w + "tc", new XElement(w + "tcPr", new XElement(w + "hideMark")), children)));
+                    var body = xml.Root!.Element(w + "body")!;
+                    body.ReplaceNodes(new XElement(w + "p", new XElement(w + "pPr", Spacing(prefix * 20, "exact"))),
+                        Table(false, Table(cantSplit, Paragraph(labels[..3], false), Paragraph([labels[3]], true),
+                            Paragraph([labels[4]], true)), new XElement(w + "p")), Paragraph(["After table"], false),
+                        new XElement(w + "sectPr", new XElement(w + "pgSz", Number("w", 10000), Number("h", 10000)),
+                            new XElement(w + "pgMar", Number("left", 1200), Number("right", 1200), Number("top", 1200), Number("bottom", 1200))));
+                });
+            var pages = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+            TestAssert.Equal(2, pages.Length);
+            string[] text = pages.Select(DocxPageFootnoteNumberingTests.DecodeText).ToArray();
+            int labelsOnFirstPage = cantSplit ? 0 : prefix == 300 ? 4 : 3;
+            for (int labelIndex = 0; labelIndex < labels.Length; labelIndex++)
+            {
+                int page = labelIndex < labelsOnFirstPage ? 0 : 1;
+                TestAssert.Contains(labels[labelIndex], text[page]);
+                TestAssert.True(!text[1 - page].Contains(labels[labelIndex], StringComparison.Ordinal),
+                    "Each line belongs only to its admitted page.");
+            }
+            TestAssert.Contains("After table", text[1]);
+            var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[1], usePageCoordinates: true);
+            double lastCellLine = shows.Single(show => show.Text.Trim() == labels[^1]).Y;
+            double followingLine = shows.Single(show => show.Text.Trim() == "After table").Y;
+            TestAssert.True(lastCellLine - followingLine is > 12d and < 16d,
+                "A hidden cell-end mark adds no extra line after the last soft break.");
+        }
+    }
+
     public static void DocxSplitTableRowKeepsRowsOfOversizedChildTable() =>
         AssertTableRowKeepsCompleteMathAndFollowingProse(nested: true, additionalChildRows: 12);
 
