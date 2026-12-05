@@ -17803,6 +17803,7 @@
     "DocxTableRendererDoesNotDrawRowEdgeBordersAtSplitFragmentBoundaries",
     "DocxTableLayoutStageKeepsInlineImagesInSplitRowFragments",
     "DocxOversizedPictureLinesPaginateWithWidowControl",
+    "DocxTableContinuationKeepsItsAuthoredMinimumWithoutMovingItsText",
     "DocxReviewTableWidowBoundaryChecksEveryCell",
     "DocxReviewTableFragmentsPreserveAllWordsWithExplicitWidowControl",
     "DocxReviewTablePaginationHonorsExplicitKeepAndWidowRules",

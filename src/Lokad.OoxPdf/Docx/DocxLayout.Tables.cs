@@ -2969,11 +2969,25 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<double> fragmentHeights = cellFragments is null
             ? ComputeTableRowFragmentHeights(rowHeight, fragmentBoundariesFromRowTop, continuationContentHeight, splitPitch)
             : cellFragments.Select(fragment => fragment.Height).ToArray();
+        double minimumContinuationHeight = 0d;
+        if (row.HeightPoints is { } sourceMinimum && HasMinimumTableRowHeight(sourceMinimum, row.HeightRuleValue) &&
+            sourceColumnCount == 1 && !row.IsHeader && !row.Cells.Any(cell => cell.ParticipatesInVerticalMerge))
+        {
+            minimumContinuationHeight = sourceMinimum * paragraphSpacingScale +
+                ResolveTableRowTopPadding(row, paragraphSpacingScale) + ResolveTableRowBottomPadding(row, paragraphSpacingScale) +
+                BorderBand(table.Rows[0], "top");
+            if (rowIndex == table.Rows.Count - 1) minimumContinuationHeight += BorderBand(row, "bottom");
+        }
         double consumedHeight = 0d;
         DocxTableLayoutFrame frame = initialFrame;
         for (int fragmentIndex = 0; fragmentIndex < fragmentHeights.Count; fragmentIndex++)
         {
-            double fragmentHeight = fragmentHeights[fragmentIndex];
+            // A continuing minimum row can reserve padding below its source
+            // slice. Keep row geometry and the consumed source height separate.
+            double sourceFragmentHeight = fragmentHeights[fragmentIndex];
+            double fragmentHeight = sourceFragmentHeight;
+            if (fragmentIndex != 0 && minimumContinuationHeight > sourceFragmentHeight)
+                fragmentHeight = Math.Max(sourceFragmentHeight, Math.Min(minimumContinuationHeight, cursorY - getFrameBottom()));
             currentItems.Add(CreateTableRowLayout(
                 table,
                 frame.Context,
@@ -2997,11 +3011,12 @@ internal sealed partial class DocxLayoutEngine
                 cellMemo: cellMemo,
                 adjustAtLeastBodySpacing: true,
                 cellSources: cellFragments?[fragmentIndex].Cells,
-                previousRow: currentItems.LastOrDefault() as DocxTableRowLayout) with {
+                previousRow: currentItems.LastOrDefault() as DocxTableRowLayout,
+                sourceFragmentHeight: sourceFragmentHeight != fragmentHeight ? sourceFragmentHeight : null) with {
                     FootnoteReservations = cellFragments?[fragmentIndex].FootnoteReservations ?? []
                 });
             cursorY -= fragmentHeight;
-            consumedHeight += fragmentHeight;
+            consumedHeight += sourceFragmentHeight;
 
             if (fragmentIndex + 1 < fragmentHeights.Count)
             {
@@ -3018,6 +3033,10 @@ internal sealed partial class DocxLayoutEngine
                 }
             }
         }
+
+        static double BorderBand(DocxTableRow edgeRow, string edge) => edgeRow.Cells
+            .Select(cell => DocxTableBorderGeometry.ResolveVisibleWidth(DocxTableBorderGeometry.Find(cell.Borders, edge)))
+            .DefaultIfEmpty(0d).Max();
 
         bool HasCompatibleGrid() => sourceColumnCount == 1 ||
             frame.Context.ResolvedColumnWidths.SequenceEqual(initialFrame.Context.ResolvedColumnWidths);
@@ -3251,7 +3270,8 @@ internal sealed partial class DocxLayoutEngine
         bool adjustAtLeastBodySpacing = false,
         IReadOnlyList<DocxCellSourceWindow>? cellSources = null,
         DocxPageNumber? fieldPageNumber = null,
-        DocxTableRowLayout? previousRow = null)
+        DocxTableRowLayout? previousRow = null,
+        double? sourceFragmentHeight = null)
     {
         double[] cellWidths = GetTableRowCellWidths(row, effectiveColumns, scale);
         double rowTopPadding = ResolveTableRowTopPadding(row, paragraphSpacingScale);
@@ -3340,7 +3360,8 @@ internal sealed partial class DocxLayoutEngine
             // source lines. A taller neighbor must not expose an unconsumed line
             // or object through the larger row clip.
             IReadOnlyList<DocxTextLineLayout> ownedLines = cellTextLines;
-            double fragmentContentY = visualY, fragmentContentHeight = visualHeight;
+            double fragmentContentY = sourceFragmentHeight is { } sourceHeight ? cursorY - sourceHeight : visualY;
+            double fragmentContentHeight = sourceFragmentHeight ?? visualHeight;
             if (sourceWindow is { } window)
             {
                 if (!window.UsesNestedTextLines)

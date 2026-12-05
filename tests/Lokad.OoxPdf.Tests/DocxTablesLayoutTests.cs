@@ -1348,6 +1348,144 @@ internal static class DocxTablesLayoutTests
         }
     }
 
+    public static void DocxTableContinuationKeepsItsAuthoredMinimumWithoutMovingItsText()
+    {
+        const double tolerance = 0.001d;
+        var baseline = Measure(30);
+        var baselineFirst = Row(baseline, 0, 0);
+        var baselineContinuation = Row(baseline, 1, 0);
+        var baselineNext = Row(baseline, 1, 1);
+        var baselineAfter = BodyAfter(baseline);
+        TestAssert.Equal(2, baseline.Pages.Count);
+        TestAssert.Equal(0, baselineFirst.FragmentIndex);
+        TestAssert.Equal(1, baselineContinuation.FragmentIndex);
+        TestAssert.Equal(2, baselineContinuation.FragmentCount);
+        TestAssert.True(baselineContinuation.Height > 30d && baselineContinuation.Height < 40d,
+            "The 30pt floor leaves the three natural continuation lines unchanged.");
+        TestAssert.True(Text(baselineFirst.Cells[0]).SequenceEqual(Labels("left", 1, 9)) &&
+            Text(baselineFirst.Cells[1]).SequenceEqual(Labels("right", 1, 6)),
+            "The first fragment owns nine left lines and all six right lines.");
+        TestAssert.True(Text(baselineContinuation.Cells[0]).SequenceEqual(Labels("left", 10, 3)) &&
+            baselineContinuation.Cells[1].TextLines.Count == 0,
+            "The continuation owns only the three remaining left lines.");
+        TestAssert.True(Text(baselineNext.Cells[0]).SequenceEqual(Labels("next", 1, 2)) &&
+            Text(baselineNext.Cells[1]).SequenceEqual(Labels("beside", 1, 1)),
+            "The following row stays complete.");
+
+        var implicitMinimum = Measure(100);
+        var explicitMinimum = Measure(100, "atLeast");
+        foreach (var (height, layout) in new[] { (60, Measure(60)), (100, implicitMinimum), (100, explicitMinimum) })
+        {
+            TestAssert.Equal(2, layout.Pages.Count);
+            var first = Row(layout, 0, 0);
+            var continuation = Row(layout, 1, 0);
+            var next = Row(layout, 1, 1);
+            TestAssert.Equal(baselineFirst.Height, first.Height);
+            TestAssert.True(Anchors(baselineFirst).SequenceEqual(Anchors(first)) &&
+                Anchors(baselineContinuation).SequenceEqual(Anchors(continuation)),
+                "The minimum changes the physical continuation box while the admitted lines keep their positions and owners.");
+            TestAssert.True(continuation.Height >= height - tolerance && continuation.Height <= height + 1d + tolerance,
+                $"The continuation must honor the {height}pt minimum and its border allowance.");
+            TestAssert.True(Math.Abs(continuation.Y + continuation.Height - baselineContinuation.Y - baselineContinuation.Height) < tolerance,
+                "The continuation grows down from the same top.");
+            double advance = continuation.Height - baselineContinuation.Height;
+            TestAssert.True(Math.Abs(next.Y + advance - baselineNext.Y) < tolerance &&
+                Math.Abs(BodyAfter(layout).BaselineY + advance - baselineAfter.BaselineY) < tolerance,
+                "The following row and body paragraph move by the added continuation height.");
+            TestAssert.True(Anchors(baselineNext).SequenceEqual(Anchors(next, advance)),
+                "The following row retains its visible text and relative baselines.");
+        }
+        var implicitContinuation = Row(implicitMinimum, 1, 0);
+        var explicitContinuation = Row(explicitMinimum, 1, 0);
+        TestAssert.Equal(implicitContinuation.Height, explicitContinuation.Height);
+        TestAssert.Equal(implicitContinuation.Y, explicitContinuation.Y);
+
+        var exact = Measure(100, "exact");
+        var exactRow = exact.Pages.SelectMany(page => page.Items.OfType<DocxTableRowLayout>())
+            .Single(row => row.RowIndex == 0);
+        TestAssert.Equal(1, exactRow.FragmentCount);
+        TestAssert.Equal("exact", exactRow.HeightRuleValue);
+        TestAssert.True(Math.Abs(exactRow.Height - 100d) <= 1d + tolerance,
+            "An exact row keeps its existing fixed geometry.");
+        TestAssert.Equal(1, exact.Pages.SelectMany(page => page.Items.OfType<DocxTextLineLayout>()).Count(line => line.Text.Trim() == "after"));
+
+        static DocxTableRowLayout Row(DocxLayout layout, int page, int row) =>
+            layout.Pages[page].Items.OfType<DocxTableRowLayout>().Single(candidate => candidate.RowIndex == row);
+        static DocxTextLineLayout BodyAfter(DocxLayout layout) =>
+            layout.Pages[1].Items.OfType<DocxTextLineLayout>().Single(line => line.Text.Trim() == "after");
+        static IEnumerable<string> Text(DocxTableCellLayout cell) => cell.TextLines.Select(line => line.Text.Trim());
+        static IEnumerable<(int Cell, string Text, double X, double Y)> Anchors(DocxTableRowLayout row, double dy = 0d) =>
+            row.Cells.SelectMany((cell, index) => cell.TextLines.Select(line =>
+                (index, line.Text, line.X, Math.Round(line.BaselineY + dy, 3))));
+        static IEnumerable<string> Labels(string prefix, int start, int count) =>
+            Enumerable.Range(start, count).Select(index => prefix + index.ToString("D2", CultureInfo.InvariantCulture));
+
+        static DocxLayout Measure(int height, string? rule = null)
+        {
+            XNamespace w = OoxNamespaces.WordprocessingNamespace;
+            XElement RunProperties() => new(w + "rPr",
+                new XElement(w + "rFonts", new XAttribute(w + "ascii", "Arial"), new XAttribute(w + "hAnsi", "Arial"),
+                    new XAttribute(w + "cs", "Arial")),
+                new XElement(w + "sz", new XAttribute(w + "val", 20)), new XElement(w + "szCs", new XAttribute(w + "val", 20)));
+            XElement Paragraph(string text) => new(w + "p",
+                new XElement(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
+                    new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", "auto")), RunProperties()),
+                new XElement(w + "r", RunProperties(), new XElement(w + "t", text)));
+            XElement Width(string name, int twips) =>
+                new(w + name, new XAttribute(w + "w", twips), new XAttribute(w + "type", "dxa"));
+            XElement Cell(string prefix, int count) => new(w + "tc", new XElement(w + "tcPr", Width("tcW", 4800)),
+                Labels(prefix, 1, count).Select(Paragraph));
+            var borderNames = new[] { "top", "left", "bottom", "right", "insideH", "insideV" };
+            var source = new XElement(w + "document", new XElement(w + "body",
+                Enumerable.Range(1, 17).Select(index => Paragraph("before" + index.ToString(CultureInfo.InvariantCulture))),
+                new XElement(w + "tbl",
+                    new XElement(w + "tblPr", Width("tblW", 9600), new XElement(w + "tblBorders", borderNames.Select(side =>
+                        new XElement(w + side, new XAttribute(w + "val", "single"), new XAttribute(w + "sz", 4),
+                            new XAttribute(w + "space", 0), new XAttribute(w + "color", "000000"))))),
+                    new XElement(w + "tblGrid", Enumerable.Repeat(4800, 2).Select(width =>
+                        new XElement(w + "gridCol", new XAttribute(w + "w", width)))),
+                    new XElement(w + "tr", new XElement(w + "trPr", new XElement(w + "trHeight",
+                        new XAttribute(w + "val", height * 20), rule is null ? null : new XAttribute(w + "hRule", rule))),
+                        Cell("left", 12), Cell("right", 6)),
+                    new XElement(w + "tr", Cell("next", 2), Cell("beside", 1))),
+                Paragraph("after"),
+                new XElement(w + "sectPr",
+                    new XElement(w + "pgSz", new XAttribute(w + "w", 11906), new XAttribute(w + "h", 8419),
+                        new XAttribute(w + "orient", "landscape")),
+                    new XElement(w + "pgMar", new[] { "top", "bottom", "left", "right" }.Select(side => new XAttribute(w + side, 1134)),
+                        new XAttribute(w + "header", 709), new XAttribute(w + "footer", 709), new XAttribute(w + "gutter", 0)))));
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>",
+                    """<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>""",
+                    StringComparison.Ordinal),
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/_rels/document.xml.rels"] = """
+                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                      <Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                    </Relationships>
+                    """,
+                ["word/settings.xml"] = """
+                    <w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                      <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>
+                    </w:settings>
+                    """,
+                ["word/document.xml"] = source.ToString(SaveOptions.DisableFormatting)
+            });
+            var document = DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final);
+            return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, new MinimumRowProbeMeasurer(), CancellationToken.None);
+        }
+    }
+
+    // The independently measured paragraph has a single-spaced 11.5pt
+    // line box at 10pt. These short labels need only deterministic advances.
+    private sealed class MinimumRowProbeMeasurer : IDocxTextMeasurer, IDocxLineMetricsProvider
+    {
+        public double MeasureText(DocxTextRun? run, string text, double fontSize) => text.Length * fontSize / 2d;
+        public double MeasureSingleLineHeight(DocxTextRun? run, double fontSize) => fontSize * 1.15d;
+    }
+
     public static void DocxTableLayoutStageMovesCellPageBreakSplitToNextPageWhenFirstFragmentDoesNotFit()
     {
         DocxParagraph before = DocxTests.CreateDocxLayoutParagraph("Before", 10d, 20d);
