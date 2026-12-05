@@ -4964,6 +4964,7 @@
     "PptxSyntheticChartValueAxisReversedOrientationInvertsLineGeometry"
   ],
   "pptx-scatter-intervals": [
+    "=PptxScatterMarkersFollowSparseSourceIndices",
     "PptxSparsePointSeriesKeepAuthoredLabelsLinksAndPaint",
     "PptxScatterAndBubbleIntervalsUseAuthoredMinima",
     "PptxScatterAndBubbleMarksAndGridsShareSourceIntervals",

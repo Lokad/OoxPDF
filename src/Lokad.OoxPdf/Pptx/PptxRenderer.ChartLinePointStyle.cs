@@ -49,14 +49,7 @@ internal sealed partial class PptxRenderer
             }
             if (pointMarkers[seriesIndex] is { } markers && markers.TryGetValue(index, out var ownMarker))
             {
-                ChartMarkerStyle marker = ToChartMarkerStyle(ownMarker);
-                if (!ownMarker.SymbolSpecified)
-                    marker = marker with
-                    {
-                        SymbolKind = result.Marker.SymbolKind,
-                        Symbol = result.Marker.Symbol,
-                        Size = ownMarker.SizeValue is null ? result.Marker.Size : marker.Size
-                    };
+                ChartMarkerStyle marker = ResolveAuthoredPointMarker(ownMarker, result.Marker);
                 marker = marker with { Size = PptxChartMarkerMetricRules.QuantizeMarkerExtent(marker.Size) };
                 result = result with
                 {
@@ -65,6 +58,17 @@ internal sealed partial class PptxRenderer
                 };
             }
             return result;
+        };
+    }
+
+    private static ChartMarkerStyle ResolveAuthoredPointMarker(PptxSceneChartMarker point, ChartMarkerStyle series)
+    {
+        ChartMarkerStyle marker = ToChartMarkerStyle(point);
+        return point.SymbolSpecified ? marker : marker with
+        {
+            SymbolKind = series.SymbolKind,
+            Symbol = series.Symbol,
+            Size = point.SizeValue is null ? series.Size : marker.Size
         };
     }
 

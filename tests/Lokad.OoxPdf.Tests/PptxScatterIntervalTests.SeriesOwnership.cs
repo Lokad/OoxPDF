@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Ooxml;
@@ -10,6 +12,66 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PptxScatterIntervalTests
 {
+    public static void PptxScatterMarkersFollowSparseSourceIndices()
+    {
+        const string chartPart = "ppt/charts/chart1.xml";
+        var parts = ReadChartParts("pptx-ladder-11-chart-scatter-clusters-port.pptx");
+        var xml = XDocument.Parse(Encoding.UTF8.GetString(parts[chartPart]));
+        XElement series = xml.Descendants(CurveC + "scatterChart").Single().Elements(CurveC + "ser").First();
+        foreach (string values in new[] { "xVal", "yVal" })
+            series.Element(CurveC + values)!.Descendants(CurveC + "pt").Single(point => (int?)point.Attribute("idx") == 1).Remove();
+
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        PdfPage baseline = Render();
+        var diamonds = FirstSeriesDiamonds(baseline);
+        TestAssert.Equal(4, diamonds.Length);
+        string[] legend = BubbleText(baseline, "CL");
+        TestAssert.Contains("Cluster A", string.Concat(legend));
+        TestAssert.Contains("Cluster B", string.Concat(legend));
+
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var symbol = new XElement(CurveC + "symbol", new XAttribute("val", "square"));
+        var pointIndex = new XElement(CurveC + "idx", new XAttribute("val", 2));
+        series.Element(CurveC + "xVal")!.AddBeforeSelf(new XElement(CurveC + "dPt", pointIndex,
+            new XElement(CurveC + "marker", symbol, new XElement(CurveC + "size", new XAttribute("val", 12)),
+                new XElement(CurveC + "spPr", new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "FF0000"))),
+                    new XElement(a + "ln", new XElement(a + "noFill"))))));
+        PdfPage square = Render();
+        var red = new RgbColor(255, 0, 0);
+        var marker = PptxChartLabelDefaultsTests.MarkerRectangles(square, red).Single();
+        TestAssert.Equal(12d, marker.Width);
+        TestAssert.Equal(12d, marker.Height);
+        TestAssert.True(Math.Abs(marker.X + marker.Width / 2d - diamonds[1].X) < 0.002d &&
+            Math.Abs(marker.Y + marker.Height / 2d - diamonds[1].Y) < 0.002d,
+            "Source point 2 keeps its center after the earlier point is absent.");
+
+        symbol.SetAttributeValue("val", "none");
+        PdfPage hidden = Render();
+        TestAssert.Equal(0, PptxChartLabelDefaultsTests.MarkerRectangles(hidden, red).Length);
+        foreach (PdfPage page in new[] { square, hidden })
+        {
+            TestAssert.True(FirstSeriesDiamonds(page).SequenceEqual(diamonds.Where((_, index) => index != 1)),
+                "Only the source point's previous marker disappears.");
+            TestAssert.True(legend.SequenceEqual(BubbleText(page, "CL")),
+                "Point markers leave the series legend text unchanged.");
+        }
+
+        pointIndex.SetAttributeValue("val", 1);
+        TestAssert.Equal(baseline.Content, Render().Content);
+
+        PdfPage Render()
+        {
+            parts[chartPart] = TestFixtures.Utf8(xml.ToString(SaveOptions.DisableFormatting));
+            using var stream = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(stream, fonts);
+        }
+
+        static (double X, double Y)[] FirstSeriesDiamonds(PdfPage page) => Regex.Matches(page.Content,
+            @"0\.31 0\.506 0\.741 rg\s+([-\d.]+) [-\d.]+ m\s+[-\d.]+ ([-\d.]+) l")
+            .Select(match => (double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
+                double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture))).ToArray();
+    }
+
     public static void PptxScatterStringReferenceKeepsMarkersWithoutItsCache()
     {
         const string chartPart = "ppt/charts/chart1.xml";

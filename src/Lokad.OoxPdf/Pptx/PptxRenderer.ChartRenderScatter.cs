@@ -79,7 +79,13 @@ internal sealed partial class PptxRenderer
 
     private static bool IsLineHiddenSeries(int index, IReadOnlyList<bool>? hidden) => hidden is not null && index < hidden.Count && hidden[index];
 
-    private static void RenderScatterChart(PdfGraphicsBuilder graphics, PptxTheme theme, PptxColorMap colorMap, ChartColorPalette chartPalette, ChartPlotBox plotBox, IReadOnlyList<ScatterSeries> series, bool connectLines, bool bubble, IReadOnlyList<ChartSeriesFill?> seriesFills, IReadOnlyList<ChartSeriesStroke?> seriesStrokes, IReadOnlyList<ChartMarkerStyle> markerStyles, IReadOnlyList<ChartSeriesSmoothing> smoothSeries, IReadOnlyList<bool> seriesLineHidden, ChartValueExtents xExtents, ChartValueExtents yExtents, ChartValueAxisRenderOptions xAxisOptions, ChartValueAxisRenderOptions yAxisOptions, ChartBubbleSizing? bubbleSizing = null, double maxBubbleSize = 1d)
+    private static void RenderScatterChart(PdfGraphicsBuilder graphics, PptxTheme theme, PptxColorMap colorMap,
+        ChartColorPalette chartPalette, ChartPlotBox plotBox, IReadOnlyList<ScatterSeries> series, bool connectLines,
+        bool bubble, IReadOnlyList<ChartSeriesFill?> seriesFills, IReadOnlyList<ChartSeriesStroke?> seriesStrokes,
+        IReadOnlyList<ChartMarkerStyle> markerStyles, IReadOnlyList<ChartSeriesSmoothing> smoothSeries,
+        IReadOnlyList<bool> seriesLineHidden, ChartValueExtents xExtents, ChartValueExtents yExtents,
+        ChartValueAxisRenderOptions xAxisOptions, ChartValueAxisRenderOptions yAxisOptions, CancellationToken cancellationToken,
+        PptxSceneChartPlot? scatterPlot = null, ChartBubbleSizing? bubbleSizing = null, double maxBubbleSize = 1d)
     {
         double plotX = plotBox.X;
         double plotY = plotBox.Y;
@@ -98,6 +104,17 @@ internal sealed partial class PptxRenderer
             {
                 IReadOnlyList<ScatterPoint> sourcePoints = series[seriesIndex].Points;
                 if (sourcePoints.Count == 0) continue;
+                Dictionary<int, PptxSceneChartMarker>? pointMarkers = null;
+                if (scatterPlot is not null)
+                {
+                    foreach (var pointStyle in scatterPlot.Series[seriesIndex].PointStyles)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (pointStyle.HasMarkerAppearance)
+                            (pointMarkers ??= new())[pointStyle.Index] = pointStyle.Marker!;
+                    }
+                }
+                ChartMarkerStyle seriesMarker = ChartMarker(seriesIndex, markerStyles);
                 ChartSeriesFill fill = ChartSeriesColor(theme, colorMap, chartPalette, seriesIndex, seriesFills, 1d);
                 // Unstyled scatter connects share the line-chart 2.25pt default width
                 // (Office smooth connects render 2.25); marker
@@ -135,7 +152,15 @@ internal sealed partial class PptxRenderer
                     }
                     else
                     {
-                        DrawChartMarkerInPlotClip(graphics, plotBox, pointX, pointY, ChartMarker(seriesIndex, markerStyles), fill.Color, defaultSeriesStroke ? ApplyUnstyledLineStrokeTint(stroke.Color) : stroke.Color);
+                        ChartMarkerStyle marker = seriesMarker;
+                        double? outlineWidth = null;
+                        if (pointMarkers is not null && pointMarkers.TryGetValue(point.Index, out var authored))
+                        {
+                            marker = ResolveAuthoredPointMarker(authored, seriesMarker);
+                            if (authored.Line.WidthSpecified) outlineWidth = authored.Line.Width;
+                        }
+                        DrawChartMarkerInPlotClip(graphics, plotBox, pointX, pointY, marker, fill.Color,
+                            scatterStroke.Color, outlineWidth);
                     }
 
                 }

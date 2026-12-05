@@ -92,6 +92,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   Formula-only series need chart-side caches. Value From Cells labels use
   available string caches and fall back to saved text. Complete, unique,
   nonnegative series orders apply within each plot. Other orders use XML order.
+- Authored scatter markers apply to their source point index. Series legend
+  keys continue to describe the series marker.
 - Measured legends preserve supported names and keys. Authored manual and overlay
   placement can clip or overlap. Selected 100% bar and column stacks preserve
   both signs. Authored value bounds can clip negative segments and report
