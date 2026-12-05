@@ -980,6 +980,11 @@ internal sealed partial class DocxLayoutEngine
         foreach (DocxFloatingDrawing drawing in selectedDrawings.Drawings)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (placedStory?.WrappedHeaderRectangle is { } wrapped && ReferenceEquals(wrapped.Drawing, drawing))
+            {
+                yield return wrapped;
+                continue;
+            }
             DocxLayoutSourceBlockBounds? sourceBlock = null;
             DocxStaticAnchorY? anchorY = null;
             PdfRectangle? cellClip = null;
@@ -1026,7 +1031,7 @@ internal sealed partial class DocxLayoutEngine
                     (paragraphSpacingScale == 1d || !placedStory.DrawingAnchorsUseDesignY || frame.Line.StaticStoryUsesPhysicalY))
                     textFrame = frame;
             }
-            yield return CreateFloatingDrawingLayout(
+            var placement = CreateFloatingDrawingLayout(
                 drawing,
                 page,
                 pageStartIndex: pageIndex,
@@ -1043,6 +1048,7 @@ internal sealed partial class DocxLayoutEngine
                 unscaledTextMeasurer: unscaledTextMeasurer,
                 mathEquations: mathEquations,
                 textFrame: textFrame) with { StaticAnchorY = anchorY, StaticCellClip = cellClip };
+            yield return drawing.IsPageHeaderWrapRectangle ? placement with { PlacedX = null, PlacedTop = null } : placement;
         }
     }
 
@@ -1677,6 +1683,8 @@ internal sealed partial class DocxLayoutEngine
         public double? BodyFooterContentTop { get; init; }
         public double? PhysicalFooterFrameTop { get; init; }
         public double? PhysicalHeaderFrameBottom { get; init; }
+        public DocxFloatingDrawingLayout? WrappedHeaderRectangle { get; init; }
+        public IReadOnlyList<DocxOccupiedLineBox>? HeaderWrapLineBoxes { get; init; }
         public IReadOnlyDictionary<DocxParagraphDrawingOwner, DocxPlacedDrawingAnchor>? DrawingAnchors { get; init; }
         public bool DrawingAnchorsUseDesignY { get; init; }
     }

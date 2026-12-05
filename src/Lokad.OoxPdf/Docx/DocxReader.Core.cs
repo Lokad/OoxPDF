@@ -60,7 +60,8 @@ internal sealed partial class DocxReader
             var runThemeColors = ReadRunThemeColors(theme, settings, cancellationToken);
             DocxStyleSet styles = LoadStyles(package, documentPart.Name, runThemeColors, cancellationToken, modelStorage);
             EmitUnsupportedFeatureDiagnostics(package, document, documentPart.Name, relationships, styles, markupContext,
-                revisionFilteringMarkupMode, equationSourceCount, featureSink, warnedMustUnderstandParts, cancellationToken);
+                revisionFilteringMarkupMode, equationSourceCount, featureSink, warnedMustUnderstandParts, cancellationToken,
+                supportsPageHeaderWrap: documentSettings.CompatibilityMode == 15);
             cancellationToken.ThrowIfCancellationRequested();
 
             XDocument? fontTable = LoadRelatedXmlPart(package, documentPart.Name, FontTableRelationshipType,
@@ -498,6 +499,7 @@ internal sealed partial class DocxReader
             .FirstOrDefault();
         XElement? textBoxContent = EnumerateDrawingOwnedElements(anchor, WordprocessingNamespace + "txbxContent", cancellationToken)
             .FirstOrDefault();
+        XElement? headerRectangle = documentSettings?.CompatibilityMode == 15 ? ReadPageHeaderWrapRectangle(anchor) : null;
         XElement? backingBlip = ReadTextBoxBackingBlip(textBoxContent);
         string? relationshipId = ReadDrawingImageRelationshipId(anchor, cancellationToken, backingBlip);
         DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, styles.RunThemeColors, revision, cancellationToken, backingBlip);
@@ -553,9 +555,11 @@ internal sealed partial class DocxReader
             TextSource = anchor.Annotation<DocxDrawingTextSource>(),
             SourcePartName = sourcePartName,
             Revisions = RevisionList(revision),
-            TextBoxBodyElements = textBoxBodyElements,
+            TextBoxBodyElements = headerRectangle is null ? textBoxBodyElements : [],
             UsesTextBoxShapeAutoFit = UsesTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties, inline: false),
-            TextBoxBackingFill = ReadTextBoxBacking(textBoxContent, styles.RunThemeColors)
+            IsPageHeaderWrapRectangle = headerRectangle is not null,
+            TextBoxBackingFill = headerRectangle is null ? ReadTextBoxBacking(textBoxContent, styles.RunThemeColors) :
+                ReadRectangularDrawingBacking(headerRectangle, styles.RunThemeColors)
         };
 
         // ECMA-376 Part 1 §20.4.2.3 gives the wrapping element precedence
@@ -565,6 +569,48 @@ internal sealed partial class DocxReader
             uint.TryParse(child, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
                 ? child : (string?)anchor.Attribute(name);
 
+    }
+
+    // A direct, untransformed page-relative rectangle has the same physical
+    // frame with or without a textbox. Textbox content beyond an empty mark
+    // stays in its existing layout path.
+    private static XElement? ReadPageHeaderWrapRectangle(XElement anchor)
+    {
+        XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace, a = DrawingNamespace;
+        XNamespace wps = WordprocessingShapeNamespace;
+        var owner = anchor.Parent?.Parent?.Parent;
+        if (anchor.Parent?.Name != w + "drawing" || anchor.Parent.Parent?.Name != w + "r" ||
+            owner?.Name != w + "p" || owner.Parent?.Name != w + "hdr" ||
+            (string?)anchor.Attribute("behindDoc") is not (null or "0" or "false") ||
+            (string?)anchor.Attribute("simplePos") is not (null or "0" or "false") ||
+            (string?)anchor.Element(wp + "docPr")?.Attribute("hidden") is not (null or "0" or "false")) return null;
+        var horizontal = anchor.Element(wp + "positionH");
+        var vertical = anchor.Element(wp + "positionV");
+        if (!IsPageOffset(horizontal) || !IsPageOffset(vertical) ||
+            !(anchor.Element(wp + "wrapTopAndBottom") is not null ||
+              (string?)anchor.Element(wp + "wrapSquare")?.Attribute("wrapText") == "bothSides")) return null;
+        var data = anchor.Element(a + "graphic")?.Element(a + "graphicData");
+        if ((string?)data?.Attribute("uri") != wps.NamespaceName || data!.Elements().ToArray() is not [var ownerShape] ||
+            ownerShape.Name != wps + "wsp" || ownerShape.Element(wps + "spPr") is not { } shape ||
+            OoxXml.ReadDrawingShapePreset(shape) != "rect" ||
+            shape.Element(a + "solidFill")?.Elements().ToArray() is not [var rgb] || rgb.Name != a + "srgbClr" || rgb.HasElements ||
+            shape.Element(a + "ln")?.Elements().ToArray() is not [var noLine] || noLine.Name != a + "noFill" ||
+            shape.Elements().Any(element => element.Name != a + "xfrm" && element.Name != a + "prstGeom" &&
+                element.Name != a + "solidFill" && element.Name != a + "ln") ||
+            ownerShape.Element(wps + "style") is not null || ownerShape.Element(wps + "bodyPr") is { HasElements: true }) return null;
+        if (shape.Element(a + "xfrm") is { } transform &&
+            (transform.HasAttributes || transform.Elements().ToArray() is not [var offset, var extent] ||
+             offset.Name != a + "off" || OoxUnits.ReadCoordinateEmus((string?)offset.Attribute("x")) != 0 ||
+             OoxUnits.ReadCoordinateEmus((string?)offset.Attribute("y")) != 0 || extent.Name != a + "ext" ||
+             OoxUnits.ReadCoordinateEmus((string?)extent.Attribute("cx")) != OoxUnits.ReadCoordinateEmus((string?)anchor.Element(wp + "extent")?.Attribute("cx")) ||
+             OoxUnits.ReadCoordinateEmus((string?)extent.Attribute("cy")) != OoxUnits.ReadCoordinateEmus((string?)anchor.Element(wp + "extent")?.Attribute("cy")))) return null;
+        if (ownerShape.Element(wps + "txbx") is { } textBox &&
+            (textBox.Element(w + "txbxContent")?.Elements().ToArray() is not [var mark] || mark.Name != w + "p" || mark.HasElements)) return null;
+        return shape;
+
+        bool IsPageOffset(XElement? position) => (string?)position?.Attribute("relativeFrom") == "page" &&
+            position!.Elements().ToArray() is [var offset] && offset.Name == wp + "posOffset" &&
+            OoxUnits.ReadCoordinateEmus(offset.Value) is >= 0;
     }
 
     private static (double Left, double Top, double Right, double Bottom)? ReadEffectExtent(XElement? element)

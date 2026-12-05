@@ -20,7 +20,8 @@ internal sealed partial class DocxReader
         int bodyEquationSourceCount,
         Action<OoxPdfDiagnostic>? diagnosticSink,
         HashSet<string> warnedParts,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool supportsPageHeaderWrap)
     {
         if (diagnosticSink is null)
         {
@@ -164,7 +165,7 @@ internal sealed partial class DocxReader
             cancellationToken.ThrowIfCancellationRequested();
             if (EnumerateFloatingAnchors(probeDocument, cancellationToken)
                 .Any(anchor => IsUnsupportedFloatingDrawingAnchor(anchor, probeRelationships,
-                    HasDrawingPageOwner(anchor), cancellationToken)))
+                    HasDrawingPageOwner(anchor), cancellationToken, supportsPageHeaderWrap)))
             {
                 Emit("DOCX_UNSUPPORTED_FLOATING_DRAWING", "floating drawing", probePartName, "Ignored");
             }
@@ -370,7 +371,7 @@ internal sealed partial class DocxReader
     }
 
     private static bool IsUnsupportedFloatingDrawingAnchor(XElement anchor, IReadOnlyDictionary<string, OoxRelationship> relationships,
-        bool hasPageOwner, CancellationToken token)
+        bool hasPageOwner, CancellationToken token, bool supportsPageHeaderWrap)
     {
         XElement? extent = anchor.Element(WordprocessingDrawingNamespace + "extent");
         if (!HasPositiveEmuAttribute(extent, "cx") || !HasPositiveEmuAttribute(extent, "cy"))
@@ -378,6 +379,7 @@ internal sealed partial class DocxReader
             return true;
         }
 
+        if (supportsPageHeaderWrap && ReadPageHeaderWrapRectangle(anchor) is not null) return false;
         bool hasImage = HasSupportedFloatingDrawingImage(anchor, relationships, token);
         if (!hasImage &&
             !EnumerateDrawingPayload(anchor, WordprocessingNamespace + "txbxContent", token).Any(content => content.HasElements))

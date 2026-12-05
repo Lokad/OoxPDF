@@ -2,6 +2,73 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxLayoutEngine
 {
+    private static DocxStaticStoryLayoutResult WrapPageHeaderRectangle(DocxLayoutPage page,
+        DocxSelectedStaticDrawings selected, DocxSelectedStaticStory story, DocxStaticStoryLayoutResult layout, double width, int pageIndex,
+        int pageCount, IDocxTextMeasurer? textMeasurer, double defaultTabStopPoints, CancellationToken token)
+    {
+        if (selected.Drawings is not [var drawing] || layout.HeaderWrapLineBoxes is not { } boxes || boxes.Count != layout.TextLines.Count ||
+            drawing.TextBoxBackingFill is not { Alpha: 1d } || layout.TextLines.Count == 0 ||
+            layout.TextLines.Count != story.BodyElements.Count || layout.InlineImages.Count != 0 ||
+            layout.TableRows.Count != 0 || layout.InlineTextBoxes.Count != 0 || layout.DrawingAnchors is { Count: > 0 })
+            return layout;
+
+        var rectangle = CreateFloatingDrawingLayout(drawing, page, pageIndex, pageIndex, pageIndex,
+            null, null, DocxStoryId.HeaderOrFooter(isHeader: true, selected.VariantType), pageCount, textMeasurer,
+            defaultTabStopPoints, 1d, token);
+        if (rectangle.PlacedX is not { } placedX || !(placedX >= 0d) || rectangle.PlacedTop is not { } placedTop ||
+            rectangle.ExtentWidthPoints is not { } shapeWidth || !(shapeWidth > 0d) ||
+            rectangle.ExtentHeightPoints is not { } height ||
+            placedTop > page.Height || placedTop - height < 0d || placedX + shapeWidth > page.Width ||
+            rectangle.WrapExclusionX is not { } bandX || rectangle.WrapExclusionTop is not { } bandTop ||
+            rectangle.WrapExclusionHeight is not > 0d || rectangle.WrapExclusionWidth is not > 0d)
+            return layout;
+
+        double left = page.MarginLeft, right = left + width;
+        double bandBottom = bandTop - rectangle.WrapExclusionHeight.Value;
+        double bandRight = bandX + rectangle.WrapExclusionWidth.Value;
+        double shapeBottom = placedTop - height;
+        // An opaque shape paints after text. Its exclusion must cover every painted edge.
+        if (bandX > placedX || bandRight < placedX + shapeWidth ||
+            bandTop < placedTop || bandBottom > shapeBottom)
+            return layout;
+
+        var vertical = new DocxVerticalWrapBand(bandTop, bandBottom);
+        IReadOnlyList<DocxSideWrapBand> sideBands = [new(bandTop, bandBottom, bandX, bandRight, DocxSideWrapSide.Both)];
+        IReadOnlyList<DocxVerticalWrapBand> verticalBands = [vertical];
+        var lines = new DocxTextLineLayout[layout.TextLines.Count];
+        double dy = 0d;
+        for (int index = 0; index < lines.Length; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var line = layout.TextLines[index];
+            if (line.SourceParagraphIndex != index || line.SourceParagraph is not { Alignment: DocxTextAlignment.Left,
+                    Images.Count: 0, InlineTextBoxes.Count: 0, Equations.Count: 0, ListLabel: null } ||
+                line.InlineFrame is not null || line.ParagraphShadingFrame is not null || line.X != left ||
+                line.Width <= 0d || boxes[index] is not { Height: > 0d, BaselineInset: >= 0d } box ||
+                box.BaselineInset > box.Height) return layout;
+            double dx = 0d, placedLineTop = line.BaselineY + box.BaselineInset + dy, lineHeight = box.Height;
+            if (drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom)
+            {
+                dy += DocxVerticalWrapBand.ResolveCursor(verticalBands, placedLineTop, lineHeight, token) - placedLineTop;
+            }
+            else
+            {
+                var frame = DocxColumnWrapBands.ResolveSideFrame(sideBands, null, left, width, placedLineTop, lineHeight,
+                    line.Width, 0, token);
+                // A shorter interval needs actual line breaking, not a translated line.
+                if (frame.Top != placedLineTop || frame.X + line.Width > right) return layout;
+                dx = frame.X - left;
+            }
+            lines[index] = line.Translate(dx, dy);
+            if (line.BaselineY + box.BaselineInset + dy - box.Height < 0d) return layout;
+        }
+        var wrapped = layout with { TextLines = lines, EndCursorY = layout.EndCursorY + dy, WrappedHeaderRectangle = rectangle };
+        double bodyTop = page.Height - page.MarginTop - page.BodyHeaderDisplacement(ResolveStaticHeaderContentBottom(wrapped));
+        // Body content can extend into the margins. Only the header consumes this exclusion.
+        if (shapeBottom < bodyTop) return layout;
+        return wrapped;
+    }
+
     private static bool HasCompleteStaticContent(DocxStaticStoryLayoutResult? story,
         IReadOnlyList<DocxBodyElement> source, DocxLayoutPage page, double bottom, double top, CancellationToken token)
     {
@@ -96,8 +163,14 @@ internal sealed partial class DocxLayoutEngine
             CanUseStaticStoryFrame(story, width / scale, mathEquations, token);
         if (!canMap)
         {
+            var selected = isHeader && scale == 1d && staticMetrics is not null && story.VariantType is { } variant
+                ? SelectStaticHeaderFooterDrawings(page.PageSettings, header: true, variant) : null;
+            bool measureWrap = selected?.Drawings is [{ IsPageHeaderWrapRectangle: true }];
             var layout = CreateStaticStoryLayout(story, x, width, startY, isHeader, pageNumber, pageCount,
-                textMeasurer, staticMetrics, defaultTabStopPoints, scale, unscaledLineMetrics, token, mathEquations);
+                textMeasurer, staticMetrics, defaultTabStopPoints, scale, unscaledLineMetrics, token, mathEquations, measureWrap);
+            if (measureWrap)
+                return WrapPageHeaderRectangle(page, selected!, story, layout, width, pageNumber.Physical - 1, pageCount,
+                    textMeasurer, defaultTabStopPoints, token);
             if (!isHeader && scale == 1d && CanUseStaticStoryFrame(story, width, mathEquations, token))
             {
                 double top = ResolveStaticFooterContentTop(layout, unscaledLineMetrics);

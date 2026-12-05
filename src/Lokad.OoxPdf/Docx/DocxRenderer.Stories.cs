@@ -324,6 +324,10 @@ internal sealed partial class DocxRenderer
         {
             RenderFloatingTextBox(drawing, textBoxLayout, placedX, placedTop, width, height, graphics, pageImages, fontResources, markupContext, pageNumber, pageCount, diagnosticSink, cancellationToken, imageCache, ref imageIndex, navigation, drawingClip);
         }
+        else if (drawing.Drawing.IsPageHeaderWrapRectangle && drawing.Drawing.TextBoxBackingFill is { } backing)
+        {
+            PaintDrawingBacking(graphics, new PdfRectangle(placedX, placedTop - height, width, height), backing);
+        }
     }
 
     private readonly record struct FloatingTextBoxPaintFrame(double X, double Top, PdfRectangle Clip, FloatingTextBoxEmissionMap? Map)

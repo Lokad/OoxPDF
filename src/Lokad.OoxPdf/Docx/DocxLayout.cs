@@ -130,6 +130,67 @@ internal sealed class DocxColumnWrapBands
     public List<DocxVerticalWrapBand>? Vertical { get; set; }
     public List<DocxSideWrapBand>? Side { get; set; }
 
+    public static DocxBodySideFrame ResolveSideFrame(IReadOnlyList<DocxSideWrapBand> bands,
+        IReadOnlyList<DocxVerticalWrapBand>? vertical, double x, double width, double top, double height,
+        double minimumWidth, int sourceBlockIndex, CancellationToken token, double? continuationMinimumWidth = null)
+    {
+        while (true)
+        {
+            double left = x, right = x + width;
+            bool hasGaps = false;
+            double? clear = null;
+            foreach (var band in bands)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!band.AppliesToLine(top, height, sourceBlockIndex)) continue;
+                if (band.Side == DocxSideWrapSide.Right) left = Math.Max(left, band.Right);
+                else if (band.Side == DocxSideWrapSide.Left) right = Math.Min(right, band.Left);
+                else hasGaps = true;
+                clear = clear is double earlier ? Math.Max(earlier, band.Bottom) : band.Bottom;
+            }
+            if (!hasGaps)
+            {
+                if (right - left >= minimumWidth || clear is null)
+                    return new(left, right - left, top, clear);
+            }
+            else
+            {
+                (double X, double Width)? first = null;
+                (double X, double Width) widest = (left, 0d);
+                List<(double X, double Width)>? following = null;
+                // The bands are already sorted by left edge. Subtract the
+                // union of active gaps while retaining every clear interval.
+                double start = left;
+                foreach (var band in bands)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (band.Side != DocxSideWrapSide.Both || band.Right <= start ||
+                        !band.AppliesToLine(top, height, sourceBlockIndex)) continue;
+                    if (band.Left >= right) break;
+                    RetainInterval(start, band.Left - start);
+                    start = Math.Max(start, band.Right);
+                    if (start >= right) break;
+                }
+                RetainInterval(start, right - start);
+                if (first is { } interval)
+                    return following is null ? new(widest.X, widest.Width, top, clear) :
+                        new(interval.X, interval.Width, top, clear, following);
+
+                void RetainInterval(double origin, double available)
+                {
+                    if (available > widest.Width) widest = (origin, available);
+                    if (first is null)
+                    {
+                        if (available >= minimumWidth) first = (origin, available);
+                    }
+                    else if (continuationMinimumWidth is double minimum && available >= minimum)
+                        (following ??= []).Add((origin, available));
+                }
+            }
+            top = vertical is null ? clear!.Value : DocxVerticalWrapBand.ResolveCursor(vertical, clear!.Value, height, token);
+        }
+    }
+
     public double ResolveTableCursor(double top, double height, double left, double width, int sourceBlockIndex,
         CancellationToken token)
     {
@@ -801,64 +862,9 @@ internal sealed partial class DocxLayoutEngine
         }
 
         DocxBodySideFrame ResolveBodySideFrame(IReadOnlyList<DocxSideWrapBand> bands, double top,
-            double height, double minimumWidth, int sourceBlockIndex, double? continuationMinimumWidth = null)
-        {
-            while (true)
-            {
-                double left = x, right = x + width;
-                bool hasGaps = false;
-                double? clear = null;
-                foreach (var band in bands)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (!band.AppliesToLine(top, height, sourceBlockIndex)) continue;
-                    if (band.Side == DocxSideWrapSide.Right) left = Math.Max(left, band.Right);
-                    else if (band.Side == DocxSideWrapSide.Left) right = Math.Min(right, band.Left);
-                    else hasGaps = true;
-                    clear = clear is double earlier ? Math.Max(earlier, band.Bottom) : band.Bottom;
-                }
-                if (!hasGaps)
-                {
-                    if (right - left >= minimumWidth || clear is null)
-                        return new(left, right - left, top, clear);
-                }
-                else
-                {
-                    (double X, double Width)? first = null;
-                    (double X, double Width) widest = (left, 0d);
-                    List<(double X, double Width)>? following = null;
-                    // The bands are already sorted by left edge. Subtract the
-                    // union of active gaps while retaining every clear interval.
-                    double start = left;
-                    foreach (var band in bands)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        if (band.Side != DocxSideWrapSide.Both || band.Right <= start ||
-                            !band.AppliesToLine(top, height, sourceBlockIndex)) continue;
-                        if (band.Left >= right) break;
-                        RetainInterval(start, band.Left - start);
-                        start = Math.Max(start, band.Right);
-                        if (start >= right) break;
-                    }
-                    RetainInterval(start, right - start);
-                    if (first is { } interval)
-                        return following is null ? new(widest.X, widest.Width, top, clear) :
-                            new(interval.X, interval.Width, top, clear, following);
-
-                    void RetainInterval(double origin, double available)
-                    {
-                        if (available > widest.Width) widest = (origin, available);
-                        if (first is null)
-                        {
-                            if (available >= minimumWidth) first = (origin, available);
-                        }
-                        else if (continuationMinimumWidth is double minimum && available >= minimum)
-                            (following ??= []).Add((origin, available));
-                    }
-                }
-                top = ResolveBodyWrapCursor(clear!.Value, height);
-            }
-        }
+            double height, double minimumWidth, int sourceBlockIndex, double? continuationMinimumWidth = null) =>
+            DocxColumnWrapBands.ResolveSideFrame(bands, ResolveBodyWrapBands()?.Vertical, x, width, top, height,
+                minimumWidth, sourceBlockIndex, cancellationToken, continuationMinimumWidth);
 
         (double Header, double Footer) ResolveCurrentStaticClearances()
         {

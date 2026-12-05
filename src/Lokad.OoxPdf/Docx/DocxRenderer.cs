@@ -1317,7 +1317,8 @@ internal sealed partial class DocxRenderer
                         Feature: "table cell picture wrap", Fallback: "Approximation"));
                     reportedCellWrap = true;
                 }
-                if (!reportedIgnored && drawing.Drawing.NeedsSourcePosition && (drawing.PlacedX is null || drawing.PlacedTop is null))
+                if (!reportedIgnored && (drawing.Drawing.NeedsSourcePosition || drawing.Drawing.IsPageHeaderWrapRectangle) &&
+                    (drawing.PlacedX is null || drawing.PlacedTop is null))
                 {
                     diagnosticSink(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_FLOATING_DRAWING", OoxPdfSeverity.Warning,
                         "Unsupported DOCX feature 'floating drawing' was detected and ignored or approximated.",

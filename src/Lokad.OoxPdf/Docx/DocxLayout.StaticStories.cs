@@ -249,8 +249,10 @@ internal sealed partial class DocxLayoutEngine
         double paragraphSpacingScale,
         IDocxLineMetricsProvider? unscaledLineMetrics,
         CancellationToken cancellationToken,
-        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null)
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
+        bool measureHeaderWrap = false)
     {
+        List<DocxOccupiedLineBox>? headerWrapLineBoxes = measureHeaderWrap ? [] : null;
         var lines = new List<DocxTextLineLayout>();
         var images = new List<DocxInlineImageLayout>();
         var tableRows = new List<DocxTableRowLayout>();
@@ -520,6 +522,7 @@ internal sealed partial class DocxLayoutEngine
 
                         emissionSegments = ShiftSegmentsPastMidLineImages(segments, line.Spans, paragraph, sourceLineIndex == 0, lineX, imageShifts);
                     }
+                    headerWrapLineBoxes?.Add(new(staticLineHeight, cursorY - staticBaselineY));
                     lines.Add(new DocxTextLineLayout(
                         line.Text,
                         line.Spans[0].StyleRun,
@@ -739,7 +742,7 @@ internal sealed partial class DocxLayoutEngine
         }
 
         return new DocxStaticStoryLayoutResult(lines.ToArray(), images.ToArray(), tableRows.ToArray(), boxes.ToArray(), cursorY, pendingSpacingAfter)
-        { DrawingAnchors = drawingAnchors };
+        { DrawingAnchors = drawingAnchors, HeaderWrapLineBoxes = headerWrapLineBoxes };
 
         // RV05: ordered inline atoms (static header/footer path). Growth uses the
         // largest per-line advance and baseline displacement, matching the scalar
