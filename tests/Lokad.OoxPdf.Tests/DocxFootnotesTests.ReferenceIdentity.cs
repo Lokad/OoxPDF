@@ -34,9 +34,10 @@ internal static partial class DocxFootnotesTests
         }
     }
 
-    public static void DocxAdjacentTableNoteAndHyperlinkRetainTheirOwnHitboxes()
+    public static void DocxAdjacentTableLinksRetainTheirOwnHitboxes()
     {
         const string neighborUri = "https://example.org/adjacent-cell";
+        const string leftUri = "https://example.org/left-cell";
         XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         const string documentName = "word/document.xml";
@@ -108,23 +109,79 @@ internal static partial class DocxFootnotesTests
                 .Single(show => show.Text.Trim() == "LINK Neighbor");
             TestAssert.Equal((label.X, label.Y), (plainLabel.X, plainLabel.Y));
 
-            Lokad.OoxPdf.Pdf.PdfPage Render(int inset, bool linkNeighbor = true)
+            foreach (var pair in new[] { AdjacentCellLinks.TextLinks, AdjacentCellLinks.NoteReferences })
+            {
+                var near = OrderedAnnotations(Render(inset: 0, pair: pair));
+                var inward = OrderedAnnotations(Render(inset: 160, pair: pair));
+                TestAssert.Equal(2, near.Length);
+                TestAssert.Equal(2, inward.Length);
+                TestAssert.True(near[0].X + near[0].Width <= near[1].X + 0.001d,
+                    "Both clickable areas stay in their own cells.");
+                TestAssert.True(inward[0].X + inward[0].Width < inward[1].X && near[0].Width < inward[0].Width,
+                    "Padding for a link inside its own cell stays intact.");
+                TestAssert.True(near.Select(link => (link.Destination, link.Uri))
+                    .SequenceEqual(inward.Select(link => (link.Destination, link.Uri))),
+                    "Moving the link within its cell preserves both targets.");
+                if (pair == AdjacentCellLinks.TextLinks)
+                {
+                    TestAssert.Equal(leftUri, near[0].Uri);
+                    TestAssert.Equal(neighborUri, near[1].Uri);
+                }
+                else
+                {
+                    TestAssert.True(near.All(link => link.Destination.HasValue) &&
+                        near[0].Destination != near[1].Destination, "Both notes retain their distinct destinations.");
+                }
+            }
+
+            static Lokad.OoxPdf.Pdf.PdfLinkAnnotation[] OrderedAnnotations(Lokad.OoxPdf.Pdf.PdfPage page) =>
+                page.Annotations.OrderBy(annotation => annotation.X).ToArray();
+
+            Lokad.OoxPdf.Pdf.PdfPage Render(int inset, bool linkNeighbor = true, AdjacentCellLinks pair = AdjacentCellLinks.Mixed)
             {
                 indent.SetAttributeValue(w + "right", inset);
-                var variant = document;
+                var variant = new XDocument(document);
+                var variantParts = new Dictionary<string, string>(parts);
+                var paragraphs = variant.Descendants(w + "tc").Select(cell => cell.Element(w + "p")!).ToArray();
+                var rightLink = paragraphs[1].Element(w + "hyperlink")!;
                 if (!linkNeighbor)
                 {
-                    variant = new XDocument(document);
-                    var link = variant.Descendants(w + "hyperlink").Single();
-                    link.ReplaceWith(link.Elements().ToArray());
+                    rightLink.ReplaceWith(rightLink.Elements().ToArray());
                 }
-                parts[documentName] = variant.ToString(SaveOptions.DisableFormatting);
-                using var input = TestFixtures.CreateZipPackage(parts);
+                if (pair == AdjacentCellLinks.TextLinks)
+                {
+                    var leftRuns = paragraphs[0].Elements(w + "r").ToArray();
+                    leftRuns[0].Element(w + "t")!.Value = "SOURCE LEFT";
+                    leftRuns[0].ReplaceWith(new XElement(w + "hyperlink", new XAttribute(r + "id", "rIdLeftCell"), leftRuns[0]));
+                    leftRuns[1].Remove();
+                    var rels = XDocument.Parse(parts[relationshipsName]);
+                    rels.Root!.Add(new XElement(rels.Root.Name.Namespace + "Relationship",
+                        new XAttribute("Id", "rIdLeftCell"), new XAttribute("Type", r.NamespaceName + "/hyperlink"),
+                        new XAttribute("Target", leftUri), new XAttribute("TargetMode", "External")));
+                    variantParts[relationshipsName] = rels.ToString(SaveOptions.DisableFormatting);
+                }
+                if (pair == AdjacentCellLinks.NoteReferences)
+                {
+                    var second = new XElement(paragraphs[0].Elements(w + "r").Last());
+                    second.Element(w + "footnoteReference")!.SetAttributeValue(w + "id", "2");
+                    rightLink.ReplaceWith(second, rightLink.Elements().ToArray());
+                    const string notePart = "word/footnotes.xml";
+                    var notes = XDocument.Parse(parts[notePart]);
+                    var note = new XElement(notes.Descendants(w + "footnote").Single(n => (string?)n.Attribute(w + "id") == "1"));
+                    note.SetAttributeValue(w + "id", "2");
+                    note.Descendants(w + "t").Single().Value = " Public footnote 2 destination text.";
+                    notes.Root!.Add(note);
+                    variantParts[notePart] = notes.ToString(SaveOptions.DisableFormatting);
+                }
+                variantParts[documentName] = variant.ToString(SaveOptions.DisableFormatting);
+                using var input = TestFixtures.CreateZipPackage(variantParts);
                 var source = DocxTests.ReadDocx(input, mode);
                 return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
             }
         }
     }
+
+    private enum AdjacentCellLinks { Mixed, TextLinks, NoteReferences }
 
     private static DocxDocument ReadEqualLabelNotes(bool joined, bool superscript, OoxPdfDocxMarkupMode mode)
     {

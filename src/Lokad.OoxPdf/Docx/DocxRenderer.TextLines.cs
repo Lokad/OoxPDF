@@ -397,9 +397,9 @@ internal sealed partial class DocxRenderer
                 var geometry = ResolveTablePaintGeometry(row, xOffset, yOffset);
                 bool protectSharedSides = protectAdjacentBodyNavigation && parent is null && row.FragmentCount == 1 &&
                     !row.IsRepeatedHeader && row.Cells.Count > 1;
-                (bool Note, bool Text) previousNavigation = default;
-                var cellNavigation = protectSharedSides ? ReadCellNavigation(row.Cells[0], token) : default;
-                var nextNavigation = protectSharedSides ? ReadCellNavigation(row.Cells[1], token) : default;
+                bool previousNavigation = false;
+                bool cellNavigation = protectSharedSides && HasCellTextNavigation(row.Cells[0], token);
+                bool nextNavigation = protectSharedSides && HasCellTextNavigation(row.Cells[1], token);
                 for (int cellIndex = 0; cellIndex < row.Cells.Count; cellIndex++)
                 {
                     token.ThrowIfCancellationRequested();
@@ -407,16 +407,16 @@ internal sealed partial class DocxRenderer
                     {
                         previousNavigation = cellNavigation;
                         cellNavigation = nextNavigation;
-                        nextNavigation = cellIndex + 1 < row.Cells.Count ? ReadCellNavigation(row.Cells[cellIndex + 1], token) : default;
+                        nextNavigation = cellIndex + 1 < row.Cells.Count && HasCellTextNavigation(row.Cells[cellIndex + 1], token);
                     }
                     var cell = row.Cells[cellIndex];
                     if (!ShouldRenderTableCellVisualFragment(cell)) continue;
                     var clip = DocxTableCellClipGeometry.Resolve(geometry, geometry.Cells[cellIndex]);
                     var cellFrame = new PdfRectangle(clip.X, clip.Y, clip.Width, clip.Height);
                     var cellViewport = parent is { } enclosing ? IntersectPaintViewports(enclosing, cellFrame) : cellFrame;
-                    var (protectLeft, protectRight) = protectSharedSides
+                    var (protectLeft, protectRight) = cellNavigation
                         ? ResolveCompetingCellNavigationSides(geometry, cellIndex, cellFrame,
-                            previousNavigation, cellNavigation, nextNavigation) : default;
+                            previousNavigation, nextNavigation) : default;
                     var linkViewport = new LinkPaintViewport(cellViewport, PreserveFittingPadding: true,
                         ProtectLeft: protectLeft, ProtectRight: protectRight);
                     foreach (var line in cell.TextLines) yield return (line, linkViewport, rowOwner);
@@ -438,7 +438,7 @@ internal sealed partial class DocxRenderer
     }
 
     private static (bool Left, bool Right) ResolveCompetingCellNavigationSides(DocxTableRowLayout geometry, int index,
-        PdfRectangle cellFrame, (bool Note, bool Text) previous, (bool Note, bool Text) own, (bool Note, bool Text) next)
+        PdfRectangle cellFrame, bool previous, bool next)
     {
         if (cellFrame.Width <= 0d || cellFrame.Height <= 0d) return default;
         bool left = false, right = false;
@@ -446,10 +446,9 @@ internal sealed partial class DocxRenderer
         ProtectNeighborSide(index + 1, next);
         return (left, right);
 
-        void ProtectNeighborSide(int neighborIndex, (bool Note, bool Text) neighbor)
+        void ProtectNeighborSide(int neighborIndex, bool neighborOwnsNavigation)
         {
-            // Missing neighbors have neither kind of navigation.
-            if (!(own.Note && neighbor.Text || own.Text && neighbor.Note)) return;
+            if (!neighborOwnsNavigation) return;
             var frame = DocxTableCellClipGeometry.Resolve(geometry, geometry.Cells[neighborIndex]);
             if (frame.Width <= 0d || frame.Height <= 0d ||
                 Math.Max(cellFrame.Y, frame.Y) >= Math.Min(cellFrame.Y + cellFrame.Height, frame.Y + frame.Height))
@@ -460,12 +459,11 @@ internal sealed partial class DocxRenderer
         }
     }
 
-    private static (bool Note, bool Text) ReadCellNavigation(DocxTableCellLayout cell, CancellationToken token)
+    private static bool HasCellTextNavigation(DocxTableCellLayout cell, CancellationToken token)
     {
         if (cell.VisualOwnership != DocxTableCellVisualOwnership.OwnCell || cell.Cell.ParticipatesInVerticalMerge)
-            return default;
+            return false;
 
-        bool note = false, text = false;
         foreach (var line in cell.TextLines)
         {
             token.ThrowIfCancellationRequested();
@@ -475,13 +473,13 @@ internal sealed partial class DocxRenderer
             {
                 token.ThrowIfCancellationRequested();
                 if (segment.Width <= 0d || segment.StyleRun.EffectiveProperties.Hidden || string.IsNullOrWhiteSpace(segment.Text)) continue;
-                note |= segment.StyleRun.IsAutomaticNoteReferenceMarker;
-                text |= paragraph.Hyperlinks.Any(link => IsHyperlinkSegment(link, segment.SourceTextRunIndex) &&
-                    (!string.IsNullOrEmpty(link.Anchor) || !string.IsNullOrEmpty(link.Target)));
-                if (note && text) return (true, true);
+                if (segment.StyleRun.IsAutomaticNoteReferenceMarker ||
+                    paragraph.Hyperlinks.Any(link => IsHyperlinkSegment(link, segment.SourceTextRunIndex) &&
+                        (!string.IsNullOrEmpty(link.Anchor) || !string.IsNullOrEmpty(link.Target))))
+                    return true;
             }
         }
-        return (note, text);
+        return false;
     }
 
     // Office A/B (w6-tbxctl probe): Word never balloons body-flow floating-textbox
