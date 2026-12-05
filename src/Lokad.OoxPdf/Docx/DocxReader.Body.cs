@@ -60,13 +60,17 @@ internal sealed partial class DocxReader
             document, authoredSettings, documentSettings, markupMode, cancellationToken);
         IEnumerable<XElement> bodyChildren = document.Descendants(WordprocessingNamespace + "body").Elements();
         bool followsOrdinarySeparator = false;
+        (int Start, XElement Next)? hiddenMarkSequence = null;
         foreach (var (scopedElement, tableFragments) in EnumerateLogicalTableBlocks(
             bodyChildren, styles, markupMode, cancellationToken, readCommentBoundaries: projectCommentSelections))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            XElement element = scopedElement.Element;
+            int? precedingHiddenMarks = hiddenMarkSequence is { } sequence && ReferenceEquals(element, sequence.Next)
+                ? sequence.Start : null;
+            hiddenMarkSequence = null;
             bool canConsumeStyleSeparator = followsOrdinarySeparator;
             followsOrdinarySeparator = false;
-            XElement element = scopedElement.Element;
             if (noteSections.TryGetValue(element, out DocxNoteReferenceSection? noteSection))
             {
                 documentSettings = noteSection.Settings;
@@ -243,6 +247,21 @@ internal sealed partial class DocxReader
                     }
                     bool allowStyleSeparator = !hasVisibleBreak &&
                         CanUseStyleSeparatorBoundary(paragraphProperties, inheritedRevision, scopedElement.LeadingCommentBoundaries);
+                    bool hasHiddenMark = ReadOnOff(paragraphProperties?.Element(WordprocessingNamespace + "rPr")?
+                        .Element(WordprocessingNamespace + "vanish")) == true;
+                    if ((hasHiddenMark || precedingHiddenMarks is not null) && comments is null &&
+                        flowFields.Count == 0 && !hasVisibleBreak && !canConsumeStyleSeparator && inheritedRevision is null &&
+                        FindMergePredecessor(elements, mergeDeletedMarks) is null &&
+                        CanComposeBodyParagraphMark(element, paragraphProperties, paragraph, cancellationToken))
+                    {
+                        if (hasHiddenMark)
+                        {
+                            if (element.ElementsAfterSelf().FirstOrDefault() is { } next && next.Name == WordprocessingNamespace + "p")
+                                hiddenMarkSequence = (precedingHiddenMarks ?? elements.Count, next);
+                        }
+                        else if (precedingHiddenMarks is { } start)
+                            paragraph = ComposeBodyParagraphAcrossHiddenMarks(elements, start, paragraph, flowFields, cancellationToken);
+                    }
                     int blockIndex = AppendFlowParagraph(elements, paragraph, mergeDeletedMarks, flowFields, cancellationToken,
                         comments, allowStyleSeparator && canConsumeStyleSeparator);
                     followsOrdinarySeparator = allowStyleSeparator && paragraph.HasStyleSeparator;
@@ -443,6 +462,54 @@ internal sealed partial class DocxReader
         }
         comments?.TrackParagraph(paragraph, cancellationToken);
         return elements.Count - 1;
+    }
+
+    private static bool CanComposeBodyParagraphMark(XElement source, XElement? properties, DocxParagraph paragraph, CancellationToken token)
+    {
+        if (source.Parent?.Name != WordprocessingNamespace + "body" ||
+            properties?.Element(WordprocessingNamespace + "sectPr") is not null ||
+            properties?.Element(WordprocessingNamespace + "framePr") is not null ||
+            properties?.Element(WordprocessingNamespace + "pBdr") is not null ||
+            paragraph is not { PageBreakBefore: false, HasStyleSeparator: false, HasDeletedParagraphMark: false,
+                ParagraphMarkRun: null, Revisions.Count: 0, NonRenderingRunOwners.Count: 0, BookmarkAnchors.Count: 0,
+                CommentRanges.Count: 0, RevisionRanges.Count: 0, Shading: null,
+                KeepRules: { KeepNext: not true, KeepLines: not true } } ||
+            paragraph.Spacing.ContextualSpacing == true || !DocxLayoutEngine.HasDistanceBasedParagraphSpacing(paragraph))
+            return false;
+        foreach (XElement run in source.Elements())
+        {
+            token.ThrowIfCancellationRequested();
+            if (ReferenceEquals(run, properties)) continue;
+            if (run.Name != WordprocessingNamespace + "r") return false;
+            foreach (XElement child in run.Elements())
+            {
+                token.ThrowIfCancellationRequested();
+                if (child.Name != WordprocessingNamespace + "rPr" && child.Name != WordprocessingNamespace + "t")
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    private static DocxParagraph ComposeBodyParagraphAcrossHiddenMarks(List<DocxBodyElement> elements, int start,
+        DocxParagraph terminal, List<DocxComplexFieldState> flowFields, CancellationToken token)
+    {
+        // Numbering was advanced when each source paragraph was read. Empty
+        // hidden paragraphs own no paint. At most one hidden paragraph with
+        // text can supply the composed line's leading properties.
+        DocxParagraph? owner = null;
+        for (int index = start; index < elements.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var paragraph = ((DocxParagraphElement)elements[index]).Paragraph;
+            // The reader can supply a nominal empty run for the pilcrow.
+            if (paragraph.Runs is [] or [{ SourceRunIndex: -1, Text.Length: 0 }]) continue;
+            if (owner is not null) return terminal;
+            owner = paragraph;
+        }
+        var result = owner is not null ? MergeParagraphsAcrossMark(owner, terminal, flowFields, token) : terminal;
+        elements.RemoveRange(start, elements.Count - start);
+        return result;
     }
 
     private static bool CanJoinAcrossStyleSeparator(DocxParagraph first, DocxParagraph second)
