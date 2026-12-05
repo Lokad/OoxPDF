@@ -429,6 +429,10 @@ internal sealed partial class PptxRenderer
             }
         }
 
+        bool allowsHorizontalOverflow = tableFrame.AllowsHorizontalOverflow &&
+            baseBodyProperties.Orientation == PptxTextOrientation.Horizontal &&
+            baseBodyProperties.RotationDegrees.GetValueOrDefault() == 0d &&
+            baseBodyProperties.ColumnCount == 1 && TextBodyAllowsWrapping(baseBodyProperties);
         PptxTextBodyProperties bodyProperties = baseBodyProperties with
         {
             Insets = tableFrame.Insets,
@@ -440,7 +444,7 @@ internal sealed partial class PptxRenderer
             VerticalOverflow = PptxTextVerticalOverflow.Clip,
             VerticalOverflowValue = "clip",
             VerticalOverflowSource = PptxTextBodyPropertySource.TableCellStyle,
-            ClipsHorizontalOverflow = true
+            ClipsHorizontalOverflow = !allowsHorizontalOverflow
         };
 
         long shapeX = PointsToEmu(tableFrame.X);
@@ -521,8 +525,8 @@ internal sealed partial class PptxRenderer
             textWidth,
             textWrapWidth,
             textHeight,
-            TextClipX: flowX,
-            TextClipWidth: flowWidth,
+            TextClipX: bodyProperties.ClipsTextHorizontally ? flowX : 0d,
+            TextClipWidth: bodyProperties.ClipsTextHorizontally ? flowWidth : document.SlideWidthPoints,
             textClipY,
             textClipHeight,
             columnCount,

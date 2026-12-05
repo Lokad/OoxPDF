@@ -851,7 +851,7 @@ internal sealed partial class PptxRenderer
         bool rectangle = Math.Abs(matrix.B) < roundoff && Math.Abs(matrix.C) < roundoff ||
             Math.Abs(matrix.A) < roundoff && Math.Abs(matrix.D) < roundoff;
         if (!rectangle) return run;
-        bool localX = frame.BodyProperties.ClipsTextHorizontally || frame.TableRowIndex.HasValue;
+        bool localX = frame.BodyProperties.ClipsTextHorizontally;
         bool localY = ClipsTextVerticalOverflow(frame.BodyProperties.VerticalOverflow) || frame.TableRowIndex.HasValue;
         if (!localX && !localY) return run; // A slide viewport already uses physical coordinates.
 

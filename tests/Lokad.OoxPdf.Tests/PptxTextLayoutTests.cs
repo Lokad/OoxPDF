@@ -71,6 +71,63 @@ internal static class PptxTextLayoutTests
         }
     }
 
+    public static void PptxTableCellHorizontalOverflowOpensOnlyTheAuthoredCellClip()
+    {
+        const string localClip = "60 240 40 100 re W* n";
+        const string horizontalSlideClip = "0 240 720 100 re W* n";
+        string defaultClip = Render(null, "overflow");
+        TestAssert.True(defaultClip.Contains(localClip, StringComparison.Ordinal), "Default overflow clips to the cell.");
+        TestAssert.Equal(defaultClip, Render("clip", "overflow"));
+
+        string overflow = Render("overflow", "clip");
+        TestAssert.True(overflow.Contains(horizontalSlideClip, StringComparison.Ordinal), "Explicit overflow keeps the cell Y clip and extends X to the slide.");
+        TestAssert.Equal(defaultClip, overflow.Replace(horizontalSlideClip, localClip, StringComparison.Ordinal));
+        TestAssert.Equal(overflow, Render(" &#x9;overflow&#xD;&#xA; ", "clip"));
+        TestAssert.True(overflow.Contains("100 240 40 100 re W* n", StringComparison.Ordinal),
+            "The sibling glyph keeps its own cell clip.");
+        TestAssert.Equal(defaultClip, Render("future", "clip"));
+        TestAssert.Equal(Render(null, "clip", wrap: "none"), Render("overflow", "clip", wrap: "none"));
+
+        string wrappedClip = Render(null, "clip", "ONE TWO", 1800);
+        string wrappedOverflow = Render("overflow", "clip", "ONE TWO", 1800);
+        TestAssert.Equal(wrappedClip, wrappedOverflow.Replace(horizontalSlideClip, localClip, StringComparison.Ordinal));
+        var wrappedBaselines = Regex.Matches(wrappedOverflow, @"(?m)^1 0 0 1 60 ([\d.]+) Tm\r?$")
+            .Select(match => match.Groups[1].Value).Distinct();
+        TestAssert.Equal(2, wrappedBaselines.Count());
+
+        static string Render(string? cellOverflow, string bodyOverflow, string text = "M", int size = 6000, string wrap = "square")
+        {
+            string attribute = cellOverflow is null ? "" : $"horzOverflow=\"{cellOverflow}\"";
+            string first = Cell(text, size, attribute);
+            string second = Cell("M", 6000, "");
+            using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries($$"""
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                      <p:cSld><p:spTree>
+                        <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+                          <p:xfrm><a:off x="762000" y="2540000"/><a:ext cx="1016000" cy="1270000"/></p:xfrm>
+                          <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">
+                            <a:tbl><a:tblPr/><a:tblGrid><a:gridCol w="508000"/><a:gridCol w="508000"/></a:tblGrid>
+                              <a:tr h="1270000">{{first}}{{second}}</a:tr>
+                            </a:tbl>
+                          </a:graphicData></a:graphic>
+                        </p:graphicFrame>
+                      </p:spTree></p:cSld>
+                    </p:sld>
+                    """));
+            OoxPackage package = OoxPackage.Open(input, default);
+            PptxDocument document = new PptxReader().Read(package, default);
+            return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single().Content;
+
+            string Cell(string text, int size, string cellAttribute) => $$"""
+                <a:tc><a:txBody><a:bodyPr horzOverflow="{{bodyOverflow}}" wrap="{{wrap}}"/><a:lstStyle/>
+                  <a:p><a:r><a:rPr sz="{{size}}"><a:latin typeface="Portable"/></a:rPr><a:t>{{text}}</a:t></a:r></a:p></a:txBody>
+                  <a:tcPr {{cellAttribute}} marL="0" marR="0" marT="0" marB="0"/>
+                </a:tc>
+                """;
+        }
+    }
+
     public static void PptxVerticalShapeClipUsesWritingFrameAxes()
     {
         var fonts = new PortableRenderingTests.PinnedResolver();

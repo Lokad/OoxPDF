@@ -127,6 +127,7 @@ internal sealed partial class PptxSceneBuilder
             verticalAnchorValue,
             verticalAnchorSource,
             (string?)cell.Element(DrawingNamespace + "tcPr")?.Attribute("vert"),
+            OoxXml.TrimXmlToken((string?)cell.Element(DrawingNamespace + "tcPr")?.Attribute("horzOverflow")) == "overflow",
             ReadTableCellFill(cell, theme, colorMap),
             ReadTableCellBorders(cell, theme, colorMap),
             // Explicit no-fill blocks the inherited fill for both placement and paint.

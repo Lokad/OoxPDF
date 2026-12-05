@@ -612,6 +612,7 @@ internal sealed partial class PptxRenderer
             ReadTableCellVerticalAnchorValue(sceneCell),
             ToTextBodyPropertySource(sceneCell.VerticalAnchorSource),
             sceneCell.CellOrientationValue,
+            sceneCell.AllowsHorizontalOverflow,
             colorMap,
             tableStyleTextStyle);
     }

@@ -83,6 +83,7 @@ internal readonly record struct PptxSceneTableCell(
     string? VerticalAnchorValue,
     PptxSceneTableCellVerticalAnchorSource VerticalAnchorSource,
     string? CellOrientationValue,
+    bool AllowsHorizontalOverflow,
     PptxSceneFillStyle Fill,
     PptxSceneTableCellBorders Borders,
     PptxSceneFillStyle StyleFill,

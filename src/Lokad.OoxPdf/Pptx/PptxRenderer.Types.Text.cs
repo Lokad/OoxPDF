@@ -264,6 +264,7 @@ internal sealed partial class PptxRenderer
         string? VerticalAnchorValue,
         PptxTextBodyPropertySource VerticalAnchorSource,
         string? CellOrientationValue,
+        bool AllowsHorizontalOverflow,
         PptxColorMap ColorMap,
         PptxSceneTableCellTextStyle TextStyle);
 
