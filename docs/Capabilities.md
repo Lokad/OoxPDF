@@ -88,6 +88,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   First, Previous, Next and Last Slide actions use emitted pages. Numbered links
   use authored numbers, including gaps for hidden slides. Slide-number fields
   and ordinary runs can choose their authored text paint for a clickable label.
+- `PPTX_SHAPE_TEXT_CLIPPED` reports measured glyph ink crossing the top or bottom
+  edge of a slide in untransformed shape text with an embedded font.
 - Chart-side numeric caches supply plotted values. Embedded workbooks preserve
   source visibility and can supply a saved single-cell chart or axis title.
   Formula-only series need chart-side caches. Value From Cells labels use

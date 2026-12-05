@@ -120,6 +120,42 @@ internal static class PptxVisibleDiagnosticTests
         }
     }
 
+    public static void PptxShapeTextReportsVerticalSlideClipping()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        const string diagnosticId = "PPTX_SHAPE_TEXT_CLIPPED";
+        var parts = Parts(null, "0", false);
+        var slide = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts[slidePart]));
+        var shape = slide.Descendants(P + "sp").Single();
+        var transform = shape.Element(P + "spPr")!.Element(A + "xfrm")!;
+        var offset = transform.Element(A + "off")!;
+        offset.SetAttributeValue("y", 0);
+        transform.Element(A + "ext")!.SetAttributeValue("cy", 276000);
+        var textBody = shape.Element(P + "txBody")!;
+        var bodyProperties = textBody.Element(A + "bodyPr")!;
+        bodyProperties.SetAttributeValue("anchor", "ctr");
+        bodyProperties.SetAttributeValue("vertOverflow", "overflow");
+        var paragraph = textBody.Element(A + "p")!;
+        paragraph.AddAfterSelf(new XElement(paragraph));
+
+        var edge = Render();
+        var warning = edge.Diagnostics.Single(diagnostic => diagnostic.Id == diagnosticId);
+        TestAssert.Equal("/ppt/slides/slide1.xml", warning.PartName);
+        TestAssert.Equal<int?>(1, warning.SlideIndex);
+        TestAssert.Equal("Slide clip", warning.Fallback);
+
+        offset.SetAttributeValue("y", 304800);
+        var inset = Render();
+        TestAssert.True(inset.Diagnostics.All(diagnostic => diagnostic.Id != diagnosticId),
+            "Overflow inside the physical slide must not report a slide-edge crop.");
+
+        (byte[] Pdf, List<OoxPdfDiagnostic> Diagnostics) Render()
+        {
+            parts[slidePart] = TestFixtures.Utf8(slide.ToString());
+            return Convert(parts);
+        }
+    }
+
     public static void PptxVisibleDiagnosticsCancelBeforeAtomicPublication()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", Parts("video", "false", false));

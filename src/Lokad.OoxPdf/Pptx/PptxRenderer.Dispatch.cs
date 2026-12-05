@@ -310,7 +310,18 @@ internal sealed partial class PptxRenderer
         var key = new PptxTextSpanMemoKey(node, sourceColorMap, renderPlaceholders);
         if (context.TextSpanMemo is null || !context.TextSpanMemo.TryGetValue(key, out var spans))
             throw new InvalidOperationException("Shape text must be prepared before painting.");
-        DrawTextSpansWithFonts(spans, graphics, fonts, hyperlinkScope, cancellationToken);
+        var sink = context.DiagnosticSink;
+        bool clipped = DrawTextSpansWithFonts(spans, graphics, fonts, hyperlinkScope, cancellationToken,
+            sink is null ? null : (context.Document.SlideWidthPoints, context.Document.SlideHeightPoints));
+        if (clipped)
+            sink?.Invoke(new OoxPdfDiagnostic(
+                "PPTX_SHAPE_TEXT_CLIPPED",
+                OoxPdfSeverity.Warning,
+                "Visible shape text extends past a vertical edge of the slide and is clipped.",
+                sourcePartName ?? context.SceneSlide.PartName,
+                SlideIndex: context.SlideNumber,
+                Feature: "shape text",
+                Fallback: "Slide clip"));
     }
 
     private static void RenderUnsupportedGraphicFrame(PptxSceneNode node, PptxRenderContext context, string? sourcePartName)

@@ -630,7 +630,8 @@ internal sealed partial class PptxRenderer
         }
     }
 
-    private static bool HasVerticallyClippedGlyphs(TextGlyphRun glyphRun, CancellationToken cancellationToken)
+    private static bool HasVerticallyClippedGlyphs(TextGlyphRun glyphRun, CancellationToken cancellationToken,
+        (double Width, double Height)? slide = null)
     {
         TextRun run = glyphRun.Source;
         if ((run.Alpha <= 0d && run.Outline is not { Alpha: > 0d }) || run.GlyphRotationQuarterTurns != 0) return false;
@@ -643,8 +644,23 @@ internal sealed partial class PptxRenderer
         double shear = glyphRun.SyntheticItalic ? PdfGraphicsBuilder.SyntheticItalicShear : 0d;
         double xScale = b * scale;
         double yScale = (d + b * shear) * scale;
-        double bottom = run.ClipY - PptxTextMetricRules.CoordinateTolerance;
-        double top = run.ClipY + run.ClipHeight + PptxTextMetricRules.CoordinateTolerance;
+        double tolerance = PptxTextMetricRules.CoordinateTolerance;
+        double bottom = run.ClipY - tolerance;
+        double top = run.ClipY + run.ClipHeight + tolerance;
+        double left = double.NegativeInfinity;
+        double right = double.PositiveInfinity;
+        if (slide is { } viewport)
+        {
+            // Report the physical slide edge for untransformed shape text.
+            // An earlier shape clip can own either edge instead.
+            if (HasTextTransform(run) || run.ClipHeight <= 0d) return false;
+            bottom = run.ClipY <= tolerance ? -tolerance : double.NegativeInfinity;
+            top = run.ClipY + run.ClipHeight >= viewport.Height - tolerance ? viewport.Height + tolerance : double.PositiveInfinity;
+            left = Math.Max(0d, run.ClipX);
+            right = Math.Min(viewport.Width, run.ClipX + run.ClipWidth);
+            if (right <= left || (glyphRun.BaselineY + font.Bounds.YMin * scale >= bottom &&
+                glyphRun.BaselineY + font.Bounds.YMax * scale <= top)) return false;
+        }
         double cursor = glyphRun.X;
         foreach (TextGlyphAtom glyph in glyphRun.Glyphs)
         {
@@ -657,20 +673,28 @@ internal sealed partial class PptxRenderer
                 double y0 = bounds.YMin * yScale, y1 = bounds.YMax * yScale;
                 if (baseline + Math.Min(x0, x1) + Math.Min(y0, y1) < bottom ||
                     baseline + Math.Max(x0, x1) + Math.Max(y0, y1) > top)
-                    return true;
+                {
+                    double shear0 = bounds.YMin * shear;
+                    double shear1 = bounds.YMax * shear;
+                    if (slide is null || (cursor + (bounds.XMin + Math.Min(shear0, shear1)) * scale < right &&
+                        cursor + (bounds.XMax + Math.Max(shear0, shear1)) * scale > left)) return true;
+                }
             }
             cursor += glyph.Advance;
         }
         return false;
     }
 
-    private static void DrawTextSpansWithFonts(IReadOnlyList<PptxPositionedTextSpan> textSpans, PdfGraphicsBuilder graphics, IReadOnlyDictionary<FontRequest, RenderedFont> fonts, PptxTextHyperlinkScope? hyperlinkScope, CancellationToken cancellationToken)
+    private static bool DrawTextSpansWithFonts(IReadOnlyList<PptxPositionedTextSpan> textSpans, PdfGraphicsBuilder graphics,
+        IReadOnlyDictionary<FontRequest, RenderedFont> fonts, PptxTextHyperlinkScope? hyperlinkScope,
+        CancellationToken cancellationToken, (double Width, double Height)? slideClip = null)
     {
         DrawHighlightSpansWithFonts();
         textSpans = SplitLeadingSpacesAtHighlightBoundaries(textSpans);
         textSpans = CoalesceAdjacentTextSpans(textSpans, compareHighlight: true);
         textSpans = CoalesceUnderlineSpans(textSpans);
         textSpans = ApplyOfficePdfCharacterSpacing(textSpans);
+        bool clipped = false;
         foreach (PptxPositionedTextSpan span in textSpans)
         {
             foreach (PptxPositionedTextSpan emissionSpan in SplitSpanByGlyphTypeface(span))
@@ -687,14 +711,18 @@ internal sealed partial class PptxRenderer
                     {
                         graphics.SaveState();
                         PrepareTextPaint(graphics, run);
-                        DrawEmbeddedGlyphs(graphics, BuildTextGlyphRun(rendered.ResourceName, embedded, emissionSpan,
-                            rendered.SyntheticBold, rendered.SyntheticItalic));
+                        var glyphRun = BuildTextGlyphRun(rendered.ResourceName, embedded, emissionSpan,
+                            rendered.SyntheticBold, rendered.SyntheticItalic);
+                        DrawEmbeddedGlyphs(graphics, glyphRun);
                         graphics.RestoreState();
+                        if (!clipped && slideClip is not null && glyphRun is not null)
+                            clipped = HasVerticallyClippedGlyphs(glyphRun, cancellationToken, slideClip);
                         hyperlinkScope?.CollectEmissionSpan(emissionSpan, embedded);
                     }
                 }
             }
         }
+        return clipped;
 
         void DrawHighlightSpansWithFonts()
         {
