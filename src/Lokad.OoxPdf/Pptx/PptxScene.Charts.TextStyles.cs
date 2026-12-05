@@ -103,7 +103,7 @@ internal sealed partial class PptxSceneBuilder
             rotation,
             (string?)bodyProperties?.Attribute("vert") ?? string.Empty,
             (string?)bodyProperties?.Attribute("vertOverflow") ?? string.Empty,
-            (string?)bodyProperties?.Attribute("wrap") ?? string.Empty);
+            OoxXml.TrimXmlToken((string?)bodyProperties?.Attribute("wrap")) ?? string.Empty);
     }
 
     private static double? ParseOptionalOoxmlAngle(string value)

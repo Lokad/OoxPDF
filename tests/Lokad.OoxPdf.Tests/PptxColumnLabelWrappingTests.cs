@@ -96,7 +96,12 @@ internal static class PptxColumnLabelWrappingTests
 
     public static void PptxColumnLabelSourceRetainsExplicitWrappingConstraints()
     {
-        foreach (string wrap in new[] { "none", "square", "future" })
+        foreach (var (wrap, expected) in new[]
+        {
+            ("none", "none"), ("square", "square"), ("future", "future"),
+            (" &#x9;none&#xA; ", "none"), (" &#xD;square ", "square"),
+            ("&#xA0;none", "\u00A0none")
+        })
         {
             XElement labels = XElement.Parse($"""
                 <c:dLbls xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
@@ -104,7 +109,7 @@ internal static class PptxColumnLabelWrappingTests
                   <c:txPr><a:bodyPr wrap="{wrap}"/></c:txPr>
                 </c:dLbls>
                 """);
-            TestAssert.Equal(wrap, PptxSceneBuilder.ReadChartTextBodyProperties(labels).WrapValue);
+            TestAssert.Equal(expected, PptxSceneBuilder.ReadChartTextBodyProperties(labels).WrapValue);
         }
         TestAssert.Equal(string.Empty, PptxSceneBuilder.ReadChartTextBodyProperties(null).WrapValue);
     }
@@ -271,6 +276,9 @@ internal static class PptxColumnLabelWrappingTests
         PdfPage page = Render(SizedColumnFixture("WWWL\nLWWW", "none", true, .4d, .2d));
         TestAssert.Equal("WWWL\nLWWW", string.Join("\n", Shows(page).Select(x => x.Text)));
         PdfContentValidator.ValidatePage(page, 0, default);
+        PdfPage padded = Render(SizedColumnFixture("WWWL\nLWWW", " \tnone\r\n ", true, .4d, .2d));
+        TestAssert.True(page.Content == padded.Content,
+            "XML token whitespace preserves the label text, frame and key paint.");
     }
 
     public static void PptxSizedColumnLabelsDistinguishMissingZeroAndRejectedExtents()
