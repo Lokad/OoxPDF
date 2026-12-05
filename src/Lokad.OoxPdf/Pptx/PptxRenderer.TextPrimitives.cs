@@ -210,7 +210,7 @@ internal sealed partial class PptxRenderer
             .Where(tab => tab.Attribute("pos") is not null)
             .Select(tab => new PptxTabStop(OoxUnits.EmuToPoints(
                     OoxXml.ParseRequiredLong(tab, "pos", "PPTX tab stop", allowPhysicalCoordinate: true)),
-                (string?)tab.Attribute("algn") switch
+                OoxXml.TrimXmlToken((string?)tab.Attribute("algn")) switch
                 {
                     "r" => PptxTabAlignment.Right,
                     "ctr" when !rightToLeft => PptxTabAlignment.Center,

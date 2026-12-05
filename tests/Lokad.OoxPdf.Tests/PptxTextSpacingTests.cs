@@ -67,12 +67,16 @@ internal static class PptxTextSpacingTests
     public static void PptxRightTabFitsSplitFieldAndLinkAtTheFrameEdge()
     {
         const string stops = """<a:tabLst><a:tab pos="812800" algn="r"/></a:tabLst>""";
+        string paddedStops = stops.Replace("algn=\"r\"", "algn=\" &#x9;r&#xA; \"", StringComparison.Ordinal);
         foreach (bool inherited in new[] { false, true })
         {
             var page = RenderSplitTabField(stops, 812800, "B", "C", inherited);
+            var padded = RenderSplitTabField(paddedStops, 812800, "B", "C", inherited);
             var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, "ABCD");
             var link = page.Annotations.Single();
 
+            TestAssert.Equal(page.Content, padded.Content);
+            TestAssert.Equal(link, padded.Annotations.Single());
             TestAssert.Equal(TabFieldUri, link.Uri);
             TestAssert.True(glyphs[1].Origin.X > glyphs[0].Origin.X && glyphs[2].Origin.X > glyphs[1].Origin.X &&
                 Math.Abs(glyphs[2].Origin.Y - glyphs[0].Origin.Y) < .002d,
@@ -87,13 +91,15 @@ internal static class PptxTextSpacingTests
 
     public static void PptxCenterTabFitsAllSplitFieldGlyphsInsideTheClip()
     {
-        const string stops = """<a:tabLst><a:tab pos="1422400" algn="ctr"/></a:tabLst>""";
         const double center = 184d;
         const double rightEdge = 216d;
-        var page = RenderSplitTabField(stops, 1828800, "BB", "BBB", inherited: false, noWrap: true);
+        var page = Render("ctr");
+        var padded = Render(" &#x9;ctr&#xA; ");
         var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, "ABBBBBD");
         var link = page.Annotations.Single();
 
+        TestAssert.Equal(page.Content, padded.Content);
+        TestAssert.Equal(link, padded.Annotations.Single());
         TestAssert.Equal(7, glyphs.Count);
         TestAssert.Equal(TabFieldUri, link.Uri);
         TestAssert.True(Math.Abs((glyphs[1].Origin.X + link.X + link.Width) / 2d - center) < .002d,
@@ -107,6 +113,16 @@ internal static class PptxTextSpacingTests
             Math.Abs(glyphs[6].Origin.X - glyphs[0].Origin.X) < .002d &&
             glyphs[6].Origin.Y < glyphs[0].Origin.Y,
             "The link covers its own ink and the manual break terminates the measured field.");
+
+        var left = Render("l");
+        var malformed = Render("&#xA0;ctr&#xA0;");
+        TestAssert.Equal(left.Content, malformed.Content);
+        TestAssert.True(left.Annotations.SequenceEqual(malformed.Annotations),
+            "Non-XML whitespace keeps the fallback tab and its link rectangle.");
+
+        static PdfPage Render(string alignment) => RenderSplitTabField(
+            $"""<a:tabLst><a:tab pos="1422400" algn="{alignment}"/></a:tabLst>""",
+            1828800, "BB", "BBB", inherited: false, noWrap: true);
     }
 
     private static PdfPage RenderSplitTabField(string stops, int widthEmu, string first, string linked,
