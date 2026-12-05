@@ -14,6 +14,29 @@ internal static partial class PptxLegendRowsTests
 
     public static void PptxBottomColumnLegendWrapKeepsNamesInsideTheChartFrame() => CheckBottomLegendRows("column");
 
+    public static void PptxComposedBottomOverlayLegendPaintsCompleteNames()
+    {
+        var renderer = new PptxRenderer(new PortableRenderingTests.PinnedResolver());
+        foreach (var (fixture, firstName) in new[]
+        {
+            ("narrow-composed12", "Regional sales performance"),
+            ("wide-composed24", "Quarterly revenue")
+        })
+        {
+            string path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..",
+                "Cases", "ColumnLabelWrapping", fixture + ".pptx"));
+            using var source = File.OpenRead(path);
+            using var package = OoxPackage.Open(source, default);
+            var scene = new PptxReader().Read(package, default);
+            PdfPage page = renderer.RenderPagesAsync(scene, package, null, default).ToBlockingEnumerable().Single();
+            var names = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false,
+                fontResourceFilter: name => name.StartsWith("CL", StringComparison.Ordinal)).ToArray();
+            TestAssert.True(names.Select(show => show.Text).SequenceEqual([firstName, "Companion sales forecast"]),
+                "The composed legend retains both authored series names in order.");
+            AssertLegendTextInsideClip(names, ReadLegendRunClip(page));
+        }
+    }
+
     public static void PptxTopCartesianLegendsWrapEveryFittingName()
     {
         foreach (string kind in new[] { "line", "area" })
@@ -83,16 +106,18 @@ internal static partial class PptxLegendRowsTests
         string actual = string.Concat(names.Select(name => name.Text));
         TestAssert.True(string.Concat(expected).Equals(actual, StringComparison.Ordinal),
             $"{kind}, overlay={overlay}, legend: {actual}");
-        var legendClips = Regex.Matches(result.Page.Content,
-                @"(?m)^([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) re W\*? n\r?\nBT\r?\n[^\r\n]+\r?\n/CL\d+ ")
-            .Select(match => match.Groups.Cast<Group>().Skip(1)
-                .Select(group => double.Parse(group.Value, CultureInfo.InvariantCulture)).ToArray())
-            .DistinctBy(rect => (rect[0], rect[1], rect[2], rect[3])).ToArray();
-        AssertLegendTextInsideClip(names, legendClips.Single());
+        AssertLegendTextInsideClip(names, ReadLegendRunClip(result.Page));
         TestAssert.True(!result.Diagnostics.Any(item => item.Message.Contains("overflowing entries", StringComparison.Ordinal)),
             "Every row fits the available legend height.");
         return CheckCompleteNamesInFrame(result.Page, width, expected.Length);
     }
+
+    private static double[] ReadLegendRunClip(PdfPage page) =>
+        Regex.Matches(page.Content,
+                @"(?m)^([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) re W\*? n\r?\nBT\r?\n[^\r\n]+\r?\n/CL\d+ ")
+            .Select(match => match.Groups.Cast<Group>().Skip(1)
+                .Select(group => double.Parse(group.Value, CultureInfo.InvariantCulture)).ToArray())
+            .DistinctBy(rect => (rect[0], rect[1], rect[2], rect[3])).Single();
 
     public static void PptxCrowdedLegendsPreservePlotSpaceAndDiagnoseUnadmittedRows()
     {

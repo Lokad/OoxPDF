@@ -168,11 +168,16 @@ internal sealed partial class PptxRenderer
                 // Outer captions consume their authored area, independently of
                 // the legend's row container. Prepare it before plot admission
                 // so a narrower data rectangle cannot truncate its names.
-                if (categoryLegend || measuredHorizontalLegend || manualPlotBottomLegend || !horizontalBars &&
-                    sceneChart.PlotAreaLayout.LayoutTargetKind == PptxSceneChartManualLayoutTarget.Outer)
+                bool preparesLegendRows = categoryLegend || measuredHorizontalLegend || manualPlotBottomLegend ||
+                    !horizontalBars && sceneChart.PlotAreaLayout.LayoutTargetKind == PptxSceneChartManualLayoutTarget.Outer;
+                bool checksOverlayFit = !preparesLegendRows && chartLayout.Legend is { Visible: true, Overlay: true } &&
+                    chartLayout.Legend.PositionKind == PptxSceneChartLegendPosition.Bottom &&
+                    !chartLayout.Legend.Layout.HasGeometryValues && legendEntries.All(entry => entry.Fill is not null);
+                if (preparesLegendRows || checksOverlayFit)
                 {
                     var prepared = (await LayoutChartLegendRowsAsync(chartLayout, legendEntries, legendTextStyle, fontResolver, context,
-                        chartLayout.Frame.Width, measuredHorizontalLegend || manualPlotBottomLegend).ConfigureAwait(false));
+                        chartLayout.Frame.Width, measuredHorizontalLegend || manualPlotBottomLegend || checksOverlayFit,
+                        keepFittingOverlay: checksOverlayFit).ConfigureAwait(false));
                     chartLayout = prepared.Layout;
                     preparedLegendBox = prepared.Box;
                     measuredLegendAllocation = prepared.AllocationBand;

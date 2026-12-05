@@ -96,7 +96,7 @@ internal sealed partial class PptxRenderer
     private static async ValueTask<(ChartLayout Layout, ChartLegendBox? Box, double? AllocationBand)> LayoutChartLegendRowsAsync(
         ChartLayout layout, IReadOnlyList<ChartLegendEntry> entries, ChartTextStyle style,
         PresentationFontResolver resolver, PptxRenderContext context, double maximumRowWidth, bool measuredBand,
-        bool preserveFittingRow = false)
+        bool preserveFittingRow = false, bool keepFittingOverlay = false)
     {
         if (!layout.Legend.Visible || entries.Count == 0) { return (layout, default(ChartLegendBox), 0d); }
         var measure = new ChartTextMeasurer(resolver, kerningEnabled: false);
@@ -110,10 +110,6 @@ internal sealed partial class PptxRenderer
         double gap = ComputeHorizontalLegendTextGap(style.FontSize, packedAsBottom);
         double padding = packedAsBottom == bottom ? box.PackedEntryPadding
             : ResolveHorizontalLegendInterEntryGap(entries, style, measure, packedAsBottom);
-        var lineBox = measuredBand ? await measure.MeasureLineBoxAsync(style).ConfigureAwait(false) : default;
-        if (measuredBand)
-            box = box with { LineHeight = authoredFrame ? lineBox.Height : lineBox.Height * HorizontalLegendLineBoxScale + HorizontalLegendRowPadding,
-                TextGap = gap, ContentAscent = Math.Max(lineBox.Ascent, box.MarkerSize), ContentDescent = lineBox.Descent };
         // The container supplies its row constraint; bar frames include the
         // axis strips, while line rows follow their plot width. Manual legends
         // keep their authored width. Painting consumes these same packed frames.
@@ -139,6 +135,15 @@ internal sealed partial class PptxRenderer
                 widestNaturalCell = Math.Max(widestNaturalCell, naturalCell);
             }
         }
+        // A fitting overlay keeps its established box. If the plot-width clip
+        // would cut a name, pack the overlay in the chart's own frame.
+        if (keepFittingOverlay && widths.Sum() - padding <= box.Width + .001d)
+            return (layout, box, null);
+
+        var lineBox = measuredBand ? await measure.MeasureLineBoxAsync(style).ConfigureAwait(false) : default;
+        if (measuredBand)
+            box = box with { LineHeight = authoredFrame ? lineBox.Height : lineBox.Height * HorizontalLegendLineBoxScale + HorizontalLegendRowPadding,
+                TextGap = gap, ContentAscent = Math.Max(lineBox.Ascent, box.MarkerSize), ContentDescent = lineBox.Descent };
         if (measuredFillGrid)
         {
             // Office's automatic fill legend first admits a natural single row.
