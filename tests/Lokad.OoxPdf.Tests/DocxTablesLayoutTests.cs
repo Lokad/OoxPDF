@@ -1807,9 +1807,31 @@ internal static class DocxTablesLayoutTests
             TestAssert.True(Math.Abs(adjacent.Following - inline.Following - 16d) < .001d,
                 "The already consumed positioned-table fallback must cost exactly one less clear-only line.");
             TestAssert.Equal(inline.Following, ordinaryBreak.Following);
+
+            foreach (string text in new[] { "GREETING", "   " })
+            {
+                var opening = Layout(mode, positioned: true, text: text);
+                var inlineOpening = Layout(mode, positioned: false, text: text);
+                var openingWithoutClear = Layout(mode, positioned: true, clear: false, text: text);
+                var trailing = Layout(mode, positioned: true, text: text, trailingClear: true);
+                var retained = opening.BreakLines.Single();
+                var continuation = inlineOpening.BreakLines[1];
+                TestAssert.Equal(2, inlineOpening.BreakLines.Length);
+                TestAssert.Equal(2, openingWithoutClear.BreakLines.Length);
+                TestAssert.Equal(2, trailing.BreakLines.Length);
+                TestAssert.Equal("\n" + text, string.Concat(retained.SourceParagraph!.Runs.Select(run => run.Text)));
+                TestAssert.Equal(continuation.Text, retained.Text);
+                TestAssert.Equal(continuation.X, retained.X);
+                TestAssert.True(retained.Segments.Select(segment => (segment.Text, segment.X, segment.SourceTextOffsetInRun))
+                    .SequenceEqual(continuation.Segments.Select(segment => (segment.Text, segment.X, segment.SourceTextOffsetInRun))),
+                    "Skipping the opening slot preserves the continuation's painted segments and source offsets.");
+                TestAssert.True(Math.Abs(opening.Following - inlineOpening.Following - 16d) < .001d,
+                    "The visible continuation and following paragraph advance by the consumed line only.");
+            }
         }
 
-        (DocxTextLineLayout[] BreakLines, double Following) Layout(OoxPdfDocxMarkupMode mode, bool positioned, bool clear = true, bool spacer = false, int count = 1)
+        (DocxTextLineLayout[] BreakLines, double Following) Layout(OoxPdfDocxMarkupMode mode, bool positioned, bool clear = true, bool spacer = false,
+            int count = 1, string? text = null, bool trailingClear = false)
         {
             const int tableWidth = 4820;
             var table = WordNestedTablePaginationProbeTable([tableWidth],
@@ -1822,12 +1844,21 @@ internal static class DocxTablesLayoutTests
                     new XAttribute(w + "tblpY", 1)));
 
             var paragraph = WordNestedTablePaginationProbeParagraph(null, 320);
-            XElement spacing = paragraph.Element(w + "pPr")!.Element(w + "spacing")!;
+            XElement properties = paragraph.Element(w + "pPr")!;
+            properties.Add(new XElement(w + "ind", new XAttribute(w + "left", 160), new XAttribute(w + "firstLine", 400)));
+            XElement spacing = properties.Element(w + "spacing")!;
             spacing.SetAttributeValue(w + "before", 80);
             spacing.SetAttributeValue(w + "after", 120);
             for (int i = 0; i < count; i++)
                 paragraph.Add(new XElement(w + "r", new XElement(w + "br", new XAttribute(w + "type", "textWrapping"),
                     clear ? new XAttribute(w + "clear", "all") : null)));
+            if (text is not null)
+            {
+                var run = paragraph.Element(w + "r")!;
+                var content = new XElement(w + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), text);
+                if (trailingClear) run.AddFirst(content);
+                else run.Add(content);
+            }
             var layout = LayoutWordTablePaginationProbe(new XElement(w + "document", new XElement(w + "body",
                 table, spacer ? WordNestedTablePaginationProbeParagraph(null, 320) : null,
                 paragraph, WordNestedTablePaginationProbeParagraph("FOLLOWING", 320))), mode);

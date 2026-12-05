@@ -489,8 +489,8 @@ internal sealed partial class DocxReader
             HasStyleSeparator = !isContinuationFragment && !continuesAfterBreak &&
                 ReadOnOff(paragraphMarkRunProperties?.Element(WordprocessingNamespace + "vanish")) == true &&
                 ReadOnOff(paragraphMarkRunProperties?.Element(WordprocessingNamespace + "specVanish")) == true,
-            HasOnlyClearAllBreak = runs is [{ Text: "\n", EffectiveProperties.Hidden: false }] &&
-                IsLoneClearAllBreak(paragraph, paragraphProperties),
+            HasLeadingClearAllBreak = runs is [{ EffectiveProperties.Hidden: false } first, ..] &&
+                first.Text.StartsWith('\n') && HasSingleLeadingClearAllBreak(paragraph, paragraphProperties, cancellationToken),
             DeletedText = deletedText.ToString(),
             ParagraphMarkFontSize = paragraphMarkRun.SelectedFontSize ?? DocxDefaults.UnstyledRunFontSizePoints,
             ParagraphMarkRun = retainedMark
@@ -2718,16 +2718,28 @@ internal sealed partial class DocxReader
         return false;
     }
 
-    private static bool IsLoneClearAllBreak(XElement paragraph, XElement? properties)
+    private static bool HasSingleLeadingClearAllBreak(XElement paragraph, XElement? properties, CancellationToken cancellationToken)
     {
         XNamespace w = WordprocessingNamespace;
-        if (properties?.Element(w + "sectPr") is not null || paragraph.Element(w + "r") is not { } run ||
-            paragraph.Elements().Any(child => child != properties && child != run) ||
-            run.Element(w + "br") is not { } lineBreak || !DocxSourceXml.IsTextWrappingBreak(lineBreak) ||
-            OoxXml.TrimXmlToken((string?)lineBreak.Attribute(w + "clear")) != "all")
-            return false;
+        if (properties?.Element(w + "sectPr") is not null) return false;
 
-        return run.Elements().All(child => child == lineBreak || child.Name == w + "rPr");
+        bool foundBreak = false;
+        foreach (XElement run in paragraph.Elements())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (run == properties) continue;
+            if (run.Name != w + "r") return false;
+            foreach (XElement child in run.Elements())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (child.Name == w + "rPr") continue;
+                if (foundBreak && child.Name == w + "t") continue;
+                if (foundBreak || child.Name != w + "br" || !DocxSourceXml.IsTextWrappingBreak(child) ||
+                    OoxXml.TrimXmlToken((string?)child.Attribute(w + "clear")) != "all") return false;
+                foundBreak = true;
+            }
+        }
+        return foundBreak;
     }
 
     private static string ReadRunTextChild(XElement child, bool includeInstructionText = false)
