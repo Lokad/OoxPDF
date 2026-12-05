@@ -1637,7 +1637,7 @@ internal sealed partial class DocxLayoutEngine
     {
         DocxResolvedTableGrid grid = ResolveTableGrid(table, x, availableWidth, paragraphSpacingScale,
             textMeasurer, defaultTabStopPoints, pageNumber, pageCount, commentMarkerLabels, mathEquations,
-            cancellationToken, anchorAuthoredCellText, headerSourcePages, physicalPageRight, fitStandalonePictures);
+            cancellationToken, anchorAuthoredCellText, headerSourcePages, physicalPageRight, isNestedInCell, fitStandalonePictures);
         double? parentCellContentWidth = isNestedInCell && table.EffectivePreferredWidth.Kind == DocxTableWidthKind.Percent
             ? availableWidth : null;
         var sourceMeasurements = paragraphSpacingScale is > 0d and < 1d
@@ -1793,7 +1793,7 @@ internal sealed partial class DocxLayoutEngine
         int? pageCount, IReadOnlyDictionary<string, string>? commentMarkerLabels,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
         CancellationToken cancellationToken, bool anchorAuthoredCellText,
-        IReadOnlyList<DocxPageNumber?>? headerSourcePages, double? physicalPageRight, bool fitStandalonePictures)
+        IReadOnlyList<DocxPageNumber?>? headerSourcePages, double? physicalPageRight, bool isNestedInCell, bool fitStandalonePictures)
     {
         // W6-a1: fixed table geometry joins scaled space (fixed lengths times the layout
         // scale) so the uniform shift-composition maps frames like body text. Percent and
@@ -1841,6 +1841,32 @@ internal sealed partial class DocxLayoutEngine
         double tableAvailableWidth = Math.Max(1d, availableWidth - Math.Max(0d, indentPoints));
         IReadOnlyList<double> gridPoints = table.ColumnWidthsPoints.Select(width => width * fixedScale).ToArray();
         double gridTableWidth = gridPoints.Sum();
+        // Word keeps the authored fixed tracks when the last track extends
+        // through the parent cell's clip. Measurement and paint use the same grid.
+        if (isNestedInCell && alignToLeading && !table.HasFloatingPosition && indentPoints == 0d &&
+            table is { LayoutValue: "fixed", HasExplicitGrid: true, EffectivePreferredWidth: (DocxTableWidthKind.Auto, not > 0d) } &&
+            gridPoints.Count > 1 && gridTableWidth > tableAvailableWidth &&
+            gridTableWidth - gridPoints[^1] < tableAvailableWidth && gridPoints.All(width => width > 0d) &&
+            HasConsistentFixedTracks())
+            return new DocxResolvedTableGrid(gridX, gridTableWidth, gridPoints, 1d, gridPoints);
+
+        bool HasConsistentFixedTracks()
+        {
+            foreach (DocxTableRow row in table.Rows)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (row.GridBefore != 0 || row.Cells.Count != gridPoints.Count || table.ResolveCellSpacing(row) is > 0d)
+                    return false;
+                for (int column = 0; column < row.Cells.Count; column++)
+                {
+                    if (row.Cells[column] is not { GridSpan: 1, HasVerticalMerge: false, PreferredWidthKind: DocxTableWidthKind.Dxa } cell ||
+                        cell.PreferredWidthPoints != table.ColumnWidthsPoints[column])
+                        return false;
+                }
+            }
+            return true;
+        }
+
         double fallbackTableWidth = table.HasExplicitGrid && gridTableWidth > 0d ? gridTableWidth : tableAvailableWidth;
         double ResolveTargetTableWidth()
         {

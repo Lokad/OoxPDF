@@ -1055,6 +1055,54 @@ internal static class DocxTablesLayoutTests
         TestAssert.True(emissionLines.Single().TextLength >= "Nested".Length, "Nested table-cell text should participate in renderer text-emission enumeration.");
     }
 
+    public static void DocxNestedAutomaticFixedGridKeepsAuthoredTracksUnderParentClip()
+    {
+        const double parentWidth = 140d;
+        const double leftTrack = 65d;
+        const double rightTrack = 110d;
+        var left = FixedCell("POSTAL", leftTrack);
+        var right = FixedCell("101-0001", rightTrack);
+        var child = new DocxTable("fixed", [leftTrack, rightTrack], [new DocxTableRow([left, right], null)])
+        { PreferredWidthType = "auto", PreferredWidthValue = "0" };
+        var explicitWidth = child with
+        {
+            PreferredWidthType = "dxa", PreferredWidthValue = "3500", PreferredWidthPoints = leftTrack + rightTrack
+        };
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
+            PdfPage expected = Render(renderer, explicitWidth);
+            PdfPage actual = Render(renderer, child);
+            TestAssert.Equal(expected.Content, actual.Content);
+            DocxInlineCompositionTests.AssertSourceLabelsPaint(actual, mode, ["POSTAL", "101-0001"], "authored nested grid");
+
+            if (mode == OoxPdfDocxMarkupMode.Final)
+            {
+                TestAssert.True(DocxNoteClippingTests.ReadPhysicalPaintFrames(actual).Any(frame =>
+                    Math.Abs(frame.Clip.X - (10d + leftTrack)) < .01d &&
+                    Math.Abs(frame.Clip.Width - (parentWidth - leftTrack)) < .01d),
+                    "The right track starts at the authored divider and paints only through the parent edge.");
+            }
+        }
+
+        static DocxTableCell FixedCell(string text, double width) => new(
+            [DocxTests.CreateDocxLayoutParagraph(text, 10d, 10d)], null, null, null, null, [],
+            DocxTableCellMargins.Empty with { LeftPoints = 0d, RightPoints = 0d },
+            PreferredWidthPoints: width, PreferredWidthType: "dxa")
+        { UsesFixedRowLayout = true };
+
+        static PdfPage Render(DocxRenderer renderer, DocxTable nested)
+        {
+            var parentCell = FixedCell("", parentWidth) with { BodyElements = [new DocxTableElement(nested)] };
+            var parent = new DocxTable("fixed", [parentWidth], [new DocxTableRow([parentCell], null)]);
+            return renderer.RenderPagesAsync(DocxTests.CreateLayoutTestDocument([new DocxTableElement(parent)]), null, default)
+                .ToBlockingEnumerable().Single();
+        }
+    }
+
     public static void DocxNestedPercentageCellKeepsPictureSizeWithinParentWidth()
     {
         foreach (double pictureWidth in new[] { 48d, 120d, 240d })
