@@ -1561,6 +1561,129 @@ internal static class DocxTextWrapTests
         }
     }
 
+    public static void Mode15JustifiedBodyFitsWholeWordsWithinBothSpaceContractionLimits()
+    {
+        const string prefix = "AA AA AA AA AA AA AA AA AA";
+        const string longWord = "TERMINAL";
+        const string shortWord = "Z";
+        const int spaceCount = 9;
+        const double leftMargin = 36d;
+        const double rightMargin = 36d;
+        const double textIndent = 36d;
+        var measurer = new DocxTests.FamilyWidthTextMeasurer();
+        double spaceWidth = measurer.MeasureText(null, " ", 12d);
+        double spaceLimit = spaceCount * spaceWidth / 4d;
+        double longWordLimit = FinalWordLimit(longWord);
+        double shortWordLimit = FinalWordLimit(shortWord);
+        TestAssert.True(shortWordLimit < spaceLimit && spaceLimit < longWordLimit,
+            "The two inputs must exercise different contraction limits.");
+
+        double excess = spaceLimit - 0.25d;
+        var fitted = CheckFit(longWord, excess, expectedFit: true);
+        CheckFit(longWord, spaceLimit + 0.25d, expectedFit: false);
+        CheckFit(shortWord, shortWordLimit - 0.25d, expectedFit: true);
+        CheckFit(shortWord, shortWordLimit + 0.25d, expectedFit: false);
+
+        CheckFit(longWord, excess, expectedFit: false, compatibilityMode: 14);
+        CheckFit(longWord, excess, expectedFit: false, alignment: "left");
+        var split = CheckFit(longWord, excess, expectedFit: true, splitRun: true);
+        var natural = CheckFit(longWord, -1d, expectedFit: true);
+        var unnumbered = CheckFit(longWord, excess, expectedFit: true, numbered: false);
+
+        TestAssert.Equal(natural.Segments[0].X, fitted.Segments[0].X);
+        TestAssert.Equal(natural.Segments[0].Width, fitted.Segments[0].Width);
+        TestAssert.Equal(natural.Segments[1].X, fitted.Segments[1].X);
+        TestAssert.Equal(natural.Segments[2].X, fitted.Segments[2].X);
+        TestAssert.True(Math.Abs(RightEdge(split) - RightEdge(fitted)) < 0.05d,
+            "Splitting equally formatted source text must keep the same fitted line edge.");
+        TestAssert.True(Math.Abs(RightEdge(fitted) - RightEdge(unnumbered) - textIndent) < 0.05d,
+            "A generated list prefix must not consume any of the body text's contraction allowance.");
+
+        double FinalWordLimit(string word) =>
+            measurer.MeasureText(null, " " + word, 12d) * spaceCount / (3d * spaceCount - 2d);
+
+        static double RightEdge(DocxTextLineLayout line) =>
+            line.Segments.Max(segment => segment.X + segment.Width);
+
+        DocxTextLineLayout CheckFit(string word, double overflow, bool expectedFit,
+            int compatibilityMode = 15, string alignment = "both", bool splitRun = false, bool numbered = true)
+        {
+            string text = $"{prefix} {word}";
+            double naturalWidth = measurer.MeasureText(null, text, 12d);
+            int pageWidthTwips = (int)Math.Round((leftMargin + rightMargin +
+                (numbered ? textIndent : 0d) + naturalWidth - overflow) * 20d);
+            string runs = splitRun ? Run(text[..1]) + Run(text[1..]) : Run(text);
+            string numbering = numbered ? """
+                <w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>
+                <w:tabs><w:tab w:val="num" w:pos="720"/></w:tabs>
+                """ : string.Empty;
+            using var stream = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>", """
+                    <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
+                    <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
+                    </Types>
+                    """, StringComparison.Ordinal),
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/_rels/document.xml.rels"] = """
+                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                      <Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                      <Relationship Id="rIdNumbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+                    </Relationships>
+                    """,
+                ["word/settings.xml"] = FormattableString.Invariant($"""
+                    <w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                      <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{compatibilityMode}"/></w:compat>
+                    </w:settings>
+                    """),
+                ["word/numbering.xml"] = """
+                    <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                      <w:abstractNum w:abstractNumId="0">
+                        <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:suff w:val="tab"/><w:lvlText w:val="%1."/>
+                          <w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>
+                        </w:lvl>
+                      </w:abstractNum>
+                      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+                    </w:numbering>
+                    """,
+                ["word/document.xml"] = FormattableString.Invariant($"""
+                    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                      <w:body>
+                        <w:p><w:pPr>{numbering}<w:jc w:val="{alignment}"/></w:pPr>{runs}</w:p>
+                        <w:sectPr><w:pgSz w:w="{pageWidthTwips}" w:h="15840"/>
+                          <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/>
+                        </w:sectPr>
+                      </w:body>
+                    </w:document>
+                    """)
+            });
+            OoxPackage package = OoxPackage.Open(stream, CancellationToken.None);
+            DocxDocument document = new DocxReader().Read(package, null, CancellationToken.None, OoxPdfDocxMarkupMode.Final);
+            TestAssert.Equal<int?>(compatibilityMode, document.Settings.CompatibilityMode);
+            DocxTextLineLayout[] lines = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, measurer, CancellationToken.None)
+                .Pages.Single().Items.OfType<DocxTextLineLayout>().ToArray();
+
+            TestAssert.True(lines.Length == (expectedFit ? 1 : 2),
+                $"Mode {compatibilityMode}, {alignment}, word {word}, overflow {overflow:F2}pt should yield {(expectedFit ? 1 : 2)} line(s), saw {lines.Length}.");
+            string leader = numbered ? "1.\t" : string.Empty;
+            TestAssert.Equal(leader + (expectedFit ? text : prefix), lines[0].Text.TrimEnd());
+            if (expectedFit)
+            {
+                double frameRight = pageWidthTwips / 20d - rightMargin;
+                TestAssert.True(RightEdge(lines[0]) <= frameRight + 0.05d,
+                    "The accepted word must fit in the rendered geometry.");
+            }
+            else
+            {
+                TestAssert.Equal(word, lines[1].Text);
+            }
+            return lines[0];
+        }
+
+        static string Run(string text) => $"""<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>""";
+    }
+
     private static int WrapFamilyRuns(int runs)
     {
         int partLength = 256 / runs;
@@ -1732,7 +1855,7 @@ internal static class DocxTextWrapTests
         try
         {
             object? result = wrap.Invoke(null, [token, spans, 0, token.Length, widths, 11d, measurer,
-                Array.Empty<DocxTabStop>(), 36d, allowOverwide, null, cancellationToken, null, null, false, 1, true, null]);
+                Array.Empty<DocxTabStop>(), 36d, allowOverwide, null, cancellationToken, null, null, false, 1, true, null, false]);
             return ((System.Collections.IEnumerable)result!).Cast<DocxWrappedTextLine>().ToArray();
         }
         catch (TargetInvocationException ex)

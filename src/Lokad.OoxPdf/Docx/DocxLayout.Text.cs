@@ -490,7 +490,7 @@ internal sealed partial class DocxLayoutEngine
             source.Text[start..end],
             source.StyleRun,
             source.SourceTextRunIndex,
-            source.SourceTextOffsetInRun + start));
+            source.SourceTextOffsetInRun + start) { SpaceAdvanceAdjustment = source.SpaceAdvanceAdjustment });
     }
 
     private static double AddTextFieldSegments(
@@ -512,7 +512,8 @@ internal sealed partial class DocxLayoutEngine
                 span.Text,
                 segmentX,
                 spanFontSize,
-                baselineOffset);
+                baselineOffset,
+                span.SpaceAdvanceAdjustment);
             if (i + 1 < spans.Count)
             {
                 segmentX += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, spans[i + 1].Text);
@@ -521,12 +522,13 @@ internal sealed partial class DocxLayoutEngine
 
         return segmentX;
 
-        double AddTextSegment(DocxTextRun styleRun, int sourceTextRunIndex, int sourceTextOffsetInRun, string text, double segmentX, double fontSize, double baselineOffset)
+        double AddTextSegment(DocxTextRun styleRun, int sourceTextRunIndex, int sourceTextOffsetInRun,
+            string text, double segmentX, double fontSize, double baselineOffset, double spaceAdvanceAdjustment)
         {
             int leadingSpaces = CountLeadingOfficeSeparatedSpaces();
             if (leadingSpaces == 0 || leadingSpaces == text.Length)
             {
-                double width = textMeasurer.MeasureText(styleRun, text, fontSize);
+                double width = textMeasurer.MeasureText(styleRun, text, fontSize) + spaceAdvanceAdjustment;
                 segments.Add(new DocxTextSegmentLayout(
                     text,
                     styleRun,
@@ -597,7 +599,7 @@ internal sealed partial class DocxLayoutEngine
                     decimalAnchor = width + textMeasurer.MeasureText(span.StyleRun, span.Text[..separator], spanFontSize);
             }
 
-            width += textMeasurer.MeasureText(span.StyleRun, span.Text, spanFontSize);
+            width += textMeasurer.MeasureText(span.StyleRun, span.Text, spanFontSize) + span.SpaceAdvanceAdjustment;
             if (i + 1 < spans.Count)
             {
                 width += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, spans[i + 1].Text);

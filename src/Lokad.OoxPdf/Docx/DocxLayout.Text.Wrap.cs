@@ -154,7 +154,7 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null,
         int sourceStartOffset = 0, DocxParagraph? sourceParagraph = null, bool firstLineHasContent = false,
         IReadOnlyList<double>? followingIntervalWidths = null, bool allowHanBreaks = true,
-        IReadOnlyList<DocxTabStop>? firstLineTabStops = null)
+        IReadOnlyList<DocxTabStop>? firstLineTabStops = null, bool allowJustifiedSpaceCompression = false)
     {
         string text = string.Concat(spans.Select(span => span.Text));
         int lineIndex = 0;
@@ -177,7 +177,9 @@ internal sealed partial class DocxLayoutEngine
                 fontSize, textMeasurer, tabStops, defaultTabStopPoints, allowOverwideTokenBreaks,
                 dynamicFieldPageNumber, cancellationToken, inlineImageWidths, sourceParagraph,
                 firstLineHasContent && firstSegment, fragmentsPerRow, allowHanBreaks,
-                firstSegment && sourceStartOffset == 0 ? firstLineTabStops : null))
+                firstSegment && sourceStartOffset == 0 ? firstLineTabStops : null,
+                allowJustifiedSpaceCompression && sourceParagraph is { Images.Count: 0, InlineTextBoxes.Count: 0, Equations.Count: 0 } &&
+                sourceParagraph.EffectiveProperties.Alignment == DocxTextAlignment.Justified))
             {
                 yielded = true;
                 if (fragments is not null)
@@ -235,7 +237,7 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken,
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null, DocxParagraph? sourceParagraph = null,
         bool firstLineHasContent = false, int fragmentsPerRow = 1, bool allowHanBreaks = true,
-        IReadOnlyList<DocxTabStop>? firstLineTabStops = null)
+        IReadOnlyList<DocxTabStop>? firstLineTabStops = null, bool allowJustifiedSpaceCompression = false)
     {
         // slice widths are memoized by text coordinates for this segment so
         // repeated measures of the same slice (whole-token checks, preferred/overwide
@@ -311,6 +313,12 @@ internal sealed partial class DocxLayoutEngine
         int[] imageOffsets = imageWrapIndex.Offsets;
         bool lineHasNonWhitespace = false;
         int lineIndex = 0;
+        bool canCompress = allowJustifiedSpaceCompression && fragmentsPerRow == 1 && imageOffsets.Length == 0 &&
+            !segmentHasHiddenBreaks && !segmentHasDynamicFields &&
+            !text.AsSpan(segmentStart, segmentLength).Contains('\t');
+        IReadOnlyList<DocxTextSpan>? compressedSpans = null;
+        int compressedStart = -1;
+        int compressedEnd = -1;
         Func<int, double>? measureImagePrefix = imageOffsets.Length == 0 ? null : offset => MeasureLineSlice(offset - lineStart);
         for (int tokenIndex = 0; tokenIndex < tokens.Count; tokenIndex++)
         {
@@ -319,7 +327,7 @@ internal sealed partial class DocxLayoutEngine
             int candidateLength = token.Start + token.Length - lineStart;
             if ((lineLength > 0 && lineHasNonWhitespace || lineLength == 0 && imageOffsets.Length != 0) &&
                 !token.IsBreakableWhitespace &&
-                !FitsLineWidth(MeasureLineSlice(candidateLength) + ImageWidthInRange(imageWrapIndex, lineStart, lineStart + candidateLength), maxWidth(lineIndex)))
+                !TryFitCandidateLine(tokenIndex, token, candidateLength))
             {
                 // RV05: image-driven breaking. A line-owning image that overflows the remainder
                 // breaks onto the next line at its own offset (words stay whole); overwide images
@@ -452,9 +460,40 @@ internal sealed partial class DocxLayoutEngine
                 dynamicFieldPageNumber, spanStarts);
         }
 
+        bool TryFitCandidateLine(int tokenIndex, TextToken token, int length)
+        {
+            double natural = MeasureLineSlice(length) + ImageWidthInRange(imageWrapIndex, lineStart, lineStart + length);
+            double limit = maxWidth(lineIndex);
+            if (FitsLineWidth(natural, limit)) return true;
+            if (!canCompress || tokenIndex == 0 || !tokens[tokenIndex - 1].IsBreakableWhitespace) return false;
+
+            int gapStart = tokens[tokenIndex - 1].Start - lineStart;
+            if (gapStart <= 0) return false;
+            double finalWordAndGap = natural - MeasureLineSlice(gapStart);
+            if (natural - limit > finalWordAndGap) return false;
+
+            var candidate = SliceTextSpans(spans, lineStart, length, spanStarts);
+            var adjusted = CompressJustifiedSpaces(candidate, gapStart, finalWordAndGap,
+                natural - limit, limit, fontSize, textMeasurer, cancellationToken);
+            if (adjusted is null) return false;
+
+            compressedSpans = adjusted;
+            compressedStart = lineStart;
+            compressedEnd = token.Start + token.Length;
+            return true;
+        }
+
         DocxWrappedTextLine MakeLine(int start, int length, bool endsWithIntraTokenBreak = false)
         {
             var line = CreateWrappedTextLine(text, spans, start, length, endsWithIntraTokenBreak, spanStarts);
+            // A wrapped line can keep its source trailing blanks after the last fitted word.
+            if (!endsWithIntraTokenBreak && compressedSpans is not null && start == compressedStart &&
+                start + length >= compressedEnd && (start + length == compressedEnd ||
+                    text.AsSpan(compressedEnd, start + length - compressedEnd).IsWhiteSpace()))
+            {
+                line = line with { Spans = compressedEnd == start + length ? compressedSpans :
+                    [.. compressedSpans, .. SliceTextSpans(spans, compressedEnd, start + length - compressedEnd, spanStarts)] };
+            }
             return lineIndex == 0 && firstLineTabStops is not null ? line with { TabStopsOverride = firstLineTabStops } : line;
         }
 
@@ -472,6 +511,70 @@ internal sealed partial class DocxLayoutEngine
             emergencyWordChains.Add(end, allowed);
             return allowed;
         }
+    }
+
+    private static IReadOnlyList<DocxTextSpan>? CompressJustifiedSpaces(IReadOnlyList<DocxTextSpan> spans,
+        int finalGapStart, double finalWordAndGap, double overflow, double limit, double fontSize,
+        IDocxTextMeasurer textMeasurer, CancellationToken cancellationToken)
+    {
+        var pieces = new List<DocxTextSpan>(spans.Count);
+        var spaces = new List<(int Index, double Width)>();
+        double total = 0d;
+        double finalGap = 0d;
+        int offset = 0;
+        bool seenText = false;
+        foreach (DocxTextSpan span in spans)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int start = 0;
+            double spaceWidth = 0d;
+            for (int i = 0; i < span.Text.Length; i++)
+            {
+                if ((i & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
+                if (span.Text[i] != ' ')
+                {
+                    seenText |= !char.IsWhiteSpace(span.Text[i]);
+                    continue;
+                }
+                if (!seenText) continue;
+
+                if (spaceWidth == 0d)
+                {
+                    spaceWidth = textMeasurer.MeasureText(span.StyleRun, " ", GetTextSpanFontSize(span, fontSize)) +
+                        span.StyleRun.EffectiveProperties.CharacterSpacingPoints;
+                    if (!(spaceWidth > 0d) || !double.IsFinite(spaceWidth)) return null;
+                }
+                if (i > start) AddPiece(span, start, i);
+                spaces.Add((pieces.Count, spaceWidth));
+                AddPiece(span, i, i + 1);
+                total += spaceWidth;
+                if (offset + i >= finalGapStart) finalGap += spaceWidth;
+                start = i + 1;
+            }
+            if (start < span.Text.Length) AddPiece(span, start, span.Text.Length);
+            offset += span.Text.Length;
+        }
+
+        // The last word can stay if shrinking costs at most half as much as
+        // stretching the preceding line, subject to a quarter of space width.
+        if (!(finalGap > 0d)) return null;
+        double room = Math.Min(.25d * total, finalWordAndGap * total / (3d * total - 2d * finalGap));
+        if (!(overflow <= room)) return null;
+
+        // Measure the split spans with their original fonts and tracking. This
+        // accounts for shaping differences at the new text/space boundaries.
+        double required = MeasureTextFieldSpans(pieces, fontSize, textMeasurer).Width - limit;
+        if (!(required > 0d && required <= room)) return null;
+        double fraction = required / total;
+        foreach (var (index, width) in spaces)
+            pieces[index] = pieces[index] with { SpaceAdvanceAdjustment = -width * fraction };
+        return pieces;
+
+        void AddPiece(DocxTextSpan span, int start, int end) => pieces.Add(span with
+        {
+            Text = span.Text[start..end],
+            SourceTextOffsetInRun = span.SourceTextOffsetInRun + start
+        });
     }
 
     private static bool TryFindEmergencyTokenBreak(

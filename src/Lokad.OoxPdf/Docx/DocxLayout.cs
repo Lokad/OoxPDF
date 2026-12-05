@@ -2014,7 +2014,8 @@ internal sealed partial class DocxLayoutEngine
                         allowAutomaticMinimumGridPlacement: page.ColumnFrames.Count <= 1,
                         cancellationToken, mathEquations, knownPageCount,
                         scaleMinimumBodyAdvances: UsesPrintedBodyFrame() && unscaledTextMeasurer is IDocxLineMetricsProvider,
-                        fitStandaloneBodyPictures: page.ColumnFrames.Count == 1);
+                        fitStandaloneBodyPictures: page.ColumnFrames.Count == 1,
+                        allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15);
                     double keptTop = ResolveBodyWrapCursor(cursorY, keepHeight);
                     if (keptTop - keepHeight < keepBottom)
                     {
@@ -2388,7 +2389,8 @@ internal sealed partial class DocxLayoutEngine
                     paragraphFontSize, textMeasurer, paragraphTabs, defaultParagraphTab,
                     ShouldAllowCharacterLevelWordWrap(paragraph), CurrentPageNumber(), cancellationToken,
                     inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, paragraphSpacingScale),
-                    sourceParagraph: paragraph, firstLineTabStops: firstLineTabs).ToArray();
+                    sourceParagraph: paragraph, firstLineTabStops: firstLineTabs,
+                    allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15).ToArray();
                 DocxMidLineMath? inlineMath = TryGetSinglePreparedMath(paragraph, mathEquations, out var preparedMath) &&
                     !preparedMath.Equation.Display
                     ? WrapInlineMath(paragraph, preparedMath, textSpans, ref lines, paragraphWidth, continuationParagraphWidth,
@@ -2422,8 +2424,9 @@ internal sealed partial class DocxLayoutEngine
                     var remaining = WrapTextLines(textSpans, firstWidth, nextWidth, paragraphFontSize, textMeasurer,
                         paragraphTabs, defaultParagraphTab,
                         ShouldAllowCharacterLevelWordWrap(paragraph), CurrentPageNumber(), cancellationToken,
-                        sourceStartOffset: sourceStart, followingIntervalWidths: followingWidths,
-                        firstLineTabStops: index == 0 ? firstLineTabs : null);
+                        sourceStartOffset: sourceStart, sourceParagraph: paragraph, followingIntervalWidths: followingWidths,
+                        firstLineTabStops: index == 0 ? firstLineTabs : null,
+                        allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15);
                     lines = lines.Take(index).Concat(remaining).ToArray();
                     wrappedFrame = frame;
                 }
