@@ -127,20 +127,9 @@ internal sealed partial class PptxRenderer
     private static async ValueTask<PptxTextFlowFrame> BuildTextFlowFrameAsync(PptxTextFrameModel frame, PptxDocument document, TextAdvanceEstimator advanceEstimator)
     {
         await PrepareParagraphFontsAsync(frame.Paragraphs, advanceEstimator, advanceEstimator.CancellationToken).ConfigureAwait(false);
-        // For vertical text the flow stacking axis maps onto the shape horizontal axis with
-        // the first line at the shape-right side, so the stack origin consumes the right
-        // inset, not the top one. Three asymmetric-inset Office probes prove it (ignored
-        // vprobe-* artifacts, all 20pt Cambria): zero insets put the first token at 328.61
-        // (ours 328.52), killing the Cambria-baseline rival; l14.4/r0 keeps 328.61, killing
-        // Top; l14.4/r7.2 keeps 321.41 unchanged, killing Left. A uniform -0.09 start
-        // residual stands across all five vertical samples. Vertical270 keeps legacy Top
-        // (unobserved).
-        double stackOriginInset = frame.Orientation == PptxTextOrientation.Vertical
-            ? frame.Insets.Right
-            : frame.Insets.Top;
         var box = new PptxTextFlowBox(
             frame.FlowYTop,
-            document.SlideHeightPoints - frame.FlowYTop - stackOriginInset - frame.VerticalOffset,
+            ReadFlowFrameCursorTop(frame, document),
             frame.TextX,
             frame.TextWidth,
             frame.TextWrapWidth,
@@ -153,6 +142,22 @@ internal sealed partial class PptxRenderer
             frame.RotationCenterY);
         bool attachSpacesToFollowingWord = UsesOfficeFollowingSpaceFlow(frame);
         return new PptxTextFlowFrame(frame, box, frame.Paragraphs.Select(paragraph => BuildTextFlowParagraph(paragraph, attachSpacesToFollowingWord, advanceEstimator)).ToArray());
+    }
+
+    private static double ReadFlowFrameCursorTop(PptxTextFrameModel frame, PptxDocument document)
+    {
+        // For vertical text the flow stacking axis maps onto the shape horizontal axis with
+        // the first line at the shape-right side, so the stack origin consumes the right
+        // inset, not the top one. Three asymmetric-inset Office probes prove it (ignored
+        // vprobe-* artifacts, all 20pt Cambria): zero insets put the first token at 328.61
+        // (ours 328.52), killing the Cambria-baseline rival; l14.4/r0 keeps 328.61, killing
+        // Top; l14.4/r7.2 keeps 321.41 unchanged, killing Left. A uniform -0.09 start
+        // residual stands across all five vertical samples. Vertical270 keeps legacy Top
+        // (unobserved).
+        double stackOriginInset = frame.Orientation == PptxTextOrientation.Vertical
+            ? frame.Insets.Right
+            : frame.Insets.Top;
+        return document.SlideHeightPoints - frame.FlowYTop - stackOriginInset - frame.VerticalOffset;
     }
 
     private static bool UsesOfficeFollowingSpaceFlow(PptxTextFrameModel frame)
@@ -653,6 +658,23 @@ internal sealed partial class PptxRenderer
         return segments.Any(static segment => segment.Draw && segment.Kind == PptxTextFlowSegmentKind.Text && segment.Text.Length != 0);
     }
 
+    private static bool UsesOrdinaryRectangularTextFlow(PptxTextFrameModel frame) =>
+        frame is { TableRowIndex: null, ColumnCount: 1, Orientation: PptxTextOrientation.Horizontal, TextRotationDegrees: 0d,
+            Bounds: { RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false } } &&
+        (HasAbsentAutofit(frame.BodyProperties) || HasNoAutoFit(frame.BodyProperties)) &&
+        (string?)frame.Shape.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst") == "rect";
+
+    private static bool UsesOrdinaryLineSpacing(PptxTextParagraphModel paragraph) =>
+        !paragraph.HasManualLineBreak && paragraph.Style is { LineSpacing.IsExplicit: false, SpacingBefore: 0d, SpacingAfter: 0d };
+
+    private static bool FitsStrictVerticalLineBudget(PptxTextLineBoxLayout line, double bottom) =>
+        line.TopY - line.Advance > bottom + PptxTextMetricRules.TextStateTolerance;
+
+    private static bool CanPlaceStandaloneEllipsis(PptxTextParagraphModel paragraph) =>
+        UsesOrdinaryLineSpacing(paragraph) && paragraph.HasVisibleContent && paragraph.Bullet.Kind == PptxParagraphBulletKind.None &&
+        paragraph.Style is { Alignment: TextAlignment.Left, Indent: { MarginLeft: 0d, MarginRight: 0d, Hanging: 0d }, TabStops.Count: 0 } &&
+        paragraph.Runs.All(run => !run.Text.Contains('\t'));
+
     private static async ValueTask<IReadOnlyList<PptxPositionedTextSpan>> FlattenTextLayoutToSpansAsync(PptxTextLayoutModel layout, PresentationFontResolver fontResolver, PptxDocument document)
     {
         PptxPositionedTextSpan[] spans = layout.Frames
@@ -745,6 +767,24 @@ internal sealed partial class PptxRenderer
                     continue;
                 }
 
+                // A short centered frame lays out the full block. Its line budget
+                // retains the source prefix at its centered positions, including
+                // the lines above the shape, then replaces the first excess line.
+                PptxTextFrameModel model = layout.Frames[frameSpans.Key].Model;
+                if (model.BodyProperties.VerticalAnchor == TextVerticalAnchor.Middle && model.VerticalOffset < 0d &&
+                    UsesOrdinaryRectangularTextFlow(model) && model.Paragraphs.All(CanPlaceStandaloneEllipsis))
+                {
+                    double lineBudgetBottom = ReadFlowFrameCursorTop(model, document) - model.TextHeight;
+                    int firstExcess = Array.FindIndex(frame, span => !FitsStrictVerticalLineBudget(span.LineBox!, lineBudgetBottom));
+                    if (firstExcess > 0)
+                    {
+                        for (int index = 0; index < firstExcess; index++)
+                            result.Add(UseSlideHeightClip(frame[index]));
+                        result.Add(await CreateEllipsisOverflowMarkerAsync(UseSlideHeightClip(frame[firstExcess]), standalone: true).ConfigureAwait(false));
+                        continue;
+                    }
+                }
+
                 // Office drops ellipsis lines whose baseline sits outside the text rectangle
                 // and appends the marker inline after the last kept line: the ellipsis
                 // reference emits Visible plus U+2026 on one baseline with no second line.
@@ -787,7 +827,12 @@ internal sealed partial class PptxRenderer
                 .ThenBy(span => span.SpanIndex)
                 .ToArray();
 
-            async ValueTask<PptxPositionedTextSpan> CreateEllipsisOverflowMarkerAsync(PptxPositionedTextSpan anchor)
+            PptxPositionedTextSpan UseSlideHeightClip(PptxPositionedTextSpan span) => span with
+            {
+                Run = span.Run with { ClipY = 0d, ClipHeight = document.SlideHeightPoints }
+            };
+
+            async ValueTask<PptxPositionedTextSpan> CreateEllipsisOverflowMarkerAsync(PptxPositionedTextSpan anchor, bool standalone = false)
             {
                 const string ellipsis = "…";
                 await advanceEstimator.PrepareAsync(anchor.Run.FontFamily, anchor.Run.Bold, anchor.Run.Italic, ellipsis).ConfigureAwait(false);
@@ -796,7 +841,7 @@ internal sealed partial class PptxRenderer
                 TextRun run = anchor.Run with
                 {
                     Text = ellipsis,
-                    X = anchor.EndX,
+                    X = standalone ? anchor.FrameTextX : anchor.EndX,
                     Width = width,
                     PreventCoalesce = true,
                     HighlightPaint = null,
@@ -807,8 +852,10 @@ internal sealed partial class PptxRenderer
 
                 return anchor with
                 {
-                    SpanIndex = anchor.LineSpanCount,
-                    LineSpanCount = anchor.LineSpanCount + 1,
+                    SourceRun = standalone ? null : anchor.SourceRun,
+                    SourceRunIndex = standalone ? null : anchor.SourceRunIndex,
+                    SpanIndex = standalone ? 0 : anchor.LineSpanCount,
+                    LineSpanCount = standalone ? 1 : anchor.LineSpanCount + 1,
                     Run = run,
                     EndX = run.X + width,
                     Atoms = BuildTextAtoms(run, advanceEstimator, PptxTextAtomKind.Word),

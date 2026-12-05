@@ -1571,6 +1571,53 @@ internal static class PptxTextLayoutTests
             diagnostics.All(diagnostic => diagnostic.Id != "PPTX_UNSUPPORTED_TEXT_OVERFLOW"),
             "Expected shape text ellipsis overflow to be handled by the shared text-frame renderer.");    }
 
+    public static void PptxShortOrdinaryShapeOverflowUsesWholeLineBudget()
+    {
+        PptxTextGlyphRunSnapshot[] overflow = Read("ctr", "overflow", 584200);
+        PptxTextGlyphRunSnapshot[] ellipsis = Read("ctr", "ellipsis", 584200, verifyVisiblePaint: true);
+        TestAssert.Equal("First|Second|Third|Fourth|Fifth", string.Join('|', overflow.Select(run => run.Text)));
+        TestAssert.Equal("First|Second|…", string.Join('|', ellipsis.Select(run => run.Text)));
+        TestAssert.True(ellipsis.Select(run => run.BaselineY).SequenceEqual(overflow.Take(3).Select(run => run.BaselineY)),
+            "The kept source prefix and the standalone marker use the centered source line positions.");
+        TestAssert.Equal(overflow[2].X, ellipsis[2].X);
+        TestAssert.Equal("First", string.Join('|', Read("t", "clip", 546100).Select(run => run.Text)));
+        TestAssert.Equal("First", string.Join('|', Read("t", "clip", 548640).Select(run => run.Text)));
+        TestAssert.Equal("First|Second", string.Join('|', Read("t", "clip", 558800).Select(run => run.Text)));
+
+        static PptxTextGlyphRunSnapshot[] Read(string anchor, string overflow, int height, bool verifyVisiblePaint = false)
+        {
+            string paras = string.Concat(new[] { "First", "Second", "Third", "Fourth", "Fifth" }.Select(text =>
+                $"""<a:p><a:pPr algn="l"><a:buNone/></a:pPr><a:r><a:rPr sz="1800"><a:latin typeface="Portable"/></a:rPr><a:t>{text}</a:t></a:r></a:p>"""));
+            using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries($$"""
+                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <p:cSld><p:spTree><p:sp>
+                    <p:nvSpPr><p:cNvPr id="2" name="Rectangle"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                    <p:spPr><a:xfrm><a:off x="152400" y="1905000"/><a:ext cx="2794000" cy="{{height}}"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+                    <p:txBody><a:bodyPr anchor="{{anchor}}" vertOverflow="{{overflow}}" lIns="0" tIns="0" rIns="0" bIns="0"/><a:lstStyle/>
+                      {{paras}}
+                    </p:txBody>
+                  </p:sp></p:spTree></p:cSld>
+                </p:sld>
+                """));
+            using var package = OoxPackage.Open(input, default);
+            PptxDocument document = new PptxReader().Read(package, default);
+            var resolver = new PortableRenderingTests.PinnedResolver();
+            if (verifyVisiblePaint)
+            {
+                PdfPage page = new PptxRenderer(resolver).RenderPagesAsync(document, package, null, default)
+                    .ToBlockingEnumerable().Single();
+                TestAssert.Contains(FormattableString.Invariant($"12 0 220 {document.SlideHeightPoints} re W* n"), page.Content);
+                TestAssert.DoesNotContain("12 344 220 46 re W* n", page.Content);
+                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page).ToArray();
+                TestAssert.Equal("First", shows[0].Text);
+                TestAssert.True(shows[0].Y > document.SlideHeightPoints - 150d,
+                    "The output PDF paints the first line above the local shape clip.");
+            }
+            return PptxRenderer.InspectTextGlyphRuns(document, package, 0,
+                inspectionFonts: new PresentationFontResolver(resolver)).ToArray();
+        }
+    }
+
     public static void PptxTextFrameVerticalClipDropsLinesWithBaselineOutsideClip()
     {
         string input = TestFixtures.PublicCasePath("pptx-ladder-03-text-anchor-overflow.pptx");

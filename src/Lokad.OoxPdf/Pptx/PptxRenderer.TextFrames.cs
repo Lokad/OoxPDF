@@ -157,6 +157,8 @@ internal sealed partial class PptxRenderer
             frame.TextClipWidth < document.SlideWidthPoints - PptxTextMetricRules.CoordinateTolerance);
         bool strictClip = ClipsTextVerticalOverflow(frame.BodyProperties.VerticalOverflow);
         bool cullOutOfFrameLines = frame.BodyProperties.VerticalOverflow == PptxTextVerticalOverflow.Clip;
+        bool clipFullLines = cullOutOfFrameLines && frame.BodyProperties.VerticalAnchor == TextVerticalAnchor.Top &&
+            UsesOrdinaryRectangularTextFlow(frame) && frame.Paragraphs.All(UsesOrdinaryLineSpacing);
         bool hasCulledVisibleTableText = false;
         int autoNumberValue = 1;
         var autoNumberSequences = new Dictionary<int, (string Type, int Start, int Next)>();
@@ -722,8 +724,7 @@ internal sealed partial class PptxRenderer
 
             void CommitParagraphLine(double fontSize, double textX, double textWidth, bool justify, bool distribute)
             {
-                // Office's anchor-overflow reference drops Clip two when its baseline leaves the
-                // clip even though the glyph outline intersects it. The cursor still advances.
+                // The baseline still governs other frame and spacing modes.
                 if (cullOutOfFrameLines && (cursorY < frame.TextClipY || cursorY > frame.TextClipY + frame.TextClipHeight))
                 {
                     if (frame.TableRowIndex.HasValue && !hasCulledVisibleTableText)
@@ -735,6 +736,9 @@ internal sealed partial class PptxRenderer
 
                 var box = CreateLineBox(cursorLineTop, cursorY, paragraphStyle.LineSpacing, fontSize, line,
                     advanceEstimator, frame.UseOfficeBaselineFloor);
+                // The top-anchored ordinary rectangle admits whole line boxes strictly.
+                if (clipFullLines && !FitsStrictVerticalLineBudget(box, flowFrame.Box.CursorTop - frame.TextHeight))
+                    return;
                 AddAlignedParagraphLine(lineLayouts, line, box, paragraphStyle.Alignment, textX, textWidth,
                     justify, distribute && !suppressNoWrapDistribution, advanceEstimator);
             }
