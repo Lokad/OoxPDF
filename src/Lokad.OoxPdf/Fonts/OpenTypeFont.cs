@@ -8,6 +8,7 @@ internal sealed partial class OpenTypeFont
     private readonly byte[] bytes;
     private readonly Dictionary<string, TableRecord> tables;
     private readonly CmapFormat? cmap;
+    private readonly ushort legacySymbolMinusGlyph;
     private readonly ushort[] advances;
     private readonly IReadOnlyDictionary<uint, short> kerningPairs;
     private readonly OpenTypeMathScriptStyles mathScriptStyles;
@@ -23,6 +24,7 @@ internal sealed partial class OpenTypeFont
         HheaMetrics hhea,
         PostMetrics post,
         CmapFormat? cmap,
+        bool usesWindowsSymbolCmap,
         ushort[] advances,
         IReadOnlyDictionary<uint, short> kerningPairs,
         OpenTypeMathScriptStyles mathScriptStyles)
@@ -37,6 +39,8 @@ internal sealed partial class OpenTypeFont
         Hhea = hhea;
         Post = post;
         this.cmap = cmap;
+        if (usesWindowsSymbolCmap && AdobeSymbolEncoding.IsSymbolFamily(familyName))
+            legacySymbolMinusGlyph = cmap?.Map(AdobeSymbolEncoding.EncodedMinus, bytes) ?? 0;
         this.advances = advances;
         this.kerningPairs = kerningPairs;
         this.mathScriptStyles = mathScriptStyles;
@@ -154,13 +158,14 @@ internal sealed partial class OpenTypeFont
             OoxMemory.Resize(storage, checked(storage.Bytes + 2 * (mapBytes + metricBytes)));
             cancellationToken.ThrowIfCancellationRequested();
         }
-        CmapFormat? cmap = ReadCmap(bytes, tables);
+        CmapFormat? cmap = ReadCmap(bytes, tables, out bool usesWindowsSymbolCmap);
         ushort[] advances = ReadAdvances(bytes, Required(tables, "hmtx"), horizontalMetricCount);
         IReadOnlyDictionary<uint, short> kerningPairs = ReadKerningPairs(bytes, tables, cancellationToken, storage);
         OpenTypeMathScriptStyles mathScripts = tables.ContainsKey("MATH") && tables.TryGetValue("GSUB", out TableRecord gsub)
             ? OpenTypeMathScriptStyles.Read(bytes.AsMemory(gsub.Offset, gsub.Length), cancellationToken)
             : OpenTypeMathScriptStyles.None;
-        return new OpenTypeFont(bytes, tables, familyName, unitsPerEm, bounds, glyphCount, os2, hhea, post, cmap, advances, kerningPairs, mathScripts);
+        return new OpenTypeFont(bytes, tables, familyName, unitsPerEm, bounds, glyphCount, os2, hhea, post, cmap,
+            usesWindowsSymbolCmap, advances, kerningPairs, mathScripts);
 
         }
         catch (InvalidDataException)
@@ -387,7 +392,7 @@ internal sealed partial class OpenTypeFont
         // Preserve the bounds and cmap reads used to reject malformed faces.
         ReadBounds(bytes, tables);
         ReadGlyphCount(bytes, tables);
-        ReadCmap(bytes, tables);
+        ReadCmap(bytes, tables, out _);
         // A discovery prefix may end before the declared file length.
         // Check through the last two-byte advance without materializing the array.
         if (horizontalMetricCount > 0)
@@ -471,6 +476,8 @@ internal sealed partial class OpenTypeFont
     public ushort MapCodePoint(int codePoint)
     {
         ushort glyph = cmap?.Map(codePoint, bytes) ?? 0;
+        if (glyph == 0 && codePoint == AdobeSymbolEncoding.UnicodeMinus)
+            glyph = legacySymbolMinusGlyph;
         // A nonzero cmap result is coverage only when the declared glyph exists.
         // Keep malformed mappings on the same diagnosed fallback path as missing ones.
         return glyph < GlyphCount ? glyph : (ushort)0;
@@ -1049,8 +1056,9 @@ internal sealed partial class OpenTypeFont
         return names.ToArray();
     }
 
-    private static CmapFormat? ReadCmap(byte[] bytes, Dictionary<string, TableRecord> tables)
+    private static CmapFormat? ReadCmap(byte[] bytes, Dictionary<string, TableRecord> tables, out bool usesWindowsSymbolCmap)
     {
+        usesWindowsSymbolCmap = false;
         if (!tables.TryGetValue("cmap", out TableRecord cmapTable))
         {
             return null;
@@ -1087,6 +1095,7 @@ internal sealed partial class OpenTypeFont
             return null;
         }
 
+        usesWindowsSymbolCmap = bestOffset is null;
         return U16(bytes, selectedOffset.Value) switch
         {
             4 => CmapFormat4.Read(bytes, selectedOffset.Value),

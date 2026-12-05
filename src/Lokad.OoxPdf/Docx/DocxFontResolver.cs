@@ -1,3 +1,5 @@
+using Lokad.OoxPdf.Fonts;
+
 namespace Lokad.OoxPdf.Docx;
 
 internal sealed record DocxTypefaceCandidates(
@@ -19,6 +21,14 @@ internal static class DocxFontResolver
         string? alternate = ResolveAlternate(primary, catalog);
         string? theme = ResolveThemeTypeface(themeToken, catalog.ThemeFonts);
         return new DocxTypefaceCandidates(primary, alternate, theme, preferTheme && theme is not null);
+    }
+
+    internal static bool UsesExplicitSymbolTypeface(DocxTextRun run)
+    {
+        DocxEffectiveRunProperties effective = run.EffectiveProperties;
+        var (family, theme, preferTheme) = SelectSlot(effective.Fonts, effective.FontFamily, DocxFontSlot.HighAnsi);
+        return !effective.ForceComplexScript && AdobeSymbolEncoding.IsSymbolFamily(family) &&
+            (!preferTheme || theme is null);
     }
 
     public static bool SameTypefaceSelection(DocxRunFonts fonts, string? fontFamily, DocxFontSlot left, DocxFontSlot right)

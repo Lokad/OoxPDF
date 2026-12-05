@@ -992,6 +992,12 @@ internal sealed partial class DocxLayoutEngine
             FontFamily = label.Style.FontFamily,
             Fonts = label.Style.Fonts
         };
+        // Give measurement and PDF emission the semantic character while
+        // keeping the legacy code in the numbering model.
+        if (run.Text.Length == 1 && run.Text[0] == AdobeSymbolEncoding.EncodedMinus &&
+            label.FormatValue.Equals("bullet", StringComparison.OrdinalIgnoreCase) &&
+            DocxFontResolver.UsesExplicitSymbolTypeface(run))
+            run = run with { Text = "\u2212" };
         run = run with { Text = DocxTextRun.ResolveDisplayText(run.Text, run.AllCaps) };
         return label.NumberingChange is null ? run : run with
         {

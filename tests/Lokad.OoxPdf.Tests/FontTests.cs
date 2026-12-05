@@ -494,6 +494,9 @@ internal static partial class FontTests
         ushort glyph = font.MapCodePoint(0xF0B7);
 
         TestAssert.True(glyph > 0, "Expected a glyph mapping for the common Symbol bullet code point.");
+        ushort minus = font.MapCodePoint(0xF02D);
+        TestAssert.True(minus > 0, "Expected an authored Symbol minus glyph.");
+        TestAssert.Equal(minus, font.MapCodePoint(0x2212));
     }
 
     public static void FontCoverageFallbackSplitsByGlyphCoverage()

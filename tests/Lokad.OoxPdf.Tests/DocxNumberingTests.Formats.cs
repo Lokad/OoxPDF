@@ -1,11 +1,63 @@
 using System.Xml.Linq;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Ooxml;
+using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxNumberingTests
 {
+    public static void DocxSymbolMinusBulletPaintsPortableUnicodeWithoutChangingSource()
+    {
+        const string privateMarker = "\uF02D";
+        const string minus = "\u2212";
+        const string prose = "Independent list item";
+        var resolver = new PortableBulletResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(resolver, mode, geometry);
+            var literal = Render(minus, "DejaVu Sans");
+            var symbol = Render(privateMarker, "Symbol");
+            var literalInk = PortableRenderingTests.ReadPaintedSourceLabels(literal.Page, [minus, prose]);
+            var symbolInk = PortableRenderingTests.ReadPaintedSourceLabels(symbol.Page, [minus, prose]);
+            TestAssert.True(literalInk[0].SequenceEqual(symbolInk[0]) && literalInk[1].SequenceEqual(symbolInk[1]),
+                "The portable Symbol minus matches the literal Unicode bullet's visible glyph and following text placement.");
+            TestAssert.True(symbolInk[0][0].Origin.X < symbolInk[1][0].Origin.X &&
+                symbolInk[0][0].Origin.Y == symbolInk[1][0].Origin.Y,
+                "The generated minus paints before its paragraph text on the same baseline.");
+            TestAssert.True(literal.Diagnostics.Concat(symbol.Diagnostics).All(d => d.Id != "FONT_MISSING_GLYPHS"),
+                "Both spellings have complete visible glyph coverage in the pinned substitute.");
+
+            var wingdings = Render(privateMarker, "Wingdings");
+            PortableRenderingTests.ReadPaintedSourceLabel(wingdings.Page, prose);
+            string wingdingsText = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(wingdings.Page)
+                .Select(show => show.Text));
+            TestAssert.DoesNotContain(minus, wingdingsText);
+            TestAssert.Contains("U+F02D", wingdings.Diagnostics.Single(d => d.Id == "FONT_MISSING_GLYPHS").Message);
+
+            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(string marker, string family)
+            {
+                string level = FormatLevel(0, "bullet", 1, marker, $$"""
+                    <w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>
+                    <w:rPr><w:rFonts w:ascii="{{family}}" w:hAnsi="{{family}}"/></w:rPr>
+                    """);
+                var document = ReadFormatNumbering(level, FormatParagraph(0), mode: mode);
+                var label = TestAssert.NotNull(document.Paragraphs.Single().ListLabel);
+                TestAssert.Equal(marker, label.Text);
+                TestAssert.Equal(marker, label.LevelTextValue);
+                TestAssert.Equal(family, label.Style.Fonts.Ascii);
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var page = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
+                return (page, diagnostics);
+            }
+        }
+    }
+
     public static void DocxListFormatsResolveReferencedLevelsAndConcreteOverrides()
     {
         string levels = FormatLevel(0, "upperRoman", 4, "%1.") +
@@ -102,7 +154,8 @@ internal static partial class DocxNumberingTests
 
     private static string FormatParagraph(int level) => $"<w:p><w:pPr><w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>Independent list item</w:t></w:r></w:p>";
 
-    private static DocxDocument ReadFormatNumbering(string levels, string body, string overrides = "")
+    private static DocxDocument ReadFormatNumbering(string levels, string body, string overrides = "",
+        OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final)
     {
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
         {
@@ -112,6 +165,17 @@ internal static partial class DocxNumberingTests
             ["word/numbering.xml"] = "<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:abstractNum w:abstractNumId=\"7\">" + levels + "</w:abstractNum><w:num w:numId=\"1\"><w:abstractNumId w:val=\"7\"/>" + overrides + "</w:num></w:numbering>",
             ["word/document.xml"] = "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>" + body + "</w:body></w:document>"
         });
-        return new DocxReader().Read(OoxPackage.Open(input, default), null, default, OoxPdfDocxMarkupMode.Final);
+        return new DocxReader().Read(OoxPackage.Open(input, default), null, default, mode);
+    }
+
+    private sealed class PortableBulletResolver : IFontResolver
+    {
+        private readonly PortableRenderingTests.PinnedResolver pinned = new();
+
+        public FontFaceResolution Resolve(FontRequest request)
+        {
+            var resolution = pinned.Resolve(request);
+            return request.FamilyName is "Symbol" or "Wingdings" ? resolution with { IsFallback = true } : resolution;
+        }
     }
 }
