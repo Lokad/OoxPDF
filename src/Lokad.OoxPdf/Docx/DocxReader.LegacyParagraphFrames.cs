@@ -92,14 +92,18 @@ internal sealed partial class DocxReader
         int? y = ReadFrameTwips(frame, "y");
         int? hSpace = ReadFrameTwips(frame, "hSpace");
         int? vSpace = ReadFrameTwips(frame, "vSpace");
+        // Explicit auto ignores the stored height. Word treats an omitted rule
+        // with a positive height as a minimum, which this path does not lay out.
+        bool invalidHeight = heightRule == "exact" ? height is not > 0 :
+            frame.Attribute(WordprocessingNamespace + "h") is not null &&
+            (height is null or < 0 || heightRule is null && height != 0);
         if (frame.HasElements || frame.Value.Length != 0 ||
             frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
                 (attribute.Name.Namespace != WordprocessingNamespace || attribute.Name.LocalName is not
                     ("w" or "h" or "hRule" or "hAnchor" or "vAnchor" or "wrap" or "x" or "xAlign" or "y" or "hSpace" or "vSpace"))) ||
             ReadFrameTwips(frame, "w") is not int width || width <= 0 ||
             heightRule is not (null or "auto" or "exact") ||
-            (heightRule == "exact" ? height is not > 0 :
-                frame.Attribute(WordprocessingNamespace + "h") is not null && height != 0) ||
+            invalidHeight ||
             horizontalReference is not ("margin" or "page") ||
             verticalReference != "text" && (verticalReference is not ("margin" or "page") ||
                 heightRule != "exact" || wrap != "around" || y is not >= 0) ||

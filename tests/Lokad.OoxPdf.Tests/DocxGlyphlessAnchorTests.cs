@@ -1625,6 +1625,9 @@ internal static class DocxGlyphlessAnchorTests
         const string blockingFrame = """
             <w:framePr w:w="2400" w:wrap="notBeside" w:vAnchor="text" w:hAnchor="margin" w:x="2400" w:y="0"/>
             """;
+        string autoWithStoredHeight = blockingFrame.Replace("w:w=\"2400\"",
+            "w:w=\"2400\" w:h=\"6000\" w:hRule=\"auto\"", StringComparison.Ordinal);
+        string defaultWithStoredHeight = autoWithStoredHeight.Replace(" w:hRule=\"auto\"", string.Empty, StringComparison.Ordinal);
         string prefix = Paragraph("BeforeBothFrames") + Paragraph("SideInk", sideFrame) +
             Paragraph("SideOwner this is the ordinary paragraph with room for all words before SideTail") +
             string.Concat(Enumerable.Range(1, 4).Select(i => Paragraph($"Between frames {i}")));
@@ -1648,6 +1651,14 @@ internal static class DocxGlyphlessAnchorTests
             double bottom = double.Parse(clip.Groups["bottom"].Value, CultureInfo.InvariantCulture);
             TestAssert.True(bottom - blocked.Y > 6d,
                 "Even the short owner that could fit beside the frame must begin below its clip.");
+            var storedAuto = RenderFrameBody(prefix + Paragraph("BlockingInk", autoWithStoredHeight) + following,
+                15840, resolver, mode, geometry);
+            TestAssert.True(content == storedAuto.Single().Content,
+                "A stored height must not change the placement or clip of an explicitly automatic frame.");
+            var implicitMinimum = RenderFrameBody(prefix + Paragraph("BlockingInk", defaultWithStoredHeight) + following,
+                15840, resolver, mode, geometry);
+            TestAssert.True(anchor.X == FindLabel(implicitMinimum, "BlockingInk").X,
+                "An omitted rule with a positive height must retain the minimum-height fallback.");
             TestAssert.Equal(FindLabel(reference, "SideOwner"), FindLabel(pages, "SideOwner"));
             TestAssert.Equal(FindLabel(reference, "SideTail"), FindLabel(pages, "SideTail"));
             var side = FindLabel(pages, "SideInk");
