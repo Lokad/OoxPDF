@@ -6,7 +6,7 @@ namespace Lokad.OoxPdf.Docx;
 internal sealed partial class DocxReader
 {
     private static double ResolveParagraphSpacingPoints(DocxResolvedParagraphProperties paragraph,
-        double lineHeight, bool before)
+        double lineHeight, bool before, double fallback = 0d)
     {
         var spacing = paragraph.Spacing;
         // Select one effective unit after inheritance. Enabled automatic spacing
@@ -22,7 +22,6 @@ internal sealed partial class DocxReader
             return lineHeight * hundredthsOfLine / 100d;
         }
 
-        return (before ? paragraph.SpacingBeforePoints : paragraph.SpacingAfterPoints) ??
-            (before ? 0d : DocxDefaults.DefaultParagraphAfterSpacingPoints);
+        return (before ? paragraph.SpacingBeforePoints : paragraph.SpacingAfterPoints) ?? fallback;
     }
 }

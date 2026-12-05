@@ -26,27 +26,68 @@ internal static class DocxCoreTests
             TestAssert.Equal(6, document.Paragraphs.Count);
             TestAssert.True(document.Paragraphs.All(paragraph => paragraph.LineSpacingFactor == expected),
                 "Declared document defaults, including an empty owner, supply single spacing; inherited explicit line values and implicit Normal retain their own spacing.");
+        }
+    }
 
-            if (scope == "paragraph-defaults-empty")
+    public static void DocxReaderDefaultOwnerSuppliesParagraphAfterFallback()
+    {
+        string path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases",
+            "CompositionProbes", "line-spacing-owner-paragraph-defaults-empty.docx"));
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        foreach (var (owner, expected) in new (string, double)[]
+        {
+            ("absent", DocxDefaults.DefaultParagraphAfterSpacingPoints), ("empty-wrapper", 0d),
+            ("empty-properties", 0d), ("explicit-properties", 5d)
+        })
+        {
+            using var package = new MemoryStream();
+            using (var source = File.OpenRead(path)) source.CopyTo(package);
+            using (var archive = new ZipArchive(package, ZipArchiveMode.Update, leaveOpen: true))
             {
-                using var package = new MemoryStream();
-                using (var source = File.OpenRead(path)) source.CopyTo(package);
-                using (var archive = new ZipArchive(package, ZipArchiveMode.Update, leaveOpen: true))
-                using (var stylePart = archive.GetEntry("word/styles.xml")!.Open())
+                Update("word/styles.xml", styles =>
                 {
-                    XDocument styles = XDocument.Load(stylePart);
-                    XNamespace w = OoxNamespaces.WordprocessingNamespace;
-                    styles.Root!.Element(w + "docDefaults")!.Element(w + "pPrDefault")!.Element(w + "pPr")!.Remove();
-                    stylePart.SetLength(0);
-                    stylePart.Position = 0;
-                    styles.Save(stylePart);
-                }
+                    XElement wrapper = styles.Root!.Element(w + "docDefaults")!.Element(w + "pPrDefault")!;
+                    switch (owner)
+                    {
+                        case "absent": wrapper.Remove(); break;
+                        case "empty-wrapper": wrapper.RemoveNodes(); break;
+                        case "explicit-properties":
+                            wrapper.Element(w + "pPr")!.Add(new XElement(w + "spacing", new XAttribute(w + "after", "100")));
+                            break;
+                    }
+                });
+                Update("word/document.xml", document =>
+                {
+                    var spacing = document.Root!.Element(w + "body")!.Elements(w + "p")
+                        .Select(p => p.Element(w + "pPr")!.Element(w + "spacing")!).ToArray();
+                    spacing[0].Attribute(w + "after")!.Remove();
+                    spacing[2].SetAttributeValue(w + "afterLines", "100");
+                    spacing[3].SetAttributeValue(w + "afterLines", "100");
+                    spacing[3].SetAttributeValue(w + "afterAutospacing", "1");
+                });
 
+                void Update(string part, Action<XDocument> edit)
+                {
+                    using var stream = archive.GetEntry(part)!.Open();
+                    XDocument xml = XDocument.Load(stream);
+                    edit(xml);
+                    stream.SetLength(0);
+                    stream.Position = 0;
+                    xml.Save(stream);
+                }
+            }
+
+            foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+            {
                 package.Position = 0;
-                var wrapperOnly = DocxTests.ReadDocx(package, mode);
-                TestAssert.Equal(6, wrapperOnly.Paragraphs.Count);
-                TestAssert.True(wrapperOnly.Paragraphs.All(paragraph => paragraph.LineSpacingFactor == expected),
-                    "The authored paragraph-default wrapper supplies single spacing even without a nested paragraph-properties element.");
+                var paragraphs = DocxTests.ReadDocx(package, mode).Paragraphs;
+                TestAssert.Equal(owner == "absent" ? 278d / 240d : 1d, paragraphs[0].LineSpacingFactor);
+                TestAssert.Equal(expected, paragraphs[0].SpacingAfterPoints);
+                TestAssert.Equal(0d, paragraphs[1].SpacingAfterPoints);
+                double lineHeight = paragraphs[2].Runs.Max(run => run.FontSize) * paragraphs[2].LineSpacingFactor;
+                TestAssert.True(Math.Abs(lineHeight - paragraphs[2].SpacingAfterPoints) < 0.000001d,
+                    "One authored line of after spacing keeps the resolved paragraph line height.");
+                TestAssert.Equal(14d, paragraphs[3].SpacingAfterPoints);
             }
         }
     }
