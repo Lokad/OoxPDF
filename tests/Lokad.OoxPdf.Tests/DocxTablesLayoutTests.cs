@@ -1563,6 +1563,78 @@ internal static class DocxTablesLayoutTests
         }
     }
 
+    public static void DocxSplitRowKeepsTallNestedRowAndFollowingTextTogetherOnContinuation()
+    {
+        // WordCraft #6638 R06/R07: 120pt remain on page one. The long left
+        // paragraph starts there, but the complete 300pt right row starts page two.
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        string[] words = Enumerable.Range(0, 260).Select(index => "w" + index.ToString("D3", CultureInfo.InvariantCulture)).ToArray();
+        foreach (string rule in new[] { "exact", "atLeast" })
+        {
+            var inner = Table([3000], new XElement(w + "tr",
+                new XElement(w + "trPr", new XElement(w + "trHeight", new XAttribute(w + "val", 6000), new XAttribute(w + "hRule", rule))),
+                WordTablePaginationProbeCell(3000, null, [Paragraph("nested")])));
+            var outer = Table([5021, 4900], new XElement(w + "tr",
+                WordTablePaginationProbeCell(5021, null, [Paragraph(string.Join(' ', words))]),
+                WordTablePaginationProbeCell(4900, null, [inner, Paragraph("under")])));
+            var source = new XElement(w + "document", new XElement(w + "body",
+                Paragraph("before", 240), Paragraph(null, 16838 - 2 * 1134 - 240 - 2400), outer, Paragraph("after"),
+                new XElement(w + "sectPr",
+                    new XElement(w + "pgSz", new XAttribute(w + "w", 11906), new XAttribute(w + "h", 16838)),
+                    new XElement(w + "pgMar", new XAttribute(w + "top", 1134), new XAttribute(w + "bottom", 1134),
+                        new XAttribute(w + "left", 1134), new XAttribute(w + "right", 851),
+                        new XAttribute(w + "header", 567), new XAttribute(w + "footer", 567), new XAttribute(w + "gutter", 0)))));
+            DocxLayout layout = LayoutWordTablePaginationProbe(source);
+            TestAssert.Equal(2, layout.Pages.Count);
+            var first = layout.Pages[0].Items.OfType<DocxTableRowLayout>().Single();
+            var continuation = layout.Pages[1].Items.OfType<DocxTableRowLayout>().Single();
+            TestAssert.Equal(0, first.Cells[1].NestedRows.Count);
+            TestAssert.Equal(0, first.Cells[1].TextLines.Count);
+            var leftLines = first.Cells[0].TextLines.Concat(continuation.Cells[0].TextLines);
+            TestAssert.True(first.Cells[0].TextLines.Count > 0 && continuation.Cells[0].TextLines.Count > 0 &&
+                words.SequenceEqual(leftLines.SelectMany(line => line.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries))),
+                "Each neighboring word remains on one of the two pages in its source order.");
+
+            var right = continuation.Cells[1];
+            TestAssert.True(right.OwnsCompleteNestedRows, "The right cell's continuation owns the complete bordered source row.");
+            var child = right.NestedRows.Single();
+            TestAssert.Equal("nested", child.Cells.Single().TextLines.Single().Text);
+            double top = layout.Pages[1].Height - child.Y - child.Height;
+            double bottom = layout.Pages[1].Height - child.Y;
+            double wordBottom = rule == "exact" ? 357.3d : 357.8d;
+            TestAssert.True(Math.Abs(top - 57.2d) < .75d && Math.Abs(bottom - wordBottom) < .75d &&
+                child.Y >= right.Y - .001d && child.Y + child.Height <= right.Y + right.Height + .001d,
+                $"The complete {rule} child must occupy the measured continuation frame (actual {top}–{bottom}pt from page top).");
+            var under = right.TextLines.Single();
+            TestAssert.Equal("under", under.Text);
+            var after = layout.Pages[1].Items.OfType<DocxTextLineLayout>().Single(line => line.Text == "after");
+            TestAssert.True(under.BaselineY < child.Y && under.BaselineY > continuation.Y && after.BaselineY < continuation.Y,
+                "The right-cell text follows the whole bordered child before the outer table ends.");
+            if (rule == "exact")
+                TestAssert.True(Math.Abs(layout.Pages[1].Height - under.BaselineY - 365.2d) < .75d,
+                    "The right cell's next baseline follows the complete 300pt child, including the terminal edge.");
+        }
+
+        XElement Paragraph(string? label, int? line = null)
+        {
+            XElement result = WordTablePaginationProbeParagraph(label is null ? [] : [label], 16);
+            if (line is { } exact)
+            {
+                XElement spacing = result.Element(w + "pPr")!.Element(w + "spacing")!;
+                spacing.SetAttributeValue(w + "line", exact);
+                spacing.SetAttributeValue(w + "lineRule", "exact");
+            }
+            return result;
+        }
+
+        XElement Table(int[] widths, XElement row) => new(w + "tbl",
+            new XElement(w + "tblPr", new XElement(w + "tblW", new XAttribute(w + "w", widths.Sum()), new XAttribute(w + "type", "dxa")),
+                WordTablePaginationProbeBorders(), new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed")),
+                new XElement(w + "tblCellMar", new[] { "top", "left", "bottom", "right" }.Select(side => new XElement(w + side,
+                    new XAttribute(w + "w", side is "left" or "right" ? 108 : 0), new XAttribute(w + "type", "dxa"))))),
+            new XElement(w + "tblGrid", widths.Select(width => new XElement(w + "gridCol", new XAttribute(w + "w", width)))), row);
+    }
+
     private static XElement WordTablePaginationProbeParagraph(string[] textLines, int fontHalfPoints = 20)
     {
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
@@ -1600,14 +1672,11 @@ internal static class DocxTablesLayoutTests
     private static DocxLayout LayoutWordTablePaginationProbe(IEnumerable<XElement> preceding, int columns, params XElement[] rows)
     {
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
-        var borderNames = new[] { "top", "left", "bottom", "right", "insideH", "insideV" };
         var source = new XElement(w + "document", new XElement(w + "body",
             preceding,
             new XElement(w + "tbl",
                 new XElement(w + "tblPr", new XElement(w + "tblW", new XAttribute(w + "w", 9600), new XAttribute(w + "type", "dxa")),
-                    new XElement(w + "tblBorders", borderNames.Select(side =>
-                        new XElement(w + side, new XAttribute(w + "val", "single"), new XAttribute(w + "sz", 4),
-                            new XAttribute(w + "space", 0), new XAttribute(w + "color", "000000"))))),
+                    WordTablePaginationProbeBorders()),
                 new XElement(w + "tblGrid", Enumerable.Repeat(9600 / columns, columns).Select(width =>
                     new XElement(w + "gridCol", new XAttribute(w + "w", width)))),
                 rows),
@@ -1617,6 +1686,19 @@ internal static class DocxTablesLayoutTests
                     new XAttribute(w + "orient", "landscape")),
                 new XElement(w + "pgMar", new[] { "top", "bottom", "left", "right" }.Select(side => new XAttribute(w + side, 1134)),
                     new XAttribute(w + "header", 709), new XAttribute(w + "footer", 709), new XAttribute(w + "gutter", 0)))));
+        return LayoutWordTablePaginationProbe(source);
+    }
+
+    private static XElement WordTablePaginationProbeBorders()
+    {
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        return new XElement(w + "tblBorders", new[] { "top", "left", "bottom", "right", "insideH", "insideV" }.Select(side =>
+            new XElement(w + side, new XAttribute(w + "val", "single"), new XAttribute(w + "sz", 4),
+                new XAttribute(w + "space", 0), new XAttribute(w + "color", "000000"))));
+    }
+
+    private static DocxLayout LayoutWordTablePaginationProbe(XElement source)
+    {
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>",

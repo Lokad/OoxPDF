@@ -1116,7 +1116,7 @@ internal sealed partial class DocxLayoutEngine
                                 sourceBlock++;
                                 sourceParagraph++;
                             }
-                            if (sourceBlock >= sourceBlocks.Count || sourceBlocks[sourceBlock] is not DocxTableElement) return false;
+                            if (sourceBlock >= sourceBlocks.Count || sourceBlocks[sourceBlock] is not DocxTableElement childTable) return false;
                             int? precedingParagraph = null;
                             if (sourceBlock > 0 && sourceBlocks[sourceBlock - 1] is DocxParagraphElement
                                 { Paragraph.EffectiveProperties.KeepRules.KeepNext: true })
@@ -1131,8 +1131,12 @@ internal sealed partial class DocxLayoutEngine
                             int? followingParagraph = sourceBlock < sourceBlocks.Count && sourceBlocks[sourceBlock] is DocxParagraphElement
                                 ? sourceParagraph : null;
                             int firstRow = nextRow;
+                            // A lone declared-height row already reserves its solid edges.
+                            // Reuse that extent at the boundary with following prose.
+                            bool useMeasuredEdges = followingParagraph.HasValue && childTable.Table.Rows is [var declaredRow] &&
+                                HasPositiveDeclaredRowHeight(declaredRow);
                             if (!TryMeasureChildRows(cell.NestedRows, ref nextRow, cellBottom, cellTop,
-                                out double bottom, out double top)) return false;
+                                out double bottom, out double top, shareRowEdges: useMeasuredEdges)) return false;
                             double childCapacity = pageHeight - topInsets[cellIndex] - finalBottomInset;
                             if (top - bottom <= childCapacity + .001d)
                             {
