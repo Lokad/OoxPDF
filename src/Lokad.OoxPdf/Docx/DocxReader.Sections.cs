@@ -201,6 +201,9 @@ internal sealed partial class DocxReader
                 SourceTextOffsetInRun = position.Offset,
                 SourceOrderInRun = position.Order,
                 Revisions = RevisionList(revision),
+                UsesTextBoxShapeAutoFit = shapeOwner is not null &&
+                    textBoxContent.Parent?.Parent == shapeOwner &&
+                    UsesTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties, inline: true),
                 BackingFill = ReadTextBoxBacking(textBoxContent, styles.RunThemeColors),
                 BackingPicture = backingPicture is { Opacity: > 0d } ? backingPicture : null,
                 BodyElements = ReadRelatedStoryBodyElements(

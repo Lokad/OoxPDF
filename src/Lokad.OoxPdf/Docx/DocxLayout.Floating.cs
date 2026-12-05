@@ -1134,7 +1134,8 @@ internal sealed partial class DocxLayoutEngine
         }
 
         var (insetLeft, insetTop, insetRight, insetBottom) = ResolveTextBoxContentInsets(textBox);
-        double boxWidth = Math.Min(width, fileWidth * paragraphSpacingScale);
+        double savedWidth = fileWidth * paragraphSpacingScale;
+        double boxWidth = Math.Min(width, savedWidth);
         double contentWidth = Math.Max(1d, boxWidth - (insetLeft + insetRight) * paragraphSpacingScale);
         var story = new DocxRelatedStory(
             DocxRelatedStoryKind.TextBox,
@@ -1165,11 +1166,15 @@ internal sealed partial class DocxLayoutEngine
         };
         double contentX = boxX + insetLeft * paragraphSpacingScale;
         double contentTop = boxTop - insetTop * paragraphSpacingScale;
-        // The existing growth path keeps the declared extent as a floor.
-        // Children start below the top inset; their outer frame also owns the
-        // bottom inset, rather than clipping its final source rows.
-        double boxHeight = Math.Max(fileHeight * paragraphSpacingScale,
-            storyLayout.ContentHeight + (insetTop + insetBottom) * paragraphSpacingScale);
+        double fittedHeight = storyLayout.ContentHeight + (insetTop + insetBottom) * paragraphSpacingScale;
+        // Fit explicit Shape AutoFit boxes in normal flow before page admission.
+        // A complete prose measurement at the saved width owns both insets.
+        bool useFittedHeight = textBox.UsesTextBoxShapeAutoFit && boxWidth == savedWidth &&
+            double.IsFinite(fittedHeight) && fittedHeight > 0d &&
+            storyLayout.TextLines.Count != 0 && storyLayout.HasResolvedCounterInputs &&
+            textBox.BackingPicture is null && textBox.BodyElements.All(IsProseParagraph);
+        double boxHeight = useFittedHeight ? fittedHeight :
+            Math.Max(fileHeight * paragraphSpacingScale, fittedHeight);
         return new DocxInlineTextBoxLayout(
             textBox,
             boxX,
@@ -1184,6 +1189,15 @@ internal sealed partial class DocxLayoutEngine
             sourceBlockIndex,
             SourceParagraphIndex: sourceParagraphIndex,
             Story: null) { PrintScale = paragraphSpacingScale };
+
+        bool IsProseParagraph(DocxBodyElement element)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return element is DocxParagraphElement
+            {
+                Paragraph: { Images.Count: 0, InlineTextBoxes.Count: 0, DrawingOwners.Count: 0, Equations.Count: 0 }
+            };
+        }
     }
     private static bool TryReadInlineBoxExtent(DocxInlineTextBox box, out double width, out double height)
     {

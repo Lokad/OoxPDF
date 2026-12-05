@@ -541,7 +541,7 @@ internal sealed partial class DocxReader
             SourcePartName = sourcePartName,
             Revisions = RevisionList(revision),
             TextBoxBodyElements = textBoxBodyElements,
-            UsesTextBoxShapeAutoFit = UsesFloatingTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties),
+            UsesTextBoxShapeAutoFit = UsesTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties, inline: false),
             TextBoxBackingFill = ReadTextBoxBacking(textBoxContent, styles.RunThemeColors)
         };
 
@@ -581,16 +581,23 @@ internal sealed partial class DocxReader
             ? (OoxUnits.EmuToPoints(x), OoxUnits.EmuToPoints(y)) : null;
     }
 
-    private static bool UsesFloatingTextBoxShapeAutoFit(XElement? content, XElement? bodyProperties)
+    private static bool UsesTextBoxShapeAutoFit(XElement? content, XElement? bodyProperties, bool inline)
     {
         XElement? shape = ReadTextBoxShapeProperties(content);
         if (shape is null || bodyProperties is null || bodyProperties.Parent != shape.Parent ||
             bodyProperties.Element(DrawingNamespace + "spAutoFit") is null ||
             bodyProperties.Element(DrawingNamespace + "noAutofit") is not null ||
             bodyProperties.Element(DrawingNamespace + "normAutofit") is not null ||
-            OoxXml.ReadDrawingShapePreset(shape) != "rect" ||
-            AttributeToken("vert") is not (null or "horz") || AttributeToken("anchor") is not (null or "t") ||
+            AttributeToken("vert") is not (null or "horz") ||
             AttributeToken("wrap") is not (null or "square") || AttributeToken("numCol") is not (null or "1"))
+            return false;
+
+        string? preset = OoxXml.ReadDrawingShapePreset(shape);
+        string? anchor = AttributeToken("anchor");
+        if (inline
+            ? preset is not ("rect" or "roundRect") || anchor is not (null or "t" or "ctr") ||
+                OoxXml.ParseOptionalBool(bodyProperties, "anchorCtr")
+            : preset != "rect" || anchor is not (null or "t"))
             return false;
 
         XElement? transform = shape.Element(DrawingNamespace + "xfrm");
