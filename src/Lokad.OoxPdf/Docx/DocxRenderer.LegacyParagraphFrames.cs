@@ -1,4 +1,3 @@
-using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Docx;
@@ -125,9 +124,7 @@ internal sealed partial class DocxRenderer
             drawing.ExtentWidthPoints!.Value, drawing.ExtentHeightPoints!.Value, context, page.Height);
         PdfRectangle clip = ResolveWrittenRectangle(paintFrame.Clip);
         double clipRight = clip.X + clip.Width, clipTop = clip.Y + clip.Height;
-        // Word's page-relative frame keeps its clip when a leading glyph extends
-        // slightly past the edge. Allow one source unit for ink anchored inside it.
-        double leftOverhang = drawing.Drawing.VerticalRelativeFromValue == "page" ? OoxUnits.TwipsToPoints(1) : 0d;
+        bool allowsLeadingBearing = drawing.Drawing.VerticalRelativeFromValue == "page";
         bool useWordCompatible = UsesWordCompatibleAllMarkupTextProfile(context);
         foreach (var source in drawing.TextBoxLayout!.TextLines)
         {
@@ -144,10 +141,17 @@ internal sealed partial class DocxRenderer
                 // the measured advance. Probe the actual PDF glyph placements.
                 var plan = DocxTextEmissionPlanner.CreateForEmissionSegment(segment);
                 bool clipped = false;
-                var observe = ObserveGlyphInk(embedded, segment, plan, token, (paint, originX) => clipped =
-                    paint is not { } ink || ink.X + ink.Width > clipRight || ink.Y < clip.Y || ink.Y + ink.Height > clipTop ||
-                    ink.X < clip.X && (ink.X < clip.X - leftOverhang || originX < clip.X || originX >= clipRight ||
-                        ink.X + ink.Width / 2d <= clip.X));
+                var observe = ObserveGlyphInk(embedded, segment, plan, token, (paint, originX, glyph) =>
+                {
+                    if (paint is not { } ink || ink.X + ink.Width > clipRight || ink.Y < clip.Y || ink.Y + ink.Height > clipTop)
+                        return clipped = true;
+                    if (ink.X >= clip.X) return false;
+                    // Word retains the frame and clips leading ink. The glyph's
+                    // advance cell and the greater part of its ink bounds must fit.
+                    double advance = embedded.GetPdfAdvanceWidth(glyph) * WrittenPoint(plan.PdfFontSize) / 1000d;
+                    return clipped = !allowsLeadingBearing || originX < clip.X || advance <= 0d ||
+                        originX + advance > clipRight || ink.X + ink.Width / 2d <= clip.X;
+                });
                 embedded.EncodeGlyphText(SubstituteUncoveredGlyphs(embedded, segment.Text), plan.PositioningCharacterSpacing,
                     plan.PdfFontSize, forcePositioningArray: true, kerningEnabled: plan.PairKerningEnabled,
                     nominalAdvanceFontSize: plan.NominalAdvanceFontSize, stopObservingGlyphs: observe);

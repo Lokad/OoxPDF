@@ -1574,10 +1574,13 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(plain.Content, Render(Group("malformed") + body).Single().Content);
             TestAssert.Equal(plain.Content, Render(Group("1", height: 40) + body).Single().Content);
             TestAssert.Equal(plain.Content, Render(Group("1", rule: "auto") + body).Single().Content);
-            // DejaVu Sans T overhangs the clip by less than a twip. Its J has
-            // a much larger negative bearing and must stay in the safe flow.
-            PdfPage largeBearing = Render(Paragraph("JFrameFirst") + Paragraph("FrameLast") + body).Single();
-            TestAssert.Equal(largeBearing.Content, Render(Group("1", first: "JFrameFirst") + body).Single().Content);
+            PdfPage[] largeBearing = Render(Group("1", first: "JordanFirst") + body);
+            TestAssert.True(largeBearing.Single().Content.Contains(clip, StringComparison.Ordinal),
+                "A left bearing with visible glyph ink and a fitting advance must keep the authored viewport.");
+            TestAssert.Equal(first.X, FindLabel(largeBearing, "JordanFirst").X);
+            const string outsideInk = "\u0301FrameFirst";
+            PdfPage outside = Render(Paragraph(outsideInk) + Paragraph("FrameLast") + body).Single();
+            TestAssert.Equal(outside.Content, Render(Group("1", first: outsideInk) + body).Single().Content);
 
             PdfPage[] Render(string source) => RenderFrameBody(source, 15840, resolver, mode, geometry);
         }

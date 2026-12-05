@@ -410,7 +410,7 @@ internal sealed partial class PdfEmbeddedFont
         return TryGetCid(originalGlyph, out cid);
     }
 
-    private int GetPdfAdvanceWidth(ushort glyph) => (int)Math.Round(Font.GetAdvanceWidth(glyph) * 1000d / Font.UnitsPerEm);
+    internal int GetPdfAdvanceWidth(ushort glyph) => (int)Math.Round(Font.GetAdvanceWidth(glyph) * 1000d / Font.UnitsPerEm);
 
     public (string? Operand, bool IsPositioned) EncodeGlyphText(string text, double characterSpacingPoints, double fontSize,
         bool forcePositioningArray, bool kerningEnabled, double? nominalAdvanceFontSize = null,

@@ -412,7 +412,7 @@ internal sealed partial class DocxRenderer
             if (HasOffPageGlyph || segment.IsTerminalLineSpace || WrittenPoint(plan.PdfFontSize) <= 0d ||
                 embedded.Font.UnitsPerEm == 0) return null;
 
-            return ObserveGlyphInk(embedded, segment, plan, token, (paint, _) => HasOffPageGlyph =
+            return ObserveGlyphInk(embedded, segment, plan, token, (paint, _, _) => HasOffPageGlyph =
                 paint is { } bounds && IsPaintWhollyOutsidePaperHorizontally(bounds, cell, page));
         }
     }
