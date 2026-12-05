@@ -2170,12 +2170,23 @@ internal sealed partial class DocxReader
         ReadOnlySpan<char> operandAndSwitch = ReadSpacedFieldArgument(instruction, "REF");
         if (operandAndSwitch.IsEmpty)
             operandAndSwitch = ReadSpacedFieldArgument(instruction, "PAGEREF");
-        // The character-format switch can sit on either side of the link switch.
-        // The saved result runs already supply the paint used by this reader.
-        bool trailingResultFormatting = RemoveResultFormatting(ref operandAndSwitch);
-        if (!RemoveTrailingToken(ref operandAndSwitch, @"\h")) return null;
-        if (!trailingResultFormatting) RemoveResultFormatting(ref operandAndSwitch);
-        return ReadFieldBookmarkOperand(operandAndSwitch);
+        // Position and character formatting affect the saved display text.
+        // Only the hyperlink switch requests a link to the bookmark.
+        bool hasLink = false;
+        bool hasPosition = false;
+        bool hasCharacterFormat = false;
+        while (!operandAndSwitch.IsEmpty)
+        {
+            if (!hasLink && RemoveTrailingToken(ref operandAndSwitch, @"\h"))
+                hasLink = true;
+            else if (!hasPosition && RemoveTrailingToken(ref operandAndSwitch, @"\p"))
+                hasPosition = true;
+            else if (!hasCharacterFormat && RemoveResultFormatting(ref operandAndSwitch))
+                hasCharacterFormat = true;
+            else
+                break;
+        }
+        return hasLink ? ReadFieldBookmarkOperand(operandAndSwitch) : null;
 
         static bool RemoveResultFormatting(ref ReadOnlySpan<char> argument)
         {

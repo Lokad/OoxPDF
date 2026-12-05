@@ -511,6 +511,35 @@ internal static class DocxFieldInstructionTests
         TestAssert.Equal(0, plainComplexPageRef.Page.Annotations.Count);
         AssertSamePaint(plainComplexPageRef, plainPageRef);
 
+        const string savedPosition = "above";
+        var plainPosition = Render(ordinaryCode, savedResult: savedPosition);
+        var directPosition = Render(ordinaryCode, existingAnchor: north, savedResult: savedPosition);
+        var expectedPositionLink = directPosition.Page.Annotations.Single();
+        TestAssert.True(expectedPositionLink.Destination is { PageIndex: 0 },
+            "The direct control links the saved position text to the source bookmark on page 1.");
+        TestAssert.Contains(savedPosition, DocxPageFootnoteNumberingTests.DecodeText(plainPosition.Page));
+        TestAssert.Equal("ratetimeratetime", ReadMath(plainPosition.Page));
+        AssertSamePaint(directPosition, plainPosition);
+        foreach (string opcode in new[] { "REF", "PAGEREF" })
+        {
+            string instruction = $" {opcode} {north} ";
+            var simplePosition = Render(instruction + @"\h \p ", savedResult: savedPosition);
+            var complexPosition = Render(instruction + @"\P \H ", complex: true, savedResult: savedPosition);
+            foreach (var linked in new[] { simplePosition, complexPosition })
+            {
+                TestAssert.Equal(expectedPositionLink, linked.Page.Annotations.Single());
+                AssertSamePaint(linked, plainPosition);
+            }
+
+            var noLinkSwitch = Render(instruction + @"\p ", savedResult: savedPosition);
+            var duplicatePositionSwitch = Render(instruction + @"\p \h \P ", complex: true, savedResult: savedPosition);
+            foreach (var fallback in new[] { noLinkSwitch, duplicatePositionSwitch })
+            {
+                TestAssert.Equal(0, fallback.Page.Annotations.Count);
+                AssertSamePaint(fallback, plainPosition);
+            }
+        }
+
         static string ReadMath(PdfPage page) => string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
                 usePageCoordinates: true, honorActualText: false,
                 fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal)).Select(show => show.Text))
