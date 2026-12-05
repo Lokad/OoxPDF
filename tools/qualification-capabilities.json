@@ -17802,6 +17802,7 @@
     "DocxTableLayoutStageCarriesVerticalMergeOwnerAcrossPages",
     "DocxTableRendererDoesNotDrawRowEdgeBordersAtSplitFragmentBoundaries",
     "DocxTableLayoutStageKeepsInlineImagesInSplitRowFragments",
+    "DocxOversizedPictureLinesPaginateWithWidowControl",
     "DocxReviewTableWidowBoundaryChecksEveryCell",
     "DocxReviewTableFragmentsPreserveAllWordsWithExplicitWidowControl",
     "DocxReviewTablePaginationHonorsExplicitKeepAndWidowRules",

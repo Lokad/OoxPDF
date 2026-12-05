@@ -1857,6 +1857,123 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxOversizedPictureLinesPaginateWithWidowControl()
+    {
+        const double pictureWidth = 200d;
+        const double pictureX = 174.83d;
+        const double topMargin = 70.85d;
+        const double bottomMargin = 56.7d;
+        const double tolerance = 0.02d;
+        var seed = CreateDocument();
+        var parts = ReadParts(seed);
+        File.Delete(seed);
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement body = document.Descendants(w + "body").Single();
+        XElement section = body.Element(w + "sectPr")!;
+        XElement graphic = new(body.Descendants(a + "graphic").Single());
+        section.Element(w + "pgSz")!.ReplaceAttributes(new XAttribute(w + "w", 11906), new XAttribute(w + "h", 16838));
+        var margins = section.Element(w + "pgMar")!;
+        foreach (string edge in new[] { "top", "left", "right" })
+            margins.SetAttributeValue(w + edge, 1417);
+        margins.SetAttributeValue(w + "bottom", 1134);
+        margins.SetAttributeValue(w + "header", 708);
+        margins.SetAttributeValue(w + "footer", 708);
+
+        XNamespace rel = "http://schemas.openxmlformats.org/package/2006/relationships";
+        XNamespace ct = "http://schemas.openxmlformats.org/package/2006/content-types";
+        AddPartElement("word/_rels/document.xml.rels", new XElement(rel + "Relationship",
+            new XAttribute("Id", "rIdSettings"), new XAttribute("Target", "settings.xml"),
+            new XAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings")));
+        AddPartElement("[Content_Types].xml", new XElement(ct + "Override", new XAttribute("PartName", "/word/settings.xml"),
+            new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml")));
+        parts["word/settings.xml"] = TestFixtures.Utf8(new XElement(w + "settings", new XElement(w + "compat",
+            new XElement(w + "compatSetting", new XAttribute(w + "name", "compatibilityMode"),
+                new XAttribute(w + "uri", "http://schemas.microsoft.com/office/word"), new XAttribute(w + "val", 15))))
+            .ToString(SaveOptions.DisableFormatting));
+
+        var resolver = new EmptyProgramResolver();
+        foreach (var (suffix, expected, widow) in new (int[], int[][], bool)[]
+        {
+            ([400, 400], [[600], [400], [400]], false),
+            ([400, 400], [[600], [400], [400]], true),
+            ([400, 400, 50], [[600], [400], [400, 50]], false),
+            ([400, 400, 50], [[600], [400], [400, 50]], true),
+            ([200, 200, 200, 200], [[600], [200, 200], [200, 200]], true)
+        })
+        {
+            XElement Paragraph(int[] heights, int firstId) => new(w + "p",
+                new XElement(w + "pPr", new XElement(w + "widowControl", new XAttribute(w + "val", widow ? 1 : 0)),
+                    new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
+                        new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", "auto"))),
+                heights.Select((height, index) => new XElement(w + "r", new XElement(w + "drawing",
+                    new XElement(wp + "inline",
+                        new XElement(wp + "extent", new XAttribute("cx", pictureWidth * 12700), new XAttribute("cy", height * 12700)),
+                        new XElement(wp + "docPr", new XAttribute("id", firstId + index), new XAttribute("name", "Row picture")),
+                        new XElement(graphic))))));
+
+            var table = new XElement(w + "tbl",
+                new XElement(w + "tblPr", Width("tblW", 9040), new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed"))),
+                new XElement(w + "tblGrid", new[] { 2070, 4900, 2070 }
+                    .Select(width => new XElement(w + "gridCol", new XAttribute(w + "w", width)))),
+                new XElement(w + "tr", Cell(2070, new XElement(w + "p")),
+                    Cell(4900, Paragraph([600], 1), Paragraph(suffix, 2)), Cell(2070, new XElement(w + "p"))));
+            body.ReplaceNodes(table, section);
+            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+            string input = TestFixtures.WriteTempPackage(".docx", parts);
+            try
+            {
+                foreach (var (mode, geometry) in Views())
+                {
+                    var diagnostics = new List<OoxPdfDiagnostic>();
+                    var pages = Render(input, resolver, mode, geometry, diagnostics.Add);
+                    string context = $"widow={widow}, pictures={string.Join(",", suffix)}, {mode}/{geometry}";
+                    TestAssert.True(pages.Length == expected.Length,
+                        $"Picture lines should occupy {expected.Length} physical pages, saw {pages.Length}. {context}");
+                    TestAssert.True(diagnostics.Count == 0,
+                        $"All pictures should render without warnings. {context}: {string.Join(", ", diagnostics.Select(d => d.Id))}");
+                    for (int pageIndex = 0; pageIndex < pages.Length; pageIndex++)
+                    {
+                        PdfPage page = pages[pageIndex];
+                        var operations = page.Images.Select(image => "/" + image.ResourceName + " Do").ToHashSet(StringComparer.Ordinal);
+                        var pictures = DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+                            .Where(frame => operations.Contains(frame.Block)).ToArray();
+                        TestAssert.Equal(expected[pageIndex].Length, pictures.Length);
+                        double top = page.Height - topMargin;
+                        for (int index = 0; index < pictures.Length; index++)
+                        {
+                            var (matrix, clip) = (pictures[index].Transform, pictures[index].Clip);
+                            double height = expected[pageIndex][index];
+                            double bottom = top - height;
+                            TestAssert.True(Math.Abs(matrix.M11 - pictureWidth) < tolerance && Math.Abs(matrix.M22 - height) < tolerance &&
+                                Math.Abs(matrix.M31 - pictureX) < tolerance && Math.Abs(matrix.M32 - bottom) < tolerance,
+                                $"Page {pageIndex + 1} image {index + 1} must paint at its assigned size and position. {context}");
+                            TestAssert.True(clip.X <= pictureX + tolerance && clip.Y <= bottom + tolerance &&
+                                clip.X + clip.Width >= pictureX + pictureWidth - tolerance && clip.Y + clip.Height >= top - tolerance &&
+                                bottom >= bottomMargin - tolerance,
+                                $"Page {pageIndex + 1} image {index + 1} must fit inside the physical page and the cell clip. {context}");
+                            top = bottom;
+                        }
+                    }
+                }
+            }
+            finally { File.Delete(input); }
+        }
+
+        XElement Width(string name, int width) =>
+            new(w + name, new XAttribute(w + "w", width), new XAttribute(w + "type", "dxa"));
+        XElement Cell(int width, params XElement[] paragraphs) =>
+            new(w + "tc", new XElement(w + "tcPr", Width("tcW", width)), paragraphs);
+        void AddPartElement(string name, XElement item)
+        {
+            var xml = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts[name]));
+            xml.Add(item);
+            parts[name] = TestFixtures.Utf8(xml.ToString(SaveOptions.DisableFormatting));
+        }
+    }
+
     public static void DocxScaledCellPicturesStayWithTheFirstFragmentWhenTheirLineMoves()
     {
         const string uri = "https://example.invalid/split-cell-picture";

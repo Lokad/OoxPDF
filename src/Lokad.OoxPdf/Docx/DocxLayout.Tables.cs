@@ -850,7 +850,7 @@ internal sealed partial class DocxLayoutEngine
 
             int ResolveKeepBoundary(IReadOnlyList<DocxParagraph> paragraphs, IReadOnlyList<DocxTextLineLayout> lines,
                 int first, int end, double? maximumContentHeight = null, IReadOnlySet<int>? keepsToChildren = null,
-                bool naturalNestedRow = false)
+                bool naturalNestedRow = false, int? firstParagraphOnFreshPage = null)
             {
                 // Work backwards so moving a target also reconsiders its kept
                 // predecessor. Stop at a legal source boundary, not a partial
@@ -867,10 +867,13 @@ internal sealed partial class DocxLayoutEngine
                     if (after != 0)
                     {
                         bool widow = !naturalNestedRow && UsesCellWidowControl(rules);
+                        bool startsFresh = firstParagraphOnFreshPage == index;
+                        bool keepsOrphan = widow && before == 1 && !startsFresh;
+                        bool keepsWidow = widow && after == 1 && (!startsFresh || before > 2);
                         if (RequiresAtomicParagraphKeep(rules, group.Select(item => item.Line), maximumContentHeight) ||
-                            widow && (before == 1 || before == 2 && after == 1))
+                            keepsOrphan || keepsWidow && before == 2)
                             end = Math.Max(first, group.First().Index);
-                        else if (widow && after == 1)
+                        else if (keepsWidow)
                             end = group.Last().Index - 1;
                     }
                     if (after == 0 && KeepsNextParagraph(paragraphs, index, keepsToChildren) &&
@@ -1202,8 +1205,15 @@ internal sealed partial class DocxLayoutEngine
                         double emptyContentHeight = emptyFrameHeight - topInsets[cellIndex];
                         int firstLine = bands[first].FirstLine;
                         int endLine = end == bands.Count ? sourceLines.Count : bands[end].FirstLine;
+                        // Word permits progress when moving the opening
+                        // paragraph would retry the same split on another page.
+                        // Earlier cell or body content can justify moving it.
+                        int? firstParagraphOnFreshPage = !row.CantSplit && sourceColumnCount == 1 &&
+                            (result.Count > 0 || !frameContainsNonHeadingContent) && bands[first].LineCount > 0
+                            ? bands[first].Paragraph : null;
                         int keptEnd = ResolveKeepBoundary(sourceParagraphs, sourceLines, firstLine, endLine, emptyContentHeight,
-                            keepsToChildren?[cellIndex], naturalNestedRow: nestedText is not null);
+                            keepsToChildren?[cellIndex], naturalNestedRow: nestedText is not null,
+                            firstParagraphOnFreshPage: firstParagraphOnFreshPage);
                         double ownedTop = continuingBoxTops[cellIndex] ?? bands[first].Top;
                         double? insideBoxCut = null;
                         if (keptEnd != endLine)
