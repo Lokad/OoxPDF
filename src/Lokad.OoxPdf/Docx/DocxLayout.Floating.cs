@@ -494,6 +494,7 @@ internal sealed partial class DocxLayoutEngine
         var drawings = document.FloatingDrawings;
         var layouts = new DocxFloatingDrawingLayout[drawings.Count];
         IReadOnlyDictionary<int, DocxLayoutSourceBlockBounds>? sourceBlocks = null;
+        Dictionary<int, IReadOnlyDictionary<int, DocxLayoutSourceBlockBounds>>? continuationBlocks = null;
         Dictionary<DocxParagraphDrawingOwner, DocxMeasuredCellAnchor>? cellAnchors = null;
         Dictionary<DocxDrawingTextSource, DocxDrawingTextFrame>? textFrames = null;
         Dictionary<DocxTableCellLayout, PdfRectangle?>? cellContentBounds = null;
@@ -517,18 +518,41 @@ internal sealed partial class DocxLayoutEngine
             }
             DocxDrawingTextFrame? textFrame = null;
             bool cellWrapPicture = cellAnchor is not null && IsCellWrapPicture(drawing);
-            if (drawing.NeedsSourcePosition &&
+            bool usesTextReference = drawing.NeedsSourcePosition &&
                 (drawing.WrapKind == DocxFloatingWrapKind.None ||
                  drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom && (drawing.ParagraphOwner is null || cellWrapPicture) ||
                  drawing.SquareWrapSide is not null && drawing.Image is not null && drawing.TextBoxBodyElements.Count == 0 &&
-                     drawing.HasBodyParagraphOwner(document.BodyElements)) &&
-                drawing.TextSource is { } source)
+                     drawing.HasBodyParagraphOwner(document.BodyElements));
+            DocxLayoutSourceBlockBounds? continuationBlock = null;
+            // A source token without a line/character reference is retained for
+            // eligible terminal body pictures. Use it only for an already placed
+            // continuation, without making the line itself the vertical basis.
+            bool usesContinuationParagraph = !drawing.NeedsSourcePosition && drawing.Image is not null &&
+                drawing.SquareWrapSide is not null && drawing.TextBoxBodyElements.Count == 0 &&
+                string.Equals(drawing.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase) &&
+                drawing.HasBodyParagraphOwner(document.BodyElements) && sourceBlock is { } paragraphBounds &&
+                paragraphBounds.FirstPageIndex < paragraphBounds.LastPageIndex;
+            if (drawing.TextSource is { } source && (usesTextReference || usesContinuationParagraph))
             {
                 textFrames ??= IndexDrawingTextFrames(pages, cancellationToken);
-                if (textFrames.TryGetValue(source, out var frame) &&
-                    (frame.PageIndex == sourceBlock?.FirstPageIndex ||
-                     !string.Equals(drawing.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase)))
-                    textFrame = frame;
+                if (textFrames.TryGetValue(source, out var frame))
+                {
+                    if (usesTextReference && (frame.PageIndex == sourceBlock?.FirstPageIndex ||
+                        !string.Equals(drawing.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase)))
+                        textFrame = frame;
+                    if (usesContinuationParagraph && sourceBlock is { } first && frame.PageIndex > first.FirstPageIndex &&
+                        (drawing.LayoutBlockIndex ?? drawing.SourceBlockIndex) is { } ownerBlock && frame.Line.SourceBlockIndex == ownerBlock)
+                    {
+                        continuationBlocks ??= new();
+                        if (!continuationBlocks.TryGetValue(frame.PageIndex, out var blocks))
+                        {
+                            blocks = BuildSourceBlockIndex(pages, cancellationToken, frame.PageIndex);
+                            continuationBlocks.Add(frame.PageIndex, blocks);
+                        }
+                        if (blocks.TryGetValue(ownerBlock, out var continuation) && continuation.FirstColumnIndex == frame.ColumnIndex)
+                            continuationBlock = continuation;
+                    }
+                }
             }
 
             var applied = cellAnchor?.Cell.WrapClearance;
@@ -563,7 +587,7 @@ internal sealed partial class DocxLayoutEngine
                 }
                 else applied = null;
             }
-            int? anchorPageIndex = textFrame?.PageIndex ?? sourceBlock?.FirstPageIndex;
+            int? anchorPageIndex = textFrame?.PageIndex ?? continuationBlock?.FirstPageIndex ?? sourceBlock?.FirstPageIndex;
             DocxLayoutPage? anchorPage = anchorPageIndex is int index ? pages[index] : pages.FirstOrDefault();
             layouts[i] = CreateFloatingDrawingLayout(
                 drawing,
@@ -571,7 +595,7 @@ internal sealed partial class DocxLayoutEngine
                 sourceBlock?.FirstPageIndex,
                 sourceBlock?.LastPageIndex,
                 anchorPageIndex,
-                textFrame?.ColumnIndex ?? sourceBlock?.FirstColumnIndex,
+                textFrame?.ColumnIndex ?? continuationBlock?.FirstColumnIndex ?? sourceBlock?.FirstColumnIndex,
                 sourceBlock,
                 story: null,
                 pageCount: null,
@@ -582,7 +606,8 @@ internal sealed partial class DocxLayoutEngine
                 unscaledTextMeasurer: unscaledTextMeasurer,
                 mathEquations: mathEquations,
                 textFrame: textFrame,
-                bodyCellAnchor: cellAnchor);
+                bodyCellAnchor: cellAnchor,
+                paragraphReferenceBounds: continuationBlock);
 
             if (cellWrapPicture && textFrame is { } cellLine && cellAnchor is { } measured)
             {
@@ -1236,7 +1261,8 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         DocxDrawingTextFrame? textFrame = null,
         DocxRelatedStoryLayout? measuredTextBox = null,
-        DocxMeasuredCellAnchor? bodyCellAnchor = null)
+        DocxMeasuredCellAnchor? bodyCellAnchor = null,
+        DocxLayoutSourceBlockBounds? paragraphReferenceBounds = null)
     {
         var simplePosition = drawing.SimplePositionPoints;
         // Paragraph-opening anchors also work when the body line uses the
@@ -1264,7 +1290,8 @@ internal sealed partial class DocxLayoutEngine
             drawing.SquareWrapSide == "bothsides" && OoxBoolean.IsTrue(drawing.LayoutInCellValue) &&
             (drawing.BehindDocumentValue is null || OoxBoolean.IsOff(drawing.BehindDocumentValue)) && drawing.Image is null;
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
-            horizontalRelativeFrom, anchorPage, anchorPageIndex, textFrame?.ColumnIndex ?? sourceBlock?.FirstColumnIndex,
+            horizontalRelativeFrom, anchorPage, anchorPageIndex,
+            textFrame?.ColumnIndex ?? paragraphReferenceBounds?.FirstColumnIndex ?? sourceBlock?.FirstColumnIndex,
             hasCharacterOffset ? textFrame : null);
         bool usesCellContentEdge = false;
         if (isSquareCellShapeAutoFit && horizontalRelativeFrom == "column" && string.IsNullOrEmpty(horizontalAlign) &&
@@ -1285,7 +1312,7 @@ internal sealed partial class DocxLayoutEngine
             (drawing.VerticalOffsetValue is not null ||
                 DocxFloatingDrawing.IsSupportedTextRelativePercentageOffset(verticalRelativeFrom, drawing.VerticalOffsetFraction, horizontal: false));
         DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(
-            verticalRelativeFrom, anchorPage, anchorPageIndex, sourceBlock, hasLineOffset ? textFrame : null);
+            verticalRelativeFrom, anchorPage, anchorPageIndex, paragraphReferenceBounds ?? sourceBlock, hasLineOffset ? textFrame : null);
         if (usesCellContentEdge && string.Equals(verticalRelativeFrom, "paragraph", StringComparison.OrdinalIgnoreCase) &&
             string.IsNullOrEmpty(verticalAlign) && drawing.VerticalOffsetValue is not null && drawing.VerticalOffsetFraction is null &&
             bodyCellAnchor is { Cell.Cell.VerticalAlignment: DocxTableCellVerticalAlignment.Center,
@@ -1570,17 +1597,18 @@ internal sealed partial class DocxLayoutEngine
     // the block's span independently of the placement frame.
     private static IReadOnlyDictionary<int, DocxLayoutSourceBlockBounds> BuildSourceBlockIndex(
         IReadOnlyList<DocxLayoutPage> pages,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, int? continuationPageIndex = null)
     {
         var index = new Dictionary<int, DocxLayoutSourceBlockBounds>();
-        for (int pageIndex = 0; pageIndex < pages.Count; pageIndex++)
+        int end = continuationPageIndex is int selectedPage ? selectedPage + 1 : pages.Count;
+        for (int pageIndex = continuationPageIndex ?? 0; pageIndex < end; pageIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             DocxLayoutPage page = pages[pageIndex];
             foreach (DocxLayoutItem item in page.Items)
             {
                 if (item.GetSourceBlockIndex() is not { } sourceBlockIndex ||
-                    GetDrawingAnchorBounds(item) is not { } vertical)
+                    GetDrawingAnchorBounds(item, continuationPageIndex.HasValue) is not { } vertical)
                 {
                     continue;
                 }
@@ -1614,8 +1642,10 @@ internal sealed partial class DocxLayoutEngine
         return index;
     }
 
-    private static (double Y, double Height)? GetDrawingAnchorBounds(DocxLayoutItem item) => item switch
+    private static (double Y, double Height)? GetDrawingAnchorBounds(DocxLayoutItem item, bool continuation) => item switch
     {
+        DocxTextLineLayout { BodyLineBoxBaselineInsetPoints: { } inset } line when continuation => (line.BaselineY, inset),
+        _ when continuation => null,
         // Standalone equations publish a paragraph frame. Inline equation
         // fragments and inline boxes use their containing line's frame.
         DocxEquationLayout { FrameOriginOffsetX: not null } equation =>

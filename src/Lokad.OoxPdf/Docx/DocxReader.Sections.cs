@@ -272,7 +272,7 @@ internal sealed partial class DocxReader
                     positions[source] = (textOffset, order++);
                 else if (source.Name == WordprocessingDrawingNamespace + "anchor" &&
                     ReferenceEquals(source.Parent, child) && child.Name == WordprocessingNamespace + "drawing" &&
-                    ReferencesDrawingSourcePosition(source))
+                    RecordsDrawingSourcePosition(source))
                     positions[source] = (textOffset, order);
             }
             textOffset += ReadRunTextChild(child).Length;

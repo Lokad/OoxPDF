@@ -1082,6 +1082,79 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxTerminalSquarePictureUsesMeasuredParagraphContinuation()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement paragraph = document.Descendants(w + "p").Single();
+        XElement anchor = paragraph.Descendants(wp + "anchor").Single();
+        XElement drawingRun = paragraph.Element(w + "r")!;
+        anchor.SetAttributeValue("behindDoc", 1);
+        foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
+        anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 380 * 12700), new XAttribute("cy", 100 * 12700));
+        anchor.Element(wp + "positionH")!.ReplaceWith(Position("positionH", "margin", 0));
+        anchor.Element(wp + "positionV")!.ReplaceWith(Position("positionV", "paragraph", 80));
+        document.Descendants(w + "pgSz").Single().ReplaceAttributes(new XAttribute(w + "w", 10000), new XAttribute(w + "h", 10000));
+        foreach (string edge in new[] { "top", "right", "bottom", "left" })
+            document.Descendants(w + "pgMar").Single().SetAttributeValue(w + edge, 1200);
+
+        XElement prefixSpacing = new(w + "spacing", new XAttribute(w + "lineRule", "exact"), new XAttribute(w + "line", 6600));
+        paragraph.AddBeforeSelf(new XElement(w + "p", new XElement(w + "pPr", prefixSpacing)));
+        var textRun = new XElement(w + "r", new XElement(w + "rPr", new XElement(w + "sz", new XAttribute(w + "val", 24))));
+        for (int line = 1; line <= 5; line++)
+        {
+            if (line > 1) textRun.Add(new XElement(w + "br"));
+            textRun.Add(new XElement(w + "t", $"Anchor line {line}"));
+        }
+        drawingRun.AddBeforeSelf(new XElement(w + "pPr", new XElement(w + "spacing",
+            new XAttribute(w + "lineRule", "exact"), new XAttribute(w + "line", 276))), textRun);
+        paragraph.AddAfterSelf(new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", "After anchor"))));
+
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var split = Paint(6600);
+            TestAssert.Equal(2, split.Length);
+            TestAssert.Equal(0, split[0].Images.Count);
+            string first = ReadPageText(split[0]);
+            string second = ReadPageText(split[1]);
+            TestAssert.Equal("Anchorline1Anchorline2Anchorline3", first);
+            TestAssert.Equal("Anchorline4Anchorline5Afteranchor", second);
+            CheckFrame(split[1], 260);
+
+            var fitting = Paint(1200);
+            TestAssert.Equal(1, fitting.Length);
+            CheckFrame(fitting[0], 192);
+
+            PdfPage[] Paint(int prefixHeight)
+            {
+                prefixSpacing.SetAttributeValue(w + "line", prefixHeight);
+                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var pages = Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry, diagnostics.Add);
+                TestAssert.True(diagnostics.All(item => item.Severity is not (OoxPdfSeverity.Warning or OoxPdfSeverity.Error)),
+                    "The matching square picture must keep its supported placement.");
+                return pages;
+            }
+        }
+
+        static string ReadPageText(PdfPage page) =>
+            string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page).Select(show => show.Text))
+                .Replace(" ", "", StringComparison.Ordinal);
+
+        static void CheckFrame(PdfPage page, double bottom)
+        {
+            var frame = PaintedFrame(page);
+            TestAssert.True(frame.SequenceEqual(new double[] { 380, 100, 60, bottom }),
+                $"The visible picture must use the paragraph fragment origin. Actual PDF frame: {string.Join(", ", frame)}.");
+        }
+
+        XElement Position(string axis, string reference, int offset) =>
+            new(wp + axis, new XAttribute("relativeFrom", reference), new XElement(wp + "posOffset", offset * 12700));
+    }
+
     public static void DocxLineRelativeSquarePictureRetainsPaintAndNavigation()
     {
         const string uri = "https://example.invalid/line-relative-square";
