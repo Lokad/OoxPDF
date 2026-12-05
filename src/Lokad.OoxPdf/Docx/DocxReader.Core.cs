@@ -462,18 +462,20 @@ internal sealed partial class DocxReader
     private static bool RecordsDrawingSourcePosition(XElement anchor) =>
         DocxFloatingDrawing.IsTextRelativeReference(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionH")), horizontal: true) ||
         DocxFloatingDrawing.IsTextRelativeReference(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionV")), horizontal: false) ||
-        IsTerminalBodySquarePicture(anchor);
+        IsBoundaryBodySquarePicture(anchor);
 
-    // A terminal, paragraph-relative square picture can belong to a measured
-    // continuation of an otherwise ordinary body paragraph.
-    private static bool IsTerminalBodySquarePicture(XElement anchor)
+    // Paragraph-relative square pictures at a direct body boundary retain
+    // source ownership for page admission and measured continuation.
+    private static bool IsBoundaryBodySquarePicture(XElement anchor)
     {
         XNamespace wp = WordprocessingDrawingNamespace;
         XNamespace w = WordprocessingNamespace;
         if (anchor.Parent is not { } drawing || drawing.Parent is not { } run || run.Parent is not { } paragraph ||
             drawing.Name != w + "drawing" || run.Name != w + "r" || paragraph.Name != w + "p") return false;
         return paragraph.Parent?.Name == w + "body" &&
-            paragraph.Elements().LastOrDefault() == run && run.Elements().LastOrDefault() == drawing &&
+            (paragraph.Elements().LastOrDefault() == run && run.Elements().LastOrDefault() == drawing ||
+                paragraph.Elements().FirstOrDefault(element => element.Name != w + "pPr") == run &&
+                run.Elements().FirstOrDefault(element => element.Name != w + "rPr") == drawing) &&
             string.Equals(ReadAnchorReferenceToken(anchor.Element(wp + "positionV")), "paragraph", StringComparison.OrdinalIgnoreCase) &&
             DocxFloatingWrapKindExtensions.ReadSquareWrapSide((string?)anchor.Element(wp + "wrapSquare")?.Attribute("wrapText")) is not null &&
             anchor.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData")?.Element(PictureNamespace + "pic") is not null;

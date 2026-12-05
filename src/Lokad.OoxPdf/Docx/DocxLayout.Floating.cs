@@ -525,10 +525,9 @@ internal sealed partial class DocxLayoutEngine
                  drawing.SquareWrapSide is not null && drawing.Image is not null && drawing.TextBoxBodyElements.Count == 0 &&
                      drawing.HasBodyParagraphOwner(document.BodyElements));
             DocxLayoutSourceBlockBounds? continuationBlock = null;
-            // A source token without a line/character reference is retained for
-            // eligible terminal body pictures. Use it only for an already placed
-            // continuation, without making the line itself the vertical basis.
-            bool usesContinuationParagraph = UsesTerminalParagraphSquarePicture(drawing, document.BodyElements) &&
+            // An ending boundary can take the measured continuation frame
+            // without making the source line itself the vertical basis.
+            bool usesContinuationParagraph = UsesParagraphSquarePicture(drawing, document.BodyElements) &&
                 sourceBlock is { } paragraphBounds &&
                 paragraphBounds.FirstPageIndex < paragraphBounds.LastPageIndex;
             if (drawing.TextSource is { } source && (usesTextReference || usesContinuationParagraph))
@@ -540,6 +539,8 @@ internal sealed partial class DocxLayoutEngine
                         !string.Equals(drawing.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase)))
                         textFrame = frame;
                     if (usesContinuationParagraph && sourceBlock is { } first && frame.PageIndex > first.FirstPageIndex &&
+                        (frame.Line.SourceParagraph?.DrawingTextPositions is not [{ IsParagraphStart: true } opening, ..] ||
+                            !ReferenceEquals(opening.Source, source)) &&
                         (drawing.LayoutBlockIndex ?? drawing.SourceBlockIndex) is { } ownerBlock && frame.Line.SourceBlockIndex == ownerBlock)
                     {
                         continuationBlocks ??= new();
@@ -1581,14 +1582,14 @@ internal sealed partial class DocxLayoutEngine
         };
     }
 
-    private static Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?> IndexTerminalParagraphPictures(
+    private static Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?> IndexParagraphSquarePictures(
         DocxDocument document, CancellationToken cancellationToken)
     {
         var index = new Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?>();
         foreach (var drawing in document.FloatingDrawings)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (drawing.TextSource is { } source && UsesTerminalParagraphSquarePicture(drawing, document.BodyElements) &&
+            if (drawing.TextSource is { } source && UsesParagraphSquarePicture(drawing, document.BodyElements) &&
                 !index.TryAdd(source, drawing))
                 index[source] = null;
         }
@@ -1621,7 +1622,7 @@ internal sealed partial class DocxLayoutEngine
                 pageCount: null, textMeasurer: null, defaultTabStopPoints: 0d, paragraphSpacingScale: 1d, cancellationToken);
     }
 
-    private static bool UsesTerminalParagraphSquarePicture(DocxFloatingDrawing drawing, IReadOnlyList<DocxBodyElement> body) =>
+    private static bool UsesParagraphSquarePicture(DocxFloatingDrawing drawing, IReadOnlyList<DocxBodyElement> body) =>
         !drawing.NeedsSourcePosition && drawing.Image is not null && drawing.SquareWrapSide is not null &&
         drawing.TextBoxBodyElements.Count == 0 &&
         string.Equals(drawing.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase) &&

@@ -575,7 +575,7 @@ internal sealed partial class DocxLayoutEngine
         var continuationFooterTopByPage = new Dictionary<(DocxPageSettings, double, DocxPageNumber, int, int), (double Body, double Note, double? Physical, bool CompleteContent)>();
         var plainFootnoteFooterFrames = new Dictionary<(DocxPageSettings, double, double, double, double, double, double, int, int), DocxLayoutPage?>();
         bool hasFloatingDrawings = document.FloatingDrawings.Count != 0;
-        Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?>? terminalParagraphPictures = null;
+        Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?>? paragraphSquarePictures = null;
         bool hasSourceSectionStarts = document.FinalSectionBreak is not null && document.Settings.MirrorMargins != true;
         bool useSourceSectionStarts = hasSourceSectionStarts && !hasFloatingDrawings;
         bool hasNormalNotes = document.RelatedStories.Any(story =>
@@ -2508,13 +2508,80 @@ internal sealed partial class DocxLayoutEngine
                     return (shape, textX, available);
                 }
                 bool useLineMetrics = UsesBodyTextLineMetrics(paragraph, lineHeightProfile, textMeasurer);
-                if (ShouldMoveParagraphForWidowControl(paragraph, lines, cursorY, useLineMetrics, lineHeightProfile,
-                    paragraphFontSize, lineHeight,
-                    textMeasurer, CurrentParagraphFrameBottom(), HasCurrentColumnContent(), cancellationToken,
-                    canSplitTail: canResumeText))
+                if (ShouldMoveLeadingPictureOwner() ||
+                    ShouldMoveParagraphForWidowControl(paragraph, lines, cursorY, useLineMetrics, lineHeightProfile,
+                        paragraphFontSize, lineHeight, textMeasurer, CurrentParagraphFrameBottom(),
+                        HasCurrentColumnContent(), cancellationToken, canSplitTail: canResumeText))
                 {
                     AdvanceColumnOrPage();
                     RegisterInFlightFootnotesForSourceBlock(elementIndex);
+                }
+
+                bool ShouldMoveLeadingPictureOwner()
+                {
+                    if (!HasPageContent() || !HasCurrentColumnContent() ||
+                        drawingPositions is not [({ IsParagraphStart: true } leading, 0)] ||
+                        spacingProfile.AppliedBeforeSpacing != 0d || !DocxPlainBodyFrame.HasPlainTextContent(paragraph) ||
+                        !lines.Any(line => !string.IsNullOrWhiteSpace(line.Text)) ||
+                        FindRecoverableParagraphPicture(leading.Source) is not { } drawing)
+                        return false;
+
+                    // Measure every unconsumed line using the same advances as
+                    // the plain paragraph loop before moving its opening anchor.
+                    double height = 0d;
+                    foreach (var line in lines)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        height += scalesExactBodyAdvance ? lineHeight :
+                            ResolveWrappedBodyLineProfile(paragraph, lineHeightProfile, paragraphFontSize,
+                                line, textMeasurer, useLineMetrics).Profile.LineHeight;
+                    }
+                    return CanDeferParagraphPicture(drawing, cursorY, height, CurrentParagraphFrameBottom(), wholeOwner: true);
+                }
+
+                DocxFloatingDrawing? FindRecoverableParagraphPicture(DocxDrawingTextSource source)
+                {
+                    // A fresh page must offer the same frame and an unscaled
+                    // physical origin. Other exclusions and reserves cannot be
+                    // predicted by this local paragraph admission.
+                    if (keepRules.KeepLines == true || elementIndex <= keepChainEndIndex ||
+                        lineHeightProfile.Source is not (DocxLineHeightSource.ExactLineSpacing or DocxLineHeightSource.BodySingleLineAuto) ||
+                        paragraphSpacingScale != 1d || page.ColumnFrames.Count != 1 ||
+                        ResolveBodyWrapBands() is not null ||
+                        currentPageFootnoteReserveHeight != 0d || projectedNotePageShifts is not null ||
+                        locationsByBlock.ContainsKey(elementIndex) || HasStaticSectionContent(page.PageSettings) ||
+                        paragraph.Runs.Any(run => run.FieldKind == DocxFieldKind.Page))
+                        return null;
+
+                    paragraphSquarePictures ??= IndexParagraphSquarePictures(document, cancellationToken);
+                    return paragraphSquarePictures.TryGetValue(source, out var drawing) && drawing is not null &&
+                        (drawing.LayoutBlockIndex ?? drawing.SourceBlockIndex) == elementIndex ? drawing : null;
+                }
+
+                bool CanDeferParagraphPicture(DocxFloatingDrawing drawing, double top, double height, double frameBottom,
+                    bool wholeOwner = false)
+                {
+                    double freshTop = page.Height - page.MarginTop;
+                    double ownerBottom = freshTop - height;
+                    if (ownerBottom < frameBottom) return false;
+
+                    var fresh = ResolveSectionGeometry(document, activeSectionSettings, reserveMarkupMargin,
+                        retuneReserveToPrintScale, reservePrintScale, pageNumber: pages.Count + 2);
+                    if (HasStaticSectionContent(fresh.PageSettings) || !HasMatchingSectionPageBox(page, fresh) ||
+                        !page.ColumnFrames.SequenceEqual(fresh.ColumnFrames)) return false;
+
+                    // A retry can add the recovered picture's own side band.
+                    // Exclusions strictly below the full owner cannot change
+                    // its measured frame, even when they clear following text.
+                    if (floatingWrapBandsByPage?.GetValueOrDefault(ProjectCurrentPageNumber()) is { } bands &&
+                        (!wholeOwner || !bands.Columns.SequenceEqual(fresh.ColumnFrames) ||
+                         bands.ColumnBands[0] is { } column &&
+                         (column.Vertical is { Count: > 0 } || column.ParagraphClearanceTops is { Count: > 0 } ||
+                          column.Side?.Any(band => band.Top > ownerBottom) == true)))
+                        return false;
+
+                    return CanRecoverParagraphPictureOnFreshPage(drawing, CreatePageFrame([]), pages.Count,
+                        top, freshTop, height, cancellationToken);
                 }
 
                 // RV05: ordered inline atoms (body path). Affined images in text-mixed
@@ -2618,41 +2685,19 @@ internal sealed partial class DocxLayoutEngine
 
                     bool ShouldMoveTerminalPictureTail()
                     {
-                        if (drawingPositions is not [var terminal] || terminal.Offset < lines[^1].SourceTextStart ||
-                            lineIndex < 2 || keepRules.KeepLines == true || elementIndex <= keepChainEndIndex ||
-                            lineHeightProfile.Source is not (DocxLineHeightSource.ExactLineSpacing or DocxLineHeightSource.BodySingleLineAuto))
+                        if (drawingPositions is not [var terminal] || terminal.Source.IsParagraphStart ||
+                            terminal.Offset < lines[^1].SourceTextStart || lineIndex < 2 ||
+                            FindRecoverableParagraphPicture(terminal.Source.Source) is not { } drawing)
                             return false;
 
-                        // The fresh page must offer the same frame and an
-                        // unscaled physical origin. Separate reserves are not
-                        // predicted by this local widow admission.
-                        if (paragraphSpacingScale != 1d || page.ColumnFrames.Count != 1 ||
-                            ResolveBodyWrapBands() is not null || floatingWrapBandsByPage?.ContainsKey(ProjectCurrentPageNumber()) == true ||
-                            currentPageFootnoteReserveHeight != 0d || projectedNotePageShifts is not null ||
-                            locationsByBlock.ContainsKey(elementIndex) || HasStaticSectionContent(page.PageSettings) ||
-                            paragraph.Runs.Any(run => run.FieldKind == DocxFieldKind.Page))
-                            return false;
-
-                        terminalParagraphPictures ??= IndexTerminalParagraphPictures(document, cancellationToken);
-                        if (!terminalParagraphPictures.TryGetValue(terminal.Source.Source, out var drawing) || drawing is null ||
-                            (drawing.LayoutBlockIndex ?? drawing.SourceBlockIndex) != elementIndex)
-                            return false;
-
-                        // A picture can defer an already measured widow tail only
-                        // before the paragraph itself has crossed a physical page.
-                        double freshTop = page.Height - page.MarginTop;
+                        // Defer a measured widow tail only before its paragraph
+                        // has crossed a physical page.
                         var first = currentItems.OfType<DocxTextLineLayout>().FirstOrDefault(item =>
                             item.SourceBlockIndex == elementIndex && item.IsFirstParagraphLine == true);
-                        if (first is not { BodyLineBoxBaselineInsetPoints: not null } || freshTop - admissionHeight < frameBottom)
-                            return false;
+                        if (first is not { BodyLineBoxBaselineInsetPoints: not null }) return false;
 
-                        var fresh = ResolveSectionGeometry(document, activeSectionSettings, reserveMarkupMargin,
-                            retuneReserveToPrintScale, reservePrintScale, pageNumber: pages.Count + 2);
                         var (baseline, inset) = GetVerticalBounds(first);
-                        return !HasStaticSectionContent(fresh.PageSettings) && HasMatchingSectionPageBox(page, fresh) &&
-                            page.ColumnFrames.SequenceEqual(fresh.ColumnFrames) &&
-                            CanRecoverParagraphPictureOnFreshPage(drawing, CreatePageFrame([]), pages.Count,
-                                baseline + inset, freshTop, admissionHeight, cancellationToken);
+                        return CanDeferParagraphPicture(drawing, baseline + inset, admissionHeight, frameBottom);
                     }
 
                     cursorY -= extraAbove;

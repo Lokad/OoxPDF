@@ -1164,6 +1164,44 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal("Afteranchor", ReadPageText(oversized[1]));
             anchor.Element(wp + "extent")!.SetAttributeValue("cy", 100 * 12700);
 
+            // The same anchor at the opening boundary owns the whole paragraph.
+            drawingRun.Remove();
+            textRun.AddBeforeSelf(drawingRun);
+            prefixSpacing.SetAttributeValue(w + "after", 0);
+            foreach (int behind in new[] { 0, 1 })
+            {
+                anchor.SetAttributeValue("behindDoc", behind);
+                var recovered = Paint(6600);
+                TestAssert.Equal(2, recovered.Length);
+                TestAssert.Equal("", ReadPageText(recovered[0]));
+                TestAssert.Equal(0, recovered[0].Images.Count);
+                TestAssert.Equal(0, recovered[0].Annotations.Count);
+                TestAssert.Equal("Anchorline1Anchorline2Anchorline3Anchorline4Anchorline5Afteranchor", ReadPageText(recovered[1]));
+                CheckFrame(recovered[1], 260);
+                var link = recovered[1].Annotations.Single();
+                TestAssert.Equal(uri, link.Uri);
+                TestAssert.Equal(new PdfRectangle(60, 260, 380, 100), new PdfRectangle(link.X, link.Y, link.Width, link.Height));
+
+                var leadingFitting = Paint(1200);
+                TestAssert.Equal(1, leadingFitting.Length);
+                CheckFrame(leadingFitting[0], 200);
+            }
+            // Three lines fit the old body slot. The picture alone must not
+            // overrule an authored keep on that otherwise fitting paragraph.
+            var tail = textRun.Elements().TakeLast(4).ToArray();
+            foreach (var child in tail) child.Remove();
+            TestAssert.Equal("", ReadPageText(Paint(6600)[0]));
+            var keep = new XElement(w + "keepLines");
+            paragraph.Element(w + "pPr")!.AddFirst(keep);
+            var kept = Paint(6600);
+            TestAssert.Equal("Anchorline1Anchorline2Anchorline3", ReadPageText(kept[0]));
+            TestAssert.Equal(1, kept[0].Images.Count);
+            keep.Remove();
+            textRun.Add(tail);
+            prefixSpacing.Attribute(w + "after")!.Remove();
+            drawingRun.Remove();
+            textRun.AddAfterSelf(drawingRun);
+
             PdfPage[] Paint(int prefixHeight)
             {
                 prefixSpacing.SetAttributeValue(w + "line", prefixHeight);
