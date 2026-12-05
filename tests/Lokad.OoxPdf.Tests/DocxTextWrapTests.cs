@@ -1612,57 +1612,12 @@ internal static class DocxTextWrapTests
             double naturalWidth = measurer.MeasureText(null, text, 12d);
             int pageWidthTwips = (int)Math.Round((leftMargin + rightMargin +
                 (numbered ? textIndent : 0d) + naturalWidth - overflow) * 20d);
-            string runs = splitRun ? Run(text[..1]) + Run(text[1..]) : Run(text);
+            string runs = splitRun ? JustificationTestRun(text[..1]) + JustificationTestRun(text[1..]) : JustificationTestRun(text);
             string numbering = numbered ? """
                 <w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>
                 <w:tabs><w:tab w:val="num" w:pos="720"/></w:tabs>
                 """ : string.Empty;
-            using var stream = TestFixtures.CreateZipPackage(new Dictionary<string, string>
-            {
-                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>", """
-                    <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
-                    <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
-                    </Types>
-                    """, StringComparison.Ordinal),
-                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
-                ["word/_rels/document.xml.rels"] = """
-                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                      <Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
-                      <Relationship Id="rIdNumbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
-                    </Relationships>
-                    """,
-                ["word/settings.xml"] = FormattableString.Invariant($"""
-                    <w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                      <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{compatibilityMode}"/></w:compat>
-                    </w:settings>
-                    """),
-                ["word/numbering.xml"] = """
-                    <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                      <w:abstractNum w:abstractNumId="0">
-                        <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:suff w:val="tab"/><w:lvlText w:val="%1."/>
-                          <w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>
-                        </w:lvl>
-                      </w:abstractNum>
-                      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
-                    </w:numbering>
-                    """,
-                ["word/document.xml"] = FormattableString.Invariant($"""
-                    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                      <w:body>
-                        <w:p><w:pPr>{numbering}<w:jc w:val="{alignment}"/></w:pPr>{runs}</w:p>
-                        <w:sectPr><w:pgSz w:w="{pageWidthTwips}" w:h="15840"/>
-                          <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/>
-                        </w:sectPr>
-                      </w:body>
-                    </w:document>
-                    """)
-            });
-            OoxPackage package = OoxPackage.Open(stream, CancellationToken.None);
-            DocxDocument document = new DocxReader().Read(package, null, CancellationToken.None, OoxPdfDocxMarkupMode.Final);
-            TestAssert.Equal<int?>(compatibilityMode, document.Settings.CompatibilityMode);
-            DocxTextLineLayout[] lines = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
-                .Create(document, measurer, CancellationToken.None)
-                .Pages.Single().Items.OfType<DocxTextLineLayout>().ToArray();
+            var lines = LayoutJustificationTestParagraph(numbering, runs, alignment, pageWidthTwips, measurer, compatibilityMode);
 
             TestAssert.True(lines.Length == (expectedFit ? 1 : 2),
                 $"Mode {compatibilityMode}, {alignment}, word {word}, overflow {overflow:F2}pt should yield {(expectedFit ? 1 : 2)} line(s), saw {lines.Length}.");
@@ -1680,8 +1635,126 @@ internal static class DocxTextWrapTests
             }
             return lines[0];
         }
+    }
 
-        static string Run(string text) => $"""<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>""";
+    public static void Mode15JustifiedBodyContractsOnlyAfterTheLastLeftTab()
+    {
+        const string prefix = "AA AA AA";
+        const string middle = "BB BB BB";
+        const string suffix = "CC CC CC CC CC CC";
+        const string lastWord = "TERMINAL";
+        const double leftMargin = 36d;
+        const double rightMargin = 36d;
+        const double firstTabStop = 60d;
+        const double lastTabStop = 120d;
+        const string tabs = """
+            <w:tabs><w:tab w:val="left" w:pos="1200"/><w:tab w:val="left" w:pos="2400"/></w:tabs>
+            """;
+        const string tabRun = "<w:r><w:tab/></w:r>";
+        var measurer = new DocxTests.FamilyWidthTextMeasurer();
+        string finalField = $"{suffix} {lastWord}";
+        string source = $"{prefix}\t{middle}\t{finalField}";
+        string runs = JustificationTestRun(prefix) + tabRun + JustificationTestRun(middle) + tabRun + JustificationTestRun(finalField);
+        double lastFieldWidth = measurer.MeasureText(null, finalField, 12d);
+        double suffixLimit = finalField.Count(c => c == ' ') * measurer.MeasureText(null, " ", 12d) / 4d;
+
+        var roomy = Layout(-1d).Single();
+        double acceptedOverflow = suffixLimit - 0.25d;
+        var fittedLines = Layout(acceptedOverflow);
+        var wrapped = Layout(suffixLimit + 0.25d);
+
+        TestAssert.True(fittedLines.Length == 1, "The final field can fit its whole word using its own spaces.");
+        var fitted = fittedLines[0];
+        TestAssert.Equal(source, fitted.Text);
+        TestAssert.True(wrapped.Length == 2, "Spaces before the last tab cannot help fit the final word.");
+        TestAssert.Equal($"{prefix}\t{middle}\t{suffix}", wrapped[0].Text.TrimEnd());
+        TestAssert.Equal(lastWord, wrapped[1].Text);
+        double middleX = leftMargin + firstTabStop;
+        double suffixX = leftMargin + lastTabStop;
+        var roomyPrefix = PrefixGeometry(roomy).ToArray();
+        foreach (var line in new[] { roomy, fitted, wrapped[0] })
+        {
+            TestAssert.True(roomyPrefix.SequenceEqual(PrefixGeometry(line)),
+                "Contraction must preserve every painted advance before the last tab.");
+            TestAssert.Equal(leftMargin, line.Segments.First(segment => segment.Text.StartsWith('A')).X);
+            TestAssert.Equal(middleX, line.Segments.First(segment => segment.Text.StartsWith('B')).X);
+            TestAssert.Equal(suffixX, line.Segments.First(segment => segment.Text.StartsWith('C')).X);
+        }
+        double frameRight = leftMargin + lastTabStop + lastFieldWidth - acceptedOverflow;
+        TestAssert.True(Math.Abs(fitted.Segments.Max(segment => segment.X + segment.Width) - frameRight) < 0.05d,
+            "The complete last word must occupy the contracted final field inside the right margin.");
+
+        int centerPosition = (int)Math.Round((lastTabStop + lastFieldWidth / 2d) * 20d);
+        string centeredTabs = FormattableString.Invariant($"""
+            <w:tabs><w:tab w:val="left" w:pos="1200"/><w:tab w:val="center" w:pos="{centerPosition}"/></w:tabs>
+            """);
+        var centered = Layout(acceptedOverflow, centeredTabs);
+        TestAssert.True(centered.Length == 2, "A center tab preserves its field alignment and the ordinary wrap.");
+        TestAssert.Equal(lastWord, centered[1].Text);
+
+        IEnumerable<(string Text, double X, double Width)> PrefixGeometry(DocxTextLineLayout line) =>
+            line.Segments.Where(segment => segment.X < leftMargin + lastTabStop)
+                .Select(segment => (segment.Text, segment.X, segment.Width));
+
+        DocxTextLineLayout[] Layout(double overflow, string tabProperties = tabs)
+        {
+            int widthTwips = (int)Math.Round((leftMargin + rightMargin + lastTabStop + lastFieldWidth - overflow) * 20d);
+            return LayoutJustificationTestParagraph(tabProperties, runs, "both", widthTwips, measurer);
+        }
+    }
+
+    private static string JustificationTestRun(string text) =>
+        $"""<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>""";
+
+    private static DocxTextLineLayout[] LayoutJustificationTestParagraph(string paragraphProperties, string runs,
+        string alignment, int pageWidthTwips, IDocxTextMeasurer measurer, int compatibilityMode = 15)
+    {
+        using var stream = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+        {
+            ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>", """
+                <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
+                <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
+                </Types>
+                """, StringComparison.Ordinal),
+            ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+            ["word/_rels/document.xml.rels"] = """
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                  <Relationship Id="rIdNumbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+                </Relationships>
+                """,
+            ["word/settings.xml"] = FormattableString.Invariant($"""
+                <w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{compatibilityMode}"/></w:compat>
+                </w:settings>
+                """),
+            ["word/numbering.xml"] = """
+                <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:abstractNum w:abstractNumId="0">
+                    <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:suff w:val="tab"/><w:lvlText w:val="%1."/>
+                      <w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>
+                    </w:lvl>
+                  </w:abstractNum>
+                  <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+                </w:numbering>
+                """,
+            ["word/document.xml"] = FormattableString.Invariant($"""
+                <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:body>
+                    <w:p><w:pPr>{paragraphProperties}<w:jc w:val="{alignment}"/></w:pPr>{runs}</w:p>
+                    <w:sectPr><w:pgSz w:w="{pageWidthTwips}" w:h="15840"/>
+                      <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/>
+                    </w:sectPr>
+                  </w:body>
+                </w:document>
+                """)
+        });
+        OoxPackage package = OoxPackage.Open(stream, CancellationToken.None);
+        DocxDocument document = new DocxReader().Read(package, null, CancellationToken.None, OoxPdfDocxMarkupMode.Final);
+        TestAssert.Equal<int?>(compatibilityMode, document.Settings.CompatibilityMode);
+        return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(document, measurer, CancellationToken.None)
+            .Pages.Single().Items.OfType<DocxTextLineLayout>().ToArray();
     }
 
     private static int WrapFamilyRuns(int runs)

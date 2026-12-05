@@ -314,8 +314,7 @@ internal sealed partial class DocxLayoutEngine
         bool lineHasNonWhitespace = false;
         int lineIndex = 0;
         bool canCompress = allowJustifiedSpaceCompression && fragmentsPerRow == 1 && imageOffsets.Length == 0 &&
-            !segmentHasHiddenBreaks && !segmentHasDynamicFields &&
-            !text.AsSpan(segmentStart, segmentLength).Contains('\t');
+            !segmentHasHiddenBreaks && !segmentHasDynamicFields;
         IReadOnlyList<DocxTextSpan>? compressedSpans = null;
         int compressedStart = -1;
         int compressedEnd = -1;
@@ -468,13 +467,22 @@ internal sealed partial class DocxLayoutEngine
             if (!canCompress || tokenIndex == 0 || !tokens[tokenIndex - 1].IsBreakableWhitespace) return false;
 
             int gapStart = tokens[tokenIndex - 1].Start - lineStart;
-            if (gapStart <= 0) return false;
+            int lastTab = text.AsSpan(lineStart, length).LastIndexOf('\t');
+            if (gapStart <= 0 || gapStart <= lastTab) return false;
+            var stops = lineIndex == 0 ? firstLineTabStops ?? tabStops : tabStops;
+            if (lastTab >= 0 && ResolveNextTabStop(MeasureLineSlice(lastTab), stops, defaultTabStopPoints).Kind != DocxTabStopKind.Left)
+                return false;
+            // A wrapped line can own the separator after the fitted word.
+            // Leave that preceding field natural if the separator opens a tab field.
+            if (tokenIndex + 1 < tokens.Count && tokens[tokenIndex + 1] is { IsBreakableWhitespace: true } following &&
+                text.AsSpan(following.Start, following.Length).Contains('\t')) return false;
+
             double finalWordAndGap = natural - MeasureLineSlice(gapStart);
             if (natural - limit > finalWordAndGap) return false;
 
             var candidate = SliceTextSpans(spans, lineStart, length, spanStarts);
-            var adjusted = CompressJustifiedSpaces(candidate, gapStart, finalWordAndGap,
-                natural - limit, limit, fontSize, textMeasurer, cancellationToken);
+            var adjusted = CompressJustifiedSpaces(candidate, lastTab + 1, gapStart, finalWordAndGap,
+                natural - limit, limit, fontSize, textMeasurer, stops, defaultTabStopPoints, cancellationToken);
             if (adjusted is null) return false;
 
             compressedSpans = adjusted;
@@ -514,8 +522,9 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static IReadOnlyList<DocxTextSpan>? CompressJustifiedSpaces(IReadOnlyList<DocxTextSpan> spans,
-        int finalGapStart, double finalWordAndGap, double overflow, double limit, double fontSize,
-        IDocxTextMeasurer textMeasurer, CancellationToken cancellationToken)
+        int fieldStart, int finalGapStart, double finalWordAndGap, double overflow, double limit, double fontSize,
+        IDocxTextMeasurer textMeasurer, IReadOnlyList<DocxTabStop> tabStops, double defaultTabStopPoints,
+        CancellationToken cancellationToken)
     {
         var pieces = new List<DocxTextSpan>(spans.Count);
         var spaces = new List<(int Index, double Width)>();
@@ -528,7 +537,7 @@ internal sealed partial class DocxLayoutEngine
             cancellationToken.ThrowIfCancellationRequested();
             int start = 0;
             double spaceWidth = 0d;
-            for (int i = 0; i < span.Text.Length; i++)
+            for (int i = Math.Max(0, fieldStart - offset); i < span.Text.Length; i++)
             {
                 if ((i & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
                 if (span.Text[i] != ' ')
@@ -563,7 +572,9 @@ internal sealed partial class DocxLayoutEngine
 
         // Measure the split spans with their original fonts and tracking. This
         // accounts for shaping differences at the new text/space boundaries.
-        double required = MeasureTextFieldSpans(pieces, fontSize, textMeasurer).Width - limit;
+        double widthAfterSplit = fieldStart == 0 ? MeasureTextFieldSpans(pieces, fontSize, textMeasurer).Width :
+            MeasureTextSpans(pieces, fontSize, textMeasurer, tabStops, defaultTabStopPoints);
+        double required = widthAfterSplit - limit;
         if (!(required > 0d && required <= room)) return null;
         double fraction = required / total;
         foreach (var (index, width) in spaces)
