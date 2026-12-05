@@ -2612,7 +2612,6 @@ internal static partial class DocxFootnotesTests
             BodyWindowsLineHeight: null,
             ListLabelWindowsLineHeight: null,
             EffectiveLineSpacingFactor: null,
-            LineSpacingFactorFloorApplied: null,
             PendingAfterSpacing: null,
             ParagraphBeforeSpacing: null,
             ParagraphAfterSpacing: null,
@@ -3231,7 +3230,10 @@ internal static partial class DocxFootnotesTests
         DocxTextRun lineRun = new("Shared note", 10d, null, false, false, false, null, null);
         DocxTextLineLayout RemainderLine(int index)
         {
-            return new DocxTextLineLayout("Shared note line " + index.ToString(CultureInfo.InvariantCulture), lineRun, 10d, 72d, 700d - (12d * index), 200d, [], null, null, null, null, 12d, null, null, false, null, null, null, null, null, null, null, null, null, null, null, null, false);
+            return new DocxTextLineLayout("Shared note line " + index.ToString(CultureInfo.InvariantCulture),
+                lineRun, 10d, 72d, 700d - (12d * index), 200d, [], null, null, null, null, 12d,
+                null, null, false, null, null, null, null, null, null, null, null, null, null, null,
+                EmitsTerminalParagraphMark: false);
         }
 
         var storyLayout = new DocxRelatedStoryLayout(story, 0, [RemainderLine(0), RemainderLine(1), RemainderLine(2), RemainderLine(3), RemainderLine(4)], [], [], [], 60d);
@@ -3258,7 +3260,9 @@ internal static partial class DocxFootnotesTests
         DocxTextRun run = new("Shared note", 10d, null, false, false, false, null, null);
         DocxTextLineLayout Line(string text, double baseline)
         {
-            return new DocxTextLineLayout(text, run, 10d, 72d, baseline, 200d, [], null, null, null, null, 12d, null, null, false, null, null, null, null, null, null, null, null, null, null, null, null, false);
+            return new DocxTextLineLayout(text, run, 10d, 72d, baseline, 200d, [], null, null, null, null, 12d,
+                null, null, false, null, null, null, null, null, null, null, null, null, null, null,
+                EmitsTerminalParagraphMark: false);
         }
 
         DocxRelatedStory story = new(

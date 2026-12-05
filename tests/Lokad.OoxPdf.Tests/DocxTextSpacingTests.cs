@@ -841,28 +841,28 @@ internal static class DocxTextSpacingTests
             new DocxTextRunStyle(10d, null, false, false, false, null, null, new DocxRunFonts(null, null, null, null, null, null, null, null)));
         var defaultAutoSpacing = new DocxParagraphSpacing(null, null, null, null, null, null, null, "auto", null);
         var explicit115Spacing = new DocxParagraphSpacing(null, null, null, null, null, null, "276", "auto", null);
-        var flooredList = new DocxParagraph(
-            [new DocxTextRun("Floored", 10d, null, false, false, false, null, null)],
+        var singleSpacedList = new DocxParagraph(
+            [new DocxTextRun("Single-spaced list", 10d, null, false, false, false, null, null)],
             [],
             null,
             DocxTextAlignment.Left,
             null,
             6d,
             0d,
-            1.15d,
+            1d,
             null,
             defaultAutoSpacing,
             DocxParagraphKeepRules.Empty,
             label);
-        var listWithoutBeforeSpacing = new DocxParagraph(
-            [new DocxTextRun("No before", 10d, null, false, false, false, null, null)],
+        var implicitNormalList = new DocxParagraph(
+            [new DocxTextRun("Implicit Normal", 10d, null, false, false, false, null, null)],
             [],
             null,
             DocxTextAlignment.Left,
             null,
             0d,
             0d,
-            1.15d,
+            278d / 240d,
             null,
             defaultAutoSpacing,
             DocxParagraphKeepRules.Empty,
@@ -907,7 +907,7 @@ internal static class DocxTextSpacingTests
             DocxParagraphKeepRules.Empty,
             null);
         DocxDocument document = DocxTests.CreateLayoutTestDocument(
-            [new DocxParagraphElement(flooredList), new DocxParagraphElement(listWithoutBeforeSpacing), new DocxParagraphElement(explicit115List), new DocxParagraphElement(defaultAutoList), new DocxParagraphElement(plainParagraph)]);
+            [new DocxParagraphElement(singleSpacedList), new DocxParagraphElement(implicitNormalList), new DocxParagraphElement(explicit115List), new DocxParagraphElement(defaultAutoList), new DocxParagraphElement(plainParagraph)]);
 
         DocxLayoutSnapshot snapshot = DocxLayoutSnapshot.FromLayout(new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None));
         DocxLayoutItemSnapshot[] textLines = snapshot.Pages[0].Items
@@ -920,20 +920,17 @@ internal static class DocxTextSpacingTests
         TestAssert.Equal(6d, textLines[0].ParagraphBeforeSpacingPoints ?? 0d);
         TestAssert.Equal(0d, textLines[0].ParagraphAfterSpacingPoints ?? -1d);
         TestAssert.True(textLines[0].ContextualSpacingSuppressed == false, "First paragraph should report that contextual spacing suppression did not apply.");
-        TestAssert.Equal(1.16d, textLines[0].EffectiveLineSpacingFactor ?? 0d);
-        TestAssert.True(Math.Abs((textLines[0].LineHeightPoints ?? 0d) - 13.92d) < 0.0001d, "Effective line height should be the maximum measured box (Windows extents join here) multiplied by the effective factor.");
-        TestAssert.True(textLines[0].LineSpacingFactorFloorApplied == true, "Default-auto list paragraphs should report the Word-compatible auto-line floor.");
+        TestAssert.Equal(1d, textLines[0].EffectiveLineSpacingFactor ?? 0d);
+        TestAssert.Equal(12d, textLines[0].LineHeightPoints ?? 0d);
         TestAssert.Equal(0d, textLines[1].PendingAfterSpacingPoints ?? -1d);
         TestAssert.Equal(0d, textLines[1].ParagraphBeforeSpacingPoints ?? -1d);
-        TestAssert.Equal(1.16d, textLines[1].EffectiveLineSpacingFactor ?? 0d);
-        TestAssert.True(textLines[1].LineSpacingFactorFloorApplied == true, "List paragraphs report the floor without requiring positive before spacing (Office line-height probe 2026-09-06).");
+        TestAssert.Equal(278d / 240d, textLines[1].EffectiveLineSpacingFactor ?? 0d);
+        TestAssert.True(Math.Abs((textLines[1].LineHeightPoints ?? 0d) - 13.9d) < 0.0001d,
+            "The resolved default scales the maximum measured line box, including Windows extents.");
         TestAssert.Equal(1.15d, textLines[2].EffectiveLineSpacingFactor ?? 0d);
         TestAssert.True(Math.Abs((textLines[2].LineHeightPoints ?? 0d) - 13.8d) < 0.0001d, "Explicit w:line factors are honored as-authored for lists (Office explicit-115 probe 2026-09-06: explicit 1.15 pitches 14.04 at 10pt Calibri).");
-        TestAssert.True(textLines[2].LineSpacingFactorFloorApplied == false, "Explicit w:line list paragraphs should not report the default-auto floor.");
         TestAssert.Equal(1.2d, textLines[3].EffectiveLineSpacingFactor ?? 0d);
-        TestAssert.True(textLines[3].LineSpacingFactorFloorApplied == false, "Above-minimum default-auto list paragraphs should keep their factor without reporting the floor.");
         TestAssert.Equal(1.15d, textLines[4].EffectiveLineSpacingFactor ?? 0d);
-        TestAssert.True(textLines[4].LineSpacingFactorFloorApplied == false, "Non-list paragraphs should not report the list floor.");
     }
 
     public static void DocxLayoutReservesListLabelFirstLineExtraLeading()

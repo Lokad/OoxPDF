@@ -450,7 +450,6 @@ internal sealed partial class DocxLayoutEngine
                 BodyWindowsLineHeight: activeProfile.BodyWindowsLineHeight,
                 ListLabelWindowsLineHeight: activeProfile.ListLabelWindowsLineHeight,
                 EffectiveLineSpacingFactor: activeProfile.EffectiveLineSpacingFactor,
-                LineSpacingFactorFloorApplied: activeProfile.LineSpacingFactorFloorApplied,
                 LineHeightSource: activeProfile.Source,
                 PendingAfterSpacing: firstLine ? spacingProfile.PendingAfterSpacing : null,
                 ParagraphBeforeSpacing: firstLine ? spacingProfile.ParagraphBeforeSpacing : null,

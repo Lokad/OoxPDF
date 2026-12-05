@@ -336,7 +336,7 @@ internal sealed partial class DocxLayoutEngine
                 var metricRun = DocxLineMetrics.GetMetricRuns(paragraph).FirstOrDefault() ?? (pictureOnly ? paragraph.ParagraphMarkRun : null);
                 double sourceHeight = unscaledLineMetrics?.MeasureSingleLineHeight(metricRun, size)
                     ?? profile.SingleLineHeight ?? profile.LineHeight;
-                double factor = ResolveAutoLineSpacingFactor(paragraph, out _);
+                double factor = paragraph.LineSpacingFactor;
                 // Without glyphs, the paragraph-mark strut owns the whole line
                 // above the picture baseline. The shared fragment frame takes
                 // the larger of that strut and each picture's occupied height.
@@ -461,7 +461,7 @@ internal sealed partial class DocxLayoutEngine
                         // explicit-100 header2 inset 9.36 vs 9.40); exact/atLeast statics
                         // keep legacy behavior (unprobed).
                         double rawSingleLineHeight = unscaledLineMetrics.MeasureSingleLineHeight(DocxLineMetrics.GetMetricRuns(paragraph).FirstOrDefault(), staticFontSize);
-                        double staticAutoFactor = ResolveAutoLineSpacingFactor(paragraph, out _);
+                        double staticAutoFactor = paragraph.LineSpacingFactor;
                         double staticDesignLineHeight = rawSingleLineHeight * staticAutoFactor;
                         staticSingleLineHeight = rawSingleLineHeight;
                         staticLineHeight = staticDesignLineHeight * paragraphSpacingScale;
@@ -539,7 +539,7 @@ internal sealed partial class DocxLayoutEngine
                         SourceParagraph: paragraph,
                         SourceParagraphIndex: paragraphIndex,
                         Story: DocxStoryId.HeaderOrFooter(isHeader, story.VariantType),
-                        LineHeightSource: staticLineHeightSource, SourceBlockIndex: null, EndsWithIntraTokenBreak: line.EndsWithIntraTokenBreak, SingleLineHeight: staticSingleLineHeight, ListLabelSingleLineHeight: null, BodyWindowsLineHeight: null, ListLabelWindowsLineHeight: null, EffectiveLineSpacingFactor: null, LineSpacingFactorFloorApplied: null, EmitsTerminalParagraphMark: false)
+                        LineHeightSource: staticLineHeightSource, SourceBlockIndex: null, EndsWithIntraTokenBreak: line.EndsWithIntraTokenBreak, SingleLineHeight: staticSingleLineHeight, ListLabelSingleLineHeight: null, BodyWindowsLineHeight: null, ListLabelWindowsLineHeight: null, EffectiveLineSpacingFactor: null, EmitsTerminalParagraphMark: false)
                     { OccupiedLineBox = staticOccupiedLineBox,
                         DrawingTextPositions = PlaceDrawingTextPositions(drawingPositions, ref nextDrawingPosition,
                             nextLineStart, lineX, lineWidth, isHeader || unscaledLineMetrics is not null
@@ -770,7 +770,7 @@ internal sealed partial class DocxLayoutEngine
             if (planUnscaledMetrics is not null && useSingleHeight)
             {
                 double rawSingle = planUnscaledMetrics.MeasureSingleLineHeight(DocxLineMetrics.GetMetricRuns(planParagraph).FirstOrDefault(), planFontSize);
-                double autoFactor = ResolveAutoLineSpacingFactor(planParagraph, out _);
+                double autoFactor = planParagraph.LineSpacingFactor;
                 maxHeight = rawSingle * autoFactor * planScale;
                 maxDisplacement = DocxLineMetrics.ResolveBodyBaselineOffset(planFontSize, rawSingle * autoFactor, hasExplicitLineSpacing: false);
                 if (HasNoSpacingElement(planParagraph.EffectiveProperties) && Math.Abs(planFontSize - 11d) < 0.000000001d)

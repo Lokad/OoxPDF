@@ -520,7 +520,6 @@ internal sealed partial record DocxLayoutSnapshot(
                 BodyWindowsLineHeightPoints = text.BodyWindowsLineHeight,
                 ListLabelWindowsLineHeightPoints = text.ListLabelWindowsLineHeight,
                 EffectiveLineSpacingFactor = text.EffectiveLineSpacingFactor,
-                LineSpacingFactorFloorApplied = text.LineSpacingFactorFloorApplied,
                 IsFirstParagraphLine = text.IsFirstParagraphLine,
                 PendingAfterSpacingPoints = text.PendingAfterSpacing,
                 ParagraphBeforeSpacingPoints = text.ParagraphBeforeSpacing,

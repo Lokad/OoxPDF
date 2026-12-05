@@ -342,7 +342,8 @@ internal static partial class DocxFootnotesTests
         var story = new DocxRelatedStory(DocxRelatedStoryKind.Footnote, "/word/footnotes.xml", "1", [], null);
         var run = new DocxTextRun("Note", 10d, null, false, false, false, null, null);
         var line = new DocxTextLineLayout("Note", run, 10d, 0d, -10d, 100d, [], null, null, null, null, 12d,
-            null, null, false, null, null, null, null, null, null, null, null, null, null, null, null, false);
+            null, null, false, null, null, null, null, null, null, null, null, null, null, null,
+            EmitsTerminalParagraphMark: false);
         var layout = new DocxRelatedStoryLayout(story, 0, [line], [], [], [], 12d);
         var separator = new DocxRelatedStoryLayout(story, 0, [line with { Text = " " }], [], [], [], 8d);
         var location = new DocxLayoutEngine.DocxInlineReferenceLocation(0,

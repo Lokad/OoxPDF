@@ -287,7 +287,7 @@ internal sealed partial class DocxLayoutEngine
             LineHeight: measured.OccupiedHeight, AppliedBeforeSpacing: 0d, IsFirstParagraphLine: sourceLine == 0,
             EndsWithIntraTokenBreak: false, SingleLineHeight: null, ListLabelSingleLineHeight: null,
             BodyWindowsLineHeight: null, ListLabelWindowsLineHeight: null, EffectiveLineSpacingFactor: null,
-            LineSpacingFactorFloorApplied: null, PendingAfterSpacing: null, ParagraphBeforeSpacing: null,
+            PendingAfterSpacing: null, ParagraphBeforeSpacing: null,
             ParagraphAfterSpacing: null, ContextualSpacingSuppressed: null, SourceParagraph: paragraph,
             LineHeightSource: null, EmitsTerminalParagraphMark: false)
         { FrameOriginOffsetX = frameOriginX - x, InlineMath = equations, MathScale = scale, InlineObjectEndOffsetX = measured.Advance,
@@ -477,7 +477,7 @@ internal sealed partial class DocxLayoutEngine
         // cannot consume it. Authored fixed/minimum and compressed slots keep
         // their existing contracts.
         double automaticFactor = DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph)
-            ? ResolveAutoLineSpacingFactor(paragraph, out _) : 1d;
+            ? paragraph.LineSpacingFactor : 1d;
         double automaticSpacing = double.IsFinite(automaticFactor) && automaticFactor > 1d
             ? lineHeight - lineHeight / automaticFactor : 0d;
         lineHeight -= automaticSpacing;

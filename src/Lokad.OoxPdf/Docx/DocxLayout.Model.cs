@@ -132,7 +132,6 @@ internal sealed record DocxTextLineLayout(
     double? BodyWindowsLineHeight,
     double? ListLabelWindowsLineHeight,
     double? EffectiveLineSpacingFactor,
-    bool? LineSpacingFactorFloorApplied,
     double? PendingAfterSpacing,
     double? ParagraphBeforeSpacing,
     double? ParagraphAfterSpacing,

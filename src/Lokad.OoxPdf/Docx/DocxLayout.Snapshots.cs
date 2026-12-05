@@ -230,7 +230,6 @@ internal sealed record DocxLayoutItemSnapshot(string Kind, double X, double Y, d
     public double? BodyWindowsLineHeightPoints { get; init; }
     public double? ListLabelWindowsLineHeightPoints { get; init; }
     public double? EffectiveLineSpacingFactor { get; init; }
-    public bool? LineSpacingFactorFloorApplied { get; init; }
     public bool? IsFirstParagraphLine { get; init; }
     public double? PendingAfterSpacingPoints { get; init; }
     public double? ParagraphBeforeSpacingPoints { get; init; }

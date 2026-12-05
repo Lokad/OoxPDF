@@ -267,7 +267,6 @@ File.WriteAllText(
         item.BodyWindowsLineHeightPoints,
         item.ListLabelWindowsLineHeightPoints,
         item.EffectiveLineSpacingFactor,
-        item.LineSpacingFactorFloorApplied,
         item.IsFirstParagraphLine,
         item.PendingAfterSpacingPoints,
         item.ParagraphBeforeSpacingPoints,

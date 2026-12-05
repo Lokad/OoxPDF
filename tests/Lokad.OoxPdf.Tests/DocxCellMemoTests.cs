@@ -235,7 +235,7 @@ internal static class DocxCellMemoTests
             SourceBlockIndex: null, SourceParagraphIndex: null, SourceLineIndex: null, Story: null, LineHeight: null,
             AppliedBeforeSpacing: null, IsFirstParagraphLine: null, EndsWithIntraTokenBreak: false, SingleLineHeight: null,
             ListLabelSingleLineHeight: null, BodyWindowsLineHeight: null, ListLabelWindowsLineHeight: null,
-            EffectiveLineSpacingFactor: null, LineSpacingFactorFloorApplied: null, PendingAfterSpacing: null,
+            EffectiveLineSpacingFactor: null, PendingAfterSpacing: null,
             ParagraphBeforeSpacing: null, ParagraphAfterSpacing: null, ContextualSpacingSuppressed: null,
             SourceParagraph: null, LineHeightSource: null, EmitsTerminalParagraphMark: false);
     }

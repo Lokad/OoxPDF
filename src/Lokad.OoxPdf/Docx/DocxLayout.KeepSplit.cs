@@ -27,7 +27,6 @@ internal sealed partial class DocxLayoutEngine
                 BodyWindowsLineHeight: null,
                 ListLabelWindowsLineHeight: null,
                 EffectiveLineSpacingFactor: null,
-                LineSpacingFactorFloorApplied: false,
                 Source: DocxLineHeightSource.ExactLineSpacing);
         }
 
@@ -61,11 +60,10 @@ internal sealed partial class DocxLayoutEngine
                 bodyWindowsLineHeight,
                 listLabelWindowsLineHeight,
                 EffectiveLineSpacingFactor: null,
-                LineSpacingFactorFloorApplied: false,
                 DocxLineHeightSource.AtLeastLineSpacing);
         }
 
-        double effectiveLineSpacingFactor = ResolveAutoLineSpacingFactor(paragraph, out bool floorApplied);
+        double effectiveLineSpacingFactor = effective.LineSpacingFactor;
         // Word 16.0 body-grid probes (Times/Tahoma/Segoe UI 10/12/14pt plus the Aptos
         // take discriminator): Office auto single-spaced line boxes take
         // max(horizontal-header sum, singleLineEm) (Segoe pitch 23.40 vs 21.32 with
@@ -100,7 +98,6 @@ internal sealed partial class DocxLayoutEngine
             bodyWindowsLineHeight,
             listLabelWindowsLineHeight,
             effectiveLineSpacingFactor,
-            floorApplied,
             DocxLineHeightSource.BodySingleLineAuto);
     }
 
@@ -265,24 +262,6 @@ internal sealed partial class DocxLayoutEngine
     {
         return effective.LineSpacingPoints is not null &&
             !string.Equals(effective.Spacing.LineRuleValue, "atLeast", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static double ResolveAutoLineSpacingFactor(DocxParagraph paragraph, out bool floorApplied)
-    {
-        DocxEffectiveParagraphProperties effective = paragraph.EffectiveProperties;
-        // Office floors default-auto lists (no w:line) to the list minimum but honors explicit w:line factors as-authored
-        // (line-height probe 2026-09-06: default bullets pitch 14.16 at 10pt; explicit-115 probe: explicit 1.15 pitches 14.04, explicit 1.0 pitches 12.12).
-        if (paragraph.ListLabel is not null &&
-            effective.LineSpacingPoints is null &&
-            effective.Spacing.LineValue is null)
-        {
-            double effectiveFactor = Math.Max(effective.LineSpacingFactor, WordListMinimumAutoLineSpacingFactor);
-            floorApplied = effectiveFactor > effective.LineSpacingFactor;
-            return effectiveFactor;
-        }
-
-        floorApplied = false;
-        return effective.LineSpacingFactor;
     }
 
     // Word reserves extra top leading on the first line of a list item when the label ascender exceeds the body ascender

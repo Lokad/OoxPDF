@@ -64,7 +64,7 @@ internal sealed partial class DocxLayoutEngine
             Story: DocxStoryId.TableCell(), LineHeight: math.LineHeight * scale,
             AppliedBeforeSpacing: spacing.AppliedBeforeSpacing, IsFirstParagraphLine: true, EndsWithIntraTokenBreak: false,
             SingleLineHeight: null, ListLabelSingleLineHeight: null, BodyWindowsLineHeight: null,
-            ListLabelWindowsLineHeight: null, EffectiveLineSpacingFactor: null, LineSpacingFactorFloorApplied: null,
+            ListLabelWindowsLineHeight: null, EffectiveLineSpacingFactor: null,
             PendingAfterSpacing: spacing.PendingAfterSpacing, ParagraphBeforeSpacing: spacing.ParagraphBeforeSpacing,
             ParagraphAfterSpacing: spacing.ParagraphAfterSpacing, ContextualSpacingSuppressed: spacing.ContextualSpacingSuppressed,
             SourceParagraph: paragraph, LineHeightSource: null, EmitsTerminalParagraphMark: false)

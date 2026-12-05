@@ -259,7 +259,6 @@ internal sealed record DocxLineHeightProfile(
     double? BodyWindowsLineHeight,
     double? ListLabelWindowsLineHeight,
     double? EffectiveLineSpacingFactor,
-    bool LineSpacingFactorFloorApplied,
     DocxLineHeightSource Source);
 
 internal enum DocxLineHeightSource
@@ -336,7 +335,6 @@ internal sealed partial class DocxLayoutEngine
 {
     private const double WordDefaultTabStopPoints = 36d;
     private const double InlineImageParagraphGapPoints = 6d;
-    private const double WordListMinimumAutoLineSpacingFactor = 1.16d;
     private const double FootnoteSeparatorGapPoints = 3d;
     // Word draws the footnote separator rule 144 points wide regardless of page width or separator story content
     // (footnote Office probes 2026-09-07: identical rects with pBdr, borderless, thick-pBdr, absent-story, and narrow-page variants).
@@ -1956,7 +1954,7 @@ internal sealed partial class DocxLayoutEngine
                     Story: DocxStoryId.Body(),
                     LineHeight: markFontSize,
                     IsFirstParagraphLine: true,
-                    AppliedBeforeSpacing: null, EndsWithIntraTokenBreak: false, SingleLineHeight: null, ListLabelSingleLineHeight: null, BodyWindowsLineHeight: null, ListLabelWindowsLineHeight: null, EffectiveLineSpacingFactor: null, LineSpacingFactorFloorApplied: null, PendingAfterSpacing: null, ParagraphBeforeSpacing: null, ParagraphAfterSpacing: null, ContextualSpacingSuppressed: null, SourceParagraph: null, LineHeightSource: DocxLineHeightSource.TerminalParagraphMark,
+                    AppliedBeforeSpacing: null, EndsWithIntraTokenBreak: false, SingleLineHeight: null, ListLabelSingleLineHeight: null, BodyWindowsLineHeight: null, ListLabelWindowsLineHeight: null, EffectiveLineSpacingFactor: null, PendingAfterSpacing: null, ParagraphBeforeSpacing: null, ParagraphAfterSpacing: null, ContextualSpacingSuppressed: null, SourceParagraph: null, LineHeightSource: DocxLineHeightSource.TerminalParagraphMark,
                     EmitsTerminalParagraphMark: true));
                 activeColumnHasContent = true;
                 previousParagraph = null;
@@ -2719,7 +2717,6 @@ internal sealed partial class DocxLayoutEngine
                         BodyWindowsLineHeight: lineProfile.BodyWindowsLineHeight,
                         ListLabelWindowsLineHeight: lineProfile.ListLabelWindowsLineHeight,
                         EffectiveLineSpacingFactor: lineProfile.EffectiveLineSpacingFactor,
-                        LineSpacingFactorFloorApplied: lineProfile.LineSpacingFactorFloorApplied,
                         LineHeightSource: lineProfile.Source,
                         PendingAfterSpacing: firstLine ? spacingProfile.PendingAfterSpacing : null,
                         ParagraphBeforeSpacing: firstLine ? spacingProfile.ParagraphBeforeSpacing : null,
@@ -2925,7 +2922,6 @@ internal sealed partial class DocxLayoutEngine
                         BodyWindowsLineHeight: lineHeightProfile.BodyWindowsLineHeight,
                         ListLabelWindowsLineHeight: lineHeightProfile.ListLabelWindowsLineHeight,
                         EffectiveLineSpacingFactor: lineHeightProfile.EffectiveLineSpacingFactor,
-                        LineSpacingFactorFloorApplied: lineHeightProfile.LineSpacingFactorFloorApplied,
                         LineHeightSource: lineHeightProfile.Source,
                         PendingAfterSpacing: null,
                         ParagraphBeforeSpacing: null,
@@ -2961,7 +2957,7 @@ internal sealed partial class DocxLayoutEngine
                     LineHeight: lineHeight, AppliedBeforeSpacing: spacingProfile.AppliedBeforeSpacing, IsFirstParagraphLine: true,
                     EndsWithIntraTokenBreak: false, SingleLineHeight: null, ListLabelSingleLineHeight: null,
                     BodyWindowsLineHeight: null, ListLabelWindowsLineHeight: null, EffectiveLineSpacingFactor: null,
-                    LineSpacingFactorFloorApplied: null, PendingAfterSpacing: null,
+                    PendingAfterSpacing: null,
                     ParagraphBeforeSpacing: spacingProfile.ParagraphBeforeSpacing, ParagraphAfterSpacing: spacingProfile.ParagraphAfterSpacing,
                     ContextualSpacingSuppressed: spacingProfile.ContextualSpacingSuppressed,
                     SourceParagraph: paragraph, LineHeightSource: lineHeightProfile.Source,
