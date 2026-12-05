@@ -137,6 +137,26 @@ internal sealed partial class DocxReader
         return bodyElements;
     }
 
+    private static DocxInlineDiagramFootprint? ReadInlineDiagramFootprint(XElement run)
+    {
+        XElement? drawing = run.Element(WordprocessingNamespace + "drawing");
+        XElement? inline = drawing?.Element(WordprocessingDrawingNamespace + "inline");
+        XElement? graphic = inline?.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData");
+        if ((string?)graphic?.Attribute("uri") != DiagramNamespace.NamespaceName ||
+            graphic?.Element(DiagramNamespace + "relIds") is null ||
+            drawing!.Elements().Any(other => other != inline) ||
+            run.Elements().Any(other => other != drawing && other.Name != WordprocessingNamespace + "rPr"))
+            return null;
+
+        XElement? extent = inline!.Element(WordprocessingDrawingNamespace + "extent");
+        long width = OoxXml.ReadOptionalLong(extent, "cx", 0);
+        long height = OoxXml.ReadOptionalLong(extent, "cy", 0);
+        // Keep only the authored occupied frame. Diagram data and paint remain
+        // unsupported and are not needed for this layout.
+        return width > 0 && height > 0
+            ? new(OoxUnits.EmuToPoints(width), OoxUnits.EmuToPoints(height)) : null;
+    }
+
     private readonly record struct RunDrawings(
         IReadOnlyList<DocxInlineImage> Pictures,
         IReadOnlyList<DocxInlineTextBox> TextBoxes,

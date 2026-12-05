@@ -10,11 +10,15 @@ internal sealed record DocxInlineText(DocxTextRun Run, int Start, int Length) : 
 internal sealed record DocxInlineTab(DocxTextRun Run, int Offset) : DocxInlineItem;
 internal sealed record DocxInlineBreak(DocxTextRun Run, int Offset) : DocxInlineItem;
 internal sealed record DocxInlinePicture(DocxInlineImage Image) : DocxInlineItem;
+internal sealed record DocxInlineDiagramFootprint(double WidthPoints, double HeightPoints) : DocxInlineItem;
 internal sealed record DocxInlineBox(DocxInlineTextBox Box) : DocxInlineItem;
 internal sealed record DocxInlineEquation(DocxEquation Equation) : DocxInlineItem;
 
 internal static class DocxInlineContent
 {
+    public static bool HasStandaloneDiagramFootprint(DocxParagraph paragraph) =>
+        paragraph.ListLabel is null && paragraph.InlineContent is [DocxInlineDiagramFootprint];
+
     // Source ownership is independent of whether a paragraph contains math.
     // Containers retain their own supported measurement and line-flow rules.
     public static bool HasSupportedSourceOwner(DocxParagraph paragraph, bool hasPageInputs = false,

@@ -707,12 +707,14 @@ internal sealed partial class DocxLayoutEngine
     // offset instead of emitting as blocks after paragraph text.
     // Use the container's print scale before width fitting, in both measurement
     // and placement. Natural static stories map their complete frame afterward.
-    private static (double Width, double Height) ResolveInlineImageSize(DocxInlineImage image, double availableWidth, double scale)
+    private static (double Width, double Height) ResolveInlineImageSize(DocxInlineImage image, double availableWidth, double scale) =>
+        ResolveInlineExtentSize(image.WidthPoints, image.HeightPoints, availableWidth, scale);
+
+    private static (double Width, double Height) ResolveInlineExtentSize(
+        double widthPoints, double heightPoints, double availableWidth, double scale)
     {
-        double width = Math.Min(availableWidth, image.WidthPoints * scale);
-        double height = image.WidthPoints > 0d
-            ? image.HeightPoints * width / image.WidthPoints
-            : image.HeightPoints * scale;
+        double width = Math.Min(availableWidth, widthPoints * scale);
+        double height = widthPoints > 0d ? heightPoints * width / widthPoints : heightPoints * scale;
         return (width, height);
     }
 

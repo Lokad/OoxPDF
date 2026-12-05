@@ -56,6 +56,8 @@ internal sealed partial class DocxReader
         var equations = new List<DocxEquation>();
         List<DocxInlineItem>? inlineItems = leadingBookmarks is null ? null : [];
         var inlineTextBoxes = new List<DocxInlineTextBox>();
+        DocxInlineDiagramFootprint? diagramFootprint = null;
+        int diagramFootprintCount = 0;
         List<DocxDrawingTextPosition>? drawingTextPositions = null;
         int hiddenDrawingEquationSourceCount = 0;
         var inlineReferences = new List<DocxInlineReference>();
@@ -422,6 +424,15 @@ internal sealed partial class DocxReader
                 } : listLabel.Style
             };
         }
+
+        // Unsupported SmartArt can own the line when the only other run
+        // is the nominal paragraph mark. Mixed source keeps its existing flow.
+        if (diagramFootprintCount == 1 && diagramFootprint is { } footprint &&
+            (inlineItems is null or { Count: 0 }) &&
+            runs is [{ SourceRunIndex: -1, Text.Length: 0 }] && listLabel is null &&
+            fieldReferences.Count == 0 && inlineReferences.Count == 0 &&
+            commentRanges.Count == 0 && bookmarkAnchors.Count == 0)
+            inlineItems = [footprint];
 
         var result = new DocxParagraph(
             runs,
@@ -1065,6 +1076,13 @@ internal sealed partial class DocxReader
             RunDrawings runDrawings = ReadRunDrawings(run, currentSourceRunIndex, resolvedRun.Hidden == true, revision,
                 hasComplexFieldMarkup ? RecordPictureChild : null);
             if (runDrawings.TextBoxes.Count != 0) EnsureInlineContent();
+            if (resolvedRun.Hidden != true && revision is null && !hasComplexFieldMarkup && CurrentComplexField() is null &&
+                ReferenceEquals(run.Parent, paragraph) && paragraph.Parent?.Name == WordprocessingNamespace + "body" &&
+                ReadInlineDiagramFootprint(run) is { } candidateFootprint)
+            {
+                diagramFootprint = candidateFootprint;
+                diagramFootprintCount++;
+            }
             sourceRunIndex++;
             CaptureUnmarkedListTextStyle(text, resolvedRun, runStyleResolution, currentSourceRunIndex, revision);
             resolvedRun = ApplyMarkupRevisionStyle(resolvedRun, revision, markupMode);

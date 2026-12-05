@@ -58,6 +58,7 @@ internal sealed partial class DocxLayoutEngine
         paragraph.InlineContent is not null && paragraph.Equations.Count == 0 && paragraph.InlineTextBoxes.Count == 0;
 
     private static bool HasFontlessMediaComposition(DocxParagraph paragraph, bool includeInlineTextBoxes = true) =>
+        DocxInlineContent.HasStandaloneDiagramFootprint(paragraph) ||
         paragraph.InlineContent is not null && paragraph.ListLabel is null &&
         paragraph.Images.Count + (includeInlineTextBoxes ? paragraph.InlineTextBoxes.Count : 0) > 1;
 
@@ -150,7 +151,7 @@ internal sealed partial class DocxLayoutEngine
         // Intrinsic objects and authored slots retain their shared frame.
         double objectInset = 0d;
         foreach (var fragment in line.Fragments)
-            if (fragment.Math is not null || fragment.Source is DocxInlinePicture or DocxInlineBox)
+            if (fragment.Math is not null || fragment.Source is DocxInlinePicture or DocxInlineBox or DocxInlineDiagramFootprint)
                 objectInset = Math.Max(objectInset, fragment.BaselineInset);
         double labelLeading = line.BaselineInset - Math.Max(line.TextBaselineInset, objectInset);
         return (line with
@@ -259,7 +260,7 @@ internal sealed partial class DocxLayoutEngine
                     x + offset, pageIndex) with
                 { SourceBlockIndex = sourceBlock, SourceParagraphIndex = sourceParagraph, SourceLineIndex = sourceLine, Story = story });
             else if (fragment.Source is DocxInlineTab) text.Append('\t');
-            if (sourceExtents is not null)
+            if (sourceExtents is not null && fragment.Source is not DocxInlineDiagramFootprint)
                 sourceExtents.Add(fragment.VisibleSourceExtent is { } visible
                     ? visible with { StartOffset = offset + visible.StartOffset, EndOffset = offset + visible.EndOffset }
                     : new(fragment.SourceItemIndex, offset, offset + fragment.Advance));
@@ -406,6 +407,7 @@ internal sealed partial class DocxLayoutEngine
                 DocxFieldText.CanResolve(kind, pageNumber, pageCount));
         var items = paragraph.InlineContent;
         bool measureDrawingPositions = items is not null && paragraph.DrawingTextPositions.Count != 0;
+        bool standaloneDiagram = DocxInlineContent.HasStandaloneDiagramFootprint(paragraph);
         bool retainPreparedContent = allowStaticFallback;
         bool omittedInlineBox = false;
         // Captured ordinary pictures share wrapping across containers.
@@ -435,7 +437,7 @@ internal sealed partial class DocxLayoutEngine
         }
         else
         {
-            if (!allowStaticFallback && paragraph.InlineTextBoxes.Count == 0 &&
+            if (!allowStaticFallback && !standaloneDiagram && paragraph.InlineTextBoxes.Count == 0 &&
                 !(DocxPlainBodyFrame.IsPlainPictureOnlyParagraph(paragraph) ||
                     paragraph.Images.Count != 0 && paragraph.Images.All(image => image.SourceRunIndex >= 0)) ||
                 !DocxInlineContent.HasSupportedSourceOwner(paragraph, hasActualFieldInputs, token) ||
@@ -576,6 +578,12 @@ internal sealed partial class DocxLayoutEngine
                     // clears that same occupied height.
                     double below = ResolveInlineImageExtraBelow(picture.Image, imageTextDescender, imageMetrics);
                     measured.Add(new(item, imageWidth, imageHeight, imageHeight + below, []));
+                    break;
+                case DocxInlineDiagramFootprint diagram:
+                    if (!standaloneDiagram || fixedFlow || standaloneBodyPictureWidths is not { } diagramWidths) return false;
+                    var (diagramWidth, diagramHeight) = ResolveInlineExtentSize(
+                        diagram.WidthPoints, diagram.HeightPoints, diagramWidths.First, scale);
+                    measured.Add(new(item, diagramWidth, diagramHeight, diagramHeight, []));
                     break;
                 case DocxInlineBox box:
                     // Textbox stories retain their ignored nested-frame policy.
@@ -1333,7 +1341,7 @@ internal sealed partial class DocxLayoutEngine
             foreach (var fragment in current)
             {
                 token.ThrowIfCancellationRequested();
-                if (fragment.Source is DocxInlinePicture or DocxInlineBox)
+                if (fragment.Source is DocxInlinePicture or DocxInlineBox or DocxInlineDiagramFootprint)
                 {
                     hasFrame = true;
                     frameAbove = Math.Max(frameAbove, fragment.BaselineInset);

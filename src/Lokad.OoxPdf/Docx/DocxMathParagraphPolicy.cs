@@ -321,7 +321,7 @@ internal static class DocxMathParagraphPolicy
     public static bool NeedsOrderedInlineLayout(DocxParagraph paragraph,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? prepared = null) =>
         paragraph.Equations.Count > 1 || paragraph.Images.Count != 0 ||
-        paragraph.InlineTextBoxes.Count != 0 ||
+        paragraph.InlineTextBoxes.Count != 0 || DocxInlineContent.HasStandaloneDiagramFootprint(paragraph) ||
         paragraph.Equations.Count != 0 && paragraph.LineSpacingPoints is not null &&
             (DocxPlainBodyFrame.HasContentDrivenLineFlow(paragraph) || DocxPlainBodyFrame.HasFixedLineFlow(paragraph)) ||
         paragraph.Equations.Count != 0 && paragraph.CommentRanges.Count != 0 ||

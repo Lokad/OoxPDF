@@ -254,6 +254,119 @@ internal static partial class DocxFootnotesTests
         XElement Field(string instruction) => new(w + "fldSimple", new XAttribute(w + "instr", instruction), Run("900"));
     }
 
+    public static void DocxStandaloneInlineSmartArtReservesItsFrameWithoutPainting()
+    {
+        XNamespace w = NoteWord;
+        XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        XNamespace diagram = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
+        const string width = "6146800";
+        const string height = "1496060";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            PdfPage supportedPicture = Paint(height, picture: true);
+            PdfPage diagramFootprint = Paint(height);
+            PdfPage missing = Paint(null);
+            var expected = PhysicalSectionGlyphs(supportedPicture);
+            var actual = PhysicalSectionGlyphs(diagramFootprint);
+            TestAssert.True(expected.Select(glyph => glyph.Text).SequenceEqual(actual.Select(glyph => glyph.Text)),
+                "Both frames preserve every surrounding glyph in source order.");
+            TestAssert.Equal(expected.Single(glyph => glyph.Text == "FIRST SECTION WORDS"),
+                actual.Single(glyph => glyph.Text == "FIRST SECTION WORDS"));
+            double heading = actual.Single(glyph => glyph.Text == "SECOND SECTION WORDS").Y;
+            double pictureHeading = expected.Single(glyph => glyph.Text == "SECOND SECTION WORDS").Y;
+            double omittedHeading = PhysicalSectionGlyphs(missing).Single(glyph => glyph.Text == "SECOND SECTION WORDS").Y;
+            TestAssert.True(Math.Abs(heading - pictureHeading) < 1d && omittedHeading - heading > 90d,
+                "The inkless diagram reserves the same fitted line as the picture.");
+            TestAssert.Equal(1, supportedPicture.Images.Count);
+            TestAssert.Equal(0, diagramFootprint.Images.Count);
+            TestAssert.Equal(0, diagramFootprint.Annotations.Count);
+            TestAssert.Equal(missing.Content, Paint("9223372036854775807").Content);
+            TestAssert.Equal(missing.Content, Paint("0").Content);
+            TestAssert.Equal(Paint(null, mixedText: true).Content, Paint(height, mixedText: true).Content);
+
+            PdfPage Paint(string? heightValue, bool picture = false, bool mixedText = false)
+            {
+                var source = ReadComposedSections(null, "continuous", "picture", mode, editBody: body =>
+                {
+                    var first = body.Elements(w + "p").First();
+                    var section = first.Descendants(w + "sectPr").Single();
+                    section.Remove();
+                    var inline = first.Descendants(wp + "inline").Single();
+                    var run = inline.Ancestors(w + "r").Single();
+                    run.Remove();
+                    first.AddAfterSelf(new XElement(w + "p", new XElement(w + "pPr", section), run,
+                        mixedText ? new XElement(w + "r", new XElement(w + "t", "MIXED CONTROL")) : null));
+                    var extent = inline.Element(wp + "extent")!;
+                    extent.SetAttributeValue("cx", width);
+                    extent.SetAttributeValue("cy", heightValue);
+                    var graphic = inline.Element(a + "graphic")!.Element(a + "graphicData")!;
+                    if (picture)
+                    {
+                        var shapeExtent = graphic.Descendants(a + "ext").Single();
+                        shapeExtent.SetAttributeValue("cx", width);
+                        shapeExtent.SetAttributeValue("cy", heightValue);
+                    }
+                    else
+                    {
+                        graphic.SetAttributeValue("uri", diagram.NamespaceName);
+                        graphic.ReplaceNodes(new XElement(diagram + "relIds"));
+                    }
+                });
+                return SectionCompositionRenderer(mode).RenderPagesAsync(source, null, default)
+                    .ToBlockingEnumerable().Single();
+            }
+        }
+    }
+
+    public static void DocxFloatingPicturePreservesMatchingContinuousSectionStart()
+    {
+        XNamespace w = NoteWord;
+        XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            Check("continuous", 1);
+            Check("nextPage", 2);
+            Check("continuous", 2, fallback: "margins");
+            Check("continuous", 2, fallback: "columns");
+            Check("continuous", 2, fallback: "header");
+            Check("continuous", 2, notes: true);
+
+            void Check(string incoming, int pageCount, string? fallback = null, bool notes = false)
+            {
+                var source = ReadComposedSections(null, incoming, "picture", mode, notes, fallback, editBody: body =>
+                {
+                    var anchor = body.Descendants(wp + "inline").Single();
+                    anchor.Name = wp + "anchor";
+                    anchor.SetAttributeValue("simplePos", "0");
+                    anchor.SetAttributeValue("relativeHeight", "0");
+                    anchor.SetAttributeValue("behindDoc", "0");
+                    anchor.SetAttributeValue("locked", "0");
+                    anchor.SetAttributeValue("layoutInCell", "1");
+                    anchor.SetAttributeValue("allowOverlap", "1");
+                    anchor.AddFirst(
+                        new XElement(wp + "simplePos", new XAttribute("x", "0"), new XAttribute("y", "0")),
+                        new XElement(wp + "positionH", new XAttribute("relativeFrom", "page"),
+                            new XElement(wp + "posOffset", 220 * 12700)),
+                        new XElement(wp + "positionV", new XAttribute("relativeFrom", "page"),
+                            new XElement(wp + "posOffset", 240 * 12700)));
+                    anchor.Element(wp + "docPr")!.AddBeforeSelf(
+                        new XElement(wp + "wrapSquare", new XAttribute("wrapText", "bothSides")));
+                });
+                TestAssert.True(source.FloatingDrawings.Single().Image is not null, "The PNG belongs to a floating body drawing.");
+                var pages = SectionCompositionRenderer(mode).RenderPagesAsync(source, null, default)
+                    .ToBlockingEnumerable().ToArray();
+                TestAssert.Equal(pageCount, pages.Length);
+                TestAssert.Contains("FIRST SECTION WORDS", string.Concat(PhysicalSectionGlyphs(pages[0]).Select(glyph => glyph.Text)));
+                TestAssert.Contains("SECOND SECTION WORDS", string.Concat(PhysicalSectionGlyphs(pages[pageCount - 1]).Select(glyph => glyph.Text)));
+                if (pageCount > 1)
+                    TestAssert.DoesNotContain("SECOND SECTION WORDS", string.Concat(PhysicalSectionGlyphs(pages[0]).Select(glyph => glyph.Text)));
+                TestAssert.Equal(1, pages.Sum(page => page.Images.Count));
+                TestAssert.Contains($"/{pages[0].Images.Single().ResourceName} Do", pages[0].Content);
+            }
+        }
+    }
+
     public static void DocxLaterPagePictureKeepsEarlierNextColumnOwnership()
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })

@@ -1698,13 +1698,17 @@ internal sealed partial class DocxLayoutEngine
                         {
                             boundaryType = null;
                         }
-                        else if (useSourceSectionStarts && page.ColumnFrames.Count == 1)
+                        else if (hasSourceSectionStarts && page.ColumnFrames.Count == 1)
                         {
                             bool withoutStaticStories = !HasStaticSectionContent(sectionBreak.PageSettings) &&
                                 !HasStaticSectionContent(following.PageSettings);
                             // Title stories need the incoming first body page. Leave their
                             // admission and note pagination with the established paths.
-                            admitBoundary = nextGeometry.ColumnFrames.Count == 1 &&
+                            // Floating drawings do not by themselves require a physical break.
+                            // Notes and static stories keep their existing admission policy.
+                            bool supportsContinuousBoundary = useSourceSectionStarts ||
+                                withoutStaticStories && !hasNormalNotes && !HasStaticSectionContent(page.PageSettings);
+                            admitBoundary = supportsContinuousBoundary && nextGeometry.ColumnFrames.Count == 1 &&
                                 (withoutStaticStories ? HasMatchingSectionPageBox(page, nextGeometry) :
                                     !hasNormalNotes && nextGeometry.PageSettings.TitlePage != true &&
                                     page.PageSettings.PageNumberFormat == nextGeometry.PageSettings.PageNumberFormat &&
