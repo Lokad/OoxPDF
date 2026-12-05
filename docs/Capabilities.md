@@ -42,6 +42,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 - Direct table properties override styles. The first row can supply preferred
   width, indent and layout to a standalone table. Supported rows and nested
   tables continue at measured boundaries. A height without a rule is a minimum.
+  Floating tables render in document flow. Authored float offsets and wrapping
+  of surrounding paragraphs around those tables are unsupported.
   Eligible oversized body rows can continue under their declared exact or minimum
   rule. In a multicolumn body, an oversized declared kept row with overflowing
   content can start on the next physical page. Its overflow can be clipped.
