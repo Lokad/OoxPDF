@@ -1271,6 +1271,18 @@ internal sealed partial class DocxLayoutEngine
         DocxWrapExclusionFrame? wrapExclusion = CreateWrapExclusionFrame();
         DocxRelatedStoryLayout? textBoxLayout = measuredTextBox ?? CreateFloatingTextBoxLayout(
             anchorPageIndex is { } index ? anchorPage?.GetPageNumber(index + 1) ?? new DocxPageNumber(index + 1) : null);
+        if (drawing.UsesTextBoxShapeAutoFit && drawing.WrapKind == DocxFloatingWrapKind.None &&
+            placedX.HasValue && placedTop.HasValue && extentHeight is { } savedHeight && savedHeight > 0d &&
+            textBoxLayout is { ContentHeight: > 0d } box &&
+            (verticalPlacement.Source == DocxAnchorPlacementSource.Offset ||
+                string.Equals(verticalAlign, "top", StringComparison.OrdinalIgnoreCase)))
+        {
+            // Recover clipped content below the same top at the saved width.
+            // Paint and link clips both consume the grown outer extent.
+            var (_, topInset, _, bottomInset) = ResolveTextBoxContentInsets(drawing);
+            double requiredHeight = box.ContentHeight + topInset + bottomInset;
+            if (double.IsFinite(requiredHeight)) extentHeight = Math.Max(savedHeight, requiredHeight);
+        }
         return new DocxFloatingDrawingLayout(
             drawing,
             pageStartIndex,

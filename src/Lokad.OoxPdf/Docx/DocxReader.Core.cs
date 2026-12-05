@@ -541,6 +541,7 @@ internal sealed partial class DocxReader
             SourcePartName = sourcePartName,
             Revisions = RevisionList(revision),
             TextBoxBodyElements = textBoxBodyElements,
+            UsesTextBoxShapeAutoFit = UsesFloatingTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties),
             TextBoxBackingFill = ReadTextBoxBacking(textBoxContent, styles.RunThemeColors)
         };
 
@@ -578,6 +579,27 @@ internal sealed partial class DocxReader
         return OoxUnits.ReadCoordinateEmus((string?)point?.Attribute("x")) is { } x &&
             OoxUnits.ReadCoordinateEmus((string?)point?.Attribute("y")) is { } y
             ? (OoxUnits.EmuToPoints(x), OoxUnits.EmuToPoints(y)) : null;
+    }
+
+    private static bool UsesFloatingTextBoxShapeAutoFit(XElement? content, XElement? bodyProperties)
+    {
+        XElement? shape = ReadTextBoxShapeProperties(content);
+        if (shape is null || bodyProperties is null || bodyProperties.Parent != shape.Parent ||
+            bodyProperties.Element(DrawingNamespace + "spAutoFit") is null ||
+            bodyProperties.Element(DrawingNamespace + "noAutofit") is not null ||
+            bodyProperties.Element(DrawingNamespace + "normAutofit") is not null ||
+            OoxXml.ReadDrawingShapePreset(shape) != "rect" ||
+            AttributeToken("vert") is not (null or "horz") || AttributeToken("anchor") is not (null or "t") ||
+            AttributeToken("wrap") is not (null or "square") || AttributeToken("numCol") is not (null or "1"))
+            return false;
+
+        XElement? transform = shape.Element(DrawingNamespace + "xfrm");
+        return IsUnrotated(bodyProperties) && IsUnrotated(transform) &&
+            !OoxXml.ParseOptionalBool(transform, "flipH") && !OoxXml.ParseOptionalBool(transform, "flipV");
+
+        string? AttributeToken(string name) => OoxXml.TrimXmlToken((string?)bodyProperties?.Attribute(name));
+        static bool IsUnrotated(XElement? element) => element?.Attribute("rot") is null ||
+            OoxXml.ReadOptionalDouble(element, "rot", double.NaN) == 0d;
     }
 
     private static (string? WidthEmuValue, string? ColorHex) ReadTextBoxOutline(
