@@ -109,6 +109,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   with an unsupported command can retain its preceding paint. External
   references, symbol targets, active masks, filters and blend modes are limited
   or unsupported.
+- Positive SVG `pathLength` values calibrate non-percentage dash lengths and
+  offsets on supported paths. Zero or unusable lengths keep the unscaled stroke
+  with a diagnostic.
 - Plain single-line SVG labels can become glyph outlines. Supported spans keep
   whitespace, advances, inherited text styling and common opacity and visibility
   behavior. Mixed glyph metrics, independent translucent fragments, complex

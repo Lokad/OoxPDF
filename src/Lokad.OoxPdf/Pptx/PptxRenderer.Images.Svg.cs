@@ -277,9 +277,17 @@ internal sealed partial class PptxRenderer
             IReadOnlyList<SvgPathCommand> pathCommands = [];
             SvgPathBounds? sourceGradientBounds = null;
             bool completePath = false;
+            double[]? userDash = null;
+            double dashOffset = 0d;
             if (hasFill || stroke.HasPaint)
             {
                 var (sourcePath, complete) = ParseSvgPathData(data);
+                if (stroke.HasPaint)
+                {
+                    userDash = ReadSvgDashPattern(element, style, strokePercentageBasis, sourcePath, complete,
+                        cancellationToken, out dashOffset, out bool invalidDash);
+                    invalidStrokePresentation |= invalidDash;
+                }
                 // Object-bounding-box paint needs two source dimensions even
                 // when the paint server reduces to a solid color.
                 bool remapGradientBox = paint.Gradient is { IsUserSpace: false } && !transform.HasPositiveAxisAlignedScale;
@@ -401,14 +409,13 @@ internal sealed partial class PptxRenderer
             double viewportScale = (scaleX + scaleY) / 2d;
             double strokeScale = nonScalingStroke ? viewportScale : GetSvgStrokeElementScale(transform) * viewportScale;
             double strokeWidthPoints = Math.Max(0.001d, stroke.Width * strokeScale);
-            double[]? dashPoints = null;
+            double[]? dashPoints = stroke.HasPaint ? userDash : null;
             double dashPhasePoints = 0d;
-            if (stroke.DashPattern is { } userDash)
+            if (dashPoints is not null)
             {
-                dashPoints = new double[userDash.Length];
-                for (int dashIndex = 0; dashIndex < userDash.Length; dashIndex++)
+                for (int dashIndex = 0; dashIndex < dashPoints.Length; dashIndex++)
                 {
-                    dashPoints[dashIndex] = userDash[dashIndex] * strokeScale;
+                    dashPoints[dashIndex] *= strokeScale;
                 }
                 // RV07-S5: Office square caps preserve the painted dash/gap
                 // footprint. PDF caps extend each segment by a full width.
@@ -431,7 +438,7 @@ internal sealed partial class PptxRenderer
                 }
                 // RV07-S4: Office interprets dash offset in stroke-width units,
                 // while dash lengths remain user-space geometry.
-                dashPhasePoints = stroke.DashOffset * strokeWidthPoints;
+                dashPhasePoints = dashOffset * strokeWidthPoints;
             }
             // RV07: stroke state past double range (huge transform area factors)
             // cannot set PDF line state; the stroke is omitted with its fill
@@ -1830,7 +1837,7 @@ internal sealed partial class PptxRenderer
         return false;
     }
 
-    private readonly record struct SvgStroke(RgbColor? Color, double Width, double Opacity, int LineCap, int LineJoin, double[]? DashPattern, double DashOffset, double MiterLimit, SvgGradient? Gradient, string? GradientId, bool RequiresObjectBounds)
+    private readonly record struct SvgStroke(RgbColor? Color, double Width, double Opacity, int LineCap, int LineJoin, double MiterLimit, SvgGradient? Gradient, string? GradientId, bool RequiresObjectBounds)
     {
         public bool HasPaint => Color is not null || Gradient is not null;
     }
@@ -1912,23 +1919,14 @@ internal sealed partial class PptxRenderer
         }
         int lineCap = ReadSvgLineCap(ReadSvgInheritedAttribute(path, style, "stroke-linecap"), out bool capInvalid);
         int lineJoin = ReadSvgLineJoin(ReadSvgInheritedAttribute(path, style, "stroke-linejoin"), out bool joinInvalid);
-        double[]? dash = ReadSvgDashPattern(path, ReadSvgInheritedAttribute(path, style, "stroke-dasharray"),
-            percentageBasis, out bool dashInvalid);
-        double offset = 0d;
-        if (dash is not null && ReadSvgInheritedAttribute(path, style, "stroke-dashoffset") is { } dashOffset &&
-            !TryReadSvgViewportLength(path, dashOffset, percentageBasis, out offset))
-        {
-            dash = null;
-            dashInvalid = true;
-        }
-        invalidPresentation = capInvalid || joinInvalid || dashInvalid;
+        invalidPresentation = capInvalid || joinInvalid;
         double miterLimit = 4d;
         if (!TryReadSvgMiterLimit(ReadSvgInheritedAttribute(path, style, "stroke-miterlimit"), out miterLimit))
         {
             invalidPresentation = true;
             miterLimit = 4d;
         }
-        return new SvgStroke(color, width, opacity, lineCap, lineJoin, dash, offset, miterLimit, strokeGradient, gradientId,
+        return new SvgStroke(color, width, opacity, lineCap, lineJoin, miterLimit, strokeGradient, gradientId,
             requiresObjectBounds);
     }
 
@@ -2549,18 +2547,34 @@ internal sealed partial class PptxRenderer
     }
     // Dash lengths and widths share the viewport diagonal. An odd list doubles
     // per SVG and an all-zero pattern means solid.
-    private static double[]? ReadSvgDashPattern(XElement path, string? text, double percentageBasis, out bool invalid)
+    private static double[]? ReadSvgDashPattern(XElement path, IReadOnlyDictionary<string, string> style,
+        double percentageBasis, IReadOnlyList<SvgPathCommand> commands, bool completePath, CancellationToken cancellationToken,
+        out double offset, out bool invalid)
     {
+        offset = 0d;
         invalid = false;
+        string? text = ReadSvgInheritedAttribute(path, style, "stroke-dasharray");
         if (string.IsNullOrWhiteSpace(text) || text.Trim().Equals("none", StringComparison.OrdinalIgnoreCase))
         {
             return null;
+        }
+        double calibration = 1d;
+        if (path.Attribute("pathLength") is { } authoredLength)
+        {
+            if (completePath && double.TryParse(authoredLength.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double length) &&
+                double.IsFinite(length) && length > 0d)
+            {
+                double scale = MeasureSvgPathLength(commands, cancellationToken) / length;
+                if (double.IsFinite(scale) && scale > 0d) calibration = scale;
+                else invalid = true;
+            }
+            else invalid = true;
         }
         string[] parts = text.Split([',', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
         var lengths = new List<double>();
         foreach (string part in parts)
         {
-            if (!TryReadSvgViewportLength(path, part, percentageBasis, out double length) || length < 0d)
+            if (!TryReadDashLength(part, out double length) || length < 0d)
             {
                 invalid = true;
                 return null;
@@ -2576,11 +2590,23 @@ internal sealed partial class PptxRenderer
         {
             return null;
         }
+        if (ReadSvgInheritedAttribute(path, style, "stroke-dashoffset") is { } dashOffset && !TryReadDashLength(dashOffset, out offset))
+        {
+            invalid = true;
+            return null;
+        }
         if (lengths.Count % 2 == 1)
         {
             lengths.AddRange(lengths.ToArray());
         }
         return lengths.ToArray();
+
+        bool TryReadDashLength(ReadOnlySpan<char> token, out double value)
+        {
+            if (!TryReadSvgViewportLength(path, token, percentageBasis, out value)) return false;
+            if (!token.TrimEnd().EndsWith('%')) value *= calibration;
+            return double.IsFinite(value);
+        }
     }
     // RV07: miter limits below 1 are invalid per SVG; the limit only shapes
     // miter joins, so other joins never emit it.
@@ -3269,6 +3295,60 @@ internal sealed partial class PptxRenderer
         }
 
         return (commands, true);
+    }
+
+    private static double MeasureSvgPathLength(IReadOnlyList<SvgPathCommand> commands, CancellationToken cancellationToken)
+    {
+        (double X, double Y) current = default, start = default;
+        double length = 0d;
+        foreach (var command in commands)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            double[] args = command.Arguments;
+            (double X, double Y) end = command.Kind switch
+            {
+                'M' or 'L' => (args[0], args[1]),
+                'H' => (args[0], current.Y),
+                'V' => (current.X, args[0]),
+                'C' => (args[4], args[5]),
+                'Z' => start,
+                _ => current
+            };
+            switch (command.Kind)
+            {
+                case 'M':
+                    start = end;
+                    break;
+                case 'C':
+                    length += MeasureCurveLength(new BezierSegment(current.X, current.Y, args[0], args[1],
+                        args[2], args[3], end.X, end.Y));
+                    break;
+                default:
+                    length += double.Hypot(end.X - current.X, end.Y - current.Y);
+                    break;
+            }
+            current = end;
+        }
+        return length;
+
+        static double MeasureCurveLength(BezierSegment segment)
+        {
+            // Integrate the speed of the same cubic painted into the PDF.
+            // Fixed subdivisions keep work and storage bounded per segment.
+            const int intervals = 32;
+            double sum = Speed(segment, 0d) + Speed(segment, 1d);
+            for (int i = 1; i < intervals; i++)
+            {
+                sum += (i % 2 == 0 ? 2d : 4d) * Speed(segment, i / (double)intervals);
+            }
+            return sum / (3d * intervals);
+        }
+
+        static double Speed(BezierSegment segment, double t)
+        {
+            CurveSample sample = SampleBezierSegment(segment, t);
+            return double.Hypot(sample.TangentX, sample.TangentY);
+        }
     }
 
     private static bool TryReadSvgPathBounds(IReadOnlyList<SvgPathCommand> commands, out SvgPathBounds bounds, out SvgPathBounds controlBounds)

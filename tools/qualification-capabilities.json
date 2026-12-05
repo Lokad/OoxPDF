@@ -692,6 +692,7 @@
     "=SvgPercentageStrokeWidthsMatchViewportUnitsInBothFormats",
     "=SvgAbsoluteViewportAndShapeLengthsMatchUserUnits",
     "=SvgPercentageDashLengthsMatchViewportUnitsInBothFormats",
+    "=SvgPathLengthCalibratesDashDistancesInBothFormats",
     "=SvgDashOffsetsAndWhitespacePreserveSignedStrokePhaseInBothFormats",
     "=SvgInvalidStrokeKeywordsPreserveWidthsAndDashesInBothFormats",
     "=SvgPointListsWithTrailingCoordinateKeepCompletePairsInBothFormats",

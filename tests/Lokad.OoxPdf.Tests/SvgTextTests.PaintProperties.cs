@@ -1064,6 +1064,24 @@ internal static partial class SvgTextTests
         TestAssert.Contains("unparsable dash", diagnostics.Single().Message);
     }
 
+    public static void SvgPathLengthCalibratesDashDistancesInBothFormats()
+    {
+        string literal = DashStrokeSvg("""stroke-dasharray="13 6.5" stroke-dashoffset="13" """,
+            "stroke-dasharray:13 6.5;stroke-dashoffset:-6.5");
+        string calibrated = DashStrokeSvg("""pathLength="69" stroke-dasharray="6.5 5%" stroke-dashoffset="6.5" """,
+            "stroke-dasharray:6.5px 5%;stroke-dashoffset:-5%")
+            .Replace("d=\"M12 38 H150\"", "d=\"M12 38 H150\" pathLength=\"69\"", StringComparison.Ordinal);
+        AssertSvgPaintInBothFormats(literal, calibrated, "1 0 0 RG", "/PatternType 2", " d");
+
+        // The cubic goes straight for 88 units. The second subpath adds 50;
+        // the move between the two contributes no distance.
+        const string firstStroke = "M12 16 C12 16 100 16 100 16 M110 16 H160";
+        AssertSvgPaintInBothFormats(
+            literal.Replace("M12 16 H150", firstStroke, StringComparison.Ordinal),
+            calibrated.Replace("M12 16 H150", firstStroke, StringComparison.Ordinal),
+            "1 0 0 RG", "/PatternType 2", " d");
+    }
+
     public static void SvgDashOffsetsAndWhitespacePreserveSignedStrokePhaseInBothFormats()
     {
         const string dashArray = "stroke-dasharray:13 6.5";
