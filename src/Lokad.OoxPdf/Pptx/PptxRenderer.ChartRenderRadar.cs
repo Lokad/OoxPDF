@@ -10,7 +10,7 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
-    private static void RenderRadarChart(PdfGraphicsBuilder graphics, PptxTheme theme, PptxColorMap colorMap, ChartColorPalette chartPalette, ChartRadarLayout layout, IReadOnlyList<double?[]> series, IReadOnlyList<ChartSeriesFill?> seriesFills, IReadOnlyList<ChartSeriesStroke?> seriesStrokes, ChartValueExtents extents, IReadOnlyList<double> ticks, int? chartStyleId, PptxSceneChartDisplayBlanksAs displayBlanksAs, PptxRenderContext? context = null)
+    private static void RenderRadarChart(PdfGraphicsBuilder graphics, PptxTheme theme, PptxColorMap colorMap, ChartColorPalette chartPalette, ChartRadarLayout layout, IReadOnlyList<double?[]> series, IReadOnlyList<ChartSeriesFill?> seriesFills, IReadOnlyList<ChartSeriesStroke?> seriesStrokes, IReadOnlyList<bool> seriesLineHidden, ChartValueExtents extents, IReadOnlyList<double> ticks, int? chartStyleId, PptxSceneChartDisplayBlanksAs displayBlanksAs, PptxRenderContext? context = null)
     {
         ChartPolarGeometry geometry = layout.Geometry;
         int pointCount = layout.PointCount;
@@ -79,9 +79,9 @@ internal sealed partial class PptxRenderer
             if (values.Length == 0) continue;
 
             // Office omits the polygon outline on filled radars without an explicit line;
-            // marker radars always outline (3.75pt default measured on the ladder reference).
+            // marker radars use the default outline unless the series explicitly suppresses it.
             bool hasExplicitStroke = seriesIndex < seriesStrokes.Count && seriesStrokes[seriesIndex] is not null;
-            if (!layout.IsFilled || hasExplicitStroke)
+            if ((!layout.IsFilled || hasExplicitStroke) && !IsLineHiddenSeries(seriesIndex, seriesLineHidden))
             {
                 PrepareSeriesPolygon(values);
                 ChartSeriesStroke stroke = ResolveRadarSeriesStroke(theme, colorMap, chartPalette, seriesStrokes, seriesIndex);

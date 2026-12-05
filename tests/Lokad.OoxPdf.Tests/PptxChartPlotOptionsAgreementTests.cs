@@ -228,6 +228,72 @@ internal static class PptxChartPlotOptionsAgreementTests
         }
     }
 
+    public static void PptxRadarNoFillSuppressesOnlyTheAuthoredSeriesOutline()
+    {
+        var source = PptxInheritanceFixture.ReadParts(
+            TestFixtures.PublicCasePath("pptx-ladder-11-chart-radar-2series-port.pptx"),
+            "205CEAF485207DB4F62025112C9B74E8AD5269D87549DF1867AE2F66B36A2B1C");
+        var blue = new RgbColor(74, 126, 187);
+        var red = new RgbColor(190, 75, 72);
+        var greenFill = new RgbColor(0, 128, 0);
+        var purpleFill = new RgbColor(128, 0, 128);
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        PdfPage defaultOutline = Render("marker", firstOutline: null);
+        var defaultBlue = PptxLinePointStyleTests.ReadStrokeSegments(defaultOutline).Where(stroke => stroke.Color == blue).ToArray();
+        TestAssert.Equal(5, defaultBlue.Length);
+        TestAssert.True(defaultBlue.All(stroke => stroke.Width == 3.75d && stroke.Opacity == 1d),
+            "The automatic outline keeps the measured Office width and full opacity.");
+
+        foreach (string style in new[] { "marker", "filled" })
+        {
+            PdfPage visible = Render(style, firstOutline: true);
+            PdfPage suppressed = Render(style, firstOutline: false);
+            var strokes = PptxLinePointStyleTests.ReadStrokeSegments(visible).ToArray();
+            var retained = PptxLinePointStyleTests.ReadStrokeSegments(suppressed).ToArray();
+            var blueOutline = strokes.Where(stroke => stroke.Color == blue).ToArray();
+            TestAssert.Equal(5, blueOutline.Length);
+            TestAssert.Equal(5, retained.Count(stroke => stroke.Color == red));
+            if (style == "marker")
+                TestAssert.True(defaultBlue.Select(Paint).SequenceEqual(blueOutline.Select(Paint)),
+                    "An equivalent explicit outline retains the automatic stroke geometry.");
+            TestAssert.True(strokes.Where(stroke => stroke.Color != blue).Select(Paint).SequenceEqual(retained.Select(Paint)),
+                "Suppressing the first series outline preserves every sibling and grid stroke.");
+            RgbColor[] fills = Fills(visible).ToArray();
+            TestAssert.True(fills.SequenceEqual(style == "filled" ? [greenFill, purpleFill] : []),
+                "Only the filled chart paints the authored series fills.");
+            TestAssert.True(fills.SequenceEqual(Fills(suppressed)), "The two polygon fills keep their own paint.");
+            PortableRenderingTests.ReadPaintedSourceLabels(suppressed,
+                ["Speed", "Power", "Agility", "Defense", "Stamina"], fontPrefix: "RCA");
+        }
+
+        PdfPage Render(string style, bool? firstOutline)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, "ppt/charts/chart1.xml", xml =>
+            {
+                XElement plot = xml.Descendants(C + "radarChart").Single();
+                plot.Element(C + "radarStyle")!.SetAttributeValue("val", style);
+                if (firstOutline is not bool visible) return;
+                XNamespace a = OoxNamespaces.DrawingNamespace;
+                XElement[] series = plot.Elements(C + "ser").ToArray();
+                SetPaint(series[0], "008000", visible ? Solid("4A7EBB") : new XElement(a + "noFill"));
+                SetPaint(series[1], "800080", Solid("BE4B48"));
+
+                XElement Solid(string color) => new(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", color)));
+                void SetPaint(XElement series, string fill, XElement outline) =>
+                    series.Element(C + "marker")!.AddBeforeSelf(new XElement(C + "spPr", Solid(fill),
+                        new XElement(a + "ln", new XAttribute("w", 47625), outline)));
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, fonts);
+        }
+
+        IEnumerable<RgbColor> Fills(PdfPage page) => PptxChartPaletteTests.ReadColoredPaints(page.Content)
+            .Where(color => color == greenFill || color == purpleFill);
+
+        static PptxLinePointStyleTests.StrokeSegment Paint(PptxLinePointStyleTests.StrokeSegment stroke) => stroke with { PathIndex = 0 };
+    }
+
     public static void PptxRadarRightLegendPaintsCompleteNamesAndOwnedKeys()
     {
         const string right = """<c:legend><c:legendPos val="r"/><c:overlay val="0"/></c:legend>""";
