@@ -582,7 +582,8 @@ internal sealed partial class DocxLayoutEngine
                 cancellationToken: cancellationToken,
                 unscaledTextMeasurer: unscaledTextMeasurer,
                 mathEquations: mathEquations,
-                textFrame: textFrame);
+                textFrame: textFrame,
+                hasBodyCellAnchor: cellAnchor is not null);
 
             if (cellWrapPicture && textFrame is { } cellLine && cellAnchor is { } measured)
             {
@@ -1228,7 +1229,8 @@ internal sealed partial class DocxLayoutEngine
         IDocxTextMeasurer? unscaledTextMeasurer = null,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         DocxDrawingTextFrame? textFrame = null,
-        DocxRelatedStoryLayout? measuredTextBox = null)
+        DocxRelatedStoryLayout? measuredTextBox = null,
+        bool hasBodyCellAnchor = false)
     {
         var simplePosition = drawing.SimplePositionPoints;
         // Paragraph-opening anchors also work when the body line uses the
@@ -1282,21 +1284,30 @@ internal sealed partial class DocxLayoutEngine
             verticalAlign, verticalOffset);
         double? placedX = horizontalPlacement.Position;
         double? placedTop = verticalPlacement.Position;
-        DocxWrapExclusionFrame? wrapExclusion = CreateWrapExclusionFrame();
         DocxRelatedStoryLayout? textBoxLayout = measuredTextBox ?? CreateFloatingTextBoxLayout(
             anchorPageIndex is { } index ? anchorPage?.GetPageNumber(index + 1) ?? new DocxPageNumber(index + 1) : null);
-        if (drawing.UsesTextBoxShapeAutoFit && drawing.WrapKind == DocxFloatingWrapKind.None &&
+        bool shrinkCellBox = drawing.UsesTextBoxShapeAutoFit && hasBodyCellAnchor &&
+            drawing.SquareWrapSide == "bothsides" && OoxBoolean.IsTrue(drawing.LayoutInCellValue) &&
+            (drawing.BehindDocumentValue is null || OoxBoolean.IsOff(drawing.BehindDocumentValue)) &&
+            drawing.Image is null && drawing.TextBoxBackingFill is { Alpha: 1d } &&
+            drawing.TextBoxBodyElements is [DocxParagraphElement { Paragraph: {
+                Images.Count: 0, InlineTextBoxes.Count: 0, Equations.Count: 0, DrawingOwners.Count: 0 } }] &&
+            textBoxLayout is { TextLines.Count: 1, HasResolvedCounterInputs: true };
+        if (drawing.UsesTextBoxShapeAutoFit && (drawing.WrapKind == DocxFloatingWrapKind.None || shrinkCellBox) &&
             placedX.HasValue && placedTop.HasValue && extentHeight is { } savedHeight && savedHeight > 0d &&
             textBoxLayout is { ContentHeight: > 0d } box &&
             (verticalPlacement.Source == DocxAnchorPlacementSource.Offset ||
                 string.Equals(verticalAlign, "top", StringComparison.OrdinalIgnoreCase)))
         {
-            // Recover clipped content below the same top at the saved width.
-            // Paint and link clips both consume the grown outer extent.
+            // A stale square box can cover the surrounding cell text with
+            // its backing. Fit it to measured text at the same top and width.
+            // The wrap-none path still recovers content below the saved clip.
             var (_, topInset, _, bottomInset) = ResolveTextBoxContentInsets(drawing);
             double requiredHeight = box.ContentHeight + topInset + bottomInset;
-            if (double.IsFinite(requiredHeight)) extentHeight = Math.Max(savedHeight, requiredHeight);
+            if (requiredHeight > 0d && double.IsFinite(requiredHeight))
+                extentHeight = shrinkCellBox ? Math.Min(savedHeight, requiredHeight) : Math.Max(savedHeight, requiredHeight);
         }
+        DocxWrapExclusionFrame? wrapExclusion = CreateWrapExclusionFrame();
         return new DocxFloatingDrawingLayout(
             drawing,
             pageStartIndex,

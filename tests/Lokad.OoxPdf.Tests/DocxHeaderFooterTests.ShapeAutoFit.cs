@@ -1,3 +1,4 @@
+using System.Globalization;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Pdf;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
@@ -100,5 +101,103 @@ internal static partial class DocxHeaderFooterTests
 
         static PdfRectangle ReadBoxClip(PdfPage page) => DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
             .Select(frame => frame.Clip).Where(clip => Math.Abs(clip.Width - 200d) < 0.001d).Distinct().Single();
+    }
+
+    public static void DocxSquareCellTextBoxShapeAutoFitKeepsLowerCellLabelUncovered()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
+            PdfPage fixedBox = Render("noAutofit");
+            PdfPage fittedBox = Render("spAutoFit");
+            PdfRectangle fixedFill = ReadBoxBacking(fixedBox);
+            PdfRectangle fittedFill = ReadBoxBacking(fittedBox);
+            TestAssert.Equal(fixedFill.X, fittedFill.X);
+            TestAssert.Equal(fixedFill.Width, fittedFill.Width);
+            TestAssert.True(Math.Abs(fixedFill.Y + fixedFill.Height - fittedFill.Y - fittedFill.Height) < .002d &&
+                fixedFill.Height - fittedFill.Height > 50d,
+                "The square cell box takes the measured height below the same top at the same width.");
+
+            string[] labels = ["LOWERLABEL", "BOXCONTROL", "ANCHORLABEL", "UPPERLABEL", "MIDDLELABEL", "AFTERTABLE"];
+            var fixedGlyphs = PortableRenderingTests.ReadPaintedSourceLabels(fixedBox, labels);
+            var fittedGlyphs = PortableRenderingTests.ReadPaintedSourceLabels(fittedBox, labels);
+            for (int i = 0; i < labels.Length; i++)
+                TestAssert.True(fixedGlyphs[i].SequenceEqual(fittedGlyphs[i]),
+                    "Fitting the box leaves every label's complete glyph ink in its original position.");
+            foreach (var glyph in fittedGlyphs[0])
+            {
+                var ink = glyph.Ink;
+                TestAssert.True(ink.X >= fixedFill.X && ink.X + ink.Width <= fixedFill.X + fixedFill.Width &&
+                    ink.Y > fixedFill.Y && ink.Y + ink.Height < fittedFill.Y,
+                    "The resized opaque backing clears the glyph ink that the fixed backing covers.");
+            }
+            TestAssert.Equal(Render("noAutofit", textWrap: "none").Content,
+                Render("spAutoFit", textWrap: "none").Content);
+
+            PdfPage Render(string fit, string textWrap = "square")
+            {
+                using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/document.xml"] = $$"""
+                        <w:document xmlns:w="{{WordprocessingNamespace}}" xmlns:wp="{{WordprocessingDrawingNamespace}}"
+                            xmlns:a="{{DrawingNamespace}}" xmlns:wps="{{WordprocessingShapeNamespace}}">
+                          <w:body>
+                            <w:tbl>
+                              <w:tblPr><w:tblW w:w="8000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+                              <w:tblGrid><w:gridCol w:w="8000"/></w:tblGrid>
+                              <w:tr><w:tc><w:tcPr><w:tcW w:w="8000" w:type="dxa"/></w:tcPr>
+                                <w:p><w:r><w:drawing>
+                                  <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1"
+                                      behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
+                                    <wp:simplePos x="0" y="0"/>
+                                    <wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH>
+                                    <wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>
+                                    <wp:extent cx="2540000" cy="1397000"/><wp:wrapSquare wrapText="bothSides"/>
+                                    <wp:docPr id="1" name="Square cell box"/>
+                                    <a:graphic><a:graphicData uri="{{WordprocessingShapeNamespace}}"><wps:wsp>
+                                      <wps:cNvSpPr txBox="1"/><wps:spPr>
+                                        <a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="1397000"/></a:xfrm>
+                                        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                                        <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln><a:noFill/></a:ln>
+                                      </wps:spPr>
+                                      <wps:txbx><w:txbxContent>{{Paragraph("BOXCONTROL")}}</w:txbxContent></wps:txbx>
+                                      <wps:bodyPr wrap="{{textWrap}}" lIns="63500" tIns="38100" rIns="63500" bIns="38100"><a:{{fit}}/></wps:bodyPr>
+                                    </wps:wsp></a:graphicData></a:graphic>
+                                  </wp:anchor>
+                                </w:drawing><w:t>ANCHORLABEL</w:t></w:r></w:p>
+                                {{Paragraph("UPPERLABEL")}}{{Paragraph("MIDDLELABEL")}}{{Paragraph("LOWERLABEL")}}
+                              </w:tc></w:tr>
+                            </w:tbl>
+                            {{Paragraph("AFTERTABLE")}}
+                            <w:sectPr><w:pgSz w:w="12240" w:h="15840"/>
+                              <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>
+                            </w:sectPr>
+                          </w:body>
+                        </w:document>
+                        """
+                });
+                DocxDocument doc = DocxTests.ReadDocx(input, mode);
+                return renderer.RenderPagesAsync(doc, null, default).ToBlockingEnumerable().Single();
+            }
+        }
+
+        static string Paragraph(string text) =>
+            $"<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"400\" w:lineRule=\"exact\"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>";
+
+        static PdfRectangle ReadBoxBacking(PdfPage page)
+        {
+            string fillOperator = "1 1 1 rg" + Environment.NewLine;
+            var fill = DocxNoteClippingTests.ReadPhysicalPaintFrames(page, includeVisibleFills: true)
+                .Single(frame => frame.Block.EndsWith(" re f", StringComparison.Ordinal) &&
+                    page.Content.AsSpan(0, frame.ContentOffset).EndsWith(fillOperator, StringComparison.Ordinal));
+            double[] values = fill.Block.Split(' ').Take(4)
+                .Select(value => double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
+            return new PdfRectangle(values[0], values[1], values[2], values[3]);
+        }
     }
 }
