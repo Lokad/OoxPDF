@@ -414,8 +414,11 @@ internal sealed partial class DocxRenderer
         var frame = uniformMap ? map.MapRectangle(placedX, placedTop, width, height)
             : (X: placedX, Y: placedTop - height, Width: width, Height: height);
         var backing = drawing.Drawing.TextBoxBackingFill;
+        var backingFrame = new PdfRectangle(frame.X, frame.Y, frame.Width, frame.Height);
         if (backing is { } fill)
-            PaintDrawingBacking(graphics, new PdfRectangle(frame.X, frame.Y, frame.Width, frame.Height), fill);
+            PaintDrawingBacking(graphics, backingFrame, fill);
+        else if (drawing.Drawing.TextBoxGradientBacking is { } gradient)
+            PaintDrawingGradientBacking(graphics, backingFrame, gradient);
         if (TryResolveTextBoxStroke(drawing.Drawing.TextBoxStrokeWidthEmuValue, drawing.Drawing.TextBoxStrokeColorHex,
                 width, height, out double strokeWidth, out RgbColor strokeColor))
         {

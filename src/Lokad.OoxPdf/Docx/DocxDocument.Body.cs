@@ -62,6 +62,7 @@ internal sealed record DocxFloatingDrawing(
     public bool IsFixedLegacyParagraphFrame => IsLegacyParagraphFrame && VerticalRelativeFromValue is "page" or "margin";
     public bool IsLegacyTopAndBottomFrame => IsLegacyParagraphFrame && !IsFixedLegacyParagraphFrame && WrapKind == DocxFloatingWrapKind.TopAndBottom;
     public (RgbColor Color, double Alpha)? TextBoxBackingFill { get; init; }
+    public (bool Vertical, RgbColor Start, RgbColor End)? TextBoxGradientBacking { get; init; }
     // SourceBlockIndex identifies the authored source. Layout uses the block
     // published after filtering, splitting and joining.
     public int? LayoutBlockIndex { get; init; }

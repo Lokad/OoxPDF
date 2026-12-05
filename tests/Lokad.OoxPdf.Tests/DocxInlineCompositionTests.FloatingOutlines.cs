@@ -157,6 +157,93 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxAnchoredRectangularTextBoxPaintsOpaqueLinearGradientBehindLabels()
+    {
+        const string fixture = "TableGridOrigins/Containers/floating-table-ordered";
+        const string themeName = "theme/theme1.xml";
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        XNamespace wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+
+        foreach (var mode in Enum.GetValues<OoxPdfDocxMarkupMode>())
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, CachedMathGeometry(mode));
+            var unbacked = Render(new XElement(a + "noFill"));
+            var literal = Render(Gradient("srgbClr", "4472C4"));
+            var themed = Render(Gradient("schemeClr", "accent1"));
+            var resource = themed.Shadings.Single();
+            var axial = (PdfAxialShading)resource.Shading;
+            TestAssert.Equal(literal.Content, themed.Content);
+            TestAssert.True(literal.Shadings.Single().Shading.Stops.SequenceEqual(axial.Stops),
+                "The theme stop resolves to the same color as the literal stop.");
+            TestAssert.True(axial.Stops.SequenceEqual(
+                new[] { new PdfShadingStop(0d, 68, 114, 196), new PdfShadingStop(1d, 237, 125, 49) }),
+                "Both authored endpoint colors survive in the PDF shading.");
+
+            var (bounds, outlineOffset) = DocxNoteClippingTests.ReadPhysicalPaintFrames(themed)
+                .Where(frame => frame.Block.EndsWith(" re S", StringComparison.Ordinal))
+                .Select(frame => (Bounds: frame.Block.Split(' ').Take(4)
+                    .Select(number => double.Parse(number, CultureInfo.InvariantCulture)).ToArray(), frame.ContentOffset))
+                .Single(frame => Math.Abs(frame.Bounds[2] / 216d - frame.Bounds[3] / 60d) < .001d);
+            double centerX = bounds[0] + bounds[2] / 2d;
+            TestAssert.True(Math.Abs(axial.X0 - centerX) < .002d && Math.Abs(axial.X1 - centerX) < .002d &&
+                Math.Abs(axial.Y0 - (bounds[1] + bounds[3])) < .002d && Math.Abs(axial.Y1 - bounds[1]) < .002d,
+                "The gradient runs from the top of the backing to the bottom of the placed frame.");
+            int shadingOffset = themed.Content.IndexOf("/" + resource.ResourceName + " sh", StringComparison.Ordinal);
+            TestAssert.True(shadingOffset >= 0 && shadingOffset < outlineOffset,
+                "The shading must paint behind the box outline.");
+            foreach (string label in new[] { "BOX TABLE NORTH", "BOX TABLE SOUTH" })
+            {
+                var painted = PortableRenderingTests.ReadPaintedSourceLabel(themed, label);
+                TestAssert.True(painted.Count > 0 && painted.SequenceEqual(
+                    PortableRenderingTests.ReadPaintedSourceLabel(unbacked, label)),
+                    "The backing leaves the complete label in its original physical position.");
+            }
+            TestAssert.True(unbacked.Annotations.SequenceEqual(themed.Annotations),
+                "Painting the backing leaves annotations unchanged.");
+            TestAssert.Equal(unbacked.Content, Render(Gradient("schemeClr", "phClr")).Content);
+            TestAssert.Equal(unbacked.Content, Render(Gradient("schemeClr", "accent1", linear: false)).Content);
+
+            PdfPage Render(XElement fill)
+            {
+                var source = ReadMutation(fixture, mode, false, false, (xml, w, _) =>
+                {
+                    xml.Descendants(wps + "spPr").Single().Element(a + "ln")!.AddBeforeSelf(fill);
+                    foreach (var run in xml.Descendants(wps + "txbx").Single().Descendants(w + "r"))
+                    {
+                        if (run.Element(w + "rPr") is not { } properties || run.Element(w + "t") is null) continue;
+                        properties.Element(w + "color")?.Remove();
+                        properties.Add(new XElement(w + "color", new XAttribute(w + "val", "FFFFFF")));
+                    }
+                }, packageChange: AddTheme);
+                return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+            }
+        }
+
+        XElement Gradient(string declaration, string color, bool linear = true) => new(a + "gradFill",
+            new XElement(a + "gsLst",
+                new XElement(a + "gs", new XAttribute("pos", "0"), new XElement(a + declaration, new XAttribute("val", color))),
+                new XElement(a + "gs", new XAttribute("pos", "100000"),
+                    new XElement(a + "srgbClr", new XAttribute("val", "ED7D31")))),
+            linear ? new XElement(a + "lin", new XAttribute("ang", "5400000"), new XAttribute("scaled", "0"))
+                : new XElement(a + "path", new XAttribute("path", "shape")),
+            new XElement(a + "tileRect"));
+
+        void AddTheme(ZipArchive zip)
+        {
+            using (var stream = zip.CreateEntry("word/" + themeName).Open())
+                new XElement(a + "theme", new XElement(a + "themeElements", new XElement(a + "clrScheme",
+                    new XAttribute("name", "Cover"), new XElement(a + "accent1",
+                        new XElement(a + "srgbClr", new XAttribute("val", "4472C4")))))).Save(stream);
+            EditPart(zip, "word/_rels/document.xml.rels", root => root.Add(
+                new XElement(root.Name.Namespace + "Relationship", new XAttribute("Id", "rGradientTheme"),
+                    new XAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme"),
+                    new XAttribute("Target", themeName))));
+            EditPart(zip, "[Content_Types].xml", root => root.Add(
+                new XElement(root.Name.Namespace + "Override", new XAttribute("PartName", "/word/" + themeName),
+                    new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.theme+xml"))));
+        }
+    }
+
     public static void DocxPresetBoxOutlinesMatchNumericPaintInFinalAndReview()
     {
         XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";

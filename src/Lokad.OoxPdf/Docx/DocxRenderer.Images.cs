@@ -204,6 +204,25 @@ internal sealed partial class DocxRenderer
         }
     }
 
+    private static void PaintDrawingGradientBacking(PdfGraphicsBuilder graphics, PdfRectangle frame,
+        (bool Vertical, RgbColor Start, RgbColor End) gradient)
+    {
+        if (frame.Width <= 0d || frame.Height <= 0d) return;
+
+        graphics.SaveState();
+        graphics.ClipRectangle(frame.X, frame.Y, frame.Width, frame.Height);
+        double centerX = frame.X + frame.Width / 2d;
+        double centerY = frame.Y + frame.Height / 2d;
+        var (_, start, end) = gradient;
+        graphics.PaintAxialShading(
+            gradient.Vertical ? centerX : frame.X,
+            gradient.Vertical ? frame.Y + frame.Height : centerY,
+            gradient.Vertical ? centerX : frame.X + frame.Width,
+            gradient.Vertical ? frame.Y : centerY,
+            [new(0d, start.Red, start.Green, start.Blue), new(1d, end.Red, end.Green, end.Blue)]);
+        graphics.RestoreState();
+    }
+
     private static void PaintDrawingBacking(PdfGraphicsBuilder graphics, PdfRectangle frame,
         (RgbColor Color, double Alpha) backing, PdfRectangle? clip = null)
     {

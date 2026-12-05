@@ -411,6 +411,49 @@ internal sealed partial class DocxReader
         return ReadRectangularDrawingBacking(shape, themeColors);
     }
 
+    private static (bool Vertical, RgbColor Start, RgbColor End)? ReadTextBoxGradientBacking(
+        XElement? textBoxContent, IReadOnlyDictionary<string, string>? themeColors)
+    {
+        XElement? shape = ReadTextBoxShapeProperties(textBoxContent);
+        XNamespace a = DrawingNamespace;
+        var transform = shape?.Element(a + "xfrm");
+        if (shape is null || OoxXml.ReadDrawingShapePreset(shape) != "rect" ||
+            shape.Element(a + "custGeom") is not null ||
+            transform?.Attribute("rot") is { } rotation && OoxXml.TrimXmlToken(rotation.Value) != "0" ||
+            transform?.Attributes().Any(attribute => attribute.Name.LocalName is "flipH" or "flipV" &&
+                !OoxBoolean.IsXmlFalse(attribute.Value, StringComparison.Ordinal)) == true ||
+            shape.Elements().Any(element => element.Name.Namespace == a &&
+                element.Name.LocalName is "noFill" or "solidFill" or "blipFill" or "pattFill" or "grpFill") ||
+            shape.Element(a + "gradFill") is not { } gradient ||
+            gradient.ElementsAfterSelf(a + "gradFill").Any() ||
+            OoxXml.TrimXmlToken((string?)gradient.Attribute("flip")) is not (null or "none") ||
+            gradient.Element(a + "path") is not null ||
+            gradient.Element(a + "tileRect") is { HasAttributes: true } ||
+            gradient.Element(a + "lin") is not { } linear ||
+            !int.TryParse(OoxXml.TrimXmlToken((string?)linear.Attribute("ang")), NumberStyles.None,
+                CultureInfo.InvariantCulture, out int angle) ||
+            angle is not (0 or 5400000 or 10800000 or 16200000) ||
+            gradient.Element(a + "gsLst") is not { } stopList)
+            return null;
+
+        var stops = stopList.Elements().Take(3).ToArray();
+        if (stops.Length != 2 || ReadEndpoint(stops[0], 0d) is not { } first ||
+            ReadEndpoint(stops[1], 1d) is not { } last)
+            return null;
+
+        bool vertical = angle is 5400000 or 16200000;
+        return angle >= 10800000 ? (vertical, last, first) : (vertical, first, last);
+
+        RgbColor? ReadEndpoint(XElement stop, double position)
+        {
+            if (stop.Name != a + "gs" || !OoxXml.TryParsePercentage((string?)stop.Attribute("pos"), out double offset) ||
+                offset != position || stop.Elements().FirstOrDefault() is not { } declaration ||
+                declaration.ElementsAfterSelf().Any())
+                return null;
+            return ReadDrawingBackingColor(declaration, themeColors) is { Alpha: 1d } opaque ? opaque.Color : null;
+        }
+    }
+
     private static XElement? ReadTextBoxShapeProperties(XElement? textBoxContent)
     {
         XElement? textBox = textBoxContent?.Parent;
@@ -445,6 +488,12 @@ internal sealed partial class DocxReader
                 return null;
         }
 
+        return ReadDrawingBackingColor(declaration, themeColors);
+    }
+
+    private static (RgbColor Color, double Alpha)? ReadDrawingBackingColor(
+        XElement declaration, IReadOnlyDictionary<string, string>? themeColors)
+    {
         if (declaration.Name == DrawingNamespace + "schemeClr")
         {
             var resolved = ReadDrawingThemeColor((string?)declaration.Attribute("val"), themeColors);

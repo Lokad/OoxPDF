@@ -622,7 +622,8 @@ internal sealed partial class DocxReader
             IsBodyWrapRectangle = bodyRectangle is not null,
             TextBoxBackingFill = (headerRectangle ?? bodyRectangle) is { } rectangle
                 ? ReadRectangularDrawingBacking(rectangle, styles.RunThemeColors)
-                : ReadTextBoxBacking(textBoxContent, styles.RunThemeColors)
+                : ReadTextBoxBacking(textBoxContent, styles.RunThemeColors),
+            TextBoxGradientBacking = ReadTextBoxGradientBacking(textBoxContent, styles.RunThemeColors)
         };
 
         // ECMA-376 Part 1 §20.4.2.3 gives the wrapping element precedence
