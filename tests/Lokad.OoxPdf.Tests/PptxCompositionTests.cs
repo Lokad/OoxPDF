@@ -62,13 +62,14 @@ internal static class PptxCompositionTests
 
     public static void PptxSyntheticUngroupedStealthConnectorUsesFilledBody()
     {
-        string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>
+        const string slidePart = "ppt/slides/slide1.xml";
+        var parts = new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
             ["_rels/.rels"] = PptxTests.PackageRelationship(),
             ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
             ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
-            ["ppt/slides/slide1.xml"] = """
+            [slidePart] = """
                 <?xml version="1.0" encoding="UTF-8"?>
                 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
                   <p:cSld>
@@ -86,12 +87,9 @@ internal static class PptxCompositionTests
                   </p:cSld>
                 </p:sld>
                 """
-        });
-        string output = Path.ChangeExtension(Path.GetTempFileName(), ".pdf");
-
-        OoxPdfConverter.Convert(input, output);
-
-        string pdf = File.ReadAllText(output, Encoding.ASCII);
+        };
+        string slide = parts[slidePart];
+        string pdf = Render("stealth");
         TestAssert.DoesNotContain(" l S", pdf);
         // Both contours follow the same winding in the single nonzero fill.
         TestAssert.Contains("""
@@ -108,6 +106,20 @@ internal static class PptxCompositionTests
             h
             f
             """.ReplaceLineEndings("\n"), pdf.ReplaceLineEndings("\n"));
+
+        TestAssert.Equal(pdf, Render(" &#x9;stealth&#xA; "));
+        string shaftOnly = Render("none");
+        TestAssert.Contains("94.488 421.89 m 283.465 421.89 l S", shaftOnly);
+        TestAssert.Equal(shaftOnly, Render("&#xA0;stealth&#xA0;"));
+
+        string Render(string token)
+        {
+            parts[slidePart] = slide.Replace("type=\"stealth\"", $"type=\"{token}\"", StringComparison.Ordinal);
+            using var input = File.OpenRead(TestFixtures.WriteTempPackage(".pptx", parts));
+            using var output = new MemoryStream();
+            OoxPdfConverter.Convert(input, output, new OoxPdfOptions { InputKind = OoxPdfInputKind.Pptx });
+            return Encoding.ASCII.GetString(output.ToArray());
+        }
     }
 
     public static void PptxGarbageGradientVectorDiagnosesAndKeepsSiblings()

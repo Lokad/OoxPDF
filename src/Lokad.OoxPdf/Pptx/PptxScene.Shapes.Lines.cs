@@ -174,7 +174,7 @@ internal sealed partial class PptxSceneBuilder
 
     private static PptxSceneLineEndKind ReadLineEndKind(string? type)
     {
-        return type switch
+        return OoxXml.TrimXmlToken(type) switch
         {
             "triangle" => PptxSceneLineEndKind.Triangle,
             "arrow" => PptxSceneLineEndKind.Arrow,
