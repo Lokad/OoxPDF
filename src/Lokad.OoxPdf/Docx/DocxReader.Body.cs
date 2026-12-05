@@ -287,9 +287,12 @@ internal sealed partial class DocxReader
             lastSectionProperties = sectionProperties;
             var section = ReadSectionBreak(sectionProperties, package, relationships, styles, numbering,
                 settings, markupMode, cancellationToken, storyCache, revision);
-            if (revision is null && carrier is not null && !carrier.Elements().Skip(1).Any() &&
-                !paragraphProperties.Elements().Skip(1).Any())
-                section = section with { HasBareParagraphMark = true };
+            if (revision is null && carrier is not null && !carrier.Elements().Skip(1).Any())
+                section = section with
+                {
+                    HasBareParagraphMark = !paragraphProperties.Elements().Skip(1).Any(),
+                    HasPropertyOnlyParagraphCarrier = paragraphProperties.Element(WordprocessingNamespace + "pBdr") is null
+                };
             elements.Add(section);
             numberingCounters.RestartSection(numbering.SectionRestartGroups, cancellationToken);
         }

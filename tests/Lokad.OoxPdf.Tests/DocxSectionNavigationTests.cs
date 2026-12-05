@@ -37,6 +37,55 @@ internal static class DocxSectionNavigationTests
         }
     }
 
+    public static void DocxNextPageSectionDoesNotSpillAnEmptyClosingCarrier()
+    {
+        const string tableText = "OUTGOING TABLE";
+        const string closingText = "VISIBLE CLOSING LINE";
+        foreach (var mode in Modes)
+        foreach (bool visibleClosingLine in new[] { false, true })
+        WithMutation("two-default", (_, xml) =>
+        {
+            XElement body = xml.Root!.Element(W + "body")!;
+            var closing = body.Elements(W + "p").First();
+            var properties = closing.Element(W + "pPr")!;
+            var outgoing = properties.Element(W + "sectPr")!;
+            var incoming = body.Element(W + "sectPr")!;
+
+            // The body is 106pt high. The exact 90pt row fits, leaving too
+            // little room for a 32pt closing line before the next section.
+            foreach (var section in new[] { outgoing, incoming })
+                section.Element(W + "pgSz")!.SetAttributeValue(W + "h", 5000);
+            properties.AddFirst(new XElement(W + "spacing", new XAttribute(W + "before", 0), new XAttribute(W + "after", 0),
+                new XAttribute(W + "line", 640), new XAttribute(W + "lineRule", "exact")));
+            closing.Elements(W + "r").Remove();
+            if (visibleClosingLine)
+                closing.Add(new XElement(W + "r", new XElement(W + "t", closingText)));
+            closing.AddBeforeSelf(new XElement(W + "tbl",
+                new XElement(W + "tblPr", new XElement(W + "tblW", new XAttribute(W + "w", 3600), new XAttribute(W + "type", "dxa"))),
+                new XElement(W + "tblGrid", new XElement(W + "gridCol", new XAttribute(W + "w", 3600))),
+                new XElement(W + "tr", new XElement(W + "trPr", new XElement(W + "cantSplit"),
+                    new XElement(W + "trHeight", new XAttribute(W + "val", 1800), new XAttribute(W + "hRule", "exact"))),
+                    new XElement(W + "tc", Paragraph(tableText)))));
+        }, path =>
+        {
+            PdfPage[] pages = Render(path, mode);
+            int expected = visibleClosingLine ? 3 : 2;
+            TestAssert.True(pages.Length == expected,
+                $"The {(visibleClosingLine ? "visible closing line" : "empty section carrier")} in {mode} should produce {expected} pages, saw {pages.Length}.");
+            TestAssert.Contains(tableText, Text(pages[0]));
+            TestAssert.Contains("FIRST SECTION DEFAULT", Text(pages[0]));
+            TestAssert.DoesNotContain("SECTION TWO", Text(pages[0]));
+            TestAssert.Contains("SECOND SECTION DEFAULT", Text(pages[^1]));
+            TestAssert.Contains("SECTION TWO", Text(pages[^1]));
+            if (visibleClosingLine)
+            {
+                TestAssert.Contains(closingText, Text(pages[1]));
+                TestAssert.Contains("FIRST SECTION DEFAULT", Text(pages[1]));
+                TestAssert.DoesNotContain("SECTION TWO", Text(pages[1]));
+            }
+        });
+    }
+
     public static void DocxContinuousSectionKeepsInheritedStaticStoriesOnOnePage()
     {
         foreach (var mode in Modes)

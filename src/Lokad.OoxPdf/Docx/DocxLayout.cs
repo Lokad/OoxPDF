@@ -1538,6 +1538,27 @@ internal sealed partial class DocxLayoutEngine
         bool HasPageContent() => currentItems.Count > 0;
         bool HasCurrentColumnContent() => activeColumnHasContent;
 
+        DocxEffectiveSectionSettings? ResolveFollowingSectionSettings(int sectionBreakIndex) =>
+            document.FinalSectionBreak is not null &&
+            document.BodyElements.Skip(sectionBreakIndex + 1).Any(e => e is not DocxSectionBreakElement)
+                ? FindSectionSettingsAtOrAfter(document.BodyElements, sectionBreakIndex + 1, sectionSettingsByElementIndex)
+                    ?? finalSectionSettings
+                : null;
+
+        bool CanKeepOverflowingSectionCarrier(DocxParagraph paragraph, int paragraphIndex)
+        {
+            if (!HasCurrentColumnContent() || activeColumnIndex + 1 != page.ColumnFrames.Count ||
+                paragraphIndex + 1 >= document.BodyElements.Count ||
+                document.BodyElements[paragraphIndex + 1] is not DocxSectionBreakElement { HasPropertyOnlyParagraphCarrier: true } ||
+                paragraph is not { ListLabel: null, Shading: null, PageBreakBefore: false, HasStyleSeparator: false,
+                    Revisions.Count: 0, PropertyRevision: null, HasDeletedParagraphMark: false })
+                return false;
+
+            return ResolveFollowingSectionSettings(paragraphIndex + 1) is { } following &&
+                DocxSectionBreakTypeExtensions.FromValue(following.SectionProperties.BreakTypeValue)
+                    is null or DocxSectionBreakType.NextPage;
+        }
+
         bool HasCurrentSectionFootnoteMarkers(int sectionEndIndex)
         {
             if (inFlightNotes.Count == 0 || FootnoteRemainderTotal() + FootnoteSeparatorGapPoints > cursorY - page.MarginBottom)
@@ -1657,14 +1678,12 @@ internal sealed partial class DocxLayoutEngine
                 DocxSectionBreakType? boundaryType = sectionBreak.TypeValue;
                 bool admitBoundary = false;
                 bool advanceSectionColumn = false;
-                DocxEffectiveSectionSettings? following = null;
+                DocxEffectiveSectionSettings? following = ResolveFollowingSectionSettings(elementIndex);
                 // Following-section source ownership does not depend on the
                 // paragraph's inline content. The extra continuous-footnote
                 // admission below retains its separately qualified eligibility.
-                if (document.FinalSectionBreak is not null &&
-                    document.BodyElements.Skip(elementIndex + 1).Any(e => e is not DocxSectionBreakElement))
+                if (following is not null)
                 {
-                    following = FindSectionSettingsAtOrAfter(document.BodyElements, elementIndex + 1, sectionSettingsByElementIndex) ?? finalSectionSettings;
                     DocxSectionBreakType? followingType = DocxSectionBreakTypeExtensions.FromValue(following.SectionProperties.BreakTypeValue);
                     if (followingType == DocxSectionBreakType.NextColumn)
                     {
@@ -1983,6 +2002,7 @@ internal sealed partial class DocxLayoutEngine
                     spacingProfile = ResolveExplicitPageStartSpacing(spacingProfile, explicitBreak.SourceKind,
                         (predecessor?.SpacingAfterPoints ?? 0d) * paragraphSpacingScale);
             }
+            double paragraphTop = cursorY;
             cursorY -= spacingProfile.AppliedBeforeSpacing;
             pendingSpacingAfter = 0d;
             double paragraphFontSize = GetParagraphFontSize(paragraph);
@@ -1997,6 +2017,14 @@ internal sealed partial class DocxLayoutEngine
             // Consume its printed height independently; scaling that baseline box again
             // would displace the exact paragraph while fixing its following text.
             double lineHeight = scalesExactBodyAdvance ? baselineLineHeight * paragraphSpacingScale : baselineLineHeight;
+            // Word retains an inkless closing mark on the occupied page
+            // without moving its footnotes or creating a page for the mark.
+            if (CanKeepOverflowingSectionCarrier(paragraph, elementIndex) &&
+                ResolveBodyWrapCursor(cursorY, lineHeight) - lineHeight < CurrentParagraphFrameBottom(spacingProfile.ParagraphAfterSpacing))
+            {
+                cursorY = paragraphTop;
+                continue;
+            }
             bool startsKeepChain = elementIndex > keepChainEndIndex;
             DocxParagraphKeepRules keepRules = paragraph.EffectiveProperties.KeepRules;
             if (keepRules.KeepLines == true || startsKeepChain && keepRules.KeepNext == true)
