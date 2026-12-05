@@ -761,27 +761,38 @@ internal static class DocxFieldInstructionTests
     public static void DocxFieldInstructionSplitNumericSwitchKeepsPublishedOwner()
     {
         foreach (var mode in Modes)
-        foreach ((string switchText, bool locked, string expected) in new[]
         {
-            (@"\* roman", false, "iv"),
-            (@"\* ROMAN", false, "IV"),
-            ("\\* \"roman\"", false, "iv"),
-            ("\\* \"ROMAN\"", false, "IV"),
-            ("\\* \"ROMAN", false, "4"),
-            ("\\* \"ROMAN\" \\* roman", false, "4"),
-            ("\\* \"ROMAN\"", true, "stored"),
-            (@"\* Roman", false, "IV"),
-            (@"\* rOmAn", false, "4"),
-            (@"\* ROMAN \* roman", false, "4"),
-            (@"\* ROMAN \* Ordinal", false, "4"),
-            (@"\* ROMAN", true, "stored"),
-            (@"\* ALPHABETIC", false, "D"),
-            (@"\* alphabetic", false, "d"),
-            (@"\* ArabicDash", false, "- 4 -"),
-            (@"\* ArabicDash", true, "stored")
-        })
+            foreach (var (switchText, locked, expected) in new[]
+            {
+                (@"\* roman", false, "iv"),
+                (@"\* ROMAN", false, "IV"),
+                ("\\* \"roman\"", false, "iv"),
+                ("\\* \"ROMAN\"", false, "IV"),
+                ("\\* \"ROMAN", false, "4"),
+                ("\\* \"ROMAN\" \\* roman", false, "4"),
+                ("\\* \"ROMAN\"", true, "stored"),
+                (@"\* Roman", false, "IV"),
+                (@"\* rOmAn", false, "4"),
+                (@"\* ROMAN \* roman", false, "4"),
+                (@"\* ROMAN \* Ordinal", false, "4"),
+                (@"\* ROMAN", true, "stored"),
+                (@"\* ALPHABETIC", false, "D"),
+                (@"\* alphabetic", false, "d"),
+                (@"\* ArabicDash", false, "- 4 -"),
+                (@"\* ArabicDash", true, "stored")
+            })
+                Check(mode, @"\* MERGEFORMAT", switchText, locked, expected);
+
+            Check(mode, @"\* CHARFORMAT", @"\* ROMAN", false, "IV");
+            Check(mode, @"\* roman", @"\* Charformat", false, "iv");
+            Check(mode, @"\* CHARFORMAT", @"\* ROMAN \* charformat", false, "4");
+            Check(mode, @"\* MERGEFORMAT", @"\* ROMAN \* CHARFORMAT", false, "4");
+            Check(mode, @"\* CHARFORMAT", @"\* ROMAN", true, "stored");
+        }
+
+        static void Check(OoxPdfDocxMarkupMode mode, string firstSwitch, string remainingSwitches, bool locked, string expected)
         {
-            var field = Field([" PAGE ", @"\* MERGEFORMAT ", switchText + " "], "stored").ToArray();
+            var field = Field([" PAGE ", firstSwitch + " ", remainingSwitches + " "], "stored").ToArray();
             if (locked) field[0].Element(W + "fldChar")!.SetAttributeValue(W + "fldLock", "true");
             var source = Read([Run("Before "), .. field,
                 new XElement(W + "r", new XElement(W + "br", new XAttribute(W + "type", "page"))), Run("After")], mode);
@@ -797,7 +808,12 @@ internal static class DocxFieldInstructionTests
 
     public static void DocxFieldInstructionAlphabeticTotalRepeatsLettersAfterZ()
     {
-        foreach (var (instruction, expected) in new[] { (@"NUMPAGES \* ALPHABETIC", "BB"), (@"NUMPAGES \* alphabetic", "bb") })
+        foreach (var (instruction, expected) in new[]
+        {
+            (@"NUMPAGES \* ALPHABETIC", "BB"),
+            (@"NUMPAGES \* alphabetic", "bb"),
+            (@"NUMPAGES \* alphabetic \* CHARFORMAT", "bb")
+        })
         {
             var field = new XElement(W + "fldSimple", new XAttribute(W + "instr", instruction), Run("stored"));
             var run = Read([field], OoxPdfDocxMarkupMode.Final).Paragraphs.Single().Runs.Single();

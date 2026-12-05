@@ -2140,7 +2140,7 @@ internal sealed partial class DocxReader
             {
                 hasTargetFrame = true;
             }
-            else if (option == '*' && !hasResultFormatting && IsSavedLinkCharacterFormat(operand))
+            else if (option == '*' && !hasResultFormatting && IsFieldCharacterFormat(operand))
             {
                 hasResultFormatting = true;
             }
@@ -2181,7 +2181,7 @@ internal sealed partial class DocxReader
         {
             int start = argument.Length;
             while (start > 0 && !char.IsWhiteSpace(argument[start - 1])) start--;
-            if (start == 0 || !IsSavedLinkCharacterFormat(argument[start..])) return false;
+            if (start == 0 || !IsFieldCharacterFormat(argument[start..])) return false;
             var remaining = argument[..start].TrimEnd();
             if (!RemoveTrailingToken(ref remaining, @"\*")) return false;
             argument = remaining;
@@ -2198,7 +2198,7 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static bool IsSavedLinkCharacterFormat(ReadOnlySpan<char> operand) =>
+    private static bool IsFieldCharacterFormat(ReadOnlySpan<char> operand) =>
         operand.Equals("MERGEFORMAT", StringComparison.OrdinalIgnoreCase) ||
         operand.Equals("CHARFORMAT", StringComparison.OrdinalIgnoreCase);
 

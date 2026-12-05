@@ -120,8 +120,8 @@ internal sealed partial class DocxReader
 
     private static DocxCounterFormat? ResolveCounterFormat(string? instruction, DocxFieldKind kind)
     {
-        // Recognize one numeric format switch and the optional MERGEFORMAT. Other
-        // switch sets retain the existing field result and formatting policy.
+        // A character-format switch is independent of the displayed number.
+        // Keep the existing fallback for repeated or unknown switches.
         ReadOnlySpan<char> code = instruction.AsSpan();
         int switchIndex = code.IndexOf('\\');
         if (switchIndex < 0) return null;
@@ -129,7 +129,7 @@ internal sealed partial class DocxReader
             return DocxCounterFormat.Decimal;
 
         DocxCounterFormat? format = null;
-        bool mergeFormat = false;
+        bool hasCharacterFormat = false;
         ReadOnlySpan<char> switches = code[switchIndex..];
         while (!switches.IsEmpty)
         {
@@ -140,9 +140,9 @@ internal sealed partial class DocxReader
             if (token.Length >= 2 && token[0] == '"' && token[^1] == '"')
                 token = token[1..^1];
             switches = next < 0 ? default : switches[next..];
-            if (token.Equals("MERGEFORMAT", StringComparison.OrdinalIgnoreCase) && !mergeFormat)
+            if (IsFieldCharacterFormat(token) && !hasCharacterFormat)
             {
-                mergeFormat = true;
+                hasCharacterFormat = true;
                 continue;
             }
 
