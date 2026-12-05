@@ -72,7 +72,13 @@ internal sealed partial class DocxRenderer
         var page = layout.Pages[pageIndex];
         var (header, footer) = layout.GetBodyStaticClearances(pageIndex);
         double bottom = top - height;
-        if (left < 0d || left + width > page.Width || top > page.Height - page.MarginTop - header + .000001d ||
+        // A page-anchored frame can occupy the top margin on a page without a
+        // header. Body wrap bands are still intersected with the body area.
+        double topLimit = drawing.Drawing.VerticalRelativeFromValue == "page" &&
+            page.PageSettings.HeaderBodyElementsByType.Count == 0 &&
+            page.PageSettings.HeaderFloatingDrawingsByType.Count == 0
+            ? page.Height : page.Height - page.MarginTop - header;
+        if (left < 0d || left + width > page.Width || top > topLimit + .000001d ||
             bottom < page.MarginBottom + footer - .000001d)
             return false;
 

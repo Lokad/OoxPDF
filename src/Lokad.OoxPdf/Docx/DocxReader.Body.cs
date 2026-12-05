@@ -476,19 +476,7 @@ internal sealed partial class DocxReader
                 KeepRules: { KeepNext: not true, KeepLines: not true } } ||
             paragraph.Spacing.ContextualSpacing == true || !DocxLayoutEngine.HasDistanceBasedParagraphSpacing(paragraph))
             return false;
-        foreach (XElement run in source.Elements())
-        {
-            token.ThrowIfCancellationRequested();
-            if (ReferenceEquals(run, properties)) continue;
-            if (run.Name != WordprocessingNamespace + "r") return false;
-            foreach (XElement child in run.Elements())
-            {
-                token.ThrowIfCancellationRequested();
-                if (child.Name != WordprocessingNamespace + "rPr" && child.Name != WordprocessingNamespace + "t")
-                    return false;
-            }
-        }
-        return true;
+        return HasOnlyParagraphText(source, token, allowTabs: false);
     }
 
     private static DocxParagraph ComposeBodyParagraphAcrossHiddenMarks(List<DocxBodyElement> elements, int start,

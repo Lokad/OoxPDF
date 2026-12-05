@@ -1549,6 +1549,46 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxPageRelativeGroupedLegacyFrameCanUseTopMargin()
+    {
+        const string clip = "350 700 133 80 re W n";
+        string body = Paragraph("BodyOwner") + Paragraph("BodyAfter");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage[] expected = Render(body);
+            PdfPage[] locked = Render(Group("1") + body);
+            PdfPage page = locked.Single();
+            TestAssert.True(page.Content.Contains(clip, StringComparison.Ordinal),
+                "The physical frame starts at 12 pt below the page top, above the 36 pt body margin.");
+            var first = FindLabel(locked, "FrameFirst");
+            var last = FindLabel(locked, "FrameLast");
+            TestAssert.True(first.X == 350d && last.X == first.X && first.Y > 756d && last.Y < first.Y && last.Y > 700d,
+                "Both group labels paint in order in the page-relative viewport.");
+            TestAssert.Equal(FindLabel(expected, "BodyOwner"), FindLabel(locked, "BodyOwner"));
+            TestAssert.Equal(FindLabel(expected, "BodyAfter"), FindLabel(locked, "BodyAfter"));
+            TestAssert.Equal(page.Content, Render(Group(null) + body).Single().Content);
+            TestAssert.Equal(page.Content, Render(Group("0") + body).Single().Content);
+
+            PdfPage plain = Render(Paragraph("FrameFirst") + Paragraph("FrameLast") + body).Single();
+            TestAssert.Equal(plain.Content, Render(Group("malformed") + body).Single().Content);
+            TestAssert.Equal(plain.Content, Render(Group("1", height: 40) + body).Single().Content);
+            TestAssert.Equal(plain.Content, Render(Group("1", rule: "auto") + body).Single().Content);
+
+            PdfPage[] Render(string source) => RenderFrameBody(source, 15840, resolver, mode, geometry);
+        }
+
+        static string Group(string? anchorLock, int height = 1600, string rule = "exact")
+        {
+            string lockAttribute = anchorLock is null ? "" : $" w:anchorLock=\"{anchorLock}\"";
+            string properties = $"""
+                <w:framePr w:w="2660" w:h="{height}" w:hRule="{rule}" w:wrap="around"
+                           w:vAnchor="page" w:hAnchor="page" w:x="7000" w:y="240"{lockAttribute}/>
+                """;
+            return Paragraph("FrameFirst", properties) + Paragraph("FrameLast", properties);
+        }
+    }
+
     public static void DocxLegacyFrameWrapKeepsLaterFrameWithDisplacedOwner()
     {
         const string leftFrame = """

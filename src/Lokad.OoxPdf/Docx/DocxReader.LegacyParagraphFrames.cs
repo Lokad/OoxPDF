@@ -51,7 +51,7 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static bool HasOnlyParagraphText(XElement source, CancellationToken token)
+    private static bool HasOnlyParagraphText(XElement source, CancellationToken token, bool allowTabs = true)
     {
         foreach (XElement child in source.Elements())
         {
@@ -63,7 +63,8 @@ internal sealed partial class DocxReader
                 token.ThrowIfCancellationRequested();
                 if (runChild.Name == WordprocessingNamespace + "rPr" &&
                     runChild.Element(WordprocessingNamespace + "rPrChange") is null) continue;
-                if (runChild.Name != WordprocessingNamespace + "t" && runChild.Name != WordprocessingNamespace + "tab")
+                if (runChild.Name != WordprocessingNamespace + "t" &&
+                    (!allowTabs || runChild.Name != WordprocessingNamespace + "tab"))
                     return false;
             }
         }
@@ -92,6 +93,8 @@ internal sealed partial class DocxReader
         int? y = ReadFrameTwips(frame, "y");
         int? hSpace = ReadFrameTwips(frame, "hSpace");
         int? vSpace = ReadFrameTwips(frame, "vSpace");
+        // A saved page-relative frame already has its source anchor.
+        XAttribute? anchorLock = frame.Attribute(WordprocessingNamespace + "anchorLock");
         // Explicit auto ignores the stored height. Word treats an omitted rule
         // with a positive height as a minimum, which this path does not lay out.
         bool invalidHeight = heightRule == "exact" ? height is not > 0 :
@@ -100,7 +103,9 @@ internal sealed partial class DocxReader
         if (frame.HasElements || frame.Value.Length != 0 ||
             frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
                 (attribute.Name.Namespace != WordprocessingNamespace || attribute.Name.LocalName is not
-                    ("w" or "h" or "hRule" or "hAnchor" or "vAnchor" or "wrap" or "x" or "xAlign" or "y" or "hSpace" or "vSpace"))) ||
+                    ("w" or "h" or "hRule" or "hAnchor" or "vAnchor" or "wrap" or "x" or "xAlign" or "y" or "hSpace" or "vSpace" or "anchorLock"))) ||
+            anchorLock is not null && (verticalReference != "page" ||
+                !OoxBoolean.IsTrue(anchorLock.Value) && !OoxBoolean.IsOff(anchorLock.Value)) ||
             ReadFrameTwips(frame, "w") is not int width || width <= 0 ||
             heightRule is not (null or "auto" or "exact") ||
             invalidHeight ||
