@@ -137,11 +137,13 @@ internal sealed partial class DocxLayoutEngine
             };
             double lineSize = GetParagraphFontSize(metricParagraph);
             var profile = ResolveLineHeightProfile(metricParagraph, lineSize, measurer);
-            if (UsesBodyTextLineMetrics(metricParagraph, profile, measurer))
+            var measuredProfile = ApplyEastAsianBodyLineHeight(metricParagraph, profile,
+                line.Fragments.SelectMany(fragment => fragment.Text), measurer);
+            if (UsesBodyTextLineMetrics(metricParagraph, profile, measurer) || measuredProfile != profile)
             {
-                double inset = ResolveOrderedBodyBaselineInset(metricParagraph, lineSize, profile.LineHeight, measurer) * scale;
-                return (line with { OccupiedHeight = profile.LineHeight, BaselineInset = inset,
-                    TextBaselineInset = inset }, profile, lineSize);
+                double inset = ResolveOrderedBodyBaselineInset(metricParagraph, lineSize, measuredProfile.LineHeight, measurer) * scale;
+                return (line with { OccupiedHeight = measuredProfile.LineHeight, BaselineInset = inset,
+                    TextBaselineInset = inset }, measuredProfile, lineSize);
             }
         }
         // Intrinsic objects and authored slots retain their shared frame.
@@ -881,6 +883,7 @@ internal sealed partial class DocxLayoutEngine
             cursor.AtomIndex > 0 && measured[cursor.AtomIndex - 1].Source is DocxInlineBreak;
         int spaceRunStart = 0, spaceRunEnd = 0;
         bool spaceRunBreaks = true;
+        bool alignedTabField = false;
         for (int index = cursor.AtomIndex; index < measured.Count;)
         {
             token.ThrowIfCancellationRequested();
@@ -909,9 +912,11 @@ internal sealed partial class DocxLayoutEngine
                         !TryPlaceTab(nextStop, index + 1, 0d, nextWidth, out start)) return false;
                     Flush(new(index));
                     if (stopAfterFirstLine) { lines = output; return true; }
+                    tabStop = nextStop;
                 }
                 current.Add(Atom(index) with { Advance = start - advance });
                 advance = start;
+                alignedTabField = tabStop.Kind != DocxTabStopKind.Left;
                 index++;
                 continue;
             }
@@ -934,12 +939,13 @@ internal sealed partial class DocxLayoutEngine
             DocxWrappedTextLine[]? wrapped = null;
             DocxTextSpan[]? spans = null;
             if (wraps && !space && remainingWidth > 0d && text &&
-                HasPreferredBreak(index, end))
+                HasPreferredBreak(index, end, allowHanBreaks: !alignedTabField))
             {
                 // Fill the rest of an occupied line only at a preferred break.
                 // Emergency splitting still starts on an empty line.
                 spans = ReadTextGroup(index, end);
-                var preferred = WrapGroup(spans, remainingWidth, firstLineHasContent: true);
+                var preferred = WrapGroup(spans, remainingWidth, firstLineHasContent: true,
+                    allowHanBreaks: !alignedTabField);
                 if (preferred.Length > 1 && preferred[0].EndsWithIntraTokenBreak) wrapped = preferred;
             }
             if (wrapped is not null || overwide)
@@ -1092,12 +1098,13 @@ internal sealed partial class DocxLayoutEngine
             return TryFitAlignedTabField(stop, field.Advance, anchor, lineAdvance, available, out start);
         }
 
-        bool HasPreferredBreak(int begin, int end)
+        bool HasPreferredBreak(int begin, int end, bool allowHanBreaks)
         {
             for (int i = begin; i < end; i++)
             {
                 token.ThrowIfCancellationRequested();
-                if (Atom(i).Text.Any(span => DocxLineBreakOpportunities.ContainsOpportunity(span.Text))) return true;
+                if (Atom(i).Text.Any(span => DocxLineBreakOpportunities.ContainsOpportunity(span.Text) ||
+                    allowHanBreaks && DocxLineBreakOpportunities.MayHaveHanBoundary(span.Text))) return true;
             }
             return false;
         }
@@ -1105,11 +1112,12 @@ internal sealed partial class DocxLayoutEngine
         DocxTextSpan[] ReadTextGroup(int begin, int end) =>
             Enumerable.Range(begin, end - begin).SelectMany(index => Atom(index).Text).ToArray();
 
-        DocxWrappedTextLine[] WrapGroup(DocxTextSpan[] spans, double width, bool firstLineHasContent = false)
+        DocxWrappedTextLine[] WrapGroup(DocxTextSpan[] spans, double width, bool firstLineHasContent = false,
+            bool allowHanBreaks = true)
         {
             var wrapped = WrapTextLines(spans, width, nextWidth, fontSize, RequireTextMeasurer(), [], 36d,
                 ShouldAllowCharacterLevelWordWrap(paragraph), dynamicFieldPageNumber: null,
-                cancellationToken: token, firstLineHasContent: firstLineHasContent);
+                cancellationToken: token, firstLineHasContent: firstLineHasContent, allowHanBreaks: allowHanBreaks);
             // Cursor mode needs the next source offset, not every later line.
             return (stopAfterFirstLine ? wrapped.Take(2) : wrapped).ToArray();
         }
@@ -1237,6 +1245,7 @@ internal sealed partial class DocxLayoutEngine
         }
         void Flush(DocxInlineSourceCursor endCursor, bool explicitBreak = false)
         {
+            alignedTabField = false;
             // Only soft wrapping discards the next line's leading spaces.
             // Authored starts retain their spaces and the closing paragraph
             // mark owns a final text strut after a trailing hard break.

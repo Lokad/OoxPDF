@@ -901,6 +901,103 @@ internal static class DocxTextWrapTests
         TestAssert.Equal(longWord, string.Concat(continued.SelectMany(line => line.Spans).Select(span => span.Text)));
     }
 
+    public static void DocxHanWrapKeepsFittingPrefixAtLeftTabAcrossSourceRuns()
+    {
+        DocxTextLineLayout[] singleRun = Layout(["[1]\t", "甲乙丙丁"], []);
+        DocxTextLineLayout[] splitRuns = Layout(["[1]\t", "甲", "乙", "丙", "丁"], []);
+        DocxTextLineLayout[] explicitLeft = Layout(["[1]\t", "甲", "乙", "丙", "丁"],
+            [new DocxTabStop(36d, "720", "left", null)]);
+
+        foreach (DocxTextLineLayout[] lines in new[] { singleRun, splitRuns, explicitLeft })
+        {
+            TestAssert.Equal(2, lines.Length);
+            TestAssert.Equal("[1]\t甲乙", lines[0].Text);
+            TestAssert.Equal("丙丁", lines[1].Text);
+            var firstHan = lines[0].Segments.Single(segment => segment.Text.StartsWith('甲'));
+            TestAssert.Equal(36d, firstHan.X - lines[0].X);
+            TestAssert.Equal(lines[0].X, lines[1].Segments[0].X);
+        }
+
+        TestAssert.Equal(2, splitRuns[0].Segments.Single(segment => segment.Text == "乙").SourceTextRunIndex);
+        TestAssert.Equal(3, splitRuns[1].Segments.Single(segment => segment.Text == "丙").SourceTextRunIndex);
+        TestAssert.Equal(2, singleRun[1].Segments[0].SourceTextOffsetInRun);
+
+        var paragraph = CreateParagraph(["[1]\t", "甲", "乙", "丙", "丁"], []);
+        var image = new DocxInlineImage(10d, 10d, "image/png", null, "frame.png")
+        {
+            SourceRunIndex = paragraph.Runs.Count
+        };
+        paragraph = paragraph with
+        {
+            Images = [image],
+            InlineContent = DocxInlineContent.FromPrefix(paragraph.Runs, [image], CancellationToken.None)
+        };
+        var measurer = new DocxTests.FamilyWidthTextMeasurer();
+        TestAssert.True(DocxLayoutEngine.TryMeasureOrderedInlineContent(paragraph, null, measurer,
+            10d, 47d, 47d, 10d, 12d, 1d, CancellationToken.None, out var ordered),
+            "The same Han boundaries are available to ordered text beside an inline picture.");
+        var orderedLines = TestAssert.NotNull(ordered);
+        TestAssert.Equal(2, orderedLines.Count);
+        TestAssert.Equal("[1]甲乙", OrderedText(orderedLines[0]));
+        TestAssert.Equal("丙丁", OrderedText(orderedLines[1]));
+        TestAssert.Equal(46d, orderedLines[0].Advance);
+        TestAssert.Equal(image, orderedLines[1].Fragments.Select(fragment => fragment.Source)
+            .OfType<DocxInlinePicture>().Single().Image);
+
+        static string OrderedText(DocxMeasuredInlineLine line) =>
+            string.Concat(line.Fragments.SelectMany(fragment => fragment.Text).Select(span => span.Text));
+
+        static DocxParagraph CreateParagraph(string[] textRuns, IReadOnlyList<DocxTabStop> tabStops) =>
+            new(
+                textRuns.Select((text, index) => new DocxTextRun(text, 10d, null, false, false, false, null, null)
+                {
+                    SourceRunIndex = index
+                }).ToArray(),
+                [], null, DocxTextAlignment.Left, null, 0d, 0d, 1d, null,
+                DocxParagraphSpacing.Empty, DocxParagraphKeepRules.Empty, null)
+            {
+                TabStops = tabStops
+            };
+
+        static DocxTextLineLayout[] Layout(string[] textRuns, IReadOnlyList<DocxTabStop> tabStops)
+        {
+            // 47pt of line width leaves room for two 5pt glyphs after the 36pt tab.
+            var document = new DocxDocument(67d, 200d, 10d, 10d, 10d, 10d,
+                DocxPageSettings.Empty, [], [], [], [new DocxParagraphElement(CreateParagraph(textRuns, tabStops))]);
+            return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None)
+                .Pages.Single().Items.OfType<DocxTextLineLayout>().ToArray();
+        }
+    }
+
+    public static void DocxHanWrapKeepsProtectedBoundaries()
+    {
+        var measurer = new ProfilingMeasurer((_, text) =>
+            text.Count(character => !OoxTextBreakRules.IsWordJoiner(character)) * 5d);
+
+        // Only one glyph fits after the tab. Neither neighbor of WJ/GL can break away.
+        AssertLines("甲\u2060乙丙", 42d, "[1]\t", "甲\u2060乙丙");
+        AssertLines("甲\u00A0乙丙", 42d, "[1]\t", "甲\u00A0乙丙");
+        AssertLines("ABCD", 47d, "[1]\t", "ABCD");
+        AssertLines("1234", 47d, "[1]\t", "1234");
+        AssertLines("甲乙ABCD", 47d, "[1]\t甲乙", "ABCD");
+        AssertLines("12甲乙丙", 47d, "[1]\t12", "甲乙丙");
+        // The apparent two-glyph fit would leave a closing mark at the next line's start.
+        AssertLines("甲乙）丙", 47d, "[1]\t甲", "乙）丙");
+        AssertLines("甲乙，12", 47d, "[1]\t甲", "乙，12");
+        AssertLines("甲乙，12", 52d, "[1]\t甲乙，", "12");
+        // After the opening mark is an illegal boundary, even when it would fit.
+        AssertLines("甲乙（丙", 52d, "[1]\t甲乙", "（丙");
+
+        void AssertLines(string suffix, double width, params string[] expected)
+        {
+            string text = "[1]\t" + suffix;
+            var lines = WrapSpans(text, SingleSpan(text), width, false, measurer, CancellationToken.None);
+            TestAssert.True(lines.Select(line => line.Text).SequenceEqual(expected),
+                $"Wrapped lines changed the protected boundary in {suffix}.");
+        }
+    }
+
     public static void DocxParagraphLayoutWordWrapOffBreaksOverwideLatinTokens()
     {
         var paragraph = new DocxParagraph(
@@ -1539,7 +1636,7 @@ internal static class DocxTextWrapTests
         try
         {
             object? result = wrap.Invoke(null, [token, spans, 0, token.Length, widths, 11d, measurer,
-                Array.Empty<DocxTabStop>(), 36d, allowOverwide, null, cancellationToken, null, null, false, 1]);
+                Array.Empty<DocxTabStop>(), 36d, allowOverwide, null, cancellationToken, null, null, false, 1, true]);
             return ((System.Collections.IEnumerable)result!).Cast<DocxWrappedTextLine>().ToArray();
         }
         catch (TargetInvocationException ex)

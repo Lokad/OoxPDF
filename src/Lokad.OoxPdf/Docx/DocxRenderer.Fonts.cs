@@ -145,6 +145,10 @@ internal sealed partial class DocxRenderer
                 : fontSize * 1.2d * lineMetricScale;
         }
 
+        public double MeasureEastAsianLineHeight(DocxTextRun run, string text) =>
+            inner is IDocxLineMetricsProvider lineMetrics
+                ? lineMetrics.MeasureEastAsianLineHeight(run, text) * lineMetricScale : 0d;
+
         public double MeasureWindowsAscender(DocxTextRun? run, double fontSize)
         {
             return inner is IDocxStaticTextMetricsProvider staticMetrics

@@ -2429,7 +2429,8 @@ internal sealed partial class DocxLayoutEngine
                     return (shape, textX, available);
                 }
                 bool useLineMetrics = UsesBodyTextLineMetrics(paragraph, lineHeightProfile, textMeasurer);
-                if (ShouldMoveParagraphForWidowControl(paragraph, lines, cursorY, useLineMetrics, lineHeight,
+                if (ShouldMoveParagraphForWidowControl(paragraph, lines, cursorY, useLineMetrics, lineHeightProfile,
+                    paragraphFontSize, lineHeight,
                     textMeasurer, CurrentParagraphFrameBottom(), HasCurrentColumnContent(), cancellationToken,
                     canSplitTail: canResumeText))
                 {
@@ -2451,10 +2452,8 @@ internal sealed partial class DocxLayoutEngine
                     var lineFrame = FullFrame();
                     if (sideBands is null && NeedsRewrap(lineIndex, lineFrame)) RewrapRemainingText(lineIndex, lineFrame);
                     DocxWrappedTextLine line = lines[lineIndex];
-                    DocxParagraph metricParagraph = useLineMetrics ? GetBodyTextLineMetricParagraph(paragraph, line) ?? paragraph : paragraph;
-                    double lineFontSize = ReferenceEquals(metricParagraph, paragraph) ? paragraphFontSize : GetParagraphFontSize(metricParagraph);
-                    DocxLineHeightProfile lineProfile = ReferenceEquals(metricParagraph, paragraph) ? lineHeightProfile :
-                        ResolveLineHeightProfile(metricParagraph, lineFontSize, textMeasurer);
+                    var (metricParagraph, lineProfile, lineFontSize) = ResolveWrappedBodyLineProfile(
+                        paragraph, lineHeightProfile, paragraphFontSize, line, textMeasurer, useLineMetrics);
                     double lineBaselineHeight = lineProfile.LineHeight;
                     double lineAdvance = scalesExactBodyAdvance ? lineHeight : lineBaselineHeight;
                     double? lineTypographicInset = ReferenceEquals(metricParagraph, paragraph) ? typographicBaselineInset :
@@ -2479,9 +2478,8 @@ internal sealed partial class DocxLayoutEngine
                     double admissionAdvance = lineAdvance;
                     if (reserveTail)
                     {
-                        var nextMetrics = useLineMetrics ? GetBodyTextLineMetricParagraph(paragraph, lines[lineIndex + 1]) ?? paragraph : paragraph;
-                        double nextHeight = ReferenceEquals(nextMetrics, paragraph) ? lineHeightProfile.LineHeight :
-                            ResolveLineHeightProfile(nextMetrics, GetParagraphFontSize(nextMetrics), textMeasurer).LineHeight;
+                        double nextHeight = ResolveWrappedBodyLineProfile(paragraph, lineHeightProfile, paragraphFontSize,
+                            lines[lineIndex + 1], textMeasurer, useLineMetrics).Profile.LineHeight;
                         admissionAdvance += scalesExactBodyAdvance ? lineHeight : nextHeight;
                     }
                     double admissionAfter = lineIndex == lines.Length - 1 || reserveTail ? spacingProfile.ParagraphAfterSpacing : 0d;

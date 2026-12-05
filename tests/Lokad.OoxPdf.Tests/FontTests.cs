@@ -72,6 +72,46 @@ internal static partial class FontTests
         TestAssert.Equal((ushort)0, OpenTypeFont.Load(TestFontBuilder.CreateTestFont()).Os2.SelectionFlags);
     }
 
+    public static void DocxEastAsianLineHeightUsesDeclaredFaceWithoutItsLineGap()
+    {
+        byte[] ordinary = TestFontBuilder.CreateTestFont();
+        var (os2Offset, os2Length) = TestFontBuilder.GetTableRange(ordinary, "OS/2");
+        byte[] os2 = new byte[86];
+        ordinary.AsSpan(os2Offset, os2Length).CopyTo(os2);
+        os2[79] = 4; // Simplified Chinese code page, bit 18.
+        byte[] eastAsian = TestFontBuilder.ReplaceTable(ordinary, "OS/2", os2);
+        var (hheaOffset, hheaLength) = TestFontBuilder.GetTableRange(eastAsian, "hhea");
+        byte[] hhea = eastAsian.AsSpan(hheaOffset, hheaLength).ToArray();
+        hhea[9] = 200;
+        eastAsian = TestFontBuilder.ReplaceTable(eastAsian, "hhea", hhea);
+
+        TestAssert.Equal(0x00040000u, OpenTypeFont.Load(eastAsian).Os2.CodePageRange);
+        TestAssert.Equal(0u, OpenTypeFont.Load(ordinary).Os2.CodePageRange);
+        var resolver = new FamilyFontResolver(new Dictionary<string, byte[]>
+        {
+            ["East Asian"] = eastAsian,
+            ["Ordinary"] = ordinary,
+        }, "East Asian");
+        foreach (var (family, expected) in new[] { ("East Asian", 12d * 83d / 64d), ("Ordinary", 0d), ("Missing", 0d) })
+        {
+            var run = new DocxTextRun("漢\n漢", 12d, null, false, false, false, null, family);
+            var document = DocxTests.CreateFontPlanDocument(run, new DocxFontCatalog([], DocxThemeFonts.Empty));
+            var plan = DocxFontPlan.Create(document, resolver, default);
+            var resolved = plan.Runs.Single(candidate => candidate.Run.Text == run.Text);
+            var measurer = DocxFontPlanTextMeasurer.CreateAsync(plan, null, default, resolver).GetAwaiter().GetResult();
+            TestAssert.Equal(expected, measurer.MeasureEastAsianLineHeight(resolved.Run, "ABC"));
+            if (family != "East Asian") continue;
+
+            // These source lines take the normal body path for Han text.
+            var lines = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, measurer, default).Pages.Single().Items.OfType<DocxTextLineLayout>().ToArray();
+            TestAssert.Equal(2, lines.Length);
+            TestAssert.Equal(expected, lines[0].LineHeight);
+            TestAssert.True(Math.Abs(lines[0].BaselineY - lines[1].BaselineY - expected) < .000001d,
+                "Page flow uses the measured East Asian height between visible text lines.");
+        }
+    }
+
     public static void OpenTypeFontLoadObservesCancelledToken()
     {
         // Q01: table parsing must honor cancellation instead of expanding

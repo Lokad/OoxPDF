@@ -941,8 +941,9 @@ internal sealed partial class OpenTypeFont
     private static Os2Metrics ReadOs2(byte[] bytes, Dictionary<string, TableRecord> tables)
     {
         TableRecord os2 = Required(tables, "OS/2");
+        ushort version = U16(bytes, os2.Offset);
         return new Os2Metrics(
-            Version: U16(bytes, os2.Offset),
+            Version: version,
             WeightClass: U16(bytes, os2.Offset + 4),
             WidthClass: U16(bytes, os2.Offset + 6),
             StrikeoutSize: I16(bytes, os2.Offset + 26),
@@ -952,7 +953,8 @@ internal sealed partial class OpenTypeFont
             TypographicLineGap: I16(bytes, os2.Offset + 72),
             WindowsAscender: U16(bytes, os2.Offset + 74),
             WindowsDescender: U16(bytes, os2.Offset + 76),
-            SelectionFlags: U16(bytes, os2.Offset + 62));
+            SelectionFlags: U16(bytes, os2.Offset + 62),
+            CodePageRange: version >= 1 && os2.Length >= 86 ? U32(bytes, os2.Offset + 78) : 0u);
     }
 
     private static HheaMetrics ReadHhea(byte[] bytes, Dictionary<string, TableRecord> tables)
@@ -1136,7 +1138,8 @@ internal sealed partial class OpenTypeFont
         short TypographicLineGap,
         ushort WindowsAscender,
         ushort WindowsDescender,
-        ushort SelectionFlags);
+        ushort SelectionFlags,
+        uint CodePageRange);
 
     internal readonly record struct FontBounds(short XMin, short YMin, short XMax, short YMax);
 

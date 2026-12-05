@@ -333,6 +333,37 @@ internal sealed partial class DocxLayoutEngine
     private static DocxParagraph? GetBodyTextLineMetricParagraph(DocxParagraph paragraph, DocxWrappedTextLine line)
         => GetBodyTextLineMetricParagraph(paragraph, line.RowSpans.Select(span => span.StyleRun));
 
+    private static (DocxParagraph Paragraph, DocxLineHeightProfile Profile, double FontSize) ResolveWrappedBodyLineProfile(
+        DocxParagraph paragraph, DocxLineHeightProfile paragraphProfile, double paragraphFontSize,
+        DocxWrappedTextLine line, IDocxTextMeasurer textMeasurer, bool useLineMetrics)
+    {
+        DocxParagraph metricParagraph = useLineMetrics ? GetBodyTextLineMetricParagraph(paragraph, line) ?? paragraph : paragraph;
+        double fontSize = ReferenceEquals(metricParagraph, paragraph) ? paragraphFontSize : GetParagraphFontSize(metricParagraph);
+        var profile = ReferenceEquals(metricParagraph, paragraph) ? paragraphProfile :
+            ResolveLineHeightProfile(metricParagraph, fontSize, textMeasurer);
+        return (metricParagraph, ApplyEastAsianBodyLineHeight(metricParagraph, profile, line.RowSpans, textMeasurer), fontSize);
+    }
+
+    private static DocxLineHeightProfile ApplyEastAsianBodyLineHeight(DocxParagraph paragraph, DocxLineHeightProfile profile,
+        IEnumerable<DocxTextSpan> spans, IDocxTextMeasurer measurer)
+    {
+        if (profile.EffectiveLineSpacingFactor is not { } factor || paragraph.EffectiveProperties.SnapToGrid == true ||
+            measurer is not IDocxLineMetricsProvider metrics)
+            return profile;
+
+        double naturalHeight = 0d;
+        foreach (DocxTextSpan span in spans)
+        {
+            if (!span.IsInlineObjectMarker && !string.IsNullOrWhiteSpace(span.Text))
+                naturalHeight = Math.Max(naturalHeight, metrics.MeasureEastAsianLineHeight(span.StyleRun, span.Text));
+        }
+
+        double height = naturalHeight * factor;
+        return double.IsFinite(height) && height > profile.LineHeight
+            ? profile with { LineHeight = height, SingleLineHeight = Math.Max(profile.SingleLineHeight ?? 0d, naturalHeight) }
+            : profile;
+    }
+
     private static DocxParagraph? GetBodyTextLineMetricParagraph(DocxParagraph paragraph, IEnumerable<DocxTextRun> sourceRuns)
     {
         var runs = sourceRuns.ToArray();
@@ -366,6 +397,8 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<DocxWrappedTextLine> lines,
         double cursorY,
         bool useLineMetrics,
+        DocxLineHeightProfile paragraphProfile,
+        double paragraphFontSize,
         double fallbackLineHeight,
         IDocxTextMeasurer textMeasurer,
         double marginBottom,
@@ -385,9 +418,9 @@ internal sealed partial class DocxLayoutEngine
         foreach (var line in lines)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            DocxParagraph metrics = useLineMetrics ? GetBodyTextLineMetricParagraph(paragraph, line) ?? paragraph : paragraph;
-            double height = ReferenceEquals(metrics, paragraph) ? fallbackLineHeight :
-                ResolveLineHeightProfile(metrics, GetParagraphFontSize(metrics), textMeasurer).LineHeight;
+            double height = paragraphProfile.Source == DocxLineHeightSource.BodySingleLineAuto
+                ? ResolveWrappedBodyLineProfile(paragraph, paragraphProfile, paragraphFontSize, line, textMeasurer, useLineMetrics).Profile.LineHeight
+                : fallbackLineHeight;
             if (remaining < height) break;
             remaining -= height;
             fittingLineCount++;
@@ -701,9 +734,9 @@ internal sealed partial class DocxLayoutEngine
             for (int index = 0; index < lines.Length; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                DocxParagraph metrics = useLineMetrics ? GetBodyTextLineMetricParagraph(paragraph, lines[index]) ?? paragraph : paragraph;
-                height += ReferenceEquals(metrics, paragraph) ? lineHeight :
-                    ResolveLineHeightProfile(metrics, GetParagraphFontSize(metrics), textMeasurer).LineHeight;
+                height += profile.Source == DocxLineHeightSource.BodySingleLineAuto
+                    ? ResolveWrappedBodyLineProfile(paragraph, profile, fontSize, lines[index], textMeasurer, useLineMetrics).Profile.LineHeight
+                    : lineHeight;
                 height += (imagePlan?.ShiftAboveHeights[index] ?? 0d) + (imagePlan?.ExtraBelow(index) ?? 0d);
             }
         }

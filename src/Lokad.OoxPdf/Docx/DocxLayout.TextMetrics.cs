@@ -49,6 +49,8 @@ internal interface IDocxLineMetricsProvider
 {
     double MeasureSingleLineHeight(DocxTextRun? run, double fontSize);
 
+    double MeasureEastAsianLineHeight(DocxTextRun run, string text) => 0d;
+
     // Horizontal-header ascender for auto first-baseline insets (Word 16.0
     // body-grid probes). Providers without hhea metrics return zero so the
     // legacy inset applies and test doubles stay byte-identical.
@@ -591,6 +593,10 @@ internal sealed class MissingFontRoutingMeasurer(IDocxTextMeasurer? inner, DocxF
             ? provider.MeasureSingleLineHeight(run, fontSize)
             : fallback.MeasureSingleLineHeight(run, fontSize);
     }
+
+    public double MeasureEastAsianLineHeight(DocxTextRun run, string text) =>
+        !fallbackFaces.ContainsKey(run) && inner is IDocxLineMetricsProvider provider
+            ? provider.MeasureEastAsianLineHeight(run, text) : 0d;
 
     public double MeasureWindowsAscender(DocxTextRun? run, double fontSize)
     {

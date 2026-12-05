@@ -153,7 +153,7 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken = default,
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null,
         int sourceStartOffset = 0, DocxParagraph? sourceParagraph = null, bool firstLineHasContent = false,
-        IReadOnlyList<double>? followingIntervalWidths = null)
+        IReadOnlyList<double>? followingIntervalWidths = null, bool allowHanBreaks = true)
     {
         string text = string.Concat(spans.Select(span => span.Text));
         int lineIndex = 0;
@@ -175,7 +175,7 @@ internal sealed partial class DocxLayoutEngine
             foreach (DocxWrappedTextLine line in WrapWords(text, spans, segmentStart, segmentLength, Width,
                 fontSize, textMeasurer, tabStops, defaultTabStopPoints, allowOverwideTokenBreaks,
                 dynamicFieldPageNumber, cancellationToken, inlineImageWidths, sourceParagraph,
-                firstLineHasContent && firstSegment, fragmentsPerRow))
+                firstLineHasContent && firstSegment, fragmentsPerRow, allowHanBreaks))
             {
                 yielded = true;
                 if (fragments is not null)
@@ -232,7 +232,7 @@ internal sealed partial class DocxLayoutEngine
         DocxPageNumber? dynamicFieldPageNumber,
         CancellationToken cancellationToken,
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null, DocxParagraph? sourceParagraph = null,
-        bool firstLineHasContent = false, int fragmentsPerRow = 1)
+        bool firstLineHasContent = false, int fragmentsPerRow = 1, bool allowHanBreaks = true)
     {
         // slice widths are memoized by text coordinates for this segment so
         // repeated measures of the same slice (whole-token checks, preferred/overwide
@@ -288,9 +288,11 @@ internal sealed partial class DocxLayoutEngine
         }
         // RV13: index break opportunities once per segment so preferred-break
         // searches binary-search instead of walking the remainder per line.
-        // Opportunity-after is a pure function of the character, so the index
-        // agrees with the walks exactly (same positions, same order).
-        int[] breakOpportunities = FindBreakOpportunities(text, segmentStart, segmentLength);
+        // A non-left tab needs its entire field when choosing the anchor.
+        // Keep the existing break opportunities for segments using such tabs.
+        bool useHanBreaks = allowHanBreaks && (!text.AsSpan(segmentStart, segmentLength).Contains('\t') ||
+            !tabStops.Any(tab => tab.Kind is DocxTabStopKind.Center or DocxTabStopKind.Right or DocxTabStopKind.Decimal));
+        int[] breakOpportunities = FindBreakOpportunities(text, segmentStart, segmentLength, useHanBreaks, cancellationToken);
 
         int lineStart = tokens[0].Start;
         int lineLength = 0;
@@ -493,7 +495,7 @@ internal sealed partial class DocxLayoutEngine
             return false;
         }
 
-        breakLength = FindFittingTokenBreak(text, spans, token, maxWidth, candidate, preferredBreaksOnly: false,
+        breakLength = FindFittingTokenBreak(text, spans, token, maxWidth, candidate, preferredBreaks: null,
             fontSize, textMeasurer, tabStops, defaultTabStopPoints, dynamicFieldPageNumber, measureMemo,
             segmentHasHiddenBreaks, segmentHasDynamicFields, cancellationToken, spanStarts, out _);
         return breakLength != 0;
@@ -530,13 +532,16 @@ internal sealed partial class DocxLayoutEngine
             not UnicodeCategory.EnclosingMark;
     }
 
-    private static int[] FindBreakOpportunities(string text, int segmentStart, int segmentLength)
+    private static int[] FindBreakOpportunities(string text, int segmentStart, int segmentLength, bool useHanBreaks,
+        CancellationToken cancellationToken)
     {
         var positions = new List<int>();
         int end = segmentStart + segmentLength;
         for (int i = segmentStart; i < end; i++)
         {
-            if (DocxLineBreakOpportunities.IsOpportunityAt(text, i + 1))
+            cancellationToken.ThrowIfCancellationRequested();
+            if (DocxLineBreakOpportunities.IsOpportunityAt(text, i + 1) ||
+                useHanBreaks && i + 1 < end && DocxLineBreakOpportunities.IsHanBoundary(text, i + 1))
             {
                 positions.Add(i);
             }
@@ -656,7 +661,7 @@ internal sealed partial class DocxLayoutEngine
             return false;
         }
 
-        breakLength = FindFittingTokenBreak(text, spans, token, maxWidth, preferredCandidate, preferredBreaksOnly: true,
+        breakLength = FindFittingTokenBreak(text, spans, token, maxWidth, preferredCandidate, breakOpportunities,
             fontSize, textMeasurer, tabStops, defaultTabStopPoints, dynamicFieldPageNumber, measureMemo,
             segmentHasHiddenBreaks, segmentHasDynamicFields, cancellationToken, spanStarts, out bool wholeTokenFits);
         if (wholeTokenFits)
@@ -673,7 +678,7 @@ internal sealed partial class DocxLayoutEngine
         TextToken token,
         double maxWidth,
         int candidate,
-        bool preferredBreaksOnly,
+        int[]? preferredBreaks,
         double fontSize,
         IDocxTextMeasurer textMeasurer,
         IReadOnlyList<DocxTabStop> tabStops,
@@ -687,12 +692,15 @@ internal sealed partial class DocxLayoutEngine
         out bool wholeTokenFits)
     {
         wholeTokenFits = false;
+        int preferredIndex = preferredBreaks is null ? 0 :
+            Array.BinarySearch(preferredBreaks, token.Start + candidate - 1);
         if (!PrefixFits(candidate, atBreak: true))
         {
-            for (int length = candidate - 1; length > 0; length--)
+            for (int length = NextCandidate(candidate, -1); length > 0; length = NextCandidate(length, -1))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (IsBreakCandidate(length) && PrefixFits(length, atBreak: true))
+                if ((preferredBreaks is not null || IsSafeEmergencyTokenBreak(text, token, length)) &&
+                    PrefixFits(length, atBreak: true))
                 {
                     return length;
                 }
@@ -702,10 +710,10 @@ internal sealed partial class DocxLayoutEngine
         }
 
         int best = candidate;
-        for (int length = candidate + 1; length < token.Length; length++)
+        for (int length = NextCandidate(candidate, 1); length < token.Length; length = NextCandidate(length, 1))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!IsBreakCandidate(length))
+            if (preferredBreaks is null && !IsSafeEmergencyTokenBreak(text, token, length))
             {
                 continue;
             }
@@ -723,9 +731,14 @@ internal sealed partial class DocxLayoutEngine
         wholeTokenFits = PrefixFits(token.Length, atBreak: false);
         return wholeTokenFits ? 0 : best;
 
-        bool IsBreakCandidate(int length) => preferredBreaksOnly
-            ? DocxLineBreakOpportunities.IsOpportunityAt(text, token.Start + length)
-            : IsSafeEmergencyTokenBreak(text, token, length);
+        int NextCandidate(int length, int direction)
+        {
+            if (preferredBreaks is null) return length + direction;
+            preferredIndex += direction;
+            return preferredIndex >= 0 && preferredIndex < preferredBreaks.Length
+                ? preferredBreaks[preferredIndex] - token.Start + 1
+                : direction < 0 ? 0 : token.Length;
+        }
 
         bool PrefixFits(int length, bool atBreak)
         {
@@ -1069,6 +1082,50 @@ internal sealed partial class DocxLayoutEngine
         }
 
         public static bool ContainsOpportunity(string text) => text.AsSpan().ContainsAny(Characters);
+
+        public static bool IsHanBoundary(string text, int boundary)
+        {
+            char before = text[boundary - 1];
+            char after = text[boundary];
+            if (char.IsAscii(before) && char.IsAscii(after)) return false;
+            if (char.IsHighSurrogate(before) || char.IsLowSurrogate(after)) return false;
+
+            bool beforeHan = IsHan(before) || char.IsLowSurrogate(before) && boundary >= 2 &&
+                Rune.TryCreate(text[boundary - 2], before, out var previousRune) && IsHan(previousRune.Value);
+            bool afterHan = IsHan(after) || char.IsHighSurrogate(after) && boundary + 1 < text.Length &&
+                Rune.TryCreate(after, text[boundary + 1], out var followingRune) && IsHan(followingRune.Value);
+            bool beforeLatin = char.IsAsciiLetterOrDigit(before);
+            bool afterLatin = char.IsAsciiLetterOrDigit(after);
+            // Opening punctuation stays with what follows it. Closing punctuation
+            // stays with what precedes it. Latin and digit chains remain whole.
+            return beforeHan && (afterHan || afterLatin) ||
+                afterHan && beforeLatin ||
+                (beforeHan || beforeLatin) && IsWideOpeningPunctuation(after) ||
+                (afterHan || afterLatin) && IsWideClosingPunctuation(before);
+        }
+
+        // The ordered path checks spans individually only to decide whether it
+        // needs to join them. WrapWords checks the resulting source boundaries.
+        public static bool MayHaveHanBoundary(string text)
+        {
+            foreach (char character in text)
+                if (IsHan(character) || char.IsSurrogate(character) ||
+                    IsWideOpeningPunctuation(character) || IsWideClosingPunctuation(character)) return true;
+            return false;
+        }
+
+        private static bool IsHan(int value) => value is >= 0x3400 and <= 0x4DBF or
+            >= 0x4E00 and <= 0x9FFF or >= 0xF900 and <= 0xFAFF or
+            >= 0x20000 and <= 0x2FA1F or >= 0x30000 and <= 0x323AF;
+
+        private static bool IsWideOpeningPunctuation(char character) =>
+            DocxScriptClassifier.IsEastAsianRune(character) && char.GetUnicodeCategory(character) == UnicodeCategory.OpenPunctuation;
+
+        // Unicode's closing class also includes East Asian commas and stops.
+        private static bool IsWideClosingPunctuation(char character) =>
+            character is '\u3001' or '\u3002' or '\uFE10' or '\uFE11' or '\uFE12' or '\uFE50' or '\uFE52' or
+                '\uFF0C' or '\uFF0E' or '\uFF61' or '\uFF64' ||
+            DocxScriptClassifier.IsEastAsianRune(character) && char.GetUnicodeCategory(character) == UnicodeCategory.ClosePunctuation;
     }
 
     private readonly record struct TextToken(int Start, int Length, bool IsBreakableWhitespace);
