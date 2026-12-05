@@ -28,7 +28,7 @@ internal sealed partial class PptxRenderer
     // already resolved PDF rectangle and maps diagnostics to the document page.
     internal static bool TryRenderSvgImage(PdfGraphicsBuilder graphics, double x, double y, double width, double height,
         byte[] bytes, Action<OoxPdfDiagnostic>? diagnosticSink, int pageIndex, string? partName, CancellationToken cancellationToken,
-        IReadOnlyDictionary<FontRequest, SvgTextFont?>? textFonts = null, double pictureOpacity = 1d)
+        IReadOnlyDictionary<FontRequest, SvgTextFont?>? textFonts = null, double pictureOpacity = 1d, bool hasRasterPreview = false)
     {
         Action<OoxPdfDiagnostic>? pageSink = diagnosticSink is null ? null :
             diagnostic => diagnosticSink(diagnostic with { SlideIndex = null, PageIndex = pageIndex });
@@ -37,7 +37,8 @@ internal sealed partial class PptxRenderer
         {
             graphics.ClipRectangle(x, y, width, height);
             return RenderSvgPictureCore(graphics, x, y, width, height, default, bytes, default, default,
-                pageSink, 0, partName, cancellationToken, textFonts: textFonts, pictureOpacity: pictureOpacity, hasViewportClip: true);
+                pageSink, 0, partName, cancellationToken, textFonts: textFonts, pictureOpacity: pictureOpacity,
+                hasViewportClip: true, hasRasterPreview: hasRasterPreview);
         }
         finally { graphics.RestoreState(); }
     }
@@ -46,7 +47,8 @@ internal sealed partial class PptxRenderer
         ShapeBounds bounds, byte[] bytes, CropRect crop, FillRect fillRect, Action<OoxPdfDiagnostic>? diagnosticSink,
         int slideIndex, string? partName, CancellationToken cancellationToken,
         string picturePreset = "rect", IReadOnlyDictionary<string, double>? pictureAdjustments = null,
-        IReadOnlyDictionary<FontRequest, SvgTextFont?>? textFonts = null, double pictureOpacity = 1d, bool hasViewportClip = false)
+        IReadOnlyDictionary<FontRequest, SvgTextFont?>? textFonts = null, double pictureOpacity = 1d,
+        bool hasViewportClip = false, bool hasRasterPreview = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         // Coarse render-local DOM, gradient/path models and working headroom.
@@ -161,11 +163,21 @@ internal sealed partial class PptxRenderer
 
         var content = EnumerateSvgContent(root, cancellationToken);
         var elements = content.OfType<XElement>();
+        bool hasStylesheet = HasSvgStylesheet(content, cancellationToken);
+        if (hasRasterPreview && !hasStylesheet &&
+            HasOnlyEmbeddedSvgImages(elements, new PdfRectangle(sourceMinX, sourceMinY, sourceWidth, sourceHeight), cancellationToken))
+        {
+            graphics.RestoreState();
+            diagnosticSink?.Invoke(new OoxPdfDiagnostic(
+                "SVG_UNSUPPORTED_CONTENT", OoxPdfSeverity.Error,
+                "SVG picture contains only embedded raster images and could not be painted as vector content.",
+                partName, PageIndex: null, SlideIndex: slideIndex, Feature: "svg", Fallback: "Ignored"));
+            return false;
+        }
         var paintServers = new SvgPaintServers(elements, viewWidth, viewHeight, cancellationToken);
         double strokePercentageBasis = GetSvgNormalizedDiagonal(viewWidth, viewHeight);
         var admittedElements = new HashSet<XElement>();
         SortedDictionary<string, int>? unsupportedElements = diagnosticSink is null ? null : new(StringComparer.Ordinal);
-        bool hasStylesheet = HasSvgStylesheet(content, cancellationToken);
         var unsupportedCommands = new SortedSet<char>();
         int unreadablePaths = 0;
         var missingGradients = new SortedSet<string>(StringComparer.Ordinal);
@@ -622,6 +634,43 @@ internal sealed partial class PptxRenderer
 
         graphics.RestoreState();
         return true;
+    }
+
+    private static bool HasOnlyEmbeddedSvgImages(IEnumerable<XElement> elements, PdfRectangle viewport,
+        CancellationToken cancellationToken)
+    {
+        bool hasVisibleImage = false;
+        foreach (XElement element in elements)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (element.Name.LocalName == "defs" || IsSvgDefinitionElement(element))
+                continue;
+
+            var style = ReadSvgStyleDeclarations(element);
+            if (!HasSupportedSvgGeometryEffects(element, style)) return false;
+            if (element.Name.LocalName == "svg" && (element.Parent is not null || ReadSvgGeometryTransform(element, style) is not null))
+                return false;
+            if (IsSvgOpacityContainer(element.Name.LocalName)) continue;
+            if (element.Name.LocalName != "image") return false;
+            if (IsHiddenSvgElement(element, style) || IsInFullyTransparentSvgContainer(element) ||
+                ParseSvgOpacity(ReadSvgElementOpacity(element, style)) == 0d) continue;
+            ReadOnlySpan<char> href = ((string?)element.Attribute("href") ??
+                (string?)element.Attribute(XName.Get("href", "http://www.w3.org/1999/xlink"))).AsSpan().Trim();
+            int delimiter = href.IndexOf(',');
+            if (!href.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) || delimiter <= 11 || delimiter == href.Length - 1 ||
+                !TryReadSvgCoordinate(element, "x", viewport.Width, out double x, style) ||
+                !TryReadSvgCoordinate(element, "y", viewport.Height, out double y, style) ||
+                !TryReadSvgCoordinate(element, "width", viewport.Width, out double width, style) || width <= 0d ||
+                !TryReadSvgCoordinate(element, "height", viewport.Height, out double height, style) || height <= 0d ||
+                !TryReadSvgPathTransform(element, style, out SvgTransform transform) || !transform.HasPositiveAxisAlignedScale)
+                return false;
+
+            var (left, top) = transform.Apply(x, y);
+            var (right, bottom) = transform.Apply(x + width, y + height);
+            hasVisibleImage |= double.IsFinite(left) && double.IsFinite(top) && double.IsFinite(right) && double.IsFinite(bottom) &&
+                left < viewport.X + viewport.Width && right > viewport.X && top < viewport.Y + viewport.Height && bottom > viewport.Y;
+        }
+        return hasVisibleImage;
     }
 
     // RV07: unsupported rendered content must diagnose instead of silently
@@ -1986,7 +2035,7 @@ internal sealed partial class PptxRenderer
             if (IsSvgDisplaySuppressed(element, style) ||
                 IsFullyTransparentSvgContainer(element, style) ||
                 ReadSvgFragmentReference(element) is not { } id ||
-                !HasSupportedSvgReferenceEffects(element, style) ||
+                !HasSupportedSvgGeometryEffects(element, style) ||
                 !TryReadSvgCoordinate(element, "x", viewWidth, out double x, style) ||
                 !TryReadSvgCoordinate(element, "y", viewHeight, out double y, style)) continue;
 
@@ -2061,7 +2110,7 @@ internal sealed partial class PptxRenderer
     private static bool IsSvgPaintPrimitive(XElement element) =>
         IsSvgPaintableElement(element) || element.Name.LocalName == "text";
 
-    private static bool HasSupportedSvgReferenceEffects(XElement element, IReadOnlyDictionary<string, string> style) =>
+    private static bool HasSupportedSvgGeometryEffects(XElement element, IReadOnlyDictionary<string, string> style) =>
         IsNeutralSvgTextStyle("clip-path", ReadSvgPresentationAttribute(element, style, "clip-path")) &&
         IsNeutralSvgTextStyle("mask", ReadSvgPresentationAttribute(element, style, "mask")) &&
         IsNeutralSvgTextStyle("filter", ReadSvgPresentationAttribute(element, style, "filter")) &&
@@ -2102,7 +2151,7 @@ internal sealed partial class PptxRenderer
 
             bool group = IsSvgReferenceContainer(element);
             if (!(group || IsSvgPaintableElement(element)) ||
-                !HasSupportedSvgReferenceEffects(element, ReadSvgStyleDeclarations(element))) return null;
+                !HasSupportedSvgGeometryEffects(element, ReadSvgStyleDeclarations(element))) return null;
 
             foreach (XElement child in element.Elements())
             {

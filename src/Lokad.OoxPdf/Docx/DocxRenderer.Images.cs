@@ -185,7 +185,7 @@ internal sealed partial class DocxRenderer
                     ? diagnostic with { Severity = OoxPdfSeverity.Warning, Fallback = "RasterImage", Message = diagnostic.Message + " The authored raster preview is used." }
                     : diagnostic);
             if (PptxRenderer.TryRenderSvgImage(graphics, x, y, width, height, bytes, svgSink, pageIndex, image.PartName,
-                cancellationToken, svgTextFonts, image.Opacity)) return true;
+                cancellationToken, svgTextFonts, image.Opacity, hasRasterPreview: image.RasterFallback is not null)) return true;
             if (image.RasterFallback is not { } preview) return RetainFailedImageFallback();
             image = preview;
         }

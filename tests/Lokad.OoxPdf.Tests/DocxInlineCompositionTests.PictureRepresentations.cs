@@ -54,6 +54,36 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxHeaderSvgWithOnlyEmbeddedImageUsesAuthoredPreview()
+    {
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), OoxPdfDocxMarkupMode.Final,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var directRaster = Render("raster", []);
+        var binding = directRaster.Annotations.Single(link => link.Uri?.StartsWith(RepresentationTarget, StringComparison.Ordinal) == true);
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        var preview = Render("embedded-raster-preview", diagnostics);
+        TestAssert.Equal(ReadPictureBounds(directRaster).Single().Bounds, ReadPictureBounds(preview).Single().Bounds);
+        TestAssert.Equal(binding, preview.Annotations.Single(link => link.Uri == binding.Uri));
+        TestAssert.Equal("RasterImage", diagnostics.Single(d => d.Id == "SVG_UNSUPPORTED_CONTENT").Fallback);
+
+        foreach (string variant in new[] { "embedded-raster-only", "mixed-vector-preview", "transparent-embedded-preview", "outside-embedded-preview" })
+        {
+            diagnostics.Clear();
+            var page = Render(variant, diagnostics);
+            TestAssert.Equal(0, page.Images.Count);
+            TestAssert.True(diagnostics.All(d => d.Fallback != "RasterImage"), "No authored preview should be reported for " + variant);
+            if (variant == "mixed-vector-preview") CheckRepresentationPaint(page, variant);
+        }
+
+        PdfPage Render(string variant, List<OoxPdfDiagnostic> notices)
+        {
+            var page = renderer.RenderPagesAsync(ReadPictureRepresentation("docx-static-image-header",
+                OoxPdfDocxMarkupMode.Final, variant), notices.Add, default).ToBlockingEnumerable().Single();
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return page;
+        }
+    }
+
     public static void DocxPictureLinksKeepFailedZeroRotatedAndClippedVectorsUnlinked()
     {
         var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), OoxPdfDocxMarkupMode.Final,
@@ -150,10 +180,22 @@ internal static partial class DocxInlineCompositionTests
                 if (!types.Root!.Elements(ct + "Default").Any(el => (string?)el.Attribute("Extension") == type.Item1))
                     types.Root.Add(new XElement(ct + "Default", new XAttribute("Extension", type.Item1), new XAttribute("ContentType", type.Item2)));
             typesEntry.Delete(); using (var stream = zip.CreateEntry("[Content_Types].xml").Open()) types.Save(stream);
-            using (var stream = zip.CreateEntry("word/media/representation.png").Open()) stream.Write(
-                variant is "broken-raster" or "broken-vector-preview-broken" ? "broken"u8.ToArray() : TestFixtures.CreateRgbPng(1, 1, [0, 170, 102]));
-            using (var stream = zip.CreateEntry("word/media/representation.svg").Open()) stream.Write(Encoding.UTF8.GetBytes(
-                variant.StartsWith("broken", StringComparison.Ordinal) ? "<svg" :
-                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 60\"><rect width=\"120\" height=\"60\" fill=\"#00AA66\"/></svg>"));
+            byte[] raster = variant is "broken-raster" or "broken-vector-preview-broken" ? "broken"u8.ToArray() :
+                TestFixtures.CreateRgbPng(1, 1, [0, 170, 102]);
+            using (var stream = zip.CreateEntry("word/media/representation.png").Open()) stream.Write(raster);
+            const string opening = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 120 60\">";
+            const string vectorShape = "<rect width=\"120\" height=\"60\" fill=\"#00AA66\"/>";
+            string href = "data:image/png;base64," + Convert.ToBase64String(raster);
+            string EmbeddedImage(string attributes = "") => $"<image width=\"2\" height=\"1\" transform=\"scale(60)\" xlink:href=\"{href}\"{attributes}/>";
+            string vectorContent = variant switch
+            {
+                "embedded-raster-preview" or "embedded-raster-only" => "<defs/>" + EmbeddedImage(),
+                "mixed-vector-preview" => EmbeddedImage() + vectorShape,
+                "transparent-embedded-preview" => EmbeddedImage(" opacity=\"0\""),
+                "outside-embedded-preview" => EmbeddedImage(" x=\"120\""),
+                _ => vectorShape
+            };
+            string vectorSource = variant.StartsWith("broken", StringComparison.Ordinal) ? "<svg" : opening + vectorContent + "</svg>";
+            using (var stream = zip.CreateEntry("word/media/representation.svg").Open()) stream.Write(Encoding.UTF8.GetBytes(vectorSource));
         });
 }
