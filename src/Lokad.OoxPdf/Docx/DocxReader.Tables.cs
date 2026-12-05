@@ -613,7 +613,7 @@ internal sealed partial class DocxReader
         double? points = DocxTable.ParseTableWidthKind(type, value) switch
         {
             DocxTableWidthKind.Percent => null,
-            DocxTableWidthKind.Dxa when OoxUnits.ReadPhysicalMeasure(value.AsSpan(), (decimal)OoxUnits.TwipsPerPoint) is { } twips
+            DocxTableWidthKind.Dxa when OoxUnits.ReadPhysicalMeasure(value.AsSpan().Trim(), (decimal)OoxUnits.TwipsPerPoint) is { } twips
                 => OoxUnits.TwipsToPoints(twips),
             _ => ReadDxaWidth(width, omittedWidth: 0d)
         };

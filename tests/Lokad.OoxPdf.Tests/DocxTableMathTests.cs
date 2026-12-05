@@ -367,7 +367,7 @@ internal static class DocxTableMathTests
             PdfPage Render(string width, string? type, bool strict)
             {
                 var source = ReadWidthProbe(owner, mode, width, type, strict);
-                AssertWidthTokens(source, owner, width, type, points: null);
+                AssertWidthTokens(source, owner, width, type, points: null, kind: DocxTableWidthKind.Percent);
                 return RenderWidthProbe(source, mode);
             }
         }
@@ -391,10 +391,18 @@ internal static class DocxTableMathTests
             if (owner == "table" && mode == OoxPdfDocxMarkupMode.Final)
                 AssertEquivalent(Render("4321", 216.05d), Render("216.025pt", 216.05d), "half a twip");
 
-            PdfPage Render(string width, double points)
+            var twips = Render("2880", 144d);
+            AssertFormulaPaint(twips);
+            string text = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(twips,
+                usePageCoordinates: true).Select(show => show.Text));
+            TestAssert.Contains("Accepted", text);
+            TestAssert.Contains("relationship", text);
+            AssertEquivalent(twips, Render("2in", 144d, type: "pct"), "2in with pct");
+
+            PdfPage Render(string width, double points, string type = "dxa")
             {
-                var source = ReadWidthProbe(owner, mode, width, "dxa", strict: false);
-                AssertWidthTokens(source, owner, width, "dxa", points);
+                var source = ReadWidthProbe(owner, mode, width, type, strict: false);
+                AssertWidthTokens(source, owner, width, type, points, DocxTableWidthKind.Dxa);
                 return RenderWidthProbe(source, mode);
             }
 
@@ -472,17 +480,22 @@ internal static class DocxTableMathTests
             OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
             .RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
 
-    private static void AssertWidthTokens(DocxDocument source, string owner, string value, string? type, double? points)
+    private static void AssertWidthTokens(DocxDocument source, string owner, string value,
+        string? type, double? points, DocxTableWidthKind kind)
     {
         var table = source.Tables[0];
         if (owner == "cell")
         {
             foreach (var cell in table.Rows.SelectMany(row => row.Cells))
+            {
                 AssertWidth(cell.PreferredWidthValue, cell.PreferredWidthType, cell.PreferredWidthPoints);
+                TestAssert.Equal(kind, cell.PreferredWidthKind);
+            }
         }
         else
         {
             AssertWidth(table.PreferredWidthValue, table.PreferredWidthType, table.PreferredWidthPoints);
+            TestAssert.Equal(kind, table.EffectivePreferredWidth.Kind);
         }
 
         void AssertWidth(string? observedValue, string? observedType, double? observedPoints)

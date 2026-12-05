@@ -1,4 +1,5 @@
 using System.Globalization;
+using Lokad.OoxPdf.Ooxml;
 
 namespace Lokad.OoxPdf.Docx;
 
@@ -56,11 +57,16 @@ internal sealed record DocxTable(
 
     public static DocxTableWidthKind ParseTableWidthKind(string? type, string? value = null)
     {
+        var measure = value.AsSpan().Trim();
         // A percent literal carries its unit even when the declared type differs.
-        if (string.Equals(type, "pct", StringComparison.OrdinalIgnoreCase) ||
-            TryReadPercentWidthLiteral(value.AsSpan().Trim(), out _))
-        {
+        if (TryReadPercentWidthLiteral(measure, out _))
             return DocxTableWidthKind.Percent;
+
+        if (string.Equals(type, "pct", StringComparison.OrdinalIgnoreCase))
+        {
+            // A physical length remains absolute under the percentage type.
+            return OoxUnits.ReadUniversalTwipsMeasure(measure).HasValue
+                ? DocxTableWidthKind.Dxa : DocxTableWidthKind.Percent;
         }
 
         // An authored value without a unit is measured in twentieths of a point.
