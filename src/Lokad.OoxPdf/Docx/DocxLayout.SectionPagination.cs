@@ -40,12 +40,12 @@ internal sealed partial class DocxLayoutEngine
             firstPictureBlock = Math.Min(firstPictureBlock, block);
         }
 
-        // Every picture follows this authored page start. An occupied earlier
-        // page must end before those page-relative anchors can be placed.
+        // A body page break separates the occupied earlier page from the
+        // page-relative anchors, regardless of how the source expresses it.
         for (int index = firstPictureBlock - 1; index >= 0; index--)
         {
             token.ThrowIfCancellationRequested();
-            if (document.BodyElements[index] is DocxPageBreakElement { SourceKind: DocxBreakSourceKind.PageBreakBefore })
+            if (document.BodyElements[index] is DocxPageBreakElement { BreakCount: > 0 })
                 return index;
         }
         return -1;

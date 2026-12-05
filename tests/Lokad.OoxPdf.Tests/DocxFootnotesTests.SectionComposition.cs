@@ -274,6 +274,18 @@ internal static partial class DocxFootnotesTests
             TestAssert.Equal(1, later[1].Images.Count);
             TestAssert.Contains($"/{later[1].Images.Single().ResourceName} Do", later[1].Content);
 
+            var hardBreak = RenderNextColumnWithLaterPicture(mode, withPicture: true, useRunPageBreak: true);
+            TestAssert.Equal(later.Length, hardBreak.Length);
+            TestAssert.True(PhysicalSectionGlyphs(later[0]).SequenceEqual(PhysicalSectionGlyphs(hardBreak[0])),
+                "A leading hard page break preserves the earlier page's words and column positions.");
+            TestAssert.True(PhysicalSectionGlyphs(later[1]).Select(glyphs => glyphs.Text)
+                .SequenceEqual(PhysicalSectionGlyphs(hardBreak[1]).Select(glyphs => glyphs.Text)),
+                "The same later labels stay on the page with the anchored picture.");
+            TestAssert.True(LinkOwners(later[0]).SequenceEqual(LinkOwners(hardBreak[0])),
+                "Both source hitboxes retain their original physical destination pages.");
+            TestAssert.Equal(1, hardBreak[0].Images.Count);
+            TestAssert.Contains($"/{hardBreak[1].Images.Single().ResourceName} Do", hardBreak[1].Content);
+
             var neighbouring = RenderNextColumnWithLaterPicture(mode, withPicture: true, neighbouringPicture: true);
             TestAssert.Equal(3, neighbouring.Length);
             TestAssert.True(PhysicalSectionGlyphs(neighbouring[1]).Any(g => g.Text == "SECOND SECTION WORDS") &&
@@ -281,10 +293,13 @@ internal static partial class DocxFootnotesTests
             TestAssert.True(NextColumnDestinations(neighbouring[0]).SequenceEqual(new int?[] { 1, 2 }),
                 "Both links follow the fallback's physical page ownership.");
         }
+
+        static IEnumerable<(double X, double Y, double Width, double Height, int? DestinationPage)> LinkOwners(PdfPage page) =>
+            page.Annotations.Select(link => (link.X, link.Y, link.Width, link.Height, link.Destination?.PageIndex));
     }
 
     private static PdfPage[] RenderNextColumnWithLaterPicture(OoxPdfDocxMarkupMode mode, bool withPicture,
-        bool neighbouringPicture = false, Action<XElement>? editAnchor = null)
+        bool neighbouringPicture = false, Action<XElement>? editAnchor = null, bool useRunPageBreak = false)
     {
         XNamespace w = NoteWord;
         XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
@@ -299,7 +314,9 @@ internal static partial class DocxFootnotesTests
             first.Add(Link("ColumnBody", "Go"), Link("LaterBody", "Later"));
             Bookmark(second, 1, "ColumnBody");
             var start = Paragraph("LATER PAGE START");
-            start.AddFirst(new XElement(w + "pPr", new XElement(w + "pageBreakBefore")));
+            start.AddFirst(useRunPageBreak
+                ? new XElement(w + "r", new XElement(w + "br", new XAttribute(w + "type", "page")))
+                : new XElement(w + "pPr", new XElement(w + "pageBreakBefore")));
             var tail = Paragraph("LATER PICTURE PAGE");
             Bookmark(tail, 2, "LaterBody");
             final.AddBeforeSelf(start, tail);
