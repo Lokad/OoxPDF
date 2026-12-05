@@ -1484,21 +1484,92 @@ internal static class DocxTablesLayoutTests
             return LayoutWordTablePaginationProbe(9, 3,
                 new XElement(w + "tr",
                     WordTablePaginationProbeCell(3200, null, Labels("top", 1, 40).Select(label => WordTablePaginationProbeParagraph([label]))),
-                    WordTablePaginationProbeCell(3200, "center", Labels("mid", 1, 36).Chunk(3).Select(WordTablePaginationProbeParagraph)),
-                    WordTablePaginationProbeCell(3200, "bottom", Labels("low", 1, 36).Chunk(3).Select(WordTablePaginationProbeParagraph))));
+                    WordTablePaginationProbeCell(3200, "center", Labels("mid", 1, 36).Chunk(3).Select(lines => WordTablePaginationProbeParagraph(lines))),
+                    WordTablePaginationProbeCell(3200, "bottom", Labels("low", 1, 36).Chunk(3).Select(lines => WordTablePaginationProbeParagraph(lines)))));
         }
 
         static IEnumerable<string> Labels(string prefix, int start, int count) =>
             Enumerable.Range(start, count).Select(index => prefix + index.ToString("D2", CultureInfo.InvariantCulture));
     }
 
-    private static XElement WordTablePaginationProbeParagraph(string[] textLines)
+    public static void DocxSplitMinimumRowKeepsShortAlignedCellsOnTheFirstPage()
+    {
+        // WordCraft #6645: the first row part keeps the short cells and
+        // aligns them inside its authored minimum. P05/P06 omit that minimum.
+        foreach (var (lineCount, room, minimumTwips, terminalRow, centerLong, centerShort, bottomShort) in new[]
+        {
+            (2, 17.5d, 255, false, 1.80d, 1.80d, 3.60d),
+            (4, 33d, 600, false, 1.20d, 10.44d, 20.76d),
+            (4, 36d, 600, true, 1.20d, 10.44d, 20.76d),
+            (2, 17.5d, 0, false, 0d, 0d, 0d),
+            (4, 33d, 0, false, 0d, 9.24d, 18.36d)
+        })
+        {
+            XNamespace w = OoxNamespaces.WordprocessingNamespace;
+            XElement filler = WordTablePaginationProbeParagraph([]);
+            XElement spacing = filler.Element(w + "pPr")!.Element(w + "spacing")!;
+            // Same free space as the published A4 cases in this shared A5 frame.
+            spacing.SetAttributeValue(w + "line", 8419 - 2 * 1134 - 240 - (int)(room * 20d));
+            spacing.SetAttributeValue(w + "lineRule", "exact");
+            XElement label = WordTablePaginationProbeParagraph(["before"]);
+            XElement labelSpacing = label.Element(w + "pPr")!.Element(w + "spacing")!;
+            labelSpacing.SetAttributeValue(w + "lineRule", "exact");
+            XElement? minimum = minimumTwips == 0 ? null : new XElement(w + "trPr",
+                new XElement(w + "trHeight", new XAttribute(w + "val", minimumTwips),
+                    terminalRow ? new XAttribute(w + "hRule", "atLeast") : null));
+
+            var splitRow = new XElement(w + "tr", minimum, Cell("a", null, lineCount), Cell("b", "center", lineCount),
+                Cell("c", "center", 1), Cell("d", "bottom", 1));
+            DocxLayout layout = LayoutWordTablePaginationProbe([label, filler], 4, terminalRow ? [splitRow] :
+                [splitRow, new XElement(w + "tr", Cell("w", null, 1), Cell("x", null, 1), Cell("y", null, 1), Cell("z", null, 1))]);
+            TestAssert.Equal(2, layout.Pages.Count);
+            var first = layout.Pages[0].Items.OfType<DocxTableRowLayout>().Single();
+            var secondPage = layout.Pages[1].Items.OfType<DocxTableRowLayout>().ToArray();
+            TestAssert.Equal(terminalRow ? 1 : 2, secondPage.Length);
+            var continuation = secondPage[0];
+            TestAssert.Equal(0, first.FragmentIndex);
+            TestAssert.Equal(1, continuation.FragmentIndex);
+            if (!terminalRow) TestAssert.Equal(1, secondPage[1].RowIndex);
+            TestAssert.True(layout.Pages[1].Items.OfType<DocxTextLineLayout>().Any(line => line.Text == "after"),
+                "The following paragraph remains on the continuation page.");
+
+            double topBaseline = first.Cells[0].TextLines[0].BaselineY;
+            double[] expectedOffsets = [0d, centerLong, centerShort, bottomShort];
+            for (int cell = 0; cell < expectedOffsets.Length; cell++)
+            {
+                string prefix = ((char)('a' + cell)).ToString();
+                int firstCount = cell < 2 ? lineCount - 1 : 1;
+                TestAssert.True(Enumerable.Range(0, firstCount).Select(index => prefix + index)
+                    .SequenceEqual(first.Cells[cell].TextLines.Select(line => line.Text)),
+                    $"The first fragment keeps the published lines in cell {prefix} for minimum {minimumTwips}.");
+                TestAssert.True(Math.Abs(topBaseline - first.Cells[cell].TextLines[0].BaselineY - expectedOffsets[cell]) < .16d,
+                    $"Cell {prefix} aligns within the retained first fragment for minimum {minimumTwips}.");
+                if (cell < 2)
+                    TestAssert.Equal(prefix + firstCount, continuation.Cells[cell].TextLines.Single().Text);
+                else
+                    TestAssert.Equal(0, continuation.Cells[cell].TextLines.Count);
+            }
+            if (minimumTwips > 0)
+            {
+                TestAssert.True(first.Height >= minimumTwips / 20d && first.Height <= minimumTwips / 20d + 1.25d,
+                    "The first fragment reserves the authored minimum and its border bands.");
+                if (terminalRow)
+                    TestAssert.True(Math.Abs(continuation.Height - minimumTwips / 20d - 1d) < .1d,
+                        $"The terminal continuation keeps its authored minimum and both exterior bands, got {continuation.Height}pt.");
+            }
+
+            XElement Cell(string prefix, string? alignment, int count) => WordTablePaginationProbeCell(2400, alignment,
+                Enumerable.Range(0, count).Select(index => WordTablePaginationProbeParagraph([prefix + index], 16)));
+        }
+    }
+
+    private static XElement WordTablePaginationProbeParagraph(string[] textLines, int fontHalfPoints = 20)
     {
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
         XElement RunProperties() => new(w + "rPr",
             new XElement(w + "rFonts", new XAttribute(w + "ascii", "Arial"), new XAttribute(w + "hAnsi", "Arial"),
                 new XAttribute(w + "cs", "Arial")),
-            new XElement(w + "sz", new XAttribute(w + "val", 20)), new XElement(w + "szCs", new XAttribute(w + "val", 20)));
+            new XElement(w + "sz", new XAttribute(w + "val", fontHalfPoints)), new XElement(w + "szCs", new XAttribute(w + "val", fontHalfPoints)));
         return new XElement(w + "p",
             new XElement(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
                 new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", "auto")), RunProperties()),
@@ -1523,12 +1594,15 @@ internal static class DocxTablesLayoutTests
     }
 
     private static DocxLayout LayoutWordTablePaginationProbe(int precedingCount, int columns, params XElement[] rows)
+        => LayoutWordTablePaginationProbe(Enumerable.Range(1, precedingCount).Select(index =>
+            WordTablePaginationProbeParagraph(["before" + index.ToString(CultureInfo.InvariantCulture)])), columns, rows);
+
+    private static DocxLayout LayoutWordTablePaginationProbe(IEnumerable<XElement> preceding, int columns, params XElement[] rows)
     {
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
         var borderNames = new[] { "top", "left", "bottom", "right", "insideH", "insideV" };
         var source = new XElement(w + "document", new XElement(w + "body",
-            Enumerable.Range(1, precedingCount).Select(index =>
-                WordTablePaginationProbeParagraph(["before" + index.ToString(CultureInfo.InvariantCulture)])),
+            preceding,
             new XElement(w + "tbl",
                 new XElement(w + "tblPr", new XElement(w + "tblW", new XAttribute(w + "w", 9600), new XAttribute(w + "type", "dxa")),
                     new XElement(w + "tblBorders", borderNames.Select(side =>

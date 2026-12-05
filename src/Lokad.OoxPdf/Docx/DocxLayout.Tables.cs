@@ -682,7 +682,10 @@ internal sealed partial class DocxLayoutEngine
                 double VerticalAlignmentOffset)>();
             var splitLineBaselines = new List<double>();
             bool requiresMeasuredFragments = false;
-            bool canAlignFragments = isAutomaticBodyRow && sourceColumnCount == 1 && textMeasurer is not null && !row.CantSplit;
+            double authoredMinimum = row is { HeightValue: not null, HeightPoints: { } sourceMinimum } &&
+                HasMinimumTableRowHeight(sourceMinimum, row.HeightRuleValue) ? sourceMinimum * paragraphSpacingScale : 0d;
+            bool canAlignFragments = !row.IsHeader && (isAutomaticBodyRow || authoredMinimum > 0d) &&
+                sourceColumnCount == 1 && textMeasurer is not null && !row.CantSplit;
             double fragmentBaselineScale = ResolveTableRowFragmentBaselineScale(row, paragraphSpacingScale, fragmentCount: 2);
             for (int cellIndex = 0; cellIndex < row.Cells.Count; cellIndex++)
             {
@@ -968,7 +971,9 @@ internal sealed partial class DocxLayoutEngine
                 out IReadOnlyList<DocxCellOwnedRowFragment> fragments, IReadOnlyList<double>? pageHeights = null)
             {
                 fragments = [];
-                if (!HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) ||
+                bool hasAlignedCells = row.Cells.Any(cell => cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top);
+                bool alignsMinimum = authoredMinimum > 0d && hasAlignedCells && canAlignFragments;
+                if ((!isAutomaticBodyRow && !alignsMinimum) ||
                     laidOutCells.Count != row.Cells.Count || row.Cells.Any(cell =>
                         !DocxMathParagraphPolicy.IsSupportedCellProperties(cell) ||
                         cell.VerticalAlignmentValue is not (null or "top" or "center" or "bottom") ||
@@ -976,13 +981,14 @@ internal sealed partial class DocxLayoutEngine
                         DocxTableCellContent.GetBodyElements(cell).Any(element => element is not (DocxParagraphElement or DocxTableElement)) ||
                         (DocxFieldText.GetDependencies(DocxTableCellContent.GetBodyElements(cell), cancellationToken) & DocxCounterDependencies.PageNumber) != 0))
                     return false;
-                bool hasAlignedCells = row.Cells.Any(cell => cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top);
                 if (hasAlignedCells && !canAlignFragments) return false;
                 var topInsets = row.Cells.Select(cell => rowTopPadding + ResolveTableCellTopBorderContentInset(cell, paragraphSpacingScale)).ToArray();
                 double BottomInset(DocxTableCell cell, bool exposed) => ResolveTableCellVerticalPadding(cell.Margins.BottomPoints, paragraphSpacingScale) +
                     (exposed ? DocxTableBorderGeometry.ResolveVisibleWidth(DocxTableBorderGeometry.Find(cell.Borders, "bottom")) * paragraphSpacingScale : 0d);
                 double continuationBottomInset = row.Cells.Max(cell => BottomInset(cell, exposed: true));
                 double finalBottomInset = row.Cells.Max(cell => BottomInset(cell, exposed: isTerminalSourceRow));
+                double firstFragmentMinimum = alignsMinimum ? authoredMinimum + topInsets.Max() + continuationBottomInset : 0d;
+                if (firstFragmentMinimum > firstCapacity + .001d) return false;
                 // Validate complete natural source frames, including their solid edges.
                 // Shared fragment reservation may exceed a cell's own source end.
                 // Unmatched collapsed/compound geometry keeps the prior fallback.
@@ -1314,8 +1320,9 @@ internal sealed partial class DocxLayoutEngine
                     if (height <= 0d) return false;
                     if (hasAlignedCells && result.Count == 0)
                     {
-                        // Word aligns each cell against the first fragment's admitted height.
-                        // Continued cells start from their unaligned source windows.
+                        // The first fragment aligns admitted lines within its physical height,
+                        // including any authored minimum. Continued cells start at the top.
+                        height = Math.Max(height, firstFragmentMinimum);
                         for (int cellIndex = 0; cellIndex < windows.Length; cellIndex++)
                         {
                             var window = windows[cellIndex];
