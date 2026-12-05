@@ -66,6 +66,46 @@ internal static class DocxVmlTextBoxTests
         });
     }
 
+    public static void DocxGroupedVmlTextBoxPaintsItsOwnSolidBacking()
+    {
+        XElement WhiteText(string text, XElement? shading = null) => Text(text,
+            new XElement(W + "rPr", new XElement(W + "color", new XAttribute(W + "val", "FFFFFF")), shading));
+
+        var supported = Box(new XElement(W + "p", WhiteText("VISIBLE "),
+            WhiteText("SHADED ", new XElement(W + "shd", new XAttribute(W + "val", "clear"), new XAttribute(W + "fill", "315C72")))));
+        var shape = supported.Descendants(V + "shape").Single();
+        shape.Remove();
+        shape.SetAttributeValue("fillcolor", "#333");
+        var group = new XElement(V + "group", shape);
+        supported.Element(W + "pict")!.Add(group);
+
+        foreach (var (label, overrideAttribute, childFill) in new[]
+        {
+            ("NO-FILL ", new XAttribute("filled", "f"), (XElement?)null),
+            ("GRADIENT ", (XAttribute?)null, new XElement(V + "fill", new XAttribute("type", "gradient")))
+        })
+        {
+            var other = Box(new XElement(W + "p", Text(label))).Descendants(V + "shape").Single();
+            other.SetAttributeValue("fillcolor", "#6699CC");
+            other.Add(overrideAttribute, childFill);
+            group.Add(other);
+        }
+
+        With(new XElement(W + "p", Text("BEFORE "), supported, Text("AFTER")), OoxPdfDocxMarkupMode.Final, null, document =>
+        {
+            var runs = document.Paragraphs.Single().Runs;
+            TestAssert.Equal("333333", runs.Single(run => run.Text == "VISIBLE ").ShadingFillHex);
+            TestAssert.Equal("315C72", runs.Single(run => run.Text == "SHADED ").ShadingFillHex);
+            TestAssert.True(runs.Where(run => run.Text is "BEFORE " or "NO-FILL " or "GRADIENT " or "AFTER")
+                .All(run => run.ShadingFillHex is null), "The textbox backing stays with its own supported shape.");
+            var page = Render(document, OoxPdfDocxMarkupMode.Final).Single();
+            int fill = page.Content.IndexOf("\n0.2 g", StringComparison.Ordinal);
+            int foreground = page.Content.IndexOf("\n1 g", StringComparison.Ordinal);
+            TestAssert.True(fill >= 0 && foreground > fill, "Paint the dark backing before the white text.");
+            TestAssert.Equal("BEFORE VISIBLE SHADED NO-FILL GRADIENT AFTER", Normalize(DocxPageFootnoteNumberingTests.DecodeText(page)));
+        });
+    }
+
     public static void DocxVmlTextBoxesKeepBlockWrappedParagraphsAndNavigation()
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })

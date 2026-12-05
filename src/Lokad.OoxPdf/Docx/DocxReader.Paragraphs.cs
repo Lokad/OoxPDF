@@ -4,6 +4,7 @@ using System.Text;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Ooxml;
+using Lokad.OoxPdf.Pptx;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
 namespace Lokad.OoxPdf.Docx;
@@ -90,6 +91,7 @@ internal sealed partial class DocxReader
         bool hasDeletedParagraphMark = paragraphMarkRevisions.Any(revision => revision.Kind == DocxRevisionKind.Deletion && revision.SourceElement == "del");
         AddRevisions(paragraphRevisions, paragraphMarkRevisions);
         var complexFieldStack = flowFields ?? new List<DocxComplexFieldState>();
+        string? vmlTextBoxFill = null;
         bool startsInsideComputedField = isContinuationFragment && complexFieldStack.Any(field => field.PlaceholderEmitted);
         int sourceRunIndex = 0;
         long contentSourcePosition = 0;
@@ -1087,6 +1089,11 @@ internal sealed partial class DocxReader
             sourceRunIndex++;
             CaptureUnmarkedListTextStyle(text, resolvedRun, runStyleResolution, currentSourceRunIndex, revision);
             resolvedRun = ApplyMarkupRevisionStyle(resolvedRun, revision, markupMode);
+            if (vmlTextBoxFill is not null && resolvedRun is
+                { ShadingFillHex: null, ShadingValue: null, ShadingColor: null })
+            {
+                resolvedRun = resolvedRun with { ShadingFillHex = vmlTextBoxFill };
+            }
             // Content revisions need a painted or known nonprinting source.
             // Unknown objects cannot discharge an insertion through an empty run.
             // Run-formatting metadata is retained independently at publication.
@@ -1283,7 +1290,9 @@ internal sealed partial class DocxReader
             ExcludeComplexRefBookmark();
             // The fallback shares placement with its anchor, but fields belong to the box story.
             var outerFields = complexFieldStack;
+            string? outerFill = vmlTextBoxFill;
             complexFieldStack = [];
+            vmlTextBoxFill = ReadGroupedVmlTextBoxFill(content);
             try
             {
                 bool first = true;
@@ -1335,6 +1344,7 @@ internal sealed partial class DocxReader
             finally
             {
                 complexFieldStack = outerFields;
+                vmlTextBoxFill = outerFill;
             }
         }
 
@@ -1840,6 +1850,24 @@ internal sealed partial class DocxReader
             return ResolveInlineReferenceKind(element) is not null;
         }
 
+    }
+
+    private static string? ReadGroupedVmlTextBoxFill(XElement content)
+    {
+        // The grouped shape is flattened into text. Retain its own solid fill
+        // under those runs so the authored foreground stays visible.
+        XElement? shape = content.Parent?.Parent;
+        if (shape is null || (shape.Name != VmlNamespace + "shape" && shape.Name != VmlNamespace + "rect") ||
+            shape.Parent?.Name != VmlNamespace + "group" ||
+            (string?)shape.Attribute("filled") is not (null or "t" or "true" or "1") ||
+            shape.Element(VmlNamespace + "fill") is not null ||
+            (string?)shape.Attribute("fillcolor") is not { Length: 4 or 7 } fill || fill[0] != '#' ||
+            !RgbColor.TryParseCssColor(fill, out var color, out _))
+        {
+            return null;
+        }
+
+        return $"{color.Red:X2}{color.Green:X2}{color.Blue:X2}";
     }
 
     private static DocxBookmarkAnchor ReadBookmarkAnchor(
