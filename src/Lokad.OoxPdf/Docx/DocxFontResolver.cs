@@ -18,7 +18,7 @@ internal static class DocxFontResolver
         var (primary, themeToken, preferTheme) = SelectSlot(effective.Fonts, effective.FontFamily, slot);
         string? alternate = ResolveAlternate(primary, catalog);
         string? theme = ResolveThemeTypeface(themeToken, catalog.ThemeFonts);
-        return new DocxTypefaceCandidates(primary, alternate, theme, preferTheme && !string.IsNullOrWhiteSpace(theme));
+        return new DocxTypefaceCandidates(primary, alternate, theme, preferTheme && theme is not null);
     }
 
     public static bool SameTypefaceSelection(DocxRunFonts fonts, string? fontFamily, DocxFontSlot left, DocxFontSlot right)
@@ -57,14 +57,15 @@ internal static class DocxFontResolver
             return null;
         }
 
-        return catalog.Entries
+        string? alternate = catalog.Entries
             .FirstOrDefault(entry => entry.Name.Equals(primary, StringComparison.OrdinalIgnoreCase))
             ?.AlternateName;
+        return string.IsNullOrWhiteSpace(alternate) ? null : alternate;
     }
 
     private static string? ResolveThemeTypeface(string? themeToken, DocxThemeFonts themeFonts)
     {
-        return themeToken switch
+        string? family = themeToken switch
         {
             "majorAscii" or "majorHAnsi" => themeFonts.MajorLatinTypeface,
             "minorAscii" or "minorHAnsi" => themeFonts.MinorLatinTypeface,
@@ -74,6 +75,7 @@ internal static class DocxFontResolver
             "minorEastAsia" => themeFonts.MinorEastAsiaTypeface,
             _ => null
         };
+        return string.IsNullOrWhiteSpace(family) ? null : family;
     }
 
     private static string? FirstNonEmpty(params string?[] values)

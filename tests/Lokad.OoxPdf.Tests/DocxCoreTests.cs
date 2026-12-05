@@ -696,6 +696,69 @@ internal static class DocxCoreTests
         TestAssert.Equal("Corporate Bidi|Installed Bidi|Theme Bidi", string.Join("|", complexScript.CandidateFamilies));
     }
 
+    public static void DocxFontPlanSkipsBlankThemeAndAlternateFamilies()
+    {
+        const string han = "漢字";
+        const string forced = "Forced script";
+        const string latin = "Latin";
+        var eastAsian = new DocxTextRun(han, 11d, null, false, false, false, null, null)
+        {
+            Fonts = DocxRunFonts.Empty with { EastAsiaTheme = "minorEastAsia" }
+        };
+        var forcedBidi = new DocxTextRun(forced, 11d, null, false, false, false, null, "Latin Primary")
+        {
+            Fonts = DocxRunFonts.Empty with { ComplexScriptTheme = "minorBidi" },
+            ForceComplexScript = true
+        };
+        var latinWithAlternate = new DocxTextRun(latin, 11d, null, false, false, false, null, "Missing Primary")
+        {
+            Fonts = DocxRunFonts.Empty with { AsciiTheme = "minorHAnsi" }
+        };
+
+        var resolver = new NonblankFontPlanResolver();
+        var theme = new DocxThemeFonts(null, "Theme Latin", null, "   ", null, "");
+        var catalog = new DocxFontCatalog([new DocxFontTableEntry("Missing Primary", " ", null)], theme);
+        var document = DocxTests.CreateFontPlanDocument([eastAsian, forcedBidi, latinWithAlternate], catalog);
+        var plan = DocxFontPlan.Create(document, resolver, default);
+
+        AssertPlan(plan, han, "", "Times New Roman", DocxTypefaceResolutionSource.ResolverFallback);
+        AssertPlan(plan, forced, "Latin Primary", "Latin Primary", DocxTypefaceResolutionSource.Primary);
+        AssertPlan(plan, latin, "Missing Primary|Theme Latin", "Theme Latin", DocxTypefaceResolutionSource.Theme);
+
+        var declared = catalog with
+        {
+            Entries = [new DocxFontTableEntry("Missing Primary", "Alternate Latin", null)],
+            ThemeFonts = theme with { MinorComplexScriptTypeface = "Theme Bidi", MinorEastAsiaTypeface = "Theme East" }
+        };
+        var nonblank = DocxTests.CreateFontPlanDocument([eastAsian, forcedBidi, latinWithAlternate], declared);
+        var nonblankPlan = DocxFontPlan.Create(nonblank, resolver, default);
+
+        AssertPlan(nonblankPlan, han, "Theme East", "Theme East", DocxTypefaceResolutionSource.Theme);
+        AssertPlan(nonblankPlan, forced, "Theme Bidi", "Theme Bidi", DocxTypefaceResolutionSource.Theme);
+        AssertPlan(nonblankPlan, latin, "Missing Primary|Alternate Latin|Theme Latin",
+            "Alternate Latin", DocxTypefaceResolutionSource.FontTableAlternate);
+
+        static void AssertPlan(DocxFontPlan plan, string text, string candidates, string selected, DocxTypefaceResolutionSource source)
+        {
+            var run = plan.Runs.Single(item => item.Run.Text == text);
+            TestAssert.Equal(candidates, string.Join("|", run.CandidateFamilies));
+            TestAssert.Equal(selected, run.ResolvedFamily);
+            TestAssert.Equal(source, run.Source);
+        }
+    }
+
+    private sealed class NonblankFontPlanResolver : IFontResolver
+    {
+        private readonly MapFontResolver inner = new(
+            ["Times New Roman", "Latin Primary", "Theme Latin", "Theme Bidi", "Theme East", "Alternate Latin"], "Resolver Fallback");
+
+        public FontFaceResolution Resolve(FontRequest request)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.FamilyName);
+            return inner.Resolve(request);
+        }
+    }
+
     public static void DocxFontPlanKeepsPrimaryBeforeAlternateAndTheme()
     {
         var run = new DocxTextRun("Text", 11d, null, true, true, false, null, "Corporate Sans")
