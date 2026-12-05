@@ -490,7 +490,8 @@ internal sealed partial class DocxLayoutEngine
         double paragraphSpacingScale,
         CancellationToken cancellationToken,
         IDocxTextMeasurer? unscaledTextMeasurer,
-        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations)
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
+        IReadOnlyDictionary<DocxFloatingDrawing, DocxParagraphTextBoxWrapPlacement>? paragraphBoxWraps)
     {
         var drawings = document.FloatingDrawings;
         var layouts = new DocxFloatingDrawingLayout[drawings.Count];
@@ -589,6 +590,10 @@ internal sealed partial class DocxLayoutEngine
                 else applied = null;
             }
             int? anchorPageIndex = textFrame?.PageIndex ?? continuationBlock?.FirstPageIndex ?? sourceBlock?.FirstPageIndex;
+            var paragraphReference = continuationBlock;
+            if (sourceBlock is not null && paragraphBoxWraps?.TryGetValue(drawing, out var boxWrap) == true &&
+                boxWrap.Page == anchorPageIndex && boxWrap.AnchorTop is { } anchorTop)
+                paragraphReference = sourceBlock with { VerticalTop = anchorTop };
             DocxLayoutPage? anchorPage = anchorPageIndex is int index ? pages[index] : pages.FirstOrDefault();
             layouts[i] = CreateFloatingDrawingLayout(
                 drawing,
@@ -608,7 +613,7 @@ internal sealed partial class DocxLayoutEngine
                 mathEquations: mathEquations,
                 textFrame: textFrame,
                 bodyCellAnchor: cellAnchor,
-                paragraphReferenceBounds: continuationBlock);
+                paragraphReferenceBounds: paragraphReference);
 
             if (cellWrapPicture && textFrame is { } cellLine && cellAnchor is { } measured)
             {

@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Imaging;
+using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
 using Lokad.OoxPdf.Pptx;
 
@@ -650,6 +651,11 @@ internal sealed partial class DocxRenderer
             var floatingBands = ResolveFloatingWrapBands(document, first, markupContext, cancellationToken, out var affectedDrawings,
                 out bool admittedParagraphPictures, scope, includeParagraphPictures: true);
             var cellClearances = CollectCellWrapClearances(first.FloatingDrawings, cancellationToken);
+            var paragraphTextBoxes = scope == LegacyWrapScope.All && markupContext.WordCompatiblePrintScale == 1d
+                ? MeasureParagraphTextBoxWraps(first, cancellationToken) : null;
+            if (paragraphTextBoxes is not null &&
+                TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope, paragraphTextBoxes: paragraphTextBoxes) is { } withTextBoxes)
+                return withTextBoxes;
             if (floatingBands is not null || cellClearances is not null || scope != LegacyWrapScope.All)
             {
                 if (TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope) is { } admitted) return admitted;
@@ -680,10 +686,15 @@ internal sealed partial class DocxRenderer
 
             DocxLayout? TryWrap(DocxLayout reference, IReadOnlyDictionary<int, DocxPageWrapBands>? bands,
                 IReadOnlyList<(int Index, bool WrapsOwnLine)> drawings, IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? clearances,
-                LegacyWrapScope wrapScope = LegacyWrapScope.All, bool canReflowLegacyAnchors = true)
+                LegacyWrapScope wrapScope = LegacyWrapScope.All, bool canReflowLegacyAnchors = true,
+                IReadOnlyDictionary<int, List<DocxFloatingDrawingLayout>>? paragraphTextBoxes = null)
             {
-                DocxLayout displaced = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
-                    first, fontResources.MathEquations, bands, clearances);
+                DocxLayout displaced = paragraphTextBoxes is null
+                    ? engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
+                        first, fontResources.MathEquations, bands, clearances)
+                    : engine.CreateWithParagraphTextBoxWraps(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
+                        first, fontResources.MathEquations, bands, clearances, paragraphTextBoxes);
+                if (displaced.HasUnverifiedParagraphTextBoxWraps) return null;
                 if (clearances is not null &&
                     !CellWrapsMatchPlacedDrawings(first.FloatingDrawings, displaced.FloatingDrawings, clearances, cancellationToken))
                     return null;
@@ -697,7 +708,8 @@ internal sealed partial class DocxRenderer
                     if (placement.ReflowedLegacyAnchors)
                     {
                         // Confirm a new position only after the earlier wraps settle.
-                        if (!canReflowLegacyAnchors || ResolveFloatingWrapBands(document, wrapped, markupContext,
+                        if (paragraphTextBoxes is not null || !canReflowLegacyAnchors ||
+                            ResolveFloatingWrapBands(document, wrapped, markupContext,
                                 cancellationToken, out var revisedDrawings, out _, wrapScope) is not { } revisedBands ||
                             !IncludesOriginalBodyBands(drawings, revisedDrawings, cancellationToken)) return null;
                         return TryWrap(wrapped, revisedBands, revisedDrawings, clearances, wrapScope,
@@ -730,6 +742,37 @@ internal sealed partial class DocxRenderer
                 return engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer, first, fontResources.MathEquations);
         }
         return first;
+    }
+
+    private static Dictionary<int, List<DocxFloatingDrawingLayout>>? MeasureParagraphTextBoxWraps(DocxLayout layout, CancellationToken token)
+    {
+        Dictionary<int, List<DocxFloatingDrawingLayout>>? byBlock = null;
+        foreach (var drawing in layout.FloatingDrawings)
+        {
+            token.ThrowIfCancellationRequested();
+            if (drawing is not { AnchorPageIndex: int pageIndex, AnchorColumnIndex: 0, AnchorTextLine: { } line,
+                    AnchorBlockVerticalTop: double ownerTop, WrapExclusionX: double left, WrapExclusionWidth: > 0d and double width,
+                    WrapExclusionTop: double top, WrapExclusionHeight: > 0d and double height,
+                    PlacedTop: double paintTop, PlacedX: double paintLeft, ExtentHeightPoints: > 0d and double paintHeight,
+                    ExtentWidthPoints: > 0d and double paintWidth, VerticalPlacementSource: DocxAnchorPlacementSource.Offset,
+                    TextBoxLayout: { TextLines.Count: > 0, InlineImages.Count: 0, TableRows.Count: 0 } } ||
+                drawing.PageStartIndex != pageIndex || drawing.PageEndIndex != pageIndex ||
+                drawing.Drawing is not { LayoutBlockIndex: int block, WrapKind: DocxFloatingWrapKind.TopAndBottom,
+                    NeedsSourcePosition: false, Image: null, TextBoxBackingFill.Alpha: 1d, UsesTextBoxShapeAutoFit: false,
+                    ParagraphOwner: null, Revisions.Count: 0, VerticalOffsetFraction: null } source ||
+                !OoxBoolean.IsTrue(source.BehindDocumentValue) ||
+                !string.Equals(source.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase) ||
+                line.SourceBlockIndex != block || top >= ownerTop || !double.IsFinite(left + width + top + height) ||
+                left > paintLeft || left + width < paintLeft + paintWidth || top < paintTop || top - height > paintTop - paintHeight)
+                continue;
+            var page = layout.Pages[pageIndex];
+            if (page.ColumnFrames.Count != 1 || left >= page.Width - page.MarginRight || left + width <= page.MarginLeft)
+                continue;
+            byBlock ??= new();
+            if (!byBlock.TryGetValue(block, out var boxes)) byBlock.Add(block, boxes = []);
+            boxes.Add(drawing);
+        }
+        return byBlock;
     }
 
     private static bool IncludesOriginalBodyBands(IReadOnlyList<(int Index, bool WrapsOwnLine)> original,

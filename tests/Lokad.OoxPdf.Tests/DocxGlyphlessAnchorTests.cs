@@ -2033,6 +2033,78 @@ internal static class DocxGlyphlessAnchorTests
     private static string Paragraph(string text, string properties = "", string runProperties = "") =>
         $"""<w:p><w:pPr>{properties}</w:pPr><w:r>{runProperties}<w:t>{text}</w:t></w:r></w:p>""";
 
+    public static void DocxParagraphTextBoxesClearFollowingAndOwnEmptyLinesAtStableAnchors()
+    {
+        const string spacing = """<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>""";
+        const string blankRun = """<w:r><w:t xml:space="preserve"> </w:t></w:r>""";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage baseline = Paint("wrapNone", "wrapNone");
+            PdfPage forward = Paint("wrapTopAndBottom", "wrapNone");
+            PdfPage wrapped = Paint("wrapTopAndBottom", "wrapTopAndBottom");
+            var baselineBoxes = BoxBottoms(baseline);
+            var forwardBoxes = BoxBottoms(forward);
+            var wrappedBoxes = BoxBottoms(wrapped);
+            TestAssert.Equal(baselineBoxes[0], wrappedBoxes[0]);
+            TestAssert.True(forwardBoxes[1] < baselineBoxes[1] - 15d,
+                "The second box follows its owner after the earlier box clears the following blank and body text.");
+            TestAssert.Equal(forwardBoxes[1], wrappedBoxes[1]);
+            TestAssert.Equal(FindLabel([baseline], "Visible owner"), FindLabel([wrapped], "Visible owner"));
+            double firstBody = FindLabel([wrapped], "First body label").Y;
+            double finalBody = FindLabel([wrapped], "Final body label").Y;
+            TestAssert.True(firstBody < wrappedBoxes[0] - 18d && finalBody < wrappedBoxes[1] - 18d,
+                "Each box clears an empty line and the following body label. The second clears its own mark without moving the box.");
+            TestAssert.True(finalBody < FindLabel([forward], "Final body label").Y - 15d,
+                "The second box changes its empty owner and following body only when it requests top-and-bottom wrap.");
+            double firstTitle = FindLabel([wrapped], "First box label").Y;
+            double secondTitle = FindLabel([wrapped], "Second box label").Y;
+            TestAssert.True(firstTitle > wrappedBoxes[0] && firstTitle < wrappedBoxes[0] + 26d &&
+                secondTitle > wrappedBoxes[1] && secondTitle < wrappedBoxes[1] + 26d,
+                "Both visible titles remain inside their own physical boxes.");
+
+            PdfPage visibleOwnerOverlap = Paint("wrapTopAndBottom", "wrapNone", firstOffset: 8);
+            TestAssert.Equal(Paint("wrapNone", "wrapNone", firstOffset: 8).Content, visibleOwnerOverlap.Content);
+            TestAssert.Equal(Paint("wrapNone", "wrapNone", behind: 0).Content,
+                Paint("wrapTopAndBottom", "wrapTopAndBottom", behind: 0).Content);
+            TestAssert.Equal(baseline.Content, Paint("wrapSquare", "wrapSquare").Content);
+
+            PdfPage Paint(string firstWrap, string secondWrap, int firstOffset = 22, int behind = 1) =>
+                RenderFrameBody($"<w:p><w:pPr>{spacing}</w:pPr>" + Box("First box label", 1, firstOffset, firstWrap, behind) +
+                    "<w:r><w:t>Visible owner</w:t></w:r></w:p>" + $"<w:p><w:pPr>{spacing}</w:pPr>{blankRun}</w:p>" +
+                    Paragraph("First body label", spacing) +
+                    $"<w:p><w:pPr>{spacing}</w:pPr>" + Box("Second box label", 2, 8, secondWrap, behind) + blankRun + "</w:p>" +
+                    Paragraph("Final body label", spacing), 15840, resolver, mode, geometry).Single();
+        }
+
+        static double[] BoxBottoms(PdfPage page)
+        {
+            var boxes = Regex.Matches(page.Content, @"(?m)^36 (?<y>[-\d.]+) 540 26 re f\b");
+            TestAssert.Equal(2, boxes.Count);
+            return boxes.Select(box => double.Parse(box.Groups["y"].Value, CultureInfo.InvariantCulture)).ToArray();
+        }
+
+        static string Box(string label, int id, int offset, string wrap, int behind) => $$"""
+            <w:r><w:drawing xmlns:wp="{{OoxNamespaces.WordprocessingDrawingNamespace}}" xmlns:a="{{OoxNamespaces.DrawingNamespace}}"
+                            xmlns:wps="{{OoxNamespaces.WordprocessingShapeNamespace}}">
+              <wp:anchor behindDoc="{{behind}}" simplePos="0">
+                <wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>
+                <wp:positionV relativeFrom="paragraph"><wp:posOffset>{{offset * 12700}}</wp:posOffset></wp:positionV>
+                <wp:extent cx="6858000" cy="330200"/>
+                <wp:{{wrap}}{{(wrap == "wrapSquare" ? " wrapText=\"bothSides\"" : "")}}/>
+                <wp:docPr id="{{id}}" name="Section heading"/>
+                <a:graphic><a:graphicData uri="{{OoxNamespaces.WordprocessingShapeNamespace}}">
+                  <wps:wsp><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                    <a:solidFill><a:srgbClr val="305080"/></a:solidFill><a:ln><a:noFill/></a:ln></wps:spPr>
+                    <wps:txbx><w:txbxContent><w:p><w:pPr>{{spacing}}</w:pPr><w:r><w:t>{{label}}</w:t></w:r></w:p></w:txbxContent></wps:txbx>
+                    <wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"><a:noAutofit/></wps:bodyPr>
+                  </wps:wsp>
+                </a:graphicData></a:graphic>
+              </wp:anchor>
+            </w:drawing></w:r>
+            """;
+    }
+
     public static void DocxFittingParagraphSquarePictureClearsFollowingText()
     {
         var parts = ReadParts(CreateDocument());
