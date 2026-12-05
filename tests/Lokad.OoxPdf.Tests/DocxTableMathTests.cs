@@ -391,17 +391,20 @@ internal static class DocxTableMathTests
             if (owner == "table" && mode == OoxPdfDocxMarkupMode.Final)
                 AssertEquivalent(Render("4321", 216.05d), Render("216.025pt", 216.05d), "half a twip");
 
-            var twips = Render("2880", 144d);
-            AssertFormulaPaint(twips);
-            string text = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(twips,
-                usePageCoordinates: true).Select(show => show.Text));
-            TestAssert.Contains("Accepted", text);
-            TestAssert.Contains("relationship", text);
-            AssertEquivalent(twips, Render("2in", 144d, type: "pct"), "2in with pct");
-
-            PdfPage Render(string width, double points, string type = "dxa")
+            foreach (bool strict in new[] { false, true })
             {
-                var source = ReadWidthProbe(owner, mode, width, type, strict: false);
+                var twips = Render("2880", 144d, strict: strict);
+                AssertFormulaPaint(twips);
+                string text = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(twips,
+                    usePageCoordinates: true).Select(show => show.Text));
+                TestAssert.Contains("Accepted", text);
+                TestAssert.Contains("relationship", text);
+                AssertEquivalent(twips, Render("2in", 144d, type: "pct", strict: strict), $"2in with pct, strict={strict}");
+            }
+
+            PdfPage Render(string width, double points, string type = "dxa", bool strict = false)
+            {
+                var source = ReadWidthProbe(owner, mode, width, type, strict);
                 AssertWidthTokens(source, owner, width, type, points, DocxTableWidthKind.Dxa);
                 return RenderWidthProbe(source, mode);
             }

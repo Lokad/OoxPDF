@@ -105,14 +105,15 @@ internal static class OoxStrictDocx
 
         string local = element.Name.LocalName;
         string attribute = name.LocalName;
+        // The preferred-width reader needs the explicit unit to interpret
+        // the value independently of w:type.
+        bool keepWidthUnit = attribute == "w" && (local is "tblW" or "tcW");
         if (value.EndsWith('%'))
         {
             if (attribute == "w" && IsTableWidth(local))
             {
                 long scaled = OoxUnits.ReadScaledMeasure(value.AsSpan(0, value.Length - 1), 50m);
-                // Keep the unit after validating it. The preferred-width reader
-                // needs the suffix to interpret the value independently of w:type.
-                return local is "tblW" or "tcW" ? value : scaled.ToString(CultureInfo.InvariantCulture);
+                return keepWidthUnit ? value : scaled.ToString(CultureInfo.InvariantCulture);
             }
             if (local == "zoom" && attribute == "percent")
                 return OoxUnits.ReadScaledMeasure(value.AsSpan(0, value.Length - 1), 1m).ToString(CultureInfo.InvariantCulture);
@@ -135,8 +136,9 @@ internal static class OoxStrictDocx
             (_, "w") when IsTableWidth(local) => 20m,
             _ => null
         };
-        return unitsPerPoint is { } scale && OoxUnits.ReadPhysicalMeasure(value, scale) is { } scaledMeasure
-            ? scaledMeasure.ToString(CultureInfo.InvariantCulture) : value;
+        if (unitsPerPoint is not { } scale || OoxUnits.ReadPhysicalMeasure(value, scale) is not { } scaledMeasure)
+            return value;
+        return keepWidthUnit ? value : scaledMeasure.ToString(CultureInfo.InvariantCulture);
     }
 
     private static bool IsTableWidth(string element) => element is
