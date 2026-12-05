@@ -1975,6 +1975,109 @@ internal static class DocxGlyphlessAnchorTests
     private static string Paragraph(string text, string properties = "", string runProperties = "") =>
         $"""<w:p><w:pPr>{properties}</w:pPr><w:r>{runProperties}<w:t>{text}</w:t></w:r></w:p>""";
 
+    public static void DocxFittingParagraphSquarePictureClearsFollowingText()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement paragraph = document.Descendants(w + "p").Single();
+        XElement anchor = paragraph.Descendants(wp + "anchor").Single();
+        XElement drawingRun = paragraph.Element(w + "r")!;
+        XElement wrap = anchor.Element(wp + "wrapSquare")!;
+        anchor.Element(wp + "positionH")!.ReplaceWith(Position("positionH", "margin", 0));
+        anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 380 * 12700), new XAttribute("cy", 100 * 12700));
+        foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
+        var size = document.Descendants(w + "pgSz").Single();
+        size.ReplaceAttributes(new XAttribute(w + "w", 10000), new XAttribute(w + "h", 10000));
+        var margins = document.Descendants(w + "pgMar").Single();
+        foreach (string edge in new[] { "top", "right", "bottom", "left" }) margins.SetAttributeValue(w + edge, 1200);
+        var lines = new XElement(w + "r");
+        for (int line = 1; line <= 5; line++)
+        {
+            if (line > 1) lines.Add(new XElement(w + "br"));
+            lines.Add(new XElement(w + "t", $"Anchor line {line}"));
+        }
+        paragraph.AddFirst(Spacing());
+        paragraph.Add(lines);
+        var following = new XElement(w + "p", Spacing(), new XElement(w + "r", new XElement(w + "t", "After anchor")));
+        paragraph.AddAfterSelf(following);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        foreach (int behind in new[] { 0, 1 })
+        {
+            anchor.SetAttributeValue("behindDoc", behind);
+            PdfPage fixedFrame = Paint("wrapSquare", "page", 140);
+            PdfPage overlay = Paint("wrapNone", "paragraph", 80);
+            foreach (bool leading in new[] { true, false })
+            {
+                drawingRun.Remove();
+                if (leading) lines.AddBeforeSelf(drawingRun);
+                else lines.AddAfterSelf(drawingRun);
+                PdfPage wrapped = Paint("wrapSquare", "paragraph", 80);
+                var frame = PaintedFrame(wrapped);
+                TestAssert.True(frame.SequenceEqual(new double[] { 380, 100, 60, 260 }),
+                    "The picture's viewport stays at the authored paragraph offset.");
+                TestAssert.Equal(fixedFrame.Content, wrapped.Content);
+                TestAssert.True(FindLabel([wrapped], "After anchor").Y < frame[3] &&
+                    FindLabel([overlay], "After anchor").Y > frame[3],
+                    "The following line clears the full-width square picture only when wrapping is requested.");
+                for (int line = 1; line <= 5; line++)
+                    TestAssert.Equal(FindLabel([overlay], $"Anchor line {line}"), FindLabel([wrapped], $"Anchor line {line}"));
+            }
+
+            var otherDrawingRun = new XElement(drawingRun);
+            XElement other = otherDrawingRun.Descendants(wp + "anchor").Single();
+            other.Element(wp + "positionV")!.ReplaceWith(Position("positionV", "page", 60));
+            other.Element(wp + "extent")!.SetAttributeValue("cy", 20 * 12700);
+            var secondPage = new XElement(w + "p", new XElement(w + "pPr", new XElement(w + "pageBreakBefore")),
+                otherDrawingRun, new XElement(w + "r", new XElement(w + "t", "Independent wrap")));
+            following.AddAfterSelf(secondPage);
+            var both = PaintPages("wrapSquare", "paragraph", 80);
+            var fixedBoth = PaintPages("wrapSquare", "page", 140);
+            TestAssert.Equal(2, both.Length);
+            TestAssert.True(both.Select(page => page.Content).SequenceEqual(fixedBoth.Select(page => page.Content)),
+                "A supported fixed wrap on another page does not disable the paragraph picture.");
+            TestAssert.True(FindLabel(both, "Independent wrap").Y < PaintedFrame(both[1])[3],
+                "The older fixed wrap still clears its own label.");
+            secondPage.Remove();
+
+            if (behind == 1)
+            {
+                // The new band fills the rest of page 1 and moves the second
+                // drawing's source. The verified fixed wrap must survive.
+                otherDrawingRun.Remove();
+                anchor.Element(wp + "extent")!.SetAttributeValue("cy", 300 * 12700);
+                TestAssert.Equal(2, FindLabel(PaintPages("wrapSquare", "paragraph", 80), "After anchor").Page);
+                following.Add(otherDrawingRun);
+                other.Element(wp + "positionV")!.ReplaceWith(Position("positionV", "page", 135));
+                PdfPage existing = Paint("wrapNone", "paragraph", 80);
+                TestAssert.True(FindLabel([existing], "After anchor").Y < 345d,
+                    "The earlier supported wrap clears the label below its own rectangle.");
+                TestAssert.Equal(existing.Content, Paint("wrapSquare", "paragraph", 80).Content);
+                anchor.Element(wp + "extent")!.SetAttributeValue("cy", 100 * 12700);
+                otherDrawingRun.Remove();
+            }
+
+            PdfPage Paint(string wrapName, string reference, int offset) => PaintPages(wrapName, reference, offset).Single();
+
+            PdfPage[] PaintPages(string wrapName, string reference, int offset)
+            {
+                anchor.Element(wp + "positionV")!.ReplaceWith(Position("positionV", reference, offset));
+                wrap.Name = wp + wrapName;
+                wrap.SetAttributeValue("wrapText", wrapName == "wrapSquare" ? "bothSides" : null);
+                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry);
+            }
+        }
+
+        XElement Position(string axis, string reference, int offset) =>
+            new(wp + axis, new XAttribute("relativeFrom", reference), new XElement(wp + "posOffset", offset * 12700));
+
+        XElement Spacing() => new(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "after", 0),
+            new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", "auto")));
+    }
+
     public static void DocxFloatingWrapClearsTableWhenPictureReachesBottomMargin()
     {
         string[] labels = ["Merged source Alpha.", "Merged source Beta.", "Merged source Gamma.", "Merged source Delta.",

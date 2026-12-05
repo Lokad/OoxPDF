@@ -648,18 +648,28 @@ internal sealed partial class DocxRenderer
                 ? LegacyWrapScope.SideParagraphFrames
                 : hasFixedLegacyFrames ? LegacyWrapScope.ParagraphFrames : LegacyWrapScope.All;
             var floatingBands = ResolveFloatingWrapBands(document, first, markupContext, cancellationToken, out var affectedDrawings,
-                scope);
+                out bool admittedParagraphPictures, scope, includeParagraphPictures: true);
             var cellClearances = CollectCellWrapClearances(first.FloatingDrawings, cancellationToken);
             if (floatingBands is not null || cellClearances is not null || scope != LegacyWrapScope.All)
             {
                 if (TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope) is { } admitted) return admitted;
+                if (admittedParagraphPictures)
+                {
+                    // A newly offered picture cannot revoke an established wrap.
+                    // Retry the existing bands once before their normal fallbacks.
+                    floatingBands = ResolveFloatingWrapBands(document, first, markupContext, cancellationToken,
+                        out affectedDrawings, out _, scope);
+                    if ((floatingBands is not null || cellClearances is not null) &&
+                        TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope) is { } withoutParagraphPictures)
+                        return withoutParagraphPictures;
+                }
                 if (floatingBands is not null && cellClearances is not null)
                 {
                     // Measure ownership without applying body bands from the old
                     // pagination. Confirm the resulting projections once.
                     if (TryWrap(first, null, [], cellClearances) is { } cellsOnly &&
                         ResolveFloatingWrapBands(document, cellsOnly, markupContext, cancellationToken,
-                            out var revisedDrawings, scope) is { } revisedBands &&
+                            out var revisedDrawings, out _, scope) is { } revisedBands &&
                         IncludesOriginalBodyBands(affectedDrawings, revisedDrawings, cancellationToken) &&
                         TryWrap(cellsOnly, revisedBands, revisedDrawings, cellClearances, scope) is { } combined)
                         return combined;
@@ -688,7 +698,7 @@ internal sealed partial class DocxRenderer
                     {
                         // Confirm a new position only after the earlier wraps settle.
                         if (!canReflowLegacyAnchors || ResolveFloatingWrapBands(document, wrapped, markupContext,
-                                cancellationToken, out var revisedDrawings, wrapScope) is not { } revisedBands ||
+                                cancellationToken, out var revisedDrawings, out _, wrapScope) is not { } revisedBands ||
                             !IncludesOriginalBodyBands(drawings, revisedDrawings, cancellationToken)) return null;
                         return TryWrap(wrapped, revisedBands, revisedDrawings, clearances, wrapScope,
                             canReflowLegacyAnchors: false);
@@ -702,7 +712,7 @@ internal sealed partial class DocxRenderer
                     var nextScope = wrapScope == LegacyWrapScope.SideParagraphFrames && hasFixedLegacyFrames
                         ? LegacyWrapScope.ParagraphFrames : LegacyWrapScope.All;
                     if (ResolveFloatingWrapBands(document, wrapped, markupContext, cancellationToken,
-                            out var completeDrawings, nextScope) is not { } completeBands ||
+                            out var completeDrawings, out _, nextScope) is not { } completeBands ||
                         !IncludesOriginalBodyBands(drawings, completeDrawings, cancellationToken)) return null;
                     return TryWrap(wrapped, completeBands, completeDrawings, clearances, nextScope, canReflowLegacyAnchors: false);
                 }
@@ -772,12 +782,15 @@ internal sealed partial class DocxRenderer
 
     private static IReadOnlyDictionary<int, DocxPageWrapBands>? ResolveFloatingWrapBands(DocxDocument document, DocxLayout layout,
         DocxMarkupContext markupContext, CancellationToken cancellationToken,
-        out List<(int Index, bool WrapsOwnLine)> affectedDrawings, LegacyWrapScope scope)
+        out List<(int Index, bool WrapsOwnLine)> affectedDrawings, out bool admittedParagraphPictures, LegacyWrapScope scope,
+        bool includeParagraphPictures = false)
     {
         affectedDrawings = [];
+        admittedParagraphPictures = false;
         bool? separateHeaders = null;
         Dictionary<int, DocxPageWrapBands>? bandsByPage = null;
         List<int>? bodyRules = null;
+        List<int>? paragraphPictures = null;
         var drawings = layout.FloatingDrawings;
         for (int index = 0; index < drawings.Count; index++)
         {
@@ -801,6 +814,12 @@ internal sealed partial class DocxRenderer
             bool usesWrapFrame = source.IsLegacyParagraphFrame
                 ? CanFitLegacyParagraphFrame(document, layout, drawing, cancellationToken)
                 : usesFixedVerticalFrame || UsesSourceLine(drawing) && drawing.SourcePositionLine is not null;
+            if (includeParagraphPictures && scope == LegacyWrapScope.All && !usesWrapFrame &&
+                markupContext.WordCompatiblePrintScale == 1d && side is not null &&
+                verticalReference == "paragraph" && !source.NeedsSourcePosition &&
+                source.Image is { IsCroppedOut: false, RotationDegrees: 0d } && source.TextBoxBodyElements.Count == 0 &&
+                source.HasBodyParagraphOwner(document.BodyElements))
+                (paragraphPictures ??= []).Add(index);
             if (source.WrapKind != DocxFloatingWrapKind.TopAndBottom && side is null ||
                 !source.HasBodyParagraphOwner(document.BodyElements) || !usesWrapFrame ||
                 drawing.AnchorPageIndex is not int pageIndex || drawing.WrapExclusionTop is not double top ||
@@ -910,6 +929,27 @@ internal sealed partial class DocxRenderer
                 affectedDrawings.Add((index, false));
             }
         }
+        if (paragraphPictures is not null)
+        {
+            var ownerBottoms = new Dictionary<int, Dictionary<int, double>>();
+            foreach (int index in paragraphPictures)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (TryMeasureFollowingPictureBand(layout, drawings[index], ownerBottoms, cancellationToken) is not { } picture)
+                    continue;
+                var page = layout.Pages[picture.Page];
+                var frame = bandsByPage?.GetValueOrDefault(picture.Page);
+                if (frame is null)
+                {
+                    frame = new(page.ColumnFrames, new DocxColumnWrapBands?[1], null, null);
+                    (bandsByPage ??= []).Add(picture.Page, frame);
+                }
+                var bands = frame.ColumnBands[0] ??= new();
+                (bands.Side ??= []).Add(picture.Band);
+                affectedDrawings.Add((index, false));
+                admittedParagraphPictures = true;
+            }
+        }
         if (bandsByPage is not null)
             foreach (var frame in bandsByPage.Values)
                 foreach (var bands in frame.ColumnBands)
@@ -922,6 +962,44 @@ internal sealed partial class DocxRenderer
                     }
                 }
         return bandsByPage;
+    }
+
+    private static (int Page, DocxSideWrapBand Band)? TryMeasureFollowingPictureBand(DocxLayout layout,
+        DocxFloatingDrawingLayout drawing, Dictionary<int, Dictionary<int, double>> ownerBottoms, CancellationToken token)
+    {
+        // A paragraph split across physical pages has a different Word wrap owner.
+        if (drawing is not { AnchorPageIndex: int pageIndex, AnchorColumnIndex: 0,
+            WrapExclusionTop: double top, WrapExclusionHeight: > 0d and double height,
+            WrapExclusionX: double left, WrapExclusionWidth: > 0d and double width,
+            PlacedX: >= 0d and double pictureLeft, PlacedTop: double pictureTop,
+            ExtentWidthPoints: > 0d and double pictureWidth, ExtentHeightPoints: > 0d and double pictureHeight } ||
+            drawing.PageStartIndex != pageIndex || drawing.PageEndIndex != pageIndex ||
+            (drawing.Drawing.LayoutBlockIndex ?? drawing.Drawing.SourceBlockIndex) is not int owner) return null;
+
+        var page = layout.Pages[pageIndex];
+        var (header, footer) = layout.GetBodyStaticClearances(pageIndex);
+        double right = left + width, bottom = top - height;
+        if (page.ColumnFrames.Count != 1 || left > page.MarginLeft || right < page.Width - page.MarginRight ||
+            top > page.Height - page.MarginTop - header || bottom < page.MarginBottom + footer ||
+            pictureLeft + pictureWidth > page.Width || pictureTop > page.Height || pictureTop - pictureHeight < 0d ||
+            left > pictureLeft || right < pictureLeft + pictureWidth || top < pictureTop || bottom > pictureTop - pictureHeight)
+            return null;
+
+        if (!ownerBottoms.TryGetValue(pageIndex, out var blocks))
+        {
+            blocks = [];
+            ownerBottoms.Add(pageIndex, blocks);
+            foreach (var item in page.Items)
+            {
+                token.ThrowIfCancellationRequested();
+                if (item.GetSourceBlockIndex() is not int block) continue;
+                double occupiedBottom = item is DocxTextLineLayout line &&
+                    DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lower, out _) ? lower : double.NegativeInfinity;
+                blocks[block] = Math.Min(blocks.GetValueOrDefault(block, double.PositiveInfinity), occupiedBottom);
+            }
+        }
+        if (!blocks.TryGetValue(owner, out double ownerBottom) || top > ownerBottom) return null;
+        return (pageIndex, new(top, bottom, left, right, DocxSideWrapSide.Both, owner + 1));
     }
 
     private static (double X, double Y, double StaticY) ResolveWrapPrintOffset(DocxMarkupContext context, DocxLayout layout,
