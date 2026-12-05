@@ -453,12 +453,15 @@ internal sealed partial class DocxRenderer
                 }
             }
         }
-        // Restore the original paragraphs for an unsupported placement. An
-        // unstable full-width exclusion can still leave the side frames usable.
+        // Restore original paragraphs for unsupported placements. Try the
+        // paragraph-relative frames independently of fixed page geometry.
         if (!ReferenceEquals(document, original) && !first.Layout.AdmittedLegacyParagraphFrames)
         {
-            var fallbackFrames = document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsLegacyTopAndBottomFrame)
-                ? original.LegacyParagraphFrames.Where(frame => !frame.Drawing.IsLegacyTopAndBottomFrame).ToArray() : [];
+            DocxLegacyParagraphFrame[] fallbackFrames = [];
+            if (document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsFixedLegacyParagraphFrame))
+                fallbackFrames = original.LegacyParagraphFrames.Where(frame => !frame.Drawing.IsFixedLegacyParagraphFrame).ToArray();
+            else if (document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsLegacyTopAndBottomFrame))
+                fallbackFrames = original.LegacyParagraphFrames.Where(frame => !frame.Drawing.IsLegacyTopAndBottomFrame).ToArray();
             return await PreparePageNumberedLayoutAsync(original with { LegacyParagraphFrames = fallbackFrames }, resolver,
                 context, geometry, diagnostics, cancellationToken, fontCache).ConfigureAwait(false);
         }
@@ -640,31 +643,34 @@ internal sealed partial class DocxRenderer
         DocxLayout first = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer, mathEquations: fontResources.MathEquations);
         if (first.FloatingDrawings.Count != 0)
         {
-            bool deferLegacyTopAndBottom = document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsLegacyTopAndBottomFrame);
+            bool hasFixedLegacyFrames = document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsFixedLegacyParagraphFrame);
+            var scope = document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsLegacyTopAndBottomFrame)
+                ? LegacyWrapScope.SideParagraphFrames
+                : hasFixedLegacyFrames ? LegacyWrapScope.ParagraphFrames : LegacyWrapScope.All;
             var floatingBands = ResolveFloatingWrapBands(document, first, markupContext, cancellationToken, out var affectedDrawings,
-                deferLegacyTopAndBottom);
+                scope);
             var cellClearances = CollectCellWrapClearances(first.FloatingDrawings, cancellationToken);
-            if (floatingBands is not null || cellClearances is not null || deferLegacyTopAndBottom)
+            if (floatingBands is not null || cellClearances is not null || scope != LegacyWrapScope.All)
             {
-                if (TryWrap(first, floatingBands, affectedDrawings, cellClearances, deferLegacyTopAndBottom) is { } admitted) return admitted;
+                if (TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope) is { } admitted) return admitted;
                 if (floatingBands is not null && cellClearances is not null)
                 {
                     // Measure ownership without applying body bands from the old
                     // pagination. Confirm the resulting projections once.
                     if (TryWrap(first, null, [], cellClearances) is { } cellsOnly &&
                         ResolveFloatingWrapBands(document, cellsOnly, markupContext, cancellationToken,
-                            out var revisedDrawings, deferLegacyTopAndBottom) is { } revisedBands &&
+                            out var revisedDrawings, scope) is { } revisedBands &&
                         IncludesOriginalBodyBands(affectedDrawings, revisedDrawings, cancellationToken) &&
-                        TryWrap(cellsOnly, revisedBands, revisedDrawings, cellClearances, deferLegacyTopAndBottom) is { } combined)
+                        TryWrap(cellsOnly, revisedBands, revisedDrawings, cellClearances, scope) is { } combined)
                         return combined;
 
-                    if (TryWrap(first, floatingBands, affectedDrawings, null, deferLegacyTopAndBottom) is { } bodyOnly) return bodyOnly;
+                    if (TryWrap(first, floatingBands, affectedDrawings, null, scope) is { } bodyOnly) return bodyOnly;
                 }
             }
 
             DocxLayout? TryWrap(DocxLayout reference, IReadOnlyDictionary<int, DocxPageWrapBands>? bands,
                 IReadOnlyList<(int Index, bool WrapsOwnLine)> drawings, IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? clearances,
-                bool deferLegacyTopAndBottom = false, bool canReflowLegacyAnchors = true)
+                LegacyWrapScope wrapScope = LegacyWrapScope.All, bool canReflowLegacyAnchors = true)
             {
                 DocxLayout displaced = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
                     first, fontResources.MathEquations, bands, clearances);
@@ -682,20 +688,23 @@ internal sealed partial class DocxRenderer
                     {
                         // Confirm a new position only after the earlier wraps settle.
                         if (!canReflowLegacyAnchors || ResolveFloatingWrapBands(document, wrapped, markupContext,
-                                cancellationToken, out var revisedDrawings, deferLegacyTopAndBottom) is not { } revisedBands ||
+                                cancellationToken, out var revisedDrawings, wrapScope) is not { } revisedBands ||
                             !IncludesOriginalBodyBands(drawings, revisedDrawings, cancellationToken)) return null;
-                        return TryWrap(wrapped, revisedBands, revisedDrawings, clearances, deferLegacyTopAndBottom,
+                        return TryWrap(wrapped, revisedBands, revisedDrawings, clearances, wrapScope,
                             canReflowLegacyAnchors: false);
                     }
                 }
-                if (deferLegacyTopAndBottom)
+                if (wrapScope != LegacyWrapScope.All)
                 {
-                    // Measure the full-width frame from the owner's position
-                    // before its own exclusion clears the following paragraph.
+                    // Measure full-width frames at their owners before clearing
+                    // them. Admit fixed frames after paragraph wrap establishes
+                    // where the page's text and table rows already fit.
+                    var nextScope = wrapScope == LegacyWrapScope.SideParagraphFrames && hasFixedLegacyFrames
+                        ? LegacyWrapScope.ParagraphFrames : LegacyWrapScope.All;
                     if (ResolveFloatingWrapBands(document, wrapped, markupContext, cancellationToken,
-                            out var completeDrawings) is not { } completeBands ||
+                            out var completeDrawings, nextScope) is not { } completeBands ||
                         !IncludesOriginalBodyBands(drawings, completeDrawings, cancellationToken)) return null;
-                    return TryWrap(wrapped, completeBands, completeDrawings, clearances, canReflowLegacyAnchors: false);
+                    return TryWrap(wrapped, completeBands, completeDrawings, clearances, nextScope, canReflowLegacyAnchors: false);
                 }
 
                 return bands is null || document.LegacyParagraphFrames.Count == 0 ? wrapped :
@@ -759,9 +768,11 @@ internal sealed partial class DocxRenderer
         return true;
     }
 
+    private enum LegacyWrapScope { SideParagraphFrames, ParagraphFrames, All }
+
     private static IReadOnlyDictionary<int, DocxPageWrapBands>? ResolveFloatingWrapBands(DocxDocument document, DocxLayout layout,
         DocxMarkupContext markupContext, CancellationToken cancellationToken,
-        out List<(int Index, bool WrapsOwnLine)> affectedDrawings, bool deferLegacyTopAndBottom = false)
+        out List<(int Index, bool WrapsOwnLine)> affectedDrawings, LegacyWrapScope scope)
     {
         affectedDrawings = [];
         bool? separateHeaders = null;
@@ -772,17 +783,19 @@ internal sealed partial class DocxRenderer
             cancellationToken.ThrowIfCancellationRequested();
             var drawing = drawings[index];
             var source = drawing.Drawing;
-            if (deferLegacyTopAndBottom && source.IsLegacyTopAndBottomFrame) continue;
+            if (scope == LegacyWrapScope.SideParagraphFrames && source.IsLegacyTopAndBottomFrame ||
+                scope != LegacyWrapScope.All && source.IsFixedLegacyParagraphFrame) continue;
             string? side = source.SquareWrapSide;
             string? verticalReference = source.EffectiveVerticalRelativeFromValue?.ToLowerInvariant();
             bool usesFixedVerticalFrame = verticalReference is "page" or "margin" ||
                 verticalReference is "topmargin" or "bottommargin" && source.WrapKind == DocxFloatingWrapKind.TopAndBottom &&
                 drawing.VerticalPlacementSource == DocxAnchorPlacementSource.Offset &&
                 source.VerticalOffsetFraction is null && !source.NeedsSourcePosition;
-            bool usesOwnedParagraphFrame = source.IsLegacyParagraphFrame && CanFitLegacyParagraphFrame(layout, drawing, cancellationToken);
+            bool usesWrapFrame = source.IsLegacyParagraphFrame
+                ? CanFitLegacyParagraphFrame(document, layout, drawing, cancellationToken)
+                : usesFixedVerticalFrame || UsesSourceLine(drawing) && drawing.SourcePositionLine is not null;
             if (source.WrapKind != DocxFloatingWrapKind.TopAndBottom && side is null ||
-                !source.HasBodyParagraphOwner(document.BodyElements) ||
-                (!usesFixedVerticalFrame && !usesOwnedParagraphFrame && !(UsesSourceLine(drawing) && drawing.SourcePositionLine is not null)) ||
+                !source.HasBodyParagraphOwner(document.BodyElements) || !usesWrapFrame ||
                 drawing.AnchorPageIndex is not int pageIndex || drawing.WrapExclusionTop is not double top ||
                 drawing.WrapExclusionHeight is not double height || height <= 0d || drawing.WrapExclusionX is not double x ||
                 drawing.WrapExclusionWidth is not double width || width <= 0d)
@@ -828,8 +841,9 @@ internal sealed partial class DocxRenderer
                 top > sourceBottom && bottom < sourceTop;
             // A legacy side frame below its anchor cannot rewrap earlier
             // paragraphs when a preceding exclusion moves that anchor down.
-            int firstSourceBlockIndex = source.IsLegacyParagraphFrame && drawing.AnchorBlockVerticalTop is double ownerTop &&
-                top <= ownerTop + .000001d ? source.LayoutBlockIndex.GetValueOrDefault() : 0;
+            int firstSourceBlockIndex = source.IsLegacyParagraphFrame && !source.IsFixedLegacyParagraphFrame &&
+                drawing.AnchorBlockVerticalTop is double ownerTop && top <= ownerTop + .000001d
+                ? source.LayoutBlockIndex.GetValueOrDefault() : 0;
             bool wrapsSourceColumn = false;
             foreach (var column in page.ColumnFrames)
             {
@@ -932,7 +946,8 @@ internal sealed partial class DocxRenderer
             if (original.PlacedX == placed.PlacedX && original.PlacedTop == placed.PlacedTop) continue;
 
             bool legacyTopAndBottom = original.Drawing.IsLegacyTopAndBottomFrame;
-            if (original.Drawing.IsLegacyParagraphFrame && !legacyTopAndBottom && original.PlacedX == placed.PlacedX && placed.PlacedTop is not null)
+            if (original.Drawing.IsLegacyParagraphFrame && !original.Drawing.IsFixedLegacyParagraphFrame &&
+                !legacyTopAndBottom && original.PlacedX == placed.PlacedX && placed.PlacedTop is not null)
             {
                 reflowedLegacyAnchors = true;
                 continue;

@@ -80,9 +80,10 @@ internal sealed partial class DocxReader
 
     private static DocxFloatingDrawing? ReadLegacyParagraphFrame(XElement frame, XElement? border)
     {
-        // A paragraph-relative frame. Fixed heights use the authored
-        // viewport, with the same ink and page-ownership checks as measured frames.
+        // Fixed heights use the authored viewport, with the same ink and
+        // page-ownership checks as measured frames.
         string? horizontalReference = ReadToken(frame, "hAnchor");
+        string? verticalReference = ReadToken(frame, "vAnchor");
         string? align = ReadToken(frame, "xAlign");
         string? wrap = ReadToken(frame, "wrap");
         string? heightRule = ReadToken(frame, "hRule");
@@ -99,7 +100,9 @@ internal sealed partial class DocxReader
             heightRule is not (null or "auto" or "exact") ||
             (heightRule == "exact" ? height is not > 0 :
                 frame.Attribute(WordprocessingNamespace + "h") is not null && height != 0) ||
-            horizontalReference is not ("margin" or "page") || ReadToken(frame, "vAnchor") != "text" ||
+            horizontalReference is not ("margin" or "page") ||
+            verticalReference != "text" && (verticalReference is not ("margin" or "page") ||
+                heightRule != "exact" || wrap != "around" || y is not >= 0) ||
             wrap is not ("around" or "notBeside") ||
             align is not (null or "left" or "center" or "right" or "inside" or "outside") ||
             align is null && x is null ||
@@ -123,7 +126,8 @@ internal sealed partial class DocxReader
             ExtentCxValue: extent.ToString(CultureInfo.InvariantCulture), ExtentCyValue: fixedHeight,
             HorizontalRelativeFromValue: horizontalReference, HorizontalAlignValue: align,
             HorizontalOffsetValue: x is int offset ? ToOffsetEmus(offset) : null,
-            VerticalRelativeFromValue: "paragraph", VerticalAlignValue: null, VerticalOffsetValue: ToOffsetEmus(y ?? 0),
+            VerticalRelativeFromValue: verticalReference == "text" ? "paragraph" : verticalReference,
+            VerticalAlignValue: null, VerticalOffsetValue: ToOffsetEmus(y ?? 0),
             WrapKind: wrap == "around" ? DocxFloatingWrapKind.Square : DocxFloatingWrapKind.TopAndBottom,
             WrapTextValue: wrap == "around" ? "bothSides" : null, ImageRelationshipId: null, Image: null,
             SourceParagraphIndex: null, SourceBlockIndex: null,

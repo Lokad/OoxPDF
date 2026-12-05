@@ -352,6 +352,13 @@ internal sealed partial class DocxRenderer
         var viewport = drawing.IsLegacyParagraphFrame
             ? (X: placedX, Top: placedTop, Width: width, Height: height)
             : (X: contentX, Top: contentTop, Width: contentWidth, Height: contentHeight);
+        if (drawing.IsFixedLegacyParagraphFrame && TryResolveTextBoxStroke(drawing.TextBoxStrokeWidthEmuValue,
+                drawing.TextBoxStrokeColorHex, width, height, out double stroke, out _))
+        {
+            // The stroke spans both sides of the path. Ink may reach into it
+            // while remaining inside the visible fixed frame.
+            viewport = (placedX - stroke / 2d, placedTop + stroke / 2d, width + stroke, height + stroke);
+        }
         if (FloatingTextBoxEmissionMap.TryCreate(context, pageHeight, out var map))
         {
             var (clipX, clipY, clipWidth, clipHeight) = map.MapRectangle(viewport.X, viewport.Top, viewport.Width, viewport.Height);

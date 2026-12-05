@@ -53,14 +53,15 @@ internal sealed partial class DocxRenderer
             token.ThrowIfCancellationRequested();
             var drawing = layout.FloatingDrawings[index];
             if (!drawing.Drawing.IsLegacyParagraphFrame) continue;
-            if (!CanFitLegacyParagraphFrame(layout, drawing, token) ||
+            if (!CanFitLegacyParagraphFrame(document, layout, drawing, token) ||
                 !LegacyFrameTextFitsViewport(layout, drawing, fonts, context, token)) return false;
             admitted++;
         }
         return admitted == document.LegacyParagraphFrames.Count;
     }
 
-    private static bool CanFitLegacyParagraphFrame(DocxLayout layout, DocxFloatingDrawingLayout drawing, CancellationToken token)
+    private static bool CanFitLegacyParagraphFrame(DocxDocument document, DocxLayout layout,
+        DocxFloatingDrawingLayout drawing, CancellationToken token)
     {
         if (drawing is not { AnchorPageIndex: int pageIndex, AnchorTextLine: not null,
             PlacedX: double left, PlacedTop: double top, ExtentWidthPoints: double width,
@@ -80,6 +81,22 @@ internal sealed partial class DocxRenderer
             token.ThrowIfCancellationRequested();
             if (note.StoryLayout.Story.Kind == DocxRelatedStoryKind.Footnote && bottom < note.TopY &&
                 left < note.X + note.Width && left + width > note.X) return false;
+        }
+
+        if (drawing.Drawing.IsFixedLegacyParagraphFrame && drawing is { WrapExclusionX: double wrapX,
+            WrapExclusionTop: double wrapTop, WrapExclusionWidth: double wrapWidth, WrapExclusionHeight: double wrapHeight })
+        {
+            // Positioned tables still use ordinary row flow. A fixed frame
+            // must not change their pagination before float ownership is known.
+            foreach (var item in page.Items)
+            {
+                token.ThrowIfCancellationRequested();
+                if (item is DocxTableRowLayout row && wrapTop > row.Y && wrapTop - wrapHeight < row.Y + row.Height &&
+                    wrapX < row.Table.TableX + row.Table.ResolvedTableWidth && wrapX + wrapWidth > row.Table.TableX &&
+                    (uint)row.Table.SourceBlockIndex < (uint)document.BodyElements.Count &&
+                    document.BodyElements[row.Table.SourceBlockIndex] is DocxTableElement { Table.HasFloatingPosition: true })
+                    return false;
+            }
         }
 
         var (leftInset, _, rightInset, _) = DocxLayoutEngine.ResolveTextBoxContentInsets(drawing.Drawing);

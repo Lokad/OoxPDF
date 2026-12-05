@@ -1477,6 +1477,78 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxFixedLegacyFrameKeepsFollowingParagraphPageOwnership()
+    {
+        const string exactLine = """<w:spacing w:after="0" w:line="400" w:lineRule="exact"/>""";
+        const string ownerText = "OwnerStart words fill the first interval and continue through the ordinary paragraph until OwnerEnd";
+        const string positionedTable = """
+            <w:tbl>
+              <w:tblPr>
+                <w:tblpPr w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="0" w:tblpY="0"/>
+                <w:tblW w:w="10800" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+              </w:tblPr>
+              <w:tblGrid><w:gridCol w:w="10800"/></w:tblGrid>
+              <w:tr><w:tc><w:tcPr><w:tcW w:w="10800" w:type="dxa"/></w:tcPr>
+                <w:p><w:r><w:t>PositionedCell</w:t></w:r></w:p>
+              </w:tc></w:tr>
+            </w:tbl>
+            """;
+        const string clip = "216 688 180 48 re W n";
+        string prefix = Paragraph("BeforeFrame", exactLine);
+        string owner = Paragraph(ownerText);
+        string pageFrame = Frame("page", 1120);
+        string marginFrame = Frame("margin", 400);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage[] pageRelative = RenderFrameBody(prefix + pageFrame + owner, 15840, resolver, mode, geometry);
+            PdfPage[] marginRelative = RenderFrameBody(prefix + marginFrame + owner, 15840, resolver, mode, geometry);
+            TestAssert.Equal(pageRelative.Single().Content, marginRelative.Single().Content);
+            CheckOwnedFrame(pageRelative, 1);
+
+            var first = FindLabel(pageRelative, "OwnerStart");
+            TestAssert.True(first.X < 216d && first.Y > 688d && first.Y < 736d,
+                "The owner's first line must start alongside the fixed frame.");
+            TestAssert.True(DocxCommentsTests.ReadEmbeddedGlyphTextShows(pageRelative[0], usePageCoordinates: true)
+                .Any(show => show.X >= 396d && Math.Abs(show.Y - first.Y) < .01d),
+                "The first line must also use the clear interval on the other side of the frame.");
+
+            string nextOwner = Paragraph(ownerText, "<w:pageBreakBefore/>");
+            PdfPage[] nextPage = RenderFrameBody(prefix + pageFrame + nextOwner, 15840, resolver, mode, geometry);
+            PdfPage[] nextMargin = RenderFrameBody(prefix + marginFrame + nextOwner, 15840, resolver, mode, geometry);
+            TestAssert.Equal(2, nextPage.Length);
+            TestAssert.Equal(2, nextMargin.Length);
+            TestAssert.Equal(nextPage[0].Content, nextMargin[0].Content);
+            TestAssert.Equal(nextPage[1].Content, nextMargin[1].Content);
+            CheckOwnedFrame(nextPage, 2);
+            TestAssert.True(!nextPage[0].Content.Contains(clip, StringComparison.Ordinal),
+                "The predecessor's page must not receive the frame viewport.");
+
+            string conflict = Paragraph("ShortOwner", exactLine) + positionedTable;
+            PdfPage[] fallback = RenderFrameBody(prefix + marginFrame + conflict, 15840, resolver, mode, geometry);
+            PdfPage[] ordinary = RenderFrameBody(prefix + Paragraph("FixedFrameInk") + conflict, 15840, resolver, mode, geometry);
+            TestAssert.Equal(ordinary.Single().Content, fallback.Single().Content);
+            TestAssert.Equal(1, FindLabel(fallback, "PositionedCell").Page);
+        }
+
+        static string Frame(string anchor, int offset) => Paragraph("FixedFrameInk", $"""
+            <w:framePr w:w="3600" w:h="960" w:hRule="exact" w:wrap="around"
+                       w:vAnchor="{anchor}" w:hAnchor="page" w:xAlign="center" w:y="{offset}"/>
+            """);
+
+        static void CheckOwnedFrame(PdfPage[] pages, int page)
+        {
+            TestAssert.Equal(1, FindLabel(pages, "BeforeFrame").Page);
+            TestAssert.Equal(page, FindLabel(pages, "OwnerStart").Page);
+            TestAssert.Equal(page, FindLabel(pages, "OwnerEnd").Page);
+            var frame = FindLabel(pages, "FixedFrameInk");
+            TestAssert.True(frame.Page == page && frame.X >= 216d && frame.X < 396d && frame.Y > 688d && frame.Y < 736d,
+                "The frame glyphs must paint inside its fixed viewport on the owner's physical page.");
+            TestAssert.True(pages[page - 1].Content.Contains(clip, StringComparison.Ordinal),
+                "The frame must retain the authored page-local clip at either physical page owner.");
+        }
+    }
+
     public static void DocxLegacyFrameWrapKeepsLaterFrameWithDisplacedOwner()
     {
         const string leftFrame = """
