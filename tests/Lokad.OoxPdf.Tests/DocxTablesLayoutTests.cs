@@ -1654,6 +1654,63 @@ internal static class DocxTablesLayoutTests
         }
     }
 
+    public static void DocxPageOpeningBodyTableRowsUseExteriorTopBorder()
+    {
+        // WordCraft #6592: both A5 tables cross a page. An interior separator
+        // is not the start edge of the newly exposed row.
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        foreach (var (top, between, opening, baseline) in new[] { (0, 24, 9, 66d), (24, 4, 11, 69d) })
+        {
+            var preceding = Enumerable.Range(1, 16).Select(index => WordTablePaginationProbeParagraph([$"before{index}"]));
+            var rows = Enumerable.Range(1, 16).Select(index => new XElement(w + "tr",
+                WordTablePaginationProbeCell(4800, null, [WordTablePaginationProbeParagraph([Label(index)])]),
+                WordTablePaginationProbeCell(4800, null, [WordTablePaginationProbeParagraph(["beside"])]))).ToArray();
+            var borders = new XElement(w + "tblBorders", Border("top", top), Border("left", 0), Border("bottom", 0),
+                Border("right", 0), Border("insideH", between), Border("insideV", 4));
+            DocxLayout layout = LayoutWordTablePaginationProbe(WordTablePaginationProbeDocument(preceding, 2, rows, borders));
+            TestAssert.Equal(2, layout.Pages.Count);
+            var first = layout.Pages[0].Items.OfType<DocxTableRowLayout>().ToArray();
+            var continuation = layout.Pages[1].Items.OfType<DocxTableRowLayout>().ToArray();
+            TestAssert.True(Enumerable.Range(1, opening - 1).Select(Label).SequenceEqual(first.Select(LeftText)) &&
+                Enumerable.Range(opening, 17 - opening).Select(Label).SequenceEqual(continuation.Select(LeftText)),
+                $"The table with exterior width {top / 8d}pt keeps the published row owners on both pages.");
+            double actual = layout.Pages[1].Height - continuation[0].Cells[0].TextLines.Single().BaselineY;
+            TestAssert.True(Math.Abs(actual - baseline) < .35d,
+                $"The page-opening row baseline is {actual}pt from the top, expected {baseline}pt.");
+            double outerWidth = top == 0 ? 0d : 2.88d;
+            double insideWidth = between == 24 ? 2.88d : .48d;
+            TestAssert.True(continuation[0].Cells.All(cell => Math.Abs(TopWidth(cell) - outerWidth) < .001d),
+                "Both visual cells select the exterior top edge at the physical page opening.");
+            TestAssert.True(first[1].Cells.Concat(continuation[1].Cells).All(cell => Math.Abs(TopWidth(cell) - insideWidth) < .001d),
+                "Ordinary same-page rows on both pages retain the interior edge.");
+
+            if (top == 0) continue;
+            XElement firstCellProperties = rows[opening - 1].Element(w + "tc")!.Element(w + "tcPr")!;
+            firstCellProperties.Add(new XElement(w + "tcBorders", new XElement(w + "top", new XAttribute(w + "val", "nil"))));
+            var explicitTop = LayoutWordTablePaginationProbe(WordTablePaginationProbeDocument(preceding, 2, rows, borders));
+            var explicitOpening = explicitTop.Pages[1].Items.OfType<DocxTableRowLayout>().First();
+            TestAssert.Equal(Label(opening), LeftText(explicitOpening));
+            TestAssert.True(TopWidth(explicitOpening.Cells[0]) == 0d && Math.Abs(TopWidth(explicitOpening.Cells[1]) - outerWidth) < .001d,
+                "An explicit nil top stays suppressed while its neighboring cell opens with the table edge.");
+
+            rows[0].AddFirst(new XElement(w + "trPr", new XElement(w + "tblHeader")));
+            var repeated = LayoutWordTablePaginationProbe(WordTablePaginationProbeDocument(preceding, 2, rows, borders));
+            var repeatedRows = repeated.Pages[1].Items.OfType<DocxTableRowLayout>().Take(2).ToArray();
+            TestAssert.True(repeatedRows is [{ IsRepeatedHeader: true }, { IsRepeatedHeader: false }],
+                "A repeated header precedes the first body row on the second page.");
+            TestAssert.True(Math.Abs(TopWidth(repeatedRows[1].Cells[1]) - insideWidth) < .001d,
+                "The actual repeated header and the following body row retain their shared interior edge.");
+        }
+
+        static string Label(int index) => "row" + index.ToString("D2", CultureInfo.InvariantCulture);
+        static string LeftText(DocxTableRowLayout row) => row.Cells[0].TextLines.Single().Text;
+        static double TopWidth(DocxTableCellLayout cell) =>
+            DocxTableBorderGeometry.ResolveVisibleWidth(DocxTableBorderGeometry.Find(cell.VisualCell.Borders, "top"));
+        XElement Border(string edge, int eighths) => new(w + edge,
+            new XAttribute(w + "val", eighths == 0 ? "none" : "single"), new XAttribute(w + "sz", eighths),
+            new XAttribute(w + "space", 0), new XAttribute(w + "color", eighths == 0 ? "auto" : "000000"));
+    }
+
     private static XElement WordNestedTablePaginationProbeParagraph(string? label, int? line = null)
     {
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
@@ -1726,13 +1783,17 @@ internal static class DocxTablesLayoutTests
             WordTablePaginationProbeParagraph(["before" + index.ToString(CultureInfo.InvariantCulture)])), columns, rows);
 
     private static DocxLayout LayoutWordTablePaginationProbe(IEnumerable<XElement> preceding, int columns, params XElement[] rows)
+        => LayoutWordTablePaginationProbe(WordTablePaginationProbeDocument(preceding, columns, rows, WordTablePaginationProbeBorders()));
+
+    private static XElement WordTablePaginationProbeDocument(IEnumerable<XElement> preceding, int columns,
+        IEnumerable<XElement> rows, XElement borders)
     {
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
-        var source = new XElement(w + "document", new XElement(w + "body",
+        return new XElement(w + "document", new XElement(w + "body",
             preceding,
             new XElement(w + "tbl",
                 new XElement(w + "tblPr", new XElement(w + "tblW", new XAttribute(w + "w", 9600), new XAttribute(w + "type", "dxa")),
-                    WordTablePaginationProbeBorders()),
+                    borders),
                 new XElement(w + "tblGrid", Enumerable.Repeat(9600 / columns, columns).Select(width =>
                     new XElement(w + "gridCol", new XAttribute(w + "w", width)))),
                 rows),
@@ -1742,7 +1803,6 @@ internal static class DocxTablesLayoutTests
                     new XAttribute(w + "orient", "landscape")),
                 new XElement(w + "pgMar", new[] { "top", "bottom", "left", "right" }.Select(side => new XAttribute(w + side, 1134)),
                     new XAttribute(w + "header", 709), new XAttribute(w + "footer", 709), new XAttribute(w + "gutter", 0)))));
-        return LayoutWordTablePaginationProbe(source);
     }
 
     private static XElement WordTablePaginationProbeBorders()

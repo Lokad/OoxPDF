@@ -505,6 +505,11 @@ internal sealed partial class DocxLayoutEngine
             .Select(entry => (entry.row, entry.rowIndex))
             .ToArray();
         bool frameContainsNonHeadingContent = hasFrameContent();
+        // Keep the established geometry when float clearance or Review scaling
+        // owns the table frame. The opening edge changes the measured cell.
+        bool usePageOpeningBorders = sourceColumnCount == 1 && paragraphSpacingScale == 1d &&
+            resolveWrapCursor is null && !table.HasFloatingPosition;
+        int? previousRowPage = null;
         Action advanceFrame = () => AdvanceTableFrame(physicalPage: false);
         void AdvanceTableFrame(bool physicalPage)
         {
@@ -557,13 +562,20 @@ internal sealed partial class DocxLayoutEngine
                     frame.Scale, textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems,
                     ref cursorY, paragraphSpacingScale, cellMemo, admittedHeight: remainingPageHeight);
                 markBoundaryContent();
+                previousRowPage = getPageNumber().Physical;
                 frameContainsNonHeadingContent |= !row.IsHeader;
                 continue;
             }
 
             bool fragmented = false, triedFreshPage = startedPage;
-            while (rowHeight > remainingPageHeight)
+            (DocxTableRow Row, double Height)? openingRow = null;
+            while (true)
             {
+                if (usePageOpeningBorders && frame.Context.CellWrapClearances is not { Count: > 0 } &&
+                    previousRowPage is int previousPage && previousPage < getPageNumber().Physical && !hasPageContent())
+                    openingRow = TryResolveTablePageOpeningRow(table, row, rowHeight, remainingPageHeight, paragraphSpacingScale);
+                if (openingRow is not null || !(rowHeight > remainingPageHeight)) break;
+
                 // A kept row first tries an empty frame. If its automatic content
                 // exceeds even that capacity, the normal fragment planner owns it.
                 // This table's headings reserve space on a fresh frame.
@@ -620,13 +632,21 @@ internal sealed partial class DocxLayoutEngine
                 if (resolveWrapCursor is not null) cursorY = resolveWrapCursor(frame, cursorY, rowHeight);
                 remainingPageHeight = Math.Max(0d, cursorY - getFrameBottom());
             }
-            if (fragmented) continue;
+            if (fragmented)
+            {
+                previousRowPage = getPageNumber().Physical;
+                continue;
+            }
 
             frame = resolveFrame();
             rowHeights = frame.RowHeights;
-            if (rowIndex < headerSourcePages.Length) headerSourcePages[rowIndex] = getPageNumber();
-            AddTableRowLayout(table, frame.Context, row, rowIndex, rowHeights, frame.EffectiveColumns, frame.Scale, textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, paragraphSpacingScale, cellMemo);
+            DocxPageNumber placementPage = getPageNumber();
+            if (rowIndex < headerSourcePages.Length) headerSourcePages[rowIndex] = placementPage;
+            AddTableRowLayout(table, frame.Context, openingRow?.Row ?? row, rowIndex, rowHeights, frame.EffectiveColumns, frame.Scale, textMeasurer,
+                defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, paragraphSpacingScale, cellMemo,
+                openingRowHeight: openingRow?.Height);
             markBoundaryContent();
+            previousRowPage = placementPage.Physical;
             frameContainsNonHeadingContent |= !row.IsHeader;
         }
 
@@ -2960,6 +2980,44 @@ internal sealed partial class DocxLayoutEngine
         return true;
     }
 
+    private static (DocxTableRow Row, double Height)? TryResolveTablePageOpeningRow(
+        DocxTable table, DocxTableRow row, double rowHeight, double capacity, double scale)
+    {
+        if (row.IsHeader || !HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) ||
+            table.ResolveCellSpacing(row) is > 0d || !row.Cells.Any(cell => cell.PageOpeningTopBorder is not null) ||
+            row.Cells.Any(cell => cell.ParticipatesInVerticalMerge || !cell.HasHorizontalTextDirection ||
+                cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top)) return null;
+
+        double heightDelta = double.NegativeInfinity;
+        var cells = new DocxTableCell[row.Cells.Count];
+        for (int i = 0; i < cells.Length; i++)
+        {
+            DocxTableCell cell = row.Cells[i];
+            if (cell.PageOpeningTopBorder is not { } opening)
+            {
+                heightDelta = Math.Max(heightDelta, 0d);
+                cells[i] = cell;
+                continue;
+            }
+            var shared = DocxTableBorderGeometry.Find(cell.Borders, "top");
+            if (!HasSimpleTopEdge(opening) || !HasSimpleTopEdge(shared)) return null;
+            var placed = cell with { Borders = [opening, .. cell.Borders.Where(border =>
+                !string.Equals(border.Edge, "top", StringComparison.OrdinalIgnoreCase))] };
+            heightDelta = Math.Max(heightDelta,
+                ResolveTableCellTopBorderContentInset(placed, scale) - ResolveTableCellTopBorderContentInset(cell, scale));
+            cells[i] = placed;
+        }
+
+        // The placed edge and its inset move together. Reserve the largest
+        // change across the cells so none loses previously admitted space.
+        double height = rowHeight + heightDelta;
+        return double.IsFinite(height) && height > 0d && height <= capacity + .001d
+            ? (row with { Cells = cells }, height) : null;
+
+        static bool HasSimpleTopEdge(DocxTableCellBorder? edge) => edge is null ||
+            DocxTableBorderGeometry.Classify(edge.Value) is DocxTableBorderKind.Single or DocxTableBorderKind.Suppressed;
+    }
+
     private static void AddTableRowLayout(
         DocxTable table,
         DocxTableLayoutContext tableContext,
@@ -2977,9 +3035,10 @@ internal sealed partial class DocxLayoutEngine
         DocxTableCellTextLinesMemo? cellMemo = null,
         double? admittedHeight = null,
         DocxPageNumber? fieldPageNumber = null,
-        bool isRepeatedHeader = false)
+        bool isRepeatedHeader = false,
+        double? openingRowHeight = null)
     {
-        double rowHeight = admittedHeight ?? rowHeights[rowIndex];
+        double rowHeight = admittedHeight ?? openingRowHeight ?? rowHeights[rowIndex];
         var placed = CreateTableRowLayout(
             table,
             tableContext,
@@ -3003,7 +3062,8 @@ internal sealed partial class DocxLayoutEngine
             cellMemo: cellMemo,
             adjustAtLeastBodySpacing: true,
             fieldPageNumber: fieldPageNumber,
-            previousRow: currentItems.LastOrDefault() as DocxTableRowLayout);
+            previousRow: currentItems.LastOrDefault() as DocxTableRowLayout,
+            fullSourceRowHeight: openingRowHeight);
         currentItems.Add(isRepeatedHeader ? placed with { IsRepeatedHeader = true } : placed);
         cursorY -= rowHeight;
     }
@@ -3349,11 +3409,12 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<DocxCellSourceWindow>? cellSources = null,
         DocxPageNumber? fieldPageNumber = null,
         DocxTableRowLayout? previousRow = null,
-        double? sourceFragmentHeight = null)
+        double? sourceFragmentHeight = null,
+        double? fullSourceRowHeight = null)
     {
         double[] cellWidths = GetTableRowCellWidths(row, effectiveColumns, scale);
         double rowTopPadding = ResolveTableRowTopPadding(row, paragraphSpacingScale);
-        double fullRowHeight = rowHeights[rowIndex];
+        double fullRowHeight = fullSourceRowHeight ?? rowHeights[rowIndex];
         double fragmentOffsetFromRowTop = logicalRowTopY - cursorY;
         double cellX = tableContext.TableX + effectiveColumns.Take(row.GridBefore).Sum() * scale;
         double cellSpacing = (table.ResolveCellSpacing(row) ?? 0d) * paragraphSpacingScale;

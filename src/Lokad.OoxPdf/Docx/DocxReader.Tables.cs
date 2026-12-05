@@ -317,7 +317,8 @@ internal sealed partial class DocxReader
                         rowIndex,
                         cellIndex,
                         rowCount,
-                        cellElements.Count);
+                        cellElements.Count,
+                        out var pageOpeningTopBorder);
                     var (margins, gridAnchorMargins) = ResolveCellMargins(cellProperties);
                     int gridSpan = gridMappings is null ? sourceSpan : Math.Max(1,
                         gridMappings[sourceIndex][nextSourceColumn] - gridMappings[sourceIndex][sourceColumn]);
@@ -360,6 +361,7 @@ internal sealed partial class DocxReader
                     {
                         BodyElements = cellBodyElements,
                         Revisions = cellRevisions,
+                        PageOpeningTopBorder = pageOpeningTopBorder,
                         TextFitScopeIsAmbiguous = resolvedFitText && !KeepsDirectCellParagraphOrder(cell, paragraphs.Count, cancellationToken),
                         HideEndCellMark = cellProperties?.Element(WordprocessingNamespace + "hMerge") is null &&
                             ReadOnOff(cellProperties?.Element(WordprocessingNamespace + "hideMark")) == true,
@@ -1113,7 +1115,8 @@ internal sealed partial class DocxReader
         int rowIndex,
         int cellIndex,
         int rowCount,
-        int cellCount)
+        int cellCount,
+        out DocxTableCellBorder? pageOpeningTopBorder)
     {
         var resolved = new Dictionary<string, DocxTableCellBorder>(StringComparer.OrdinalIgnoreCase);
         AddBorders(resolved, ResolveTableBordersForCell(styleTableBorders, rowIndex, cellIndex, rowCount, cellCount));
@@ -1121,6 +1124,17 @@ internal sealed partial class DocxReader
         AddBorders(resolved, ResolveTableBordersForCell(tableBorders, rowIndex, cellIndex, rowCount, cellCount));
         AddBorders(resolved, ResolveTableBordersForCell(rowTableBorders, rowIndex, cellIndex, rowCount, cellCount));
         AddCellBorderLayer(directBorders);
+        pageOpeningTopBorder = null;
+        if (rowIndex > 0 && rowTableBorders.Count == 0 && DocxTableBorderGeometry.Find(styleBorders, "top") is null)
+        {
+            // InsideH owns the normal shared edge. A fresh page opens with
+            // the current cell's top override or its table's exterior edge.
+            DocxTableCellBorder? exterior = DocxTableBorderGeometry.Find(directBorders, "top") ??
+                DocxTableBorderGeometry.Find(tableBorders, "top") ?? DocxTableBorderGeometry.Find(styleTableBorders, "top");
+            DocxTableCellBorder? interior = resolved.GetValueOrDefault("top");
+            if (exterior != interior)
+                pageOpeningTopBorder = exterior ?? new DocxTableCellBorder("top", "none", null, null);
+        }
         return new[] { "top", "bottom", "left", "right" }
             .Where(resolved.ContainsKey)
             .Select(edge => resolved[edge])

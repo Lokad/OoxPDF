@@ -208,6 +208,7 @@ internal sealed record DocxTableCell(
 
     public IReadOnlyList<DocxBodyElement> BodyElements { get; init; } = [];
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
+    public DocxTableCellBorder? PageOpeningTopBorder { get; init; }
     public bool TextFitScopeIsAmbiguous { get; init; }
     public bool HideEndCellMark { get; init; }
     public bool UsesFixedRowLayout { get; init; }
