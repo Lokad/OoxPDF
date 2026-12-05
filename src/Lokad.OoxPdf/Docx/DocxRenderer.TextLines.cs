@@ -97,7 +97,13 @@ internal sealed partial class DocxRenderer
             .Select(source => source.Line);
     }
 
-    private readonly record struct LinkPaintViewport(PdfRectangle Bounds, bool PreserveFittingPadding = false);
+    private readonly record struct LinkPaintViewport(PdfRectangle Bounds, bool PreserveFittingPadding = false,
+        bool ProtectLeft = false, bool ProtectRight = false)
+    {
+        public (double Left, double Right) ConstrainSharedSides(double left, double right) =>
+            (ProtectLeft ? Math.Max(left, Bounds.X) : left,
+             ProtectRight ? Math.Min(right, Bounds.X + Bounds.Width) : right);
+    }
 
     private static bool TryResolveTextLinkClip(LinkPaintViewport? clip, DocxTextEmissionSegment segment,
         double width, CancellationToken token, out PdfRectangle? fragmentClip)
@@ -175,9 +181,10 @@ internal sealed partial class DocxRenderer
             foreach (var source in EnumerateInlineTextBoxTableLinkLines(staticPaintItems, markupContext, token))
                 yield return source;
             foreach (var (line, clip, owner) in EnumerateLinkLinesInItems(staticPaintItems, null, markupContext, token, includeDirectLines: false))
-                yield return (line, owner ?? DocxStoryId.Body(), clip is { } bounds ? new(bounds, PreserveFittingPadding: true) : null);
-            foreach (var (line, clip, _) in EnumerateLinkLinesInItems(page.Items, null, markupContext, token))
-                yield return (line, DocxStoryId.Body(), clip is { } bounds ? new(bounds, PreserveFittingPadding: true) : null);
+                yield return (line, owner ?? DocxStoryId.Body(), clip);
+            foreach (var (line, clip, _) in EnumerateLinkLinesInItems(page.Items, null, markupContext, token,
+                protectAdjacentBodyNavigation: true))
+                yield return (line, DocxStoryId.Body(), clip);
         }
         else
         {
@@ -193,7 +200,7 @@ internal sealed partial class DocxRenderer
             if (noteTable is { } frame)
             {
                 foreach (var (line, clip, _) in EnumerateLinkLinesInItems(frame.Items, frame.Clip, markupContext, token, includeDirectLines: false))
-                    yield return (line, owner, new(clip ?? frame.Clip, PreserveFittingPadding: true));
+                    yield return (line, owner, clip ?? new(frame.Clip, PreserveFittingPadding: true));
             }
         }
         if (clipCellLinks)
@@ -247,7 +254,7 @@ internal sealed partial class DocxRenderer
             var viewport = ResolveUnfragmentedInlineTextBoxViewport(box, context);
             var boxItems = GetInlineTextBoxPaintItems(box, context);
             foreach (var (line, clip, _) in EnumerateLinkLinesInItems(boxItems, viewport, context, token, includeDirectLines: false))
-                yield return (line, box.Story ?? DocxStoryId.Body(), new(clip ?? viewport, PreserveFittingPadding: true));
+                yield return (line, box.Story ?? DocxStoryId.Body(), clip ?? new(viewport, PreserveFittingPadding: true));
         }
     }
 
@@ -339,7 +346,7 @@ internal sealed partial class DocxRenderer
             if (paintItems is not null)
             {
                 foreach (var (line, tableClip, _) in EnumerateLinkLinesInItems(paintItems, viewport, context, token, includeDirectLines: false))
-                    yield return (line, tableClip ?? viewport);
+                    yield return (line, tableClip?.Bounds ?? viewport);
                 continue;
             }
 
@@ -366,15 +373,15 @@ internal sealed partial class DocxRenderer
 
     // Link sources use the same placed rows, fragment admission and cell
     // viewports as paint. Keep every ancestor clip for nested content.
-    private static IEnumerable<(DocxTextLineLayout Line, PdfRectangle? Clip, DocxStoryId? Owner)> EnumerateLinkLinesInItems(
+    private static IEnumerable<(DocxTextLineLayout Line, LinkPaintViewport? Clip, DocxStoryId? Owner)> EnumerateLinkLinesInItems(
         IReadOnlyList<DocxLayoutItem> items, PdfRectangle? viewport, DocxMarkupContext context, CancellationToken token,
-        bool includeDirectLines = true)
+        bool includeDirectLines = true, bool protectAdjacentBodyNavigation = false)
     {
         double xOffset = ResolveTextEmissionXOffset(context);
         double yOffset = ResolveTextEmissionBaselineOffset(context);
         return Enumerate(items, viewport, includeDirectLines, null);
 
-        IEnumerable<(DocxTextLineLayout Line, PdfRectangle? Clip, DocxStoryId? Owner)> Enumerate(
+        IEnumerable<(DocxTextLineLayout Line, LinkPaintViewport? Clip, DocxStoryId? Owner)> Enumerate(
             IReadOnlyList<DocxLayoutItem> current, PdfRectangle? parent, bool includeLines, DocxStoryId? owner)
         {
             for (int index = 0; index < current.Count; index++)
@@ -382,21 +389,37 @@ internal sealed partial class DocxRenderer
                 token.ThrowIfCancellationRequested();
                 if (includeLines && current[index] is DocxTextLineLayout direct)
                 {
-                    yield return (direct, parent, owner ?? direct.Story);
+                    yield return (direct, parent is { } bounds ? new(bounds, PreserveFittingPadding: true) : null, owner ?? direct.Story);
                     continue;
                 }
                 if (current[index] is not DocxTableRowLayout row) continue;
                 var rowOwner = owner ?? row.Story;
                 var geometry = ResolveTablePaintGeometry(row, xOffset, yOffset);
+                bool protectSharedSides = protectAdjacentBodyNavigation && parent is null && row.FragmentCount == 1 &&
+                    !row.IsRepeatedHeader && row.Cells.Count > 1;
+                (bool Note, bool Text) previousNavigation = default;
+                var cellNavigation = protectSharedSides ? ReadCellNavigation(row.Cells[0], token) : default;
+                var nextNavigation = protectSharedSides ? ReadCellNavigation(row.Cells[1], token) : default;
                 for (int cellIndex = 0; cellIndex < row.Cells.Count; cellIndex++)
                 {
                     token.ThrowIfCancellationRequested();
+                    if (protectSharedSides && cellIndex > 0)
+                    {
+                        previousNavigation = cellNavigation;
+                        cellNavigation = nextNavigation;
+                        nextNavigation = cellIndex + 1 < row.Cells.Count ? ReadCellNavigation(row.Cells[cellIndex + 1], token) : default;
+                    }
                     var cell = row.Cells[cellIndex];
                     if (!ShouldRenderTableCellVisualFragment(cell)) continue;
                     var clip = DocxTableCellClipGeometry.Resolve(geometry, geometry.Cells[cellIndex]);
                     var cellFrame = new PdfRectangle(clip.X, clip.Y, clip.Width, clip.Height);
                     var cellViewport = parent is { } enclosing ? IntersectPaintViewports(enclosing, cellFrame) : cellFrame;
-                    foreach (var line in cell.TextLines) yield return (line, cellViewport, rowOwner);
+                    var (protectLeft, protectRight) = protectSharedSides
+                        ? ResolveCompetingCellNavigationSides(geometry, cellIndex, cellFrame,
+                            previousNavigation, cellNavigation, nextNavigation) : default;
+                    var linkViewport = new LinkPaintViewport(cellViewport, PreserveFittingPadding: true,
+                        ProtectLeft: protectLeft, ProtectRight: protectRight);
+                    foreach (var line in cell.TextLines) yield return (line, linkViewport, rowOwner);
                     foreach (var nested in Enumerate(cell.NestedRows, cellViewport, includeLines: false, rowOwner)) yield return nested;
                     foreach (var box in cell.InlineTextBoxes)
                     {
@@ -405,12 +428,60 @@ internal sealed partial class DocxRenderer
                         var boxViewport = IntersectPaintViewports(cellViewport,
                             new PdfRectangle(x, top - box.BoxHeight, box.BoxWidth, box.BoxHeight));
                         var boxItems = GetInlineTextBoxPaintItems(box, context);
-                        foreach (var line in boxItems.OfType<DocxTextLineLayout>()) yield return (line, boxViewport, rowOwner);
+                        foreach (var line in boxItems.OfType<DocxTextLineLayout>())
+                            yield return (line, new(boxViewport, PreserveFittingPadding: true), rowOwner);
                         foreach (var nested in Enumerate(boxItems, boxViewport, includeLines: false, rowOwner)) yield return nested;
                     }
                 }
             }
         }
+    }
+
+    private static (bool Left, bool Right) ResolveCompetingCellNavigationSides(DocxTableRowLayout geometry, int index,
+        PdfRectangle cellFrame, (bool Note, bool Text) previous, (bool Note, bool Text) own, (bool Note, bool Text) next)
+    {
+        if (cellFrame.Width <= 0d || cellFrame.Height <= 0d) return default;
+        bool left = false, right = false;
+        ProtectNeighborSide(index - 1, previous);
+        ProtectNeighborSide(index + 1, next);
+        return (left, right);
+
+        void ProtectNeighborSide(int neighborIndex, (bool Note, bool Text) neighbor)
+        {
+            // Missing neighbors have neither kind of navigation.
+            if (!(own.Note && neighbor.Text || own.Text && neighbor.Note)) return;
+            var frame = DocxTableCellClipGeometry.Resolve(geometry, geometry.Cells[neighborIndex]);
+            if (frame.Width <= 0d || frame.Height <= 0d ||
+                Math.Max(cellFrame.Y, frame.Y) >= Math.Min(cellFrame.Y + cellFrame.Height, frame.Y + frame.Height))
+                return;
+            // Stored order can run either way; protect only a physical seam.
+            left |= Math.Abs(frame.X + frame.Width - cellFrame.X) <= 0.000001d;
+            right |= Math.Abs(cellFrame.X + cellFrame.Width - frame.X) <= 0.000001d;
+        }
+    }
+
+    private static (bool Note, bool Text) ReadCellNavigation(DocxTableCellLayout cell, CancellationToken token)
+    {
+        if (cell.VisualOwnership != DocxTableCellVisualOwnership.OwnCell || cell.Cell.ParticipatesInVerticalMerge)
+            return default;
+
+        bool note = false, text = false;
+        foreach (var line in cell.TextLines)
+        {
+            token.ThrowIfCancellationRequested();
+            if (line.SourceParagraph is not { } paragraph ||
+                paragraph.InlineReferences.Count == 0 && paragraph.Hyperlinks.Count == 0) continue;
+            foreach (var segment in line.Segments)
+            {
+                token.ThrowIfCancellationRequested();
+                if (segment.Width <= 0d || segment.StyleRun.EffectiveProperties.Hidden || string.IsNullOrWhiteSpace(segment.Text)) continue;
+                note |= segment.StyleRun.IsAutomaticNoteReferenceMarker;
+                text |= paragraph.Hyperlinks.Any(link => IsHyperlinkSegment(link, segment.SourceTextRunIndex) &&
+                    (!string.IsNullOrEmpty(link.Anchor) || !string.IsNullOrEmpty(link.Target)));
+                if (note && text) return (true, true);
+            }
+        }
+        return (note, text);
     }
 
     // Office A/B (w6-tbxctl probe): Word never balloons body-flow floating-textbox

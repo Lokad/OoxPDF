@@ -55,7 +55,8 @@ internal sealed partial class DocxRenderer
         double xOffset = ResolveTextEmissionXOffset(pageContext);
         bool wordProfile = UsesWordCompatibleAllMarkupTextProfile(pageContext);
         var paper = new PdfRectangle(0d, 0d, page.Width, page.Height);
-        foreach (var (line, cellClip, _) in EnumerateLinkLinesInItems(page.Items, null, pageContext, cancellationToken))
+        foreach (var (line, cellClip, _) in EnumerateLinkLinesInItems(page.Items, null, pageContext, cancellationToken,
+            protectAdjacentBodyNavigation: true))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (line.SourceParagraph is not { } paragraph || paragraph.InlineReferences.Count == 0) continue;
@@ -68,7 +69,7 @@ internal sealed partial class DocxRenderer
                     !DocxInlineContent.HasContentRevisionRanges(paragraph) && paragraph.CommentRanges.Count == 0)).ToArray();
             if (references.Length == 0) continue;
             LinkPaintViewport? viewport = cellClip is { } clip
-                ? new(IntersectPaintViewports(paper, clip), PreserveFittingPadding: true)
+                ? clip with { Bounds = IntersectPaintViewports(paper, clip.Bounds) }
                 : null;
             IReadOnlyList<DocxTextEmissionSegment> segments = CreateTextEmissionSegments(line, fontResources,
                 pageNumber, pageCount, scale, yOffset, xOffset,
@@ -133,8 +134,15 @@ internal sealed partial class DocxRenderer
                     {
                         // Keep the paragraph-slot hitbox once the mark is visible.
                         double padding = 2.25d * scale;
-                        yield return PdfLinkAnnotation.ToDestination(segment.X - padding, top - height,
-                            width + 2d * padding, height, destination.Target);
+                        double left = segment.X - padding, hitWidth = width + 2d * padding;
+                        if (viewport is { } bounds && (bounds.ProtectLeft || bounds.ProtectRight))
+                        {
+                            (double limitedLeft, double limitedRight) = bounds.ConstrainSharedSides(left, left + hitWidth);
+                            left = limitedLeft;
+                            hitWidth = limitedRight - limitedLeft;
+                        }
+                        if (hitWidth > 0d)
+                            yield return PdfLinkAnnotation.ToDestination(left, top - height, hitWidth, height, destination.Target);
                     }
                 }
             }

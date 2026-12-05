@@ -1986,7 +1986,9 @@ internal sealed partial class DocxRenderer
                     previousLineLinks = new(mergedLinkRects.Count);
                     foreach (var merged in mergedLinkRects)
                     {
-                        previousLineLinks.Add((merged.Link, merged.MinX - lineLinkPad, merged.MaxX + lineLinkPad, merged.Clip));
+                        double left = merged.MinX - lineLinkPad, right = merged.MaxX + lineLinkPad;
+                        if (clip is { } bounds) (left, right) = bounds.ConstrainSharedSides(left, right);
+                        previousLineLinks.Add((merged.Link, left, right, merged.Clip));
                     }
 
                     previousLineTop = heldTop;
@@ -2136,12 +2138,6 @@ internal sealed partial class DocxRenderer
                 annotations.Add(PdfLinkAnnotation.ToDestination(left, bottom, right - left, top - bottom, mergedDestination));
         }
 
-        bool IsHyperlinkSegment(DocxHyperlinkSpan link, int sourceTextRunIndex)
-        {
-            return !link.IsMathContent && sourceTextRunIndex >= link.SourceRunStartIndex &&
-                sourceTextRunIndex < link.SourceRunStartIndex + link.SourceRunCount;
-        }
-
         bool IsExternalHyperlink(DocxHyperlinkSpan link)
         {
             return !string.IsNullOrEmpty(link.Target) &&
@@ -2149,6 +2145,10 @@ internal sealed partial class DocxRenderer
         }
         }
     }
+    private static bool IsHyperlinkSegment(DocxHyperlinkSpan link, int sourceTextRunIndex) =>
+        !link.IsMathContent && sourceTextRunIndex >= link.SourceRunStartIndex &&
+        sourceTextRunIndex < link.SourceRunStartIndex + link.SourceRunCount;
+
     private static double ResolveHyperlinkAnnotationWidth(
         DocxTextEmissionSegment segment,
         bool useWordCompatibleTextProfile)
