@@ -3,6 +3,7 @@ using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
+using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
 namespace Lokad.OoxPdf.Pptx;
 
@@ -88,8 +89,19 @@ internal sealed partial class PptxRenderer
         }
     }
 
-    private static ShapeBounds? GetTableFrameBounds(PptxSceneNode node, GroupTransform transform) =>
-        node.Bounds is { } rawBounds ? transform.Apply(ToShapeBounds(rawBounds)) : null;
+    private static ShapeBounds? GetTableFrameBounds(PptxSceneNode node, GroupTransform transform)
+    {
+        if (node.Bounds is not { } rawBounds) return null;
+        ShapeBounds source = ToShapeBounds(rawBounds);
+        // A standalone table's grid owns its physical width. Grouped tables
+        // retain their established frame-relative scaling path.
+        if (transform == GroupTransform.Identity && node.Table?.DeclaredGridWidth is long gridWidth &&
+            !node.Source.Ancestors(PresentationNamespace + "grpSp").Any())
+        {
+            source = source with { Width = gridWidth };
+        }
+        return transform.Apply(source);
+    }
 
     // Font preparation and paint reuse one layout per node, bounds and color map.
     // Paint emits the style diagnostic in slide order.

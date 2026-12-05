@@ -4,6 +4,7 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed record PptxSceneTable(
     IReadOnlyList<double> ColumnWidths,
+    long? DeclaredGridWidth,
     IReadOnlyList<double> RowHeights,
     IReadOnlyList<PptxSceneTableRow> Rows,
     PptxSceneTableStyle Style,

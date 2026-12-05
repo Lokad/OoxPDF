@@ -42,12 +42,12 @@ internal sealed partial class PptxRenderer
 
     private static PdfRectangle? GetNodeLinkFrame(PptxSceneNode node, PptxRenderContext context, GroupTransform transform)
     {
-        ShapeBounds? sourceBounds = node.Bounds is { } bounds ? ToShapeBounds(bounds)
-            : node.Kind == PptxSceneNodeKind.Shape
-                ? ReadInheritedSceneShapeBounds(node, context)
-                : null;
-        if (sourceBounds is null) return null;
-        ShapeBounds mapped = transform.Apply(sourceBounds.Value);
+        ShapeBounds? mappedBounds = node.Kind == PptxSceneNodeKind.Table
+            ? GetTableFrameBounds(node, transform)
+            : node.Bounds is { } bounds ? transform.Apply(ToShapeBounds(bounds))
+            : node.Kind == PptxSceneNodeKind.Shape && ReadInheritedSceneShapeBounds(node, context) is { } inherited
+                ? transform.Apply(inherited) : null;
+        if (mappedBounds is not { } mapped) return null;
         double x = OoxUnits.EmuToPoints(mapped.X);
         double yTop = OoxUnits.EmuToPoints(mapped.Y);
         double width = OoxUnits.EmuToPoints(mapped.Width);

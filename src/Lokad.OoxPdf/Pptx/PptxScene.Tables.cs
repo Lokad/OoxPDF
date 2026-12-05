@@ -10,11 +10,12 @@ internal sealed partial class PptxSceneBuilder
     private static PptxSceneTable ReadTable(XElement frame, PptxTheme theme, PptxColorMap colorMap)
     {
         XElement? table = GetGraphicData(frame)?.Element(DrawingNamespace + "tbl");
-        IReadOnlyList<double> columnWidths = ReadTableColumnWidths(table);
+        IReadOnlyList<double> columnWidths = ReadTableColumnWidths(table, out long? declaredGridWidth);
         IReadOnlyList<double> rowHeights = ReadTableRowHeights(table);
         PptxSceneTableStyle style = ReadTableStyle(table);
         return new PptxSceneTable(
             columnWidths,
+            declaredGridWidth,
             rowHeights,
             ReadTableRows(table, theme, colorMap, style, rowHeights.Count, columnWidths.Count),
             style,
@@ -22,13 +23,22 @@ internal sealed partial class PptxSceneBuilder
             table);
     }
 
-    internal static IReadOnlyList<double> ReadTableColumnWidths(XElement? table)
+    private static IReadOnlyList<double> ReadTableColumnWidths(XElement? table, out long? declaredGridWidth)
     {
-        return table
-            ?.Element(DrawingNamespace + "tblGrid")
-            ?.Elements(DrawingNamespace + "gridCol")
-            .Select(column => Math.Max(1d, OoxXml.ParseOptionalLong(column, "w", 1, allowPhysicalCoordinate: true)))
-            .ToArray() ?? [];
+        var widths = new List<double>();
+        long? total = 0;
+        if (table?.Element(DrawingNamespace + "tblGrid") is { } grid)
+        {
+            foreach (XElement column in grid.Elements(DrawingNamespace + "gridCol"))
+            {
+                long width = OoxXml.ParseOptionalLong(column, "w", 0, allowPhysicalCoordinate: true);
+                widths.Add(Math.Max(1d, width));
+                // Missing and nonpositive widths retain the frame's previous fallback.
+                total = total is long sum && width > 0 && width <= long.MaxValue - sum ? sum + width : null;
+            }
+        }
+        declaredGridWidth = total is > 0 && (double)total.Value < long.MaxValue ? total : null;
+        return widths;
     }
 
     internal static IReadOnlyList<double> ReadTableRowHeights(XElement? table)

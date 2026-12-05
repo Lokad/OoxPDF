@@ -36,6 +36,75 @@ internal static class PptxFrameHyperlinksTests
         TestAssert.True(diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_HYPERLINK" && d.Id != "PPTX_UNSUPPORTED_HYPERLINK_ACTION"), "Resolvable frame and cell links should not emit hyperlink diagnostics.");
     }
 
+    public static void PptxStandaloneTableGridOwnsPaintAndLinks()
+    {
+        PdfPage coherent = Render(144);
+        foreach (int metadataWidth in new[] { 72, 288 })
+        {
+            PdfPage mismatched = Render(metadataWidth);
+            TestAssert.Equal(coherent.Content, mismatched.Content);
+            TestAssert.True(coherent.Annotations.SequenceEqual(mismatched.Annotations),
+                "Changing the frame bookkeeping width leaves table and cell navigation on the grid.");
+        }
+        var frame = coherent.Annotations[0];
+        var cell = coherent.Annotations[1];
+        TestAssert.Equal("https://example.invalid/table", frame.Uri);
+        TestAssert.Equal("https://example.invalid/cell", cell.Uri);
+        TestAssert.Equal(72d, frame.X);
+        TestAssert.Equal(144d, frame.Width);
+        TestAssert.True(cell.X > 144d && cell.X + cell.Width <= 216d, "The linked text is in the second grid column.");
+        var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(coherent, "Cell");
+        TestAssert.Equal(4, glyphs.Count);
+        TestAssert.True(glyphs.All(glyph => glyph.Ink.X >= cell.X - .01d &&
+            glyph.Ink.X + glyph.Ink.Width <= cell.X + cell.Width + .01d), "The cell link covers the visible glyphs.");
+
+        PdfPage grouped = Render(72, grouped: true);
+        TestAssert.Equal(144d, grouped.Annotations[0].X);
+        TestAssert.Equal(144d, grouped.Annotations[0].Width);
+        TestAssert.True(grouped.Annotations[1].X > 216d && grouped.Annotations[1].X < 288d,
+            "Grouped tables keep their frame-relative column scaling.");
+        PdfPage missing = Render(288, gridWidth: null);
+        PdfPage zero = Render(288, gridWidth: "0");
+        TestAssert.Equal(288d, missing.Annotations[0].Width);
+        TestAssert.Equal(missing.Content, zero.Content);
+        TestAssert.True(missing.Annotations.SequenceEqual(zero.Annotations), "Incomplete grids keep the prior frame fallback.");
+
+        static PdfPage Render(int metadataWidth, bool grouped = false, string? gridWidth = "914400")
+        {
+            var parts = LinkedCellTableParts(linkFrame: true);
+            const string slidePart = "ppt/slides/slide1.xml";
+            var xml = XDocument.Parse(parts[slidePart]);
+            XNamespace p = "http://schemas.openxmlformats.org/presentationml/2006/main";
+            XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+            XElement frame = xml.Descendants(p + "graphicFrame").Single();
+            frame.Element(p + "xfrm")!.Element(a + "ext")!.SetAttributeValue("cx", metadataWidth * 12700);
+            XElement column = frame.Descendants(a + "gridCol").Single();
+            column.SetAttributeValue("w", gridWidth);
+            column.AddBeforeSelf(new XElement(a + "gridCol", new XAttribute("w", 914400)));
+            XElement linkedCell = frame.Descendants(a + "tc").Single();
+            XElement firstCell = new XElement(linkedCell);
+            firstCell.Descendants(a + "t").Single().Value = "Front";
+            firstCell.Descendants(a + "hlinkClick").Single().Remove();
+            linkedCell.AddBeforeSelf(firstCell);
+            if (grouped)
+            {
+                XElement group = new(p + "grpSp", XElement.Parse("""
+                    <p:grpSpPr xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                      <a:xfrm><a:off x="0" y="0"/><a:ext cx="3657600" cy="1828800"/><a:chOff x="0" y="0"/><a:chExt cx="1828800" cy="1828800"/></a:xfrm>
+                    </p:grpSpPr>
+                    """));
+                frame.ReplaceWith(group);
+                group.Add(frame);
+            }
+            parts[slidePart] = xml.ToString();
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = Ooxml.OoxPackage.Open(input, default);
+            var document = new Pptx.PptxReader().Read(package, default);
+            return new Pptx.PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+        }
+    }
+
     public static void PptxHyperlinkTextColorKeepsShapeAndCellInkAndLinks()
     {
         const string uri = "{A12FA001-AC4F-418D-AE19-62706E023703}";
