@@ -1867,6 +1867,25 @@ internal sealed partial class DocxReader
             return null;
         }
 
+        // Office inherits the visibility of the enclosing VML groups.
+        for (XElement? owner = shape; owner is not null && owner.Name.Namespace == VmlNamespace; owner = owner.Parent)
+        {
+            string? print = ((string?)owner.Attribute("print"))?.Trim();
+            if (string.Equals(print, "f", StringComparison.OrdinalIgnoreCase) || OoxBoolean.IsOff(print)) return null;
+
+            ReadOnlySpan<char> style = ((string?)owner.Attribute("style")).AsSpan();
+            foreach (Range range in style.Split(';'))
+            {
+                ReadOnlySpan<char> property = style[range];
+                int colon = property.IndexOf(':');
+                if (colon >= 0 && property[..colon].Trim().Equals("visibility", StringComparison.OrdinalIgnoreCase) &&
+                    property[(colon + 1)..].Trim().Equals("hidden", StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+            }
+        }
+
         return $"{color.Red:X2}{color.Green:X2}{color.Blue:X2}";
     }
 

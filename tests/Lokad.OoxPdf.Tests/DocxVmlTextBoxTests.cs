@@ -82,7 +82,8 @@ internal static class DocxVmlTextBoxTests
         foreach (var (label, overrideAttribute, childFill) in new[]
         {
             ("NO-FILL ", new XAttribute("filled", "f"), (XElement?)null),
-            ("GRADIENT ", (XAttribute?)null, new XElement(V + "fill", new XAttribute("type", "gradient")))
+            ("GRADIENT ", (XAttribute?)null, new XElement(V + "fill", new XAttribute("type", "gradient"))),
+            ("SCREEN-ONLY ", new XAttribute("print", "f"), (XElement?)null)
         })
         {
             var other = Box(new XElement(W + "p", Text(label))).Descendants(V + "shape").Single();
@@ -91,18 +92,30 @@ internal static class DocxVmlTextBoxTests
             group.Add(other);
         }
 
+        var hidden = Box(new XElement(W + "p", WhiteText("SHAPE-HIDDEN "))).Descendants(V + "shape").Single();
+        hidden.SetAttributeValue("fillcolor", "#333");
+        hidden.SetAttributeValue("style", "width:300pt; Visibility : HIDDEN ;height:100pt");
+        group.Add(hidden);
+        var hiddenGroupShape = Box(new XElement(W + "p", WhiteText("GROUP-HIDDEN "))).Descendants(V + "shape").Single();
+        hiddenGroupShape.SetAttributeValue("fillcolor", "#333");
+        hiddenGroupShape.SetAttributeValue("style", "visibility:visible");
+        group.Add(new XElement(V + "group", new XAttribute("style", "visibility:hidden"), hiddenGroupShape));
+
         With(new XElement(W + "p", Text("BEFORE "), supported, Text("AFTER")), OoxPdfDocxMarkupMode.Final, null, document =>
         {
             var runs = document.Paragraphs.Single().Runs;
             TestAssert.Equal("333333", runs.Single(run => run.Text == "VISIBLE ").ShadingFillHex);
             TestAssert.Equal("315C72", runs.Single(run => run.Text == "SHADED ").ShadingFillHex);
-            TestAssert.True(runs.Where(run => run.Text is "BEFORE " or "NO-FILL " or "GRADIENT " or "AFTER")
+            TestAssert.True(runs.Where(run => run.Text is "BEFORE " or "NO-FILL " or "GRADIENT " or "SCREEN-ONLY " or
+                "SHAPE-HIDDEN " or "GROUP-HIDDEN " or "AFTER")
                 .All(run => run.ShadingFillHex is null), "The textbox backing stays with its own supported shape.");
             var page = Render(document, OoxPdfDocxMarkupMode.Final).Single();
             int fill = page.Content.IndexOf("\n0.2 g", StringComparison.Ordinal);
             int foreground = page.Content.IndexOf("\n1 g", StringComparison.Ordinal);
-            TestAssert.True(fill >= 0 && foreground > fill, "Paint the dark backing before the white text.");
-            TestAssert.Equal("BEFORE VISIBLE SHADED NO-FILL GRADIENT AFTER", Normalize(DocxPageFootnoteNumberingTests.DecodeText(page)));
+            TestAssert.True(fill >= 0 && foreground > fill && page.Content.LastIndexOf("\n0.2 g", StringComparison.Ordinal) == fill,
+                "Only the visible group's label receives the dark backing.");
+            TestAssert.Equal("BEFORE VISIBLE SHADED NO-FILL GRADIENT SCREEN-ONLY SHAPE-HIDDEN GROUP-HIDDEN AFTER",
+                Normalize(DocxPageFootnoteNumberingTests.DecodeText(page)));
         });
     }
 
