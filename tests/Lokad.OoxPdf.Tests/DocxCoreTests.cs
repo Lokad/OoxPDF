@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Numerics;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Lokad.OoxPdf;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
@@ -24,6 +26,28 @@ internal static class DocxCoreTests
             TestAssert.Equal(6, document.Paragraphs.Count);
             TestAssert.True(document.Paragraphs.All(paragraph => paragraph.LineSpacingFactor == expected),
                 "Declared document defaults, including an empty owner, supply single spacing; inherited explicit line values and implicit Normal retain their own spacing.");
+
+            if (scope == "paragraph-defaults-empty")
+            {
+                using var package = new MemoryStream();
+                using (var source = File.OpenRead(path)) source.CopyTo(package);
+                using (var archive = new ZipArchive(package, ZipArchiveMode.Update, leaveOpen: true))
+                using (var stylePart = archive.GetEntry("word/styles.xml")!.Open())
+                {
+                    XDocument styles = XDocument.Load(stylePart);
+                    XNamespace w = OoxNamespaces.WordprocessingNamespace;
+                    styles.Root!.Element(w + "docDefaults")!.Element(w + "pPrDefault")!.Element(w + "pPr")!.Remove();
+                    stylePart.SetLength(0);
+                    stylePart.Position = 0;
+                    styles.Save(stylePart);
+                }
+
+                package.Position = 0;
+                var wrapperOnly = DocxTests.ReadDocx(package, mode);
+                TestAssert.Equal(6, wrapperOnly.Paragraphs.Count);
+                TestAssert.True(wrapperOnly.Paragraphs.All(paragraph => paragraph.LineSpacingFactor == expected),
+                    "The authored paragraph-default wrapper supplies single spacing even without a nested paragraph-properties element.");
+            }
         }
     }
 

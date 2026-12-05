@@ -18,21 +18,18 @@ internal sealed partial class DocxReader
             out _, cancellationToken, modelStorage: modelStorage);
         if (stylesXml is null)
             return runThemeColors is null ? DocxStyleSet.Empty : DocxStyleSet.Empty with { RunThemeColors = runThemeColors };
-        XElement? runDefaultOwner = stylesXml
-            .Root?
-            .Element(WordprocessingNamespace + "docDefaults")
-            ?.Element(WordprocessingNamespace + "rPrDefault");
+        XElement? defaultProperties = stylesXml.Root?.Element(WordprocessingNamespace + "docDefaults");
+        XElement? runDefaultOwner = defaultProperties?.Element(WordprocessingNamespace + "rPrDefault");
         DocxResolvedRunProperties runDefaults = ReadRunProperties(runDefaultOwner?.Element(WordprocessingNamespace + "rPr"), runThemeColors);
         // Default-owner presence has semantics even for an empty rPrDefault.
         // Put its implicit size beneath table/style/direct inheritance once,
         // so body, cell and story readers resolve the same source cascade.
         if (runDefaultOwner is not null && runDefaults.FontSize is null)
             runDefaults = runDefaults with { FontSize = DocxDefaults.OwnedRunDefaultFontSizePoints };
-        DocxResolvedParagraphProperties paragraphDefaults = ReadParagraphProperties(stylesXml
-            .Root?
-            .Element(WordprocessingNamespace + "docDefaults")
-            ?.Element(WordprocessingNamespace + "pPrDefault")
-            ?.Element(WordprocessingNamespace + "pPr"), runThemeColors);
+        // Word uses single spacing for an unspecified line when pPrDefault is present, even when empty.
+        XElement? paragraphDefaultOwner = defaultProperties?.Element(WordprocessingNamespace + "pPrDefault");
+        DocxResolvedParagraphProperties paragraphDefaults = ReadParagraphProperties(
+            paragraphDefaultOwner?.Element(WordprocessingNamespace + "pPr"), runThemeColors);
 
         var paragraphStyles = new Dictionary<string, DocxStyle>(StringComparer.Ordinal);
         var characterStyles = new Dictionary<string, DocxStyle>(StringComparer.Ordinal);
@@ -99,8 +96,7 @@ internal sealed partial class DocxReader
         {
             RunThemeColors = runThemeColors,
             NumberingStyles = numberingStyles,
-            HasParagraphDefaultOwner = stylesXml.Root?.Element(WordprocessingNamespace + "docDefaults")?
-                .Element(WordprocessingNamespace + "pPrDefault")?.Element(WordprocessingNamespace + "pPr") is not null,
+            HasParagraphDefaultOwner = paragraphDefaultOwner is not null,
             DeclaredDefaultParagraphStyleId = defaultParagraphStyleIds.Count == 1 ? defaultParagraphStyleIds[0] : null,
             // Word supplies Normal when no paragraph default is declared.
             // This identity is separate from property inheritance.
