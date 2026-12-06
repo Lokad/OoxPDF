@@ -93,13 +93,13 @@ internal static partial class DocxMathNaryTests
 
     public static void MathFontNaryStackedLimitsKeepIndependentResourcesAndCompleteFallback()
     {
-        foreach (int point in new[] { 0x2211, 0x220F })
+        foreach (int point in new[] { 0x220F, 0x2210, 0x2211, 0x22C0, 0x22C1, 0x22C2, 0x22C3, 0x2A00, 0x2A01, 0x2A02 })
         {
             var font = OpenTypeFont.Load(FontBytes(point));
             var parent = new PdfFontResource("Operator", PdfEmbeddedFont.CreateForGlyphMappings(font,
                 new[] { ((ushort)128, point) }, CancellationToken.None));
             var text = new PdfFontResource("Children", PdfEmbeddedFont.Create(font, new[] { (int)'B', (int)'C' }, CancellationToken.None));
-            var nary = Nary(char.ConvertFromUtf32(point));
+            var nary = Nary(char.ConvertFromUtf32(point)) with { LimitLocationValue = null };
             var equation = Equation(nary);
             TestAssert.True(DocxMathLayout.TryGetRuns(equation, CancellationToken.None, out var sources) && sources.Count == 3 &&
                 sources[0].ScriptLevel == 0 && sources.Skip(1).All(s => s.ScriptLevel == 1) &&

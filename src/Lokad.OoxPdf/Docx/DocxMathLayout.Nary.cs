@@ -16,7 +16,7 @@ internal static partial class DocxMathLayout
     private static DocxMathNary? GetSupportedNary(DocxMathNode? node, DocxEquation equation, CancellationToken token) =>
         node is DocxMathNary
         { HasUnsupportedProperties: false, LimitLocationValue: null or "undOvr" or "subSup" } nary &&
-        (nary.Character is "\u2211" or "\u220F" || IsSupportedIntegral(nary.Character)) &&
+        (IsSupportedLargeOperator(nary.Character) || IsSupportedIntegral(nary.Character)) &&
         NaryLimitLocation(equation, nary) is "undOvr" or "subSup" &&
         (nary.SubscriptHiddenValue != true || SupportsHiddenNaryArgument(nary.Subscript,
             nary.SuperscriptHiddenValue == true ? nary.Body : nary.Superscript, token)) &&
@@ -27,6 +27,10 @@ internal static partial class DocxMathLayout
         nary.LimitLocationValue ?? (IsSupportedIntegral(nary.Character)
             ? equation.LimitSettings.UnsupportedIntegral ? null : equation.LimitSettings.IntegralValue ?? "subSup"
             : equation.LimitSettings.UnsupportedNary ? null : equation.LimitSettings.NaryValue ?? "undOvr");
+
+    private static bool IsSupportedLargeOperator(string? character) =>
+        character is "\u220F" or "\u2210" or "\u2211" or "\u22C0" or "\u22C1" or "\u22C2" or "\u22C3" or
+            "\u2A00" or "\u2A01" or "\u2A02";
 
     // Admission and document-default ownership use the same bounded family.
     private static bool IsSupportedIntegral(string? character) =>
