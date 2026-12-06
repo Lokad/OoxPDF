@@ -411,7 +411,7 @@ internal sealed partial class PptxRenderer
                         paragraphStyle.Alignment == TextAlignment.Left &&
                         paragraphStyle.TabStops.Count == 0 &&
                         frame.Orientation == PptxTextOrientation.Horizontal &&
-                        Math.Abs(frame.TextRotationDegrees) <= PptxTextMetricRules.CoordinateTolerance &&
+                        Math.Abs(frame.TypographyRotationDegrees) <= PptxTextMetricRules.CoordinateTolerance &&
                         frame.ColumnCount == 1 && !frame.TableRowIndex.HasValue &&
                         frame.BodyProperties.AutofitMode != PptxTextAutofitMode.Normal;
                     if (useNumberingLabelLayout)

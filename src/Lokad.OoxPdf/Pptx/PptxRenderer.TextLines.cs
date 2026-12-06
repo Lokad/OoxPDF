@@ -326,7 +326,7 @@ internal sealed partial class PptxRenderer
         return paragraph.Style.Alignment == TextAlignment.Distributed &&
             paragraph.Bullet.Kind == PptxParagraphBulletKind.None && paragraph.Style.TabStops.Count == 0 &&
             !paragraph.HasManualLineBreak && frame.Orientation == PptxTextOrientation.Horizontal &&
-            Math.Abs(frame.TextRotationDegrees) <= PptxTextMetricRules.CoordinateTolerance &&
+            Math.Abs(frame.TypographyRotationDegrees) <= PptxTextMetricRules.CoordinateTolerance &&
             !frame.TableRowIndex.HasValue &&
             frame.ColumnCount == 1 && frame.BodyProperties.AutofitMode == PptxTextAutofitMode.None &&
             frame.BodyProperties.WrapMode == PptxTextWrapMode.None &&

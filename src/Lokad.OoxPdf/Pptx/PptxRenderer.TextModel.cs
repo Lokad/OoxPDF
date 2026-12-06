@@ -289,6 +289,8 @@ internal sealed partial class PptxRenderer
         // In the native direct-rectangle probes, horizontal reflection leaves
         // the text in place and vertical reflection turns its whole block.
         bool useVerticalFlipOnly = usesOrdinaryRectangle && horizontalFlip;
+        // The paint rule does not qualify typography in additional frames.
+        double? typographyRotationOverride = useVerticalFlipOnly ? DefaultShapeTextRotationDegrees(bounds.Value) : null;
         double transformRotation = DefaultShapeTextRotationDegrees(bounds.Value, useVerticalFlipOnly) + bodyRotation;
         if (bodyProperties.Upright)
         {
@@ -370,7 +372,7 @@ internal sealed partial class PptxRenderer
             ? []
             : BuildParagraphModels(shape, textBody, inheritedPlaceholders, placeholderSources, theme, colorMap,
                 slideNumber, bodyProperties, shapeFontPaint, default,
-                disableZeroKerning: UsesNoWrapZeroKerning(bodyProperties, textRotationDegrees),
+                disableZeroKerning: UsesNoWrapZeroKerning(bodyProperties, typographyRotationOverride ?? textRotationDegrees),
                 defaultTextStyle: document.DefaultTextStyle);
         fontResolver ??= new PresentationFontResolver(await WindowsFontResolver.CreateAsync(cancellationToken).ConfigureAwait(false), cancellationToken);
         // Vertical middle/bottom anchors resolve from laid-out actuals below (the estimate
@@ -421,7 +423,10 @@ internal sealed partial class PptxRenderer
             verticalOffset,
             orientation,
             shapeFontPaint,
-            paragraphs);
+            paragraphs)
+        {
+            TypographyRotationOverride = typographyRotationOverride
+        };
 
         XElement? BuildEffectiveInheritedTextBody()
         {
@@ -710,7 +715,7 @@ internal sealed partial class PptxRenderer
         long slideNumber)
     {
         double compatibleDefaultLineSpacingFactor = ResolveCompatibleDefaultLineSpacingFactor(frameModel.BodyProperties);
-        bool disableZeroKerning = UsesNoWrapZeroKerning(frameModel.BodyProperties, frameModel.TextRotationDegrees);
+        bool disableZeroKerning = UsesNoWrapZeroKerning(frameModel.BodyProperties, frameModel.TypographyRotationDegrees);
         var paragraphs = new List<PptxTextParagraphModel>();
         foreach (PptxSceneTextParagraph sceneParagraph in sceneParagraphs)
         {

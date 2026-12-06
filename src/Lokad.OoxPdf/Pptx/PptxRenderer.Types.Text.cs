@@ -240,7 +240,11 @@ internal sealed partial class PptxRenderer
         double VerticalOffset,
         PptxTextOrientation Orientation,
         (RgbColor Color, double Alpha)? ShapeFontPaint,
-        IReadOnlyList<PptxTextParagraphModel> Paragraphs);
+        IReadOnlyList<PptxTextParagraphModel> Paragraphs)
+    {
+        public double? TypographyRotationOverride { get; init; }
+        public double TypographyRotationDegrees => TypographyRotationOverride ?? TextRotationDegrees;
+    }
 
     internal sealed record PptxTableCellTextFrame(
         XElement TextBody,

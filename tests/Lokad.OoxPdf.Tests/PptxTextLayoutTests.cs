@@ -2703,6 +2703,7 @@ internal static class PptxTextLayoutTests
             ("wrap=\"none\" numCol=\"2\"", "<a:noAutofit/>", "", "l", ""),
             ("wrap=\"none\" vert=\"vert270\"", "<a:noAutofit/>", "", "l", ""),
             ("wrap=\"none\"", "<a:noAutofit/>", "rot=\"900000\"", "l", ""),
+            ("wrap=\"none\"", "<a:noAutofit/>", "flipH=\"1\"", "l", ""),
             ("wrap=\"none\"", "<a:noAutofit/>", "", "ctr", ""),
             ("wrap=\"none\"", "<a:noAutofit/>", "", "r", ""),
             ("wrap=\"none\"", "<a:noAutofit/>", "", "just", ""),
@@ -2712,6 +2713,13 @@ internal static class PptxTextLayoutTests
             byte[] zero = RenderNoWrapKerningPdf(NoWrapKerningParagraph("0", alignment: alignment, bullet: bullet), body, autofit, shape);
             byte[] active = RenderNoWrapKerningPdf(NoWrapKerningParagraph("1", alignment: alignment, bullet: bullet), body, autofit, shape);
             TestAssert.True(zero.SequenceEqual(active), $"Excluded frame must preserve active zero fallback: {body}/{autofit}/{shape}/{alignment}/{bullet}.");
+        }
+
+        foreach (string shape in new[] { "rot=\"10800000\" flipH=\"1\"", "flipH=\"1\" flipV=\"1\"" })
+        {
+            byte[] zero = RenderNoWrapKerningPdf(NoWrapKerningParagraph("0"), shape: shape);
+            byte[] disabled = RenderNoWrapKerningPdf(NoWrapKerningParagraph("10000"), shape: shape);
+            TestAssert.True(zero.SequenceEqual(disabled), $"The previously admitted frame must keep its zero-kerning rule: {shape}.");
         }
     }
 
