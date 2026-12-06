@@ -461,10 +461,15 @@ internal sealed partial class PptxRenderer
             }
         }
 
-        bool allowsHorizontalOverflow = tableFrame.AllowsHorizontalOverflow &&
-            baseBodyProperties.Orientation == PptxTextOrientation.Horizontal &&
-            baseBodyProperties.RotationDegrees.GetValueOrDefault() == 0d &&
-            baseBodyProperties.ColumnCount == 1 && TextBodyAllowsWrapping(baseBodyProperties);
+        bool horizontalCell = baseBodyProperties.Orientation == PptxTextOrientation.Horizontal &&
+            baseBodyProperties.RotationDegrees.GetValueOrDefault() == 0d;
+        // PowerPoint lays ordinary table-cell text out at the full cell width.
+        // Keep the authored column spelling available to source inspection.
+        if (horizontalCell && baseBodyProperties.ColumnCount != 1)
+            baseBodyProperties = baseBodyProperties with { ColumnCount = 1 };
+
+        bool allowsHorizontalOverflow = tableFrame.AllowsHorizontalOverflow && horizontalCell &&
+            TextBodyAllowsWrapping(baseBodyProperties);
         PptxTextBodyProperties bodyProperties = baseBodyProperties with
         {
             Insets = tableFrame.Insets,

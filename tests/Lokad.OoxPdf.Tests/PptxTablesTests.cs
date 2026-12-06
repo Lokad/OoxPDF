@@ -273,6 +273,37 @@ internal static class PptxTablesTests
         }
     }
 
+    public static void PptxHorizontalTableCellColumnsShareFullWidthAndRowGrowth()
+    {
+        const string firstLabel = "Cell start";
+        const string secondLabel = "Cell end";
+        const string nextLabel = "Next row";
+        string before = MergedRowTestRow(24, MergedRowTestCell(["Header"], 18), MergedRowTestCell([], 18));
+        string after = MergedRowTestRow(24, MergedRowTestCell([nextLabel], 18), MergedRowTestCell([], 18));
+        string cell = MergedRowTestCell([firstLabel, secondLabel], 18);
+        PdfPage control = Render(cell);
+
+        foreach (string columns in new[] { "1", "2", "0", "-1" })
+        {
+            string authored = cell.Replace("""<a:bodyPr wrap="square"/>""",
+                $"""<a:bodyPr wrap="square" numCol="{columns}" spcCol="152400"/>""", StringComparison.Ordinal);
+            PdfPage page = Render(authored);
+            TestAssert.Equal(control.Content, page.Content);
+            var first = PortableRenderingTests.ReadPaintedSourceLabel(page, firstLabel);
+            var second = PortableRenderingTests.ReadPaintedSourceLabel(page, secondLabel);
+            var next = PortableRenderingTests.ReadPaintedSourceLabel(page, nextLabel);
+            TestAssert.Equal(firstLabel.Count(c => c != ' '), first.Count);
+            TestAssert.Equal(secondLabel.Count(c => c != ' '), second.Count);
+            TestAssert.Equal(first[0].Origin.X, second[0].Origin.X);
+            TestAssert.Equal(first[0].Origin.X, next[0].Origin.X);
+            TestAssert.True(first[0].Origin.Y - second[0].Origin.Y >= 18d && second[0].Origin.Y - next[0].Origin.Y >= 18d,
+                "The full-width cell grows for both source lines before the next row paints.");
+        }
+
+        PdfPage Render(string sourceCell) => RenderMergedRowTestTable(72, 72,
+            before + MergedRowTestRow(24, sourceCell, MergedRowTestCell([], 18)) + after, null);
+    }
+
     public static void PptxTableCellWritingDirectionOwnsVisibleLabel()
     {
         PdfPage cellDirections = RenderMergedRowTestTable(72, 410,
