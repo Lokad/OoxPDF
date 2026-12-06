@@ -1278,12 +1278,34 @@ internal static partial class DocxHeaderFooterTests
         var sideFrame = PortableRenderingTests.ReadPaintedSourceLabel(side, frameLabel);
         TestAssert.True(sideFrame.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(blockedHeight, frameLabel)),
             "Changing the wrapping policy keeps the authored position of the frame.");
-        TestAssert.Equal(ordinary.Content, Render(5160, "notBeside").Content);
+        var partial = Render(5160, "notBeside");
+        var partialAnchor = PortableRenderingTests.ReadPaintedSourceLabel(partial, footerLabel);
+        TestAssert.Equal(anchor.Count, partialAnchor.Count);
+        for (int i = 0; i < anchor.Count; i++)
+            TestAssert.True(Math.Abs(partialAnchor[i].Ink.Y - anchor[i].Ink.Y - 24d) < .02d,
+                "A frame entering from above clears to the first earlier complete footer slot.");
+        foreach (var (label, control) in new[] { (frameLabel, Render(5160, "none")), (bodyLabel, ordinary) })
+            TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(control, label)
+                .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(partial, label)),
+                "Clearing the anchor preserves the independently placed frame and clear body ink.");
+
+        TestAssert.Equal(ordinary.Content, Render(5400, "notBeside").Content);
+        TestAssert.Equal(ordinary.Content, Render(5160, "notBeside", fixedBottom: true).Content);
         TestAssert.Equal(ordinary.Content, Render(4800, "around").Content);
         TestAssert.Equal(ordinary.Content, Render(5480, "tight").Content);
         TestAssert.Equal(ordinary.Content, Render(5900, "none").Content);
 
-        PdfPage Render(int pageY, string? wrap, int offset = 2400, int width = 1700)
+        var ordinaryAtBodyEnd = RenderPages(0, null, 2400, 1700, fixedBottom: false, bodyLineCount: 18);
+        var partialAtBodyEnd = RenderPages(5160, "notBeside", 2400, 1700, fixedBottom: false, bodyLineCount: 18);
+        TestAssert.Equal(1, ordinaryAtBodyEnd.Length);
+        TestAssert.Equal(2, partialAtBodyEnd.Length);
+        _ = PortableRenderingTests.ReadPaintedSourceLabel(ordinaryAtBodyEnd[0], bodyLabel);
+        _ = PortableRenderingTests.ReadPaintedSourceLabel(partialAtBodyEnd[1], bodyLabel);
+
+        PdfPage Render(int pageY, string? wrap, int offset = 2400, int width = 1700, bool fixedBottom = false) =>
+            RenderPages(pageY, wrap, offset, width, fixedBottom, bodyLineCount: 1).Single();
+
+        PdfPage[] RenderPages(int pageY, string? wrap, int offset, int width, bool fixedBottom, int bodyLineCount)
         {
             var w = OoxNamespaces.WordprocessingNamespace;
             var r = OoxNamespaces.RelationshipsNamespace;
@@ -1302,10 +1324,10 @@ internal static partial class DocxHeaderFooterTests
                     """,
                 ["word/document.xml"] = $$"""
                     <w:document xmlns:w="{{w}}" xmlns:r="{{r}}"><w:body>
-                      {{Paragraph(bodyLabel)}}
+                      {{string.Concat(Enumerable.Repeat(Paragraph("Body filler"), bodyLineCount - 1))}}{{Paragraph(bodyLabel)}}
                       <w:sectPr><w:footerReference w:type="default" r:id="footer"/>
                         <w:pgSz w:w="6000" w:h="6000"/>
-                        <w:pgMar w:top="600" w:bottom="960" w:left="600" w:right="600" w:footer="480"/>
+                        <w:pgMar w:top="600" w:bottom="{{(fixedBottom ? -960 : 960)}}" w:left="600" w:right="600" w:footer="480"/>
                       </w:sectPr>
                     </w:body></w:document>
                     """,
@@ -1314,7 +1336,7 @@ internal static partial class DocxHeaderFooterTests
                     """
             });
             return renderer.RenderPagesAsync(DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final), null, default)
-                .ToBlockingEnumerable().Single();
+                .ToBlockingEnumerable().ToArray();
         }
 
         static string Paragraph(string label, string frame = "") => $"""

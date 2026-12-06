@@ -908,10 +908,25 @@ internal sealed partial class DocxLayoutEngine
                 (line.X + line.Width <= placed.Viewport.X || line.X >= placed.Viewport.X + placed.Viewport.Width);
             if (!separateSlot)
             {
-                // Both Word exports clear a blocked coincident slot below the frame.
-                // A partially intersecting slot can move up instead.
-                if (Math.Abs(frameTop - top) > 0.000001d || frameBottom - height < 0d) return null;
-                line = line.Translate(0d, frameBottom - top);
+                if (Math.Abs(frameTop - top) <= 0.000001d)
+                {
+                    if (frameBottom - height < 0d) return null;
+                    line = line.Translate(0d, frameBottom - top);
+                }
+                else
+                {
+                    // A one-line notBeside frame entering the ordinary slot from above
+                    // keeps the anchor on the first complete earlier slot of the same pitch.
+                    if (frame.WrapKind != DocxFloatingWrapKind.TopAndBottom || frameTop < top ||
+                        frameBottom <= top - height || Math.Abs(placed.Viewport.Height - height) > 0.000001d)
+                        return null;
+                    double anchorTop = top + Math.Ceiling((frameTop + height - top) / height) * height;
+                    if (anchorTop > page.Height - page.MarginTop ||
+                        (page.HasFixedBottomMargin && anchorTop > page.MarginBottom))
+                        return null;
+                    line = line.Translate(0d, anchorTop - top);
+                    top = anchorTop;
+                }
             }
 
             return flow with { BodyFooterContentTop = top, TextLines = [line with { SourceParagraphIndex = 1 }, placed.Line] };
