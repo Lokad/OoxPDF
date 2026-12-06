@@ -3473,6 +3473,98 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxHeaderMarginPictureUsesDisplacedBodyEdges()
+    {
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace r = OoxNamespaces.RelationshipsNamespace;
+        var donor = ReadParts(CreateDocument());
+        XElement document = XElement.Parse(System.Text.Encoding.UTF8.GetString(donor["word/document.xml"]));
+        XElement headerParagraph = document.Descendants(w + "p").Single();
+        headerParagraph.ReplaceWith(Line("Body"));
+        headerParagraph.AddFirst(Line("Header").Element(w + "pPr")!);
+        headerParagraph.Add(Line("Header").Element(w + "r")!);
+        XElement anchor = headerParagraph.Descendants(wp + "anchor").Single();
+        anchor.SetAttributeValue("behindDoc", "1");
+        anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapNone"));
+        anchor.Element(wp + "positionH")!.ReplaceWith(new XElement(wp + "positionH",
+            new XAttribute("relativeFrom", "page"), new XElement(wp + "posOffset", 300 * 12700)));
+        var header = new XElement(w + "hdr", document.Attributes(), headerParagraph);
+        var footer = new XElement(w + "ftr", Line("FOOTER", 4560));
+        XElement section = document.Descendants(w + "sectPr").Single();
+        XElement margins = section.Element(w + "pgMar")!;
+        margins.SetAttributeValue(w + "top", 400);
+        margins.SetAttributeValue(w + "bottom", 400);
+        section.AddFirst(new XElement(w + "headerReference", new XAttribute(w + "type", "default"),
+            new XAttribute(r + "id", "rIdHeader1")));
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var view in Views())
+        {
+            // At 36 pt from its edge, each 12 pt static line displaces the
+            // nominal body boundary by 28 pt. Letter's extent stays 792 pt.
+            PdfPage centerPlain = Paint(view, "margin", "center", 0, 0);
+            PdfPage centerHeader = Paint(view, "margin", "center", 36, 0);
+            PdfPage centerBoth = Paint(view, "margin", "center", 36, 36);
+            PdfPage bottomBoth = Paint(view, "margin", "bottom", 36, 36, 60);
+            PdfPage paperBoth = Paint(view, "page", "bottom", 36, 36, 60);
+            PdfPage paperPlain = Paint(view, "page", "bottom", 0, 0, 60);
+            PdfPage fixedBottom = Paint(view, "margin", "bottom", 36, 36, 60, fixedBottom: true);
+            TestAssert.Equal(391d, PaintedFrame(centerPlain)[3]);
+            TestAssert.Equal(377d, PaintedFrame(centerHeader)[3]);
+            TestAssert.Equal(391d, PaintedFrame(centerBoth)[3]);
+            TestAssert.True(PaintedFrame(bottomBoth).SequenceEqual(new double[] { 40, 60, 300, 48 }),
+                "The bottom-aligned image clears the displaced footer without resizing.");
+            TestAssert.True(PaintedFrame(paperBoth).SequenceEqual(new double[] { 40, 60, 300, 0 }),
+                "Page alignment stays attached to the physical paper edge.");
+            TestAssert.True(PaintedFrame(paperPlain).SequenceEqual(PaintedFrame(paperBoth)),
+                "Static story height does not affect a page-relative anchor.");
+            TestAssert.True(PaintedFrame(fixedBottom).SequenceEqual(new double[] { 40, 60, 300, 20 }),
+                "The signed fixed bottom margin keeps its original anchor edge.");
+            TestAssert.Equal(TextPaint(paperBoth), TextPaint(bottomBoth));
+        }
+
+        static string TextPaint(PdfPage page) => string.Join("\n",
+            Regex.Matches(page.Content, @"\bBT\b[\s\S]*?\bET\b").Select(match => match.Value));
+
+        XElement Line(string label, int left = 0) => new(w + "p",
+            new XElement(w + "pPr",
+                new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
+                    new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", "exact")),
+                new XElement(w + "ind", new XAttribute(w + "left", left))),
+            new XElement(w + "r", new XElement(w + "rPr", new XElement(w + "sz", new XAttribute(w + "val", 20))),
+                new XElement(w + "t", label)));
+
+        PdfPage Paint((OoxPdfDocxMarkupMode Mode, OoxPdfDocxMarkupGeometryMode Geometry) view, string relative, string align, int headerDistance, int footerDistance, int height = 10, bool fixedBottom = false)
+        {
+            margins.SetAttributeValue(w + "bottom", fixedBottom ? -400 : 400);
+            margins.SetAttributeValue(w + "header", headerDistance * 20);
+            margins.SetAttributeValue(w + "footer", footerDistance * 20);
+            anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 40 * 12700), new XAttribute("cy", height * 12700));
+            anchor.Element(wp + "positionV")!.ReplaceWith(new XElement(wp + "positionV",
+                new XAttribute("relativeFrom", relative), new XElement(wp + "align", align)));
+            section.Elements(w + "footerReference").Remove();
+            if (footerDistance != 0)
+                section.AddFirst(new XElement(w + "footerReference", new XAttribute(w + "type", "default"),
+                    new XAttribute(r + "id", "rIdFooter1")));
+            var parts = ReadParts(TestFixtures.WriteDocxHeaderImage(document.ToString(SaveOptions.DisableFormatting),
+                header.ToString(SaveOptions.DisableFormatting), donor["word/media/image1.png"]));
+            if (footerDistance != 0)
+            {
+                XElement relationships = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["word/_rels/document.xml.rels"]));
+                relationships.Add(new XElement(relationships.Name.Namespace + "Relationship",
+                    new XAttribute("Id", "rIdFooter1"), new XAttribute("Type", r.NamespaceName + "/footer"),
+                    new XAttribute("Target", "footer1.xml")));
+                parts["word/_rels/document.xml.rels"] = TestFixtures.Utf8(relationships.ToString(SaveOptions.DisableFormatting));
+                parts["word/footer1.xml"] = TestFixtures.Utf8(footer.ToString(SaveOptions.DisableFormatting));
+                XElement types = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["[Content_Types].xml"]));
+                types.Add(new XElement(types.Name.Namespace + "Override", new XAttribute("PartName", "/word/footer1.xml"),
+                    new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml")));
+                parts["[Content_Types].xml"] = TestFixtures.Utf8(types.ToString(SaveOptions.DisableFormatting));
+            }
+            return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, view.Mode, view.Geometry).Single();
+        }
+    }
+
     public static void DocxGlyphlessTablePicturesSurviveNestedCellsAndHeaders()
     {
         byte[] png = TestFixtures.CreateRgbPng(1, 1, [0, 255, 0]);

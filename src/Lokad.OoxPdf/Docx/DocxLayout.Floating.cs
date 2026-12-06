@@ -1004,7 +1004,8 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken,
         DocxStaticStoryLayoutResult? placedStory,
         IDocxTextMeasurer? unscaledTextMeasurer,
-        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations)
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
+        DocxAnchorReferenceFrame? headerMarginFrame)
     {
         Dictionary<DocxParagraphDrawingOwner, (DocxPlacedDrawingAnchor Anchor, DocxStaticAnchorY Frame, PdfRectangle Clip)>? cellAnchors = null;
         Dictionary<DocxDrawingTextSource, DocxDrawingTextFrame>? textFrames = null;
@@ -1078,7 +1079,7 @@ internal sealed partial class DocxLayoutEngine
                 cancellationToken: cancellationToken,
                 unscaledTextMeasurer: unscaledTextMeasurer,
                 mathEquations: mathEquations,
-                textFrame: textFrame) with { StaticAnchorY = anchorY, StaticCellClip = cellClip };
+                textFrame: textFrame, headerMarginFrame: headerMarginFrame) with { StaticAnchorY = anchorY, StaticCellClip = cellClip };
             yield return drawing.IsPageHeaderWrapRectangle ? placement with { PlacedX = null, PlacedTop = null } : placement;
         }
     }
@@ -1268,7 +1269,8 @@ internal sealed partial class DocxLayoutEngine
         DocxDrawingTextFrame? textFrame = null,
         DocxRelatedStoryLayout? measuredTextBox = null,
         DocxMeasuredCellAnchor? bodyCellAnchor = null,
-        DocxLayoutSourceBlockBounds? paragraphReferenceBounds = null)
+        DocxLayoutSourceBlockBounds? paragraphReferenceBounds = null,
+        DocxAnchorReferenceFrame? headerMarginFrame = null)
     {
         var simplePosition = drawing.SimplePositionPoints;
         // Paragraph-opening anchors also work when the body line uses the
@@ -1355,8 +1357,25 @@ internal sealed partial class DocxLayoutEngine
             var (_, topInset, _, bottomInset) = ResolveTextBoxContentInsets(drawing);
             extentHeight = legacyFrame.ContentHeight + topInset + bottomInset;
         }
-        DocxAnchorPlacement verticalPlacement = ResolveVerticalPlacement(verticalReference, extentHeight,
-            verticalAlign, verticalOffset);
+        DocxAnchorPlacement verticalPlacement;
+        if (headerMarginFrame is { } margin && anchorPage is not null &&
+            horizontalPlacement.Position is not null && extentHeight is > 0d and double pictureHeight &&
+            verticalRelativeFrom == "margin" && verticalAlign is "center" or "bottom" &&
+            drawing.WrapKind == DocxFloatingWrapKind.None &&
+            OoxBoolean.IsTrue(drawing.BehindDocumentValue) &&
+            drawing.TextBoxBodyElements.Count == 0 &&
+            drawing.Image is { } picture && IsUntransformedEmbeddedPicture(picture) &&
+            drawing.VerticalOffsetValue is null && drawing.VerticalOffsetFraction is null &&
+            ResolveVerticalPlacement(margin, pictureHeight, verticalAlign, null) is { Position: double alignedTop } aligned &&
+            alignedTop <= anchorPage.Height && alignedTop - pictureHeight >= 0d)
+        {
+            // The final header picture uses the already measured body edges,
+            // without contributing to the static flow used to find those edges.
+            verticalReference = margin;
+            verticalPlacement = aligned;
+        }
+        else
+            verticalPlacement = ResolveVerticalPlacement(verticalReference, extentHeight, verticalAlign, verticalOffset);
         double? placedX = horizontalPlacement.Position;
         double? placedTop = verticalPlacement.Position;
         bool shrinkCellBox = isSquareCellShapeAutoFit && drawing.TextBoxBackingFill is { Alpha: 1d } &&

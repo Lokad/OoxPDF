@@ -215,7 +215,23 @@ internal sealed partial class DocxLayoutEngine
                 StaticInlineTextBoxes = headerLayout.InlineTextBoxes.Concat(footerLayout.InlineTextBoxes).ToArray(),
                 StaticFooterFrameTop = footerLayout.PhysicalFooterFrameTop
             };
-            AddDrawings(pagesWithStaticText[pageIndex], pageIndex, true, headerDrawings, headerLayout);
+            DocxAnchorReferenceFrame? headerMarginFrame = null;
+            // A static drawing already owns a physical page, but margin anchors
+            // do not carry a paragraph owner. Keep table and other header owners
+            // on their existing placement until their bounds are qualified.
+            if (paragraphSpacingScale == 1d && headerDrawings.Drawings.Count > 0 &&
+                selectedHeader.BodyElements.Count > 0 &&
+                selectedHeader.BodyElements.All(element => element is DocxParagraphElement))
+            {
+                double headerDisplacement = page.BodyHeaderDisplacement(headerBottomCursors[pageIndex]);
+                double footerDisplacement = page.BodyFooterDisplacement(footerContentTop);
+                double bodyTop = page.Height - page.MarginTop - headerDisplacement;
+                double bodyBottom = page.MarginBottom + footerDisplacement;
+                if ((headerDisplacement > 0d || footerDisplacement > 0d) &&
+                    bodyTop <= page.Height && bodyBottom >= 0d && bodyTop > bodyBottom)
+                    headerMarginFrame = new(bodyTop, bodyBottom);
+            }
+            AddDrawings(pagesWithStaticText[pageIndex], pageIndex, true, headerDrawings, headerLayout, headerMarginFrame);
             AddDrawings(pagesWithStaticText[pageIndex], pageIndex, false, footerDrawings, footerLayout);
         }
 
@@ -230,9 +246,11 @@ internal sealed partial class DocxLayoutEngine
         return (pagesWithStaticText, drawings, headerContentBottomByPage, footerContentTopByPage);
 
         void AddDrawings(DocxLayoutPage page, int pageIndex, bool isHeader, DocxSelectedStaticDrawings selected,
-            DocxStaticStoryLayoutResult? placedStory) => drawings.AddRange(CreateStaticFloatingDrawingLayouts(
+            DocxStaticStoryLayoutResult? placedStory, DocxAnchorReferenceFrame? headerMarginFrame = null) =>
+            drawings.AddRange(CreateStaticFloatingDrawingLayouts(
                 selected, DocxStoryId.HeaderOrFooter(isHeader, selected.VariantType), page, pageIndex, pageCount,
-                textMeasurer, defaultTabStopPoints, paragraphSpacingScale, cancellationToken, placedStory, unscaledTextMeasurer, mathEquations));
+                textMeasurer, defaultTabStopPoints, paragraphSpacingScale, cancellationToken, placedStory, unscaledTextMeasurer, mathEquations,
+                headerMarginFrame));
     }
 
     private static DocxStaticStoryLayoutResult CreateStaticStoryLayout(
