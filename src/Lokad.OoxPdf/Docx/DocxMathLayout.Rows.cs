@@ -14,7 +14,8 @@ internal static partial class DocxMathLayout
         (DocxMathNode?)GetSupportedRadical(node) ?? (DocxMathNode?)GetSupportedDelimiter(node) ??
         (DocxMathNode?)GetSupportedNary(node, equation, token) ?? (DocxMathNode?)GetSupportedFunction(node) ??
         (DocxMathNode?)GetSupportedMatrix(node, token) ?? (DocxMathNode?)GetSupportedEquationArray(node) ??
-        (DocxMathNode?)GetSupportedBorderBox(node) ?? (DocxMathNode?)GetSupportedLimit(node, equation.Display) ?? node as DocxMathHiddenPhantom;
+        (DocxMathNode?)GetSupportedBorderBox(node) ?? (DocxMathNode?)GetSupportedLimit(node, equation.Display) ??
+        (DocxMathNode?)GetSupportedDecoration(node, equation.Display) ?? node as DocxMathHiddenPhantom;
 
     private static StructuredRow? GetStructuredRow(DocxEquation equation, CancellationToken token,
         StructuredArgumentKind kind = StructuredArgumentKind.Any)

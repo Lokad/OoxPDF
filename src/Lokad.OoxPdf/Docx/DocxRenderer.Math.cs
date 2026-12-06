@@ -434,14 +434,14 @@ internal sealed partial class DocxRenderer
                             }
                             foreach (int point in controlPoints)
                             {
-                                if (control is DocxMathDelimiter { GrowValue: false })
+                                if (control is DocxMathDecoration or DocxMathDelimiter { GrowValue: false })
                                 {
                                     ushort canonical = controlFont.MapCodePoint(point);
                                     if (canonical == 0) return false;
                                     if (!TryRegisterOperatorGlyph(face.Operators, canonical, point))
                                         unavailableControlFaces.Add(controlFont);
-                                    // A fixed delimiter registers only its authored
-                                    // glyph; a later growing control adds variants.
+                                    // A fixed mark registers its authored glyph.
+                                    // A later growing control adds its own variants.
                                     continue;
                                 }
                                 if (face.Characters.Contains(point)) continue;

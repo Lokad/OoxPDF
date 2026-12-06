@@ -85,6 +85,9 @@ internal static partial class DocxMathLayout
                 case DocxMathHiddenPhantom phantom:
                     pending.Push(phantom.Base);
                     break;
+                case DocxMathDecoration decoration:
+                    pending.Push(decoration.Base);
+                    break;
                 case DocxMathLimit limit:
                     pending.Push(limit.Label); pending.Push(limit.Base);
                     break;

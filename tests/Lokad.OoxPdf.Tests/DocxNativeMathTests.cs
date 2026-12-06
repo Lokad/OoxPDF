@@ -9,6 +9,57 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxNativeMathTests
 {
+    public static void DocxNativeDirectAccentsAndBarsKeepBaseStyleAndMarkMeaning()
+    {
+        const string marks = "\u0307\u0308\u20DB\u0302\u030C\u0303\u0306\u0301\u0300\u0305\u033F\u20D7";
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true),
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        foreach (bool wide in new[] { false, true })
+        {
+            var source = DocxInlineCompositionTests.ReadMutation("docx-omml-fraction-after", OoxPdfDocxMarkupMode.Final, false, false,
+                (xml, w, m) =>
+                {
+                    XElement Run(string text) => new(m + "r", new XElement(w + "rPr",
+                        new XElement(w + "sz", new XAttribute(w + "val", "24"))), new XElement(m + "t", text));
+                    XElement Decoration(string kind, string property, string value, string operand) =>
+                        new(m + kind, new XElement(m + (kind + "Pr"), new XElement(m + property, new XAttribute(m + "val", value))),
+                            new XElement(m + "e", Run(operand)));
+                    var row = marks.Select((mark, i) => Decoration("acc", "chr", mark.ToString(), wide && i == 0 ? "a+b" : "a"))
+                        .Append(Decoration("bar", "pos", "top", "AB")).Append(Decoration("bar", "pos", "bot", "x"));
+                    xml.Descendants(m + "oMath").Single().ReplaceNodes(row.SelectMany(decoration => new[] { decoration, Run(" ") }));
+                });
+            var equation = source.Paragraphs.SelectMany(p => p.Equations).Single();
+            TestAssert.Equal(!wide, DocxMathLayout.TryGetRuns(equation, default, out var runs));
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var page = renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single();
+            var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false, honorActualText: true,
+                fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
+                .Where(g => !string.IsNullOrWhiteSpace(g.Text)).ToArray();
+            if (wide)
+            {
+                TestAssert.Equal(0, shows.Length);
+                TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_UNSUPPORTED_EQUATION"),
+                    "A wide accent still takes the complete equation fallback.");
+                continue;
+            }
+            TestAssert.True(runs.SelectMany(run => run.ControlOwners).OfType<DocxMathDecoration>().Count() == 14,
+                "Each authored accent and rule retains its control owner during glyph discovery.");
+            TestAssert.Equal(string.Concat(marks.Select(mark => "𝑎" + mark)) + "𝐴𝐵𝑥", string.Concat(shows.Select(g => g.Text)));
+            for (int i = 0; i < marks.Length; i++)
+                TestAssert.True(shows[2 * i].Size == 12d && shows[2 * i + 1].Size < shows[2 * i].Size &&
+                    shows[2 * i + 1].Y > shows[2 * i].Y, "The compact mark sits above its unchanged italic basis.");
+            var rules = System.Text.RegularExpressions.Regex.Matches(page.Content, @"[\d.\-]+ ([\d.\-]+) [\d.\-]+ ([\d.\-]+) re f");
+            TestAssert.Equal(2, rules.Count);
+            TestAssert.True(Read(rules[0], 1) > shows[^3].Y && Read(rules[1], 1) + Read(rules[1], 2) < shows[^1].Y,
+                "The two independent rules enclose the top and bottom sides without displacing their bases.");
+            TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_EQUATION") &&
+                diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"), "The complete supported display paints.");
+        }
+
+        static double Read(System.Text.RegularExpressions.Match match, int group) =>
+            double.Parse(match.Groups[group].Value, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     public static void DocxNativeLiteralLimitsKeepCompleteFunctionRowAndOwnedTiers()
     {
         var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true),

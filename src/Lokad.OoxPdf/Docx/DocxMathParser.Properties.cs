@@ -210,6 +210,31 @@ internal static partial class DocxMathParser
     private static bool HasOnlyWhitespaceText(XElement element) =>
         string.IsNullOrWhiteSpace(string.Concat(element.Nodes().OfType<XText>().Select(t => t.Value)));
 
+    private static DocxMathDecoration ReadDecoration(XElement element, DocxMathRow basis,
+        Func<XElement, string, DocxTextRun> readRun, CancellationToken token)
+    {
+        bool accent = element.Name == MathNamespace + "acc";
+        XName valueName = MathNamespace + (accent ? "chr" : "pos");
+        bool valid = ReadPropertyOwner(element, accent ? "accPr" : "barPr", out XElement? owner, out XElement[] children);
+        foreach (var property in children)
+        {
+            token.ThrowIfCancellationRequested();
+            valid &= property.Name == MathNamespace + "ctrlPr" ? HasKnownControl(property) :
+                property.Name == valueName && HasKnownValueProperty(property);
+        }
+        XElement argument = element.Element(MathNamespace + "e")!;
+        valid &= argument.Attributes().All(a => a.IsNamespaceDeclaration) && HasOnlyWhitespaceText(argument);
+        string? value = (string?)owner?.Element(valueName)?.Attribute(MathNamespace + "val");
+        int? mark = accent && value is not null && Rune.TryGetRuneAt(value, 0, out var rune) &&
+            rune.Utf16SequenceLength == value.Length ? rune.Value : null;
+        var type = accent ? DocxMathDecorationKind.Accent : value == "bot" ? DocxMathDecorationKind.Underbar : DocxMathDecorationKind.Overbar;
+        valid &= accent ? mark is not null : value is "top" or "bot";
+        var control = owner?.Element(MathNamespace + "ctrlPr");
+        DocxTextRun? text = control is null ? null : readRun(control, string.Empty);
+        return new(basis, type, mark)
+        { HasUnsupportedProperties = !valid, ControlText = text, ControlFontFamily = text is null ? null : ControlFontFamily(control, text) };
+    }
+
     private static string? ControlFontFamily(XElement? control, DocxTextRun text) =>
         control?.Element(WordprocessingNamespace + "rPr") is { } properties &&
         (properties.Element(WordprocessingNamespace + "rFonts") is not null ||

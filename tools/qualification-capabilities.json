@@ -12691,6 +12691,7 @@
     "DocxNativeAuthoredRoot"
   ],
   "docx-explicit-math-controls": [
+    "=DocxNativeDirectAccentsAndBarsKeepBaseStyleAndMarkMeaning",
     "=DocxNativeLiteralLimitsKeepCompleteFunctionRowAndOwnedTiers",
     "DocxInlineCompositionControlRevisions",
     "PortableRenderingControlRevisions",
