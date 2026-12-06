@@ -37,6 +37,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   double-struck, sans-serif and monospace when the math font has the glyphs.
   Display equations can center literal upper and lower limits, including a
   lower limit attached to a function name. Placement uses font math metrics.
+  In ordinary single-column body flow, an overwide row of supported display
+  operators can wrap between complete groups at authored em spaces. The
+  continuation geometry is approximate.
 - `DOCX_CLIPPED_BODY_TABLE_ROW` reports text placed below the page in an
   unsplit body row. It also reports fully lost embedded text glyphs and
   ordinary inline raster pictures past a horizontal page edge in complete,
@@ -80,6 +83,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   In eligible automatic-spacing lines, the line reserves space for the offset
   of a directly raised or lowered picture.
   Exact-spacing lines and transformed pictures use their existing placement.
+  Plain wrapped foreground pictures with page-relative offsets can fit within
+  the physical page at unit print scale.
 - `PAGE`, `NUMPAGES` and supported note counters update. `PAGE` follows eligible
   section starts and restarts. `NUMPAGES` counts physical pages, including parity
   fillers. Decimal, dashed decimal and supported Roman and repeated-letter kinds
@@ -117,10 +122,10 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 | Pictures and shapes | Supported source crops, signed stretch and outset, masked fills, solid backing, theme paint and outer shadows. Stretched group picture fills paint when the group and shape share a frame and texture orientation. | Distinct group picture frames, group tiles, mixed-alpha gradients, unsupported referenced paints and most unsupported picture recoloring use fallbacks. Supported diagonal shape patterns with two fully transparent colors leave the underlying content visible. Other diagonal shape patterns use opaque paint. PowerPoint parity for pattern opacity remains unverified. |
 | Charts | Cached bar, column, line, area, pie, doughnut, scatter, bubble and radar series, with supported axes, labels, legends and styles | Automatic scales, point colors, dense and manual charts, rich label wrapping and exact Office geometry are approximate. Stock, surface and 3D charts are unsupported. |
 
-A text-free vector shape turning a quarter turn within one nonuniform group
-uses the scale of its turned axes for both paint and its link. In nested
-nonuniform groups, combined scale and rotation can displace the painted shape
-and its link bounds.
+Within one nonuniform group, supported text-free vector shapes and their links
+use the turned scale axes for local angles in [45°, 135°) and [225°, 315°).
+In nested nonuniform groups, combined scale and rotation can displace the
+painted shape and its link bounds.
 
 - A usable inherited placeholder frame can place a picture or shape with no local
   frame. Ordinary rectangular placeholders can inherit horizontal text-block
