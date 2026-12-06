@@ -382,6 +382,7 @@ internal sealed partial class DocxReader
         cancellationToken.ThrowIfCancellationRequested();
         Dictionary<XElement, int>? paragraphIndexes = null;
         Dictionary<XElement, int>? blockIndexes = null;
+        HashSet<XElement>? fieldDrawings = null;
         var drawings = new List<DocxFloatingDrawing>();
         var owners = EnumerateDrawingPayload(source, WordprocessingDrawingNamespace + "anchor", cancellationToken,
             framedPictures is null ? null : framedPictures.ContainsKey);
@@ -404,7 +405,7 @@ internal sealed partial class DocxReader
                 drawings.Add(framedPicture with { SourceParagraphIndex = paragraphIndex, SourceBlockIndex = sourceBlockIndex });
                 continue;
             }
-            drawings.Add(ReadFloatingDrawing(
+            var drawing = ReadFloatingDrawing(
                 anchor,
                 package,
                 relationships,
@@ -416,7 +417,19 @@ internal sealed partial class DocxReader
                 floatingBlocks?.TryGetValue(anchor, out int blockIndex) == true ? blockIndex : null,
                 FindInheritedRevision(anchor, markupMode),
                 markupMode,
-                cancellationToken, sourcePartName));
+                cancellationToken, sourcePartName);
+            if (drawing.IsBodyOwnerWrapRectangle && anchor.Parent is { Parent: { } run } carrier)
+            {
+                if (IsHiddenMainStoryDrawingRun(run, styles)) continue;
+                if (fieldDrawings is null)
+                {
+                    fieldDrawings = new(ReferenceEqualityComparer.Instance);
+                    if (run.Parent?.Parent is { } body)
+                        ReadComplexFieldFlow(body, markupMode, cancellationToken, child => fieldDrawings.Add(child));
+                }
+                if (fieldDrawings.Contains(carrier)) continue;
+            }
+            drawings.Add(drawing);
         }
 
         return drawings;
@@ -540,6 +553,14 @@ internal sealed partial class DocxReader
             long.TryParse(attribute.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long value) && value == 0;
     }
 
+    private static bool IsHiddenMainStoryDrawingRun(XElement run, DocxStyleSet styles)
+    {
+        XNamespace w = WordprocessingNamespace;
+        string? paragraphStyle = ReadEffectiveParagraphStyleId(run.Parent?.Element(w + "pPr"), styles);
+        return ResolveRunProperties(run.Element(w + "rPr"), paragraphStyle, ReadCharacterStyleId(run),
+            styles, null, out _).Hidden == true;
+    }
+
     private static string? ReadAnchorReferenceToken(XElement? position) =>
         OoxXml.TrimXmlToken((string?)position?.Attribute("relativeFrom"));
 
@@ -577,7 +598,7 @@ internal sealed partial class DocxReader
         XElement? textBoxContent = EnumerateDrawingOwnedElements(anchor, WordprocessingNamespace + "txbxContent", cancellationToken)
             .FirstOrDefault();
         XElement? headerRectangle = documentSettings?.CompatibilityMode == 15 ? ReadPageHeaderWrapRectangle(anchor) : null;
-        XElement? bodyRectangle = ReadBodyWrapRectangle(anchor, out bool fixedBodyRectangle);
+        XElement? bodyRectangle = ReadBodyWrapRectangle(anchor, out var bodyRectangleFrame);
         XElement? backingBlip = ReadTextBoxBackingBlip(textBoxContent);
         string? relationshipId = ReadDrawingImageRelationshipId(anchor, cancellationToken, backingBlip);
         DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, styles.RunThemeColors, revision, cancellationToken, backingBlip);
@@ -639,8 +660,9 @@ internal sealed partial class DocxReader
             HasFixedTextBoxFlowClip = wrapKind == DocxFloatingWrapKind.None &&
                 HasFixedTextBoxFlowClip(textBoxContent, textBoxBodyProperties),
             IsPageHeaderWrapRectangle = headerRectangle is not null,
-            IsBodyWrapRectangle = bodyRectangle is not null && !fixedBodyRectangle,
-            IsFixedBodyWrapRectangle = bodyRectangle is not null && fixedBodyRectangle,
+            IsBodyWrapRectangle = bodyRectangle is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraph,
+            IsBodyOwnerWrapRectangle = bodyRectangle is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraphOwner,
+            IsFixedBodyWrapRectangle = bodyRectangle is not null && bodyRectangleFrame == WrapRectangleFrame.FixedBody,
             TextBoxBackingFill = (headerRectangle ?? bodyRectangle) is { } rectangle
                 ? ReadRectangularDrawingBacking(rectangle, styles.RunThemeColors)
                 : ReadTextBoxBacking(textBoxContent, styles.RunThemeColors),
@@ -659,14 +681,21 @@ internal sealed partial class DocxReader
     // A direct, untransformed rectangle can share one physical paint path.
     // Header rectangles may carry an empty textbox; body wrapping keeps that
     // payload on its existing textbox path.
-    private enum WrapRectangleFrame { Header, BodyParagraph, FixedBody }
+    private enum WrapRectangleFrame { Header, BodyParagraph, BodyParagraphOwner, FixedBody }
 
     private static XElement? ReadPageHeaderWrapRectangle(XElement anchor) => ReadPlainWrapRectangle(anchor, WrapRectangleFrame.Header);
 
-    private static XElement? ReadBodyWrapRectangle(XElement anchor, out bool fixedOffsets)
+    private static XElement? ReadBodyWrapRectangle(XElement anchor, out WrapRectangleFrame frame)
     {
-        fixedOffsets = ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionV")) is "page" or "margin";
-        return ReadPlainWrapRectangle(anchor, fixedOffsets ? WrapRectangleFrame.FixedBody : WrapRectangleFrame.BodyParagraph);
+        XNamespace wp = WordprocessingDrawingNamespace;
+        frame = ReadAnchorReferenceToken(anchor.Element(wp + "positionV")) switch
+        {
+            "page" or "margin" => WrapRectangleFrame.FixedBody,
+            "paragraph" when ReadAnchorReferenceToken(anchor.Element(wp + "positionH")) == "margin" =>
+                WrapRectangleFrame.BodyParagraphOwner,
+            _ => WrapRectangleFrame.BodyParagraph
+        };
+        return ReadPlainWrapRectangle(anchor, frame);
     }
 
     private static XElement? ReadPlainWrapRectangle(XElement anchor, WrapRectangleFrame frame)
@@ -674,6 +703,7 @@ internal sealed partial class DocxReader
         XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace, a = DrawingNamespace;
         XNamespace wps = WordprocessingShapeNamespace;
         bool body = frame != WrapRectangleFrame.Header;
+        bool wrapsOwner = frame == WrapRectangleFrame.BodyParagraphOwner;
         bool fixedBody = frame == WrapRectangleFrame.FixedBody;
         var owner = anchor.Parent?.Parent?.Parent;
         if (anchor.Parent?.Name != w + "drawing" || anchor.Parent.Parent?.Name != w + "r" ||
@@ -690,13 +720,15 @@ internal sealed partial class DocxReader
             WrapRectangleFrame.Header => IsOffset(horizontal, "page") && IsOffset(vertical, "page") &&
                 (topAndBottom || square),
             WrapRectangleFrame.BodyParagraph => IsOffset(horizontal, "page") && IsOffset(vertical, "paragraph") && topAndBottom,
+            WrapRectangleFrame.BodyParagraphOwner => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
+                OoxUnits.ReadCoordinateEmus((string?)vertical?.Element(wp + "posOffset")) == 0 && topAndBottom,
             _ => (IsOffset(horizontal, "page") || IsOffset(horizontal, "margin")) &&
                 (IsOffset(vertical, "page") || IsOffset(vertical, "margin")) && square
         };
         if (!wrapsInFrame) return null;
-        if (body && (owner.ElementsAfterSelf().FirstOrDefault() is not { } following || following.Name != w + "p" ||
+        if (body && (!wrapsOwner && (owner.ElementsAfterSelf().FirstOrDefault() is not { } following || following.Name != w + "p" ||
+                following.Element(w + "pPr")?.Element(w + "bidi") is not null) ||
             owner.Element(w + "pPr")?.Element(w + "bidi") is not null ||
-            following.Element(w + "pPr")?.Element(w + "bidi") is not null ||
             anchor.Element(wp + "effectExtent") is { } anchorEffect && ReadEffectExtent(anchorEffect) is null ||
             anchor.Element(wp + "wrapTopAndBottom")?.Element(wp + "effectExtent") is { } wrapEffect &&
             ReadEffectExtent(wrapEffect) is null)) return null;
@@ -708,7 +740,10 @@ internal sealed partial class DocxReader
             !HasNoLine(shape.Element(a + "ln")) ||
             shape.Elements().Any(element => element.Name != a + "xfrm" && element.Name != a + "prstGeom" &&
                 element.Name != a + "solidFill" && element.Name != a + "ln") ||
-            ownerShape.Element(wps + "style") is not null || ownerShape.Element(wps + "bodyPr") is { HasElements: true }) return null;
+            ownerShape.Element(wps + "style") is not null ||
+            ownerShape.Element(wps + "bodyPr") is { HasElements: true } bodyProperties &&
+                !(wrapsOwner && bodyProperties.Elements().Take(2).ToArray() is [var fit] && fit.Name == a + "noAutofit" &&
+                    HasPlainTextBoxFlow(shape, bodyProperties))) return null;
         if (shape.Element(a + "xfrm") is { } transform &&
             (transform.HasAttributes || transform.Elements().ToArray() is not [var offset, var extent] ||
              offset.Name != a + "off" || OoxUnits.ReadCoordinateEmus((string?)offset.Attribute("x")) != 0 ||

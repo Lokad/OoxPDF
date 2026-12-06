@@ -19399,6 +19399,7 @@
     "=DocxOpeningStaticTopBottomPictureReservesItsMeasuredFrame",
     "=DocxOpeningSquareFooterPictureWrapsBothSidesOnOneBaseline",
     "=DocxParagraphTopBottomPictureClearsItsOwnLabel",
+    "=DocxTopBottomBodyRectangleKeepsItsOwnLineOnTheAdmittedPage",
     "=DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing",
     "=DocxGlyphlessAutofitHonorsFixedNoWrapWidthFloors",
     "=DocxCellTextSizingPreservesPicturesAndCaption",

@@ -780,19 +780,23 @@ internal sealed partial class DocxRenderer
                 drawing.PageStartIndex != pageIndex || drawing.PageEndIndex != pageIndex ||
                 drawing.Drawing is not { LayoutBlockIndex: int block, WrapKind: DocxFloatingWrapKind.TopAndBottom,
                     NeedsSourcePosition: false, ParagraphOwner: null, Revisions.Count: 0, VerticalOffsetFraction: null } source ||
-                !(DocxLayoutEngine.IsPlainParagraphWrapPicture(source) ||
+                !(DocxLayoutEngine.IsPlainParagraphWrapPicture(source) || source.IsBodyOwnerWrapRectangle ||
                     drawing.TextBoxLayout is { TextLines.Count: > 0, InlineImages.Count: 0, TableRows.Count: 0 } &&
                     source is { Image: null, TextBoxBackingFill.Alpha: 1d, UsesTextBoxShapeAutoFit: false } &&
                     OoxBoolean.IsTrue(source.BehindDocumentValue)) ||
                 !string.Equals(source.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase) ||
                 // A picture can start at its owner's top and still clear that line.
                 // Keep the existing below-owner qualification for textbox frames.
-                line.SourceBlockIndex != block || top > ownerTop || top == ownerTop && source.Image is null ||
+                line.SourceBlockIndex != block || top > ownerTop ||
+                top == ownerTop && source.Image is null && !source.IsBodyOwnerWrapRectangle ||
                 !double.IsFinite(left + width + top + height) ||
                 left > paintLeft || left + width < paintLeft + paintWidth || top < paintTop || top - height > paintTop - paintHeight)
                 continue;
             var page = layout.Pages[pageIndex];
-            if (page.ColumnFrames.Count != 1 || left >= page.Width - page.MarginRight || left + width <= page.MarginLeft)
+            if (page.ColumnFrames.Count != 1 || left >= page.Width - page.MarginRight || left + width <= page.MarginLeft ||
+                source.IsBodyOwnerWrapRectangle &&
+                    (left < page.MarginLeft || left + width > page.Width - page.MarginRight ||
+                     top != ownerTop || top != paintTop || left != paintLeft || width != paintWidth || height != paintHeight))
                 continue;
             byBlock ??= new();
             if (!byBlock.TryGetValue(block, out var boxes)) byBlock.Add(block, boxes = []);
@@ -1521,7 +1525,7 @@ internal sealed partial class DocxRenderer
                 }
                 if (!reportedIgnored && ((drawing.Drawing.NeedsSourcePosition || drawing.Drawing.IsPageHeaderWrapRectangle) &&
                     (drawing.PlacedX is null || drawing.PlacedTop is null) ||
-                    (drawing.Drawing.IsBodyWrapRectangle || drawing.Drawing.IsFixedBodyWrapRectangle) &&
+                    (drawing.Drawing.IsBodyWrapRectangle || drawing.Drawing.IsBodyOwnerWrapRectangle || drawing.Drawing.IsFixedBodyWrapRectangle) &&
                     !drawing.AdmittedBodyWrapRectangle))
                 {
                     diagnosticSink(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_FLOATING_DRAWING", OoxPdfSeverity.Warning,
