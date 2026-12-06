@@ -32,6 +32,13 @@ internal sealed partial class DocxRenderer
         }
 
         RgbColor color = ResolvePaintedRevisionColor(segment, markupContext);
+        if (segment.Role == DocxTextSegmentRole.JustificationSpace)
+        {
+            if (segment.Resource is { } spaceResource)
+                DrawRunGlyphText(graphics, spaceResource, segment.Text, segment.X, segment.BaselineY, color,
+                    DocxTextEmissionPlanner.CreateForEmissionSegment(segment), segment.SyntheticItalic);
+            return false;
+        }
         if (segment.FallbackFace is { } fallback)
         {
             DrawFallbackTextEmissionSegment(segment, fallback, graphics, color, cancellationToken);
@@ -284,7 +291,8 @@ internal sealed partial class DocxRenderer
         double xOffset,
         bool useWordCompatibleTextProfile,
         CancellationToken cancellationToken = default,
-        RgbColor? background = null)
+        RgbColor? background = null,
+        bool includeJustificationSpaces = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         IReadOnlyList<DocxTextSegmentLayout> segments = line.Segments.Count == 0
@@ -311,6 +319,21 @@ internal sealed partial class DocxRenderer
         {
             cancellationToken.ThrowIfCancellationRequested();
             DocxRunFontResource? resource = ResolveFontResource(segment.StyleRun, fontResources);
+            if (segment.Role == DocxTextSegmentRole.JustificationSpace)
+            {
+                if (includeJustificationSpaces && resource is not null &&
+                    CanEmitBlankJustificationSpace(resource.Embedded))
+                {
+                    emissionSegments.Add(new DocxTextEmissionSegment(segment.Text, segment.StyleRun, resource,
+                        ResolveRunTextColor(segment.StyleRun.EffectiveProperties, background),
+                        segment.X + xOffset + substitutedFieldXAdjustment, GetSegmentBaselineY(segment, line.BaselineY) - baselineOffsetY,
+                        0d, ResolveTextEmissionSegmentFontSize(segment, line, fontScale),
+                        0d, DocxTextStateCharacterSpacingSource.None, true, false, false, false,
+                        segment.SourceTextRunIndex, segment.SourceTextOffsetInRun, segment.Role, FontScale: fontScale));
+                }
+                continue;
+            }
+
             PdfFallbackFontResource? fallbackFace = null;
             if (resource is null)
             {
@@ -381,7 +404,8 @@ internal sealed partial class DocxRenderer
             cancellationToken.ThrowIfCancellationRequested();
             if (double.IsNegativeInfinity(terminalTextEnd))
             {
-                terminalTextEnd = segments[^1].X + segments[^1].Width + xOffset;
+                var lastPositioned = segments.Last(segment => segment.Role != DocxTextSegmentRole.JustificationSpace);
+                terminalTextEnd = lastPositioned.X + lastPositioned.Width + xOffset;
             }
             if (line.InlineObjectEndOffsetX is double objectEnd)
             {
@@ -418,6 +442,15 @@ internal sealed partial class DocxRenderer
         }
 
         return emissionSegments;
+    }
+
+    private static bool CanEmitBlankJustificationSpace(PdfEmbeddedFont embedded)
+    {
+        OpenTypeFont font = embedded.Font;
+        ushort glyph = font.MapCodePoint(' ');
+        return glyph != 0 && embedded.TryGetEncodedCid(glyph, ' ', out _) &&
+            (font.IsEmptyTrueTypeGlyph(glyph) || font.TryGetGlyphBounds(glyph, out var bounds) &&
+             (bounds.XMin >= bounds.XMax || bounds.YMin >= bounds.YMax));
     }
 
     private static RgbColor ResolvePaintedRevisionColor(DocxTextEmissionSegment segment, DocxMarkupContext context)
@@ -525,14 +558,11 @@ internal sealed partial class DocxRenderer
         {
             return null;
         }
-        if (line.EmitsTerminalParagraphMark)
-        {
-            return segments[^1];
-        }
-
         for (int i = segments.Count - 1; i >= 0; i--)
         {
             DocxTextSegmentLayout segment = segments[i];
+            if (segment.Role == DocxTextSegmentRole.JustificationSpace) continue;
+            if (line.EmitsTerminalParagraphMark) return segment;
             if (!string.IsNullOrWhiteSpace(segment.Text))
             {
                 return char.IsWhiteSpace(segment.Text[^1]) ? null : segment;
@@ -636,7 +666,7 @@ internal sealed partial class DocxRenderer
             ResolveTextEmissionFontScale(markupContext),
             ResolveTextEmissionBaselineOffset(markupContext),
             ResolveTextEmissionXOffset(markupContext),
-            UsesWordCompatibleAllMarkupTextProfile(markupContext), cancellationToken, background))
+            UsesWordCompatibleAllMarkupTextProfile(markupContext), cancellationToken, background, includeJustificationSpaces: true))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (RenderTextEmissionSegment(segment, graphics, markupContext, cancellationToken, checkBelow, textClip, checkAbove))

@@ -977,8 +977,9 @@ internal sealed partial class DocxLayoutEngine
             {
                 token.ThrowIfCancellationRequested();
                 var segment = segments[segmentIndex];
-                if (segment.SourceTextRunIndex > source.RunIndex || segment.SourceTextRunIndex == source.RunIndex &&
-                    segment.SourceTextOffsetInRun >= source.TextOffset) break;
+                if (segment.Role != DocxTextSegmentRole.JustificationSpace &&
+                    (segment.SourceTextRunIndex > source.RunIndex || segment.SourceTextRunIndex == source.RunIndex &&
+                     segment.SourceTextOffsetInRun >= source.TextOffset)) break;
                 segmentIndex++;
             }
             double offset = source.IsParagraphStart ? 0d :

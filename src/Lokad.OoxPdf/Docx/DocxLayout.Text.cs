@@ -338,10 +338,11 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<DocxTextSpan> drawableSpans = SliceTextSpans(spans, 0, drawableLength);
         var segments = new List<DocxTextSegmentLayout>(drawableSpans.Count);
         double segmentX = lineX;
+        bool hasPrecedingContent = false;
         for (int i = 0; i < drawableSpans.Count; i++)
         {
             DocxTextSpan span = drawableSpans[i];
-            segmentX = AddJustifiedSpanSegments(span, segmentX, extraPerSpace, fontSize, textMeasurer, segments);
+            segmentX = AddJustifiedSpanSegments(span, segmentX, extraPerSpace, fontSize, textMeasurer, segments, ref hasPrecedingContent);
             if (i + 1 < drawableSpans.Count)
             {
                 segmentX += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, drawableSpans[i + 1].Text);
@@ -352,7 +353,7 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static double AddJustifiedSpanSegments(DocxTextSpan span, double segmentX, double extraPerSpace,
-        double fontSize, IDocxTextMeasurer textMeasurer, List<DocxTextSegmentLayout> segments)
+        double fontSize, IDocxTextMeasurer textMeasurer, List<DocxTextSegmentLayout> segments, ref bool hasPrecedingContent)
     {
         double spanFontSize = GetTextSpanFontSize(span, fontSize);
         double baselineOffset = GetTextSpanBaselineOffset(span, fontSize);
@@ -368,23 +369,22 @@ internal sealed partial class DocxLayoutEngine
 
             string text = span.Text[start..end];
             double width = textMeasurer.MeasureText(span.StyleRun, text, spanFontSize);
-            if (isSpace)
-            {
-                segmentX += width + text.Length * extraPerSpace;
-            }
-            else
+            if (!isSpace || hasPrecedingContent)
             {
                 segments.Add(new DocxTextSegmentLayout(
                     text,
                     span.StyleRun,
                     segmentX,
-                    width,
+                    isSpace ? 0d : width,
                     spanFontSize,
                     baselineOffset,
                     SourceTextRunIndex: span.SourceTextRunIndex,
-                    SourceTextOffsetInRun: span.SourceTextOffsetInRun + start, PdfCharacterSpacing: 0d, PdfCharacterSpacingSource: DocxTextStateCharacterSpacingSource.None, CompensatePdfCharacterSpacing: true, Role: DocxTextSegmentRole.Text));
-                segmentX += width;
+                    SourceTextOffsetInRun: span.SourceTextOffsetInRun + start, PdfCharacterSpacing: 0d,
+                    PdfCharacterSpacingSource: DocxTextStateCharacterSpacingSource.None, CompensatePdfCharacterSpacing: true,
+                    Role: isSpace ? DocxTextSegmentRole.JustificationSpace : DocxTextSegmentRole.Text));
+                hasPrecedingContent = true;
             }
+            segmentX += isSpace ? width + text.Length * extraPerSpace : width;
 
             start = end;
         }

@@ -218,7 +218,9 @@ internal enum DocxTextSegmentRole
     // Derived original/current counter ink, not an authored text revision.
     NumberingChange,
     // Break-adjacent spacing rows retain their placement identity.
-    BreakSpill
+    BreakSpill,
+    // Logical text in an already measured gap. It carries no layout width.
+    JustificationSpace
 }
 
 internal sealed record DocxTextSpan(

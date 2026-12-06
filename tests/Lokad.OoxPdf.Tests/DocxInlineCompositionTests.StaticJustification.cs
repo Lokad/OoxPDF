@@ -57,6 +57,31 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxJustificationEmitsInteriorSpacesWithoutAddingDecorationOrLinkArea()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, CachedMathGeometry(mode));
+            var ordinary = renderer.RenderPagesAsync(ReadStaticJustification("body", mode, navigation: true), null, default)
+                .ToBlockingEnumerable().Single();
+            var styled = renderer.RenderPagesAsync(ReadStaticJustification("body", mode, navigation: true, styleSpaces: true),
+                null, default).ToBlockingEnumerable().Single();
+            var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(styled, true,
+                includeTextTransforms: true, honorActualText: false);
+            var first = shows.First(show => show.Text.Contains("SpreadAlpha", StringComparison.Ordinal));
+            string firstLine = string.Concat(shows.Where(show => show.Y == first.Y).Select(show => show.Text)).Trim();
+            string[] words = firstLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            TestAssert.True(words.Length > 1 && words[0] == "SpreadAlpha" &&
+                words.All(word => word.StartsWith("Spread", StringComparison.Ordinal)),
+                "The emitted source line must retain boundaries between all words.");
+
+            TestAssert.Equal(ordinary.Content, styled.Content);
+            TestAssert.Equal(1, styled.Annotations.Count);
+            TestAssert.True(ordinary.Annotations.SequenceEqual(styled.Annotations),
+                "A space's formatting must not add highlight, underline or hyperlink area.");
+        }
+    }
+
     private static (string Word, double X, double Y)[] JustifiedStaticWordPositions(PdfPage[] pages) =>
         pages.SelectMany(page => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, true,
             includeTextTransforms: true, honorActualText: false))
@@ -64,7 +89,8 @@ internal static partial class DocxInlineCompositionTests
             .Select(show => (show.Text.Trim(), show.X, show.Y)).ToArray();
 
     private static DocxDocument ReadStaticJustification(string container, OoxPdfDocxMarkupMode mode,
-        bool justified = true, bool longText = true, bool hidden = false, int fontSize = 12, bool navigation = false) =>
+        bool justified = true, bool longText = true, bool hidden = false, int fontSize = 12, bool navigation = false,
+        bool styleSpaces = false) =>
         ReadPlainTabFields(container, mode, "none", paragraphChange: (paragraph, w) =>
         {
             var properties = paragraph.Element(w + "pPr")!;
@@ -77,10 +103,17 @@ internal static partial class DocxInlineCompositionTests
             string[] words = longText ? ["SpreadAlpha", .. Enumerable.Range(1, 16).Select(index => $"Spread{index:00}"), "SpreadOmega."] : ["SpreadAlpha."];
             for (int index = 0; index < words.Length; index++)
             {
+                bool styleGap = styleSpaces && index < 3;
                 var run = new XElement(w + "r", new XElement(style), new XElement(w + "t",
-                    new XAttribute(XNamespace.Xml + "space", "preserve"), words[index] + (index + 1 < words.Length ? " " : "")));
+                    new XAttribute(XNamespace.Xml + "space", "preserve"), words[index] + (!styleGap && index + 1 < words.Length ? " " : "")));
                 paragraph.Add(navigation && index == 0
                     ? new XElement(w + "hyperlink", new XAttribute(w + "anchor", "SpreadAnchor"), run) : run);
+                if (styleGap && index + 1 < words.Length)
+                    paragraph.Add(new XElement(w + "r",
+                        new XElement(w + "rPr", style.Elements(),
+                            new XElement(w + "highlight", new XAttribute(w + "val", "yellow")),
+                            new XElement(w + "u", new XAttribute(w + "val", "single"))),
+                        new XElement(w + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), " ")));
             }
             if (navigation)
             {

@@ -1379,18 +1379,25 @@ internal sealed partial class DocxLayoutEngine
                     // Intrinsic boxes and run boundaries keep their advances;
                     // only retained source whitespace shares the remaining width.
                     double extraPerSpace = (available - advance) / spaces;
+                    bool hasPrecedingContent = false;
                     for (int index = 0; index < current.Count; index++)
                     {
                         token.ThrowIfCancellationRequested();
                         var fragment = current[index];
                         int count = fragment.Text.Sum(span => span.Text.Count(IsJustificationSpace));
-                        if (count == 0) continue;
+                        if (count == 0)
+                        {
+                            hasPrecedingContent |= fragment.TextSegments.Count != 0 || fragment.Math is not null ||
+                                fragment.Source is DocxInlinePicture or DocxInlineBox;
+                            continue;
+                        }
                         var segments = new List<DocxTextSegmentLayout>();
                         double segmentX = 0d;
                         for (int spanIndex = 0; spanIndex < fragment.Text.Count; spanIndex++)
                         {
                             var span = fragment.Text[spanIndex];
-                            segmentX = AddJustifiedSpanSegments(span, segmentX, extraPerSpace, fontSize, RequireTextMeasurer(), segments);
+                            segmentX = AddJustifiedSpanSegments(span, segmentX, extraPerSpace, fontSize,
+                                RequireTextMeasurer(), segments, ref hasPrecedingContent);
                             if (spanIndex + 1 < fragment.Text.Count)
                                 segmentX += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, fragment.Text[spanIndex + 1].Text);
                         }
