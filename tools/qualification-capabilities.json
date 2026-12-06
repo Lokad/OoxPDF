@@ -20475,6 +20475,7 @@
     "=PortableRenderingPackedMathRunRevisionsKeepEquivalentPaint",
     "=DocxDirectionalMathWrappersRetainFractionsAndDiagnostics",
     "=MathLiteralOperatorsKeepGlyphsAndUseOrdinarySpacing",
+    "=MathLiteralDefaultAlphabetsPaintUnicodeLettersAndKeepOrdinaryNeighbors",
     "=DocxMathRunAlignmentAdmitsDisabledFlags",
     "=PortableRenderingDisabledMathAlignmentKeepsComposedFractions",
     "=DocxMathRunBreakDistinguishesLiteralOperatorsAndMalformedProperties",

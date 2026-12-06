@@ -33,6 +33,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   simple right scripts. The border dimensions are approximate. A hidden
   literal phantom preserves its measured space without painting its glyphs.
   Custom border sides, strikes and zeroed phantom dimensions retain fallback.
+- Math runs with a default style support Latin letters in script, Fraktur,
+  double-struck, sans-serif and monospace when the math font has the glyphs.
 - `DOCX_CLIPPED_BODY_TABLE_ROW` reports text placed below the page in an
   unsplit body row. It also reports fully lost embedded text glyphs and
   ordinary inline raster pictures past a horizontal page edge in complete,

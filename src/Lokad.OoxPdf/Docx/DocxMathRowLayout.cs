@@ -147,7 +147,7 @@ internal static partial class DocxMathRowLayout
             {
                 (bookmarks ??= []).Add((bookmark, atoms.Count));
             }
-            else if (node is DocxMathRun run && HasSupportedStyle(run))
+            else if (node is DocxMathRun run && HasSupportedStyle(run, allowAdditionalAlphabets: true))
             {
                 int offset = 0, nextJoiner = 0;
                 foreach (Rune rune in run.Text.Text.EnumerateRunes())
@@ -158,8 +158,12 @@ internal static partial class DocxMathRowLayout
                         blocksBreakBefore = true;
                         nextJoiner++;
                     }
-                    int rendered = run.NormalText || run.LiteralText && rune.Value == '-'
-                        ? rune.Value : RenderCodePoint(rune.Value, run.MathStyleValue);
+                    int rendered;
+                    if (run.ScriptValue is not (null or "roman"))
+                        rendered = RenderAlphabetLetter(rune.Value, run.ScriptValue);
+                    else
+                        rendered = run.NormalText || run.LiteralText && rune.Value == '-'
+                            ? rune.Value : RenderCodePoint(rune.Value, run.MathStyleValue);
                     if (rendered < 0) { fallback = "UnsupportedMathAlphabet"; return false; }
                     AtomKind kind = run.NormalText || run.LiteralText ? AtomKind.Ordinary : Kind(rune.Value);
                     atoms.Add(new(run, rune, new Rune(rendered), kind, blocksBreakBefore));
@@ -174,8 +178,11 @@ internal static partial class DocxMathRowLayout
         return true;
     }
 
-    internal static bool HasSupportedStyle(DocxMathRun run) =>
-        !run.HasUnsupportedProperties && run.MathStyleValue is null or "i" or "p" or "b" or "bi" && run.ScriptValue is null or "roman" &&
+    internal static bool HasSupportedStyle(DocxMathRun run, bool allowAdditionalAlphabets = false) =>
+        !run.HasUnsupportedProperties &&
+        (run.ScriptValue is null or "roman" ? run.MathStyleValue is null or "i" or "p" or "b" or "bi" :
+            allowAdditionalAlphabets && run.MathStyleValue is null && !run.NormalText && !run.LiteralText &&
+            run.ScriptValue is "script" or "fraktur" or "double-struck" or "sans-serif" or "monospace") &&
         // Empty runs have no glyph formatting to render. Authored math structure
         // and any control formatting still determine whether the row is supported.
         // OMML selects the mathematical alphabet. Normal text uses the Word run's face.
@@ -186,6 +193,37 @@ internal static partial class DocxMathRowLayout
         !text.AllCaps && !text.SmallCaps && (text.VerticalAlignmentValue is null or "baseline") &&
         text.CharacterSpacingPoints == 0d &&
         text.HasNoTextHighlight && (text.ShadingFillHex is null || text.ShadingValue is "nil");
+
+    private static int RenderAlphabetLetter(int codePoint, string family)
+    {
+        bool upper = codePoint is >= 'A' and <= 'Z';
+        if (!upper && codePoint is not (>= 'a' and <= 'z')) return -1;
+        int index = codePoint - (upper ? 'A' : 'a');
+        // Unicode's original Letterlike Symbols fill holes in the styled Latin ranges.
+        return family switch
+        {
+            "script" => codePoint switch
+            {
+                'B' => 0x212C, 'E' => 0x2130, 'F' => 0x2131, 'H' => 0x210B, 'I' => 0x2110,
+                'L' => 0x2112, 'M' => 0x2133, 'R' => 0x211B, 'e' => 0x212F, 'g' => 0x210A, 'o' => 0x2134,
+                _ => (upper ? 0x1D49C : 0x1D4B6) + index
+            },
+            "fraktur" => codePoint switch
+            {
+                'C' => 0x212D, 'H' => 0x210C, 'I' => 0x2111, 'R' => 0x211C, 'Z' => 0x2128,
+                _ => (upper ? 0x1D504 : 0x1D51E) + index
+            },
+            "double-struck" => codePoint switch
+            {
+                'C' => 0x2102, 'H' => 0x210D, 'N' => 0x2115, 'P' => 0x2119, 'Q' => 0x211A,
+                'R' => 0x211D, 'Z' => 0x2124,
+                _ => (upper ? 0x1D538 : 0x1D552) + index
+            },
+            "sans-serif" => (upper ? 0x1D608 : 0x1D622) + index,
+            "monospace" => (upper ? 0x1D670 : 0x1D68A) + index,
+            _ => -1
+        };
+    }
 
     private static int RenderCodePoint(int codePoint, string? style)
     {

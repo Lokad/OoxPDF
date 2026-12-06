@@ -1,12 +1,58 @@
 using System.IO.Compression;
+using System.Text;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Fonts;
+using Lokad.OoxPdf.Pdf;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
 namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxMathTests
 {
+    public static void MathLiteralDefaultAlphabetsPaintUnicodeLettersAndKeepOrdinaryNeighbors()
+    {
+        const string latin = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+        var families = new (string Name, string Expected)[]
+        {
+            ("script", "𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵𝒶𝒷𝒸𝒹ℯ𝒻ℊ𝒽𝒾𝒿𝓀𝓁𝓂𝓃ℴ𝓅𝓆𝓇𝓈𝓉𝓊𝓋𝓌𝓍𝓎𝓏"),
+            ("fraktur", "𝔄𝔅ℭ𝔇𝔈𝔉𝔊ℌℑ𝔍𝔎𝔏𝔐𝔑𝔒𝔓𝔔ℜ𝔖𝔗𝔘𝔙𝔚𝔛𝔜ℨ𝔞𝔟𝔠𝔡𝔢𝔣𝔤𝔥𝔦𝔧𝔨𝔩𝔪𝔫𝔬𝔭𝔮𝔯𝔰𝔱𝔲𝔳𝔴𝔵𝔶𝔷"),
+            ("double-struck", "𝔸𝔹ℂ𝔻𝔼𝔽𝔾ℍ𝕀𝕁𝕂𝕃𝕄ℕ𝕆ℙℚℝ𝕊𝕋𝕌𝕍𝕎𝕏𝕐ℤ𝕒𝕓𝕔𝕕𝕖𝕗𝕘𝕙𝕚𝕛𝕜𝕝𝕞𝕟𝕠𝕡𝕢𝕣𝕤𝕥𝕦𝕧𝕨𝕩𝕪𝕫"),
+            ("sans-serif", "𝘈𝘉𝘊𝘋𝘌𝘍𝘎𝘏𝘐𝘑𝘒𝘓𝘔𝘕𝘖𝘗𝘘𝘙𝘚𝘛𝘜𝘝𝘞𝘟𝘠𝘡𝘢𝘣𝘤𝘥𝘦𝘧𝘨𝘩𝘪𝘫𝘬𝘭𝘮𝘯𝘰𝘱𝘲𝘳𝘴𝘵𝘶𝘷𝘸𝘹𝘺𝘻"),
+            ("monospace", "𝙰𝙱𝙲𝙳𝙴𝙵𝙶𝙷𝙸𝙹𝙺𝙻𝙼𝙽𝙾𝙿𝚀𝚁𝚂𝚃𝚄𝚅𝚆𝚇𝚈𝚉𝚊𝚋𝚌𝚍𝚎𝚏𝚐𝚑𝚒𝚓𝚔𝚕𝚖𝚗𝚘𝚙𝚚𝚛𝚜𝚝𝚞𝚟𝚠𝚡𝚢𝚣"),
+        };
+        var row = ReadRow(Run("x", "<m:nor/>") +
+            string.Concat(families.Select(f => Run(latin, $"<m:scr m:val='{f.Name}'/>"))) +
+            Run("x", "<m:scr m:val='roman'/>") + Run("x", "<m:sty m:val='b'/>"));
+        string expected = "x" + string.Concat(families.Select(f => f.Expected)) + "𝑥𝐱";
+        int[] points = expected.EnumerateRunes().Select(r => r.Value).ToArray();
+        TestAssert.True(DocxMathRowLayout.TryGetRenderCodePoints(row, default, out var discovered, out var reason),
+            reason ?? "The authored alphabets are discovered for the PDF subset.");
+        TestAssert.True(discovered.SequenceEqual(points), "Each supported family uses the complete Unicode Latin alphabet and Letterlike Symbols.");
+        var font = OpenTypeFont.Load(File.ReadAllBytes(TestFixtures.PublicCasePath("PortableFonts/DejaVuMathTeXGyre.ttf")));
+        var resource = new PdfFontResource("EqAlphabet", PdfEmbeddedFont.Create(font, discovered, default));
+        TestAssert.True(DocxMathRowLayout.TryMeasure(row, _ => resource, default, out var measured, out reason),
+            reason ?? "The discovered glyphs are available to the same math row.");
+        var glyphs = TestAssert.NotNull(measured).Glyphs;
+        TestAssert.Equal(expected, string.Concat(glyphs.Select(g => char.ConvertFromUtf32(g.RenderCodePoint))));
+        TestAssert.Equal("x" + string.Concat(families.Select(_ => latin)) + "xx",
+            string.Concat(glyphs.Select(g => char.ConvertFromUtf32(g.SourceCodePoint))));
+        TestAssert.True(glyphs.All(g => g.Advance > 0 && g.OriginalGlyph != 0),
+            "The complete mixed row retains real outlines and advances.");
+
+        foreach (var unsupported in new[]
+        {
+            Run("x", "<m:scr m:val='script'/><m:sty m:val='b'/>"), Run("x", "<m:scr m:val='script'/><m:nor/>"),
+            Run("x", "<m:scr m:val='script'/><m:lit/>"), Run("θ", "<m:scr m:val='script'/>"),
+            Run("4", "<m:scr m:val='monospace'/>"), Run("x", "<m:scr m:val='unknown'/>"),
+        })
+            TestAssert.True(!DocxMathRowLayout.TryGetRenderCodePoints(ReadRow(unsupported), default, out _, out _),
+                "Unqualified script combinations and non-Latin letters retain the source fallback.");
+
+        static string Run(string text, string properties) => $"<m:r><m:rPr>{properties}</m:rPr><m:t>{text}</m:t></m:r>";
+        static DocxMathRow ReadRow(string content) => Parse(XElement.Parse($"<m:oMath xmlns:m='{MathNamespace}'>{content}</m:oMath>"));
+    }
+
     public static void DocxMathMatrixColumnSpacingRetainsTypedUnitsAndBoundedScalars()
     {
         DocxMathMatrix Read(string properties) => (DocxMathMatrix)Parse(XElement.Parse($"<m:oMath xmlns:m='{MathNamespace}'><m:m><m:mPr>{properties}</m:mPr><m:mr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:mr></m:m></m:oMath>")).Children.Single();
