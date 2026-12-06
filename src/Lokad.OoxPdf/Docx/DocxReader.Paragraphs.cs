@@ -1394,7 +1394,8 @@ internal sealed partial class DocxReader
             // A computed result replaces its cached text, regardless of its
             // spelling or run boundaries. Pictures keep their separate source
             // ownership.
-            if (resultFields.Any(field => field.PlaceholderEmitted))
+            if (complexFieldStack is [{ SuppressInstructionOperandPaint: true }, ..] ||
+                resultFields.Any(field => field.PlaceholderEmitted))
             {
                 // Replacing cache text does not discard its actual revision
                 // owner or make unrelated paragraph content unsupported.
@@ -1569,7 +1570,8 @@ internal sealed partial class DocxReader
                     UsesOriginalFieldInstruction(markupMode, revision?.Kind == DocxRevisionKind.Deletion),
                     projection?.Format)
                 {
-                    RefBookmarkBegin = complexFieldStack.Count == 0 ? fieldChar : null
+                    RefBookmarkBegin = complexFieldStack.Count == 0 ? fieldChar : null,
+                    SuppressInstructionOperandPaint = projection?.SuppressInstructionOperandPaint == true
                 });
                 return;
             }
@@ -1807,7 +1809,8 @@ internal sealed partial class DocxReader
         {
             for (int index = ancestorCount - 1; index >= 0; index--)
             {
-                if (complexFieldStack[index] is { InResult: true, PlaceholderEmitted: true })
+                if (complexFieldStack[index] is { InResult: true, PlaceholderEmitted: true } or
+                    { SuppressInstructionOperandPaint: true })
                     return true;
             }
             return false;

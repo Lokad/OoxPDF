@@ -52,6 +52,7 @@ internal sealed partial class DocxReader
         public bool BeganInPreviousFragment { get; private set; }
         public bool UsesOriginalInstruction { get; }
         public DocxCounterFormat? CounterFormat { get; }
+        public bool SuppressInstructionOperandPaint { get; init; }
         public bool HasSeparate { get; set; }
         public bool InResult { get; set; }
         public bool HasCachedResult { get; set; }

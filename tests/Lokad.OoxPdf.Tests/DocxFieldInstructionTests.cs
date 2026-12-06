@@ -69,6 +69,47 @@ internal static class DocxFieldInstructionTests
         }
     }
 
+    public static void DocxClosedInstructionOnlyIfDoesNotPaintOperandCaches()
+    {
+        foreach (var mode in Modes)
+        foreach (bool packed in new[] { false, true })
+        {
+            var nested = Field([" IF "], null, separate: false, end: false).ToList();
+            var property = Field([" DOCPROPERTY Label "], "INSTRUCTION OPERAND").ToArray();
+            property[3].Element(W + "t")!.Name = W + "instrText";
+            nested.AddRange(property);
+            nested.AddRange(Field([" PAGE "], "284"));
+            nested.Add(new XElement(W + "r", new XElement(W + "fldChar", new XAttribute(W + "fldCharType", "end"))));
+
+            var spans = new List<XElement> { Run("BEFORE ") };
+            spans.AddRange(Field([" IF "], null, separate: false, end: false));
+            spans.AddRange(nested);
+            spans.Add(new XElement(W + "r", new XElement(W + "fldChar", new XAttribute(W + "fldCharType", "end"))));
+            spans.AddRange(Field([" PAGE "], "987"));
+            spans.AddRange(Field([" IF a = b "], " CACHED IF RESULT"));
+            spans.Add(Run(" AFTER"));
+            XElement[] source = packed
+                ? [new XElement(W + "r", spans.SelectMany(run => run.Elements()))]
+                : spans.ToArray();
+
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var document = Read(source, mode, diagnosticSink: diagnostics.Add);
+            var paragraph = document.Paragraphs.Single();
+            TestAssert.Equal("BEFORE {PAGE} CACHED IF RESULT AFTER", string.Concat(paragraph.Runs.Select(run => run.Text)));
+            TestAssert.Equal(1, paragraph.FieldReferences.Count(field => field.Kind == DocxFieldKind.Page && field.UsesPlaceholder));
+            TestAssert.True(diagnostics.Any(diagnostic => diagnostic.Id == "DOCX_UNSUPPORTED_COMPLEX_FIELD"),
+                "A text-only IF without a result still uses the unsupported-field fallback.");
+
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                    : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var page = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+            var paint = DocxPageFootnoteNumberingTests.DecodeText(page);
+            TestAssert.Contains("BEFORE 1 CACHED IF RESULT AFTER", paint);
+            TestAssert.DoesNotContain("INSTRUCTION OPERAND", paint);
+        }
+    }
+
     public static void DocxComputedFieldResultsKeepAutomaticNoteOwners()
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })

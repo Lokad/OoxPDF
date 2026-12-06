@@ -27,7 +27,8 @@ internal sealed partial class DocxReader
         IReadOnlyDictionary<XElement, ComplexFieldProjection> Projections, bool HasUnsupported);
     private sealed record DocxComplexFieldScanState(XElement Begin, StringBuilder Instruction,
         bool UsesOriginalInstruction, bool HasSeparate, bool HasCachedResult);
-    private sealed record ComplexFieldProjection(bool Unclosed, DocxCounterFormat? Format = null);
+    private sealed record ComplexFieldProjection(bool Unclosed, DocxCounterFormat? Format = null,
+        bool SuppressInstructionOperandPaint = false);
 
     private static bool HasUnsupportedComplexFields(XDocument document, OoxPdfDocxMarkupMode markupMode, CancellationToken token)
     {
@@ -93,13 +94,13 @@ internal sealed partial class DocxReader
                     foreach (XElement part in child.Elements())
                     {
                         token.ThrowIfCancellationRequested();
-                        unsupported |= ProcessComplexFieldRunChild(part, fields, projections, markupMode);
+                        unsupported |= ProcessComplexFieldRunChild(part, fields, projections, markupMode, token);
                     }
                 }
                 else if (fields.Count != 0 && IsFieldResultContent(child))
                 {
                     // Equations live beside runs and share the active result.
-                    ProcessComplexFieldRunChild(child, fields, projections, markupMode);
+                    ProcessComplexFieldRunChild(child, fields, projections, markupMode, token);
                 }
                 else if (IsVisibleRunContainer(child, markupMode) && !HasSimpleFieldPlaceholder(child))
                 {
@@ -225,11 +226,45 @@ internal sealed partial class DocxReader
 
     private static bool FieldHasCachedResultContent(XElement field) => field.Descendants().Any(element => IsFieldResultContent(element));
 
+    // A closed IF without a separator has no cached result. Its nested
+    // operand caches remain instructions. Restrict this fallback to a plain
+    // run span so unsupported objects and changing source owners keep theirs.
+    private static bool IsTextOnlyInstructionConditional(XElement begin, XElement end, string instruction, CancellationToken token)
+    {
+        ReadOnlySpan<char> code = instruction.AsSpan().TrimStart();
+        XNamespace w = WordprocessingNamespace;
+        if (code.Length < 3 || !code[..2].Equals("IF", StringComparison.OrdinalIgnoreCase) || !char.IsWhiteSpace(code[2]) ||
+            begin.Parent is not { } first || end.Parent is not { } last ||
+            first.Name != w + "r" || last.Name != w + "r" || first.Parent?.Name != w + "p" || first.Parent != last.Parent) return false;
+
+        bool hasNestedField = false;
+        foreach (XElement run in first.ElementsAfterSelf().Prepend(first))
+        {
+            if (run.Name != w + "r") return false;
+            IEnumerable<XElement> children = run == first ? begin.ElementsAfterSelf() : run.Elements();
+            foreach (XElement child in children)
+            {
+                token.ThrowIfCancellationRequested();
+                if (child == end) return hasNestedField;
+                if (child.Name == w + "fldChar")
+                {
+                    string? type = (string?)child.Attribute(w + "fldCharType");
+                    if (type is not ("begin" or "separate" or "end")) return false;
+                    hasNestedField |= type == "begin";
+                }
+                else if (child.Name != w + "instrText" && child.Name != w + "t" && child.Name != w + "rPr")
+                    return false;
+            }
+        }
+        return false;
+    }
+
     private static bool ProcessComplexFieldRunChild(
         XElement child,
         List<DocxComplexFieldScanState> fields,
         Dictionary<XElement, ComplexFieldProjection> projections,
-        OoxPdfDocxMarkupMode markupMode)
+        OoxPdfDocxMarkupMode markupMode,
+        CancellationToken token)
     {
         if (child.Name == WordprocessingNamespace + "fldChar")
         {
@@ -272,6 +307,11 @@ internal sealed partial class DocxReader
                     var format = ResolveCounterFormat(instruction, kind);
                     if (format is not null)
                         projections.Add(field.Begin, new ComplexFieldProjection(Unclosed: false, Format: format));
+                }
+                else if (fields.Count == 0 && !field.HasSeparate &&
+                    IsTextOnlyInstructionConditional(field.Begin, child, instruction, token))
+                {
+                    projections.Add(field.Begin, new ComplexFieldProjection(Unclosed: false, SuppressInstructionOperandPaint: true));
                 }
                 return !field.HasSeparate && !kind.IsDynamic();
             }
