@@ -64,10 +64,20 @@ internal static class PptxFrameHyperlinksTests
         TestAssert.True(grouped.Annotations[1].X > 216d && grouped.Annotations[1].X < 288d,
             "Grouped tables keep their frame-relative column scaling.");
         PdfPage missing = Render(288, gridWidth: null);
-        PdfPage zero = Render(288, gridWidth: "0");
         TestAssert.Equal(288d, missing.Annotations[0].Width);
-        TestAssert.Equal(missing.Content, zero.Content);
-        TestAssert.True(missing.Annotations.SequenceEqual(zero.Annotations), "Incomplete grids keep the prior frame fallback.");
+        foreach (string width in new[] { "-1", "-0.00001pt" })
+        {
+            PdfPage negative = Render(288, gridWidth: width);
+            TestAssert.Equal(missing.Content, negative.Content);
+            TestAssert.True(missing.Annotations.SequenceEqual(negative.Annotations), "Incomplete grids keep the prior frame fallback.");
+        }
+        PdfPage minimum = Render(288, gridWidth: "208280");
+        foreach (string width in new[] { "0", "0pt" })
+        {
+            PdfPage zero = Render(288, gridWidth: width);
+            TestAssert.Equal(minimum.Content, zero.Content);
+            TestAssert.True(minimum.Annotations.SequenceEqual(zero.Annotations), "Explicit zero uses the measured column and link width.");
+        }
 
         static PdfPage Render(int metadataWidth, bool grouped = false, string? gridWidth = "914400")
         {
@@ -96,6 +106,80 @@ internal static class PptxFrameHyperlinksTests
                 frame.ReplaceWith(group);
                 group.Add(frame);
             }
+            parts[slidePart] = xml.ToString();
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = Ooxml.OoxPackage.Open(input, default);
+            var document = new Pptx.PptxReader().Read(package, default);
+            return new Pptx.PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+        }
+    }
+
+    public static void PptxNarrowStandaloneTableColumnsShareWrapHeightAndPaint()
+    {
+        const int minimumWithDefaultMargins = 208280;
+        PdfPage narrow = Render(100000);
+        PdfPage literal = Render(minimumWithDefaultMargins);
+        TestAssert.Equal(literal.Content, narrow.Content);
+        TestAssert.Equal(literal.Content, Render(0).Content);
+        TestAssert.Contains("196.4 468.5 m 196.4 273.6 l S", narrow.Content);
+        TestAssert.Contains("72 403.2 m 412.4 403.2 l S", narrow.Content);
+        TestAssert.Contains("72 338.4 m 412.4 338.4 l S", narrow.Content);
+        TestAssert.Contains("71.5 273.6 m 412.9 273.6 l S", narrow.Content);
+
+        string[] labels = [.. Enumerable.Range(1, 3).SelectMany(row => Enumerable.Range(1, 4)
+            .Select(column => $"r{row}c{column}"))];
+        var painted = PortableRenderingTests.ReadPaintedSourceLabels(narrow, labels);
+        TestAssert.True(painted.All(label => label.Count == 4), "Every narrow label retains its source glyphs across the wrapped lines.");
+        for (int row = 0; row < 3; row++)
+        {
+            var narrowLabel = painted[row * 4 + 1];
+            TestAssert.True(narrowLabel.Zip(narrowLabel.Skip(1), (a, b) => Math.Abs(a.Origin.Y - b.Origin.Y))
+                .All(delta => Math.Abs(delta - 14.4d) < .002d), "Narrow cell glyphs share the existing line advance.");
+        }
+
+        TestAssert.Contains("182 468.5 m 182 273.6 l S", Render(0, sideMargin: 0).Content);
+        TestAssert.Contains("210.8 468.5 m 210.8 273.6 l S", Render(0, sideMargin: 182880).Content);
+        PdfPage wide = Render(1371600);
+        TestAssert.Contains("288 468.5 m 288 360 l S", wide.Content);
+        TestAssert.Contains("72 432 m 504 432 l S", wide.Content);
+        var wideLabels = PortableRenderingTests.ReadPaintedSourceLabels(wide, labels);
+        TestAssert.True(wideLabels.All(label => label.Select(glyph => glyph.Origin.Y).Distinct().Count() == 1),
+            "The wide control keeps all twelve labels on their single authored lines.");
+
+        static PdfPage Render(int narrowWidth, int? sideMargin = null)
+        {
+            var parts = LinkedCellTableParts(linkFrame: false);
+            const string slidePart = "ppt/slides/slide1.xml";
+            var xml = XDocument.Parse(parts[slidePart]);
+            XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+            XElement table = xml.Descendants(a + "tbl").Single();
+            table.Descendants(a + "tblGrid").Single().ReplaceNodes(Enumerable.Range(1, 4).Select(column =>
+                new XElement(a + "gridCol", new XAttribute("w", column == 2 ? narrowWidth : 1371600))));
+            XElement frame = xml.Descendants(a + "ext").Single();
+            frame.SetAttributeValue("cx", 4214800);
+            frame.SetAttributeValue("cy", 1371600);
+            XElement rowTemplate = table.Element(a + "tr")!;
+            XElement cellTemplate = rowTemplate.Element(a + "tc")!;
+            cellTemplate.Descendants(a + "rPr").Single().SetAttributeValue("sz", 1200);
+            cellTemplate.Descendants(a + "hlinkClick").Single().Remove();
+            for (int row = 1; row <= 3; row++)
+            {
+                XElement sourceRow = new(a + "tr", new XAttribute("h", 457200));
+                for (int column = 1; column <= 4; column++)
+                {
+                    XElement cell = new(cellTemplate);
+                    cell.Descendants(a + "t").Single().Value = $"r{row}c{column}";
+                    if (column == 2)
+                    {
+                        cell.Element(a + "tcPr")!.SetAttributeValue("marL", sideMargin);
+                        cell.Element(a + "tcPr")!.SetAttributeValue("marR", sideMargin);
+                    }
+                    sourceRow.Add(cell);
+                }
+                table.Add(sourceRow);
+            }
+            rowTemplate.Remove();
             parts[slidePart] = xml.ToString();
             using var input = TestFixtures.CreateZipPackage(parts);
             using var package = Ooxml.OoxPackage.Open(input, default);

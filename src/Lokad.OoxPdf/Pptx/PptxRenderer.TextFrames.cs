@@ -429,13 +429,8 @@ internal sealed partial class PptxRenderer
                         IsShortWordSegment(currentAdvanceText);
                     var (segmentIntrinsicWidth, segmentBoundaryAdjustment) = MeasureFlowText(advanceEstimator, currentAdvanceText, previousAdvanceCodePoint, fragmentFontSize, runStyle);
                     double segmentWidth = Math.Max(0d, segmentIntrinsicWidth + segmentBoundaryAdjustment);
-                    bool splitOverwideFirstSegment = allowWrapping &&
-                        flowSegment.Kind == PptxTextFlowSegmentKind.Text &&
-                        flowSegment.Draw &&
-                        currentSegment == currentAdvanceText &&
-                        currentSegment.Length > 1 &&
-                        line.Spans.Count == 0 &&
-                        segmentWidth > effectiveTextWidth + PptxTextMetricRules.CoordinateTolerance;
+                    bool splitOverwideFirstSegment = allowWrapping && line.Spans.Count == 0 &&
+                        IsOverwideDrawableTextSegment(flowSegment, segmentWidth, effectiveTextWidth);
                     if ((frame.Orientation != PptxTextOrientation.Horizontal &&
                             flowSegment.Kind == PptxTextFlowSegmentKind.Text &&
                             flowSegment.Draw &&

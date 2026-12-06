@@ -134,6 +134,11 @@ internal sealed partial class PptxRenderer
             : fallbackFontSize;
     }
 
+    private static bool IsOverwideDrawableTextSegment(PptxTextFlowSegment segment, double width, double availableWidth) =>
+        segment.Kind == PptxTextFlowSegmentKind.Text && segment.Draw &&
+        segment.Text == segment.AdvanceText && segment.Text.Length > 1 &&
+        width > availableWidth + PptxTextMetricRules.CoordinateTolerance;
+
     private static string[] SplitTextIntoFittingChunks(
         string text,
         double maxWidth,

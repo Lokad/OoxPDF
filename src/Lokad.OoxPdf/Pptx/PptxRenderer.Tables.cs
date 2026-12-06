@@ -95,7 +95,7 @@ internal sealed partial class PptxRenderer
         ShapeBounds source = ToShapeBounds(rawBounds);
         // A standalone table's grid owns its physical width. Grouped tables
         // retain their established frame-relative scaling path.
-        if (transform == GroupTransform.Identity && node.Table?.DeclaredGridWidth is long gridWidth &&
+        if (transform == GroupTransform.Identity && node.Table?.GridWidth is long gridWidth &&
             !node.Source.Ancestors(PresentationNamespace + "grpSp").Any())
         {
             source = source with { Width = gridWidth };
@@ -541,7 +541,13 @@ internal sealed partial class PptxRenderer
                 textMeasurements.Add(frame.TextBody, new TableCellTextMeasurement(frame.Paragraphs, null));
                 return 0d;
             }
-            double textHeight = await EstimateTextHeightAsync(frame.Paragraphs, frame.TextWrapWidth, frame.BodyProperties, context.FontResolver, context.CancellationToken).ConfigureAwait(false);
+            bool measureNarrowCellChunks = sceneTable.HasStandaloneUnmergedGrid && !hasFrameSlack &&
+                frame is { Orientation: PptxTextOrientation.Horizontal, ColumnCount: 1, TextRotationDegrees: 0d } &&
+                frame.BodyProperties.VerticalAnchor == TextVerticalAnchor.Top && frame.BodyProperties.ClipsHorizontalOverflow == true &&
+                (HasAbsentAutofit(frame.BodyProperties) || HasNoAutoFit(frame.BodyProperties)) &&
+                frame.TextWrapWidth <= PptxSceneBuilder.MinimumTableCellInteriorWidthPoints + PptxTextMetricRules.CoordinateTolerance;
+            double textHeight = await EstimateTextHeightAsync(frame.Paragraphs, frame.TextWrapWidth, frame.BodyProperties,
+                context.FontResolver, context.CancellationToken, measureNarrowCellChunks).ConfigureAwait(false);
             textMeasurements.Add(frame.TextBody, new TableCellTextMeasurement(frame.Paragraphs, textHeight));
             if (textHeight <= PptxTextMetricRules.TextStateTolerance)
             {

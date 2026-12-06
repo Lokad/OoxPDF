@@ -300,7 +300,7 @@ internal sealed partial class PptxSceneBuilder
                 kind is PptxSceneNodeKind.Shape or PptxSceneNodeKind.Connector ? ReadShape(child, theme, colorMap, package, relationships) : null,
                 ReadTextBody(child, placeholderSources, defaultTextStyle),
                 kind == PptxSceneNodeKind.Picture ? ReadPicture(child, theme, colorMap, package, relationships, cancellationToken) : null,
-                kind == PptxSceneNodeKind.Table ? ReadTable(child, theme, colorMap) : null,
+                kind == PptxSceneNodeKind.Table ? ReadTable(child, theme, colorMap, cancellationToken) : null,
                 kind == PptxSceneNodeKind.Chart ? ReadChart(child, package, theme, colorMap, relationships, cancellationToken) : null,
                 kind == PptxSceneNodeKind.Group ? ReadGroupTransform(child) : PptxSceneGroupTransform.Identity,
                 kind == PptxSceneNodeKind.Group ? ReadChildNodes(child, placeholderSources, theme, colorMap, package, relationships, cancellationToken, defaultTextStyle) : [],

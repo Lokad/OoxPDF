@@ -7,37 +7,93 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxSceneBuilder
 {
-    private static PptxSceneTable ReadTable(XElement frame, PptxTheme theme, PptxColorMap colorMap)
+    internal const double MinimumTableCellInteriorWidthPoints = 2d;
+
+    private static PptxSceneTable ReadTable(XElement frame, PptxTheme theme, PptxColorMap colorMap, CancellationToken cancellationToken)
     {
         XElement? table = GetGraphicData(frame)?.Element(DrawingNamespace + "tbl");
-        IReadOnlyList<double> columnWidths = ReadTableColumnWidths(table, out long? declaredGridWidth);
+        long[] sourceWidths = table?.Element(DrawingNamespace + "tblGrid")?.Elements(DrawingNamespace + "gridCol")
+            .Select(ReadSourceTableColumnWidth).ToArray() ?? [];
         IReadOnlyList<double> rowHeights = ReadTableRowHeights(table);
         PptxSceneTableStyle style = ReadTableStyle(table);
-        return new PptxSceneTable(
-            columnWidths,
-            declaredGridWidth,
-            rowHeights,
-            ReadTableRows(table, theme, colorMap, style, rowHeights.Count, columnWidths.Count),
-            style,
-            ReadTablePropertyFlag(table?.Element(DrawingNamespace + "tblPr"), "rtl"),
-            table);
+        IReadOnlyList<PptxSceneTableRow> rows = ReadTableRows(table, theme, colorMap, style, rowHeights.Count, sourceWidths.Length);
+        bool rightToLeft = ReadTablePropertyFlag(table?.Element(DrawingNamespace + "tblPr"), "rtl");
+        long[] widths = sourceWidths;
+        long? gridWidth = SumPositiveTableColumnWidths(sourceWidths);
+        bool hasStandaloneUnmergedGrid = false;
+        if (!rightToLeft && frame.Document?.Root?.Name == PresentationNamespace + "sld" &&
+            !frame.Ancestors(PresentationNamespace + "grpSp").Any() &&
+            ResolveMinimumTableColumnWidths(sourceWidths, rows, cancellationToken) is { } minimumWidths &&
+            (ReferenceEquals(minimumWidths, sourceWidths) ? gridWidth : SumPositiveTableColumnWidths(minimumWidths)) is long minimumGridWidth)
+        {
+            widths = minimumWidths;
+            gridWidth = minimumGridWidth;
+            hasStandaloneUnmergedGrid = true;
+        }
+
+        return new PptxSceneTable(widths.Select(width => Math.Max(1d, width)).ToArray(), gridWidth,
+            rowHeights, rows, style, rightToLeft, hasStandaloneUnmergedGrid, table);
     }
 
-    private static IReadOnlyList<double> ReadTableColumnWidths(XElement? table, out long? declaredGridWidth)
+    private static long ReadSourceTableColumnWidth(XElement column)
     {
-        var widths = new List<double>();
-        long? total = 0;
-        if (table?.Element(DrawingNamespace + "tblGrid") is { } grid)
+        long width = OoxXml.ParseOptionalLong(column, "w", -1, allowPhysicalCoordinate: true);
+        // Keep the frame fallback when a nonzero physical measure merely rounds to zero.
+        if (width == 0 && OoxUnits.ReadUniversalMeasurePoints(((string?)column.Attribute("w")).AsSpan().Trim(),
+                allowNegativeMeasure: true) is not (null or 0m))
+            return -1;
+
+        return width;
+    }
+
+    private static long? SumPositiveTableColumnWidths(long[] widths)
+    {
+        long sum = 0;
+        foreach (long width in widths)
         {
-            foreach (XElement column in grid.Elements(DrawingNamespace + "gridCol"))
+            if (width <= 0 || width > long.MaxValue - sum)
+                return null;
+            sum += width;
+        }
+
+        return sum > 0 && (double)sum < long.MaxValue ? sum : null;
+    }
+
+    private static long[]? ResolveMinimumTableColumnWidths(long[] sourceWidths, IReadOnlyList<PptxSceneTableRow> rows,
+        CancellationToken cancellationToken)
+    {
+        // Missing and negative declarations, merged cells and partial rows retain
+        // their existing frame fallback. Explicit zero is an authored width.
+        if (sourceWidths.Length == 0 || rows.Count == 0 || Array.Exists(sourceWidths, width => width < 0))
+            return null;
+
+        long[] widths = sourceWidths;
+        foreach (PptxSceneTableRow row in rows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (row.Cells.Count != sourceWidths.Length)
+                return null;
+
+            foreach (PptxSceneTableCell cell in row.Cells)
             {
-                long width = OoxXml.ParseOptionalLong(column, "w", 0, allowPhysicalCoordinate: true);
-                widths.Add(Math.Max(1d, width));
-                // Missing and nonpositive widths retain the frame's previous fallback.
-                total = total is long sum && width > 0 && width <= long.MaxValue - sum ? sum + width : null;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (cell is not { RowSpan: 1, ColumnSpan: 1, IsMergedContinuation: false } ||
+                    cell.TextInsets.Left < 0d || cell.TextInsets.Right < 0d)
+                    return null;
+
+                double minimumWidth = Math.Round((cell.TextInsets.Left + cell.TextInsets.Right + MinimumTableCellInteriorWidthPoints) *
+                    OoxUnits.EmusPerInch / OoxUnits.PointsPerInch);
+                if (minimumWidth >= -(double)long.MinValue)
+                    return null;
+                if (minimumWidth <= widths[cell.ColumnIndex])
+                    continue;
+
+                if (ReferenceEquals(widths, sourceWidths))
+                    widths = (long[])sourceWidths.Clone();
+                widths[cell.ColumnIndex] = (long)minimumWidth;
             }
         }
-        declaredGridWidth = total is > 0 && (double)total.Value < long.MaxValue ? total : null;
+
         return widths;
     }
 

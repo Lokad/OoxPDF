@@ -4,11 +4,12 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed record PptxSceneTable(
     IReadOnlyList<double> ColumnWidths,
-    long? DeclaredGridWidth,
+    long? GridWidth,
     IReadOnlyList<double> RowHeights,
     IReadOnlyList<PptxSceneTableRow> Rows,
     PptxSceneTableStyle Style,
     bool RightToLeft,
+    bool HasStandaloneUnmergedGrid,
     XElement? Source);
 
 internal readonly record struct PptxSceneTableStyle(

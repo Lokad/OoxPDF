@@ -515,7 +515,8 @@ internal sealed partial class PptxRenderer
         double textWidth,
         PptxTextBodyProperties bodyProperties,
         PresentationFontResolver? fontResolver = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool measureNarrowCellChunks = false)
     {
         double height = 0d;
         fontResolver ??= new PresentationFontResolver(await WindowsFontResolver.CreateAsync(cancellationToken).ConfigureAwait(false), cancellationToken);
@@ -555,6 +556,23 @@ internal sealed partial class PptxRenderer
             double paragraphFontSize = paragraphStyle.FontSize;
 
             PptxTextFlowParagraph flowParagraph = BuildTextFlowParagraph(paragraph, attachSpacesToFollowingWord, advanceEstimator);
+            if (measureNarrowCellChunks && allowWrapping && paragraphStyle.Alignment == TextAlignment.Left &&
+                paragraph.Bullet.Kind == PptxParagraphBulletKind.None && paragraphStyle.Indent == default &&
+                flowParagraph.Runs is [var firstRun] && firstRun.Segments is [var firstSegment])
+            {
+                ResolvedRunTextStyle style = firstRun.Style;
+                double fontSize = style.FontSize * firstSegment.FontScale;
+                double advance = advanceEstimator.Measure(firstSegment.AdvanceText, fontSize, style.Typeface,
+                    style.Bold, style.Italic, style.CharacterSpacing, style.KerningEnabled);
+                if (IsOverwideDrawableTextSegment(firstSegment, advance, textWidth))
+                {
+                    int lines = SplitTextIntoFittingChunks(firstSegment.Text, textWidth + PptxTextMetricRules.WrapFitTolerance(fontSize),
+                        fontSize, style, advanceEstimator).Length;
+                    height += lines * ReadLineAdvance(lineSpacing, fontSize);
+                    continue;
+                }
+            }
+
             double maxFontSize = 0d;
             string? lineTypeface = null;
             bool lineBold = false;
