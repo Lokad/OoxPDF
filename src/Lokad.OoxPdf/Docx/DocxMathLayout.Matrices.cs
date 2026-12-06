@@ -75,8 +75,7 @@ internal static partial class DocxMathLayout
         if (!TryResolveMatrixSpacing(matrix, size, out double minimumWidth, out double gap))
         { fallback = "InvalidMathMatrixSpacing"; return false; }
         double glyphSize = OfficePdfTextEmissionProfile.FontSize(size);
-        double baselineFloor = DocxLineMetrics.MeasureTypographicBaselineInset(font, glyphSize);
-        double descentFloor = DocxLineMetrics.MeasureTypographicLineHeight(font, glyphSize) - baselineFloor;
+        var (baselineFloor, descentFloor) = MathStackLineFloors(font, glyphSize);
         int columns = matrix.Rows[0].Cells.Count;
         // Resolve into the actual source width, never a declared group count.
         var alignments = new MatrixColumnAlignment[columns];
@@ -120,13 +119,44 @@ internal static partial class DocxMathLayout
         }
         double frameWidth = widths.Sum() + (columns - 1d) * gap;
         double axis = constants.GetValue(OpenTypeMathConstant.AxisHeight) * size / font.UnitsPerEm;
-        if (!double.IsFinite(height) || height <= 0d || !double.IsFinite(frameWidth) || frameWidth <= 0d || !double.IsFinite(axis))
+        if (!double.IsFinite(frameWidth) || frameWidth <= 0d)
         { fallback = "InvalidMathMatrixExtent"; return false; }
+        var origins = new double[columns];
+        for (int c = 1; c < columns; c++)
+        {
+            token.ThrowIfCancellationRequested();
+            origins[c] = origins[c - 1] + (widths[c - 1] + gap);
+        }
+        bool composed = TryComposeMathStack(cells, rowAbove, rowBelow, height, axis, matrix.BaseJustificationValue,
+            font, size, ColumnX, token, out box);
+        fallback = composed ? null : "InvalidMathMatrixExtent";
+        return composed;
+
+        double ColumnX(int row, int column, DocxMathBox child)
+        {
+            double spare = widths[column] - child.AdvanceWidth;
+            return origins[column] + (alignments[column] switch
+            { MatrixColumnAlignment.Left => 0d, MatrixColumnAlignment.Right => spare, _ => spare / 2d });
+        }
+    }
+
+    private static (double Above, double Below) MathStackLineFloors(OpenTypeFont font, double glyphSize)
+    {
+        double above = DocxLineMetrics.MeasureTypographicBaselineInset(font, glyphSize);
+        return (above, DocxLineMetrics.MeasureTypographicLineHeight(font, glyphSize) - above);
+    }
+
+    private static bool TryComposeMathStack(IReadOnlyList<DocxMathBox[]> cells, double[] rowAbove, double[] rowBelow,
+        double height, double axis, string? baseJustification, OpenTypeFont font, double size,
+        Func<int, int, DocxMathBox, double> childX, CancellationToken token, out DocxMathBox? box)
+    {
+        box = null;
+        if (!double.IsFinite(height) || height <= 0d || !double.IsFinite(axis)) return false;
         var glyphs = new List<DocxMathGlyphPlacement>(); var rules = new List<DocxMathRulePlacement>();
         List<DocxMathBookmarkPoint>? bookmarks = null;
         // Top/bottom alignment anchors the corresponding row baseline. Center
         // alignment keeps the complete row frame centered on the math axis.
-        double top = matrix.BaseJustificationValue switch
+        double top = baseJustification switch
         {
             "top" => rowAbove[0],
             "bot" => height - rowBelow[^1],
@@ -135,12 +165,11 @@ internal static partial class DocxMathLayout
         double advance = 0d, width = 0d, inkAbove = 0d, inkBelow = 0d;
         for (int r = 0; r < cells.Count; r++)
         {
-            double baseline = top - rowAbove[r], x = 0d;
-            for (int c = 0; c < columns; c++)
+            double baseline = top - rowAbove[r];
+            for (int c = 0; c < cells[r].Length; c++)
             {
                 token.ThrowIfCancellationRequested(); var child = cells[r][c];
-                double spare = widths[c] - child.AdvanceWidth;
-                double cellX = x + (alignments[c] switch { MatrixColumnAlignment.Left => 0d, MatrixColumnAlignment.Right => spare, _ => spare / 2d });
+                double cellX = childX(r, c, child);
                 AppendBookmarkPoints(ref bookmarks, child, cellX, baseline, token);
                 // Slots control alignment and the next column origin. The
                 // formula ends at its last argument's logical edge, including
@@ -152,14 +181,12 @@ internal static partial class DocxMathLayout
                 { token.ThrowIfCancellationRequested(); glyphs.Add(glyph with { X = glyph.X + cellX, BaselineY = glyph.BaselineY + baseline }); }
                 foreach (var rule in child.Rules)
                 { token.ThrowIfCancellationRequested(); rules.Add(rule with { X = rule.X + cellX, Y = rule.Y + baseline }); }
-                x += widths[c] + gap;
             }
             top -= rowAbove[r] + rowBelow[r];
         }
         box = new(width, inkAbove, inkBelow, glyphs)
         { BookmarkPoints = bookmarks is null ? [] : bookmarks, LogicalAdvance = advance == width ? null : advance, ParentMetrics = new(font, size), Rules = rules,
             EnclosureHeight = inkAbove + inkBelow };
-        fallback = null;
         return true;
     }
 }

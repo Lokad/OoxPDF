@@ -76,6 +76,9 @@ internal static partial class DocxMathLayout
                 case DocxMathMatrixRow matrixRow:
                     for (int c = matrixRow.Cells.Count - 1; c >= 0; c--) pending.Push(matrixRow.Cells[c]);
                     break;
+                case DocxMathEquationArray array:
+                    for (int r = array.Rows.Count - 1; r >= 0; r--) pending.Push(array.Rows[r].Content);
+                    break;
                 case DocxMathUnsupported unsupported:
                     for (int i = unsupported.Children.Count - 1; i >= 0; i--) pending.Push(unsupported.Children[i].Content);
                     break;

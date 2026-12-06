@@ -90,6 +90,15 @@ internal static partial class DocxMathLayout
             }
             controlOwner = matrix;
         }
+        else if (GetEquationArray(equation) is { } array)
+        {
+            foreach (var row in array.Rows)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!AddRow(row.Content, 0, false)) { runs = []; return false; }
+            }
+            controlOwner = array;
+        }
         else if (GetScripts(equation) is { } scripts)
         {
             if (!AddScriptRows(scripts)) { runs = []; return false; }
@@ -257,6 +266,8 @@ internal static partial class DocxMathLayout
     {
         if (GetMatrix(equation, token) is { } matrix)
             return TryMeasureMatrix(equation, matrix, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics, rowControlSize, assemblyStorage);
+        if (GetEquationArray(equation) is { } array)
+            return TryMeasureEquationArray(equation, array, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics, rowControlSize);
         if (GetFunction(equation) is { } function)
             return TryMeasureFunction(equation, function, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics, rowControlSize, assemblyStorage);
         if (GetScripts(equation) is { } scripts)

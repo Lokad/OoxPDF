@@ -7,10 +7,12 @@ internal static partial class DocxMathLayout
 {
     // Discovery and measurement share the existing structured argument kinds.
     // Each child's source-role checks retain the bounded deeper fallback.
-    private static bool HasStructuredBoxArgument(DocxEquation equation, CancellationToken token, bool allowLiteralDelimiters = false)
+    private static bool HasStructuredBoxArgument(DocxEquation equation, CancellationToken token,
+        bool allowLiteralDelimiters = false, bool allowEquationArray = false)
     {
         token.ThrowIfCancellationRequested();
         return GetFraction(equation) is not null || GetScripts(equation) is not null || GetMatrix(equation, token) is not null ||
+            allowEquationArray && GetEquationArray(equation) is not null ||
             HasMixedBoxArgument(equation, token, allowLiteralDelimiters: allowLiteralDelimiters);
     }
 
@@ -31,8 +33,8 @@ internal static partial class DocxMathLayout
         OpenTypeFont metricFont, double spacingSize, CancellationToken token, out DocxMathBox? child, out string? fallback,
         DocxMathRowLayout.Neighbors neighbors = default, Func<IDocxMathControl, PdfFontResource?>? resolveControlFont = null,
         Func<IDocxMathControl, OpenTypeFont?>? resolveControlMetrics = null,
-        IMemoryReservation? assemblyStorage = null, bool allowLiteralDelimiters = false) =>
-        HasStructuredBoxArgument(equation, token, allowLiteralDelimiters)
+        IMemoryReservation? assemblyStorage = null, bool allowLiteralDelimiters = false, bool allowEquationArray = false) =>
+        HasStructuredBoxArgument(equation, token, allowLiteralDelimiters, allowEquationArray)
             ? TryMeasure(equation, resolveFont, token, out child, out fallback, metricFont, resolveControlFont, resolveControlMetrics, rowControlSize: spacingSize, assemblyStorage: assemblyStorage)
             : TryMeasureLiteralArgument(equation.Content, resolveFont, metricFont, spacingSize, 0, token,
                 out child, out fallback, out _, exportFontSize: true, operatorSpacingFontSize: spacingSize, neighbors: neighbors);

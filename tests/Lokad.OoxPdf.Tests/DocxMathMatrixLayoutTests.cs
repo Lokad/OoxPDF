@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Pdf;
@@ -7,6 +8,47 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxMathMatrixLayoutTests
 {
+    public static void MathFontEquationArrayAlignsCompleteRowsAndKeepsNeighborMatrix()
+    {
+        var font = MathFont();
+        var resource = Resource("AlignedRows", font, "BC+=({)");
+        string Text(string value) => $"<m:r><m:rPr><m:sty m:val='p'/></m:rPr><m:t>{value}</m:t></m:r>";
+        string Mark(string value) => $"<m:r><m:rPr><m:sty m:val='p'/><m:aln/></m:rPr><m:t>{value}</m:t></m:r>";
+        string Fence(string content, string begin, string end) => "<m:d><m:dPr>" +
+            $"<m:begChr m:val='{begin}'/><m:endChr m:val='{end}'/><m:grow m:val='0'/>" +
+            $"</m:dPr><m:e>{content}</m:e></m:d>";
+        string first = Text("B+C") + Mark("=") + Text("B");
+        string second = Text("B") + Mark("=") + Text("C");
+        string matrix = $"<m:m><m:mr><m:e>{Text("B")}</m:e><m:e>{Text("C")}</m:e></m:mr>" +
+            $"<m:mr><m:e>{Text("C")}</m:e><m:e>{Text("B")}</m:e></m:mr></m:m>";
+        string Array(string row) => Fence($"<m:eqArr><m:e>{first}</m:e><m:e>{row}</m:e></m:eqArr>", "{", "");
+        DocxEquation EquationFrom(string xml) => new(DocxMathParser.Read(XElement.Parse(
+            "<m:oMath xmlns:m='http://schemas.openxmlformats.org/officeDocument/2006/math'>" + xml + "</m:oMath>"),
+            (_, text) => new(text, 12d, null, false, false, false, null, "TestFont"), default),
+            0, 0, true, null, null) { ParentFontSize = 12d };
+        var equation = EquationFrom(Fence(matrix, "(", ")") + Text("+") + Array(second));
+        TestAssert.True(DocxMathLayout.TryGetRuns(equation, default, out var runs), "The array and independently fenced matrix both keep complete source discovery.");
+        TestAssert.Equal("BCCB+B+C=BB=C", string.Concat(runs.Select(source => source.Run.Text.Text)));
+        TestAssert.True(DocxMathLayout.TryMeasure(equation, _ => resource, default, out var output, out var reason), reason ?? "Expected complete fenced math.");
+        var measured = TestAssert.NotNull(output);
+        TestAssert.Equal("(BCCB)+{B+C=BB=C", string.Concat(measured.Glyphs.Select(g => char.ConvertFromUtf32(g.SourceCodePoint))));
+        var anchors = measured.Glyphs.Where(g => g.SourceCodePoint == '=').ToArray();
+        TestAssert.Equal(2, anchors.Length);
+        TestAssert.True(Math.Abs(anchors[0].X - anchors[1].X) < 1e-9 &&
+            anchors[0].BaselineY > anchors[1].BaselineY,
+            "The marked run starts share one X across distinct physical baselines.");
+        var literal = EquationFrom(Text("B+C=B"));
+        TestAssert.True(DocxMathLayout.TryMeasure(literal, _ => resource, default, out var ordinary, out _),
+            "Expected the same literal spacing without the array.");
+        var regular = TestAssert.NotNull(ordinary).Glyphs;
+        TestAssert.True(Math.Abs((regular[3].X - regular[0].X) - (anchors[0].X - measured.Glyphs[8].X)) < 1e-9,
+            "Aligning a complete row retains the spacing before the marked operator.");
+        var negative = EquationFrom(Fence(matrix, "(", ")") + Text("+") + Array(Mark("B") + Mark("=") + Text("C")));
+        TestAssert.True(!DocxMathLayout.TryGetRuns(negative, default, out _) &&
+            !DocxMathLayout.TryMeasure(negative, _ => resource, default, out var absent, out _) && absent is null,
+            "A distinct valid multiple-anchor array retains whole-equation fallback.");
+    }
+
     public static void MathFontMatrixMixedCellsKeepOrderedSourcesAndCompleteFallbacks()
     {
         var font = MathFont(); var resource = Resource("MixedCells", font, "BC+");

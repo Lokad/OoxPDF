@@ -35,7 +35,7 @@ internal static partial class DocxMathLayout
             // Admission shares the measured literal/structured argument roles.
             // A delimiter or unknown deeper owner cannot
             // recursively rediscover itself through the general composer.
-            if (!HasStructuredBoxArgument(child, token) &&
+            if (!HasStructuredBoxArgument(child, token, allowEquationArray: true) &&
                 !DocxMathRowLayout.TryGetRenderCodePoints(argument, token, out _, out _) ||
                 !TryGetRuns(child, token, out var sources))
             { runs = []; return false; }
@@ -100,7 +100,7 @@ internal static partial class DocxMathLayout
                 ? TryMeasure(childEquation, resolveFont, token, out var child, out fallback, parentMetricsFont,
                     resolveControlFont, resolveControlMetrics, rowControlSize, assemblyStorage)
                 : TryMeasureBoxArgument(childEquation, resolveFont, font, size, token, out child, out fallback,
-                    resolveControlFont: resolveControlFont, resolveControlMetrics: resolveControlMetrics, assemblyStorage: assemblyStorage);
+                    resolveControlFont: resolveControlFont, resolveControlMetrics: resolveControlMetrics, assemblyStorage: assemblyStorage, allowEquationArray: true);
             if (!measured || child is null)
             { fallback ??= "UnsupportedMathDelimiterArgument"; return false; }
             children.Add(child);

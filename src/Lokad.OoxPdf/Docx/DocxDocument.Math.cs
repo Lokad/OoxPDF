@@ -58,6 +58,7 @@ internal sealed record DocxMathRun(DocxTextRun Text, string? MathStyleValue, str
     public bool LiteralText { get; init; }
     public bool HasUnsupportedProperties { get; init; }
     public string? ExplicitFontFamily { get; init; }
+    public bool AlignsEquationArrayRow { get; init; }
 }
 internal sealed record DocxMathFraction(DocxMathRow Numerator, DocxMathRow Denominator, string? TypeValue) : DocxMathNode, IDocxMathControl
 {
@@ -118,6 +119,12 @@ internal sealed record DocxMathMatrixRow(IReadOnlyList<DocxMathRow> Cells) : Doc
     public bool HasUnsupportedProperties { get; init; }
 }
 internal sealed record DocxMathMatrixColumn(int? CountValue, string? JustificationValue, bool HasUnsupportedProperties);
+internal sealed record DocxMathAlignedRow(DocxMathRow Content, int AnchorGlyphIndex);
+internal sealed record DocxMathEquationArray(IReadOnlyList<DocxMathAlignedRow> Rows) : DocxMathNode, IDocxMathControl
+{
+    public DocxTextRun? ControlText { get; init; }
+    public string? ControlFontFamily { get; init; }
+}
 internal sealed record DocxMathMatrix(IReadOnlyList<DocxMathMatrixRow> Rows) : DocxMathNode, IDocxMathControl
 {
     public IReadOnlyList<DocxMathMatrixColumn>? ColumnGroups { get; init; }

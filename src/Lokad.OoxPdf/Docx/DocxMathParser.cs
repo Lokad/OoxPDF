@@ -118,6 +118,10 @@ internal static partial class DocxMathParser
                 node = ReadMatrix(element, ContentChildren(element).Select(child => (DocxMathMatrixRow)nodes[child]).ToArray(),
                     readRun, cancellationToken);
             }
+            else if (name == "eqArr" && ReadEquationArray(element, nodes, readRun, cancellationToken) is { } array)
+            {
+                node = array;
+            }
             else if (name == "f" && Role(element, "num") is { } numerator && Role(element, "den") is { } denominator &&
                 HasOnlyRoles(element, "num", "den"))
             {
@@ -318,7 +322,7 @@ internal static partial class DocxMathParser
     // A single control has the same grammar inside an admitted revision wrapper.
     // Role rows and orphan matrix rows still require their actual source parent.
     internal static bool IsMathControl(XName name) => name.Namespace == MathNamespace &&
-        name.LocalName is "f" or "sSub" or "sSup" or "sSubSup" or "rad" or "d" or "nary" or "func" or "m" or "phant" or "box";
+        name.LocalName is "f" or "sSub" or "sSup" or "sSubSup" or "rad" or "d" or "nary" or "func" or "m" or "eqArr" or "phant" or "box";
 
     private static bool IsReadableRevision(XElement[] children, bool allowsDeletedText)
     {
@@ -528,7 +532,9 @@ internal static partial class DocxMathParser
             return value;
         }));
         XElement? mathProperties = ReadRunProperty(owner, MathNamespace + "rPr");
-        var (normalText, literalText, supported) = ReadRunProperties(mathProperties, text);
+        bool allowAlignment = owner == element && element.Parent?.Name == MathNamespace + "e" &&
+            element.Parent.Parent?.Name == MathNamespace + "eqArr";
+        var (normalText, literalText, supported, alignment) = ReadRunProperties(mathProperties, text, allowAlignment);
         var fonts = ReadWordRunProperties(owner)?.Element(WordprocessingNamespace + "rFonts");
         string? family = (string?)fonts?.Attribute(WordprocessingNamespace + "ascii")
             ?? (string?)fonts?.Attribute(WordprocessingNamespace + "hAnsi");
@@ -586,12 +592,14 @@ internal static partial class DocxMathParser
                 NormalTextValue = symbolFont is not null ? true : normalText,
                 LiteralText = literalText,
                 ExplicitFontFamily = symbolFont ?? family,
-                HasUnsupportedProperties = !supported
+                HasUnsupportedProperties = !supported || alignment && symbols is not null,
+                AlignsEquationArrayRow = alignment && symbols is null,
             };
         }
     }
 
-    private static (bool? NormalText, bool LiteralText, bool Supported) ReadRunProperties(XElement? properties, string text = "")
+    private static (bool? NormalText, bool LiteralText, bool Supported, bool Alignment) ReadRunProperties(
+        XElement? properties, string text = "", bool allowAlignment = false)
     {
         var (normalText, normalSupported) = ReadRunFlag(properties, MathNamespace + "nor");
         var (literalText, literalSupported) = ReadRunFlag(properties, MathNamespace + "lit");
@@ -601,9 +609,9 @@ internal static partial class DocxMathParser
         bool propertiesSupported = properties?.Elements().All(property =>
             property.Name.Namespace == MathNamespace &&
             (property.Name.LocalName is "sty" or "scr" or "nor" or "lit" or "aln" || ignoresBreak && property == manualBreak)) != false;
-        // Disabled alignment has no layout effect. Active alignment points still need their own placement rule.
+        // Only a directly owned equation-array row has an active placement rule.
         return (normalText, literalText == true, propertiesSupported && normalSupported && literalSupported &&
-            alignmentSupported && alignment != true);
+            alignmentSupported && (allowAlignment || alignment != true), allowAlignment && alignment == true);
     }
 
     private static bool IsIgnoredManualRunBreak(XElement instruction, string text)
