@@ -147,6 +147,7 @@ internal sealed partial class DocxRenderer
         {
             ReportEquationDiagnostics(document, [], diagnosticSink, cancellationToken);
             DocxLayoutEngine.ReportHeaderMarginTabWarnings(document, [], diagnosticSink, cancellationToken);
+            ReportDeferredContinuousSectionBreakWarning(document, admittedSections: 0, diagnosticSink);
             // R06.2: admit the single blank page like any produced page.
             OoxConversionBudget.Current?.ChargePdfPages(1);
             yield return new PdfPage(document.PageWidthPoints, document.PageHeightPoints);
@@ -1462,6 +1463,13 @@ internal sealed partial class DocxRenderer
         return drawingsByType.Values.Any(HasRenderableDrawings);
     }
 
+    private static void ReportDeferredContinuousSectionBreakWarning(DocxDocument document, int admittedSections,
+        Action<OoxPdfDiagnostic>? diagnosticSink)
+    {
+        if (document.DeferredContinuousSectionBreaks != 0 && document.DeferredContinuousSectionBreaks != admittedSections)
+            diagnosticSink?.Invoke(DocxReader.CreateParagraphSectionBreakWarning(document.MainPartName));
+    }
+
     private static async IAsyncEnumerable<PdfPage> RenderParagraphsAsync(
         DocxDocument document,
         IFontResolver fontResolver,
@@ -1476,6 +1484,7 @@ internal sealed partial class DocxRenderer
         DocxLayout layout = prepared.Layout;
         ReportEquationDiagnostics(document, EnumeratePaintedEquations(layout, cancellationToken), diagnosticSink, cancellationToken, layout);
         DocxLayoutEngine.ReportHeaderMarginTabWarnings(document, layout.Pages, diagnosticSink, cancellationToken);
+        ReportDeferredContinuousSectionBreakWarning(document, layout.AdmittedContinuousSectionBreaks, diagnosticSink);
         if (diagnosticSink is not null)
         {
             bool reportedIgnored = document.ReportedUnsupportedFloatingDrawing;

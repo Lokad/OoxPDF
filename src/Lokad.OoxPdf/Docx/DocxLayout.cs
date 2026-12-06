@@ -17,6 +17,7 @@ internal sealed record DocxLayout(
     IReadOnlyDictionary<int, double> FooterContentTopByPage)
 {
     internal bool UsesSourceOwnedFootnoteReserve { get; init; }
+    internal int AdmittedContinuousSectionBreaks { get; init; }
     internal bool AdmittedLegacyParagraphFrames { get; init; }
     internal bool HasUnverifiedParagraphTextBoxWraps { get; init; }
 
@@ -591,6 +592,7 @@ internal sealed partial class DocxLayoutEngine
         Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?>? paragraphRectangularPictures = null;
         bool hasSourceSectionStarts = document.FinalSectionBreak is not null && document.Settings.MirrorMargins != true;
         bool useSourceSectionStarts = hasSourceSectionStarts && !hasFloatingDrawings;
+        int admittedContinuousSectionBreaks = 0;
         bool hasNormalNotes = document.RelatedStories.Any(story =>
             story.IsNormalStoryType && story.Kind is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote);
         int nextColumnPictureBoundary = hasSourceSectionStarts && hasFloatingDrawings
@@ -1769,6 +1771,7 @@ internal sealed partial class DocxLayoutEngine
             {
                 DocxSectionBreakType? boundaryType = sectionBreak.TypeValue;
                 bool admitBoundary = false;
+                bool confirmContinuousForWarning = false;
                 bool advanceSectionColumn = false;
                 DocxEffectiveSectionSettings? following = ResolveFollowingSectionSettings(elementIndex);
                 // Following-section source ownership does not depend on the
@@ -1835,6 +1838,10 @@ internal sealed partial class DocxLayoutEngine
                             if (admitBoundary)
                             {
                                 boundaryType = followingType;
+                                confirmContinuousForWarning = document.DeferredContinuousSectionBreaks != 0 &&
+                                    useSourceSectionStarts && !hasNormalNotes && withoutStaticStories &&
+                                    !HasStaticSectionContent(page.PageSettings) && !HasStaticSectionContent(nextGeometry.PageSettings) &&
+                                    HasMatchingSectionBodyFrames(page, nextGeometry, document);
                                 // An explicit break has already opened this page. A bare
                                 // section carrier alone does not give it to the old section.
                                 if (retainsOpenPageStories && !withoutStaticStories &&
@@ -1858,6 +1865,8 @@ internal sealed partial class DocxLayoutEngine
                     (useSimpleSectionFootnoteAdmission && admitBoundary && continuous &&
                      sectionBreak.PageSettings.FootnoteReferenceSettings.PlacesSectionFootnotesAtPageBottom &&
                      HasCurrentSectionFootnoteMarkers(elementIndex));
+                if (confirmContinuousForWarning && !startsNewPage)
+                    admittedContinuousSectionBreaks++;
                 if (startsNewPage && HasPageContent())
                 {
                     FinishPage();
@@ -3512,6 +3521,7 @@ internal sealed partial class DocxLayoutEngine
             footerContentTopByPage)
         {
             UsesSourceOwnedFootnoteReserve = completeFootnoteAdmission is not null,
+            AdmittedContinuousSectionBreaks = admittedContinuousSectionBreaks,
             HasUnverifiedParagraphTextBoxWraps = appliedBoxBands is { Count: > 0 }
         };
     }

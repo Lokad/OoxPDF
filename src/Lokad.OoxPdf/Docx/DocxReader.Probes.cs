@@ -9,7 +9,7 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxReader
 {
-    private static void EmitUnsupportedFeatureDiagnostics(
+    private static int EmitUnsupportedFeatureDiagnostics(
         OoxPackage package,
         XDocument document,
         string partName,
@@ -26,7 +26,7 @@ internal sealed partial class DocxReader
     {
         if (diagnosticSink is null)
         {
-            return;
+            return 0;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -274,12 +274,28 @@ internal sealed partial class DocxReader
             Emit("DOCX_UNSUPPORTED_MANUAL_BREAK", "unsupported manual column break container", diagnosticPartName: "", fallback: "Visible body column breaks are supported");
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        if (document.Descendants(WordprocessingNamespace + "pPr")
-            .Elements(WordprocessingNamespace + "sectPr")
-            .Any(IsUnsupportedParagraphSectionBreak))
+        int continuousSectionWarnings = 0;
+        XElement? body = document.Root?.Element(WordprocessingNamespace + "body");
+        foreach (XElement section in document.Descendants(WordprocessingNamespace + "pPr")
+            .Elements(WordprocessingNamespace + "sectPr"))
         {
-            Emit("DOCX_UNSUPPORTED_SECTION_BREAK", "continuous or unknown paragraph section break", diagnosticPartName: "", fallback: "Partially supported");
+            cancellationToken.ThrowIfCancellationRequested();
+            string? type = (string?)section.Element(WordprocessingNamespace + "type")?.Attribute(WordprocessingNamespace + "val");
+            if (!IsUnsupportedParagraphSectionBreak(type)) continue;
+            XElement? paragraph = section.Parent?.Parent;
+            if (string.Equals(type, "continuous", StringComparison.OrdinalIgnoreCase) &&
+                body is not null && paragraph?.Name == WordprocessingNamespace + "p" && paragraph.Parent == body &&
+                HasContinuousSectionGeometryOnly(section))
+            {
+                continuousSectionWarnings++;
+                continue;
+            }
+
+            // Keep the original warning for unknown or non-body source
+            // declarations, even if other sections obtain their exact frames.
+            diagnosticSink(CreateParagraphSectionBreakWarning(partName));
+            continuousSectionWarnings = 0;
+            break;
         }
 
         XDocument? styles = LoadRelatedXmlPart(package, partName, StylesRelationshipType, out string? stylesPartName, cancellationToken, diagnosticSink, warnedParts);
@@ -344,6 +360,8 @@ internal sealed partial class DocxReader
             var storyRelationships = package.GetRelationshipDictionary(storyPartName, cancellationToken);
             EmitDrawingPayloadDiagnostics(storyDocument, storyPartName, storyRelationships);
         }
+
+        return continuousSectionWarnings;
     }
 
 
@@ -619,16 +637,43 @@ internal sealed partial class DocxReader
             value > 0;
     }
 
-    private static bool IsUnsupportedParagraphSectionBreak(XElement sectionProperties)
+    // Keep source-only layout contributors outside the measured same-geometry
+    // cohort even when the modeled page boxes would compare equal.
+    private static bool HasContinuousSectionGeometryOnly(XElement? section) =>
+        section is not null && section.Elements().All(element => element.Name.Namespace == WordprocessingNamespace &&
+            (element.Name.LocalName is "type" or "pgSz" or "pgMar" or "cols" ||
+             element.Name.LocalName == "docGrid" && !element.HasElements &&
+             (string?)element.Attribute(WordprocessingNamespace + "type") == "default" &&
+             element.Attributes().All(attribute => attribute.IsNamespaceDeclaration ||
+                 attribute.Name.Namespace == WordprocessingNamespace && attribute.Name.LocalName is "type" or "linePitch" or "charSpace")));
+
+    private static bool IsUnsupportedParagraphSectionBreak(string? typeValue) => typeValue is not null &&
+        !typeValue.Equals("nextPage", StringComparison.OrdinalIgnoreCase) &&
+        !typeValue.Equals("oddPage", StringComparison.OrdinalIgnoreCase) &&
+        !typeValue.Equals("evenPage", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasCompleteContinuousSectionSource(IReadOnlyList<DocxBodyElement> body,
+        int expectedCount, CancellationToken token)
     {
-        string? typeValue = (string?)sectionProperties
-            .Element(WordprocessingNamespace + "type")
-            ?.Attribute(WordprocessingNamespace + "val");
-        return typeValue is not null &&
-            !typeValue.Equals("nextPage", StringComparison.OrdinalIgnoreCase) &&
-            !typeValue.Equals("oddPage", StringComparison.OrdinalIgnoreCase) &&
-            !typeValue.Equals("evenPage", StringComparison.OrdinalIgnoreCase);
+        // The initial section's declaration has no earlier boundary. In this
+        // complete chain every stored break closes one section and opens
+        // another continuous section, including the authored terminal one.
+        int count = 0;
+        foreach (var element in body)
+        {
+            token.ThrowIfCancellationRequested();
+            if (element is not DocxSectionBreakElement section) continue;
+            if (section is not { TypeValue: DocxSectionBreakType.Continuous, Revisions.Count: 0 }) return false;
+            count++;
+        }
+        return count == expectedCount;
     }
+
+    internal static OoxPdfDiagnostic CreateParagraphSectionBreakWarning(string partName) =>
+        new("DOCX_UNSUPPORTED_SECTION_BREAK", OoxPdfSeverity.Warning,
+            "Unsupported DOCX feature 'continuous or unknown paragraph section break' was detected and ignored or approximated.",
+            partName, SlideIndex: null, PageIndex: null, Feature: "continuous or unknown paragraph section break",
+            Fallback: "Partially supported");
 
     private static bool HasUnsupportedMultiColumnSection(XDocument document, int bodyColumnBreaks, bool hasUnsupportedColumnBreak)
     {

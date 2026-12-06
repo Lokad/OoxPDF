@@ -1,7 +1,9 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
@@ -318,6 +320,78 @@ internal static partial class DocxFootnotesTests
             }
         }
     }
+
+    public static void DocxCompleteContinuousSectionsOmitOnlyTheFallbackWarning()
+    {
+        XNamespace w = NoteWord;
+        const string warning = "DOCX_UNSUPPORTED_SECTION_BREAK";
+        string[] labels = ["FIRST SECTION WORDS", "SECOND SECTION WORDS", "THIRD SECTION WORDS", "FOURTH SECTION WORDS"];
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var paged = Render("continuous", pageBreaks: true);
+            var nextPage = Render("nextPage", pageBreaks: true);
+            TestAssert.Equal(labels.Length, paged.Length);
+            TestAssert.True(nextPage.Select(page => page.Content).SequenceEqual(paged.Select(page => page.Content)),
+                "Authored page starts retain the same native paint and physical owners.");
+            for (int page = 0; page < labels.Length; page++)
+                _ = PortableRenderingTests.ReadPaintedSourceLabel(paged[page], labels[page]);
+
+            var flow = Render("continuous", pageBreaks: false).Single();
+            _ = PortableRenderingTests.ReadPaintedSourceLabels(flow, labels);
+            var noGrid = Render("continuous", pageBreaks: false, defaultGrid: true).Single();
+            TestAssert.Equal(flow.Content, noGrid.Content);
+
+            _ = Render("continuous", pageBreaks: true, fallback: "paper");
+            _ = Render("continuous", pageBreaks: false, fallback: "columns");
+            _ = Render("continuous", pageBreaks: false, fallback: "header-distance");
+            _ = Render("continuous", pageBreaks: false, fallback: "nested-unknown");
+            _ = Render("continuous", pageBreaks: false, fallback: "document-grid");
+            _ = Render("continuous", pageBreaks: false, fallback: "untyped-grid");
+
+            PdfPage[] Render(string type, bool pageBreaks, string? fallback = null, bool defaultGrid = false)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var source = ReadComposedSections(type, type, "plain", mode,
+                    fallback: fallback is "columns" or "header-distance" ? fallback : null, editBody: body =>
+                    {
+                        XElement first = body.Elements(w + "p").First();
+                        XElement second = body.Elements(w + "p").Last();
+                        XElement final = body.Element(w + "sectPr")!;
+                        XElement SectionProperties() => new(w + "pPr",
+                            pageBreaks ? new XElement(w + "pageBreakBefore") : null,
+                            new XElement(first.Element(w + "pPr")!.Element(w + "sectPr")!));
+                        second.AddFirst(SectionProperties());
+                        var third = new XElement(w + "p", SectionProperties(), Text(labels[2]));
+                        var fourth = new XElement(w + "p",
+                            pageBreaks ? new XElement(w + "pPr", new XElement(w + "pageBreakBefore")) : null,
+                            Text(labels[3]));
+                        final.AddBeforeSelf(third, fourth);
+                        if (fallback == "paper")
+                            final.Element(w + "pgSz")!.SetAttributeValue(w + "w", "10800");
+                        if (defaultGrid)
+                            foreach (XElement section in body.Descendants(w + "sectPr"))
+                                section.Add(new XElement(w + "docGrid", new XAttribute(w + "type", "default"),
+                                    new XAttribute(w + "linePitch", 360)));
+                        if (fallback is "document-grid" or "untyped-grid")
+                            final.Add(new XElement(w + "docGrid", new XAttribute(w + "linePitch", 360),
+                                fallback == "document-grid" ? new XAttribute(w + "type", "lines") : null));
+                        if (fallback == "nested-unknown")
+                            final.AddBeforeSelf(new XElement(w + "tbl", new XElement(w + "tr", new XElement(w + "tc",
+                                new XElement(w + "p", new XElement(w + "pPr", new XElement(w + "sectPr",
+                                    new XElement(w + "type", new XAttribute(w + "val", "unknown")))), Text("Cell control"))))));
+
+                        XElement Text(string label) => new(w + "r", new XElement(w + "t", label));
+                    }, diagnosticSink: diagnostics.Add);
+                var pages = SectionCompositionRenderer(mode).RenderPagesAsync(source, diagnostics.Add, default)
+                    .ToBlockingEnumerable().ToArray();
+                var warnings = diagnostics.Where(item => item.Id == warning).ToArray();
+                TestAssert.Equal(fallback is null ? 0 : 1, warnings.Length);
+                if (fallback is not null) TestAssert.Equal("/word/document.xml", warnings[0].PartName);
+                return pages;
+            }
+        }
+    }
+
 
     public static void DocxFloatingPicturePreservesMatchingContinuousSectionStart()
     {
@@ -735,7 +809,7 @@ internal static partial class DocxFootnotesTests
 
     private static DocxDocument ReadComposedSections(string? first, string? following, string content,
         OoxPdfDocxMarkupMode mode, bool notes = false, string? fallback = null, Action<XElement>? editBody = null,
-        XElement? settings = null)
+        XElement? settings = null, Action<OoxPdfDiagnostic>? diagnosticSink = null)
     {
         XNamespace w = NoteWord;
         XNamespace rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -813,6 +887,12 @@ internal static partial class DocxFootnotesTests
         parts["word/_rels/document.xml.rels"] = Encoding.UTF8.GetBytes(relationships.ToString());
         parts["word/document.xml"] = Encoding.UTF8.GetBytes(new XElement(w + "document", body).ToString());
         string input = TestFixtures.WriteTempPackage(".docx", parts);
-        try { return DocxTests.ReadDocx(input, mode); } finally { File.Delete(input); }
+        try
+        {
+            using var stream = File.OpenRead(input);
+            using var package = OoxPackage.Open(stream, default);
+            return new DocxReader().Read(package, diagnosticSink, default, mode);
+        }
+        finally { File.Delete(input); }
     }
 }

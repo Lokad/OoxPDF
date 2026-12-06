@@ -60,7 +60,7 @@ internal sealed partial class DocxReader
                 out string? themePartName, cancellationToken, modelStorage: modelStorage);
             var runThemeColors = ReadRunThemeColors(theme, settings, cancellationToken);
             DocxStyleSet styles = LoadStyles(package, documentPart.Name, runThemeColors, cancellationToken, modelStorage);
-            EmitUnsupportedFeatureDiagnostics(package, document, documentPart.Name, relationships, styles, markupContext,
+            int deferredContinuousSectionBreaks = EmitUnsupportedFeatureDiagnostics(package, document, documentPart.Name, relationships, styles, markupContext,
                 revisionFilteringMarkupMode, equationSourceCount, featureSink, warnedMustUnderstandParts, cancellationToken,
                 supportsPageHeaderWrap: documentSettings.CompatibilityMode == 15, deferredHeaderMarginTabs: deferredHeaderMarginTabs);
             cancellationToken.ThrowIfCancellationRequested();
@@ -87,6 +87,14 @@ internal sealed partial class DocxReader
                 revisionFilteringMarkupMode, cancellationToken, storyCache, floatingBlocks, documentPart.Name, diagnosticSink,
                 projectCommentSelections: markupMode == OoxPdfDocxMarkupMode.AllMarkup && markupContext.DrawsCommentMarkers &&
                     commentAnchorInventory.PackageAnchorIds.Count > 0);
+            if (deferredContinuousSectionBreaks != 0 && diagnosticSink is not null &&
+                (finalSectionBreak is not { TypeValue: DocxSectionBreakType.Continuous, Revisions.Count: 0 } ||
+                 !HasContinuousSectionGeometryOnly(sectionProperties) ||
+                 !HasCompleteContinuousSectionSource(bodyElements, deferredContinuousSectionBreaks, cancellationToken)))
+            {
+                diagnosticSink(CreateParagraphSectionBreakWarning(documentPart.Name));
+                deferredContinuousSectionBreaks = 0;
+            }
             if (finalSectionBreak is null)
             {
                 if (terminalSectionProperties is not null && bodyElements[^1] is DocxSectionBreakElement terminalSection)
@@ -198,6 +206,7 @@ internal sealed partial class DocxReader
                 EquationParts = ReadEquationParts(),
                 EquationDiagnostics = equationDiagnostics,
                 DeferredHeaderMarginTabs = deferredHeaderMarginTabs,
+                DeferredContinuousSectionBreaks = diagnosticSink is null ? 0 : deferredContinuousSectionBreaks,
                 StyleCatalog = includeStyleCatalog ? ToStyleCatalog(styles) : DocxStyleCatalog.Empty,
                 HeaderBodyElementsByType = headerBodyElementsByType,
                 FooterBodyElementsByType = footerBodyElementsByType,
