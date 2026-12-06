@@ -118,8 +118,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 | Charts | Cached bar, column, line, area, pie, doughnut, scatter, bubble and radar series, with supported axes, labels, legends and styles | Automatic scales, point colors, dense and manual charts, rich label wrapping and exact Office geometry are approximate. Stock, surface and 3D charts are unsupported. |
 
 A text-free vector shape turning a quarter turn within one nonuniform group
-uses the scale of its turned axes for both paint and its link. Placement inside
-nested nonuniform groups remains approximate.
+uses the scale of its turned axes for both paint and its link. In nested
+nonuniform groups, combined scale and rotation can displace the painted shape
+and its link bounds.
 
 - A usable inherited placeholder frame can place a picture or shape with no local
   frame. Ordinary rectangular placeholders can inherit horizontal text-block
@@ -130,6 +131,8 @@ nested nonuniform groups remains approximate.
   its opaque solid or supported linear gradient at the shape's slide position.
   A shape inheriting a supported linear gradient clips the paint to its own
   contour while the gradient spans the group frame.
+- For direct slide shapes and pictures, an explicit fixed outer-shadow direction
+  stays in slide coordinates when the object rotates or flips. Grouped shadow direction is approximate.
 - A direct non-placeholder outline without a style owner uses mapped `bg1`
   when its fill is omitted. A zero width paints a hairline. An omitted width
   uses 0.75 points. An explicit no-fill suppresses the outline.
@@ -196,6 +199,8 @@ nested nonuniform groups remains approximate.
 Compressed equations in automatic-height cells can lose part of a glyph and
 report a row clipping diagnostic.
 Overwide fixed tables can clip text or place a picture wholly outside the page.
+A near-fit picture-only line with expanded automatic spacing can advance to the
+next page in cases where Word keeps the picture on the current page.
 Other known gaps
 include exact-height clipping, displacement on some custom-paper Review pages,
 note fragmentation and some long, top or manual legend placements. Some
