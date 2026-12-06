@@ -4,6 +4,47 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxLayoutEngine
 {
+    private static void KeepCompressedMathInsideBodyCells(List<DocxLayoutItem> items, CancellationToken token)
+    {
+        for (int itemIndex = 0; itemIndex < items.Count; itemIndex++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (items[itemIndex] is not DocxTableRowLayout
+                { FragmentCount: 1, Story: null, IsHeader: false, DeclaredHeightPoints: null } row ||
+                row.HeightRuleValue is not (null or "auto")) continue;
+
+            DocxTableCellLayout[]? cells = null;
+            for (int cellIndex = 0; cellIndex < row.Cells.Count; cellIndex++)
+            {
+                token.ThrowIfCancellationRequested();
+                var cell = row.Cells[cellIndex];
+                if (cell is not { VisualOwnership: DocxTableCellVisualOwnership.OwnCell,
+                        Cell: { ParticipatesInVerticalMerge: false, VerticalAlignment: DocxTableCellVerticalAlignment.Top },
+                        InlineImages.Count: 0, InlineTextBoxes.Count: 0, NestedRows.Count: 0,
+                        DrawingAnchors.Count: 0, HiddenMarkBookmarks: null, WrapClearance: null } ||
+                    cell.TextLines is not [
+                        { IsInlineMath: false, Math.Equation.Display: true, ParagraphShadingFrame: null,
+                          SourceParagraph: { } paragraph } line] ||
+                    !DocxMathParagraphPolicy.TryGetDisplayLineSpacingFactor(paragraph, out double factor) || factor >= 1d ||
+                    DocxTableCellContent.GetBodyElements(cell.Cell) is not [DocxParagraphElement]) continue;
+
+                var clip = DocxTableCellClipGeometry.Resolve(row, cell);
+                var box = line.Math.Box;
+                double top = line.BaselineY + box.AboveBaseline * line.MathScale;
+                double bottom = line.BaselineY - box.BelowBaseline * line.MathScale;
+                double overflow = top - (clip.Y + clip.Height);
+                if (!(overflow > 0d) || !double.IsFinite(overflow) || !double.IsFinite(bottom)) continue;
+                // Allow one PDF coordinate unit for independent rounding of the clip and paint.
+                double shift = overflow + .001d;
+                if (bottom - shift < clip.Y) continue;
+
+                cells ??= row.Cells.ToArray();
+                cells[cellIndex] = cell with { TextLines = [line.Translate(0d, -shift)] };
+            }
+            if (cells is not null) items[itemIndex] = row with { Cells = cells };
+        }
+    }
+
     private static DocxMidLineMath? WrapTableInlineMath(DocxParagraph paragraph, IReadOnlyList<DocxTextSpan> spans,
         ref DocxWrappedTextLine[] lines, double firstWidth, double continuationWidth, double fontSize,
         DocxTableCellLayoutContext context)

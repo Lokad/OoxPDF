@@ -35,6 +35,10 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   directly owned body cells, whole equation rules past that edge in directly
   painted body rows, and equation glyphs clipped vertically in directly owned
   complete automatic-height body cells.
+- A lone display equation in a complete, top-aligned automatic body cell can
+  move down to preserve its ink under compressed line spacing when it fits
+  inside the existing clip. The adjustment keeps the row size and neighboring
+  cell placement.
 - Explicit complex-script font properties and theme slots participate in run
   styling. Symbol runs use their declared font. Font and glyph availability still
   control paint. Numbering supports decimal, padded decimal, Roman, Latin

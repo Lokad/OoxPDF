@@ -770,6 +770,7 @@ internal sealed partial class DocxLayoutEngine
         {
             OoxConversionBudget.Current?.AdmitDocxLayoutPages(pages.Count + 1);
             cancellationToken.ThrowIfCancellationRequested();
+            KeepCompressedMathInsideBodyCells(currentItems, cancellationToken);
             int projectedPageNumber = ProjectCurrentPageNumber();
             int flowPageNumber = isSectionParityFiller ? 0 : ++bodyFlowPageCount;
             pages.Add(CreatePageFrame(currentItems.ToArray(), flowPageNumber, projectedPageNumber, isSectionParityFiller));

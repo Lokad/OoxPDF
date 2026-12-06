@@ -40,20 +40,20 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
-    public static void DocxCompressedAutomaticCellMathReportsOccupiedInkClipping()
+    public static void DocxCompressedAutomaticCellMathKeepsIsolatedInkInsideItsClip()
     {
         const string literal = "α+β=γ";
         const string warningId = "DOCX_CLIPPED_BODY_TABLE_ROW";
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
             var renderer = PictureRunBoundaryRenderer(mode, mathFont: true);
-            foreach (int spacing in new[] { 120, 240 })
+            foreach (var (spacing, competingContent) in new[] { (120, false), (240, false), (120, true) })
             {
                 var diagnostics = new List<OoxPdfDiagnostic>();
                 var source = ReadMutation("CompositionProbes/inline-math-navigation-cell", mode, false, false, (xml, w, m) =>
                 {
-                    var paragraph = xml.Descendants(w + "tc").Single(cell => cell.Descendants(m + "oMath").Count() == 2)
-                        .Elements(w + "p").Single(p => p.Descendants(m + "oMath").Count() == 2);
+                    var cell = xml.Descendants(w + "tc").Single(cell => cell.Descendants(m + "oMath").Count() == 2);
+                    var paragraph = cell.Elements(w + "p").Single(p => p.Descendants(m + "oMath").Count() == 2);
                     var spacingProperties = new XElement(w + "pPr", new XElement(w + "spacing",
                         new XAttribute(w + "line", spacing), new XAttribute(w + "lineRule", "auto")));
                     var mathRuns = literal.Select(character => new XElement(m + "r",
@@ -62,19 +62,21 @@ internal static partial class DocxInlineCompositionTests
                         new XElement(m + "t", character.ToString())));
                     paragraph.ReplaceWith(new XElement(w + "p", spacingProperties,
                         new XElement(m + "oMathPara", new XElement(m + "oMath", mathRuns))));
+                    if (competingContent)
+                        cell.Add(new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", "Cell prose"))));
                 });
                 var page = renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single();
                 TestAssert.Contains(literal, ZeroAreaMathText([page]).Normalize(NormalizationForm.FormKC));
                 TestAssert.Contains("Observed series", string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, true)
                     .Select(show => show.Text)));
 
-                var ink = ReadCompressedCellPlusInk(page);
-                bool compressed = spacing == 120;
-                TestAssert.True(compressed ? ink.Top > ink.ClipTop + .01d : ink.Top <= ink.ClipTop + .01d,
-                    $"The plus sign must distinguish the compressed and normal row clips in {mode} ({spacing}, ink {ink.Top}, clip {ink.ClipTop}).");
+                var (inkBottom, inkTop, clipBottom, clipTop) = ReadCompressedCellMathInk(page);
+                TestAssert.True(competingContent ? inkTop > clipTop + .01d :
+                    inkTop <= clipTop + .001d && inkBottom >= clipBottom - .001d,
+                    $"Expected the equation's ink to {(competingContent ? "retain its source placement" : "fit its cell")} in {mode} ({spacing}, ink {inkBottom}–{inkTop}, clip {clipBottom}–{clipTop}).");
                 var warnings = diagnostics.Where(diagnostic => diagnostic.Id == warningId).ToArray();
-                TestAssert.Equal(compressed ? 1 : 0, warnings.Length);
-                if (compressed)
+                TestAssert.Equal(competingContent ? 1 : 0, warnings.Length);
+                if (competingContent)
                 {
                     TestAssert.Equal(OoxPdfSeverity.Warning, warnings[0].Severity);
                     TestAssert.Equal<int?>(1, warnings[0].PageIndex);
@@ -92,27 +94,28 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
-    private static (double Top, double ClipTop) ReadCompressedCellPlusInk(PdfPage page)
+    private static (double InkBottom, double InkTop, double ClipBottom, double ClipTop) ReadCompressedCellMathInk(PdfPage page)
     {
-        var plus = new List<(double X, double Y, double Top)>();
-        bool followsAlpha = false;
+        const string literal = "α+β=γ";
+        var ink = new List<(double X, double Y, double Bottom, double Top)>();
         _ = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, true, includeTextTransforms: true, honorActualText: false,
             fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal), glyphPaint: glyph =>
             {
-                bool target = followsAlpha && glyph.Unicode == '+';
-                followsAlpha = char.ConvertFromUtf32(glyph.Unicode).Normalize(NormalizationForm.FormKC) == "α";
-                if (!target) return 0d;
-                ushort original = glyph.Font.Font.MapCodePoint('+');
-                TestAssert.True(glyph.Font.TryGetEncodedCid(original, '+', out ushort encoded) && encoded == glyph.Cid,
-                    "The plus sign must use the actual pinned font glyph.");
+                string character = char.ConvertFromUtf32(glyph.Unicode).Normalize(NormalizationForm.FormKC);
+                if (ink.Count == literal.Length || character.Length != 1 || character[0] != literal[ink.Count]) return 0d;
+                ushort original = glyph.Font.Font.MapCodePoint(glyph.Unicode);
+                TestAssert.True(glyph.Font.TryGetEncodedCid(original, glyph.Unicode, out ushort encoded) && encoded == glyph.Cid,
+                    "The equation must use the actual pinned font glyphs.");
                 TestAssert.True(glyph.Font.Font.TryGetGlyphBounds(original, out var bounds),
-                    "The pinned plus sign has measurable ink.");
-                var top = Vector2.Transform(new Vector2(0, (float)(bounds.YMax * glyph.Size / glyph.Font.Font.UnitsPerEm)),
-                    glyph.Matrix);
-                plus.Add((glyph.Matrix.M31, glyph.Matrix.M32, top.Y));
+                    "The pinned glyph has measurable ink.");
+                double sizeFactor = glyph.Size / glyph.Font.Font.UnitsPerEm;
+                var bottom = Vector2.Transform(new Vector2(0, (float)(bounds.YMin * sizeFactor)), glyph.Matrix);
+                var top = Vector2.Transform(new Vector2(0, (float)(bounds.YMax * sizeFactor)), glyph.Matrix);
+                ink.Add((glyph.Matrix.M31, glyph.Matrix.M32, bottom.Y, top.Y));
                 return 0d;
             }).ToArray();
-        var sign = plus.Single();
+        TestAssert.Equal(literal.Length, ink.Count);
+        var sign = ink[0];
         // The narrowest rectangle clip containing this baseline belongs to the table cell.
         var clip = Regex.Matches(page.Content, @"(?m)^([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) re W n\r?$")
             .Select(match => (X: Point(match, 1), Y: Point(match, 2), Width: Point(match, 3), Height: Point(match, 4)))
@@ -120,7 +123,7 @@ internal static partial class DocxInlineCompositionTests
                 rectangle.Y <= sign.Y && sign.Y <= rectangle.Y + rectangle.Height)
             .MinBy(rectangle => rectangle.Width);
         TestAssert.True(clip.Width > 0d && clip.Width < page.Width, "The equation must remain in a clipped cell.");
-        return (sign.Top, clip.Y + clip.Height);
+        return (ink.Min(glyph => glyph.Bottom), ink.Max(glyph => glyph.Top), clip.Y, clip.Y + clip.Height);
 
         static double Point(Match rectangle, int index) => double.Parse(rectangle.Groups[index].Value, CultureInfo.InvariantCulture);
     }
