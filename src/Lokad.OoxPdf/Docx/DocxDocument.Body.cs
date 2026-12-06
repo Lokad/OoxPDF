@@ -61,6 +61,7 @@ internal sealed record DocxFloatingDrawing(
     public bool IsPageHeaderWrapRectangle { get; init; }
     public bool IsBodyWrapRectangle { get; init; }
     public bool IsBodyOwnerWrapRectangle { get; init; }
+    public bool IsBodyFollowingWrapRectangle => IsBodyOwnerWrapRectangle && EffectiveHorizontalRelativeFromValue == "column";
     public bool IsFixedBodyWrapRectangle { get; init; }
     public bool IsLegacyParagraphFrame { get; init; }
     public double? LegacyPictureFrameHorizontalSpacePoints { get; init; }

@@ -60,6 +60,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   own text line. A zero-offset picture in a plain body paragraph can keep its
   anchor above the paragraph's before-spacing. Opening pictures in plain
   headers and footers reserve the measured height in body pagination.
+  A fitting rectangle at the occupied bottom of its exact owner line can
+  remain with that line while following text advances to the next page.
   Square-wrapped opening pictures can split plain static text across both sides
   when it fits on the existing row.
 - Direct table properties override styles. The first row can supply preferred

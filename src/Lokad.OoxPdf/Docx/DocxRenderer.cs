@@ -797,7 +797,8 @@ internal sealed partial class DocxRenderer
             if (page.ColumnFrames.Count != 1 || left >= page.Width - page.MarginRight || left + width <= page.MarginLeft ||
                 source.IsBodyOwnerWrapRectangle &&
                     (left < page.MarginLeft || left + width > page.Width - page.MarginRight ||
-                     top != ownerTop || top != paintTop || left != paintLeft || width != paintWidth || height != paintHeight))
+                     !HasBodyOwnerWrapTop(source, line, ownerTop, top) ||
+                     top != paintTop || left != paintLeft || width != paintWidth || height != paintHeight))
                 continue;
             byBlock ??= new();
             if (!byBlock.TryGetValue(block, out var boxes)) byBlock.Add(block, boxes = []);
@@ -805,6 +806,12 @@ internal sealed partial class DocxRenderer
         }
         return byBlock;
     }
+
+    private static bool HasBodyOwnerWrapTop(DocxFloatingDrawing drawing, DocxTextLineLayout line, double ownerTop, double bandTop) =>
+        drawing.IsBodyFollowingWrapRectangle
+            ? line is { LineHeightSource: DocxLineHeightSource.ExactLineSpacing, LineHeight: > 0d and double height } &&
+                Math.Abs(ownerTop - height - bandTop) <= .000001d
+            : bandTop == ownerTop;
 
     private static bool IncludesOriginalBodyBands(IReadOnlyList<(int Index, bool WrapsOwnLine)> original,
         IReadOnlyList<(int Index, bool WrapsOwnLine)> revised, CancellationToken token)

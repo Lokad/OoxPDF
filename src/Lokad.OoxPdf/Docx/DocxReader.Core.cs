@@ -698,7 +698,7 @@ internal sealed partial class DocxReader
         frame = ReadAnchorReferenceToken(anchor.Element(wp + "positionV")) switch
         {
             "page" or "margin" => WrapRectangleFrame.FixedBody,
-            "paragraph" when ReadAnchorReferenceToken(anchor.Element(wp + "positionH")) == "margin" =>
+            "paragraph" when ReadAnchorReferenceToken(anchor.Element(wp + "positionH")) is "margin" or "column" =>
                 WrapRectangleFrame.BodyParagraphOwner,
             _ => WrapRectangleFrame.BodyParagraph
         };
@@ -729,7 +729,10 @@ internal sealed partial class DocxReader
             WrapRectangleFrame.BodyParagraph => IsOffset(horizontal, "page") && IsOffset(vertical, "paragraph") && topAndBottom,
             WrapRectangleFrame.BodyParagraphOwner => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
                 OoxUnits.ReadCoordinateEmus((string?)vertical?.Element(wp + "posOffset")) == 0 &&
-                (topAndBottom || IsOpeningSideRectangle()),
+                (topAndBottom || IsOpeningSideRectangle()) ||
+                IsOffset(horizontal, "column") && OoxUnits.ReadCoordinateEmus(horizontal!.Element(wp + "posOffset")!.Value) == 0 &&
+                IsOffset(vertical, "paragraph") && OoxUnits.ReadCoordinateEmus(vertical!.Element(wp + "posOffset")!.Value) > 0 &&
+                topAndBottom,
             _ => (IsOffset(horizontal, "page") || IsOffset(horizontal, "margin")) &&
                 (IsOffset(vertical, "page") || IsOffset(vertical, "margin")) && square
         };

@@ -903,7 +903,8 @@ internal sealed partial class DocxLayoutEngine
             return frame.ColumnBands[activeColumnIndex];
         }
 
-        void PlaceFollowingParagraphWrapBands(int ownerIndex, IReadOnlyList<DocxFloatingDrawingLayout> boxes)
+        void PlaceFollowingParagraphWrapBands(int ownerIndex, IReadOnlyList<DocxFloatingDrawingLayout> boxes,
+            bool canPlaceAfterOwner)
         {
             if (currentItems.Count == 0 || currentItems[^1] is not DocxTextLineLayout
                     { IsFirstParagraphLine: true, FirstLineInsetPoints: double inset } owner ||
@@ -913,12 +914,39 @@ internal sealed partial class DocxLayoutEngine
             foreach (var box in boxes)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (box.Drawing.Image is not null || box.Drawing.IsBodyOwnerWrapRectangle ||
+                bool followsOwner = box.Drawing.IsBodyFollowingWrapRectangle;
+                if (box.Drawing.Image is not null || box.Drawing.IsBodyOwnerWrapRectangle && !followsOwner ||
                     appliedParagraphBands?.ContainsKey(box.Drawing) == true ||
-                    ResolveParagraphWrapBand(box, owner.BaselineY + inset) is not { } band || band.Top > cursorY + .000001d)
+                    ResolveParagraphWrapBand(box, owner.BaselineY + inset, allowBeyondFrame: followsOwner) is not { } band ||
+                    band.Top > cursorY + .000001d)
+                    continue;
+                if (followsOwner && (!canPlaceAfterOwner || boxes.Count != 1 ||
+                    !CanPlaceRectangleAfterOwner(owner, band)))
                     continue;
                 AddParagraphWrapBand(box, band);
             }
+        }
+
+        bool CanPlaceRectangleAfterOwner(DocxTextLineLayout owner, DocxVerticalWrapBand band)
+        {
+            if (owner is not { LineHeightSource: DocxLineHeightSource.ExactLineSpacing, Segments.Count: > 0,
+                    SourceParagraph: { Shading: null, InlineReferences.Count: 0, KeepRules.KeepLines: not true } paragraph } ||
+                !DocxPlainBodyFrame.IsPlainParagraph(paragraph) || Math.Abs(band.Top - cursorY) > .000001d ||
+                !FitsLineAdvance(band.Top - band.Bottom, band.Top - CurrentParagraphFrameBottom()) ||
+                ResolveBodyWrapBands()?.Side is not null ||
+                ResolveBodyWrapCursor(band.Top, band.Top - band.Bottom) != band.Top ||
+                textMeasurer is not DocxFontPlanTextMeasurer fontPlan) return false;
+
+            // An exact slot can be shorter than its glyphs. A foreground
+            // rectangle can start at its bottom only if the owner ink clears it.
+            foreach (var segment in owner.Segments)
+            {
+                if (segment is not { Role: DocxTextSegmentRole.Text, FallbackFace: null } ||
+                    !fontPlan.TryMeasurePlainTextInkDescent(new(segment.Text, segment.StyleRun,
+                        segment.SourceTextRunIndex, segment.SourceTextOffsetInRun), out double descent) ||
+                    owner.BaselineY + segment.BaselineOffsetY - descent <= band.Top + .001d) return false;
+            }
+            return true;
         }
 
         double ClearOwnParagraphWrap(int ownerIndex, double ownerTop, double height, double frameBottom, bool glyphless,
@@ -927,7 +955,7 @@ internal sealed partial class DocxLayoutEngine
             if (paragraphWraps?.GetValueOrDefault(ownerIndex) is not [var drawing])
                 return ownerTop;
             bool rectangle = drawing.Drawing.IsBodyOwnerWrapRectangle;
-            if (drawing.Drawing.WrapKind != DocxFloatingWrapKind.TopAndBottom ||
+            if (drawing.Drawing.WrapKind != DocxFloatingWrapKind.TopAndBottom || drawing.Drawing.IsBodyFollowingWrapRectangle ||
                 (drawing.Drawing.Image is null && !rectangle ? !glyphless :
                     glyphless || !rectangle && drawing.AnchorPageIndex != ProjectCurrentPageNumber() - 1) ||
                 ResolveParagraphWrapBand(drawing, ownerTop, allowBeyondFrame: rectangle) is not { } band ||
@@ -2200,7 +2228,8 @@ internal sealed partial class DocxLayoutEngine
                     .PageBreakBeforeBlock == elementIndex && HasCurrentColumnContent())
                 FinishPage();
             if (paragraphWraps?.TryGetValue(elementIndex - 1, out var boxes) == true)
-                PlaceFollowingParagraphWrapBands(elementIndex - 1, boxes);
+                PlaceFollowingParagraphWrapBands(elementIndex - 1, boxes,
+                    canPlaceAfterOwner: elementIndex - 1 > keepChainEndIndex && pendingSpacingAfter == 0d);
             DocxBodyElement element = document.BodyElements[elementIndex];
             if (element is DocxPageBreakElement pageBreak)
             {

@@ -2005,6 +2005,44 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxTopBottomBodyRectangleAtOwnerBottomClearsFollowingParagraph()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var ordinary = Render(null);
+            var wrapped = Render(30);
+            TestAssert.Equal(2, wrapped.Length);
+            TestAssert.Equal(FindLabel(ordinary, "Prior label"), FindLabel(wrapped, "Prior label"));
+            TestAssert.Equal(FindLabel(ordinary, "Owner label"), FindLabel(wrapped, "Owner label"));
+            TestAssert.True(Regex.IsMatch(wrapped[0].Content, @"(?m)^36 36 144 30 re f\b"),
+                "The full authored rectangle paints at the owner line's bottom on page one.");
+            TestAssert.Equal(2, FindLabel(wrapped, "Following label").Page);
+            TestAssert.Equal(2, FindLabel(wrapped, "Following tail").Page);
+
+            var fitting = Render(6);
+            TestAssert.Equal(1, fitting.Length);
+            TestAssert.True(Regex.IsMatch(fitting[0].Content, @"(?m)^36 60 144 6 re f\b"), "The shorter rectangle still paints.");
+            TestAssert.True(Math.Abs(FindLabel(ordinary, "Following label").Y - FindLabel(fitting, "Following label").Y - 6) < .001, "A fitting follower moves by the rectangle height.");
+
+            TestAssert.Equal(ordinary.Single().Content, Render(31).Single().Content);
+            TestAssert.Equal(ordinary.Single().Content, Render(30, offset: 11).Single().Content);
+
+            PdfPage[] Render(int? height, int offset = 12)
+            {
+                string anchor = height is int extent ? OwnerRectangle(extent, false, horizontalReference: "column", verticalOffset: offset) : string.Empty;
+                string owner = $"<w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>{anchor}<w:r><w:t>Owner label</w:t></w:r></w:p>";
+                string following = $"""
+                    <w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>
+                      <w:r><w:t>Following label</w:t><w:br/><w:t>Following tail</w:t></w:r>
+                    </w:p>
+                    """;
+                return RenderFrameBody(Paragraph("Prior label", RectangleOwnerSpacing(678)) + owner + following,
+                    15840, resolver, mode, geometry);
+            }
+        }
+    }
+
     public static void DocxSideBodyRectangleMovesItsOwnerAndPreservesFollowingWrap()
     {
         const string square = """<wp:wrapSquare wrapText="bothSides"/>""";
@@ -2063,12 +2101,13 @@ internal static class DocxGlyphlessAnchorTests
     private static string RectangleOwnerSpacing(int height) =>
         $"""<w:spacing w:before="0" w:after="0" w:line="{height * 20}" w:lineRule="exact"/>""";
 
-    private static string OwnerRectangle(int height, bool hidden, string wrap = "<wp:wrapTopAndBottom/>", int width = 144) => $"""
+    private static string OwnerRectangle(int height, bool hidden, string wrap = "<wp:wrapTopAndBottom/>", int width = 144,
+        string horizontalReference = "margin", int verticalOffset = 0) => $"""
         <w:r>{(hidden ? "<w:rPr><w:vanish/></w:rPr>" : string.Empty)}<w:drawing xmlns:wp="{OoxNamespaces.WordprocessingDrawingNamespace}"
                         xmlns:a="{OoxNamespaces.DrawingNamespace}" xmlns:wps="{OoxNamespaces.WordprocessingShapeNamespace}">
           <wp:anchor behindDoc="0" simplePos="0">
-            <wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>
-            <wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>
+            <wp:positionH relativeFrom="{horizontalReference}"><wp:posOffset>0</wp:posOffset></wp:positionH>
+            <wp:positionV relativeFrom="paragraph"><wp:posOffset>{verticalOffset * 12700}</wp:posOffset></wp:positionV>
             <wp:extent cx="{width * 12700}" cy="{height * 12700}"/>{wrap}
             <a:graphic><a:graphicData uri="{OoxNamespaces.WordprocessingShapeNamespace}">
               <wps:wsp><wps:spPr><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="12BFD8"/></a:solidFill>

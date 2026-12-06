@@ -19401,6 +19401,7 @@
     "=DocxOpeningSquareFooterPictureWrapsBothSidesOnOneBaseline",
     "=DocxParagraphTopBottomPictureClearsItsOwnLabel",
     "=DocxTopBottomBodyRectangleKeepsItsOwnLineOnTheAdmittedPage",
+    "=DocxTopBottomBodyRectangleAtOwnerBottomClearsFollowingParagraph",
     "=DocxSideBodyRectangleMovesItsOwnerAndPreservesFollowingWrap",
     "=DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing",
     "=DocxGlyphlessAutofitHonorsFixedNoWrapWidthFloors",
