@@ -122,6 +122,47 @@ internal static partial class PptxTableMergeTests
             .Add(new XElement(A + "hlinkClick", new XAttribute(R + "id", "rIdMergeLink")));
     }
 
+    public static void PptxCompleteGridKeepsVerticalAndCornerMergeOwners()
+    {
+        PdfPage canonical = Render(verticalFlag: "1", cornerFlags: true);
+        PdfPage omitted = Render(verticalFlag: null, cornerFlags: false);
+        TestAssert.Equal(canonical.Content, omitted.Content);
+        var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(omitted, usePageCoordinates: true).ToArray();
+        TestAssert.Equal(3, shows.Length);
+        TestAssert.True(shows.All(show => !show.Text.EndsWith("covered", StringComparison.Ordinal)),
+            "Only exposed cells contribute drawn labels.");
+        Near(shows.Single(show => show.Text == "Right tail").X, shows.Single(show => show.Text == "Below right").X,
+            .001d, "A flagless corner keeps the lower visible label in its physical column.");
+
+        PdfPage conflict = Render(verticalFlag: "0", cornerFlags: true);
+        TestAssert.True(DocxCommentsTests.ReadEmbeddedGlyphTextShows(conflict).Any(show => show.Text == "Vertical covered"),
+            "A conflicting explicit false flag retains the legacy placement.");
+
+        static PdfPage Render(string? verticalFlag, bool cornerFlags)
+        {
+            PdfPage page = default;
+            WithSlide("rectangle", xml =>
+            {
+                XElement[] lowerCells = xml.Descendants(A + "tr").ElementAt(1).Elements(A + "tc").ToArray();
+                lowerCells[0].SetAttributeValue("vMerge", verticalFlag);
+                lowerCells[0].Descendants(A + "t").Single().Value = "Vertical covered";
+                lowerCells[1].Descendants(A + "t").Single().Value = "Corner covered";
+                if (!cornerFlags)
+                {
+                    lowerCells[1].Attribute("vMerge")!.Remove();
+                    lowerCells[1].Attribute("hMerge")!.Remove();
+                }
+            }, path =>
+            {
+                var source = Read(path);
+                using OoxPackage input = source.Package;
+                page = new PptxRenderer(new TestFaceFontResolver()).RenderPagesAsync(source.Document, input, null, default)
+                    .ToBlockingEnumerable().Single();
+            });
+            return page;
+        }
+    }
+
     public static void PptxMergedTableHeightMatchesCompactRecovery()
     {
         double? firstHeight = null;

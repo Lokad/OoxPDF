@@ -16,7 +16,8 @@ internal sealed partial class PptxSceneBuilder
             .Select(ReadSourceTableColumnWidth).ToArray() ?? [];
         IReadOnlyList<double> rowHeights = ReadTableRowHeights(table);
         PptxSceneTableStyle style = ReadTableStyle(table);
-        IReadOnlyList<PptxSceneTableRow> rows = ReadTableRows(table, theme, colorMap, style, rowHeights.Count, sourceWidths.Length);
+        IReadOnlyList<PptxSceneTableRow> rows = ReadTableRows(table, theme, colorMap, style, rowHeights.Count,
+            sourceWidths.Length, cancellationToken);
         bool rightToLeft = ReadTablePropertyFlag(table?.Element(DrawingNamespace + "tblPr"), "rtl");
         long[] widths = sourceWidths;
         long? gridWidth = SumPositiveTableColumnWidths(sourceWidths);
@@ -105,24 +106,38 @@ internal sealed partial class PptxSceneBuilder
             .ToArray() ?? [];
     }
 
-    internal static IReadOnlyList<PptxSceneTableRow> ReadTableRows(XElement? table, PptxTheme theme, PptxColorMap colorMap, PptxSceneTableStyle tableStyle, int rowCount, int columnCount)
+    internal static IReadOnlyList<PptxSceneTableRow> ReadTableRows(XElement? table, PptxTheme theme, PptxColorMap colorMap, PptxSceneTableStyle tableStyle, int rowCount, int columnCount, CancellationToken cancellationToken)
     {
         if (table is null)
         {
             return [];
         }
 
+        TableSpanExtent[]? completeGridExtents = ValidateCompleteTableGrid(table, rowCount, columnCount, cancellationToken);
         var rows = new List<PptxSceneTableRow>();
         int rowIndex = 0;
         foreach (XElement row in table.Elements(DrawingNamespace + "tr"))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var cells = new List<PptxSceneTableCell>();
             int nextColumn = 0;
             int continuationColumn = 0;
-            bool completeGridRow = row.Elements(DrawingNamespace + "tc").Count() == columnCount;
+            bool completeGridRow = completeGridExtents is null && row.Elements(DrawingNamespace + "tc").Count() == columnCount;
             bool canInferHorizontalContinuation = false;
+            int currentRowColumnEnd = 0;
             foreach (XElement cell in row.Elements(DrawingNamespace + "tc"))
             {
+                if (completeGridExtents is not null)
+                {
+                    int physicalColumn = cells.Count;
+                    bool covered = completeGridExtents[physicalColumn].RowEnd > rowIndex;
+                    ReadCompleteGridCoverage(cell, rowIndex, physicalColumn, rowCount, completeGridExtents,
+                        ref currentRowColumnEnd);
+                    cells.Add(ReadTableCell(cell, theme, colorMap, tableStyle, rowIndex, physicalColumn,
+                        rowCount, columnCount, covered));
+                    continue;
+                }
+
                 // A complete row still contains the physical cell covered by an
                 // authored horizontal span when its redundant hMerge flag is absent.
                 // Short rows can omit the cell itself, so their flags still decide.
@@ -144,13 +159,84 @@ internal sealed partial class PptxSceneBuilder
                 }
             }
 
-            bool hasExplicitZeroHeight = long.TryParse((string?)row.Attribute("h"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long declaredHeight) &&
-                declaredHeight == 0L;
+            bool hasExplicitZeroHeight = long.TryParse((string?)row.Attribute("h"), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out long declaredHeight) && declaredHeight == 0L;
             rows.Add(new PptxSceneTableRow(cells, hasExplicitZeroHeight));
             rowIndex++;
         }
 
         return rows;
+    }
+
+    // A compact row has no physical slot for one or more continuations. Keep
+    // the legacy interpretation unless every physical slot and authored flag
+    // agrees with the declared rectangle spans.
+    private static TableSpanExtent[]? ValidateCompleteTableGrid(XElement table, int rowCount, int columnCount,
+        CancellationToken cancellationToken)
+    {
+        if (rowCount == 0 || columnCount == 0)
+            return null;
+
+        var extents = new TableSpanExtent[columnCount];
+        int rowIndex = 0;
+        foreach (XElement row in table.Elements(DrawingNamespace + "tr"))
+        {
+            int columnIndex = 0;
+            int currentRowColumnEnd = 0;
+            foreach (XElement cell in row.Elements(DrawingNamespace + "tc"))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (columnIndex == columnCount ||
+                    !ReadCompleteGridCoverage(cell, rowIndex, columnIndex++, rowCount, extents,
+                        ref currentRowColumnEnd))
+                    return null;
+            }
+            if (columnIndex != columnCount)
+                return null;
+            rowIndex++;
+        }
+
+        Array.Clear(extents);
+        return extents;
+    }
+
+    private readonly record struct TableSpanExtent(int RowEnd, int ColumnStart, int ColumnEnd);
+
+    private static bool ReadCompleteGridCoverage(XElement cell, int row, int column, int rowCount, TableSpanExtent[] extents,
+        ref int currentRowColumnEnd)
+    {
+        TableSpanExtent owner = extents[column];
+        bool covered = owner.RowEnd > row;
+        bool vertical = covered && column >= currentRowColumnEnd;
+        if (!AgreesWithCoverage(cell, "hMerge", covered && owner.ColumnStart < column) ||
+            !AgreesWithCoverage(cell, "vMerge", vertical) ||
+            !TryReadCompleteGridSpan(cell, "gridSpan", (covered ? owner.ColumnEnd : extents.Length) - column, out int columns) ||
+            !TryReadCompleteGridSpan(cell, "rowSpan", (covered ? owner.RowEnd : rowCount) - row, out int rows))
+            return false;
+
+        if (covered)
+            return true;
+
+        int columnEnd = column + columns;
+        var extent = new TableSpanExtent(row + rows, column, columnEnd);
+        for (int child = column; child < columnEnd; child++)
+        {
+            if (extents[child].RowEnd > row)
+                return false;
+            extents[child] = extent;
+        }
+        currentRowColumnEnd = columnEnd;
+        return true;
+    }
+
+    private static bool AgreesWithCoverage(XElement cell, string name, bool covered) =>
+        (string?)cell.Attribute(name) is not { } value || (covered ? OoxBoolean.IsTrue(value) : OoxBoolean.IsOff(value));
+
+    private static bool TryReadCompleteGridSpan(XElement cell, string name, int maximum, out int span)
+    {
+        span = 1;
+        return cell.Attribute(name) is not { } attribute ||
+            int.TryParse(attribute.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out span) && span >= 1 && span <= maximum;
     }
 
     internal static PptxSceneTableStyle ReadTableStyle(XElement? table)
