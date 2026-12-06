@@ -1,4 +1,5 @@
 using System.Text;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Fonts;
@@ -575,6 +576,43 @@ internal static class DocxNativeMathTests
             TestAssert.Contains("\u222B" + meaning + "10", DocxPageFootnoteNumberingTests.DecodeText(page).Normalize(NormalizationForm.FormKC));
             TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_EQUATION") && diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"),
                 "Qualified inline integrals retain their native operator, body and both limits across font sizes and location requests.");
+        }
+    }
+
+    public static void DocxNativeContourIntegralKeepsLiteralDelimiterBodyAndLimits()
+    {
+        RequireMathFont();
+        foreach (bool nested in new[] { false, true })
+        {
+            var document = DocxInlineCompositionTests.ReadMutation("docx-omml-nary-inline-integral-subSup",
+                OoxPdfDocxMarkupMode.Final, false, false, (xml, _, m) =>
+                {
+                    var nary = xml.Descendants(m + "nary").Single();
+                    nary.Element(m + "naryPr")!.Element(m + "chr")!.SetAttributeValue(m + "val", "\u222E");
+                    var body = nary.Element(m + "e")!;
+                    var grouped = new XElement(m + "d", new XElement(m + "e", Run("x")));
+                    if (nested)
+                        grouped.Element(m + "e")!.Add(new XElement(m + "d", new XElement(m + "e", Run("y"))));
+                    body.ReplaceNodes(Run("f"), grouped, Run("dx"));
+
+                    XElement Run(string text) => new(m + "r", new XElement(m + "t", text));
+                });
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var page = Renderer().RenderPagesAsync(document, diagnostics.Add, CancellationToken.None).ToBlockingEnumerable().Single();
+            string text = DocxPageFootnoteNumberingTests.DecodeText(page).Normalize(NormalizationForm.FormKC);
+            if (nested)
+            {
+                TestAssert.DoesNotContain("\u222E", text);
+                TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_UNSUPPORTED_EQUATION"),
+                    "A deeper delimiter cannot publish only part of the integral or omit a nested operand.");
+            }
+            else
+            {
+                TestAssert.Contains("\u222Ef(x)dx10", text);
+                TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_EQUATION") &&
+                    diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"),
+                    "The native integral includes its grouped literal argument and original limits.");
+            }
         }
     }
 

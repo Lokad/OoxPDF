@@ -8,7 +8,7 @@ internal static partial class DocxMathNaryTests
 {
     public static void MathFontNaryIntegralFamilySharesDefaultsVariantsAndCompleteFallback()
     {
-        foreach (int point in new[] { 0x222B, 0x222C, 0x222D })
+        foreach (int point in new[] { 0x222B, 0x222C, 0x222D, 0x222E, 0x222F, 0x2230 })
         {
             var font = OpenTypeFont.Load(FontBytes(point, extendedOperator: true, growthVariants: true));
             var mappings = new[] { ((ushort)127, point), ((ushort)128, point), ((ushort)130, point),

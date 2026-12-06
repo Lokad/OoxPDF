@@ -96,7 +96,7 @@ internal static partial class DocxMathLayout
         else if (GetNary(equation, token) is { } nary)
         {
             var (body, lower, upper) = NaryLayoutRows(nary, token);
-            if (!AddBoxArgumentRows(body, allowMatrix: true)) { runs = []; return false; }
+            if (!AddBoxArgumentRows(body, allowMatrix: true, allowLiteralDelimiters: true)) { runs = []; return false; }
             foreach (var argument in new[] { lower, upper })
             {
                 if (argument is null) { continue; }
@@ -139,13 +139,13 @@ internal static partial class DocxMathLayout
         runs = result;
         return true;
 
-        bool AddBoxArgumentRows(DocxMathRow argument, bool allowMatrix = false)
+        bool AddBoxArgumentRows(DocxMathRow argument, bool allowMatrix = false, bool allowLiteralDelimiters = false)
         {
             var child = equation with { Content = argument };
             // Matrix cells share mixed fraction/script rows with outer boxes,
             // but cannot admit another grid. Append each child's sources now so
             // mixed and ordinary cells retain their complete authored order.
-            if (allowMatrix && GetMatrix(child, token) is not null || HasMixedBoxArgument(child, token, allowMatrix))
+            if (allowMatrix && GetMatrix(child, token) is not null || HasMixedBoxArgument(child, token, allowMatrix, allowLiteralDelimiters))
             {
                 if (!TryGetRuns(child, token, out var sources)) return false;
                 result.AddRange(sources);

@@ -29,7 +29,8 @@ internal static partial class DocxMathLayout
             : equation.LimitSettings.UnsupportedNary ? null : equation.LimitSettings.NaryValue ?? "undOvr");
 
     // Admission and document-default ownership use the same bounded family.
-    private static bool IsSupportedIntegral(string? character) => character is "\u222B" or "\u222C" or "\u222D";
+    private static bool IsSupportedIntegral(string? character) =>
+        character is "\u222B" or "\u222C" or "\u222D" or "\u222E" or "\u222F" or "\u2230";
 
     private static bool SupportsHiddenNaryArgument(DocxMathRow argument, DocxMathRow destination, CancellationToken token)
     {
@@ -110,7 +111,8 @@ internal static partial class DocxMathLayout
         { fallback = "InvalidMathNaryScriptConstants"; return false; }
         var (bodyRow, lowerRow, upperRow) = NaryLayoutRows(nary, token);
         if (!TryMeasureBoxArgument(equation with { Content = bodyRow }, resolveFont, font, size, token,
-                out var body, out fallback, resolveControlFont: resolveControlFont, resolveControlMetrics: resolveControlMetrics, assemblyStorage: assemblyStorage) || body is null)
+                out var body, out fallback, resolveControlFont: resolveControlFont, resolveControlMetrics: resolveControlMetrics,
+                assemblyStorage: assemblyStorage, allowLiteralDelimiters: true) || body is null)
         { fallback ??= "UnsupportedMathNaryBody"; return false; }
         DocxMathBox? lower = null, upper = null;
         if (lowerRow is not null &&
