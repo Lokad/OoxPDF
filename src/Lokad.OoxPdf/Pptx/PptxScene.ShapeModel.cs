@@ -323,7 +323,8 @@ internal readonly record struct PptxSceneOuterShadow(
     double Alpha,
     double OffsetX,
     double OffsetY,
-    double BlurRadius);
+    double BlurRadius,
+    bool KeepPageDirection);
 
 internal readonly record struct PptxSceneEffectFamily(
     bool HasEffectDag,

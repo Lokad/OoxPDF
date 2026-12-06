@@ -34,6 +34,7 @@ internal sealed partial class PptxRenderer
             return false;
         }
 
+        ShapeBounds bounds = ToShapeBounds(picture.Bounds);
         return TryRenderPicture(
             context.Document,
             graphics,
@@ -45,13 +46,13 @@ internal sealed partial class PptxRenderer
             ref index,
             picture.Picture.TargetPartName,
             picture.Picture.Resource,
-            ToShapeBounds(picture.Bounds),
+            bounds,
             ToCropRect(picture.Picture.Crop),
             ToFillRect(picture.Picture.Fill),
             picture.Picture.Alpha,
             picture.Picture.Recolor,
             ToLineStyle(picture.Picture.Line),
-            ToOuterShadow(picture.Picture.OuterShadow),
+            ToDrawingOuterShadow(picture.Picture.OuterShadow, picture, bounds, HasPictureTransform(bounds)),
             picture.Picture,
             context.CancellationToken, context.SvgTextFonts);
     }
@@ -108,7 +109,7 @@ internal sealed partial class PptxRenderer
         double width = OoxUnits.EmuToPoints(transformedBounds.Width);
         double height = OoxUnits.EmuToPoints(transformedBounds.Height);
         double y = document.SlideHeightPoints - yTop - height;
-        bool hasTransform = Math.Abs(transformedBounds.RotationDegrees) > 0.001d || transformedBounds.FlipHorizontal || transformedBounds.FlipVertical;
+        bool hasTransform = HasPictureTransform(transformedBounds);
         RenderPictureOuterShadow(document, graphics, transformedBounds, x, y, width, height, hasTransform, outerShadow, images, ref index, preset, geometry.PresetAdjustments, cancellationToken);
         PptxSceneFillStyle backing = geometry.BackingFill;
         bool hasBacking = backing is { HasFill: true, Alpha: > 0d };
@@ -236,6 +237,9 @@ internal sealed partial class PptxRenderer
                    out _, out _, out _, out _) &&
             (preset != "rect" || !(x <= 0d && y <= 0d && x + width >= document.SlideWidthPoints && y + height >= document.SlideHeightPoints));
     }
+
+    private static bool HasPictureTransform(ShapeBounds bounds) =>
+        Math.Abs(bounds.RotationDegrees) > 0.001d || bounds.FlipHorizontal || bounds.FlipVertical;
 
     private static void RenderPictureOuterShadow(
         PptxDocument document,

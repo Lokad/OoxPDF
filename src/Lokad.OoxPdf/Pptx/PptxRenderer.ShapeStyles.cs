@@ -40,6 +40,30 @@ internal sealed partial class PptxRenderer
             : null;
     }
 
+    private static OuterShadow? ToDrawingOuterShadow(
+        PptxSceneOuterShadow effect, PptxSceneNode node, ShapeBounds bounds, bool transformed)
+    {
+        OuterShadow? outerShadow = ToOuterShadow(effect);
+        XElement? tree = node.Source.Parent;
+        if (!transformed || !effect.KeepPageDirection || outerShadow is not { } shadow ||
+            node.Bounds is null || node.IsPlaceholder ||
+            (node.Source.Name != PresentationNamespace + "sp" && node.Source.Name != PresentationNamespace + "pic") ||
+            tree?.Name != PresentationNamespace + "spTree" ||
+            tree?.Parent?.Name != PresentationNamespace + "cSld" ||
+            tree?.Parent?.Parent?.Name != PresentationNamespace + "sld")
+        {
+            return outerShadow;
+        }
+
+        // The contour keeps its transform: map only the page-space offset back to local axes.
+        var (a, b, c, d, _, _) = CenteredTransformMatrix(bounds.RotationDegrees, 0d, 0d, bounds.FlipHorizontal, bounds.FlipVertical);
+        return shadow with
+        {
+            OffsetX = a * shadow.OffsetX + b * shadow.OffsetY,
+            OffsetY = c * shadow.OffsetX + d * shadow.OffsetY
+        };
+    }
+
     private static bool IsFilledTriangleArrow(PptxSceneLineEnd style)
     {
         return style.Kind is PptxSceneLineEndKind.Arrow or PptxSceneLineEndKind.Triangle;

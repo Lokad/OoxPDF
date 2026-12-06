@@ -81,7 +81,8 @@ internal sealed partial class PptxSceneBuilder
                 alpha,
                 distance * Math.Cos(direction),
                 -distance * Math.Sin(direction),
-                blurRadius);
+                blurRadius,
+                OoxBoolean.IsXmlFalse((string?)outerShadow.Attribute("rotWithShape"), StringComparison.Ordinal));
             return true;
         }
 

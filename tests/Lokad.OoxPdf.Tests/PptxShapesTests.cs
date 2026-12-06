@@ -2069,6 +2069,98 @@ internal static partial class PptxShapesTests
         TestAssert.True(diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_TRANSPARENCY"), "Rendered outer shadow alpha should not emit an unsupported-transparency diagnostic.");
     }
 
+    public static void PptxDirectOuterShadowKeepsAuthoredPageDirection()
+    {
+        var shadowPaint = new Regex(@"(?m)^1 0 0 rg\r?\n([-\d.]+) ([-\d.]+) 50 32 re f\*\r?$");
+        // PowerPoint direction for the published 45-degree shadow, with flips
+        // ordered as none, horizontal, vertical, and both.
+        foreach (int rotation in new[] { 0, 30 })
+        {
+            double[] rotatingDirections = rotation == 0 ? [45, 135, -45, 225] : [75, 165, -15, 255];
+            for (int flip = 0; flip < rotatingDirections.Length; flip++)
+            {
+                string fixedDirection = Render(rotation, flip, rotation == 0 ? "false" : "0");
+                string rotating = Render(rotation, flip, "true");
+                AssertPaintOffset(fixedDirection, 45);
+                AssertPaintOffset(rotating, rotatingDirections[flip]);
+                TestAssert.Equal(rotating, Render(rotation, flip, null));
+                TestAssert.Equal(shadowPaint.Replace(rotating, ""), shadowPaint.Replace(fixedDirection, ""));
+            }
+        }
+
+        string fixedPicture = Render(30, 1, "0", picture: true);
+        string rotatingPicture = Render(30, 1, "1", picture: true);
+        AssertPaintOffset(fixedPicture, 45);
+        AssertPaintOffset(rotatingPicture, 165);
+        TestAssert.Equal(shadowPaint.Replace(rotatingPicture, ""), shadowPaint.Replace(fixedPicture, ""));
+
+        static string Render(int degrees, int flip, string? shadowRotation, bool picture = false)
+        {
+            string flag = shadowRotation is null ? "" : $" rotWithShape=\"{shadowRotation}\"";
+            string name = picture ? "pic" : "sp";
+            string blipFill = picture ? """
+                <p:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+                """ : "";
+            var parts = new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = PptxTests.BasicContentTypes().Replace("</Types>",
+                    """<Default Extension="png" ContentType="image/png"/></Types>""", StringComparison.Ordinal),
+                ["_rels/.rels"] = PptxTests.PackageRelationship(),
+                ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
+                ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
+                ["ppt/slides/_rels/slide1.xml.rels"] = """
+                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                      <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image.png"/>
+                    </Relationships>
+                    """,
+                ["ppt/slides/slide1.xml"] = $"""
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                      <p:cSld><p:spTree>
+                        <p:{name}>{blipFill}<p:spPr>
+                          <a:xfrm rot="{degrees * 60000}" flipH="{flip & 1}" flipV="{flip >> 1}">
+                            <a:off x="914400" y="914400"/><a:ext cx="635000" cy="406400"/>
+                          </a:xfrm>
+                          <a:prstGeom prst="rect"/>
+                          <a:solidFill><a:srgbClr val="0000FF"/></a:solidFill>
+                          <a:effectLst><a:outerShdw dist="381000" dir="2700000"{flag}>
+                            <a:srgbClr val="FF0000"><a:alpha val="50000"/></a:srgbClr>
+                          </a:outerShdw></a:effectLst>
+                        </p:spPr></p:{name}>
+                      </p:spTree></p:cSld>
+                    </p:sld>
+                    """
+            }.ToDictionary(part => part.Key, part => TestFixtures.Utf8(part.Value), StringComparer.Ordinal);
+            parts["ppt/media/image.png"] = TestFixtures.CreateRgbPng(1, 1, [255, 255, 255]);
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage page = new PptxRenderer(fontResolver: null).RenderPagesAsync(
+                new PptxReader().Read(package, default), package, diagnostics.Add, default).ToBlockingEnumerable().Single();
+            TestAssert.Equal(0, diagnostics.Count);
+            TestAssert.Equal(picture ? 1 : 0, page.Images.Count);
+            PdfContentValidator.ValidatePage(page, 0, default);
+            return page.Content;
+        }
+
+        void AssertPaintOffset(string content, double direction)
+        {
+            Match shadow = shadowPaint.Matches(content).Cast<Match>().Single();
+            Match body = Regex.Matches(content, @"(?m)^0 0 1 rg\r?\n([-\d.]+) ([-\d.]+) 50 32 re f\*\r?$")
+                .Cast<Match>().Single();
+            Match transform = Regex.Match(content, @"(?m)^([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) [-\d.]+ [-\d.]+ cm\r?$");
+            double x = Read(shadow, 1) - Read(body, 1);
+            double y = Read(shadow, 2) - Read(body, 2);
+            double pageX = transform.Success ? Read(transform, 1) * x + Read(transform, 3) * y : x;
+            double pageY = transform.Success ? Read(transform, 2) * x + Read(transform, 4) * y : y;
+            double radians = direction * Math.PI / 180d;
+            TestAssert.True(Math.Abs(pageX - 30d * Math.Cos(radians)) < 0.002d &&
+                Math.Abs(pageY + 30d * Math.Sin(radians)) < 0.002d,
+                $"Expected 30pt at {direction} degrees, got PDF offset ({pageX}, {pageY}).");
+
+            static double Read(Match match, int index) => double.Parse(match.Groups[index].Value, CultureInfo.InvariantCulture);
+        }
+    }
+
     public static void PptxSyntheticShapeRectGlowUsesRasterSoftMask()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>

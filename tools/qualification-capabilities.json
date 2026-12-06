@@ -160,6 +160,7 @@
     "PptxEffectColorFallbacksPreserveMissingPaintAndRecolorPolicy",
     "=PptxEffectRasterStorageRefundsOnCompletionRefusalAndCancellation",
     "PptxSyntheticOuterShadowRendersOffsetShape",
+    "PptxDirectOuterShadowKeepsAuthoredPageDirection",
     "PptxSyntheticShapeRectGlowUsesRasterSoftMask",
     "PptxSyntheticPngPictureOuterShadowUsesRasterSoftMask",
     "PptxPictureRecolorKeepsPixelsAcrossPictureAndFillOwners",
