@@ -124,7 +124,7 @@ internal sealed partial class PptxSceneBuilder
             int continuationColumn = 0;
             bool completeGridRow = completeGridExtents is null && row.Elements(DrawingNamespace + "tc").Count() == columnCount;
             bool canInferHorizontalContinuation = false;
-            int currentRowColumnEnd = 0;
+            TableRowCoverage rowCoverage = default;
             foreach (XElement cell in row.Elements(DrawingNamespace + "tc"))
             {
                 if (completeGridExtents is not null)
@@ -132,9 +132,9 @@ internal sealed partial class PptxSceneBuilder
                     int physicalColumn = cells.Count;
                     bool covered = completeGridExtents[physicalColumn].RowEnd > rowIndex;
                     ReadCompleteGridCoverage(cell, rowIndex, physicalColumn, rowCount, completeGridExtents,
-                        ref currentRowColumnEnd);
+                        ref rowCoverage, out int columnSpan);
                     cells.Add(ReadTableCell(cell, theme, colorMap, tableStyle, rowIndex, physicalColumn,
-                        rowCount, columnCount, covered));
+                        rowCount, columnCount, covered, columnSpan));
                     continue;
                 }
 
@@ -182,13 +182,13 @@ internal sealed partial class PptxSceneBuilder
         foreach (XElement row in table.Elements(DrawingNamespace + "tr"))
         {
             int columnIndex = 0;
-            int currentRowColumnEnd = 0;
+            TableRowCoverage rowCoverage = default;
             foreach (XElement cell in row.Elements(DrawingNamespace + "tc"))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (columnIndex == columnCount ||
                     !ReadCompleteGridCoverage(cell, rowIndex, columnIndex++, rowCount, extents,
-                        ref currentRowColumnEnd))
+                        ref rowCoverage, out _))
                     return null;
             }
             if (columnIndex != columnCount)
@@ -202,20 +202,28 @@ internal sealed partial class PptxSceneBuilder
 
     private readonly record struct TableSpanExtent(int RowEnd, int ColumnStart);
 
+    private struct TableRowCoverage
+    {
+        public int ColumnEnd;
+        public int ClippedHorizontalEnd;
+    }
+
     private static bool ReadCompleteGridCoverage(XElement cell, int row, int column, int rowCount, TableSpanExtent[] extents,
-        ref int currentRowColumnEnd)
+        ref TableRowCoverage rowCoverage, out int columnSpan)
     {
         TableSpanExtent owner = extents[column];
         bool covered = owner.RowEnd > row;
-        bool vertical = covered && column >= currentRowColumnEnd;
-        if (!TryReadCompleteGridSpan(cell, "gridSpan", extents.Length - column, out int columns) ||
+        bool horizontal = covered && owner.ColumnStart < column;
+        bool vertical = covered && column >= rowCoverage.ColumnEnd;
+        if (!TryReadCompleteGridSpan(cell, "gridSpan", extents.Length - column, out columnSpan) ||
             !TryReadCompleteGridSpan(cell, "rowSpan", rowCount - row, out int rows))
             return false;
 
         // PowerPoint clears orphan continuation flags on ordinary physical cells.
         // Owned slots and cells declaring their own span must still agree.
-        bool allowsOrphan = !covered && columns == 1 && rows == 1;
-        if (!AgreesWithCoverage(cell, "hMerge", covered && owner.ColumnStart < column, allowsOrphan) ||
+        bool allowsOrphan = !covered && columnSpan == 1 && rows == 1;
+        bool clippedHorizontalFlag = vertical && !horizontal && column < rowCoverage.ClippedHorizontalEnd;
+        if (!AgreesWithCoverage(cell, "hMerge", horizontal, allowsOrphan || clippedHorizontalFlag) ||
             !AgreesWithCoverage(cell, "vMerge", vertical, allowsOrphan))
             return false;
 
@@ -224,15 +232,25 @@ internal sealed partial class PptxSceneBuilder
         if (covered)
             return true;
 
-        int columnEnd = column + columns;
+        int columnEnd = column + columnSpan;
         var extent = new TableSpanExtent(row + rows, column);
         for (int child = column; child < columnEnd; child++)
         {
             if (extents[child].RowEnd > row)
-                return false;
+            {
+                if (rows != 1 || column < rowCoverage.ClippedHorizontalEnd)
+                    return false;
+
+                // A new horizontal span stops at the older vertical owner.
+                // Flags from the discarded tail cannot claim its cells.
+                rowCoverage.ClippedHorizontalEnd = columnEnd;
+                columnEnd = child;
+                columnSpan = columnEnd - column;
+                break;
+            }
             extents[child] = extent;
         }
-        currentRowColumnEnd = columnEnd;
+        rowCoverage.ColumnEnd = columnEnd;
         return true;
     }
 
@@ -280,7 +298,7 @@ internal sealed partial class PptxSceneBuilder
         return tableProperties.Element(DrawingNamespace + name) is not null;
     }
 
-    internal static PptxSceneTableCell ReadTableCell(XElement cell, PptxTheme theme, PptxColorMap colorMap, PptxSceneTableStyle tableStyle, int rowIndex, int columnIndex, int rowCount, int columnCount, bool? isMergedContinuation = null)
+    internal static PptxSceneTableCell ReadTableCell(XElement cell, PptxTheme theme, PptxColorMap colorMap, PptxSceneTableStyle tableStyle, int rowIndex, int columnIndex, int rowCount, int columnCount, bool? isMergedContinuation = null, int? effectiveColumnSpan = null)
     {
         (PptxSceneTextInsets textInsets, PptxSceneTableCellTextInsetSources textInsetSources, PptxSceneTextInsetValues textInsetValues) = ReadTableCellTextInsetInfo(cell);
         (PptxSceneTableCellVerticalAnchor verticalAnchor, string? verticalAnchorValue, PptxSceneTableCellVerticalAnchorSource verticalAnchorSource) = ReadTableCellVerticalAnchorInfo(cell);
@@ -288,7 +306,7 @@ internal sealed partial class PptxSceneBuilder
         XElement? bodyProperties = textBody?.Element(DrawingNamespace + "bodyPr");
         return new PptxSceneTableCell(
             columnIndex,
-            ReadTableCellColumnSpan(cell),
+            effectiveColumnSpan ?? ReadTableCellColumnSpan(cell),
             ReadTableCellRowSpan(cell),
             isMergedContinuation ?? IsMergedTableCellContinuation(cell),
             textInsets,

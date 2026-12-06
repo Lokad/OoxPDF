@@ -180,6 +180,41 @@ internal static partial class PptxTableMergeTests
         });
     }
 
+    public static void PptxCompleteGridHorizontalSpanStopsAtAnOlderVerticalOwner()
+    {
+        foreach (var (verticalColumn, authoredWidth) in new[] { (1, 2), (2, 4) })
+        {
+            PdfPage canonical = Render(verticalColumn, verticalColumn);
+            PdfPage crossed = Render(verticalColumn, authoredWidth);
+            TestAssert.Equal(canonical.Content, crossed.Content);
+            TestAssert.Equal(3, crossed.Annotations.Count);
+            TestAssert.True(canonical.Annotations.SequenceEqual(crossed.Annotations),
+                "The clipped horizontal span leaves run links on the physical cells that paint.");
+
+            var tail = PortableRenderingTests.ReadPaintedSourceLabel(crossed, "r2c4");
+            PdfLinkAnnotation tailLink = crossed.Annotations[^1];
+            TestAssert.True(tail.Count == 4 && tail.All(glyph =>
+                glyph.Origin.X >= tailLink.X - .02 && glyph.Origin.X <= tailLink.X + tailLink.Width + .02 &&
+                glyph.Origin.Y >= tailLink.Y - .02 && glyph.Origin.Y <= tailLink.Y + tailLink.Height + .02),
+                "The exposed suffix cell paints and retains its own link.");
+            string lowerLabels = verticalColumn == 1 ? "r2c1|r2c3|r2c4" : "r2c1|r2c4";
+            TestAssert.Equal("r1c1|r1c2|r1c3|r1c4|" + lowerLabels,
+                string.Join('|', DocxCommentsTests.ReadEmbeddedGlyphTextShows(crossed).Select(show => show.Text)));
+        }
+
+        static PdfPage Render(int verticalColumn, int width) => RenderLabeledRectangle(cells =>
+        {
+            cells[0][verticalColumn].SetAttributeValue("rowSpan", "2");
+            cells[1][verticalColumn].SetAttributeValue("vMerge", "1");
+            if (width > 1)
+            {
+                cells[1][0].SetAttributeValue("gridSpan", width);
+                for (int column = 1; column < width; ++column)
+                    cells[1][column].SetAttributeValue("hMerge", "1");
+            }
+        }, addColumn: true);
+    }
+
     public static void PptxCompleteGridKeepsVerticalAndCornerMergeOwners()
     {
         PdfPage canonical = Render(verticalFlag: "1", cornerFlags: true);
@@ -309,11 +344,18 @@ internal static partial class PptxTableMergeTests
         TestAssert.True(double.IsFinite(actual) && Math.Abs(actual - expected) <= tolerance,
             $"{message} Expected {expected}, actual {actual}, tolerance {tolerance}.");
 
-    private static PdfPage RenderLabeledRectangle(Action<XElement[][]>? configure = null, bool keepMerge = false)
+    private static PdfPage RenderLabeledRectangle(Action<XElement[][]>? configure = null, bool keepMerge = false, bool addColumn = false)
     {
         PdfPage page = default;
         WithSlide("rectangle", xml =>
         {
+            if (addColumn)
+            {
+                XElement grid = xml.Descendants(A + "tblGrid").Single();
+                grid.Add(new XElement(grid.Elements(A + "gridCol").Last()));
+                foreach (XElement row in xml.Descendants(A + "tr"))
+                    row.Add(new XElement(row.Elements(A + "tc").Last()));
+            }
             XElement[][] cells = xml.Descendants(A + "tr").Select(row => row.Elements(A + "tc").ToArray()).ToArray();
             for (int row = 0; row < cells.Length; ++row)
             for (int column = 0; column < cells[row].Length; ++column)
@@ -331,6 +373,7 @@ internal static partial class PptxTableMergeTests
             AddRunLink(cells[0][1]);
             AddRunLink(cells[1][0]);
             AddRunLink(cells[1][1]);
+            if (addColumn) AddRunLink(cells[1][3]);
             configure?.Invoke(cells);
         }, path =>
         {
