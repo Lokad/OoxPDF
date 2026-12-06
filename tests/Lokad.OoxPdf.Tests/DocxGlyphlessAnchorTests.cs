@@ -4038,6 +4038,11 @@ internal static class DocxGlyphlessAnchorTests
                 "The shape uses the owning cell clip intersected with the physical sheet.");
             TestAssert.Equal(titleControl.Single().Content, Render(730, title: true).Single().Content);
 
+            var bottomAlignedControl = Render(null, title: true, bottomAlignLeft: true);
+            var bottomAlignedSibling = Render(792, title: true, bottomAlignLeft: true);
+            TestAssert.Equal(1, bottomAlignedSibling.Length);
+            TestAssert.Equal(bottomAlignedControl.Single().Content, bottomAlignedSibling[0].Content);
+
             var alreadyFresh = Render(792);
             TestAssert.Equal(2, alreadyFresh.Length);
             TestAssert.Equal(1, FindLabel(alreadyFresh, "Left label").Page);
@@ -4057,9 +4062,9 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(ordinary.Single().Content, Render(120, competing: true).Single().Content);
 
             PdfPage[] Render(int? height, int width = 106, bool competing = false, bool title = false,
-                int?[]? following = null)
+                int?[]? following = null, bool bottomAlignLeft = false)
             {
-                var body = RenderTable(height, "Left label", "Anchor paragraph with tail label", width, competing);
+                var body = RenderTable(height, "Left label", "Anchor paragraph with tail label", width, competing, bottomAlignLeft);
                 if (title) body = Paragraph("Before table", RectangleOwnerSpacing(12)) + body;
                 if (following is not null)
                 {
@@ -4072,10 +4077,11 @@ internal static class DocxGlyphlessAnchorTests
                 return RenderFrameBody(body + Paragraph("After table", RectangleOwnerSpacing(12)), 15840, resolver, mode, geometry);
             }
 
-            string RenderTable(int? height, string leftLabel, string anchorLabel, int width = 106, bool competing = false)
+            string RenderTable(int? height, string leftLabel, string anchorLabel, int width = 106,
+                bool competing = false, bool bottomAlignLeft = false)
             {
                 const string square = """<wp:wrapSquare wrapText="bothSides"/>""";
-                const string cell = """<w:tcPr><w:tcW w:w="4535" w:type="dxa"/></w:tcPr>""";
+                string leftAlignment = bottomAlignLeft ? """<w:vAlign w:val="bottom"/>""" : string.Empty;
                 string rectangle = height is not int extent ? string.Empty : OwnerRectangle(extent, false, square, width, "column")
                     .Replace("<wp:anchor ", "<wp:anchor layoutInCell=\"1\" ", StringComparison.Ordinal)
                     .Replace("<w:drawing ", """
@@ -4089,7 +4095,8 @@ internal static class DocxGlyphlessAnchorTests
                     <w:tbl><w:tblPr><w:tblW w:w="9070" w:type="dxa"/><w:tblLayout w:type="fixed"/>
                       <w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
                       </w:tblPr><w:tblGrid><w:gridCol w:w="4535"/><w:gridCol w:w="4535"/></w:tblGrid>
-                      <w:tr><w:tc>{cell}{Paragraph(leftLabel, RectangleOwnerSpacing(12))}</w:tc>
+                      <w:tr><w:tc><w:tcPr><w:tcW w:w="4535" w:type="dxa"/>{leftAlignment}</w:tcPr>
+                          {Paragraph(leftLabel, RectangleOwnerSpacing(12))}</w:tc>
                         <w:tc><w:tcPr><w:tcW w:w="4535" w:type="dxa"/><w:vAlign w:val="bottom"/></w:tcPr>
                           <w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>{rectangle}<w:r><w:t>{anchorLabel}</w:t></w:r></w:p>
                         </w:tc></w:tr></w:tbl>

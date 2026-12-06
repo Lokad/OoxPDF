@@ -104,6 +104,19 @@ internal sealed partial class DocxLayoutEngine
                 owner.Cell.TextLines is not [var unchanged] || !DocxCellWrapClearance.MatchesSourceLine(square.SourceLine, unchanged) ||
                 unchanged.X != square.SourceLine.X)
                 return false;
+            // The rectangle may cross the sheet, but moving its row must
+            // keep every measured cell line within the physical page.
+            foreach (var cell in owner.Row.Cells)
+            {
+                foreach (var line in cell.TextLines)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lineBottom, out double lineTop) ||
+                        lineBottom < -rounding || lineTop > page.Height + rounding)
+                        return false;
+                }
+            }
+
             var physical = DocxTableCellClipGeometry.Intersect(viewport, new(true, 0d, 0d, page.Width, page.Height));
             clip = new(physical.X, physical.Y, physical.Width, physical.Height);
             return clip.Width > 0d && clip.Height > 0d;
