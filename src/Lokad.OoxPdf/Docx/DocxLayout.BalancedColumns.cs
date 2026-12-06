@@ -2,7 +2,7 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxLayoutEngine
 {
-    private sealed record DocxBalancedColumnPlan(int EndBlockIndex, int RightStartBlockIndex, int RightStartLineIndex,
+    private sealed record DocxBalancedColumnPlan(int EndBlockIndex, int? RightStartBlockIndex, int RightStartLineIndex,
         IReadOnlyDictionary<int, DocxWrappedTextLine[]> ParagraphLines, double BreakLineAdvance = 0d);
 
     private static bool IsPlainColumnParagraph(DocxBodyElement element) =>
@@ -16,6 +16,10 @@ internal sealed partial class DocxLayoutEngine
         DocxInlineContent.HasOnlyNonRenderingRevisionMetadata(paragraph, paragraph.Revisions) &&
         !DocxInlineContent.HasContentRevisionRanges(paragraph) &&
         paragraph.Runs.All(run => run.Revision is null && run.Revisions.Count == 0);
+
+    private static bool IsMeasuredColumnParagraph(DocxBodyElement element) =>
+        element is DocxParagraphElement paragraph && IsPlainColumnParagraph(paragraph) &&
+        !DocxMathParagraphPolicy.NeedsOrderedInlineLayout(paragraph.Paragraph, null);
 
     private static DocxWrappedTextLine[] WrapBodyParagraph(
         DocxParagraph paragraph, IReadOnlyList<DocxTextSpan> spans, double firstWidth, double continuationWidth,
@@ -32,12 +36,15 @@ internal sealed partial class DocxLayoutEngine
 
     private static DocxBalancedColumnPlan? MeasureBalancedColumnPlan(IReadOnlyList<DocxBodyElement> elements,
         int start, int end, double width, double availableDepth, IDocxTextMeasurer measurer, double defaultTabStop,
-        DocxPageNumber page, bool justifySpaces, CancellationToken token, int? explicitBreakIndex)
+        DocxPageNumber page, bool justifySpaces, CancellationToken token, int? explicitBreakIndex,
+        out bool exceedsCapacity, DocxWrappedTextLine[]? startingLines = null, int startingLineIndex = 0,
+        double consumedBefore = 0d)
     {
+        exceedsCapacity = false;
         if (!(availableDepth > 0d)) return null;
         var paragraphs = new Dictionary<int, DocxWrappedTextLine[]>();
         var cuts = new List<(int Block, int Line, double LeftDepth, double RightSpacingAdjustment, double LeftAfter)>();
-        double depth = 0d;
+        double depth = consumedBefore;
         double lineDepth = 0d;
         double after = 0d;
         DocxParagraph? previous = null;
@@ -55,10 +62,8 @@ internal sealed partial class DocxLayoutEngine
                 previous = null;
                 continue;
             }
-            if (!IsPlainColumnParagraph(elements[index]) || elements[index] is not DocxParagraphElement element)
-                return null;
+            if (elements[index] is not DocxParagraphElement element || !IsMeasuredColumnParagraph(element)) return null;
             var paragraph = element.Paragraph;
-            if (DocxMathParagraphPolicy.NeedsOrderedInlineLayout(paragraph, null)) return null;
             var spacing = ResolveParagraphSpacingProfile(previous, paragraph, after, 1d);
             var rightSpacing = ResolveParagraphSpacingProfile(null, paragraph, 0d, 1d);
             double size = GetParagraphFontSize(paragraph);
@@ -66,21 +71,26 @@ internal sealed partial class DocxLayoutEngine
             double continuation = GetParagraphTextStartOffset(paragraph, 1d);
             double right = GetParagraphRightInset(paragraph, 1d);
             var tabs = paragraph.EffectiveProperties.TabStops;
-            var lines = WrapBodyParagraph(paragraph, CreateTextSpans(paragraph.Runs, page, null),
+            bool resumesMeasuredParagraph = index == start && startingLines is not null;
+            var lines = resumesMeasuredParagraph ? startingLines! : WrapBodyParagraph(paragraph, CreateTextSpans(paragraph.Runs, page, null),
                 Math.Max(1d, width - left - right), Math.Max(1d, width - continuation - right),
                 size, measurer, tabs, defaultTabStop, page, token, ResolveFirstLineHangingTabStops(paragraph, tabs, 1d),
                 1d, 0, justifySpaces, unobstructed: true);
             if (lines.Length == 0) return null;
             paragraphs.Add(index, lines);
             if (explicitBreakIndex is null && index != start) cuts.Add((index, 0, depth, rightSpacing.AppliedBeforeSpacing - spacing.AppliedBeforeSpacing, after));
-            depth += spacing.AppliedBeforeSpacing;
+            int firstLine = resumesMeasuredParagraph ? startingLineIndex : 0;
+            if (!resumesMeasuredParagraph) depth += spacing.AppliedBeforeSpacing;
             var profile = ResolveLineHeightProfile(paragraph, size, measurer);
             bool useLineMetrics = UsesBodyTextLineMetrics(paragraph, profile, measurer);
-            for (int line = 0; line < lines.Length; line++)
+            for (int line = firstLine; line < lines.Length; line++)
             {
                 token.ThrowIfCancellationRequested();
-                if (explicitBreakIndex is null && line != 0 && !DocxParagraphFragmentPolicy.HasOneLineHead(paragraph, lines.Length, line) &&
-                    !DocxParagraphFragmentPolicy.HasOneLineTail(paragraph, lines.Length, line))
+                int retainedLines = line - firstLine;
+                int remainingLines = lines.Length - firstLine;
+                if (explicitBreakIndex is null && retainedLines != 0 &&
+                    !DocxParagraphFragmentPolicy.HasOneLineHead(paragraph, remainingLines, retainedLines) &&
+                    !DocxParagraphFragmentPolicy.HasOneLineTail(paragraph, remainingLines, retainedLines))
                     cuts.Add((index, line, depth, 0d, 0d));
                 double advance = ResolveWrappedBodyLineProfile(paragraph, profile, size, lines[line], measurer, useLineMetrics).Profile.LineHeight;
                 if (!double.IsFinite(advance) || advance <= 0d) return null;
@@ -88,7 +98,11 @@ internal sealed partial class DocxLayoutEngine
                 lineDepth += advance;
                 // Regardless of a column owner's leading/trailing spacing,
                 // the line boxes alone must fit the two available frames.
-                if (lineDepth > 2d * availableDepth) return null;
+                if (!FitsLineAdvance(lineDepth, 2d * availableDepth))
+                {
+                    exceedsCapacity = true;
+                    return null;
+                }
             }
             previous = paragraph;
             after = spacing.ParagraphAfterSpacing;
@@ -108,6 +122,10 @@ internal sealed partial class DocxLayoutEngine
             lowestDepth = occupied;
             chosen = (cut.Block, cut.Line);
         }
-        return chosen is { } split ? new(end, split.Block, split.Line, paragraphs) : null;
+        if (chosen is { } split) return new(end, split.Block, split.Line, paragraphs);
+        // A fitting suffix can close the band with its right column empty.
+        if (startingLines is not null && FitsLineAdvance(depth + after, availableDepth))
+            return new(end, null, 0, paragraphs);
+        return null;
     }
 }

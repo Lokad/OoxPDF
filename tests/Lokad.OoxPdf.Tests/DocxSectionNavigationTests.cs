@@ -196,6 +196,95 @@ internal static class DocxSectionNavigationTests
         }
     }
 
+    public static void DocxStreamedContinuousColumnsBalanceOnlyTheRemainingSource()
+    {
+        foreach (var mode in Modes)
+        {
+            var layout = Layout(mode);
+            TestAssert.Equal(2, layout.Pages.Count);
+            var first = layout.Pages[0];
+            var last = layout.Pages[1];
+            TestAssert.Equal(1, first.ColumnFrames.Count);
+            var openingBand = first.ContinuousColumnBands.Single();
+            TestAssert.Equal(2, last.ColumnFrames.Count);
+            var left = first.ColumnFrames[0].X;
+            var right = openingBand.Columns[1].X;
+            VerifyBand(first, firstNumber: 1, total: 8, leftCount: 4, left, right);
+            var ending = VerifyBand(last, firstNumber: 9, total: 12, leftCount: 6, left, right);
+            var note = last.Items.OfType<DocxTextLineLayout>().Single(line => line.Text.TrimEnd() == "Closing");
+            TestAssert.Equal(left, note.X);
+            TestAssert.Equal(12d, ending.Min(line => line.BaselineY) - note.BaselineY);
+            var resumed = last.ContinuousColumnBands.Single(band => band.Contains(note.SourceBlockIndex));
+            TestAssert.Equal(1, resumed.Columns.Count);
+            TestAssert.Equal(first.ColumnFrames[0].Width, resumed.Columns[0].Width);
+
+            var unequal = Layout(mode, unequal: true);
+            TestAssert.True(unequal.Pages.All(page => page.ContinuousColumnBands.Count == 0),
+                "A different effective grid stays on the existing section fallback.");
+            var authoredPageStart = Layout(mode, forceClosingPage: true);
+            TestAssert.True(authoredPageStart.Pages.All(page => page.ContinuousColumnBands.Count == 0),
+                "The explicit page-start return keeps its existing pagination.");
+
+            var unsplit = Layout(mode, lineCount: 9, widowControl: false);
+            TestAssert.Equal(2, unsplit.Pages.Count);
+            var remaining = unsplit.Pages[1].Items.OfType<DocxTextLineLayout>().ToArray();
+            TestAssert.Equal(2, remaining.Length);
+            TestAssert.Equal("Line 09", remaining[0].Text.TrimEnd());
+            TestAssert.Equal("Closing", remaining[1].Text.TrimEnd());
+            TestAssert.Equal(left, remaining[0].X);
+            TestAssert.Equal(left, remaining[1].X);
+            TestAssert.Equal(12d, remaining[0].BaselineY - remaining[1].BaselineY);
+            TestAssert.True(unsplit.Pages[1].ContinuousColumnBands.Any(band => band.Columns.Count == 1 &&
+                band.Contains(remaining[1].SourceBlockIndex)), "A fitting unsplit suffix leaves space for the full-width return.");
+        }
+
+        static DocxTextLineLayout[] VerifyBand(DocxLayoutPage page, int firstNumber, int total, int leftCount, double left, double right)
+        {
+            var lines = page.Items.OfType<DocxTextLineLayout>().Where(line => line.Text.StartsWith("Line ", StringComparison.Ordinal)).ToArray();
+            TestAssert.Equal(total, lines.Length);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                TestAssert.Equal($"Line {firstNumber + i:D2}", lines[i].Text.TrimEnd());
+                TestAssert.Equal(i < leftCount ? left : right, lines[i].X);
+            }
+            TestAssert.Equal(lines[0].BaselineY, lines[leftCount].BaselineY);
+            return lines;
+        }
+
+        static DocxLayout Layout(OoxPdfDocxMarkupMode mode, bool unequal = false, bool forceClosingPage = false,
+            int lineCount = 20, bool? widowControl = null)
+        {
+            static XElement Node(string name, params (string Name, object Value)[] attributes) =>
+                new(W + name, attributes.Select(attribute => new XAttribute(W + attribute.Name, attribute.Value)));
+
+            XElement Section(bool continuous, XElement? columns = null) => new(W + "sectPr",
+                continuous ? Node("type", ("val", "continuous")) : null,
+                Node("pgSz", ("w", 12240), ("h", 2400)),
+                Node("pgMar", ("top", 240), ("bottom", 240), ("left", 720), ("right", 720)), columns);
+            XElement Paragraph(IEnumerable<string> lines, int after = 0, XElement? section = null, bool pageStart = false) => new(W + "p",
+                new XElement(W + "pPr", Node("spacing", ("before", 0), ("after", after), ("line", 240), ("lineRule", "exact")),
+                    pageStart ? Node("pageBreakBefore") : null,
+                    widowControl is { } enabled ? Node("widowControl", ("val", enabled ? 1 : 0)) : null, section),
+                new XElement(W + "r", lines.SelectMany((text, index) => index == 0
+                    ? new[] { new XElement(W + "t", text) } : new[] { Node("br"), new XElement(W + "t", text) })));
+            XElement columns = Node("cols", ("num", 2), ("space", 360), ("equalWidth", unequal ? 0 : 1));
+            if (unequal)
+                columns.Add(Node("col", ("w", 3000), ("space", 360)), Node("col", ("w", 7440)));
+            var parts = new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/document.xml"] = new XElement(W + "document", new XElement(W + "body",
+                    Paragraph(["Earlier one", "Earlier two", "Earlier three"], after: 240, section: Section(false)),
+                    Paragraph(Enumerable.Range(1, lineCount).Select(i => $"Line {i:D2}"), section: Section(true, columns)),
+                    Paragraph(["Closing"], pageStart: forceClosingPage), Section(true))).ToString(SaveOptions.DisableFormatting),
+            };
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(DocxTests.ReadDocx(input, mode), new DocxTests.FamilyWidthTextMeasurer(), default);
+        }
+    }
+
     public static void DocxSectionNavigationKeepsIndependentWordControlContent()
     {
         foreach (var mode in Modes)

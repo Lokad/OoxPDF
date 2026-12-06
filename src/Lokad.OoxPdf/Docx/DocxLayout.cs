@@ -612,6 +612,8 @@ internal sealed partial class DocxLayoutEngine
         DocxBodyColumnBand? continuousColumnBand = null;
         List<DocxBodyColumnBand>? completedColumnBands = null;
         DocxBalancedColumnPlan? balancedColumnPlan = null;
+        int? streamedColumnEnd = null;
+        int lastStreamBalancePage = -1;
         double? firstBalancedColumnBottom = null;
         int sectionFirstPageNumber = 1;
         int pageSectionFirstPageNumber = 1;
@@ -1696,8 +1698,10 @@ internal sealed partial class DocxLayoutEngine
             return remainingBreaks == 0;
         }
 
-        DocxBalancedColumnPlan? PlanBalancedColumnBand(DocxPageGeometry incoming, int firstSourceBlockIndex, double top)
+        DocxBalancedColumnPlan? PlanBalancedColumnBand(DocxPageGeometry incoming, int firstSourceBlockIndex, double top,
+            out int? streamedEnd)
         {
+            streamedEnd = null;
             if (document.Settings.NoColumnBalance || textMeasurer is null || ResolveBodyWrapBands() is not null ||
                 incoming.ColumnFrames is not [var left, var right] || left.Width != right.Width)
                 return null;
@@ -1727,11 +1731,51 @@ internal sealed partial class DocxLayoutEngine
                     page.PageSettings.PageNumberFormat != next.PageSettings.PageNumberFormat)
                     return null;
 
-                return MeasureBalancedColumnPlan(document.BodyElements, firstSourceBlockIndex, end, left.Width,
-                    top - CurrentFrameBottom(), textMeasurer, defaultTabStopPoints, CurrentPageNumber(),
-                    document.Settings.CompatibilityMode == 15, cancellationToken, explicitBreakIndex);
+                double available = top - CurrentFrameBottom();
+                var plan = MeasureBalancedColumnPlan(document.BodyElements, firstSourceBlockIndex, end, left.Width,
+                    available, textMeasurer, defaultTabStopPoints, CurrentPageNumber(),
+                    document.Settings.CompatibilityMode == 15, cancellationToken, explicitBreakIndex, out bool exceedsCapacity);
+                if (exceedsCapacity && explicitBreakIndex is null && !hasFloatingDrawings &&
+                    document.Settings.MirrorMargins != true && CanStreamPlainColumnSections(firstSourceBlockIndex, end))
+                    streamedEnd = end;
+                return plan;
             }
             return null;
+        }
+
+        bool CanStreamPlainColumnSections(int start, int end)
+        {
+            for (int index = start; index < document.BodyElements.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (index == end) continue;
+                var element = document.BodyElements[index];
+                // The following live full-width frame currently owns plain
+                // paragraphs. Other owners keep their original page behavior.
+                if (index > end && element is DocxSectionBreakElement) return true;
+                if (!IsMeasuredColumnParagraph(element)) return false;
+            }
+            return true;
+        }
+
+        void TryBalanceStreamedColumnSuffix(int sourceBlockIndex, int lineIndex, DocxWrappedTextLine[] lines)
+        {
+            if (streamedColumnEnd is not { } end || sourceBlockIndex >= end || lastStreamBalancePage == pages.Count ||
+                continuousColumnBand is not null || activeColumnIndex != 0 || HasPageContent() || ResolveBodyWrapBands() is not null ||
+                page.ColumnFrames is not [var left, var right] || left.Width != right.Width || textMeasurer is null)
+                return;
+
+            lastStreamBalancePage = pages.Count;
+            double top = ResolvePageStartCursor();
+            // The body loop already wrapped the current paragraph and applied any
+            // before-spacing. The new sheet owns only the still unconsumed lines.
+            var plan = MeasureBalancedColumnPlan(document.BodyElements, sourceBlockIndex, end, left.Width,
+                top - CurrentFrameBottom(), textMeasurer, defaultTabStopPoints, CurrentPageNumber(),
+                document.Settings.CompatibilityMode == 15, cancellationToken, null, out _, lines, lineIndex, top - cursorY);
+            if (plan is null) return;
+
+            balancedColumnPlan = plan;
+            continuousColumnBand = new(sourceBlockIndex, top, page.ColumnFrames, end);
         }
 
         DocxEffectiveSectionSettings? ResolveFollowingSectionSettings(int sectionBreakIndex) =>
@@ -1987,6 +2031,7 @@ internal sealed partial class DocxLayoutEngine
                 bool advanceSectionColumn = false;
                 DocxBodyColumnBand? incomingColumnBand = null;
                 DocxBalancedColumnPlan? incomingBalance = null;
+                int? incomingStreamEnd = null;
                 DocxEffectiveSectionSettings? following = ResolveFollowingSectionSettings(elementIndex);
                 // Following-section source ownership does not depend on the
                 // paragraph's inline content. The extra continuous-footnote
@@ -2026,11 +2071,12 @@ internal sealed partial class DocxLayoutEngine
                             admitBoundary = true;
                         }
                         else if (CanStartColumnBand(nextGeometry) && (CanStartTerminalColumnBand(nextGeometry, elementIndex + 1) ||
-                            (incomingBalance = PlanBalancedColumnBand(nextGeometry, elementIndex + 1, cursorY - pendingSpacingAfter)) is not null))
+                            (incomingBalance = PlanBalancedColumnBand(nextGeometry, elementIndex + 1, cursorY - pendingSpacingAfter,
+                                out incomingStreamEnd)) is not null || incomingStreamEnd is not null))
                         {
                             // The incoming continuous section owns these live
                             // column origins. The preceding section owns the sheet.
-                            double top = incomingBalance is null ? cursorY : cursorY - pendingSpacingAfter;
+                            double top = incomingBalance is null && incomingStreamEnd is null ? cursorY : cursorY - pendingSpacingAfter;
                             incomingColumnBand = new(elementIndex + 1, top, nextGeometry.ColumnFrames);
                             boundaryType = followingType;
                             admitBoundary = true;
@@ -2157,7 +2203,9 @@ internal sealed partial class DocxLayoutEngine
                     {
                         (completedColumnBands ??= []).Add(closing with { EndSourceBlockIndex = elementIndex });
                         cursorY = Math.Min(cursorY - pendingSpacingAfter, firstBalancedColumnBottom ?? cursorY);
-                        continuousColumnBand = null;
+                        continuousColumnBand = page.ColumnFrames.Count == 1 ? null : new(elementIndex + 1, cursorY,
+                            ResolveSectionGeometry(document, following, reserveMarkupMargin, retuneReserveToPrintScale,
+                                reservePrintScale, pages.Count + 1).ColumnFrames);
                         balancedColumnPlan = null;
                         firstBalancedColumnBottom = null;
                         activeColumnIndex = 0;
@@ -2168,6 +2216,7 @@ internal sealed partial class DocxLayoutEngine
                     {
                         continuousColumnBand = incomingColumnBand;
                         balancedColumnPlan = incomingBalance;
+                        streamedColumnEnd = incomingStreamEnd;
                         cursorY = incomingColumnBand.Top;
                         activeColumnIndex = 0;
                         ApplyActiveColumnFrame();
@@ -2184,6 +2233,7 @@ internal sealed partial class DocxLayoutEngine
                 previousParagraph = null;
                 firstBodyLineBaselineOffset = null;
                 currentSectionStartIndex = elementIndex + 1;
+                if (streamedColumnEnd == elementIndex) streamedColumnEnd = null;
                 continue;
             }
 
@@ -3018,6 +3068,7 @@ internal sealed partial class DocxLayoutEngine
                 for (int lineIndex = 0; lineIndex < lines.Length; lineIndex++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    TryBalanceStreamedColumnSuffix(elementIndex, lineIndex, lines);
                     if (balancedColumnPlan is { } cut && cut.RightStartBlockIndex == elementIndex && cut.RightStartLineIndex == lineIndex &&
                         activeColumnIndex == 0)
                         AdvanceColumnOrPage();
@@ -3120,6 +3171,7 @@ internal sealed partial class DocxLayoutEngine
                         (reserveTail && ShouldMoveTerminalPictureTail()))
                     {
                         AdvanceForOverflowingItem(admissionHeight, elementIndex, () => CurrentParagraphFrameBottom(admissionAfter));
+                        TryBalanceStreamedColumnSuffix(elementIndex, lineIndex, lines);
                         if (sideBands is not null || canResumeText && ResolveBodyWrapBands()?.Side is not null ||
                             NeedsRewrap(lineIndex, FullFrame()))
                         {
