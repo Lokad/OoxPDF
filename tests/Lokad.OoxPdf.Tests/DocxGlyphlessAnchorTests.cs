@@ -1958,7 +1958,7 @@ internal static class DocxGlyphlessAnchorTests
 
             PdfPage[] Render(int prefixHeight, int? rectangleHeight, bool hiddenDrawing = false, bool fieldOwned = false)
             {
-                string anchor = rectangleHeight is int height ? Rectangle(height, hiddenDrawing) : string.Empty;
+                string anchor = rectangleHeight is int height ? OwnerRectangle(height, hiddenDrawing) : string.Empty;
                 if (fieldOwned)
                     anchor = $"""
                         <w:r><w:fldChar w:fldCharType="begin"/></w:r>
@@ -1966,9 +1966,9 @@ internal static class DocxGlyphlessAnchorTests
                         <w:r><w:fldChar w:fldCharType="separate"/></w:r>{anchor}
                         <w:r><w:fldChar w:fldCharType="end"/></w:r>
                         """;
-                string owner = $"<w:p><w:pPr>{Spacing(12)}</w:pPr>{anchor}<w:r><w:t>Owner label</w:t></w:r></w:p>";
-                return RenderFrameBody(Paragraph("Prior label", Spacing(prefixHeight)) +
-                    owner + Paragraph("Following label", Spacing(12)), 15840, resolver, mode, geometry);
+                string owner = $"<w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>{anchor}<w:r><w:t>Owner label</w:t></w:r></w:p>";
+                return RenderFrameBody(Paragraph("Prior label", RectangleOwnerSpacing(prefixHeight)) +
+                    owner + Paragraph("Following label", RectangleOwnerSpacing(12)), 15840, resolver, mode, geometry);
             }
         }
 
@@ -1989,26 +1989,80 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.True(bottom > owner.Y && Math.Abs(owner.Y - following.Y - 12) < .001,
                 "The owner clears the visible rectangle and its following line retains the exact advance.");
         }
-
-        static string Spacing(int height) =>
-            $"""<w:spacing w:before="0" w:after="0" w:line="{height * 20}" w:lineRule="exact"/>""";
-
-        static string Rectangle(int height, bool hidden) => $"""
-            <w:r>{(hidden ? "<w:rPr><w:vanish/></w:rPr>" : string.Empty)}<w:drawing xmlns:wp="{OoxNamespaces.WordprocessingDrawingNamespace}"
-                            xmlns:a="{OoxNamespaces.DrawingNamespace}" xmlns:wps="{OoxNamespaces.WordprocessingShapeNamespace}">
-              <wp:anchor behindDoc="0" simplePos="0">
-                <wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>
-                <wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>
-                <wp:extent cx="1828800" cy="{height * 12700}"/><wp:wrapTopAndBottom/>
-                <a:graphic><a:graphicData uri="{OoxNamespaces.WordprocessingShapeNamespace}">
-                  <wps:wsp><wps:spPr><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="12BFD8"/></a:solidFill>
-                    <a:ln><a:noFill/></a:ln></wps:spPr><wps:bodyPr><a:noAutofit/></wps:bodyPr></wps:wsp>
-                </a:graphicData></a:graphic>
-              </wp:anchor>
-            </w:drawing></w:r>
-            """;
     }
 
+    public static void DocxSideBodyRectangleMovesItsOwnerAndPreservesFollowingWrap()
+    {
+        const string square = """<wp:wrapSquare wrapText="bothSides"/>""";
+        const string tight = """
+            <wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0">
+              <wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/>
+              <wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/>
+            </wp:wrapPolygon></wp:wrapTight>
+            """;
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var fitting = Render(prefixHeight: 12, OwnerRectangle(30, false, square));
+            AssertSide(fitting, expectedPage: 1, height: 30, expectedTop: 744);
+
+            var ordinary = Render(prefixHeight: 696, "");
+            var moved = Render(prefixHeight: 696, OwnerRectangle(30, false, square));
+            AssertSide(moved, expectedPage: 2, height: 30, expectedTop: 756);
+            TestAssert.Equal(FindLabel(ordinary, "Prior label"), FindLabel(moved, "Prior label"));
+
+            var tightMoved = Render(prefixHeight: 696, OwnerRectangle(30, false, tight));
+            AssertSide(tightMoved, expectedPage: 2, height: 30, expectedTop: 756);
+            TestAssert.Equal(moved[1].Content, tightMoved[1].Content);
+
+            var tall = Render(prefixHeight: 24, OwnerRectangle(708, false, square));
+            AssertSide(tall, expectedPage: 2, height: 708, expectedTop: 756);
+
+            var wrongContour = Render(prefixHeight: 696,
+                OwnerRectangle(30, false, tight.Replace("x=\"21600\" y=\"21600\"", "x=\"10800\" y=\"21600\"", StringComparison.Ordinal)));
+            TestAssert.Equal(ordinary.Single().Content, wrongContour.Single().Content);
+            var noSlot = Render(prefixHeight: 696, OwnerRectangle(30, false, square, width: 530));
+            TestAssert.Equal(ordinary.Single().Content, noSlot.Single().Content);
+
+            PdfPage[] Render(int prefixHeight, string anchor)
+            {
+                string owner = $"<w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>{anchor}<w:r><w:t>Owner label</w:t></w:r></w:p>";
+                return RenderFrameBody(Paragraph("Prior label", RectangleOwnerSpacing(prefixHeight)) +
+                    owner + Paragraph("Following label", RectangleOwnerSpacing(12)), 15840, resolver, mode, geometry);
+            }
+        }
+
+        static void AssertSide(PdfPage[] pages, int expectedPage, int height, int expectedTop)
+        {
+            TestAssert.Equal(expectedPage, pages.Length);
+            TestAssert.Contains($"36 {expectedTop - height} 144 {height} re f", pages[expectedPage - 1].Content);
+            var owner = FindLabel(pages, "Owner label");
+            var following = FindLabel(pages, "Following label");
+            TestAssert.Equal(expectedPage, owner.Page);
+            TestAssert.Equal(expectedPage, following.Page);
+            TestAssert.True(Math.Abs(owner.X - 180) < .001 && Math.Abs(following.X - 180) < .001 &&
+                Math.Abs(owner.Y - following.Y - 12) < .001 && owner.Y < expectedTop && following.Y > expectedTop - height,
+                "The owner and the following line keep their ordinary advance beside the admitted rectangle.");
+        }
+    }
+
+    private static string RectangleOwnerSpacing(int height) =>
+        $"""<w:spacing w:before="0" w:after="0" w:line="{height * 20}" w:lineRule="exact"/>""";
+
+    private static string OwnerRectangle(int height, bool hidden, string wrap = "<wp:wrapTopAndBottom/>", int width = 144) => $"""
+        <w:r>{(hidden ? "<w:rPr><w:vanish/></w:rPr>" : string.Empty)}<w:drawing xmlns:wp="{OoxNamespaces.WordprocessingDrawingNamespace}"
+                        xmlns:a="{OoxNamespaces.DrawingNamespace}" xmlns:wps="{OoxNamespaces.WordprocessingShapeNamespace}">
+          <wp:anchor behindDoc="0" simplePos="0">
+            <wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>
+            <wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>
+            <wp:extent cx="{width * 12700}" cy="{height * 12700}"/>{wrap}
+            <a:graphic><a:graphicData uri="{OoxNamespaces.WordprocessingShapeNamespace}">
+              <wps:wsp><wps:spPr><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="12BFD8"/></a:solidFill>
+                <a:ln><a:noFill/></a:ln></wps:spPr><wps:bodyPr><a:noAutofit/></wps:bodyPr></wps:wsp>
+            </a:graphicData></a:graphic>
+          </wp:anchor>
+        </w:drawing></w:r>
+        """;
 
     public static void DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing()
     {

@@ -491,7 +491,7 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken,
         IDocxTextMeasurer? unscaledTextMeasurer,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
-        IReadOnlyDictionary<DocxFloatingDrawing, DocxParagraphVerticalWrapPlacement>? paragraphWraps)
+        IReadOnlyDictionary<DocxFloatingDrawing, DocxParagraphWrapPlacement>? paragraphWraps)
     {
         var drawings = document.FloatingDrawings;
         var layouts = new DocxFloatingDrawingLayout[drawings.Count];

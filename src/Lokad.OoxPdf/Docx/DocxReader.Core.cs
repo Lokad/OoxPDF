@@ -513,12 +513,15 @@ internal sealed partial class DocxReader
             anchor.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData")?.Element(PictureNamespace + "pic") is not null;
     }
 
-    private static bool HasFullImageContour(XElement anchor, XElement? wrap)
+    private static bool HasFullImageContour(XElement anchor, XElement? wrap) =>
+        anchor.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData")?.Element(PictureNamespace + "pic") is not null &&
+        HasFullRectangularContour(anchor, wrap);
+
+    private static bool HasFullRectangularContour(XElement anchor, XElement? wrap)
     {
         XNamespace wp = WordprocessingDrawingNamespace;
         if (wrap is null || wrap.Name != wp + "wrapTight" && wrap.Name != wp + "wrapThrough" ||
             DocxFloatingWrapKindExtensions.ReadSquareWrapSide((string?)wrap.Attribute("wrapText")) != "bothsides" ||
-            anchor.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData")?.Element(PictureNamespace + "pic") is null ||
             anchor.Elements().Where(element => element.Name.Namespace == wp &&
                 element.Name.LocalName.StartsWith("wrap", StringComparison.Ordinal)).Take(2).Count() != 1 ||
             wrap.Elements().Take(2).ToArray() is not [var polygon] || polygon.Name != wp + "wrapPolygon" ||
@@ -721,7 +724,8 @@ internal sealed partial class DocxReader
                 (topAndBottom || square),
             WrapRectangleFrame.BodyParagraph => IsOffset(horizontal, "page") && IsOffset(vertical, "paragraph") && topAndBottom,
             WrapRectangleFrame.BodyParagraphOwner => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
-                OoxUnits.ReadCoordinateEmus((string?)vertical?.Element(wp + "posOffset")) == 0 && topAndBottom,
+                OoxUnits.ReadCoordinateEmus((string?)vertical?.Element(wp + "posOffset")) == 0 &&
+                (topAndBottom || IsOpeningSideRectangle()),
             _ => (IsOffset(horizontal, "page") || IsOffset(horizontal, "margin")) &&
                 (IsOffset(vertical, "page") || IsOffset(vertical, "margin")) && square
         };
@@ -757,6 +761,11 @@ internal sealed partial class DocxReader
                     child.Name.LocalName.StartsWith("wrap", StringComparison.Ordinal)) != 1 ||
                     ReadRectangularDrawingBacking(shape, null) is not { Alpha: 1d })) return null;
         return shape;
+
+        bool IsOpeningSideRectangle() =>
+            owner!.Elements().FirstOrDefault(element => element.Name != w + "pPr") == anchor.Parent!.Parent &&
+            anchor.Parent!.Parent!.Elements().FirstOrDefault(element => element.Name != w + "rPr") == anchor.Parent &&
+            (square || HasFullRectangularContour(anchor, anchor.Element(wp + "wrapTight")));
 
         bool HasNoLine(XElement? line) => fixedBody && line is null ||
             line?.Elements().ToArray() is [var fill] && fill.Name == a + "noFill";

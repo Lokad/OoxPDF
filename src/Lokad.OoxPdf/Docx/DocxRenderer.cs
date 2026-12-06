@@ -673,10 +673,10 @@ internal sealed partial class DocxRenderer
             var floatingBands = ResolveFloatingWrapBands(document, first, markupContext, cancellationToken, out var affectedDrawings,
                 out bool admittedParagraphPictures, scope, includeParagraphPictures: true);
             var cellClearances = CollectCellWrapClearances(first.FloatingDrawings, cancellationToken);
-            var paragraphVerticalWraps = scope == LegacyWrapScope.All && markupContext.WordCompatiblePrintScale == 1d
-                ? MeasureParagraphVerticalWraps(first, cancellationToken) : null;
-            if (paragraphVerticalWraps is not null &&
-                TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope, paragraphVerticalWraps: paragraphVerticalWraps) is { } withParagraphWraps)
+            var paragraphWraps = scope == LegacyWrapScope.All && markupContext.WordCompatiblePrintScale == 1d
+                ? MeasureParagraphWraps(first, cancellationToken) : null;
+            if (paragraphWraps is not null &&
+                TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope, paragraphWraps: paragraphWraps) is { } withParagraphWraps)
                 return withParagraphWraps;
             if (floatingBands is not null || cellClearances is not null || scope != LegacyWrapScope.All)
             {
@@ -709,14 +709,14 @@ internal sealed partial class DocxRenderer
             DocxLayout? TryWrap(DocxLayout reference, IReadOnlyDictionary<int, DocxPageWrapBands>? bands,
                 IReadOnlyList<(int Index, bool WrapsOwnLine)> drawings, IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? clearances,
                 LegacyWrapScope wrapScope = LegacyWrapScope.All, bool canReflowLegacyAnchors = true,
-                IReadOnlyDictionary<int, List<DocxFloatingDrawingLayout>>? paragraphVerticalWraps = null)
+                IReadOnlyDictionary<int, List<DocxFloatingDrawingLayout>>? paragraphWraps = null)
             {
-                DocxLayout displaced = paragraphVerticalWraps is null
+                DocxLayout displaced = paragraphWraps is null
                     ? engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
                         first, fontResources.MathEquations, bands, clearances)
-                    : engine.CreateWithParagraphVerticalWraps(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
-                        first, fontResources.MathEquations, bands, clearances, paragraphVerticalWraps);
-                if (displaced.HasUnverifiedParagraphVerticalWraps) return null;
+                    : engine.CreateWithParagraphWraps(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
+                        first, fontResources.MathEquations, bands, clearances, paragraphWraps);
+                if (displaced.HasUnverifiedParagraphWraps) return null;
                 if (clearances is not null &&
                     !CellWrapsMatchPlacedDrawings(first.FloatingDrawings, displaced.FloatingDrawings, clearances, cancellationToken))
                     return null;
@@ -730,7 +730,7 @@ internal sealed partial class DocxRenderer
                     if (placement.ReflowedLegacyAnchors)
                     {
                         // Confirm a new position only after the earlier wraps settle.
-                        if (paragraphVerticalWraps is not null || !canReflowLegacyAnchors ||
+                        if (paragraphWraps is not null || !canReflowLegacyAnchors ||
                             ResolveFloatingWrapBands(document, wrapped, markupContext,
                                 cancellationToken, out var revisedDrawings, out _, wrapScope) is not { } revisedBands ||
                             !IncludesOriginalBodyBands(drawings, revisedDrawings, cancellationToken)) return null;
@@ -766,7 +766,7 @@ internal sealed partial class DocxRenderer
         return first;
     }
 
-    private static Dictionary<int, List<DocxFloatingDrawingLayout>>? MeasureParagraphVerticalWraps(DocxLayout layout, CancellationToken token)
+    private static Dictionary<int, List<DocxFloatingDrawingLayout>>? MeasureParagraphWraps(DocxLayout layout, CancellationToken token)
     {
         Dictionary<int, List<DocxFloatingDrawingLayout>>? byBlock = null;
         foreach (var drawing in layout.FloatingDrawings)
@@ -778,12 +778,13 @@ internal sealed partial class DocxRenderer
                     PlacedTop: double paintTop, PlacedX: double paintLeft, ExtentHeightPoints: > 0d and double paintHeight,
                     ExtentWidthPoints: > 0d and double paintWidth, VerticalPlacementSource: DocxAnchorPlacementSource.Offset } ||
                 drawing.PageStartIndex != pageIndex || drawing.PageEndIndex != pageIndex ||
-                drawing.Drawing is not { LayoutBlockIndex: int block, WrapKind: DocxFloatingWrapKind.TopAndBottom,
+                drawing.Drawing is not { LayoutBlockIndex: int block,
                     NeedsSourcePosition: false, ParagraphOwner: null, Revisions.Count: 0, VerticalOffsetFraction: null } source ||
-                !(DocxLayoutEngine.IsPlainParagraphWrapPicture(source) || source.IsBodyOwnerWrapRectangle ||
-                    drawing.TextBoxLayout is { TextLines.Count: > 0, InlineImages.Count: 0, TableRows.Count: 0 } &&
-                    source is { Image: null, TextBoxBackingFill.Alpha: 1d, UsesTextBoxShapeAutoFit: false } &&
-                    OoxBoolean.IsTrue(source.BehindDocumentValue)) ||
+                !(source.IsBodyOwnerWrapRectangle || source.WrapKind == DocxFloatingWrapKind.TopAndBottom &&
+                    (DocxLayoutEngine.IsPlainParagraphWrapPicture(source) ||
+                     drawing.TextBoxLayout is { TextLines.Count: > 0, InlineImages.Count: 0, TableRows.Count: 0 } &&
+                     source is { Image: null, TextBoxBackingFill.Alpha: 1d, UsesTextBoxShapeAutoFit: false } &&
+                     OoxBoolean.IsTrue(source.BehindDocumentValue))) ||
                 !string.Equals(source.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase) ||
                 // A picture can start at its owner's top and still clear that line.
                 // Keep the existing below-owner qualification for textbox frames.

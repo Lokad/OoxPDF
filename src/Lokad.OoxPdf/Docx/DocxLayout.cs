@@ -20,7 +20,7 @@ internal sealed record DocxLayout(
     internal int AdmittedContinuousSectionBreaks { get; init; }
     internal bool UsesFloatingTableFlowFallback { get; init; }
     internal bool AdmittedLegacyParagraphFrames { get; init; }
-    internal bool HasUnverifiedParagraphVerticalWraps { get; init; }
+    internal bool HasUnverifiedParagraphWraps { get; init; }
 
     internal (double Header, double Footer) GetBodyStaticClearances(int pageIndex)
     {
@@ -533,21 +533,21 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         IReadOnlyDictionary<int, DocxPageWrapBands>? floatingWrapBandsByPage = null,
         IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances = null) =>
-        CreateWithParagraphVerticalWraps(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
+        CreateWithParagraphWraps(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
             previousStaticLayout, mathEquations, floatingWrapBandsByPage, cellWrapClearances, null);
 
-    internal DocxLayout CreateWithParagraphVerticalWraps(DocxDocument document, IDocxTextMeasurer? textMeasurer,
+    internal DocxLayout CreateWithParagraphWraps(DocxDocument document, IDocxTextMeasurer? textMeasurer,
         CancellationToken cancellationToken, IDocxTextMeasurer? unscaledTextMeasurer, DocxLayout? previousStaticLayout,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
         IReadOnlyDictionary<int, DocxPageWrapBands>? floatingWrapBandsByPage,
         IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances,
-        IReadOnlyDictionary<int, List<DocxFloatingDrawingLayout>>? paragraphVerticalWraps)
+        IReadOnlyDictionary<int, List<DocxFloatingDrawingLayout>>? paragraphWraps)
     {
         cancellationToken.ThrowIfCancellationRequested();
         document = DocxFinalSectionParagraph.Materialize(document, cancellationToken, paragraphSpacingScale);
         DocxLayout first = CreateLayout(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
             previousStaticLayout, mathEquations,
-            floatingWrapBandsByPage, cellWrapClearances, paragraphVerticalWraps, null, out var notePageShifts);
+            floatingWrapBandsByPage, cellWrapClearances, paragraphWraps, null, out var notePageShifts);
         if (notePageShifts is null ||
             (!first.Pages.Any(page => page.PageSettings.PageNumberStart is not null ||
                 page.SectionProperties.BreakTypeValue is "oddPage" or "evenPage") &&
@@ -560,7 +560,7 @@ internal sealed partial class DocxLayoutEngine
         // widths or the added space can change how many pages fit.
         DocxLayout adjusted = CreateLayout(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
             previousStaticLayout, mathEquations,
-            floatingWrapBandsByPage, cellWrapClearances, paragraphVerticalWraps, notePageShifts,
+            floatingWrapBandsByPage, cellWrapClearances, paragraphWraps, notePageShifts,
             out var confirmedShifts);
         return confirmedShifts is not null && notePageShifts.AsSpan().SequenceEqual(confirmedShifts) ? adjusted : first;
 
@@ -573,14 +573,14 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
         IReadOnlyDictionary<int, DocxPageWrapBands>? floatingWrapBandsByPage,
         IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances,
-        IReadOnlyDictionary<int, List<DocxFloatingDrawingLayout>>? paragraphVerticalWraps, int[]? projectedNotePageShifts,
+        IReadOnlyDictionary<int, List<DocxFloatingDrawingLayout>>? paragraphWraps, int[]? projectedNotePageShifts,
         out int[]? actualNotePageShifts)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var pages = new List<DocxLayoutPage>();
         var currentItems = new List<DocxLayoutItem>();
         (int Page, int SectionStart, DocxPageGeometry Geometry, DocxColumnWrapBands Bands)? paragraphWrapFrame = null;
-        Dictionary<DocxFloatingDrawing, DocxParagraphVerticalWrapPlacement>? appliedParagraphBands = null;
+        Dictionary<DocxFloatingDrawing, DocxParagraphWrapPlacement>? appliedParagraphBands = null;
         bool failedOwnerWrapRehome = false;
         var inFlightNotes = new Dictionary<(DocxRelatedStoryKind Kind, string Id), InFlightRelatedStory>();
         var placedStoryKeys = new HashSet<(DocxRelatedStoryKind Kind, string Id)>();
@@ -924,11 +924,12 @@ internal sealed partial class DocxLayoutEngine
         double ClearOwnParagraphWrap(int ownerIndex, double ownerTop, double height, double frameBottom, bool glyphless,
             bool canRehomeRectangle = false)
         {
-            if (paragraphVerticalWraps?.GetValueOrDefault(ownerIndex) is not [var drawing])
+            if (paragraphWraps?.GetValueOrDefault(ownerIndex) is not [var drawing])
                 return ownerTop;
             bool rectangle = drawing.Drawing.IsBodyOwnerWrapRectangle;
-            if ((drawing.Drawing.Image is null && !rectangle ? !glyphless :
-                    glyphless || drawing.AnchorPageIndex != ProjectCurrentPageNumber() - 1) ||
+            if (drawing.Drawing.WrapKind != DocxFloatingWrapKind.TopAndBottom ||
+                (drawing.Drawing.Image is null && !rectangle ? !glyphless :
+                    glyphless || !rectangle && drawing.AnchorPageIndex != ProjectCurrentPageNumber() - 1) ||
                 ResolveParagraphWrapBand(drawing, ownerTop, allowBeyondFrame: rectangle) is not { } band ||
                 band.Top > ownerTop || ownerTop - height >= band.Top)
                 return ownerTop;
@@ -936,21 +937,9 @@ internal sealed partial class DocxLayoutEngine
             if (rectangle ? !FitsLineAdvance(height, cleared - frameBottom) : cleared - height < frameBottom)
             {
                 double required = ownerTop - band.Bottom + height;
-                if (!rectangle || !canRehomeRectangle || !CanRehomeOwnWrapRectangle(required, frameBottom))
+                if (!rectangle || !canRehomeRectangle ||
+                    !TryRehomeOwnWrapRectangle(drawing, ownerIndex, required, frameBottom, ref ownerTop, out band))
                     return ownerTop;
-
-                int previousPage = ProjectCurrentPageNumber();
-                cursorY = ownerTop;
-                AdvanceForOverflowingItem(required, ownerIndex, () => CurrentParagraphFrameBottom());
-                ownerTop = cursorY;
-                if (ProjectCurrentPageNumber() != previousPage + 1 || ResolveBodyWrapBands() is not null ||
-                    ResolveParagraphWrapBand(drawing, ownerTop) is not { } freshBand ||
-                    !FitsLineAdvance(height, freshBand.Bottom - CurrentParagraphFrameBottom()))
-                {
-                    failedOwnerWrapRehome = true;
-                    return ownerTop;
-                }
-                band = freshBand;
                 cleared = band.Bottom;
             }
 
@@ -958,6 +947,49 @@ internal sealed partial class DocxLayoutEngine
             // at the original line top in this physical frame.
             AddParagraphWrapBand(drawing, band, anchorTop: ownerTop);
             return cleared;
+        }
+
+        void PlaceOwnSideWrap(DocxFloatingDrawingLayout drawing, int ownerIndex, double height, double frameBottom,
+            double minimumWidth, bool canRehomeRectangle)
+        {
+            if (ResolveBodyWrapBands() is not null || appliedParagraphBands?.ContainsKey(drawing.Drawing) == true)
+                return;
+
+            double ownerTop = cursorY;
+            if (ResolveParagraphWrapBand(drawing, ownerTop, allowBeyondFrame: true) is not { } band)
+                return;
+            double left = drawing.WrapExclusionX!.Value;
+            double right = left + drawing.WrapExclusionWidth!.Value;
+            // Each owner consumes one continuous side interval. Following
+            // paragraphs use the regular band resolver for the rest of the box.
+            if (Math.Max(left - x, x + width - right) < minimumWidth) return;
+
+            double required = Math.Max(height, band.Top - band.Bottom);
+            if (!FitsLineAdvance(required, ownerTop - frameBottom) &&
+                (!canRehomeRectangle || !TryRehomeOwnWrapRectangle(drawing, ownerIndex, required, frameBottom, ref ownerTop, out band)))
+                return;
+            AddParagraphWrapBand(drawing, band, anchorTop: ownerTop, side: new(band.Top, band.Bottom, left, right,
+                DocxSideWrapSide.Both, ownerIndex));
+        }
+
+        bool TryRehomeOwnWrapRectangle(DocxFloatingDrawingLayout drawing, int ownerIndex, double required,
+            double frameBottom, ref double ownerTop, out DocxVerticalWrapBand band)
+        {
+            band = default;
+            if (!CanRehomeOwnWrapRectangle(required, frameBottom)) return false;
+            int previousPage = ProjectCurrentPageNumber();
+            cursorY = ownerTop;
+            AdvanceForOverflowingItem(required, ownerIndex, () => CurrentParagraphFrameBottom());
+            ownerTop = cursorY;
+            if (ProjectCurrentPageNumber() != previousPage + 1 || ResolveBodyWrapBands() is not null ||
+                ResolveParagraphWrapBand(drawing, ownerTop) is not { } freshBand ||
+                !FitsLineAdvance(required, ownerTop - CurrentParagraphFrameBottom()))
+            {
+                failedOwnerWrapRehome = true;
+                return false;
+            }
+            band = freshBand;
+            return true;
         }
 
         bool CanRehomeOwnWrapRectangle(double required, double frameBottom) =>
@@ -980,13 +1012,16 @@ internal sealed partial class DocxLayoutEngine
             if (page.ColumnFrames.Count != 1 || activeColumnIndex != 0) return null;
             var measuredPage = previousStaticLayout!.Pages[box.AnchorPageIndex!.Value];
             if (measuredPage.Width != page.Width || measuredPage.MarginLeft != page.MarginLeft ||
-                measuredPage.MarginRight != page.MarginRight || measuredPage.Height != page.Height) return null;
+                measuredPage.MarginRight != page.MarginRight || measuredPage.Height != page.Height ||
+                box.Drawing.IsBodyOwnerWrapRectangle &&
+                (measuredPage.MarginTop != page.MarginTop || measuredPage.MarginBottom != page.MarginBottom)) return null;
             double top = ownerTop + (box.WrapExclusionTop!.Value - box.AnchorBlockVerticalTop!.Value);
             double bottom = top - box.WrapExclusionHeight!.Value;
             return allowBeyondFrame || bottom >= CurrentParagraphFrameBottom() ? new(top, bottom) : null;
         }
 
-        void AddParagraphWrapBand(DocxFloatingDrawingLayout box, DocxVerticalWrapBand band, double? anchorTop = null)
+        void AddParagraphWrapBand(DocxFloatingDrawingLayout box, DocxVerticalWrapBand band, double? anchorTop = null,
+            DocxSideWrapBand? side = null)
         {
             int physicalPage = ProjectCurrentPageNumber();
             var paragraphBands = ResolveParagraphWrapBands();
@@ -997,10 +1032,18 @@ internal sealed partial class DocxLayoutEngine
                 if (existing?.Vertical is { } vertical) paragraphBands.Vertical = [.. vertical];
                 paragraphWrapFrame = (physicalPage, currentSectionStartIndex, page, paragraphBands);
             }
-            var bands = paragraphBands.Vertical ??= [];
-            bands.RemoveAll(existing => existing.Bottom >= cursorY);
-            bands.Add(band);
-            if (bands.Count > 1) DocxVerticalWrapBand.SortAndMerge(bands, cancellationToken);
+            if (side is { } sideBand)
+            {
+                // Side admission checked that this physical frame has no other bands.
+                paragraphBands.Side = [sideBand];
+            }
+            else
+            {
+                var bands = paragraphBands.Vertical ??= [];
+                bands.RemoveAll(existing => existing.Bottom >= cursorY);
+                bands.Add(band);
+                if (bands.Count > 1) DocxVerticalWrapBand.SortAndMerge(bands, cancellationToken);
+            }
             (appliedParagraphBands ??= new(ReferenceEqualityComparer.Instance)).Add(box.Drawing,
                 new(physicalPage - 1, band.Top, box.WrapExclusionHeight!.Value, box.WrapExclusionX!.Value, box.WrapExclusionWidth!.Value, anchorTop));
         }
@@ -2146,7 +2189,7 @@ internal sealed partial class DocxLayoutEngine
             if (floatingWrapBandsByPage?.GetValueOrDefault(ProjectCurrentPageNumber() - 1)?
                     .PageBreakBeforeBlock == elementIndex && HasCurrentColumnContent())
                 FinishPage();
-            if (paragraphVerticalWraps?.TryGetValue(elementIndex - 1, out var boxes) == true)
+            if (paragraphWraps?.TryGetValue(elementIndex - 1, out var boxes) == true)
                 PlaceFollowingParagraphWrapBands(elementIndex - 1, boxes);
             DocxBodyElement element = document.BodyElements[elementIndex];
             if (element is DocxPageBreakElement pageBreak)
@@ -3355,6 +3398,18 @@ internal sealed partial class DocxLayoutEngine
                         admissionAdvance += scalesExactBodyAdvance ? lineHeight : nextHeight;
                     }
                     double admissionAfter = lineIndex == lines.Length - 1 || reserveTail ? spacingProfile.ParagraphAfterSpacing : 0d;
+                    bool ownWrapLine = paragraphWraps is not null && lineIndex == 0 && lines.Length == 1 && canResumeText &&
+                        paragraph is { ListLabel: null, InlineReferences.Count: 0, FieldReferences.Count: 0 };
+                    bool canRehomeRectangle = sideBands is null && keepRules.KeepLines != true && elementIndex > keepChainEndIndex &&
+                        spacingProfile.AppliedBeforeSpacing == 0d && admissionAfter == 0d;
+                    if (ownWrapLine && sideBands is null && paragraphWraps?.GetValueOrDefault(elementIndex) is
+                            [{ Drawing: { IsBodyOwnerWrapRectangle: true, WrapKind: DocxFloatingWrapKind.Square or DocxFloatingWrapKind.Tight } } sideRectangle] &&
+                        !string.IsNullOrWhiteSpace(line.Text) && DocxPlainBodyFrame.HasPlainTextContent(paragraph))
+                    {
+                        PlaceOwnSideWrap(sideRectangle, elementIndex, admissionAdvance, CurrentParagraphFrameBottom(admissionAfter),
+                            DrawableAdvance(line) + textStartOffset + rightInset, canRehomeRectangle);
+                        sideBands = ResolveBodyWrapBands()?.Side;
+                    }
                     double candidateTop = ResolveBodyWrapCursor(Math.Min(cursorY - firstLeading, sideRetryTop),
                         extraAbove + extraBelow + admissionAdvance);
                     if (sideBands is not null)
@@ -3386,12 +3441,9 @@ internal sealed partial class DocxLayoutEngine
                         lineFrame = frame;
                         candidateTop = frame.Top;
                     }
-                    if (paragraphVerticalWraps is not null && lineIndex == 0 && lines.Length == 1 && canResumeText &&
-                        paragraph is { ListLabel: null, InlineReferences.Count: 0, FieldReferences.Count: 0 })
+                    if (ownWrapLine)
                         candidateTop = ClearOwnParagraphWrap(elementIndex, candidateTop, admissionAdvance,
-                            CurrentParagraphFrameBottom(admissionAfter), glyphless: string.IsNullOrWhiteSpace(line.Text),
-                            canRehomeRectangle: sideBands is null && keepRules.KeepLines != true && elementIndex > keepChainEndIndex &&
-                                spacingProfile.AppliedBeforeSpacing == 0d && admissionAfter == 0d);
+                            CurrentParagraphFrameBottom(admissionAfter), glyphless: string.IsNullOrWhiteSpace(line.Text), canRehomeRectangle);
                     if (completeFootnoteAdmission is not null)
                         RegisterInFlightFootnotesForSourceBlock(elementIndex, line.RowSpans);
                     cursorY = candidateTop;
@@ -3902,7 +3954,7 @@ internal sealed partial class DocxLayoutEngine
             else if (paragraph.Images.Count == 0 && paragraph.InlineTextBoxes.Count == 0)
             {
                 cursorY = ResolveBodyWrapCursor(cursorY, lineHeight);
-                if (paragraphVerticalWraps is not null && paragraph is { ListLabel: null, InlineReferences.Count: 0, FieldReferences.Count: 0 })
+                if (paragraphWraps is not null && paragraph is { ListLabel: null, InlineReferences.Count: 0, FieldReferences.Count: 0 })
                     cursorY = ClearOwnParagraphWrap(elementIndex, cursorY, lineHeight, CurrentParagraphFrameBottom(), glyphless: true);
                 if (cursorY - lineHeight < CurrentParagraphFrameBottom() &&
                     (HasCurrentColumnContent() || continuousColumnBand is not null || CanDrainFootnoteReserve()))
@@ -4193,6 +4245,11 @@ internal sealed partial class DocxLayoutEngine
                 if (appliedParagraphBands.TryGetValue(drawing.Drawing, out var band) && drawing.AnchorPageIndex == band.Page &&
                     drawing.WrapExclusionTop is { } top && Math.Abs(top - band.Top) <= .000001d && drawing.WrapExclusionHeight == band.Height &&
                     drawing.WrapExclusionX == band.Left && drawing.WrapExclusionWidth == band.Width &&
+                    (!ownerRectangle || drawing.Drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom ||
+                     drawing.PageStartIndex == band.Page && drawing.PageEndIndex == band.Page &&
+                     drawing.AnchorTextLine is { Segments.Count: > 0 } ownerLine &&
+                        ownerLine.Segments.All(segment => segment.X >= band.Left + band.Width - .000001d ||
+                            segment.X + segment.Width <= band.Left + .000001d)) &&
                     (ownerRectangle || drawing.TextBoxLayout is { TextLines.Count: > 0 } ||
                      drawing is { Drawing.Image: not null, PlacedX: not null, PlacedTop: not null, ExtentHeightPoints: > 0d, ExtentWidthPoints: > 0d }))
                 {
@@ -4215,11 +4272,11 @@ internal sealed partial class DocxLayoutEngine
             UsesSourceOwnedFootnoteReserve = completeFootnoteAdmission is not null,
             AdmittedContinuousSectionBreaks = admittedContinuousSectionBreaks,
             UsesFloatingTableFlowFallback = usesFloatingTableFlowFallback,
-            HasUnverifiedParagraphVerticalWraps = failedOwnerWrapRehome || appliedParagraphBands is { Count: > 0 }
+            HasUnverifiedParagraphWraps = failedOwnerWrapRehome || appliedParagraphBands is { Count: > 0 }
         };
     }
 
-    private readonly record struct DocxParagraphVerticalWrapPlacement(int Page, double Top, double Height,
+    private readonly record struct DocxParagraphWrapPlacement(int Page, double Top, double Height,
         double Left, double Width, double? AnchorTop);
 
     private static IReadOnlyList<DocxTextLineLayout> ShiftTextLines(IReadOnlyList<DocxTextLineLayout> lines, double deltaY, double deltaX)
