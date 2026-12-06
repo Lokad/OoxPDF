@@ -202,6 +202,7 @@ internal sealed partial class DocxReader
                 bool conflictingConditionalVerticalAlignment = false;
                 DocxTableRowFlag? rowConditionalNoWrap = null;
                 bool conflictingConditionalNoWrap = false;
+                bool hasHorizontalMerge = false;
                 (double? Points, string? Value, bool Conflict) conditionalTop = default, conditionalRight = default,
                     conditionalBottom = default, conditionalLeft = default;
                 (DocxTableCellMargins Margins, DocxTableCellMargins? GridAnchor) ResolveCellMargins(XElement? properties)
@@ -232,6 +233,7 @@ internal sealed partial class DocxReader
                     XElement cell = cellSource.Element;
                     DocxRevisionInfo? inheritedCellRevision = cellSource.Revision ?? rowElement.Revision;
                     XElement? cellProperties = cell.Element(WordprocessingNamespace + "tcPr");
+                    hasHorizontalMerge |= cellProperties?.Element(WordprocessingNamespace + "hMerge") is not null;
                     int nextSourceColumn = sourceColumn + sourceSpan;
                     if (!columnBookmarks.IsEmpty)
                     {
@@ -460,6 +462,7 @@ internal sealed partial class DocxReader
                     {
                         Revisions = rowRevisions,
                         GridBefore = gridBefore,
+                        HasHorizontalMerge = hasHorizontalMerge,
                         BookmarkAnchors = bookmarks,
                         CellSpacingOverridePoints = ReadTableCellSpacingPoints(rowProperties?.Element(WordprocessingNamespace + "tblCellSpacing"))
                             ?? ReadTableCellSpacingPoints(rowExceptions?.Element(WordprocessingNamespace + "tblCellSpacing"))
@@ -545,6 +548,73 @@ internal sealed partial class DocxReader
             }
         }
         return result;
+    }
+
+    private static DocxTable ResolveRowContextualSpacing(DocxTable table, DocxStyleSet styles,
+        DocxDocumentSettings settings, CancellationToken token)
+    {
+        bool preserveSameStyleSpacing = settings.PreservesSameStyleTableSpacing;
+        bool compareAcrossCells = settings.CompatibilityMode == 15 || !settings.HasCompatibilityMode;
+        if (!preserveSameStyleSpacing && !compareAcrossCells) return table;
+
+        string? defaultStyle = styles.ContextualSpacingDefaultStyleId ??
+            (styles.ParagraphStyles.Count == 0 ? "Normal" : null);
+        DocxTableRow[]? resolvedRows = null;
+        for (int rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
+        {
+            token.ThrowIfCancellationRequested();
+            DocxTableRow row = table.Rows[rowIndex];
+            if (row.Revisions.Count != 0 || row.PageBreakBefore || row.IsHeader || row.HasHorizontalMerge ||
+                row.Cells.Any(cell => cell.ParticipatesInVerticalMerge)) continue;
+            DocxTableCell[]? resolvedCells = null;
+            for (int index = 0; index < row.Cells.Count; index++)
+            {
+                token.ThrowIfCancellationRequested();
+                DocxTableCell cell = row.Cells[index];
+                // Only the row mark supplies a synthetic default-style neighbor.
+                // Interior edges see the actual paragraphs in source order.
+                string? previousStyle = !compareAcrossCells ? null : index > 0 ? BoundaryStyle(row.Cells[index - 1], first: false)
+                    : rowIndex > 0 ? defaultStyle : null;
+                string? nextStyle = !compareAcrossCells ? null : index + 1 < row.Cells.Count
+                    ? BoundaryStyle(row.Cells[index + 1], first: true) : defaultStyle;
+                bool suppressBefore = compareAcrossCells && ShouldSuppress(cell, first: true, previousStyle);
+                bool suppressAfter = compareAcrossCells && ShouldSuppress(cell, first: false, nextStyle);
+                bool preserve = preserveSameStyleSpacing && cell.Revisions.Count == 0 && cell.HasHorizontalTextDirection;
+                if (!suppressBefore && !suppressAfter && !preserve) continue;
+                resolvedCells ??= row.Cells.ToArray();
+                resolvedCells[index] = cell with
+                {
+                    PreserveSameStyleParagraphSpacing = preserve,
+                    SuppressFirstParagraphSpacingBefore = suppressBefore,
+                    SuppressLastParagraphSpacingAfter = suppressAfter,
+                };
+            }
+            if (resolvedCells is null) continue;
+            resolvedRows ??= table.Rows.ToArray();
+            resolvedRows[rowIndex] = row with { Cells = resolvedCells };
+        }
+        return resolvedRows is null ? table : table with { Rows = resolvedRows };
+
+        bool ShouldSuppress(DocxTableCell cell, bool first, string? adjacentStyle)
+        {
+            if (adjacentStyle is null || BoundaryParagraph(cell, first) is not { Spacing.ContextualSpacing: true } paragraph)
+                return false;
+            double contribution = first ? paragraph.SpacingBeforePoints : paragraph.SpacingAfterPoints;
+            return contribution > 0d && string.Equals(Style(paragraph), adjacentStyle, StringComparison.Ordinal);
+        }
+
+        string? BoundaryStyle(DocxTableCell cell, bool first) => BoundaryParagraph(cell, first) is { } p ? Style(p) : null;
+        string? Style(DocxParagraph paragraph) => paragraph.StyleId is { } id && styles.ParagraphStyles.ContainsKey(id) ? id : defaultStyle;
+
+        static DocxParagraph? BoundaryParagraph(DocxTableCell cell, bool first)
+        {
+            if (cell.Revisions.Count != 0 || !cell.HasHorizontalTextDirection || cell.HideEndCellMark) return null;
+            var elements = DocxTableCellContent.GetBodyElements(cell);
+            DocxBodyElement? boundary = first ? elements.FirstOrDefault() : elements.LastOrDefault();
+            return boundary is DocxParagraphElement { Revisions.Count: 0, Paragraph: { } paragraph } &&
+                !paragraph.PageBreakBefore && !paragraph.HasStyleSeparator && !paragraph.HasDeletedParagraphMark &&
+                DocxLayoutEngine.IsPlainContextualSpacingParagraph(paragraph) ? paragraph : null;
+        }
     }
 
     private static string? ReadTableStyleId(XElement? properties) =>

@@ -308,6 +308,10 @@ internal sealed partial class DocxReader
                                 PagePosition = ReadPageTablePosition(position)
                             };
                         }
+                        if (tableFragments is null && pendingLegacyTableFrame is null && !table.HasFloatingPosition &&
+                            table.Revisions.Count == 0 && (ReadTableVisualDirection(properties) ??
+                                SelectTableStyle(table.StyleId, styles).Style?.Table.VisualRightToLeft) != true)
+                            table = ResolveRowContextualSpacing(table, styles, documentSettings, cancellationToken);
                         elements.Add(DocxBodyElementFactory.CreateTable(table));
                     }
                 }

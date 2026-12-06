@@ -11,6 +11,8 @@ internal sealed record DocxDocumentSettings(
     bool? MirrorMargins,
     bool HasCompatibilityMode)
 {
+    public bool AllowSameStyleTableSpacing { get; init; }
+    internal bool PreservesSameStyleTableSpacing => AllowSameStyleTableSpacing && CompatibilityMode is 11 or 12 or 14;
     public int? CompatibilityMode { get; init; }
     public bool SuppressHangingIndentTab { get; init; }
     public bool GutterAtTop { get; init; }

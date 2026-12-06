@@ -14,6 +14,102 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxTablesLayoutTests
 {
+    public static void DocxContextualTableSpacingFollowsCellEdgesAndRowMarks()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var compact = Rows(leftNeighbor: "S", rowEnd: "Normal", amount: 10);
+            var zero = Rows(leftNeighbor: "S", rowEnd: "Normal", amount: 0);
+            TestAssert.Equal(zero[0].Height, compact[0].Height);
+            TestAssert.Equal(zero[0].Cells[1].TextLines[0].BaselineY, compact[0].Cells[1].TextLines[0].BaselineY);
+            TestAssert.Equal(zero[1].Height, compact[1].Height);
+            TestAssert.Equal(zero[1].Cells[0].TextLines[0].BaselineY, compact[1].Cells[0].TextLines[0].BaselineY);
+
+            var distinct = Rows(leftNeighbor: "T", rowEnd: "S", amount: 10);
+            TestAssert.Equal(10d, distinct[0].Height - compact[0].Height);
+            TestAssert.Equal(10d, distinct[1].Height - compact[1].Height);
+            var modernWithFlag = Rows(leftNeighbor: "S", rowEnd: "Normal", amount: 10, allowSameStyle: true);
+            TestAssert.Equal(compact[0].Height, modernWithFlag[0].Height);
+            TestAssert.Equal(compact[1].Height, modernWithFlag[1].Height);
+            var legacyMode = Rows(leftNeighbor: "S", rowEnd: "Normal", amount: 10, compatibilityMode: 14);
+            TestAssert.Equal(10d, legacyMode[0].Height - compact[0].Height);
+            TestAssert.Equal(10d, legacyMode[1].Height - compact[1].Height);
+
+            foreach (int compatibility in new[] { 11, 12, 14, 15 })
+            foreach (bool flag in new[] { false, true })
+            {
+                var inner = Rows(leftNeighbor: "S", rowEnd: "Normal", amount: 12, allowSameStyle: flag,
+                    compatibilityMode: compatibility, followingParagraphStyle: "Normal");
+                var lines = inner[1].Cells[1].TextLines;
+                TestAssert.Equal(flag && compatibility != 15 ? 36d : 24d, lines[0].BaselineY - lines[1].BaselineY);
+            }
+
+            var merged = Rows(leftNeighbor: "S", rowEnd: "Normal", amount: 10, horizontalMerge: true);
+            TestAssert.Equal(10d, merged[0].Height - compact[0].Height);
+
+            var nonterminal = Rows(leftNeighbor: "S", rowEnd: "Normal", amount: 10, followingParagraphStyle: "T");
+            var nonterminalZero = Rows(leftNeighbor: "S", rowEnd: "Normal", amount: 0, followingParagraphStyle: "T");
+            TestAssert.Equal(10d, nonterminal[1].Height - nonterminalZero[1].Height);
+
+            DocxTableRowLayout[] Rows(string leftNeighbor, string rowEnd, int amount,
+                bool allowSameStyle = false, int compatibilityMode = 15, string? followingParagraphStyle = null,
+                bool horizontalMerge = false)
+            {
+                const string Word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+                string final = Paragraph("Second row right", rowEnd, after: amount);
+                if (followingParagraphStyle is not null) final += Paragraph("Following paragraph", followingParagraphStyle);
+                string rows = $"""
+                    <w:tr>{Cell(Paragraph("First row left", leftNeighbor, after: amount))}
+                          {Cell(Paragraph("First row right", "S", before: amount), horizontalMerge)}</w:tr>
+                    <w:tr>{Cell(Paragraph("Second row left", "Normal", before: amount))}{Cell(final)}</w:tr>
+                    """;
+                var parts = new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/_rels/document.xml.rels"] = """
+                        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                          <Relationship Id="styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+                          <Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                        </Relationships>
+                        """,
+                    ["word/document.xml"] = $"""
+                        <w:document xmlns:w="{Word}"><w:body><w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr>
+                        <w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid>{rows}</w:tbl></w:body></w:document>
+                        """,
+                    ["word/styles.xml"] = $"""
+                        <w:styles xmlns:w="{Word}">
+                          <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+                          <w:style w:type="paragraph" w:styleId="S"><w:name w:val="S"/></w:style>
+                          <w:style w:type="paragraph" w:styleId="T"><w:name w:val="T"/></w:style>
+                        </w:styles>
+                        """,
+                    ["word/settings.xml"] = $"""
+                        <w:settings xmlns:w="{Word}"><w:compat>{(allowSameStyle ? "<w:allowSpaceOfSameStyleInTable/>" : "")}
+                          <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{compatibilityMode}"/>
+                        </w:compat></w:settings>
+                        """,
+                };
+                string input = TestFixtures.WriteTempPackage(".docx", parts);
+                try
+                {
+                    var document = DocxTests.ReadDocx(input, mode);
+                    return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                        .Create(document, new DocxTests.FamilyWidthTextMeasurer(), default).Pages.Single().Items
+                        .OfType<DocxTableRowLayout>().ToArray();
+                }
+                finally { File.Delete(input); }
+            }
+        }
+
+        static string Paragraph(string text, string style, int before = 0, int after = 0) => $"""
+            <w:p><w:pPr><w:pStyle w:val="{style}"/><w:contextualSpacing/><w:spacing w:before="{before * 20}" w:after="{after * 20}" w:lineRule="exact" w:line="480"/>
+            </w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>
+            """;
+        static string Cell(string content, bool merge = false) =>
+            $"<w:tc>{(merge ? "<w:tcPr><w:hMerge/></w:tcPr>" : "")}{content}</w:tc>";
+    }
+
     public static void DocxPercentageTableGridAtContainerWidthIncludesOuterCellInsets()
     {
         DocxTable seed = DocxTests.CreateSingleCellTable("Width control", rowHeight: 20d);

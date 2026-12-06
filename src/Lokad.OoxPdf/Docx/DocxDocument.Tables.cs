@@ -152,6 +152,7 @@ internal sealed record DocxTableRow(
     }
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
 
+    public bool HasHorizontalMerge { get; init; }
     public int GridBefore { get; init; }
     public IReadOnlyList<DocxBookmarkAnchor>? BookmarkAnchors { get; init; }
     public double? CellSpacingOverridePoints { get; init; }
@@ -219,6 +220,9 @@ internal sealed record DocxTableCell(
     public DocxTableCellBorder? PageOpeningTopBorder { get; init; }
     public DocxTableCellBorder? PageClosingBottomBorder { get; init; }
     public bool TextFitScopeIsAmbiguous { get; init; }
+    public bool PreserveSameStyleParagraphSpacing { get; init; }
+    public bool SuppressFirstParagraphSpacingBefore { get; init; }
+    public bool SuppressLastParagraphSpacingAfter { get; init; }
     public bool HideEndCellMark { get; init; }
     public bool UsesFixedRowLayout { get; init; }
     // Keep the authored flag available to inspection. It affects layout only with autofit.

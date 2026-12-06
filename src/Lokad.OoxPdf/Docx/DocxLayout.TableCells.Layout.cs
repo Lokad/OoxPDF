@@ -122,6 +122,20 @@ internal sealed partial class DocxLayoutEngine
                 ? FullHeight - MinimumPictureOverlap : FullHeight;
     }
 
+    private static DocxParagraphSpacingProfile ResolveTableCellParagraphSpacingProfile(DocxTableCell cell,
+        DocxParagraph? previous, DocxParagraph paragraph, double pendingAfter, double scale, bool first, bool last)
+    {
+        // The legacy option retains normal gap collapse, with no same-style
+        // suppression between measured cell paragraphs.
+        var spacing = ResolveParagraphSpacingProfile(cell.PreserveSameStyleParagraphSpacing ? null : previous,
+            paragraph, pendingAfter, scale, allowSourceAffinedImages: true);
+        if (first && cell.SuppressFirstParagraphSpacingBefore)
+            spacing = spacing with { AppliedBeforeSpacing = pendingAfter, ContextualSpacingSuppressed = true };
+        if (last && cell.SuppressLastParagraphSpacingAfter)
+            spacing = spacing with { ParagraphAfterSpacing = 0d, ContextualSpacingSuppressed = true };
+        return spacing;
+    }
+
     private static DocxTableCellContentHeight MeasureTableCellContentHeight(
         DocxTableCell cell,
         double cellWidth,
@@ -231,8 +245,8 @@ internal sealed partial class DocxLayoutEngine
             bool fitText = DocxTableCellContent.FitTextAppliesTo(cell, paragraph);
             if (DocxTableCellContent.IsTerminalNestedTableMark(bodyElements, elementIndex, cancellationToken))
                 continue;
-            DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph,
-                pendingSpacingAfter, paragraphSpacingScale, allowSourceAffinedImages: true);
+            DocxParagraphSpacingProfile spacingProfile = ResolveTableCellParagraphSpacingProfile(cell, previousParagraph,
+                paragraph, pendingSpacingAfter, paragraphSpacingScale, elementIndex == 0, elementIndex == bodyElements.Count - 1);
             contentHeight += spacingProfile.AppliedBeforeSpacing;
             if (hiddenMark is not null && elementIndex == bodyElements.Count - 1)
             {
@@ -679,8 +693,8 @@ internal sealed partial class DocxLayoutEngine
             bool terminalMark = DocxTableCellContent.IsTerminalNestedTableMark(bodyElements, elementIndex, context.CancellationToken);
             double paragraphCursorY = cursorY;
             int paragraphLineStart = lines.Count;
-            DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph,
-                pendingSpacingAfter, context.ParagraphSpacingScale, allowSourceAffinedImages: true);
+            DocxParagraphSpacingProfile spacingProfile = ResolveTableCellParagraphSpacingProfile(cell, previousParagraph,
+                paragraph, pendingSpacingAfter, context.ParagraphSpacingScale, elementIndex == 0, elementIndex == bodyElements.Count - 1);
             cursorY -= spacingProfile.AppliedBeforeSpacing;
             if (omitFinalMark && elementIndex == bodyElements.Count - 1)
             {

@@ -3174,7 +3174,7 @@ internal sealed partial class DocxLayoutEngine
 
                 // Check the existing measured advance against an ordinary line.
                 // A wrapped or independently sized row must keep its split policy.
-                var spacing = ResolveParagraphSpacingProfile(null, paragraph, 0d, 1d, allowSourceAffinedImages: true);
+                var spacing = ResolveTableCellParagraphSpacingProfile(cell, null, paragraph, 0d, 1d, first: true, last: true);
                 double lineHeight = QuantizeTableCellWrappedLineHeight(ResolveLineHeight(paragraph,
                     GetParagraphFontSize(paragraph), measurer), 1);
                 double expected = rowTopPadding + ResolveTableCellVerticalPadding(cell.Margins.BottomPoints, 1d) +
