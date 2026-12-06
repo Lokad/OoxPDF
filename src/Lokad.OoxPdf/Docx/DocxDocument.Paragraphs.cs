@@ -6,7 +6,8 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed record DocxHeaderMarginTab(string PartName, int RunIndex, string Alignment);
 
-internal readonly record struct DocxFooterPageFrame(double MarginOffsetX, double PageOffsetY, double Width);
+internal readonly record struct DocxFooterPageFrame(
+    double MarginOffsetX, double PageOffsetY, double Width, DocxFloatingWrapKind WrapKind);
 
 internal sealed record DocxParagraph(
     IReadOnlyList<DocxTextRun> Runs,

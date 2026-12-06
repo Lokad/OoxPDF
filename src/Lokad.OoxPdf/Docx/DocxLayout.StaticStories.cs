@@ -358,6 +358,12 @@ internal sealed partial class DocxLayoutEngine
         double? tabbedPicturePaperRight = null, DocxLayoutPage? unscaledFooterPage = null,
         bool anchorFooterToBottom = true)
     {
+        if (unscaledFooterPage is { } measuredFooterPage && story.BodyElements is
+            [DocxParagraphElement { Paragraph.FooterPageFrame: { WrapKind: not DocxFloatingWrapKind.None } frame } floating,
+             DocxParagraphElement { Paragraph.FooterPageFrame: null } ordinary] &&
+            PlaceWrappedFooterPageFrame(measuredFooterPage, frame, floating, ordinary) is { } wrappedFooter)
+            return wrappedFooter;
+
         List<DocxTextLineLayout>? footerFrameLines = null;
         List<DocxOccupiedLineBox>? staticWrapLineBoxes = measureStaticWrap ? [] : null;
         var lines = new List<DocxTextLineLayout>();
@@ -398,10 +404,10 @@ internal sealed partial class DocxLayoutEngine
 
             DocxParagraph paragraph = paragraphElement.Paragraph;
             if (unscaledFooterPage is { } footerPage &&
-                paragraph.FooterPageFrame is { } footerFrame &&
-                PlaceFooterPageFrame(footerPage, footerFrame, paragraphElement) is { } frameLine)
+                paragraph.FooterPageFrame is { WrapKind: DocxFloatingWrapKind.None } footerFrame &&
+                PlaceFooterPageFrame(footerPage, footerFrame, paragraphElement) is { } placedFrame)
             {
-                (footerFrameLines ??= []).Add(frameLine with { SourceParagraphIndex = paragraphIndex++ });
+                (footerFrameLines ??= []).Add(placedFrame.Line with { SourceParagraphIndex = paragraphIndex++ });
                 continue;
             }
 
@@ -874,8 +880,45 @@ internal sealed partial class DocxLayoutEngine
         }
         return result;
 
-        DocxTextLineLayout? PlaceFooterPageFrame(DocxLayoutPage page, DocxFooterPageFrame frame,
-            DocxParagraphElement element)
+        DocxStaticStoryLayoutResult? PlaceWrappedFooterPageFrame(DocxLayoutPage page, DocxFooterPageFrame frame,
+            DocxParagraphElement floating, DocxParagraphElement ordinary)
+        {
+            // Frames that enter body space or a complex story keep ordinary flow.
+            if (page.Height - frame.PageOffsetY > page.MarginBottom ||
+                PlaceFooterPageFrame(page, frame, floating) is not { } placed)
+                return null;
+
+            var flow = CreateStaticStoryLayout(story with { BodyElements = [ordinary] }, x, width, startY,
+                false, pageNumber, pageCount, textMeasurer, staticMetrics, defaultTabStopPoints, 1d,
+                unscaledLineMetrics, cancellationToken, mathEquations);
+            if (flow is not { DrawingAnchors: null, InlineImages.Count: 0, InlineTextBoxes.Count: 0, TableRows.Count: 0 })
+                return null;
+            if (flow.TextLines.Count == 0)
+                return flow with { BodyFooterContentTop = double.NegativeInfinity, TextLines = [placed.Line] };
+            if (flow.TextLines is not [{ LineHeight: > 0d and double height } line] ||
+                line.Math is not null || line.InlineMath.Count != 0)
+                return null;
+
+            double top = ResolveStaticFooterContentTop(flow, unscaledLineMetrics);
+            double frameBottom = placed.Viewport.Y;
+            double frameTop = frameBottom + placed.Viewport.Height;
+            if (!double.IsFinite(top) || top > page.MarginBottom || top - height < 0d) return null;
+            bool separateSlot = frameTop <= top - height || frameBottom >= top ||
+                frame.WrapKind == DocxFloatingWrapKind.Square &&
+                (line.X + line.Width <= placed.Viewport.X || line.X >= placed.Viewport.X + placed.Viewport.Width);
+            if (!separateSlot)
+            {
+                // Both Word exports clear a blocked coincident slot below the frame.
+                // A partially intersecting slot can move up instead.
+                if (Math.Abs(frameTop - top) > 0.000001d || frameBottom - height < 0d) return null;
+                line = line.Translate(0d, frameBottom - top);
+            }
+
+            return flow with { BodyFooterContentTop = top, TextLines = [line with { SourceParagraphIndex = 1 }, placed.Line] };
+        }
+
+        (DocxTextLineLayout Line, PdfRectangle Viewport)? PlaceFooterPageFrame(DocxLayoutPage page,
+            DocxFooterPageFrame frame, DocxParagraphElement element)
         {
             double left = page.MarginLeft + frame.MarginOffsetX;
             double top = page.Height - frame.PageOffsetY;
@@ -888,10 +931,11 @@ internal sealed partial class DocxLayoutEngine
                 top, false, pageNumber, pageCount, textMeasurer, staticMetrics, defaultTabStopPoints, 1d,
                 unscaledLineMetrics, cancellationToken, anchorFooterToBottom: false);
             if (isolated.TextLines is not [{ } line] || isolated.EndCursorY < 0d ||
-                string.IsNullOrWhiteSpace(line.Text) || line.X < left || line.X + line.Width > left + frame.Width)
+                top <= isolated.EndCursorY || string.IsNullOrWhiteSpace(line.Text) ||
+                line.X < left || line.X + line.Width > left + frame.Width)
                 return null;
 
-            return line;
+            return (line, new(left, isolated.EndCursorY, frame.Width, top - isolated.EndCursorY));
         }
 
         // RV05: ordered inline atoms (static header/footer path). Growth uses the

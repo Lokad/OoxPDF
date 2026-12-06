@@ -244,14 +244,19 @@ internal sealed partial class DocxReader
                 (attribute.Name.Namespace != w || attribute.Name.LocalName is not
                     ("w" or "hAnchor" or "vAnchor" or "wrap" or "x" or "y"))) ||
             ReadToken(frame, "hAnchor") != "margin" || ReadToken(frame, "vAnchor") != "page" ||
-            ReadToken(frame, "wrap") != "none" ||
             ReadFrameTwips(frame, "w") is not int width || width <= 0 ||
             ReadFrameTwips(frame, "x") is not int x || x < 0 ||
             ReadFrameTwips(frame, "y") is not int y || y < 0 ||
             !HasOnlyParagraphText(paragraph, token, allowTabs: false))
             return null;
 
-        return new(x / 20d, y / 20d, width / 20d);
+        return ReadToken(frame, "wrap") switch
+        {
+            "none" => new(x / 20d, y / 20d, width / 20d, DocxFloatingWrapKind.None),
+            "around" => new(x / 20d, y / 20d, width / 20d, DocxFloatingWrapKind.Square),
+            "notBeside" => new(x / 20d, y / 20d, width / 20d, DocxFloatingWrapKind.TopAndBottom),
+            _ => null
+        };
     }
 
     private static DocxFloatingDrawing? ReadLegacyParagraphFrame(XElement frame, XElement? border)

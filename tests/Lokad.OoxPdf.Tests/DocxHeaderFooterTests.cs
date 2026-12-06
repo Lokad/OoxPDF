@@ -1232,7 +1232,7 @@ internal static partial class DocxHeaderFooterTests
             """;
     }
 
-    public static void DocxNoWrapFooterFramePaintsAtItsPagePositionWithoutMovingOrdinaryFlow()
+    public static void DocxFooterPageFramesUseAuthoredPositionsAndMeasuredWrapSlots()
     {
         const string frameLabel = "Floating label", footerLabel = "Anchor line", bodyLabel = "Body flow";
         var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(),
@@ -1259,15 +1259,36 @@ internal static partial class DocxHeaderFooterTests
             TestAssert.True(Math.Abs(belowLabel[i].Ink.Y - aboveLabel[i].Ink.Y + 24d) < .02d, "The label follows the authored vertical shift.");
             TestAssert.True(belowLabel[i].Ink.Y is > 0d and < 24d, "The lower label paints below the ordinary footer distance.");
         }
-        TestAssert.Equal(ordinary.Content, Render(5480, "around").Content);
+        var side = Render(5280, "around");
+        var blockedSide = Render(5280, "around", offset: 0, width: 4800);
+        var blockedHeight = Render(5280, "notBeside");
+        var disjointHeight = Render(5520, "notBeside");
+        var anchor = PortableRenderingTests.ReadPaintedSourceLabel(ordinary, footerLabel);
+        foreach (var page in new[] { side, disjointHeight })
+            TestAssert.True(anchor.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(page, footerLabel)),
+                "The ordinary line keeps a clear horizontal or vertical slot.");
+        foreach (var page in new[] { blockedSide, blockedHeight })
+        {
+            var shifted = PortableRenderingTests.ReadPaintedSourceLabel(page, footerLabel);
+            for (int i = 0; i < anchor.Count; i++)
+                TestAssert.True(Math.Abs(anchor[i].Ink.Y - shifted[i].Ink.Y - 12d) < .02d,
+                    "A blocked coincident slot clears the full measured frame height.");
+            _ = PortableRenderingTests.ReadPaintedSourceLabel(page, frameLabel);
+        }
+        var sideFrame = PortableRenderingTests.ReadPaintedSourceLabel(side, frameLabel);
+        TestAssert.True(sideFrame.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(blockedHeight, frameLabel)),
+            "Changing the wrapping policy keeps the authored position of the frame.");
+        TestAssert.Equal(ordinary.Content, Render(5160, "notBeside").Content);
+        TestAssert.Equal(ordinary.Content, Render(4800, "around").Content);
+        TestAssert.Equal(ordinary.Content, Render(5480, "tight").Content);
         TestAssert.Equal(ordinary.Content, Render(5900, "none").Content);
 
-        PdfPage Render(int pageY, string? wrap)
+        PdfPage Render(int pageY, string? wrap, int offset = 2400, int width = 1700)
         {
             var w = OoxNamespaces.WordprocessingNamespace;
             var r = OoxNamespaces.RelationshipsNamespace;
             string frame = wrap is null ? "" : $"""
-                <w:framePr w:w="1700" w:hAnchor="margin" w:vAnchor="page" w:x="2400" w:y="{pageY}" w:wrap="{wrap}"/>
+                <w:framePr w:w="{width}" w:hAnchor="margin" w:vAnchor="page" w:x="{offset}" w:y="{pageY}" w:wrap="{wrap}"/>
                 """;
             const string footerType = """<Override PartName="/word/footer.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>""";
             using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
@@ -1284,7 +1305,7 @@ internal static partial class DocxHeaderFooterTests
                       {{Paragraph(bodyLabel)}}
                       <w:sectPr><w:footerReference w:type="default" r:id="footer"/>
                         <w:pgSz w:w="6000" w:h="6000"/>
-                        <w:pgMar w:top="600" w:bottom="600" w:left="600" w:right="600" w:footer="480"/>
+                        <w:pgMar w:top="600" w:bottom="960" w:left="600" w:right="600" w:footer="480"/>
                       </w:sectPr>
                     </w:body></w:document>
                     """,
