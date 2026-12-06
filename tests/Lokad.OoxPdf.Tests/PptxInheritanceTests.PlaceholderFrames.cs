@@ -58,23 +58,32 @@ internal static partial class PptxInheritanceTests
         string uprightLayout = AddBodyProperties(layout, "upright='true'");
 
         PdfPage control = RenderPlaceholderFrames("", layout, slide);
+        PdfPage rotated = RenderPlaceholderFrames("", layout, AddBodyProperties(slide, rotation));
         PdfPage direct = RenderPlaceholderFrames("", layout, AddBodyProperties(slide, rotation + " upright='1'"));
         PdfPage inherited = RenderPlaceholderFrames("", uprightLayout, AddBodyProperties(slide, rotation));
-        PdfPage rotated = RenderPlaceholderFrames("", uprightLayout, AddBodyProperties(slide, rotation + " upright='0'"));
-        TestAssert.Equal(control.Content, direct.Content);
-        TestAssert.Equal(control.Content, inherited.Content);
+        PdfPage explicitFalse = RenderPlaceholderFrames("", uprightLayout, AddBodyProperties(slide, rotation + " upright='0'"));
+        foreach (PdfPage page in new[] { direct, inherited, explicitFalse })
+        {
+            TestAssert.Equal(rotated.Content, page.Content);
+            TestAssert.Equal(rotated.Annotations.Single(), page.Annotations.Single());
+        }
 
+        string rotatedFrame = frame.Replace("<a:xfrm>", "<a:xfrm " + rotation + ">", StringComparison.Ordinal);
+        string rotatedShape = PlaceholderShape("1", rotatedFrame, label, fill: "FF0000");
+        PdfPage shapeOnly = RenderPlaceholderFrames("", layout, rotatedShape);
+        PdfPage uprightShape = RenderPlaceholderFrames("", uprightLayout, rotatedShape);
         var straightInk = PortableRenderingTests.ReadPaintedSourceLabel(control, label);
-        var rotatedInk = PortableRenderingTests.ReadPaintedSourceLabel(rotated, label);
+        var uprightInk = PortableRenderingTests.ReadPaintedSourceLabel(uprightShape, label);
+        var shapeInk = PortableRenderingTests.ReadPaintedSourceLabel(shapeOnly, label);
+        var bodyInk = PortableRenderingTests.ReadPaintedSourceLabel(rotated, label);
         TestAssert.Equal(label.Length, straightInk.Count);
-        TestAssert.Equal(label.Length, rotatedInk.Count);
-        TestAssert.True(Math.Abs(straightInk[^1].Origin.X - straightInk[0].Origin.X) > 10 &&
-            Math.Abs(straightInk[^1].Origin.Y - straightInk[0].Origin.Y) < .001 &&
-            Math.Abs(rotatedInk[^1].Origin.X - rotatedInk[0].Origin.X) < .001 &&
-            Math.Abs(rotatedInk[^1].Origin.Y - rotatedInk[0].Origin.Y) > 10,
-            "The explicit false value overrides the inherited flag and retains the ordinary text rotation.");
-        foreach (PdfPage page in new[] { direct, inherited, rotated })
-            TestAssert.Equal(control.Annotations.Single(), page.Annotations.Single());
+        TestAssert.Equal(label.Length, shapeInk.Count);
+        TestAssert.Equal(label.Length, bodyInk.Count);
+        TestAssert.True(straightInk.SequenceEqual(uprightInk), "An upright shape keeps the unrotated glyph positions.");
+        TestAssert.True(Math.Abs(shapeInk[^1].Origin.X - shapeInk[0].Origin.X) < .001 &&
+            Math.Abs(shapeInk[^1].Origin.Y - shapeInk[0].Origin.Y) > 10 &&
+            shapeInk.Select(glyph => glyph.Origin).SequenceEqual(bodyInk.Select(glyph => glyph.Origin)),
+            "Without upright compensation, the two distinct rotation owners produce the same glyph angle.");
 
         static string AddBodyProperties(string shape, string attributes) =>
             shape.Replace("<a:bodyPr ", "<a:bodyPr " + attributes + " ", StringComparison.Ordinal);

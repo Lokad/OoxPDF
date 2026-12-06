@@ -263,9 +263,22 @@ internal sealed partial class PptxRenderer
             document.SlideHeightPoints - rotationCenterY, orientationRotation,
             customInsets ?? ReadPresetTextRectInsets(shape, width, height));
 
-        double transformRotation = bodyProperties.Upright
-            ? 0d
-            : DefaultShapeTextRotationDegrees(bounds.Value) + (bodyProperties.RotationDegrees ?? 0d);
+        double bodyRotation = bodyProperties.RotationDegrees.GetValueOrDefault();
+        double transformRotation = DefaultShapeTextRotationDegrees(bounds.Value) + bodyRotation;
+        if (bodyProperties.Upright)
+        {
+            // PowerPoint honors explicit body rotation on an ordinary untransformed
+            // rectangle even though Upright keeps the text from following shape rotation.
+            bool usesIndependentBodyRotation = bodyRotation != 0d &&
+                bodyProperties.RotationDegreesSource == PptxTextBodyPropertySource.DirectBodyPr &&
+                orientation == PptxTextOrientation.Horizontal && bodyProperties.ColumnCount == 1 &&
+                bounds.Value is { RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false } &&
+                (HasAbsentAutofit(bodyProperties) || HasNoAutoFit(bodyProperties)) &&
+                shape.Parent?.Name == PresentationNamespace + "spTree" &&
+                shape.Document?.Root?.Name == PresentationNamespace + "sld" &&
+                OoxXml.ReadDrawingShapePreset(shape.Element(PresentationNamespace + "spPr")) == "rect";
+            transformRotation = usesIndependentBodyRotation ? bodyRotation : 0d;
+        }
         double textRotationDegrees = transformRotation + orientationRotation;
 
         // Vertical text wraps and centers against the top/bottom insets: the flow column
