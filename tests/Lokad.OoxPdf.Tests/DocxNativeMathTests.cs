@@ -9,6 +9,70 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxNativeMathTests
 {
+    public static void DocxNativeSpacedDisplayOperatorsWrapCompleteGroupsAndRespectWordJoiners()
+    {
+        const string operators = "∑∏∐⋃⋂⨀";
+        const string expected = "∑aknk=1∏aknk=1∐aknk=1⋃aknk=1⋂aknk=1⨀aknk=1";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            string? fittedContent = null;
+            foreach (var (bodyWidth, joins) in new[] { (420, false), (420, true), (170, false), (170, true), (15, false) })
+            {
+                var source = DocxInlineCompositionTests.ReadMutation("docx-omml-fraction-after", mode, false, false,
+                    (xml, w, m) =>
+                    {
+                        XElement Run(string text) => new(m + "r", new XElement(w + "rPr",
+                            new XElement(w + "sz", new XAttribute(w + "val", "24"))), new XElement(m + "t", text));
+                        XElement Prose(string text) => new(w + "p", new XElement(w + "r", new XElement(w + "t", text)));
+                        XElement Value(string property, string value) => new(m + property, new XAttribute(m + "val", value));
+                        XElement Nary(char symbol) => new(m + "nary", new XElement(m + "naryPr", Value("chr", symbol.ToString()),
+                            Value("limLoc", "undOvr")), new XElement(m + "sub", Run("k=1")), new XElement(m + "sup", Run("n")),
+                            new XElement(m + "e", new XElement(m + "sSub", new XElement(m + "e", Run("a")),
+                                new XElement(m + "sub", Run("k")))));
+                        var display = new XElement(m + "oMath", operators.SelectMany((symbol, i) =>
+                            new[] { Nary(symbol), Run(joins && i < operators.Length - 1 ? "\u2003\u2060" : "\u2003") }));
+                        var body = xml.Descendants(w + "body").Single();
+                        body.ReplaceNodes(Prose("Before"), new XElement(w + "p",
+                            new XElement(w + "pPr", new XElement(w + "keepNext"), new XElement(w + "spacing", new XAttribute(w + "line", "240"),
+                                new XAttribute(w + "lineRule", "auto"))),
+                            new XElement(m + "oMathPara", display)), Prose("After"),
+                            new XElement(w + "sectPr", new XElement(w + "pgSz", new XAttribute(w + "w", (bodyWidth + 72) * 20),
+                                new XAttribute(w + "h", 10000)), new XElement(w + "pgMar", new XAttribute(w + "left", 720),
+                                new XAttribute(w + "right", 720), new XAttribute(w + "top", 720), new XAttribute(w + "bottom", 720))));
+                    });
+                var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode,
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var page = renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single();
+                var glyphs = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
+                    usePageCoordinates: true, fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
+                    .Where(g => !string.IsNullOrWhiteSpace(g.Text)).ToArray();
+                bool paints = bodyWidth == 420 || bodyWidth == 170 && !joins;
+                TestAssert.Equal(!paints, diagnostics.Any(d => d.Id == "DOCX_UNSUPPORTED_EQUATION"));
+                TestAssert.Equal(paints ? expected : "", string.Concat(glyphs.Select(g => g.Text)).Normalize(NormalizationForm.FormKD));
+                var anchors = glyphs.Where(g => g.Text.Length == 1 && operators.Contains(g.Text[0])).ToArray();
+                if (bodyWidth == 420)
+                {
+                    if (joins) TestAssert.Equal(fittedContent, page.Content);
+                    else fittedContent = page.Content;
+                    TestAssert.True(anchors.Max(g => g.Y) - anchors.Min(g => g.Y) < 2d,
+                        "A fitting row keeps one baseline with font-owned operator offsets.");
+                }
+                if (bodyWidth == 170 && !joins)
+                {
+                    TestAssert.True(anchors.Max(g => g.Y) - anchors.Min(g => g.Y) > 12d,
+                        "Overwide groups occupy distinct lines.");
+                    TestAssert.True(glyphs.All(g => g.X >= 36d && g.X < 36d + bodyWidth),
+                        "All source operands and controls paint inside the body measure.");
+                    var prose = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true,
+                        fontResourceFilter: name => !name.StartsWith("Eq", StringComparison.Ordinal)).ToArray();
+                    TestAssert.Equal("BeforeAfter", string.Concat(prose.Select(g => g.Text).Where(text => !string.IsNullOrWhiteSpace(text))));
+                    TestAssert.True(prose[^1].Y < glyphs.Min(g => g.Y), "Following prose clears the entire display stack.");
+                }
+            }
+        }
+    }
+
     public static void DocxNativeWideArrowsHatAndVectorKeepOneLogicalMarkAndOwnedBar()
     {
         var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true),

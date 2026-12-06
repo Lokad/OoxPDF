@@ -12694,6 +12694,7 @@
     "DocxNativeAuthoredRoot"
   ],
   "docx-explicit-math-controls": [
+    "=DocxNativeSpacedDisplayOperatorsWrapCompleteGroupsAndRespectWordJoiners",
     "=DocxNativeWideArrowsHatAndVectorKeepOneLogicalMarkAndOwnedBar",
     "=MathFontNonGrowingStackedOperatorsUseLargestFixedFaceVariant",
     "=DocxNativeHorizontalGroupCharactersKeepLiteralInkAndOneLogicalMark",

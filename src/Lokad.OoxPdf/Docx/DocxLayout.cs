@@ -2639,7 +2639,8 @@ internal sealed partial class DocxLayoutEngine
                         scaleMinimumBodyAdvances: UsesPrintedBodyFrame() && unscaledTextMeasurer is IDocxLineMetricsProvider,
                         fitStandaloneBodyPictures: page.ColumnFrames.Count == 1,
                         allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15,
-                        unobstructedBodyFlow: ResolveBodyWrapBands() is null);
+                        unobstructedBodyFlow: ResolveBodyWrapBands() is null,
+                        allowSpacedDisplayWrap: AllowsSpacedDisplayWrap());
                     double keptTop = ResolveBodyWrapCursor(cursorY, keepHeight);
                     if (flowsThroughLegacyTable)
                         legacyTableKeepFlow = (keepBlocks[^1], pages.Count);
@@ -2652,9 +2653,10 @@ internal sealed partial class DocxLayoutEngine
                 }
             }
 
-            if (TryGetSinglePreparedMath(paragraph, mathEquations, out DocxPreparedMathParagraph? math) &&
+            if (TryGetSinglePreparedMath(paragraph, mathEquations, out var standaloneMath) &&
                 DocxMathParagraphPolicy.GetStandaloneRow(paragraph) is not null &&
-                FitsMathDisplayWidth(paragraph, math, width, paragraphSpacingScale) &&
+                TryFitBodyDisplayMath(paragraph, standaloneMath, width, paragraphSpacingScale,
+                    page.Height - page.MarginTop - page.MarginBottom, AllowsSpacedDisplayWrap(), cancellationToken, out var math) &&
                 math.LineHeight * paragraphSpacingScale <= page.Height - page.MarginTop - page.MarginBottom)
             {
                 double advance = math.LineHeight * paragraphSpacingScale;
@@ -2695,12 +2697,14 @@ internal sealed partial class DocxLayoutEngine
                     var fullFrame = new DocxBodySideFrame(x, width, top, null);
                     if (ResolveBodyWrapBands()?.Side is not { } bands) return fullFrame;
 
-                    // A standalone formula is indivisible. Use the same clear
-                    // interval as body text, sized for the complete formula.
+                    // Seat the complete display item in the clear body interval.
                     double requiredWidth = leftInset + Math.Max(boxWidth, math.Box.Width * paragraphSpacingScale) + rightInset;
                     return ResolveBodySideFrame(bands, top, advance, requiredWidth, elementIndex);
                 }
             }
+
+            bool AllowsSpacedDisplayWrap() => page.ColumnFrames.Count == 1 && continuousColumnBand is null &&
+                ResolveBodyWrapBands() is null;
 
             if ((textMeasurer is not null || HasFontlessMediaComposition(paragraph)) &&
                 DocxMathParagraphPolicy.NeedsOrderedInlineLayout(paragraph, mathEquations))

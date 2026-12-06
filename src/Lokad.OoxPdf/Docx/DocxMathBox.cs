@@ -5,6 +5,8 @@ namespace Lokad.OoxPdf.Docx;
 
 internal readonly record struct DocxMathGlyphPartPlacement(ushort OriginalGlyph, string EncodedGlyph, double X, double BaselineY);
 internal readonly record struct DocxMathBookmarkPoint(DocxMathBookmark Source, double X, double Top);
+internal readonly record struct DocxMathDisplayGroup(int FirstGlyph, int EndGlyph, double X, double Width,
+    double AboveBaseline, double BelowBaseline);
 
 internal sealed record DocxMathGlyphPlacement(
     int SourceCodePoint, int RenderCodePoint, PdfFontResource Font, string EncodedGlyph,
@@ -38,6 +40,7 @@ internal sealed record DocxMathBox(
     // Literal binary/relation boundaries, including balanced groups;
     // structured boxes stay atomic.
     public IReadOnlyList<int> InlineBreakAfterGlyphs { get; init; } = [];
+    public IReadOnlyList<DocxMathDisplayGroup>? BreakableDisplayGroups { get; init; }
     // Complete supported boxes may move as a whole. Malformed literal groups
     // retain their source-line fallback until their placement is qualified.
     public bool AllowsInlineRelocation { get; init; } = true;

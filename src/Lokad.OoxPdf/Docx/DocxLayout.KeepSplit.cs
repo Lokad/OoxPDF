@@ -551,7 +551,7 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken, bool allowLegacyTableKeepFlow, out bool flowsThroughLegacyTable,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null, int? pageCount = null,
         bool scaleMinimumBodyAdvances = false, bool fitStandaloneBodyPictures = false, bool allowJustifiedSpaceCompression = false,
-        bool unobstructedBodyFlow = false)
+        bool unobstructedBodyFlow = false, bool allowSpacedDisplayWrap = false)
     {
         flowsThroughLegacyTable = false;
         bool canFlowThroughTable = allowLegacyTableKeepFlow && IsPlainKeepChainParagraph(paragraph);
@@ -612,7 +612,8 @@ internal sealed partial class DocxLayoutEngine
                 wrapDefaultTabsAtEdge: unobstructedBodyFlow);
             if (!TryGetSinglePreparedMath(value, mathEquations, out DocxPreparedMathParagraph? math)) { return regular; }
             if (DocxMathParagraphPolicy.GetStandaloneRow(value) is not null)
-                return FitsMathDisplayWidth(value, math, availableWidth, paragraphSpacingScale) ? math.LineHeight * paragraphSpacingScale : regular;
+                return TryFitBodyDisplayMath(value, math, availableWidth, paragraphSpacingScale, pageContentHeight,
+                    allowSpacedDisplayWrap, cancellationToken, out var display) ? display.LineHeight * paragraphSpacingScale : regular;
             double size = GetParagraphFontSize(value);
             double firstWidth = Math.Max(1d, availableWidth - GetParagraphFirstLineTextStartOffset(value, size, textMeasurer, paragraphSpacingScale, defaultTabStopPoints) - GetParagraphRightInset(value, paragraphSpacingScale));
             double nextWidth = Math.Max(1d, availableWidth - GetParagraphTextStartOffset(value, paragraphSpacingScale) - GetParagraphRightInset(value, paragraphSpacingScale));
@@ -664,6 +665,26 @@ internal sealed partial class DocxLayoutEngine
 
     private static bool FitsMathDisplayWidth(DocxParagraph paragraph, DocxPreparedMathParagraph math, double width, double scale) =>
         math.Box.Width * scale <= width - GetParagraphTextStartOffset(paragraph, scale) - GetParagraphRightInset(paragraph, scale);
+
+    private static bool TryFitBodyDisplayMath(DocxParagraph paragraph, DocxPreparedMathParagraph candidate,
+        double width, double scale, double pageHeight, bool allowWrap, CancellationToken token,
+        [NotNullWhen(true)] out DocxPreparedMathParagraph? math)
+    {
+        math = null;
+        if (FitsMathDisplayWidth(paragraph, candidate, width, scale))
+        {
+            math = candidate;
+            return true;
+        }
+        double textWidth = width - GetParagraphTextStartOffset(paragraph, scale) - GetParagraphRightInset(paragraph, scale);
+        if (!allowWrap || textWidth <= 0d || paragraph.LineSpacingPoints is not null ||
+            !DocxMathParagraphPolicy.TryGetDisplayLineSpacingFactor(paragraph, out double factor) ||
+            !DocxMathLayout.TryWrapSpacedDisplayGroups(candidate, textWidth / scale, factor, token, out var wrapped) ||
+            wrapped is null || wrapped.LineHeight * scale > pageHeight)
+            return false;
+        math = wrapped;
+        return true;
+    }
 
     internal static List<int> KeepChainBlockIndexes(IReadOnlyList<DocxBodyElement> elements, int elementIndex,
         CancellationToken cancellationToken = default)

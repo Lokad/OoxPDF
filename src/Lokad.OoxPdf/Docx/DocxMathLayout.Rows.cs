@@ -67,6 +67,8 @@ internal static partial class DocxMathLayout
         double advance = 0d, width = 0d, above = 0d, below = 0d;
         DocxMathMetricOwner? leadingOwner = null;
         DocxMathRowLayout.RowEdges? leadingEdges = null;
+        List<DocxMathDisplayGroup>? displayGroups =
+            nestedDepth is null && startingLevel == 0 && SupportsSpacedDisplayGroups(equation, row, token) ? [] : null;
         var trailingKind = DocxMathRowLayout.AtomKind.Ordinary;
         bool afterStructure = false;
         var previousEnd = DocxMathRowLayout.AtomKind.Ordinary;
@@ -111,7 +113,11 @@ internal static partial class DocxMathLayout
                 advance += DocxMathRowLayout.Glue(left.Last, first) * parentSize / 18d;
             else if (startingLevel == 0 && afterStructure)
                 advance += DocxMathRowLayout.Glue(previousEnd, first) * parentSize / 18d;
-            Append(structure, advance); advance += structure.AdvanceWidth;
+            int firstGlyph = glyphs.Count;
+            Append(structure, advance);
+            displayGroups?.Add(new(firstGlyph, glyphs.Count, advance, structure.Width,
+                structure.AboveBaseline, structure.BelowBaseline));
+            advance += structure.AdvanceWidth;
             afterStructure = true;
             previousEnd = structure.Edges?.Last ?? DocxMathRowLayout.AtomKind.Ordinary;
         }
@@ -130,6 +136,7 @@ internal static partial class DocxMathLayout
         { fallback = "InvalidMathStructuredRowExtent"; return false; }
         box = new(width, above, below, glyphs)
         { BookmarkPoints = bookmarks is null ? [] : bookmarks, LogicalAdvance = advance == width ? null : advance, Rules = rules, ParentMetrics = leadingOwner,
+            BreakableDisplayGroups = displayGroups,
             Edges = leadingEdges is null ? null : leadingEdges with { Last = trailingKind } };
         fallback = null;
         return true;
