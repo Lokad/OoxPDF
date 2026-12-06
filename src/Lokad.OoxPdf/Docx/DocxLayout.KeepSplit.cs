@@ -424,6 +424,19 @@ internal sealed partial class DocxLayoutEngine
             NormalizeContextualSpacingStyleId(current.StyleId ?? current.ContextualSpacingDefaultStyleId),
             StringComparison.Ordinal));
 
+    internal static string? ResolveTableContextualStyle(DocxParagraph paragraph, string? defaultStyle) =>
+        paragraph.StyleResolution.StyleFound ? paragraph.StyleResolution.StyleId : defaultStyle;
+
+    internal static DocxParagraph? ResolveContextualCellBoundaryParagraph(DocxTableCell cell, bool first)
+    {
+        if (cell.Revisions.Count != 0 || !cell.HasHorizontalTextDirection || cell.HideEndCellMark) return null;
+        var elements = DocxTableCellContent.GetBodyElements(cell);
+        DocxBodyElement? boundary = first ? elements.FirstOrDefault() : elements.LastOrDefault();
+        return boundary is DocxParagraphElement { Revisions.Count: 0, Paragraph: { } paragraph } &&
+            !paragraph.PageBreakBefore && !paragraph.HasStyleSeparator && !paragraph.HasDeletedParagraphMark &&
+            IsPlainContextualSpacingParagraph(paragraph) ? paragraph : null;
+    }
+
     internal static bool HasDistanceBasedParagraphSpacing(DocxParagraph paragraph) =>
         double.IsFinite(paragraph.SpacingBeforePoints) && double.IsFinite(paragraph.SpacingAfterPoints) &&
         paragraph.SpacingBeforePoints >= 0d && paragraph.SpacingAfterPoints >= 0d &&
@@ -479,7 +492,8 @@ internal sealed partial class DocxLayoutEngine
         double pendingAfterSpacing,
         double spacingScale,
         bool resolveContextualContributions = true,
-        bool allowSourceAffinedImages = false)
+        bool allowSourceAffinedImages = false,
+        bool sharesTableBoundaryStyle = false)
     {
         DocxEffectiveParagraphProperties effective = paragraph.EffectiveProperties;
         // Inline boxes keep their existing spacing arithmetic. Their presence
@@ -487,11 +501,11 @@ internal sealed partial class DocxLayoutEngine
         bool stableBoundary = resolveContextualContributions && previousParagraph is not null &&
             HasStableContextualSpacingSource(previousParagraph, allowSourceAffinedImages) &&
             HasStableContextualSpacingSource(paragraph, allowSourceAffinedImages);
-        bool sameStyle = HasSameContextualSpacingStyle(previousParagraph, paragraph,
+        bool sameStyle = sharesTableBoundaryStyle || HasSameContextualSpacingStyle(previousParagraph, paragraph,
             resolveDefaultStyle: stableBoundary);
         bool suppressBefore = sameStyle && effective.Spacing.ContextualSpacing == true;
-        bool suppressAfter = sameStyle && previousParagraph!.Spacing.ContextualSpacing == true;
-        bool admitted = stableBoundary && sameStyle &&
+        bool suppressAfter = sameStyle && previousParagraph?.Spacing.ContextualSpacing == true;
+        bool admitted = sharesTableBoundaryStyle || stableBoundary && sameStyle &&
             previousParagraph!.InlineTextBoxes.Count == 0 && paragraph.InlineTextBoxes.Count == 0;
         double spacingBefore = effective.SpacingBeforePoints * spacingScale;
         double spacingAfter = effective.SpacingAfterPoints * spacingScale;

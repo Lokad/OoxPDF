@@ -110,6 +110,84 @@ internal static class DocxTablesLayoutTests
             $"<w:tc>{(merge ? "<w:tcPr><w:hMerge/></w:tcPr>" : "")}{content}</w:tc>";
     }
 
+    public static void DocxBodyTableContextualSpacingRequiresTheSamePhysicalFrame()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (bool tableFirst in new[] { false, true })
+        {
+            var compact = Layout(50, true, false);
+            var zero = Layout(50, false, false, gap: 0);
+            var spaced = Layout(50, false, false);
+            TestAssert.Equal(1, compact.Pages.Count);
+            TestAssert.Equal(2, spaced.Pages.Count);
+            TestAssert.Equal(Geometry(zero), Geometry(compact));
+
+            var overflow = Layout(42, true, false);
+            TestAssert.Equal(Geometry(Layout(42, false, false)), Geometry(overflow));
+            TestAssert.Equal(2, overflow.Pages.Count);
+            var explicitBreak = Layout(200, true, true);
+            TestAssert.Equal(Geometry(Layout(200, false, true)), Geometry(explicitBreak));
+            TestAssert.Equal(2, explicitBreak.Pages.Count);
+            TestAssert.Equal(Geometry(Layout(50, false, false, compatibility: 14)),
+                Geometry(Layout(50, true, false, compatibility: 14)));
+
+            DocxLayout Layout(int capacity, bool contextual, bool explicitPageBreak, int gap = 10, int compatibility = 15)
+            {
+                const string Word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+                string prose = Paragraph("Body label", contextual, tableFirst && explicitPageBreak,
+                    tableFirst ? gap : 0, tableFirst ? 0 : gap);
+                string cell = Paragraph("Table label", false, !tableFirst && explicitPageBreak, 0, 0);
+                string table = $"""
+                    <w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>
+                    <w:tr><w:tc>{cell}</w:tc></w:tr></w:tbl>
+                    """;
+                var parts = new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/_rels/document.xml.rels"] = """
+                        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                          <Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                        </Relationships>
+                        """,
+                    ["word/settings.xml"] = $"""
+                        <w:settings xmlns:w="{Word}"><w:compat><w:compatSetting w:name="compatibilityMode"
+                            w:uri="http://schemas.microsoft.com/office/word" w:val="{compatibility}"/></w:compat></w:settings>
+                        """,
+                    ["word/document.xml"] = $"""
+                        <w:document xmlns:w="{Word}"><w:body>{(tableFirst ? table + prose : prose + table)}
+                        <w:sectPr><w:pgSz w:w="12240" w:h="{(144 + capacity) * 20}"/><w:pgMar
+                          w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/></w:sectPr></w:body></w:document>
+                        """,
+                };
+                string input = TestFixtures.WriteTempPackage(".docx", parts);
+                try
+                {
+                    var document = DocxTests.ReadDocx(input, mode);
+                    return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                        .Create(document, new DocxTests.FamilyWidthTextMeasurer(), default);
+                }
+                finally { File.Delete(input); }
+            }
+        }
+
+        static string Paragraph(string label, bool contextual, bool pageBreak, int before, int after) => $"""
+            <w:p><w:pPr>{(pageBreak ? "<w:pageBreakBefore/>" : "")}{(contextual ? "<w:contextualSpacing/>" : "")}
+            <w:spacing w:before="{before * 20}" w:after="{after * 20}" w:lineRule="exact" w:line="480"/>
+            </w:pPr><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>{label}</w:t></w:r></w:p>
+            """;
+
+        static (int TablePage, double TableY, int ParagraphPage, double ParagraphY, double? AppliedBefore) Geometry(DocxLayout layout)
+        {
+            var placed = layout.Pages.SelectMany((page, index) => page.Items.Select(item => (index, item))).ToArray();
+            var table = placed.Single(p => p.item is DocxTableRowLayout);
+            var body = placed.Single(p => p.item is DocxTextLineLayout { Text: var text } &&
+                text.StartsWith("Body label", StringComparison.Ordinal));
+            var line = (DocxTextLineLayout)body.item;
+            return (table.index, ((DocxTableRowLayout)table.item).Y, body.index, line.BaselineY, line.AppliedBeforeSpacing);
+        }
+    }
+
     public static void DocxPercentageTableGridAtContainerWidthIncludesOuterCellInsets()
     {
         DocxTable seed = DocxTests.CreateSingleCellTable("Width control", rowHeight: 20d);

@@ -1737,6 +1737,39 @@ internal sealed partial class DocxLayoutEngine
         // not each request another fresh page. Keep-lines remains paragraph-owned.
         int keepChainEndIndex = -1;
 
+        bool CanResolveBodyTableContextualSpacing(DocxParagraph paragraph, int sourceIndex) =>
+            sourceIndex > keepChainEndIndex && paragraphSpacingScale == 1d && page.ColumnFrames.Count == 1 &&
+            !hasNormalNotes && ResolveBodyWrapBands() is null && paragraph is
+            {
+                Spacing.ContextualSpacing: true, Shading: null, PageBreakBefore: false, HasStyleSeparator: false,
+                EffectiveProperties.KeepRules: { KeepLines: not true, KeepNext: not true },
+                InlineReferences.Count: 0, DrawingOwners.Count: 0, Equations.Count: 0, FieldReferences.Count: 0,
+            } && IsPlainContextualSpacingParagraph(paragraph);
+
+        double ResolveDeferredTableLeadingAfter(DocxTable table, int sourceIndex)
+        {
+            if (!(pendingSpacingAfter > 0d) || table.ContextualRowMarkStyleId is not { } rowMark ||
+                previousParagraph is not { } previous || !CanResolveBodyTableContextualSpacing(previous, sourceIndex - 1) ||
+                currentItems.LastOrDefault() is not DocxTextLineLayout { SourceBlockIndex: int owner } preceding ||
+                owner != sourceIndex - 1 || !ReferenceEquals(preceding.SourceParagraph, previous) ||
+                table.Rows.FirstOrDefault() is not { HasContextualSpacingBoundaries: true, Cells: [var cell, ..] } ||
+                ResolveContextualCellBoundaryParagraph(cell, first: true) is not { SpacingBeforePoints: 0d } first ||
+                first.EffectiveProperties.KeepRules.KeepNext == true ||
+                !string.Equals(ResolveTableContextualStyle(previous, rowMark), ResolveTableContextualStyle(first, rowMark),
+                    StringComparison.Ordinal)) return 0d;
+            return pendingSpacingAfter - ResolveParagraphSpacingProfile(previous, first, pendingSpacingAfter,
+                paragraphSpacingScale, sharesTableBoundaryStyle: true).AppliedBeforeSpacing;
+        }
+
+        bool HasTrailingTableContextualOwner(DocxParagraph paragraph, int sourceIndex) =>
+            sourceIndex > 0 && CanResolveBodyTableContextualSpacing(paragraph, sourceIndex) &&
+            document.BodyElements[sourceIndex - 1] is DocxTableElement { Table: { ContextualRowMarkStyleId: { } rowMark } table } &&
+            table.Rows.LastOrDefault() is { HasContextualSpacingBoundaries: true } &&
+            currentItems.LastOrDefault() is DocxTableRowLayout { IsRepeatedHeader: false } row &&
+            row.Table.SourceBlockIndex == sourceIndex - 1 && row.RowIndex == table.Rows.Count - 1 &&
+            row.FragmentIndex + 1 == row.FragmentCount &&
+            string.Equals(ResolveTableContextualStyle(paragraph, rowMark), rowMark, StringComparison.Ordinal);
+
         bool HasAdjacentTableClearance(DocxParagraph paragraph, int elementIndex) => paragraph is {
             CommentRanges.Count: 0, InlineReferences.Count: 0, BookmarkAnchors.Count: 0, Hyperlinks.Count: 0, FieldReferences.Count: 0,
             Revisions.Count: 0, RevisionRanges.Count: 0, HasDeletedParagraphMark: false, HasStyleSeparator: false,
@@ -2046,7 +2079,8 @@ internal sealed partial class DocxLayoutEngine
                 // Register live source owners once. A second whole-story reserve
                 // would make a splittable note evict its own table and marker.
                 RegisterInFlightFootnotesForSourceBlock(elementIndex);
-                cursorY -= pendingSpacingAfter;
+                double deferredTableLeadingAfter = ResolveDeferredTableLeadingAfter(bodyTable, elementIndex);
+                cursorY -= pendingSpacingAfter - deferredTableLeadingAfter;
                 pendingSpacingAfter = 0d;
                 previousParagraph = null;
                 firstBodyLineBaselineOffset = null;
@@ -2087,6 +2121,14 @@ internal sealed partial class DocxLayoutEngine
                 DocxTableLayoutFrame? admittedCompleteTableFrame = null;
                 void AdvanceTableBoundary(bool physicalPage)
                 {
+                    if (deferredTableLeadingAfter > 0d)
+                    {
+                        // The outgoing paragraph still owns its after-space
+                        // if this frame never admitted the table's first row.
+                        if (currentItems.LastOrDefault()?.GetSourceBlockIndex() != elementIndex)
+                            cursorY -= deferredTableLeadingAfter;
+                        deferredTableLeadingAfter = 0d;
+                    }
                     if (projectsReviewTableFrames && textMeasurer is { } measurer)
                     {
                         ApplyReviewTableBaselineGeometry(currentItems, itemCountBeforeTable, precedingBodyBaselineInset,
@@ -2919,6 +2961,21 @@ internal sealed partial class DocxLayoutEngine
                     double sourceMinimumLeading = scalesMinimumBodyAdvance && lineHeightProfile.SingleLineHeight is { } naturalHeight
                         ? Math.Max(0d, baselineLineHeight - naturalHeight) / paragraphSpacingScale : 0d;
                     double? measuredBaselineOffset = null;
+                    if (firstLine && lastLine && spacingProfile.AppliedBeforeSpacing > 0d &&
+                        HasTrailingTableContextualOwner(paragraph, elementIndex))
+                    {
+                        var withTableMark = ResolveParagraphSpacingProfile(null, paragraph, spacingProfile.PendingAfterSpacing,
+                            paragraphSpacingScale, sharesTableBoundaryStyle: true);
+                        double beforeCredit = spacingProfile.AppliedBeforeSpacing - withTableMark.AppliedBeforeSpacing;
+                        // Use the ordinary measured line admission before committing
+                        // its shared boundary. A line still moving to a fresh frame
+                        // retains the existing fresh-page spacing path.
+                        if (cursorY + beforeCredit - admissionHeight >= frameBottom)
+                        {
+                            cursorY += beforeCredit;
+                            spacingProfile = withTableMark;
+                        }
+                    }
                     if ((cursorY - extraAbove - extraBelow - admissionAdvance < frameBottom &&
                          (HasCurrentColumnContent() || CanDrainFootnoteReserve()) && !CanClearRaisedFooter()) ||
                         (reserveTail && ShouldMoveTerminalPictureTail()))

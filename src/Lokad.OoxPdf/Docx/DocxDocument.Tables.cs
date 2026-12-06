@@ -31,6 +31,7 @@ internal sealed record DocxTable(
     }
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
     public DocxTextAlignment Alignment { get; init; }
+    public string? ContextualRowMarkStyleId { get; init; }
     public bool HasFloatingPosition { get; init; }
     public bool AllowsCenteredFooterTopBorder { get; init; }
     public bool ReportsFloatingFlowFallback { get; init; }
@@ -156,6 +157,9 @@ internal sealed record DocxTableRow(
     public int GridBefore { get; init; }
     public IReadOnlyList<DocxBookmarkAnchor>? BookmarkAnchors { get; init; }
     public double? CellSpacingOverridePoints { get; init; }
+
+    internal bool HasContextualSpacingBoundaries => Revisions.Count == 0 && !PageBreakBefore && !IsHeader &&
+        !HasHorizontalMerge && Cells.All(cell => !cell.ParticipatesInVerticalMerge);
 
     public bool PageBreakBefore => FirstCellParagraph?.PageBreakBefore == true;
 
