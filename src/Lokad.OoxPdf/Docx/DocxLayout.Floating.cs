@@ -594,12 +594,13 @@ internal sealed partial class DocxLayoutEngine
             if (sourceBlock is not null && paragraphWraps?.TryGetValue(drawing, out var boxWrap) == true &&
                 boxWrap.Page == anchorPageIndex && boxWrap.AnchorTop is { } anchorTop)
                 paragraphReference = sourceBlock with { VerticalTop = anchorTop };
+            bool hasBodyParagraphOwner = drawing.HasBodyParagraphOwner(document.BodyElements);
             if (paragraphReference is null && cellAnchor is null &&
                 sourceBlock is { AnchorTextLine: {
                     AppliedBeforeSpacing: > 0d and double before, PendingAfterSpacing: 0d,
                     ParagraphBeforeSpacing: double paragraphBefore, SourceParagraph: { } sourceParagraph } } bounds &&
                 bounds.FirstPageIndex == bounds.LastPageIndex && before == paragraphBefore &&
-                drawing.HasBodyParagraphOwner(document.BodyElements) && DocxPlainBodyFrame.HasPlainTextContent(sourceParagraph))
+                hasBodyParagraphOwner && DocxPlainBodyFrame.HasPlainTextContent(sourceParagraph))
                 paragraphReference = ResolveBeforeSpacingDrawingReference(drawing, bounds, before, paragraphSpacingScale);
             DocxLayoutPage? anchorPage = anchorPageIndex is int index ? pages[index] : pages.FirstOrDefault();
             layouts[i] = CreateFloatingDrawingLayout(
@@ -620,7 +621,8 @@ internal sealed partial class DocxLayoutEngine
                 mathEquations: mathEquations,
                 textFrame: textFrame,
                 bodyCellAnchor: cellAnchor,
-                paragraphReferenceBounds: paragraphReference);
+                paragraphReferenceBounds: paragraphReference,
+                hasBodyParagraphOwner: hasBodyParagraphOwner);
 
             if (cellWrapPicture && textFrame is { } cellLine && cellAnchor is { } measured)
             {
@@ -1329,7 +1331,8 @@ internal sealed partial class DocxLayoutEngine
         DocxMeasuredCellAnchor? bodyCellAnchor = null,
         DocxLayoutSourceBlockBounds? paragraphReferenceBounds = null,
         DocxAnchorReferenceFrame? headerMarginFrame = null,
-        DocxTableCellLayout? directStaticCell = null)
+        DocxTableCellLayout? directStaticCell = null,
+        bool hasBodyParagraphOwner = false)
     {
         var simplePosition = drawing.SimplePositionPoints;
         // Paragraph-opening anchors also work when the body line uses the
@@ -1449,6 +1452,20 @@ internal sealed partial class DocxLayoutEngine
             verticalPlacement = ResolveVerticalPlacement(verticalReference, extentHeight, verticalAlign, verticalOffset);
         double? placedX = horizontalPlacement.Position;
         double? placedTop = verticalPlacement.Position;
+        bool wrapsText = drawing.WrapKind is DocxFloatingWrapKind.Square or DocxFloatingWrapKind.Tight
+            or DocxFloatingWrapKind.Through or DocxFloatingWrapKind.TopAndBottom;
+        if (hasBodyParagraphOwner && wrapsText && paragraphSpacingScale == 1d &&
+            anchorPageIndex.HasValue && anchorPage is { Height: double pageHeight } &&
+            verticalRelativeFrom == "page" && verticalPlacement.Source == DocxAnchorPlacementSource.Offset &&
+            simplePosition is null && drawing.VerticalOffsetValue is not null &&
+            placedTop is double offsetTop && extentHeight is > 0d and double fittedHeight && fittedHeight <= pageHeight &&
+            (offsetTop < fittedHeight || offsetTop > pageHeight) && placedX.HasValue &&
+            !OoxBoolean.IsTrue(drawing.BehindDocumentValue) && IsPlainParagraphWrapPicture(drawing))
+        {
+            // Word fits a wrapping picture to the physical page. Paint and the
+            // exclusion frame both take their position from this placement.
+            placedTop = Math.Clamp(offsetTop, fittedHeight, pageHeight);
+        }
         bool shrinkCellBox = isSquareCellShapeAutoFit && drawing.TextBoxBackingFill is { Alpha: 1d } &&
             drawing.TextBoxBodyElements is [DocxParagraphElement { Paragraph: {
                 Images.Count: 0, InlineTextBoxes.Count: 0, Equations.Count: 0, DrawingOwners.Count: 0 } }] &&
@@ -1546,12 +1563,7 @@ internal sealed partial class DocxLayoutEngine
 
         DocxWrapExclusionFrame? CreateWrapExclusionFrame()
         {
-            bool IsWrapExclusionKind()
-            {
-                return drawing.WrapKind is DocxFloatingWrapKind.Square or DocxFloatingWrapKind.Tight or DocxFloatingWrapKind.Through or DocxFloatingWrapKind.TopAndBottom;
-            }
-
-            if (!IsWrapExclusionKind() ||
+            if (!wrapsText ||
                 placedX is not { } x ||
                 placedTop is not { } top ||
                 extentWidth is not { } width ||

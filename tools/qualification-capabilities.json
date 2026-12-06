@@ -19416,6 +19416,7 @@
     "DocxGlyphlessAnchorsFollowBlankSlotsAndPageBreaks",
     "=DocxFloatingImagesFollowTheirEmittedFlowBlocks",
     "=DocxFloatingPictureLinksFollowPaintedViewports",
+    "=DocxPageOffsetKeepsWrappedBodyPictureOnItsPage",
     "=DocxRotatedInlinePictureLinksFollowPaintedViewports",
     "DocxGlyphlessPictureFilePublishesAndRefundsWithoutFonts",
     "DocxGlyphlessPictureLateCancellationPreservesPublication",

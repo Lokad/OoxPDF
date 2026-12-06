@@ -2480,6 +2480,46 @@ internal static class DocxGlyphlessAnchorTests
         XElement Point(string name, int x, int y) => new(wp + name, new XAttribute("x", x), new XAttribute("y", y));
     }
 
+    public static void DocxPageOffsetKeepsWrappedBodyPictureOnItsPage()
+    {
+        // Word 16.112 measured these placements on 792pt paper with a 100pt picture.
+        var cases = new (string Wrap, double AuthoredTop, double ExpectedTop)[]
+        {
+            ("<wp:wrapSquare wrapText=\"bothSides\"/>", 830.8d, 692d),
+            ("<wp:wrapTopAndBottom/>", 775.57d, 692d),
+            ("<wp:wrapSquare wrapText=\"bothSides\"/>", -34.8d, 0d),
+            ("<wp:wrapSquare wrapText=\"bothSides\"/>", 665.18d, 665.18d),
+            ("<wp:wrapNone/>", 830.8d, 830.8d)
+        };
+        byte[] png = TestFixtures.CreateRgbPng(1, 1, [255, 0, 0]);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (wrap, authoredTop, expectedTop) in cases)
+        {
+            int offset = (int)Math.Round(authoredTop * 12700d);
+            string input = TestFixtures.WriteDocxInlinePng($"""
+                <w:p><w:r><w:drawing><wp:anchor behindDoc="0" layoutInCell="1" allowOverlap="0">
+                  <wp:positionH relativeFrom="page"><wp:posOffset>{360 * 12700}</wp:posOffset></wp:positionH>
+                  <wp:positionV relativeFrom="page"><wp:posOffset>{offset}</wp:posOffset></wp:positionV>
+                  <wp:extent cx="1270000" cy="1270000"/>{wrap}
+                  <wp:docPr id="1" name="Foreground picture"/>
+                  <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                    <pic:pic><pic:blipFill><a:blip r:embed="rIdImage1"/></pic:blipFill></pic:pic>
+                  </a:graphicData></a:graphic>
+                </wp:anchor></w:drawing></w:r><w:r><w:t>VISIBLE ANCHOR LABEL</w:t></w:r></w:p>
+                """, png);
+            foreach (var (mode, geometry) in Views())
+            {
+                PdfPage page = Render(input, resolver, mode, geometry).Single();
+                var frame = PaintedFrame(page);
+                TestAssert.True(frame[0] == 100d && frame[1] == 100d && frame[2] == 360d &&
+                    Math.Abs(frame[3] - (692d - expectedTop)) < .001d,
+                    $"Expected {wrap} at page y={expectedTop} with its full extent. Got {792d - frame[3] - frame[1]}.");
+                TestAssert.True(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                    .Any(show => show.Text == "VISIBLE ANCHOR LABEL"), "The anchor paragraph's label must survive placement.");
+            }
+        }
+    }
+
     public static void DocxFloatingWrapClearsTableWhenPictureReachesBottomMargin()
     {
         string[] labels = ["Merged source Alpha.", "Merged source Beta.", "Merged source Gamma.", "Merged source Delta.",
