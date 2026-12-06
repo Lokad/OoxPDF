@@ -200,7 +200,7 @@ internal sealed partial class PptxSceneBuilder
         return extents;
     }
 
-    private readonly record struct TableSpanExtent(int RowEnd, int ColumnStart, int ColumnEnd);
+    private readonly record struct TableSpanExtent(int RowEnd, int ColumnStart);
 
     private static bool ReadCompleteGridCoverage(XElement cell, int row, int column, int rowCount, TableSpanExtent[] extents,
         ref int currentRowColumnEnd)
@@ -208,8 +208,8 @@ internal sealed partial class PptxSceneBuilder
         TableSpanExtent owner = extents[column];
         bool covered = owner.RowEnd > row;
         bool vertical = covered && column >= currentRowColumnEnd;
-        if (!TryReadCompleteGridSpan(cell, "gridSpan", (covered ? owner.ColumnEnd : extents.Length) - column, out int columns) ||
-            !TryReadCompleteGridSpan(cell, "rowSpan", (covered ? owner.RowEnd : rowCount) - row, out int rows))
+        if (!TryReadCompleteGridSpan(cell, "gridSpan", extents.Length - column, out int columns) ||
+            !TryReadCompleteGridSpan(cell, "rowSpan", rowCount - row, out int rows))
             return false;
 
         // PowerPoint clears orphan continuation flags on ordinary physical cells.
@@ -219,11 +219,13 @@ internal sealed partial class PptxSceneBuilder
             !AgreesWithCoverage(cell, "vMerge", vertical, allowsOrphan))
             return false;
 
+        // A covered cell can carry span values, but only its owner claims
+        // slots. A continuation cannot start another rectangle.
         if (covered)
             return true;
 
         int columnEnd = column + columns;
-        var extent = new TableSpanExtent(row + rows, column, columnEnd);
+        var extent = new TableSpanExtent(row + rows, column);
         for (int child = column; child < columnEnd; child++)
         {
             if (extents[child].RowEnd > row)

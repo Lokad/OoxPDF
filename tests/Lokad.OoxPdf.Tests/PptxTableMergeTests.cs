@@ -116,7 +116,7 @@ internal static partial class PptxTableMergeTests
     {
         string[] labels = ["r1c1", "r1c2", "r1c3", "r2c1", "r2c2", "r2c3"];
         var linkCells = new[] { (Row: 0, Column: 1), (Row: 1, Column: 0), (Row: 1, Column: 1) };
-        PdfPage canonical = Render();
+        PdfPage canonical = RenderLabeledRectangle();
         TestAssert.Equal(linkCells.Length, canonical.Annotations.Count);
         foreach (var (row, column) in linkCells)
         {
@@ -130,7 +130,11 @@ internal static partial class PptxTableMergeTests
 
         foreach (var (row, column, horizontal, vertical) in new[] { (0, 1, true, false), (1, 0, false, true), (1, 1, true, true) })
         {
-            PdfPage orphan = Render((row, column, horizontal, vertical));
+            PdfPage orphan = RenderLabeledRectangle(cells =>
+            {
+                if (horizontal) cells[row][column].SetAttributeValue("hMerge", "1");
+                if (vertical) cells[row][column].SetAttributeValue("vMerge", "1");
+            });
             TestAssert.Equal(canonical.Content, orphan.Content);
             TestAssert.True(canonical.Annotations.SequenceEqual(orphan.Annotations),
                 "The orphan flags leave the canonical grid and all run links intact.");
@@ -138,44 +142,42 @@ internal static partial class PptxTableMergeTests
                 "The full six-label grid still paints.");
         }
 
-        PdfPage realMerge = Render(keepMerge: true);
+        PdfPage realMerge = RenderLabeledRectangle(keepMerge: true);
         TestAssert.Equal(0, realMerge.Annotations.Count);
         TestAssert.Equal("r1c1|r1c3|r2c3",
             string.Join('|', DocxCommentsTests.ReadEmbeddedGlyphTextShows(realMerge).Select(show => show.Text)));
 
-        PdfPage Render((int Row, int Column, bool Horizontal, bool Vertical)? orphan = null, bool keepMerge = false)
+    }
+
+    public static void PptxCompleteGridCoveredCellsDoNotStartNewSpans()
+    {
+        foreach (bool horizontalOwner in new[] { false, true })
         {
-            PdfPage page = default;
-            WithSlide("rectangle", xml =>
-            {
-                XElement[][] cells = xml.Descendants(A + "tr").Select(row => row.Elements(A + "tc").ToArray()).ToArray();
-                foreach (var (cell, label) in cells.SelectMany(row => row).Zip(labels))
-                {
-                    if (!keepMerge)
-                    {
-                        cell.Attribute("gridSpan")?.Remove();
-                        cell.Attribute("rowSpan")?.Remove();
-                        cell.Attribute("hMerge")?.Remove();
-                        cell.Attribute("vMerge")?.Remove();
-                    }
-                    cell.Descendants(A + "t").Single().Value = label;
-                }
-                foreach (var (row, column) in linkCells)
-                    AddRunLink(cells[row][column]);
-                if (orphan is { } flag)
-                {
-                    XElement cell = cells[flag.Row][flag.Column];
-                    if (flag.Horizontal) cell.SetAttributeValue("hMerge", "1");
-                    if (flag.Vertical) cell.SetAttributeValue("vMerge", "1");
-                }
-            }, path =>
-            {
-                var (document, package) = Read(path);
-                using (package)
-                    page = new PptxRenderer(new TestFaceFontResolver()).RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
-            }, AddMergeTestLinkRelationship);
-            return page;
+            PdfPage canonical = Render(horizontalOwner, addCoveredExtent: false);
+            PdfPage authored = Render(horizontalOwner, addCoveredExtent: true);
+            TestAssert.Equal(canonical.Content, authored.Content);
+            TestAssert.Equal(2, authored.Annotations.Count);
+            TestAssert.True(canonical.Annotations.SequenceEqual(authored.Annotations),
+                "The covered extent leaves exposed run links in their own cells.");
+
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(authored, "r2c2");
+            string coveredLabel = horizontalOwner ? "r1c2" : "r2c1";
+            TestAssert.True(glyphs.Count == 4 &&
+                DocxCommentsTests.ReadEmbeddedGlyphTextShows(authored).All(show => show.Text != coveredLabel),
+                "The lexical span adds no second merge. The corner paints, and the actual continuation remains hidden.");
         }
+
+        static PdfPage Render(bool horizontalOwner, bool addCoveredExtent) => RenderLabeledRectangle(cells =>
+        {
+            cells[0][0].SetAttributeValue(horizontalOwner ? "gridSpan" : "rowSpan", "2");
+            XElement covered = horizontalOwner ? cells[0][1] : cells[1][0];
+            covered.SetAttributeValue(horizontalOwner ? "hMerge" : "vMerge", "1");
+            if (addCoveredExtent)
+            {
+                covered.SetAttributeValue(horizontalOwner ? "rowSpan" : "gridSpan", "2");
+                cells[1][1].SetAttributeValue(horizontalOwner ? "vMerge" : "hMerge", "1");
+            }
+        });
     }
 
     public static void PptxCompleteGridKeepsVerticalAndCornerMergeOwners()
@@ -306,6 +308,38 @@ internal static partial class PptxTableMergeTests
     private static void Near(double expected, double actual, double tolerance, string message) =>
         TestAssert.True(double.IsFinite(actual) && Math.Abs(actual - expected) <= tolerance,
             $"{message} Expected {expected}, actual {actual}, tolerance {tolerance}.");
+
+    private static PdfPage RenderLabeledRectangle(Action<XElement[][]>? configure = null, bool keepMerge = false)
+    {
+        PdfPage page = default;
+        WithSlide("rectangle", xml =>
+        {
+            XElement[][] cells = xml.Descendants(A + "tr").Select(row => row.Elements(A + "tc").ToArray()).ToArray();
+            for (int row = 0; row < cells.Length; ++row)
+            for (int column = 0; column < cells[row].Length; ++column)
+            {
+                XElement cell = cells[row][column];
+                if (!keepMerge)
+                {
+                    cell.Attribute("gridSpan")?.Remove();
+                    cell.Attribute("rowSpan")?.Remove();
+                    cell.Attribute("hMerge")?.Remove();
+                    cell.Attribute("vMerge")?.Remove();
+                }
+                cell.Descendants(A + "t").Single().Value = $"r{row + 1}c{column + 1}";
+            }
+            AddRunLink(cells[0][1]);
+            AddRunLink(cells[1][0]);
+            AddRunLink(cells[1][1]);
+            configure?.Invoke(cells);
+        }, path =>
+        {
+            var (document, package) = Read(path);
+            using (package)
+                page = new PptxRenderer(new TestFaceFontResolver()).RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+        }, AddMergeTestLinkRelationship);
+        return page;
+    }
 
     private static void AddRunLink(XElement cell) => cell.Descendants(A + "rPr").First()
         .Add(new XElement(A + "hlinkClick", new XAttribute(R + "id", "rIdMergeLink")));
