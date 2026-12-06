@@ -337,6 +337,11 @@ internal sealed partial class DocxReader
                     HasBareParagraphMark = !paragraphProperties.Elements().Skip(1).Any(),
                     HasPropertyOnlyParagraphCarrier = paragraphProperties.Element(WordprocessingNamespace + "pBdr") is null
                 };
+            if (section.Revisions.Count == 0 && carrier?.Parent?.Name == WordprocessingNamespace + "body" &&
+                paragraphProperties.Elements().FirstOrDefault() == sectionProperties && !sectionProperties.ElementsAfterSelf().Any() &&
+                HasPositionedTableBeforeClearCarrier(carrier) &&
+                HasSingleLeadingClearAllBreak(carrier, paragraphProperties, cancellationToken, allowTrailingText: false))
+                section = section with { HasClearOnlyParagraphCarrier = true };
             elements.Add(section);
             numberingCounters.RestartSection(numbering.SectionRestartGroups, cancellationToken);
         }
@@ -349,6 +354,24 @@ internal sealed partial class DocxReader
                     yield return anchor;
             }
         }
+    }
+
+    private static bool HasPositionedTableBeforeClearCarrier(XElement carrier)
+    {
+        XNamespace w = WordprocessingNamespace;
+        XElement? preceding = AdjacentSourceElement(carrier, previous: true);
+        if (preceding?.Name != w + "tbl") return false;
+        XElement? properties = preceding.Element(w + "tblPr");
+        XElement? position = properties?.Element(w + "tblpPr");
+        // An adjacent text-relative table at its carrier, without a vertical
+        // text gap. Distant and independently positioned tables retain the
+        // ordinary section-carrier flow.
+        return position is not null &&
+            ReadToken(position, "vertAnchor") == "text" && position.Attribute(w + "tblpYSpec") is null &&
+            ReadToken(position, "tblpY") is (null or "0" or "1") &&
+            ReadToken(position, "topFromText") is (null or "0") &&
+            ReadToken(position, "bottomFromText") is (null or "0") &&
+            HasEffectiveTablePositionForFlowWarning(properties);
     }
 
     private static DocxFloatingDrawing? ReadLegacyPictureFrame(XElement source, DocxParagraph paragraph, out XElement? inline)

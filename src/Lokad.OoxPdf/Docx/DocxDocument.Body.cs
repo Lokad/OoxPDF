@@ -157,6 +157,7 @@ internal sealed record DocxSectionBreakElement(
 {
     public bool HasBareParagraphMark { get; init; }
     public bool HasPropertyOnlyParagraphCarrier { get; init; }
+    public bool HasClearOnlyParagraphCarrier { get; init; }
 
     internal static int? ParseColumnCount(string? value) =>
         int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) ? count : null;

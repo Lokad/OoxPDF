@@ -489,8 +489,9 @@ internal sealed partial class DocxReader
             HasStyleSeparator = !isContinuationFragment && !continuesAfterBreak &&
                 ReadOnOff(paragraphMarkRunProperties?.Element(WordprocessingNamespace + "vanish")) == true &&
                 ReadOnOff(paragraphMarkRunProperties?.Element(WordprocessingNamespace + "specVanish")) == true,
-            HasLeadingClearAllBreak = runs is [{ EffectiveProperties.Hidden: false } first, ..] &&
-                first.Text.StartsWith('\n') && HasSingleLeadingClearAllBreak(paragraph, paragraphProperties, cancellationToken),
+            HasLeadingClearAllBreak = paragraphProperties?.Element(WordprocessingNamespace + "sectPr") is null &&
+                runs is [{ EffectiveProperties.Hidden: false } first, ..] && first.Text.StartsWith('\n') &&
+                HasSingleLeadingClearAllBreak(paragraph, paragraphProperties, cancellationToken),
             DeletedText = deletedText.ToString(),
             ParagraphMarkFontSize = paragraphMarkRun.SelectedFontSize ?? DocxDefaults.UnstyledRunFontSizePoints,
             ParagraphMarkRun = retainedMark
@@ -2718,11 +2719,10 @@ internal sealed partial class DocxReader
         return false;
     }
 
-    private static bool HasSingleLeadingClearAllBreak(XElement paragraph, XElement? properties, CancellationToken cancellationToken)
+    private static bool HasSingleLeadingClearAllBreak(XElement paragraph, XElement? properties, CancellationToken cancellationToken,
+        bool allowTrailingText = true)
     {
         XNamespace w = WordprocessingNamespace;
-        if (properties?.Element(w + "sectPr") is not null) return false;
-
         bool foundBreak = false;
         foreach (XElement run in paragraph.Elements())
         {
@@ -2733,7 +2733,7 @@ internal sealed partial class DocxReader
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (child.Name == w + "rPr") continue;
-                if (foundBreak && child.Name == w + "t") continue;
+                if (foundBreak && allowTrailingText && child.Name == w + "t") continue;
                 if (foundBreak || child.Name != w + "br" || !DocxSourceXml.IsTextWrappingBreak(child) ||
                     OoxXml.TrimXmlToken((string?)child.Attribute(w + "clear")) != "all") return false;
                 foundBreak = true;

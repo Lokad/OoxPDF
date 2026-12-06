@@ -1595,6 +1595,7 @@
     "=DocxSharedSectionPagesAdoptIncomingGridAndDefaultStories",
     "DocxSectionStartsKeepPictureAndTableContentOnOwnedPages",
     "=DocxCompleteContinuousSectionsOmitOnlyTheFallbackWarning",
+    "=DocxPositionedTableClearOnlyContinuousCarrierKeepsSectionBoundary",
     "DocxSectionStartsKeepCommentAndMixedContentOnOwnedPages",
     "DocxSectionStartOwnershipKeepsNoteAndFrameAdmissionFallbacks",
     "DocxDisabledSectionHeadersRetainSourcePagesAndVisibleOrigins",

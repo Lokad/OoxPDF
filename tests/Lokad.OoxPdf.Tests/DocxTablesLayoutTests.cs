@@ -1918,6 +1918,63 @@ internal static class DocxTablesLayoutTests
         }
     }
 
+    public static void DocxPositionedTableClearOnlyContinuousCarrierKeepsSectionBoundary()
+    {
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var continuous = Layout(mode, "continuous");
+            var withoutCarrier = Layout(mode, null, includeClear: false);
+            var ordinary = Layout(mode, null);
+            TestAssert.Equal(1, continuous.Pages.Count);
+            TestAssert.Equal(0, BodyLines(continuous.Pages[0]).Count(line => line.Text.Length == 0));
+            TestAssert.Equal(1, BodyLines(ordinary.Pages.Single()).Count(line => line.Text.Length == 0));
+            var following = BodyLines(continuous.Pages[0]).Single(line => line.Text == "FOLLOWING");
+            var ordinaryFollowing = BodyLines(ordinary.Pages[0]).Single(line => line.Text == "FOLLOWING");
+            var noCarrierFollowing = BodyLines(withoutCarrier.Pages.Single()).Single(line => line.Text == "FOLLOWING");
+            TestAssert.Equal(noCarrierFollowing.BaselineY, following.BaselineY);
+            TestAssert.Equal(noCarrierFollowing.X, following.X);
+            TestAssert.True(ordinaryFollowing.BaselineY < following.BaselineY, "The ordinary clear-only paragraph keeps its mark.");
+            foreach (var fallback in new[] { Layout(mode, "nextPage"), Layout(mode, "continuous", incomingLeftMargin: 2400) })
+            {
+                TestAssert.Equal(2, fallback.Pages.Count);
+                TestAssert.Equal(2, BodyLines(fallback.Pages[0]).Count(line => line.Text.Length == 0));
+                TestAssert.Equal("FOLLOWING", BodyLines(fallback.Pages[1]).Single().Text);
+            }
+            TestAssert.Equal(2, BodyLines(Layout(mode, "continuous", positionY: 240).Pages.Single())
+                .Count(line => line.Text.Length == 0));
+        }
+
+        static IEnumerable<DocxTextLineLayout> BodyLines(DocxLayoutPage page) => page.Items.OfType<DocxTextLineLayout>();
+
+        DocxLayout Layout(OoxPdfDocxMarkupMode mode, string? incomingType, bool includeClear = true,
+            int incomingLeftMargin = 1800, int positionY = 1)
+        {
+            const int tableWidth = 4000;
+            var table = WordNestedTablePaginationProbeTable([tableWidth],
+            [
+                new XElement(w + "tr", WordTablePaginationProbeCell(tableWidth, null,
+                    [WordNestedTablePaginationProbeParagraph("TABLE CONTENT", 320)]))
+            ]);
+            table.Element(w + "tblPr")!.AddFirst(new XElement(w + "tblpPr", new XAttribute(w + "vertAnchor", "text"),
+                new XAttribute(w + "horzAnchor", "margin"), new XAttribute(w + "tblpY", positionY)));
+            XElement? clear = includeClear ? new XElement(w + "p",
+                incomingType is null ? null : new XElement(w + "pPr", Section(null, 1800)),
+                new XElement(w + "r", new XElement(w + "br", new XAttribute(w + "clear", "all")))) : null;
+            var layout = LayoutWordTablePaginationProbe(new XElement(w + "document", new XElement(w + "body", table, clear,
+                WordNestedTablePaginationProbeParagraph("FOLLOWING", 320), Section(incomingType, incomingLeftMargin))), mode, zeroDefaultAfter: true);
+            TestAssert.Equal("TABLE CONTENT", layout.Pages[0].Items.OfType<DocxTableRowLayout>().Single().Cells.Single()
+                .TextLines.Single().Text);
+            return layout;
+        }
+
+        XElement Section(string? type, int leftMargin) => new(w + "sectPr",
+            type is null ? null : new XElement(w + "type", new XAttribute(w + "val", type)),
+            new XElement(w + "pgSz", new XAttribute(w + "w", 12240), new XAttribute(w + "h", 15840)),
+            new XElement(w + "pgMar", new XAttribute(w + "left", leftMargin), new XAttribute(w + "right", 1800),
+                new XAttribute(w + "top", 1440), new XAttribute(w + "bottom", 1440)));
+    }
+
     private static XElement WordNestedTablePaginationProbeParagraph(string? label, int? line = null)
     {
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
@@ -2021,9 +2078,9 @@ internal static class DocxTablesLayoutTests
     }
 
     private static DocxLayout LayoutWordTablePaginationProbe(XElement source,
-        OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final)
+        OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final, bool zeroDefaultAfter = false)
     {
-        using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+        var parts = new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>",
                 """<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>""",
@@ -2040,7 +2097,19 @@ internal static class DocxTablesLayoutTests
                 </w:settings>
                 """,
             ["word/document.xml"] = source.ToString(SaveOptions.DisableFormatting)
-        });
+        };
+        if (zeroDefaultAfter)
+        {
+            parts["word/_rels/document.xml.rels"] = parts["word/_rels/document.xml.rels"].Replace("</Relationships>",
+                """<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>""",
+                StringComparison.Ordinal);
+            parts["word/styles.xml"] = """
+                <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:after="0"/></w:pPr></w:pPrDefault></w:docDefaults>
+                </w:styles>
+                """;
+        }
+        using var input = TestFixtures.CreateZipPackage(parts);
         var document = DocxTests.ReadDocx(input, mode);
         var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
             : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;

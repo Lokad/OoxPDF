@@ -1693,6 +1693,47 @@ internal sealed partial class DocxLayoutEngine
         // empty page. An oversized group may flow across pages; its suffixes must
         // not each request another fresh page. Keep-lines remains paragraph-owned.
         int keepChainEndIndex = -1;
+
+        bool HasAdjacentTableClearance(DocxParagraph paragraph, int elementIndex) => paragraph is {
+            CommentRanges.Count: 0, InlineReferences.Count: 0, BookmarkAnchors.Count: 0, Hyperlinks.Count: 0, FieldReferences.Count: 0,
+            Revisions.Count: 0, RevisionRanges.Count: 0, HasDeletedParagraphMark: false, HasStyleSeparator: false,
+            PageBreakBefore: false, Shading: null, ListLabel: null } &&
+            paragraph.Runs is [var breakRun, ..] && breakRun.Text.StartsWith('\n') &&
+            paragraph.Runs.All(run => !run.EffectiveProperties.Hidden) &&
+            paragraph.EffectiveProperties.KeepRules.KeepLines != true && elementIndex > keepChainEndIndex &&
+            elementIndex > 0 && document.BodyElements[elementIndex - 1] is DocxTableElement { Table.HasFloatingPosition: true } &&
+            currentItems.LastOrDefault() is DocxTableRowLayout precedingRow &&
+            precedingRow.Table.SourceBlockIndex == elementIndex - 1 &&
+            page.ColumnFrames.Count == 1 && precedingRow.Table.ResolvedTableWidth < width &&
+            ResolveBodyWrapBands() is null;
+
+        bool CanOmitPositionedTableClearSectionCarrier(DocxParagraph paragraph, int elementIndex)
+        {
+            int boundaryIndex = elementIndex + 1;
+            if (boundaryIndex >= document.BodyElements.Count ||
+                document.BodyElements[boundaryIndex] is not DocxSectionBreakElement
+                    { HasClearOnlyParagraphCarrier: true, TypeValue: null or DocxSectionBreakType.NextPage or DocxSectionBreakType.Continuous } section ||
+                paragraph is not { Runs: [{ Text: "\n" }], PropertyRevision: null, DeletedText.Length: 0 } ||
+                paragraph.EffectiveProperties.KeepRules.KeepNext == true ||
+                !useSourceSectionStarts || hasNormalNotes || !HasAdjacentTableClearance(paragraph, elementIndex) ||
+                ResolveFollowingSectionSettings(boundaryIndex) is not { } following ||
+                DocxSectionBreakTypeExtensions.FromValue(following.SectionProperties.BreakTypeValue) != DocxSectionBreakType.Continuous)
+                return false;
+
+            DocxPageGeometry incoming = ResolveSectionGeometry(document, following, reserveMarkupMargin,
+                retuneReserveToPrintScale, reservePrintScale, pages.Count + 1);
+            return incoming.PageSettings.PageNumberStart is null &&
+                incoming.PageSettings.PageNumberFormat == page.PageSettings.PageNumberFormat &&
+                HasCompleteContinuousBodyFrame(section, following, incoming);
+        }
+
+        bool HasCompleteContinuousBodyFrame(DocxSectionBreakElement sectionBreak,
+            DocxEffectiveSectionSettings following, DocxPageGeometry incoming) =>
+            useSourceSectionStarts && !hasNormalNotes && page.ColumnFrames.Count == 1 && incoming.ColumnFrames.Count == 1 &&
+            !HasStaticSectionContent(sectionBreak.PageSettings) && !HasStaticSectionContent(following.PageSettings) &&
+            !HasStaticSectionContent(page.PageSettings) && !HasStaticSectionContent(incoming.PageSettings) &&
+            HasMatchingSectionBodyFrames(page, incoming, document);
+
         for (int elementIndex = 0; elementIndex < document.BodyElements.Count; elementIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1839,9 +1880,7 @@ internal sealed partial class DocxLayoutEngine
                             {
                                 boundaryType = followingType;
                                 confirmContinuousForWarning = document.DeferredContinuousSectionBreaks != 0 &&
-                                    useSourceSectionStarts && !hasNormalNotes && withoutStaticStories &&
-                                    !HasStaticSectionContent(page.PageSettings) && !HasStaticSectionContent(nextGeometry.PageSettings) &&
-                                    HasMatchingSectionBodyFrames(page, nextGeometry, document);
+                                    HasCompleteContinuousBodyFrame(sectionBreak, following, nextGeometry);
                                 // An explicit break has already opened this page. A bare
                                 // section carrier alone does not give it to the old section.
                                 if (retainsOpenPageStories && !withoutStaticStories &&
@@ -2094,6 +2133,12 @@ internal sealed partial class DocxLayoutEngine
             DocxEffectiveParagraphProperties effective = paragraph.EffectiveProperties;
             RegisterInFlightFootnotesForSourceBlock(elementIndex);
             DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph, pendingSpacingAfter, paragraphSpacingScale);
+            // The laid-in-flow table has already consumed the clearance. A
+            // textless owner at an admitted continuous boundary has no further
+            // paragraph slot; the next block still processes the section event.
+            if (spacingProfile.AppliedBeforeSpacing == 0d && spacingProfile.ParagraphAfterSpacing == 0d &&
+                CanOmitPositionedTableClearSectionCarrier(paragraph, elementIndex))
+                continue;
             if (reservePrintScale == 1d && pages.Count != 0 &&
                 !HasCurrentColumnContent() && elementIndex > 0 &&
                 document.BodyElements[elementIndex - 1] is DocxPageBreakElement explicitBreak &&
@@ -2504,18 +2549,7 @@ internal sealed partial class DocxLayoutEngine
             // The fallback has already consumed the positioned table's
             // vertical space. Its directly adjacent clearance starts beside
             // that table in Word. Keep the continuation or empty mark.
-            bool tableClearanceConsumed = paragraph is { HasLeadingClearAllBreak: true,
-                CommentRanges.Count: 0, InlineReferences.Count: 0, BookmarkAnchors.Count: 0, Hyperlinks.Count: 0, FieldReferences.Count: 0,
-                Revisions.Count: 0, RevisionRanges.Count: 0, HasDeletedParagraphMark: false, HasStyleSeparator: false,
-                PageBreakBefore: false, Shading: null, ListLabel: null } &&
-                paragraph.Runs is [var breakRun, ..] && breakRun.Text.StartsWith('\n') &&
-                paragraph.Runs.All(run => !run.EffectiveProperties.Hidden) &&
-                keepRules.KeepLines != true && elementIndex > keepChainEndIndex &&
-                elementIndex > 0 && document.BodyElements[elementIndex - 1] is DocxTableElement { Table.HasFloatingPosition: true } &&
-                currentItems.LastOrDefault() is DocxTableRowLayout precedingRow &&
-                precedingRow.Table.SourceBlockIndex == elementIndex - 1 &&
-                page.ColumnFrames.Count == 1 && precedingRow.Table.ResolvedTableWidth < width &&
-                ResolveBodyWrapBands() is null;
+            bool tableClearanceConsumed = paragraph.HasLeadingClearAllBreak && HasAdjacentTableClearance(paragraph, elementIndex);
             DocxPageNumber wrappedPage = CurrentPageNumber();
             IReadOnlyList<DocxTextSpan> textSpans = textMeasurer is null || tableClearanceConsumed && paragraph.Runs is [{ Text: "\n" }]
                 ? [] : CreateTextSpans(paragraph.Runs, wrappedPage, null);
