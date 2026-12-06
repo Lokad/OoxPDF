@@ -72,7 +72,7 @@ internal static partial class DocxMathLayout
         TryGetRuns(equation, token, out runs, MaxNestedBarDepth);
 
     private static bool TryGetRuns(DocxEquation equation, CancellationToken token, out IReadOnlyList<DocxMathRunSource> runs,
-        int nestedBarDepth)
+        int nestedBarDepth, int nestedRadicalDepth = MaxNestedRadicalDepth)
     {
         if (GetFunction(equation) is { } function) { return TryGetFunctionRuns(equation, function, token, out runs); }
         if (GetDelimiter(equation) is { } delimiter) { return TryGetDelimiterRuns(equation, delimiter, token, out runs); }
@@ -113,17 +113,7 @@ internal static partial class DocxMathLayout
         }
         else if (GetRadical(equation) is { } radical)
         {
-            if (radical.DegreeHidden == true && radical.Degree.Children.Count != 0 &&
-                !DocxMathRowLayout.TryGetRenderCodePoints(radical.Degree, token, out _, out _))
-            { runs = []; return false; }
-            if (!AddBoxArgumentRows(RadicandForLayout(radical), allowMatrix: true)) { runs = []; return false; }
-            controlOwner = radical;
-            if (radical.DegreeHidden != true)
-            {
-                if (!DocxMathArgumentMetrics.TryGetScriptLevel(radical.Degree, out int level, startingLevel: 2))
-                { runs = []; return false; }
-                if (!AddRow(radical.Degree, level, true)) { runs = []; return false; }
-            }
+            if (!AddRadicalRows(radical, nestedRadicalDepth)) { runs = []; return false; }
         }
         else if (GetStructuredRow(equation, token) is { } compound)
         {
@@ -144,6 +134,28 @@ internal static partial class DocxMathLayout
         if (controlOwner is not null && result.Count > 0) { result[0] = result[0] with { ControlOwners = [controlOwner, .. result[0].ControlOwners] }; }
         runs = result;
         return true;
+
+        bool AddRadicalRows(DocxMathRadical radical, int remainingDepth)
+        {
+            if (radical.DegreeHidden == true && radical.Degree.Children.Count != 0 &&
+                !DocxMathRowLayout.TryGetRenderCodePoints(radical.Degree, token, out _, out _)) return false;
+            int first = result.Count;
+            var radicand = RadicandForLayout(radical);
+            if (GetNestedRadicalArgument(equation, radicand, remainingDepth, token) is { } row)
+            {
+                var part = row.Parts[0];
+                if (!AddRow(part.Before, 0, false) || !AddRadicalRows((DocxMathRadical)part.Structure, remainingDepth - 1) ||
+                    !AddRow(row.After, 0, false)) return false;
+            }
+            else if (!(remainingDepth == MaxNestedRadicalDepth ? AddBoxArgumentRows(radicand, allowMatrix: true) :
+                AddRow(radicand, 0, false))) return false;
+            if (radical.DegreeHidden != true &&
+                (!DocxMathArgumentMetrics.TryGetScriptLevel(radical.Degree, out int level, startingLevel: 2) ||
+                !AddRow(radical.Degree, level, true))) return false;
+            if (result.Count > first)
+                result[first] = result[first] with { ControlOwners = [radical, .. result[first].ControlOwners] };
+            return true;
+        }
 
         bool AddBoxArgumentRows(DocxMathRow argument, bool allowMatrix = false, bool allowLiteralDelimiters = false)
         {
@@ -423,7 +435,7 @@ internal static partial class DocxMathLayout
         // literal row. Keep the display operand sizes and bound the chain.
         return remainingDepth > 0 && equation.Display && fraction.TypeValue is null or "bar" &&
             argument.Children.Any(node => node is not DocxMathRun) &&
-            GetStructuredRow(equation with { Content = argument }, token, barsOnly: true) is { Parts.Count: 1 } row ? row : null;
+            GetStructuredRow(equation with { Content = argument }, token, StructuredArgumentKind.BarFraction) is { Parts.Count: 1 } row ? row : null;
     }
 
     public static bool NeedsParentFractionMetrics(DocxEquation equation, IReadOnlyList<DocxMathRunSource> runs,

@@ -9,6 +9,47 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxMathFractionTests
 {
+    public static void MathFontNestedDisplayRadicalsRetainOrderedRootOwnersAndBars()
+    {
+        var resource = RadicalResource();
+        var source = RadicalEquation(12d);
+        var template = (DocxMathRadical)source.Content.Children[0];
+        var inner = template with { Radicand = Row("C") };
+        DocxMathRadical Enclose(DocxMathRadical child) =>
+            template with { Radicand = new([Row("B+").Children[0], child]) };
+        var middle = Enclose(inner);
+        var outer = Enclose(middle);
+        var equation = source with { Content = new([outer]) };
+        TestAssert.True(DocxMathLayout.TryGetRuns(equation, default, out var runs), "The nested radicand keeps its literal operands.");
+        TestAssert.Equal("B+B+C", string.Concat(runs.Select(r => r.Run.Text.Text)));
+        TestAssert.True(runs.SelectMany(r => r.ControlOwners).SequenceEqual(new[] { outer, middle, inner }),
+            "The root variants must be requested from their own typed controls in source order.");
+        TestAssert.True(DocxMathLayout.TryMeasure(equation, _ => resource, default, out var result, out var reason),
+            reason ?? "Expected all root boxes to compose.");
+        var box = TestAssert.NotNull(result);
+        TestAssert.Equal("√B+√B+√C", string.Concat(box.Glyphs.Select(g => char.ConvertFromUtf32(g.SourceCodePoint))));
+        TestAssert.Equal(3, box.Rules.Count);
+        for (int i = 1; i < box.Rules.Count; i++)
+        {
+            var parent = box.Rules[i - 1];
+            var child = box.Rules[i];
+            TestAssert.True(child.Y + child.Thickness < parent.Y && child.X > parent.X &&
+                child.X + child.Width <= parent.X + parent.Width + 1e-9,
+                "Each left-inset bar follows its radicand and stays under the enclosing rule.");
+        }
+        var graphics = new PdfGraphicsBuilder();
+        DocxMathBoxPainter.Paint(box, graphics, 20d, 70d, default);
+        TestAssert.Equal(3, graphics.ToString().Split(" re f", StringSplitOptions.None).Length - 1);
+        foreach (var unsupported in new[] { source with { Content = new([Enclose(outer)]) },
+            source with { Content = new([Enclose(inner with { HasUnsupportedProperties = true })]) },
+            equation with { Display = false } })
+        {
+            TestAssert.True(!DocxMathLayout.TryGetRuns(unsupported, default, out _) &&
+                !DocxMathLayout.TryMeasure(unsupported, _ => resource, default, out var absent, out _) && absent is null,
+                "Invalid or deeper source roles cannot emit an incomplete stack of root signs or rules.");
+        }
+    }
+
     public static void MathFontContinuedDisplayFractionsKeepAllOperandInkAndRules()
     {
         var resource = Resource(TestFontBuilder.CreateMathFont(Constants()));

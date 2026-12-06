@@ -6,6 +6,8 @@ namespace Lokad.OoxPdf.Docx;
 
 internal static partial class DocxMathLayout
 {
+    private const int MaxNestedRadicalDepth = 2;
+
     private static DocxMathRadical? GetRadical(DocxEquation equation) => GetSupportedRadical(GetSingleSupportedChild(equation));
     private static DocxMathRadical? GetSupportedRadical(DocxMathNode? node) =>
         node is DocxMathRadical { HasUnsupportedProperties: false } radical &&
@@ -19,14 +21,19 @@ internal static partial class DocxMathLayout
         radical.DegreeHidden == true && radical.Degree.Children.Count != 0
             ? new([radical.Degree, radical.Radicand]) : radical.Radicand;
 
+    private static StructuredRow? GetNestedRadicalArgument(DocxEquation equation, DocxMathRow radicand,
+        int remainingDepth, CancellationToken token) =>
+        remainingDepth > 0 && equation.Display && radicand.Children.Any(node => node is not DocxMathRun) &&
+        GetStructuredRow(equation with { Content = radicand }, token, StructuredArgumentKind.Radical) is { Parts.Count: 1 } row ? row : null;
+
     private static bool TryMeasureRadical(DocxEquation equation, DocxMathRadical radical,
         Func<DocxMathRun, PdfFontResource?> resolveFont, CancellationToken token,
         out DocxMathBox? box, out string? fallback, Func<IDocxMathControl, PdfFontResource?>? resolveControlFont,
         Func<IDocxMathControl, OpenTypeFont?>? resolveControlMetrics,
-        IMemoryReservation? assemblyStorage = null)
+        IMemoryReservation? assemblyStorage = null, int remainingDepth = MaxNestedRadicalDepth)
     {
         box = null;
-        if (!TryGetRuns(equation, token, out var sources))
+        if (!TryGetRuns(equation, token, out var sources, MaxNestedBarDepth, remainingDepth))
         { fallback = "UnsupportedMathRadicalSource"; return false; }
         PdfFontResource? resource = ResolveControlResource(radical, sources, resolveFont, resolveControlFont);
         if (resource is null || !resource.Font.Font.TryGetMathConstants(out var constants))
@@ -36,10 +43,11 @@ internal static partial class DocxMathLayout
         if (!double.IsFinite(size) || size <= 0d)
         { fallback = "MixedMathRadicalMetrics"; return false; }
         DocxEquation radicandEquation = equation with { Content = RadicandForLayout(radical), ParentFontSize = size, Cramped = true };
-        // Discovery admits existing bounded fraction/script boxes; their own
-        // literal-role checks prevent arbitrary recursive radicands.
-        bool measuredChild = TryMeasureBoxArgument(radicandEquation, resolveFont, font, size, token, out var child, out fallback,
-            resolveControlFont: resolveControlFont, resolveControlMetrics: resolveControlMetrics, assemblyStorage: assemblyStorage);
+        bool measuredChild = GetNestedRadicalArgument(equation, radicandEquation.Content, remainingDepth, token) is { } row
+            ? TryMeasureStructuredRow(radicandEquation, row, resolveFont, token, out var child, out fallback,
+                null, resolveControlFont, resolveControlMetrics, size, assemblyStorage, remainingDepth - 1)
+            : TryMeasureBoxArgument(radicandEquation, resolveFont, font, size, token, out child, out fallback,
+                resolveControlFont: resolveControlFont, resolveControlMetrics: resolveControlMetrics, assemblyStorage: assemblyStorage);
         if (!measuredChild || child is null)
         { fallback ??= "EmptyMathRadical"; return false; }
         double scale = size / font.UnitsPerEm;

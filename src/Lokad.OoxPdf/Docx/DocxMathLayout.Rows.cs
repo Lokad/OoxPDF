@@ -7,13 +7,15 @@ internal static partial class DocxMathLayout
 {
     private sealed record StructuredPart(DocxMathRow Before, DocxMathNode Structure);
     private sealed record StructuredRow(IReadOnlyList<StructuredPart> Parts, DocxMathRow After);
+    private enum StructuredArgumentKind { Any, BarFraction, Radical }
 
     private static DocxMathNode? GetSupportedStructure(DocxMathNode node, DocxEquation equation, CancellationToken token) =>
         (DocxMathNode?)GetSupportedFraction(node) ?? (DocxMathNode?)GetSupportedScripts(node) ??
         (DocxMathNode?)GetSupportedRadical(node) ?? (DocxMathNode?)GetSupportedDelimiter(node) ??
         (DocxMathNode?)GetSupportedNary(node, equation, token) ?? (DocxMathNode?)GetSupportedFunction(node) ?? GetSupportedMatrix(node, token);
 
-    private static StructuredRow? GetStructuredRow(DocxEquation equation, CancellationToken token, bool barsOnly = false)
+    private static StructuredRow? GetStructuredRow(DocxEquation equation, CancellationToken token,
+        StructuredArgumentKind kind = StructuredArgumentKind.Any)
     {
         var literals = new List<DocxMathNode>();
         List<DocxMathBookmarkBoundary>? bookmarks = null;
@@ -26,8 +28,7 @@ internal static partial class DocxMathLayout
                 (bookmarks ??= []).Add(new(bookmark, literals.Count));
             }
             else if (node is DocxMathRun) { literals.Add(node); }
-            else if (node is not null && (barsOnly ? GetSupportedFraction(node) : GetSupportedStructure(node, equation, token)) is { } supported &&
-                (!barsOnly || supported is DocxMathFraction { TypeValue: null or "bar" }))
+            else if (node is not null && GetStructure(node) is { } supported)
             {
                 parts.Add(new(new(literals) { Bookmarks = bookmarks is null ? [] : bookmarks }, supported));
                 literals = []; bookmarks = null;
@@ -38,6 +39,13 @@ internal static partial class DocxMathLayout
         // delegation below cannot recurse into this same sequence grammar.
         return parts.Count > 1 || parts.Count == 1 && parts[0].Before.Children.Count + literals.Count > 0
             ? new(parts, new(literals) { Bookmarks = bookmarks is null ? [] : bookmarks }) : null;
+
+        DocxMathNode? GetStructure(DocxMathNode node) => kind switch
+        {
+            StructuredArgumentKind.BarFraction => GetSupportedFraction(node) is { TypeValue: null or "bar" } f ? f : null,
+            StructuredArgumentKind.Radical => GetSupportedRadical(node),
+            _ => GetSupportedStructure(node, equation, token)
+        };
     }
 
     private static bool TryMeasureStructuredRow(DocxEquation equation, StructuredRow row,
@@ -45,7 +53,7 @@ internal static partial class DocxMathLayout
         out DocxMathBox? box, out string? fallback, OpenTypeFont? parentMetricsFont,
         Func<IDocxMathControl, PdfFontResource?>? resolveControlFont,
         Func<IDocxMathControl, OpenTypeFont?>? resolveControlMetrics, double? rowControlSize,
-        IMemoryReservation? assemblyStorage, int? nestedBarDepth = null)
+        IMemoryReservation? assemblyStorage, int? nestedDepth = null)
     {
         box = null;
         var glyphs = new List<DocxMathGlyphPlacement>();
@@ -62,7 +70,10 @@ internal static partial class DocxMathLayout
         {
             token.ThrowIfCancellationRequested();
             DocxEquation childEquation = equation with { Content = new([part.Structure]) };
-            if (!TryGetRuns(childEquation, token, out var childRuns, nestedBarDepth ?? MaxNestedBarDepth))
+            bool nestedRadical = nestedDepth.HasValue && part.Structure is DocxMathRadical;
+            if (!TryGetRuns(childEquation, token, out var childRuns,
+                nestedBarDepth: nestedRadical ? MaxNestedBarDepth : nestedDepth ?? MaxNestedBarDepth,
+                nestedRadicalDepth: nestedRadical ? nestedDepth.GetValueOrDefault() : MaxNestedRadicalDepth))
             { fallback = "UnsupportedMathStructuredRow"; return false; }
             var metricControl = childRuns.Count == 0 ? GetStandaloneControl(childEquation, token) : null;
             if (childRuns.Count == 0 && (metricControl is null || resolveControlMetrics?.Invoke(metricControl) is null))
@@ -71,11 +82,16 @@ internal static partial class DocxMathLayout
             // nominal size remains the fallback for an unowned top-level row.
             double parentSize = rowControlSize ?? equation.ParentFontSize ?? (childRuns.Count == 0
                 ? metricControl!.ControlText?.FontSize ?? double.NaN : childRuns[0].Run.Text.FontSize);
-            bool measured = nestedBarDepth is { } depth
-                ? TryMeasureFraction(childEquation, (DocxMathFraction)part.Structure, resolveFont, token, out var structure, out fallback,
-                    parentMetricsFont, resolveControlFont, resolveControlMetrics, assemblyStorage, depth)
-                : TryMeasure(childEquation, resolveFont, token, out structure, out fallback,
-                    parentMetricsFont, resolveControlFont, resolveControlMetrics, rowControlSize: parentSize, assemblyStorage: assemblyStorage);
+            DocxMathBox? structure;
+            bool measured = (nestedDepth, part.Structure) switch
+            {
+                (int depth, DocxMathFraction fraction) => TryMeasureFraction(childEquation, fraction, resolveFont, token, out structure, out fallback,
+                    parentMetricsFont, resolveControlFont, resolveControlMetrics, assemblyStorage, depth),
+                (int depth, DocxMathRadical radical) => TryMeasureRadical(childEquation, radical, resolveFont, token, out structure, out fallback,
+                    resolveControlFont, resolveControlMetrics, assemblyStorage, depth),
+                _ => TryMeasure(childEquation, resolveFont, token, out structure, out fallback,
+                    parentMetricsFont, resolveControlFont, resolveControlMetrics, rowControlSize: parentSize, assemblyStorage: assemblyStorage)
+            };
             if (!measured || structure is null)
             { fallback ??= "UnsupportedMathStructuredRow"; return false; }
             var first = structure.Edges?.First ?? DocxMathRowLayout.AtomKind.Ordinary;
