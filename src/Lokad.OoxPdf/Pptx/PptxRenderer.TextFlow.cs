@@ -129,7 +129,9 @@ internal sealed partial class PptxRenderer
         await PrepareParagraphFontsAsync(frame.Paragraphs, advanceEstimator, advanceEstimator.CancellationToken).ConfigureAwait(false);
         bool attachSpacesToFollowingWord = UsesOfficeFollowingSpaceFlow(frame);
         var paragraphs = frame.Paragraphs.Select(paragraph => BuildTextFlowParagraph(paragraph, attachSpacesToFollowingWord, advanceEstimator)).ToArray();
-        frame = ResolveFittingMongolianTextLane(frame, paragraphs, advanceEstimator);
+        bool wrapAtVisibleEnd;
+        bool stackVerticalLinesLeftToRight;
+        (frame, wrapAtVisibleEnd, stackVerticalLinesLeftToRight) = ResolveOrdinaryVerticalFlow(frame, paragraphs, advanceEstimator);
         var box = new PptxTextFlowBox(
             frame.FlowYTop,
             ReadFlowFrameCursorTop(frame, document),
@@ -143,52 +145,68 @@ internal sealed partial class PptxRenderer
             frame.TextClipHeight,
             frame.RotationCenterX,
             frame.RotationCenterY);
-        return new PptxTextFlowFrame(frame, box, paragraphs);
+        return new PptxTextFlowFrame(frame, box, paragraphs, wrapAtVisibleEnd, stackVerticalLinesLeftToRight);
     }
 
-    private static PptxTextFrameModel ResolveFittingMongolianTextLane(
+    private static (PptxTextFrameModel Model, bool WrapAtVisibleEnd, bool StackLeftToRight) ResolveOrdinaryVerticalFlow(
         PptxTextFrameModel frame, IReadOnlyList<PptxTextFlowParagraph> paragraphs, TextAdvanceEstimator advanceEstimator)
     {
-        if (frame.Orientation != PptxTextOrientation.MongolianVertical ||
+        if (frame.Orientation is not (PptxTextOrientation.Vertical or PptxTextOrientation.Vertical270 or
+                PptxTextOrientation.EastAsianVertical or PptxTextOrientation.MongolianVertical) ||
             !UsesOrdinaryTopAnchoredSlideTextFrame(frame) ||
             paragraphs is not [var paragraph] ||
             !UsesOrdinaryUnindentedParagraph(paragraph.Model) ||
             paragraph.Runs.Count == 0)
         {
-            return frame;
+            return (frame, false, false);
         }
 
+        bool wraps = TextBodyAllowsWrapping(frame.BodyProperties);
+        bool usesLeftLane = frame.Orientation == PptxTextOrientation.MongolianVertical;
         TextInsets insets = frame.Insets;
         double flowLength = OoxUnits.EmuToPoints(frame.Bounds.Height) - insets.Top - insets.Bottom;
         double physicalWidth = OoxUnits.EmuToPoints(frame.Bounds.Width);
         double stackingRoom = physicalWidth - insets.Left - insets.Right;
         var commonStyle = paragraph.Runs[0].Style;
         double lineAdvance = ReadLineAdvance(paragraph.Style.LineSpacing, commonStyle.FontSize);
-        if (lineAdvance > stackingRoom)
-            return frame;
+        if (flowLength <= 0d || lineAdvance > stackingRoom)
+            return (frame, false, false);
 
         double width = 0d;
         int? previousCodePoint = null;
         foreach (var run in paragraph.Runs)
         {
             advanceEstimator.CancellationToken.ThrowIfCancellationRequested();
-            if (!TryReadUnscaledVerticalTextSegment(run, commonStyle, out var segment) ||
-                !segment.Text.All(char.IsAsciiLetterOrDigit))
-            {
-                return frame;
-            }
+            if (!UsesUnscaledVerticalTextRun(run, commonStyle) || run.Segments.Count == 0)
+                return (frame, false, false);
 
-            var (advance, boundary) = MeasureFlowText(advanceEstimator, segment.AdvanceText, previousCodePoint, commonStyle.FontSize, run.Style);
-            width += Math.Max(0d, advance + boundary);
-            if (width > flowLength)
-                return frame;
-            previousCodePoint = LastCodePoint(segment.AdvanceText);
+            foreach (var segment in run.Segments)
+            {
+                if (segment is not { Kind: PptxTextFlowSegmentKind.Text, Draw: true, FontScale: 1d } ||
+                    !segment.Text.All(character => char.IsAsciiLetterOrDigit(character) || wraps && character == ' '))
+                {
+                    return (frame, false, false);
+                }
+
+                if (!usesLeftLane)
+                    continue;
+
+                string textToFit = wraps ? segment.AdvanceText.Trim(' ') : segment.AdvanceText;
+                var (advance, boundary) = MeasureFlowText(advanceEstimator, textToFit, previousCodePoint, commonStyle.FontSize, run.Style);
+                width = wraps ? advance : width + Math.Max(0d, advance + boundary);
+                if (width > flowLength)
+                    return (frame, false, false);
+                previousCodePoint = LastCodePoint(segment.AdvanceText);
+            }
         }
+
+        if (!usesLeftLane)
+            return (frame, wraps, false);
 
         // Keep the 90-degree basis for the Latin run. Its flow begins at the
         // physical top inset. The first line's box ends at the physical left
         // inset, so the existing descent places its baseline inside that lane.
-        return frame with
+        var leftLane = frame with
         {
             TextX = frame.TextX - insets.Left + insets.Top,
             TextWidth = flowLength,
@@ -196,15 +214,20 @@ internal sealed partial class PptxRenderer
             TextHeight = stackingRoom,
             FlowYTop = frame.FlowYTop + physicalWidth - insets.Left - lineAdvance - insets.Top
         };
+        return (leftLane, wraps, true);
     }
+
+    private static bool UsesUnscaledVerticalTextRun(PptxTextFlowRun run, ResolvedRunTextStyle commonStyle) =>
+        run.Source.Kind == PptxTextRunKind.Text &&
+        run.Style is { CharacterSpacing: 0d, BaselineOffset: 0d } &&
+        run.Style.FontSize == commonStyle.FontSize && run.Style.Bold == commonStyle.Bold && run.Style.Italic == commonStyle.Italic &&
+        string.Equals(run.Style.Typeface, commonStyle.Typeface, StringComparison.OrdinalIgnoreCase);
 
     private static bool TryReadUnscaledVerticalTextSegment(
         PptxTextFlowRun run, ResolvedRunTextStyle commonStyle, out PptxTextFlowSegment segment)
     {
-        if (run is { Source.Kind: PptxTextRunKind.Text, Segments: [{ Kind: PptxTextFlowSegmentKind.Text, Draw: true, FontScale: 1d } text] } &&
-            run.Style is { CharacterSpacing: 0d, BaselineOffset: 0d } &&
-            run.Style.FontSize == commonStyle.FontSize && run.Style.Bold == commonStyle.Bold && run.Style.Italic == commonStyle.Italic &&
-            string.Equals(run.Style.Typeface, commonStyle.Typeface, StringComparison.OrdinalIgnoreCase))
+        if (UsesUnscaledVerticalTextRun(run, commonStyle) &&
+            run.Segments is [{ Kind: PptxTextFlowSegmentKind.Text, Draw: true, FontScale: 1d } text])
         {
             segment = text;
             return true;

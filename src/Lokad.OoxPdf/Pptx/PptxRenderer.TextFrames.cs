@@ -526,14 +526,24 @@ internal sealed partial class PptxRenderer
                         IsShortWordSegment(currentAdvanceText);
                     var (segmentIntrinsicWidth, segmentBoundaryAdjustment) = MeasureFlowText(advanceEstimator, currentAdvanceText, previousAdvanceCodePoint, fragmentFontSize, runStyle);
                     double segmentWidth = Math.Max(0d, segmentIntrinsicWidth + segmentBoundaryAdjustment);
+                    double wrapFitWidth = segmentWidth;
+                    if (flowFrame.WrapAtVisibleEnd && isDrawableTextSegment && currentAdvanceText.EndsWith(' '))
+                    {
+                        // A final break space stays with the draw record but does not
+                        // consume wrap capacity. Its advance still separates words
+                        // if another word fits on this line.
+                        var (visibleWidth, boundary) = MeasureFlowText(advanceEstimator, currentAdvanceText.TrimEnd(' '),
+                            previousAdvanceCodePoint, fragmentFontSize, runStyle);
+                        wrapFitWidth = Math.Max(0d, visibleWidth + boundary);
+                    }
                     bool splitOverwideFirstSegment = allowWrapping && line.Spans.Count == 0 &&
-                        IsOverwideDrawableTextSegment(flowSegment, segmentWidth, effectiveTextWidth);
+                        IsOverwideDrawableTextSegment(flowSegment, wrapFitWidth, effectiveTextWidth);
                     if ((frame.Orientation != PptxTextOrientation.Horizontal &&
                             flowSegment.Kind == PptxTextFlowSegmentKind.Text &&
                             flowSegment.Draw &&
                             currentSegment == currentAdvanceText &&
                             currentSegment.Length > 1 &&
-                            segmentWidth > frame.TextWidth) ||
+                            wrapFitWidth > frame.TextWidth) ||
                         splitOverwideFirstSegment)
                     {
                         // Office starts every vertical chunk run on a fresh pitch row instead
@@ -662,7 +672,7 @@ internal sealed partial class PptxRenderer
                     // fitting phrase can move together.
                     bool overflowsLine = allowWrapping && !isNoBreakHiddenAdvance &&
                         cursorX > paragraphTextX &&
-                        cursorX + segmentWidth > columnStartX + effectiveTextWidth + wrapTolerance;
+                        cursorX + wrapFitWidth > columnStartX + effectiveTextWidth + wrapTolerance;
                     if (overflowsLine)
                     {
                         List<PptxTextSpanLayout>? movedNoBreakSpans = null;
@@ -884,7 +894,7 @@ internal sealed partial class PptxRenderer
 
             void AdvanceTextLine(double advance)
             {
-                cursorLineTop -= advance;
+                cursorLineTop += flowFrame.StackVerticalLinesLeftToRight ? advance : -advance;
                 MoveColumn(advance, linePlaced: true);
                 (columnClipX, columnClipWidth) = ReadColumnClip();
                 paragraphTextX = columnStartX + paragraphInset;

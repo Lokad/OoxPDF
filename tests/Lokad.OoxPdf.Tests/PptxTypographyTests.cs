@@ -423,12 +423,64 @@ internal static class PptxTypographyTests
             $"The rotated hit rectangle follows only the linked source run. Rectangle: {link}. Glyphs: {string.Join(", ", linked.Select(glyph => glyph.Origin))}.");
     }
 
+    public static void PptxWrappedVerticalLatinKeepsVisibleWordsTogetherAndPreservesBreakSpaces()
+    {
+        string[] columns = ["Alpha Bravo ", "Charlie ", "Delta Echo ", "Foxtrot Golf ", "Hotel India ", "Juliet Kilo ", "Lima"];
+        string label = string.Concat(columns);
+        const int fontBoundHeight = 111 * 12_700;
+        const int flowWidth = 300 * 12_700;
+        const string noInsets = """lIns="0" tIns="0" rIns="0" bIns="0" wrap="square" """;
+
+        // T6 slides 34, 35, 37 and 38 report these seven draw records. The
+        // portable face needs 111pt where the donor's Arial needs 100pt.
+        foreach (string orientation in new[] { "vert", "vert270", "eaVert", "mongolianVert" })
+        {
+            PdfPage page = RenderVerticalTextProbe(orientation, flowWidth, fontBoundHeight, noInsets, VerticalProbeRun(label));
+            TestAssert.Equal(string.Join('|', columns), string.Join('|', DocxCommentsTests.ReadEmbeddedGlyphTextShows(page).Select(show => show.Text)));
+
+            var ink = PortableRenderingTests.ReadPaintedSourceLabels(page, columns);
+            bool stacksRight = orientation is "vert270" or "mongolianVert";
+            double step = stacksRight ? 21.6 : -21.6;
+            for (int i = 0; i < columns.Length; ++i)
+            {
+                TestAssert.True(Math.Abs(ink[i][0].Origin.X - ink[0][0].Origin.X - i * step) < .02,
+                    "Each visible column uses the measured stacking order and pitch.");
+                double inkTop = ink[i].Max(glyph => glyph.Ink.Y + glyph.Ink.Height);
+                double inkBottom = ink[i].Min(glyph => glyph.Ink.Y);
+                TestAssert.True(inkBottom >= page.Height - 262.1 && inkTop <= page.Height - 148.9,
+                    $"The {orientation} ink for {columns[i]} stays in the flow interval with allowance for the pinned font's overhang. Observed {inkBottom:F3}..{inkTop:F3}.");
+            }
+        }
+
+        PdfPage narrow = RenderVerticalTextProbe("mongolianVert", flowWidth, 107 * 12_700, noInsets, VerticalProbeRun(label));
+        TestAssert.Equal("Alpha |Bravo |Charlie |Delta Echo |Foxtrot Golf |Hotel India |Juliet Kilo |Lima",
+            string.Join('|', DocxCommentsTests.ReadEmbeddedGlyphTextShows(narrow).Select(show => show.Text)));
+
+        PdfPage linked = RenderVerticalTextProbe("mongolianVert", flowWidth, fontBoundHeight, noInsets,
+            VerticalProbeRun(string.Concat(columns[..^1])) + VerticalProbeRun(columns[^1], link: true));
+        TestAssert.Equal(string.Join('|', columns), string.Join('|', DocxCommentsTests.ReadEmbeddedGlyphTextShows(linked).Select(show => show.Text)));
+        var link = linked.Annotations.Single();
+        TestAssert.Equal(VerticalProbeUri, link.Uri);
+        var last = PortableRenderingTests.ReadPaintedSourceLabel(linked, columns[^1]);
+        TestAssert.True(last.All(glyph => glyph.Origin.X >= link.X - .02 && glyph.Origin.X <= link.X + link.Width + .02 &&
+            glyph.Origin.Y >= link.Y - .02 && glyph.Origin.Y <= link.Y + link.Height + .02) &&
+            link.X >= 12 + 6 * 21.6 - 1 && link.X + link.Width <= 12 + 7 * 21.6 + 1,
+            "The last linked source run follows its painted column instead of the legacy per-word lane.");
+    }
+
     private const string VerticalProbeUri = "https://example.invalid/stacked";
 
     private static PdfPage RenderVerticalTextProbe(string orientation, bool insets = false, bool split = false, bool link = false)
     {
         const string label = "Wxyz";
-        string runs = split ? Run(label[..2]) + Run(label[2..], link) : Run(label, link);
+        string runs = split ? VerticalProbeRun(label[..2]) + VerticalProbeRun(label[2..], link) : VerticalProbeRun(label, link);
+        string insetAttributes = insets ? """lIns="165100" tIns="254000" rIns="38100" bIns="63500" """ :
+            """lIns="0" tIns="0" rIns="0" bIns="0" """;
+        return RenderVerticalTextProbe(orientation, insets ? 2540000 : 1905000, insets ? 2540000 : 3302000, insetAttributes, runs);
+    }
+
+    private static PdfPage RenderVerticalTextProbe(string orientation, int width, int height, string bodyAttributes, string runs)
+    {
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
@@ -444,11 +496,11 @@ internal static class PptxTypographyTests
                 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
                   <p:cSld><p:spTree><p:sp>
                     <p:spPr>
-                      <a:xfrm><a:off x="152400" y="1905000"/><a:ext cx="{{(insets ? 2540000 : 1905000)}}" cy="{{(insets ? 2540000 : 3302000)}}"/></a:xfrm>
+                      <a:xfrm><a:off x="152400" y="1905000"/><a:ext cx="{{width}}" cy="{{height}}"/></a:xfrm>
                       <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
                     </p:spPr>
                     <p:txBody>
-                      <a:bodyPr vert="{{orientation}}" anchor="t" lIns="{{(insets ? 165100 : 0)}}" tIns="{{(insets ? 254000 : 0)}}" rIns="{{(insets ? 38100 : 0)}}" bIns="{{(insets ? 63500 : 0)}}"/>
+                      <a:bodyPr vert="{{orientation}}" anchor="t" {{bodyAttributes}}/>
                       <a:lstStyle/><a:p><a:pPr marL="0" indent="0" algn="l"/>{{runs}}</a:p>
                     </p:txBody>
                   </p:sp></p:spTree></p:cSld>
@@ -459,11 +511,11 @@ internal static class PptxTypographyTests
         var document = new PptxReader().Read(package, default);
         return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
             .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
-
-        static string Run(string text, bool link = false) => $$"""
-            <a:r><a:rPr sz="1800" kern="0"><a:latin typeface="Arial"/>{{(link ? """<a:hlinkClick r:id="paintedLink"/>""" : "")}}</a:rPr><a:t>{{text}}</a:t></a:r>
-            """;
     }
+
+    private static string VerticalProbeRun(string text, bool link = false) => $$"""
+        <a:r><a:rPr sz="1800" kern="0"><a:latin typeface="Arial"/>{{(link ? """<a:hlinkClick r:id="paintedLink"/>""" : "")}}</a:rPr><a:t>{{text}}</a:t></a:r>
+        """;
 
     public static void PptxSyntheticTextOrientationVariantsProduceTransforms()
     {

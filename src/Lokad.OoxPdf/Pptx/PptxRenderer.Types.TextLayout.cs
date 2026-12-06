@@ -13,7 +13,9 @@ internal sealed partial class PptxRenderer
     private sealed record PptxTextFlowFrame(
         PptxTextFrameModel Model,
         PptxTextFlowBox Box,
-        IReadOnlyList<PptxTextFlowParagraph> Paragraphs);
+        IReadOnlyList<PptxTextFlowParagraph> Paragraphs,
+        bool WrapAtVisibleEnd,
+        bool StackVerticalLinesLeftToRight);
 
     private sealed record PptxTextFlowBox(
         double YTop,

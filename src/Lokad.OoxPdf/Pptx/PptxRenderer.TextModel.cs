@@ -830,7 +830,8 @@ internal sealed partial class PptxRenderer
         var fedFrame = frameModel with { Paragraphs = fedParagraphs };
         PptxTextFlowFrame fedFlow = await BuildTextFlowFrameAsync(fedFrame, document, estimator).ConfigureAwait(false);
         PptxTextFrameLayout fedLayout = (await BuildTextFrameLayoutAsync(fedFlow, document, estimator, allowWrapping: true).ConfigureAwait(false));
-        return RemapMongolianVerticalSpans(await FlattenTextLayoutToSpansAsync(new PptxTextLayoutModel(new[] { fedLayout }), fontResolver, document).ConfigureAwait(false), node.Source);
+        var spans = await FlattenTextLayoutToSpansAsync(new PptxTextLayoutModel([fedLayout]), fontResolver, document).ConfigureAwait(false);
+        return fedFlow.StackVerticalLinesLeftToRight ? spans : RemapMongolianVerticalSpans(spans, node.Source);
     }
 
     // Autofit and center/bottom anchors can change the frame before scene text is placed.

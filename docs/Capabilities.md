@@ -65,6 +65,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   render. Roman covers 1–3999 and repeated letters cover 1–832. Continuous
   section restarts, conflicting parity and the zero-numbered title-page
   adjustment remain unsupported.
+- Consecutive empty continuous-section markers that share a body frame stop
+  consuming room at the bottom of the occupied page. Visible content and
+  section changes keep their normal placement rules.
 - A plain `SECTIONPAGES` field at the end of a single-line header or footer
   can update when the section's physical page span is known and the new
   decimal total fits the same measured space in the existing font. Locked
@@ -105,8 +108,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   glyphs. Stack pitch is approximate. Wrapped and cropped stacks use fallback
   placement.
 - Fitting Latin letters and digits in Mongolian writing mode start at the
-  physical left and top insets of a simple shape. The text retains its rotation
-  and links. Wrapped text and Mongolian script use fallback placement.
+  physical left and top insets of a simple shape. Wrapped Latin text can use
+  the same origin in ordinary, top-aligned rectangular shapes. It keeps its
+  rotation, break spaces and links. Mongolian script uses fallback placement.
 - Direct run clicks take precedence over defaults authored in the same paragraph.
   First, Previous, Next and Last Slide actions use emitted pages. Numbered links
   use authored numbers, including gaps for hidden slides. Slide-number fields
