@@ -388,15 +388,12 @@ internal sealed partial class DocxReader
             sourceFrame is { IsUsable: true } &&
             IsUniformPictureScale(pictureExtent, widthEmus, heightEmus);
         if (turnInlineExtent) (width, height) = (height, width);
-        // Word measures and paints a plain inline raster at its whole-twip
-        // height. Keep the integer unit conversion ahead of line admission.
+        // Word measures and paints a plain inline picture at its whole-twip
+        // height. The source frame still owns this space if its media is missing.
         const long emusPerTwip = 635;
         if (heightEmus > emusPerTwip && heightEmus % emusPerTwip != 0 &&
             drawing.Name == WordprocessingDrawingNamespace + "inline" && picture is not null && backingBlip is null &&
-            rotation % 360d == 0d && !flipHorizontal && !flipVertical && crop.IsEmpty && fillRect.IsEmpty &&
-            imagePart is { Bytes.Length: > 0, ContentType: var contentType } &&
-            (OoxImageDecoder.IsPngContentType(contentType) || OoxImageDecoder.IsJpegContentType(contentType) ||
-                OoxImageDecoder.IsBmpContentType(contentType)))
+            rotation % 360d == 0d && !flipHorizontal && !flipVertical && crop.IsEmpty && fillRect.IsEmpty && vectorId is null)
             height = OoxUnits.TwipsToPoints(heightEmus / emusPerTwip);
         return Create(imagePart) with
         {

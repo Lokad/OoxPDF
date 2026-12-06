@@ -60,7 +60,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   drawings marked hidden consume no paint or wrap space. Fitting child tables and
   text boxes can stay together. Eligible oversized objects can continue at
   measured boundaries. Unmeasured or overlapping fragments use layout fallbacks.
-  Plain inline raster pictures use whole-twip heights for line fit and paint.
+  Plain DrawingML inline picture frames use whole-twip heights for line fit and
+  paint. Pictures with missing media keep their layout space.
   In eligible automatic-spacing lines, the line reserves space for the offset
   of a directly raised or lowered picture.
   Exact-spacing lines and transformed pictures use their existing placement.
