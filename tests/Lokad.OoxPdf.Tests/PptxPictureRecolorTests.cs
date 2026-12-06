@@ -22,6 +22,13 @@ internal static class PptxPictureRecolorTests
             ("<a:biLevel thresh=\"50%\"/>", [0, 0, 0, 0, 0, 0]),
             ("<a:lum bright=\"100%\"/>", [255, 255, 255, 255, 255, 255]),
             ("<a:lum bright=\"0%\" contrast=\"0%\"/>", [255, 0, 0, 0, 0, 255]),
+            // C6 ramps bind the contrast pivot and both directions of the coupled offset.
+            ("<a:lum contrast=\"-60000\"/>", [179, 77, 77, 77, 77, 179]),
+            ("<a:lum bright=\"-40000\" contrast=\"-70000\"/>", [99, 23, 23, 23, 23, 99]),
+            ("<a:lum bright=\"40%\" contrast=\"30%\"/>", [255, 69, 69, 69, 69, 255]),
+            ("<a:lum bright=\"-40%\" contrast=\"99.9999999999%\"/>", [255, 0, 0, 0, 0, 255]),
+            ("<a:lum bright=\"40000\" contrast=\"-100000\"/>", [102, 102, 102, 102, 102, 102]),
+            ("<a:lum bright=\"-40000\" contrast=\"100000\"/>", [153, 0, 0, 0, 0, 153]),
             ("<a:grayscl/><a:alphaModFix amt=\"50%\"/>", [54, 54, 54, 18, 18, 18]),
             ("<a:duotone><a:prstClr val=\"red\"/><a:prstClr val=\"white\"/></a:duotone>", [255, 54, 54, 255, 18, 18]),
             ("<a:duotone><a:prstClr val=\"black\"/><a:prstClr val=\"white\"><a:shade val=\"50000\"/></a:prstClr></a:duotone>",
@@ -40,7 +47,7 @@ internal static class PptxPictureRecolorTests
             int id = 2 + (fill ? treatments.Length : 0) + i;
             int column = i % Columns;
             int row = i / Columns + (fill ? treatmentRows : 0);
-            string geometry = $"<a:xfrm><a:off x=\"{(10 + column * 110) * 12700}\" y=\"{(72 + row * 72) * 12700}\"/><a:ext cx=\"914400\" cy=\"457200\"/></a:xfrm><a:prstGeom prst=\"rect\"/>";
+            string geometry = $"<a:xfrm><a:off x=\"{(10 + column * 110) * 12700}\" y=\"{(24 + row * 64) * 12700}\"/><a:ext cx=\"914400\" cy=\"457200\"/></a:xfrm><a:prstGeom prst=\"rect\"/>";
             string blip = $"<a:blip r:embed=\"image\">{treatments[i].Effect}</a:blip><a:stretch><a:fillRect/></a:stretch>";
             nodes.Append(fill
                 ? $"<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Fill {i}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{geometry}<a:blipFill>{blip}</a:blipFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"

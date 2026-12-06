@@ -552,6 +552,14 @@ internal sealed partial class PptxRenderer
             return;
         }
 
+        const double Midpoint = 127.5d;
+        double brightness = recolor.Brightness;
+        double contrast = recolor.Contrast;
+        bool usesExtremeContrastFallback = Math.Abs(contrast) == 1d;
+        double contrastGain = usesExtremeContrastFallback ? 0d :
+            contrast < 0d ? 1d + contrast : 1d / (1d - contrast);
+        double brightnessOffset = brightness * Midpoint * (1d + contrastGain);
+
         for (int i = 0; i < rgb.Length; i += 3)
         {
             if (i % 12288 == 0) { cancellationToken.ThrowIfCancellationRequested(); }
@@ -592,37 +600,18 @@ internal sealed partial class PptxRenderer
 
         byte ApplyBrightnessContrast(double channel)
         {
-            double value = channel / 255d;
-            value = ApplyContrast(value, recolor.Contrast);
-            value = ApplyBrightness(value, recolor.Brightness);
-            return PptxColorResolver.ToByte(value * 255d);
-
-            double ApplyContrast(double value, double contrast)
+            // PowerPoint's finite contrast gain pivots around mid-gray and
+            // also scales the brightness offset.
+            if (!usesExtremeContrastFallback)
             {
-                value = Math.Clamp(value, 0d, 1d);
-                if (contrast < 0d)
-                {
-                    return value * (1d + contrast);
-                }
-
-                if (contrast > 0d)
-                {
-                    double scale = 1d - contrast;
-                    return value < 0.5d
-                        ? value * scale
-                        : 1d - (1d - value) * scale;
-                }
-
-                return value;
+                double value = contrastGain * (channel - Midpoint) + Midpoint + brightnessOffset;
+                return PptxColorResolver.ToByte(Math.Clamp(value, 0d, 255d));
             }
 
-            double ApplyBrightness(double value, double brightness)
-            {
-                value = Math.Clamp(value, 0d, 1d);
-                return brightness < 0d
-                    ? value * (1d + brightness)
-                    : value + brightness;
-            }
+            // Preserve the established behavior at the unmeasured endpoints.
+            double endpointValue = contrast > 0d && channel >= Midpoint ? 1d : 0d;
+            endpointValue = brightness < 0d ? endpointValue * (1d + brightness) : endpointValue + brightness;
+            return PptxColorResolver.ToByte(endpointValue * 255d);
         }
     }
 
@@ -639,7 +628,7 @@ internal sealed partial class PptxRenderer
     {
         return recolor.Kind switch
         {
-            PptxSceneImageRecolorKind.Luminance => FormattableString.Invariant($"lum:{recolor.Brightness:0.#####}:{recolor.Contrast:0.#####}"),
+            PptxSceneImageRecolorKind.Luminance => FormattableString.Invariant($"lum:{recolor.Brightness:R}:{recolor.Contrast:R}"),
             PptxSceneImageRecolorKind.Duotone => FormattableString.Invariant($"duo:{recolor.Dark.Red:X2}{recolor.Dark.Green:X2}{recolor.Dark.Blue:X2}:{recolor.Light.Red:X2}{recolor.Light.Green:X2}{recolor.Light.Blue:X2}"),
             PptxSceneImageRecolorKind.Grayscale => "gray",
             PptxSceneImageRecolorKind.BiLevel => FormattableString.Invariant($"bi:{recolor.Threshold:0.#####}"),
