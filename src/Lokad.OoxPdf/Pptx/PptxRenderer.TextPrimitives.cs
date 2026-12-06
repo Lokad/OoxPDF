@@ -42,8 +42,8 @@ internal sealed partial class PptxRenderer
     private static double ShapeWritingModeClipRotation(ShapeBounds bounds, PptxTextOrientation orientation) =>
         bounds.RotationDegrees % 90d == 0d ? TextOrientationRotationDegrees(orientation) : 0d;
 
-    private static double DefaultShapeTextRotationDegrees(ShapeBounds bounds) =>
-        bounds.FlipHorizontal != bounds.FlipVertical
+    private static double DefaultShapeTextRotationDegrees(ShapeBounds bounds, bool useVerticalFlipOnly = false) =>
+        (useVerticalFlipOnly ? bounds.FlipVertical : bounds.FlipHorizontal != bounds.FlipVertical)
             ? NormalizeRotationDegrees(bounds.RotationDegrees + 180d)
             : bounds.RotationDegrees;
 

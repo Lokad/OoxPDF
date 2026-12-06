@@ -294,6 +294,61 @@ internal static class PptxTypographyTests
         TestAssert.True(!Regex.IsMatch(pdf, @"-1\s+-?0\s+-?0\s+-1\s+[0-9.]+\s+[0-9.]+\s+cm"), "Flipped rotated text should not be rendered upside down.");
     }
 
+    public static void PptxOrdinaryShapeTextIgnoresHorizontalFlipAndFollowsVerticalTurn()
+    {
+        const string label = "Rb";
+        foreach (int angle in new[] { 0, 30 })
+        {
+            // T8 pairs each horizontal flip with the same authored rectangle
+            // and measured text turn, including the oblique shape rotation.
+            var plain = PortableRenderingTests.ReadPaintedSourceLabel(Render(angle, false, false), label);
+            var horizontal = PortableRenderingTests.ReadPaintedSourceLabel(Render(angle, true, false), label);
+            var vertical = PortableRenderingTests.ReadPaintedSourceLabel(Render(angle, false, true), label);
+            var both = PortableRenderingTests.ReadPaintedSourceLabel(Render(angle, true, true), label);
+            TestAssert.True(plain.SequenceEqual(horizontal), "The horizontal flip leaves both glyph origins and ink unchanged.");
+            TestAssert.True(vertical.SequenceEqual(both), "The vertical half-turn survives when both flip flags are authored.");
+
+            var plainAdvance = plain[1].Origin - plain[0].Origin;
+            var verticalAdvance = vertical[1].Origin - vertical[0].Origin;
+            double radians = Math.PI * angle / 180d;
+            TestAssert.True(Math.Abs(plainAdvance.X / plainAdvance.Length() - Math.Cos(radians)) < .001 &&
+                Math.Abs(plainAdvance.Y / plainAdvance.Length() + Math.Sin(radians)) < .001 &&
+                (plainAdvance + verticalAdvance).Length() < .02,
+                "The emitted glyphs follow the shape angle and its measured vertical half-turn.");
+        }
+
+        static PdfPage Render(int angle, bool flipH, bool flipV)
+        {
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
+                ["_rels/.rels"] = PptxTests.PackageRelationship(),
+                ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
+                ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
+                ["ppt/slides/slide1.xml"] = $$"""
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                        <p:cSld><p:spTree><p:sp>
+                            <p:spPr>
+                                <a:xfrm rot="{{angle * 60000}}" flipH="{{(flipH ? 1 : 0)}}" flipV="{{(flipV ? 1 : 0)}}">
+                                    <a:off x="2286000" y="1524000"/><a:ext cx="5080000" cy="2032000"/>
+                                </a:xfrm>
+                                <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
+                            </p:spPr>
+                            <p:txBody>
+                                <a:bodyPr anchor="t" wrap="square" lIns="0" rIns="0" tIns="0" bIns="0"/><a:lstStyle/>
+                                <a:p><a:pPr algn="l"/><a:r><a:rPr sz="4000"><a:latin typeface="Arial"/></a:rPr><a:t>{{label}}</a:t></a:r></a:p>
+                            </p:txBody>
+                        </p:sp></p:spTree></p:cSld>
+                    </p:sld>
+                    """
+            });
+            using var package = OoxPackage.Open(input, default);
+            var document = new PptxReader().Read(package, default);
+            return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+        }
+    }
+
     public static void PptxSyntheticBodyPrRotationAddsToShapeTextTransform()
     {
         const string label = "Rotated text";

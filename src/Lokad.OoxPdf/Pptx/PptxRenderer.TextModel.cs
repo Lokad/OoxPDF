@@ -267,7 +267,22 @@ internal sealed partial class PptxRenderer
             customInsets ?? ReadPresetTextRectInsets(shape, width, height));
 
         double bodyRotation = bodyProperties.RotationDegrees.GetValueOrDefault();
-        double transformRotation = DefaultShapeTextRotationDegrees(bounds.Value) + bodyRotation;
+        // In the native direct-rectangle probes, horizontal reflection leaves
+        // the text in place and vertical reflection turns its whole block.
+        bool useVerticalFlipOnly = localBounds.FlipHorizontal && !usesInheritedShapeBounds &&
+            orientation == PptxTextOrientation.Horizontal &&
+            bodyProperties is
+            {
+                ColumnCount: 1, Upright: false, RotationValue: null, RightToLeftColumns: false,
+                ClipsTextHorizontally: false, VerticalOverflow: PptxTextVerticalOverflow.Overflow
+            } &&
+            (HasAbsentAutofit(bodyProperties) || HasNoAutoFit(bodyProperties)) &&
+            shape.Name == PresentationNamespace + "sp" &&
+            shape.Parent?.Name == PresentationNamespace + "spTree" &&
+            shape.Document?.Root?.Name == PresentationNamespace + "sld" &&
+            !IsPlaceholder(shape) && !IsTextBox(shape) &&
+            OoxXml.ReadDrawingShapePreset(shape.Element(PresentationNamespace + "spPr")) == "rect";
+        double transformRotation = DefaultShapeTextRotationDegrees(bounds.Value, useVerticalFlipOnly) + bodyRotation;
         if (bodyProperties.Upright)
         {
             // PowerPoint honors explicit body rotation on an ordinary untransformed
