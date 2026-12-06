@@ -57,8 +57,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 - A fitting plain body line can stay above the page margin when only its
   extra automatic line spacing extends below it.
 - Supported paragraph-anchored pictures with top-and-bottom wrap clear their
-  own text line. Opening pictures in plain headers and footers also reserve
-  the measured height in body pagination.
+  own text line. A zero-offset picture in a plain body paragraph can keep its
+  anchor above the paragraph's before-spacing. Opening pictures in plain
+  headers and footers reserve the measured height in body pagination.
   Square-wrapped opening pictures can split plain static text across both sides
   when it fits on the existing row.
 - Direct table properties override styles. The first row can supply preferred

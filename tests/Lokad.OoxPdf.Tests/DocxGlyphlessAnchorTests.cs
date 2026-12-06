@@ -1129,6 +1129,20 @@ internal static class DocxGlyphlessAnchorTests
             }
         }
 
+        foreach (var (mode, geometry) in Views())
+        {
+            spacing.SetAttributeValue(w + "before", 0);
+            var zero = Render(Write("wrapTopAndBottom", "paragraph", 0), resolver, mode, geometry);
+            spacing.SetAttributeValue(w + "before", 240);
+            var spaced = Render(Write("wrapTopAndBottom", "paragraph", 0), resolver, mode, geometry);
+            TestAssert.True(PaintedFrame(zero.Single()).SequenceEqual(PaintedFrame(spaced.Single())),
+                "The zero-offset wrapped picture pins to the paragraph top before text spacing.");
+            TestAssert.Equal(FindLabel(zero, "BEFORE LABEL"), FindLabel(spaced, "BEFORE LABEL"));
+            foreach (string label in new[] { "OWN WRAP LABEL", "AFTER LABEL" })
+                TestAssert.True(Math.Abs(FindLabel(zero, label).Y - FindLabel(spaced, label).Y - 12) < .001,
+                    "The wrapped owner and its follower retain the full before-space advance.");
+        }
+
         string Write(string wrapMode, string reference, double offset)
         {
             wrap.Name = wp + wrapMode;

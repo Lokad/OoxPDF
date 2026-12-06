@@ -922,7 +922,7 @@ internal sealed partial class DocxLayoutEngine
         }
 
         double ClearOwnParagraphWrap(int ownerIndex, double ownerTop, double height, double frameBottom, bool glyphless,
-            bool canRehomeRectangle = false)
+            bool canRehomeRectangle = false, double? unspacedParagraphTop = null)
         {
             if (paragraphWraps?.GetValueOrDefault(ownerIndex) is not [var drawing])
                 return ownerTop;
@@ -943,9 +943,19 @@ internal sealed partial class DocxLayoutEngine
                 cleared = band.Bottom;
             }
 
-            // The line clears the drawing while its paragraph reference stays
-            // at the original line top in this physical frame.
-            AddParagraphWrapBand(drawing, band, anchorTop: ownerTop);
+            double anchorTop = ownerTop;
+            // A coincident picture anchors before the paragraph's own before-space.
+            // The text still consumes that space below its picture clearance.
+            if (unspacedParagraphTop is double unspacedTop &&
+                drawing is { Drawing.Image: not null, VerticalOffsetPoints: 0d } &&
+                band.Top == ownerTop && drawing.WrapExclusionTop == drawing.PlacedTop &&
+                ResolveBodyWrapCursor(unspacedTop, band.Top - band.Bottom) == unspacedTop &&
+                ResolveParagraphWrapBand(drawing, unspacedTop) is { } unspacedBand)
+            {
+                band = unspacedBand;
+                anchorTop = unspacedTop;
+            }
+            AddParagraphWrapBand(drawing, band, anchorTop);
             return cleared;
         }
 
@@ -3398,8 +3408,9 @@ internal sealed partial class DocxLayoutEngine
                         admissionAdvance += scalesExactBodyAdvance ? lineHeight : nextHeight;
                     }
                     double admissionAfter = lineIndex == lines.Length - 1 || reserveTail ? spacingProfile.ParagraphAfterSpacing : 0d;
-                    bool ownWrapLine = paragraphWraps is not null && lineIndex == 0 && lines.Length == 1 && canResumeText &&
-                        paragraph is { ListLabel: null, InlineReferences.Count: 0, FieldReferences.Count: 0 };
+                    bool ownWrapLine = lineIndex == 0 && lines.Length == 1 && canResumeText &&
+                        paragraph is { ListLabel: null, InlineReferences.Count: 0, FieldReferences.Count: 0 } &&
+                        paragraphWraps?.ContainsKey(elementIndex) == true;
                     bool canRehomeRectangle = sideBands is null && keepRules.KeepLines != true && elementIndex > keepChainEndIndex &&
                         spacingProfile.AppliedBeforeSpacing == 0d && admissionAfter == 0d;
                     if (ownWrapLine && sideBands is null && paragraphWraps?.GetValueOrDefault(elementIndex) is
@@ -3442,8 +3453,16 @@ internal sealed partial class DocxLayoutEngine
                         candidateTop = frame.Top;
                     }
                     if (ownWrapLine)
+                    {
+                        double beforeSpacing = spacingProfile.AppliedBeforeSpacing;
+                        double? unspacedTop = beforeSpacing > 0d && paragraphSpacingScale == 1d && sideBands is null &&
+                            spacingProfile.PendingAfterSpacing == 0d && beforeSpacing == spacingProfile.ParagraphBeforeSpacing &&
+                            Math.Abs(candidateTop + beforeSpacing - paragraphTop) <= .000001d &&
+                            DocxPlainBodyFrame.HasPlainTextContent(paragraph) ? paragraphTop : null;
                         candidateTop = ClearOwnParagraphWrap(elementIndex, candidateTop, admissionAdvance,
-                            CurrentParagraphFrameBottom(admissionAfter), glyphless: string.IsNullOrWhiteSpace(line.Text), canRehomeRectangle);
+                            CurrentParagraphFrameBottom(admissionAfter), glyphless: string.IsNullOrWhiteSpace(line.Text),
+                            canRehomeRectangle, unspacedTop);
+                    }
                     if (completeFootnoteAdmission is not null)
                         RegisterInFlightFootnotesForSourceBlock(elementIndex, line.RowSpans);
                     cursorY = candidateTop;
