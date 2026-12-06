@@ -1873,27 +1873,26 @@ internal sealed partial class DocxLayoutEngine
                                 document.BodyElements[elementIndex + 1] is not DocxPageBreakElement { SourceKind: DocxBreakSourceKind.PageBreakBefore } &&
                                 nextGeometry.PageSettings.PageNumberStart is null &&
                                 HasMatchingStaticDistances(page.PageSettings, nextGeometry.PageSettings);
-                            admitBoundary = supportsContinuousBoundary && nextGeometry.ColumnFrames.Count == 1 &&
-                                (withoutStaticStories ? HasMatchingSectionPageBox(page, nextGeometry) :
-                                    !hasNormalNotes &&
-                                    page.PageSettings.PageNumberFormat == nextGeometry.PageSettings.PageNumberFormat &&
-                                    HasMatchingSectionBodyFrames(page, nextGeometry, document) &&
-                                    (retainsOpenPageStories || nextGeometry.PageSettings.TitlePage != true &&
-                                        HasMatchingStaticFrames(page.PageSettings, nextGeometry.PageSettings,
-                                            CurrentPageNumber(), pageSectionFirstPageNumber)));
-                            // The section that opened this page still owns its
-                            // static stories. Future pages use the incoming ones.
-                            if (!admitBoundary && !withoutStaticStories && !hasNormalNotes &&
-                                nextGeometry.ColumnFrames.Count == 1 && HasPageContent() &&
-                                currentItems is not [DocxTextLineLayout { Text: "" or " " }] &&
-                                document.BodyElements[elementIndex + 1] is not DocxPageBreakElement &&
-                                (nextGeometry.PageSettings.PageNumberStart is not { } start || start == CurrentPageNumber().Displayed) &&
+                            bool matchingStaticBodyFrames = !withoutStaticStories && !hasNormalNotes &&
                                 page.PageSettings.PageNumberFormat == nextGeometry.PageSettings.PageNumberFormat &&
-                                HasMatchingSectionBodyFrames(page, nextGeometry, document) &&
-                                (!hasFloatingDrawings || (hasOnlyUnwrappedPageRelativeBodyDrawings ??=
-                                    HasOnlyUnwrappedPageRelativeBodyDrawings(document, cancellationToken))))
+                                HasMatchingSectionBodyFrames(page, nextGeometry, document);
+                            if (nextGeometry.ColumnFrames.Count == 1)
                             {
-                                admitBoundary = true;
+                                admitBoundary = supportsContinuousBoundary &&
+                                    (withoutStaticStories ? HasMatchingSectionPageBox(page, nextGeometry) :
+                                        matchingStaticBodyFrames &&
+                                        (retainsOpenPageStories || nextGeometry.PageSettings.TitlePage != true &&
+                                            HasMatchingStaticFrames(page.PageSettings, nextGeometry.PageSettings,
+                                                CurrentPageNumber(), pageSectionFirstPageNumber)));
+                                // The section that opened this page still owns its
+                                // static stories. Future pages use the incoming ones.
+                                admitBoundary = admitBoundary ||
+                                    matchingStaticBodyFrames &&
+                                    document.BodyElements[elementIndex + 1] is not DocxPageBreakElement &&
+                                    (nextGeometry.PageSettings.PageNumberStart is not { } start || start == CurrentPageNumber().Displayed) &&
+                                    currentItems.Any(item => item is not DocxTextLineLayout line || DocxInlineLineGeometry.HasTextOrMath(line)) &&
+                                    (!hasFloatingDrawings || (hasOnlyUnwrappedPageRelativeBodyDrawings ??=
+                                        HasOnlyUnwrappedPageRelativeBodyDrawings(document, cancellationToken)));
                             }
                             if (admitBoundary)
                             {
