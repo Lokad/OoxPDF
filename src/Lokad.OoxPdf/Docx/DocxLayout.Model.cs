@@ -66,6 +66,7 @@ internal abstract record DocxLayoutItem
     public double? FrameOriginOffsetX { get; init; }
     // One shared vertical-frame owner for all items in a mapped static story.
     public bool StaticStoryUsesPhysicalY { get; init; }
+    public bool UsesHeaderMarginTab { get; init; }
     public DocxParagraphPaintFrame? ParagraphShadingFrame { get; init; }
 
     public int? GetSourceBlockIndex() => this switch

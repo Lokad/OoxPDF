@@ -18,6 +18,7 @@ internal sealed record DocxDocument(
     public string MainPartName { get; init; } = "/word/document.xml";
     public bool ReportedUnsupportedFloatingDrawing { get; init; }
     public IReadOnlyList<DocxEquationPartSource> EquationParts { get; init; } = [];
+    public IReadOnlyDictionary<string, int>? DeferredHeaderMarginTabs { get; init; }
     public IReadOnlyList<Diagnostics.OoxPdfDiagnostic> EquationDiagnostics { get; init; } = [];
     public DocxFontCatalog FontCatalog { get; init; } = DocxFontCatalog.Empty;
     public DocxStyleCatalog StyleCatalog { get; init; } = DocxStyleCatalog.Empty;

@@ -131,7 +131,8 @@ internal sealed partial class DocxReader
                 {
                     TagParagraphDrawingOwners(parsed.Xml, cellOnly: false, ref tagged, cancellationToken);
                     parsed.BodyElements = ReadRelatedStoryBodyElements(parsed.Xml.Root?.Elements() ?? [], styles, numbering,
-                        new DocxNumberingCounters(), package, partRelationships, storyCache.DocumentSettings, markupMode, cancellationToken);
+                        new DocxNumberingCounters(), package, partRelationships, storyCache.DocumentSettings, markupMode, cancellationToken,
+                        headerPartName: relationshipType == HeaderRelationshipType ? part.Name : null);
                     parsed.Drawings = ReadFloatingDrawings(parsed.Xml, package, partRelationships, styles, numbering,
                         storyCache.DocumentSettings, markupMode, cancellationToken, sourcePartName: part.Name);
                 }

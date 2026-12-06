@@ -1,6 +1,8 @@
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Ooxml;
+using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -64,4 +66,78 @@ internal static partial class DocxInlineCompositionTests
         TestAssert.True(excludedWarnings.All(item => item.Id != approximation),
             "An excluded deletion does not require an approximation in Final.");
     }
+
+    public static void DocxRightMarginPositionalTabUsesEachPrintedHeaderFrame()
+    {
+        const string approximation = "DOCX_POSITIONAL_TAB_APPROXIMATION";
+        const string tab = """<w:ptab w:alignment="right" w:relativeTo="margin" w:leader="none"/>""";
+        const string prefix = "<w:t>HeaderLeft</w:t>";
+        const string suffix = "<w:t>HeaderRight</w:t>";
+        string[] labels = ["HeaderLeft", "HeaderRight", "BodyLabel"];
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, CachedMathGeometry(mode));
+            var wide = Render(1920, $"<w:r>{prefix}</w:r><w:r>{tab}</w:r><w:r>{suffix}</w:r>", out var wideWarnings);
+            TestAssert.Equal(0, wideWarnings.Count(item => item.Id == approximation));
+            var first = PortableRenderingTests.ReadPaintedSourceLabels(wide[0], labels);
+            var second = PortableRenderingTests.ReadPaintedSourceLabels(wide[1], labels);
+            TestAssert.Equal(first[0][0].Origin.Y, first[1][0].Origin.Y);
+            TestAssert.Equal(second[0][0].Origin.Y, second[1][0].Origin.Y);
+            TestAssert.True(first[1][0].Origin.X > 460 && second[1][0].Origin.X > 430,
+                "The explicit ordinary stop near the left edge does not move the positional tab target.");
+            TestAssert.True(Math.Abs(first[1][0].Origin.X - second[1][0].Origin.X - 24d) < .01,
+                "A reused header aligns to the live right margin on each page.");
+
+            var narrow = Render(5340, $"<w:r>{prefix}</w:r><w:r>{tab}</w:r><w:r>{suffix}</w:r>", out var narrowWarnings, left: 5340);
+            TestAssert.Equal("/word/header.xml", narrowWarnings.Single(item => item.Id == approximation).PartName);
+            TestAssert.Equal(wide[0].Content, narrow[0].Content);
+            _ = PortableRenderingTests.ReadPaintedSourceLabels(narrow[1], labels);
+
+            var packed = Render(1920, $"<w:r>{prefix}{tab}{suffix}</w:r>", out var packedWarnings);
+            TestAssert.Equal("Space", packedWarnings.Single(item => item.Id == approximation).Fallback);
+            var packedLabels = PortableRenderingTests.ReadPaintedSourceLabels(packed[0], labels);
+            TestAssert.True(packedLabels[1][0].Origin.X < 200, "The packed run retains its source text and space fallback.");
+
+            Pdf.PdfPage[] Render(int right, string runs, out List<OoxPdfDiagnostic> diagnostics, int left = 1440)
+            {
+                const string headerType = """<Override PartName="/word/header.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>""";
+                const string body = "<w:r><w:t>BodyLabel</w:t></w:r>";
+                using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>", headerType + "</Types>", StringComparison.Ordinal),
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/_rels/document.xml.rels"] = $$"""
+                        <Relationships xmlns="{{PackageRelationshipsNamespace}}">
+                          <Relationship Id="header" Type="{{RelationshipsNamespace}}/header" Target="header.xml"/>
+                        </Relationships>
+                        """,
+                    ["word/document.xml"] = $$"""
+                        <w:document xmlns:w="{{WordprocessingNamespace}}" xmlns:r="{{RelationshipsNamespace}}"><w:body>
+                          <w:p><w:pPr>{{Section(1440, 1440)}}</w:pPr>{{body}}</w:p>
+                          <w:p>{{body}}</w:p>{{Section(left, right)}}
+                        </w:body></w:document>
+                        """,
+                    ["word/header.xml"] = $$"""
+                        <w:hdr xmlns:w="{{WordprocessingNamespace}}"><w:p>
+                          <w:pPr><w:tabs><w:tab w:val="right" w:pos="1800"/></w:tabs></w:pPr>{{runs}}
+                        </w:p></w:hdr>
+                        """
+                });
+                using var package = OoxPackage.Open(input, default);
+                diagnostics = [];
+                var document = new DocxReader().Read(package, diagnostics.Add, default, mode);
+                var pages = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().ToArray();
+                TestAssert.Equal(2, pages.Length);
+                return pages;
+            }
+        }
+
+        static string Section(int left, int right) => $"""
+            <w:sectPr><w:headerReference w:type="default" r:id="header"/>
+              <w:type w:val="nextPage"/><w:pgSz w:w="12240" w:h="15840"/>
+              <w:pgMar w:left="{left}" w:right="{right}" w:top="1440" w:bottom="1440" w:header="720"/>
+            </w:sectPr>
+            """;
+    }
+
 }

@@ -146,6 +146,7 @@ internal sealed partial class DocxRenderer
         if (!HasRenderableContent())
         {
             ReportEquationDiagnostics(document, [], diagnosticSink, cancellationToken);
+            DocxLayoutEngine.ReportHeaderMarginTabWarnings(document, [], diagnosticSink, cancellationToken);
             // R06.2: admit the single blank page like any produced page.
             OoxConversionBudget.Current?.ChargePdfPages(1);
             yield return new PdfPage(document.PageWidthPoints, document.PageHeightPoints);
@@ -1474,6 +1475,7 @@ internal sealed partial class DocxRenderer
         DocxFontResources fontResources = prepared.FontResources;
         DocxLayout layout = prepared.Layout;
         ReportEquationDiagnostics(document, EnumeratePaintedEquations(layout, cancellationToken), diagnosticSink, cancellationToken, layout);
+        DocxLayoutEngine.ReportHeaderMarginTabWarnings(document, layout.Pages, diagnosticSink, cancellationToken);
         if (diagnosticSink is not null)
         {
             bool reportedIgnored = document.ReportedUnsupportedFloatingDrawing;

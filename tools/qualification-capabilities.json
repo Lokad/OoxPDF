@@ -632,6 +632,7 @@
     "DocxParagraphLayoutUsesAuthoredDecimalTabStops",
     "DocxParagraphLayoutDoesNotUseBarOrClearTabsAsPositioningStops",
     "=DocxPositionalTabsPreserveWordsAcrossStoriesAndViews",
+    "=DocxRightMarginPositionalTabUsesEachPrintedHeaderFrame",
     "DocxInlineCompositionInheritedIntegralLimitsKeepWordContainerPlacement",
     "PortableRenderingInheritedIntegralLimitsKeepContentDefaultsAndNeutralOrigins",
     "DocxContainerTableGrids",

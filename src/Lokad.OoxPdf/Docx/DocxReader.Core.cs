@@ -38,6 +38,7 @@ internal sealed partial class DocxReader
             DocxMarkupContext markupContext = DocxMarkupContext.FromMode(markupMode).ApplyDocumentSettings(documentSettings);
             DocxCommentAnchorInventory commentAnchorInventory = ReadCommentAnchorInventory(document, revisionFilteringMarkupMode);
             var equationDiagnostics = new List<OoxPdfDiagnostic>();
+            var deferredHeaderMarginTabs = diagnosticSink is null ? null : new Dictionary<string, int>(StringComparer.Ordinal);
             bool reportedUnsupportedFloatingDrawing = false;
             var (equationSourceCount, _, hasDisplaySource) = InspectEquationSources(document, revisionFilteringMarkupMode, cancellationToken);
             Action<OoxPdfDiagnostic>? featureSink = diagnosticSink;
@@ -61,7 +62,7 @@ internal sealed partial class DocxReader
             DocxStyleSet styles = LoadStyles(package, documentPart.Name, runThemeColors, cancellationToken, modelStorage);
             EmitUnsupportedFeatureDiagnostics(package, document, documentPart.Name, relationships, styles, markupContext,
                 revisionFilteringMarkupMode, equationSourceCount, featureSink, warnedMustUnderstandParts, cancellationToken,
-                supportsPageHeaderWrap: documentSettings.CompatibilityMode == 15);
+                supportsPageHeaderWrap: documentSettings.CompatibilityMode == 15, deferredHeaderMarginTabs: deferredHeaderMarginTabs);
             cancellationToken.ThrowIfCancellationRequested();
 
             XDocument? fontTable = LoadRelatedXmlPart(package, documentPart.Name, FontTableRelationshipType,
@@ -196,6 +197,7 @@ internal sealed partial class DocxReader
                 ReportedUnsupportedFloatingDrawing = reportedUnsupportedFloatingDrawing,
                 EquationParts = ReadEquationParts(),
                 EquationDiagnostics = equationDiagnostics,
+                DeferredHeaderMarginTabs = deferredHeaderMarginTabs,
                 StyleCatalog = includeStyleCatalog ? ToStyleCatalog(styles) : DocxStyleCatalog.Empty,
                 HeaderBodyElementsByType = headerBodyElementsByType,
                 FooterBodyElementsByType = footerBodyElementsByType,

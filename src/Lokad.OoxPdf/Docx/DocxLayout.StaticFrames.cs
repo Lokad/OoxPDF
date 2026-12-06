@@ -161,13 +161,16 @@ internal sealed partial class DocxLayoutEngine
             // floating drawings already own independent page/margin frames.
             // Body content and columns do not change the page-wide static frame.
             CanUseStaticStoryFrame(story, width / scale, mathEquations, token);
+        var selected = isHeader && story.VariantType is { } variant
+            ? SelectStaticHeaderFooterDrawings(page.PageSettings, header: true, variant) : null;
+        bool allowHeaderMarginTab = selected is { Drawings.Count: 0 };
         if (!canMap)
         {
-            var selected = isHeader && scale == 1d && staticMetrics is not null && story.VariantType is { } variant
-                ? SelectStaticHeaderFooterDrawings(page.PageSettings, header: true, variant) : null;
-            bool measureWrap = selected?.Drawings is [{ IsPageHeaderWrapRectangle: true }];
+            bool measureWrap = scale == 1d && staticMetrics is not null &&
+                selected?.Drawings is [{ IsPageHeaderWrapRectangle: true }];
             var layout = CreateStaticStoryLayout(story, x, width, startY, isHeader, pageNumber, pageCount,
-                textMeasurer, staticMetrics, defaultTabStopPoints, scale, unscaledLineMetrics, token, mathEquations, measureWrap);
+                textMeasurer, staticMetrics, defaultTabStopPoints, scale, unscaledLineMetrics, token, mathEquations, measureWrap,
+                allowHeaderMarginTab);
             if (measureWrap)
                 return WrapPageHeaderRectangle(page, selected!, story, layout, width, pageNumber.Physical - 1, pageCount,
                     textMeasurer, defaultTabStopPoints, token);
@@ -189,7 +192,7 @@ internal sealed partial class DocxLayoutEngine
         // in the same coordinate system, including prepared mathematical boxes.
         var source = CreateStaticStoryLayout(story, x, width / scale, startY, isHeader, pageNumber, pageCount,
             unscaledTextMeasurer!, (IDocxStaticTextMetricsProvider)unscaledTextMeasurer!,
-            defaultTabStopPoints, 1d, unscaledLineMetrics, token, mathEquations);
+            defaultTabStopPoints, 1d, unscaledLineMetrics, token, mathEquations, allowHeaderMarginTab: allowHeaderMarginTab);
         if (!HasVisibleStaticContent(source)) { return source with { DrawingAnchorsUseDesignY = true }; }
         double center = page.Height / 2d;
         double frameAnchor = isHeader ? page.Height - page.MarginTop : page.MarginBottom;

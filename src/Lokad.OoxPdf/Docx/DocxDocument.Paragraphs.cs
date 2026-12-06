@@ -4,6 +4,8 @@ using Lokad.OoxPdf.Pptx;
 
 namespace Lokad.OoxPdf.Docx;
 
+internal sealed record DocxHeaderMarginTab(string PartName, int RunIndex);
+
 internal sealed record DocxParagraph(
     IReadOnlyList<DocxTextRun> Runs,
     IReadOnlyList<DocxInlineImage> Images,
@@ -22,6 +24,7 @@ internal sealed record DocxParagraph(
     public DocxParagraphIndent Indent { get; init; } = DocxParagraphIndent.Empty;
     public DocxParagraphIndent DirectIndent { get; init; } = DocxParagraphIndent.Empty;
     public IReadOnlyList<DocxTabStop> TabStops { get; init; } = [];
+    public DocxHeaderMarginTab? HeaderMarginTab { get; init; }
     public bool SuppressHangingIndentTab { get; init; }
     public bool? SnapToGrid { get; init; }
     public string? SnapToGridValue { get; init; }

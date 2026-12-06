@@ -21,7 +21,8 @@ internal sealed partial class DocxReader
         Action<OoxPdfDiagnostic>? diagnosticSink,
         HashSet<string> warnedParts,
         CancellationToken cancellationToken,
-        bool supportsPageHeaderWrap)
+        bool supportsPageHeaderWrap,
+        Dictionary<string, int>? deferredHeaderMarginTabs)
     {
         if (diagnosticSink is null)
         {
@@ -97,15 +98,24 @@ internal sealed partial class DocxReader
                     break;
                 }
             }
+            int headerTabCount = 0;
             foreach (XElement tab in EnumerateDrawingPayload(probeDocument, WordprocessingNamespace + "ptab", cancellationToken))
             {
-                if (tab.Parent is { } run && run.Name == WordprocessingNamespace + "r" &&
-                    HasIncludedInlineOwner(tab, run.Ancestors()))
+                if (tab.Parent is not { } run || run.Name != WordprocessingNamespace + "r" ||
+                    !HasIncludedInlineOwner(tab, run.Ancestors())) continue;
+                if (deferredHeaderMarginTabs is not null && run.Parent is { } paragraph &&
+                    ReadHeaderMarginTabSource(paragraph, cancellationToken) is not null)
                 {
-                    Emit("DOCX_POSITIONAL_TAB_APPROXIMATION", "absolute alignment tab", probePartName, "Space");
-                    break;
+                    headerTabCount++;
+                    continue;
                 }
+
+                Emit("DOCX_POSITIONAL_TAB_APPROXIMATION", "absolute alignment tab", probePartName, "Space");
+                headerTabCount = 0;
+                break;
             }
+            if (headerTabCount != 0)
+                deferredHeaderMarginTabs!.Add(probePartName, headerTabCount);
             foreach (XElement ruby in EnumerateDrawingPayload(probeDocument, WordprocessingNamespace + "ruby", cancellationToken))
             {
                 if (ruby.Parent is { } run && run.Name == WordprocessingNamespace + "r" &&

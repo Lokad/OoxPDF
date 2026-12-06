@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
@@ -46,6 +47,49 @@ internal sealed partial class DocxLayoutEngine
         return bodiesByType.TryGetValue(variant, out IReadOnlyList<DocxBodyElement>? selected)
             ? new DocxSelectedStaticStory(selected, variant)
             : new DocxSelectedStaticStory([], null);
+    }
+
+    // Only the final pages decide whether every use of a deferred header tab was placed.
+    internal static void ReportHeaderMarginTabWarnings(DocxDocument document, IReadOnlyList<DocxLayoutPage> pages,
+        Action<OoxPdfDiagnostic>? sink, CancellationToken token)
+    {
+        if (sink is null || document.DeferredHeaderMarginTabs is not { Count: > 0 } expected) return;
+        var placed = new HashSet<DocxHeaderMarginTab>(ReferenceEqualityComparer.Instance);
+        var verified = new HashSet<DocxHeaderMarginTab>(ReferenceEqualityComparer.Instance);
+        var failed = new HashSet<string>(StringComparer.Ordinal);
+        for (int index = 0; index < pages.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            DocxLayoutPage page = pages[index];
+            if (page.IsBlankParityPage) continue;
+            string variant = GetStaticStoryVariant(page.PageSettings, page.GetPageNumber(index + 1), page.SectionFirstPageNumber);
+            var paragraphs = SelectStaticHeaderFooter(page.PageSettings, header: true, variant).BodyElements
+                .OfType<DocxParagraphElement>();
+            placed.Clear();
+            foreach (var line in page.StaticTextLines)
+            {
+                token.ThrowIfCancellationRequested();
+                if (line.UsesHeaderMarginTab && line.SourceParagraph?.HeaderMarginTab is { } tab) placed.Add(tab);
+            }
+
+            foreach (var paragraph in paragraphs)
+            {
+                token.ThrowIfCancellationRequested();
+                if (paragraph.Paragraph.HeaderMarginTab is not { } tab || !expected.ContainsKey(tab.PartName)) continue;
+                if (placed.Contains(tab)) verified.Add(tab);
+                else failed.Add(tab.PartName);
+            }
+        }
+
+        var counts = verified.CountBy(tab => tab.PartName).ToDictionary();
+        foreach (var (part, count) in expected)
+        {
+            token.ThrowIfCancellationRequested();
+            if (failed.Contains(part) || counts.GetValueOrDefault(part) != count)
+                sink(new OoxPdfDiagnostic("DOCX_POSITIONAL_TAB_APPROXIMATION", OoxPdfSeverity.Warning,
+                    "DOCX feature 'absolute alignment tab' was detected and approximated.",
+                    part, SlideIndex: null, PageIndex: null, Feature: "absolute alignment tab", Fallback: "Space"));
+        }
     }
 
     private static bool SharesStaticStoryMeasurement(DocxLayoutPage page, DocxLayoutPage measured, int pageNumber, bool header)

@@ -250,7 +250,7 @@ internal sealed partial class DocxLayoutEngine
         IDocxLineMetricsProvider? unscaledLineMetrics,
         CancellationToken cancellationToken,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
-        bool measureHeaderWrap = false)
+        bool measureHeaderWrap = false, bool allowHeaderMarginTab = false)
     {
         List<DocxOccupiedLineBox>? headerWrapLineBoxes = measureHeaderWrap ? [] : null;
         var lines = new List<DocxTextLineLayout>();
@@ -320,7 +320,9 @@ internal sealed partial class DocxLayoutEngine
             // Legacy unpositioned objects keep their block fallback. Parsed
             // pictures have source positions for the shared ordered path.
             bool sourcePictures = paragraph.Images.Count != 0 && paragraph.Images.All(image => image.SourceRunIndex >= 0);
-            bool sourceControls = paragraph.Runs.Any(run => !run.EffectiveProperties.Hidden &&
+            var headerTabParagraph = allowHeaderMarginTab && textMeasurer is not null
+                ? TryResolveHeaderMarginTab(paragraph, width, paragraphSpacingScale) : null;
+            bool sourceControls = (headerTabParagraph ?? paragraph).Runs.Any(run => !run.EffectiveProperties.Hidden &&
                 (run.Text.Contains('\t') || run.Text.Contains('\n')));
             bool hasVisibleText = paragraph.Runs.Any(run => run.Text.Length != 0 && !run.EffectiveProperties.Hidden);
             bool needsInlineFrame = hasVisibleText && (sourceControls ||
@@ -347,11 +349,13 @@ internal sealed partial class DocxLayoutEngine
                 double firstInset = GetParagraphFirstLineTextStartOffset(paragraph, size, textMeasurer, paragraphSpacingScale, defaultTabStopPoints);
                 double nextInset = GetParagraphTextStartOffset(paragraph, paragraphSpacingScale);
                 double rightInset = GetParagraphRightInset(paragraph, paragraphSpacingScale);
-                if (TryMeasureOrderedInlineContent(paragraph, mathEquations, textMeasurer, size,
+                if (TryMeasureOrderedInlineContent(headerTabParagraph ?? paragraph, mathEquations, textMeasurer, size,
                     Math.Max(1d, width - firstInset - rightInset), Math.Max(1d, width - nextInset - rightInset),
                     sourceInset * paragraphSpacingScale, sourceHeight * factor * paragraphSpacingScale,
                     paragraphSpacingScale, cancellationToken, out var measured, defaultTabStopPoints: defaultTabStopPoints,
-                    pageNumber: pageNumber, pageCount: pageCount, allowStaticFallback: true, bindDrawingPositions: true))
+                    pageNumber: pageNumber, pageCount: pageCount, allowStaticFallback: true, bindDrawingPositions: true) &&
+                    (headerTabParagraph is null || measured is [{ Advance: var advance }] &&
+                        Math.Abs(advance - width) <= LineWidthTolerance))
                 {
                     for (int index = 0; index < measured.Count; index++)
                     {
@@ -363,7 +367,7 @@ internal sealed partial class DocxLayoutEngine
                         var placed = PlaceOrderedInlineLine(paragraph, line, x + inset + align, x, cursorY,
                             size, paragraphSpacingScale, pageNumber.Physical, null, paragraphIndex, index,
                             DocxStoryId.HeaderOrFooter(isHeader, story.VariantType), cancellationToken);
-                        lines.Add(placed.Line with { SingleLineHeight = sourceHeight,
+                        lines.Add(placed.Line with { SingleLineHeight = sourceHeight, UsesHeaderMarginTab = headerTabParagraph is not null,
                             ParagraphShadingFrame = CreateParagraphShadingFrame(paragraph, HasFollowingParagraphShading(story.BodyElements, elementIndex), x, width, placed.Line.X,
                                 line.BaselineInset, line.OccupiedHeight, paragraphSpacingScale,
                                 index == measured.Count - 1 ? spacingProfile.ParagraphAfterSpacing : 0d,
@@ -842,6 +846,35 @@ internal sealed partial class DocxLayoutEngine
 
             return segments;
         }
+    }
+
+    private static DocxParagraph? TryResolveHeaderMarginTab(DocxParagraph paragraph, double width, double scale)
+    {
+        if (paragraph.HeaderMarginTab is not { RunIndex: var sourceRunIndex } ||
+            !DocxPlainBodyFrame.IsPlainParagraph(paragraph) || paragraph.Shading is not null ||
+            GetParagraphFirstLineIndentOffset(paragraph, scale) != 0d || GetParagraphTextStartOffset(paragraph, scale) != 0d ||
+            GetParagraphRightInset(paragraph, scale) != 0d ||
+            paragraph.Runs.Any(run => run.EffectiveProperties.Hidden || run.Text.AsSpan().ContainsAny('\t', '\n')))
+            return null;
+
+        var runs = paragraph.Runs;
+        int tabRun = -1;
+        for (int index = 0; index < runs.Count; index++)
+        {
+            if (runs[index].SourceRunIndex != sourceRunIndex) continue;
+            if (tabRun != -1 || runs[index].Text != " ") return null;
+            tabRun = index;
+        }
+
+        if (tabRun < 0 || !runs.Take(tabRun).Any(run => !string.IsNullOrWhiteSpace(run.Text)) ||
+            !runs.Skip(tabRun + 1).Any(run => !string.IsNullOrWhiteSpace(run.Text)))
+            return null;
+
+        // Only the nonpainting tab run changes. Painted source runs retain the
+        // original identity used by the font plan and the same offsets.
+        var candidate = runs.ToArray();
+        candidate[tabRun] = candidate[tabRun] with { Text = "\t" };
+        return paragraph with { Runs = candidate, TabStops = [new(width / scale, null, "right", null)] };
     }
 
     private static double MeasureStaticTextSpans(IReadOnlyList<DocxTextSpan> spans, IDocxTextMeasurer textMeasurer)

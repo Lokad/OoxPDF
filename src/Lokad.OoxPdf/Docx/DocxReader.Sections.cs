@@ -88,7 +88,7 @@ internal sealed partial class DocxReader
         OoxPdfDocxMarkupMode markupMode,
         CancellationToken cancellationToken,
         bool retainBalloonParagraphMark = false,
-        Dictionary<XElement, int>? floatingBlocks = null)
+        Dictionary<XElement, int>? floatingBlocks = null, string? headerPartName = null)
     {
         var bodyElements = new List<DocxBodyElement>();
         var flowFields = new List<DocxComplexFieldState>();
@@ -107,6 +107,8 @@ internal sealed partial class DocxReader
                     leadingBookmarks: scopedElement.LeadingBookmarks, flowFields: flowFields);
                 if (paragraph is not null)
                 {
+                    if (headerPartName is not null && ReadHeaderMarginTabSource(element, cancellationToken) is int tabRun)
+                        paragraph = paragraph with { HeaderMarginTab = new(headerPartName, tabRun) };
                     bool VisibleBreak(XElement source) => IsPageOrColumnBreak(source) && !IsHiddenHardRunBreak(source, styles, null);
                     bool allowStyleSeparator = !retainBalloonParagraphMark && (paragraph.HasStyleSeparator || canConsumeStyleSeparator) &&
                         CanUseStyleSeparatorBoundary(element.Element(WordprocessingNamespace + "pPr"), inheritedRevision,
@@ -135,6 +137,37 @@ internal sealed partial class DocxReader
         }
 
         return bodyElements;
+    }
+
+    private static int? ReadHeaderMarginTabSource(XElement paragraph, CancellationToken token)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (paragraph.Name != w + "p" || paragraph.Parent?.Name != w + "hdr") return null;
+        int runIndex = 0;
+        int? candidate = null;
+        foreach (XElement run in paragraph.Elements())
+        {
+            token.ThrowIfCancellationRequested();
+            if (run.Name == w + "pPr") continue;
+            if (run.Name != w + "r") return null;
+
+            foreach (XElement child in run.Elements())
+            {
+                token.ThrowIfCancellationRequested();
+                if (child.Name == w + "rPr" || child.Name == w + "t") continue;
+                if (child.Name != w + "ptab" || candidate is not null || child.HasElements ||
+                    run.Elements().Any(other => other != child && other.Name != w + "rPr") ||
+                    OoxXml.TrimXmlToken(child.Value) != "" ||
+                    child.Attributes().Count(attribute => !attribute.IsNamespaceDeclaration) != 3 ||
+                    OoxXml.TrimXmlToken((string?)child.Attribute(w + "relativeTo")) != "margin" ||
+                    OoxXml.TrimXmlToken((string?)child.Attribute(w + "alignment")) != "right" ||
+                    OoxXml.TrimXmlToken((string?)child.Attribute(w + "leader")) != "none")
+                    return null;
+                candidate = runIndex;
+            }
+            runIndex++;
+        }
+        return candidate;
     }
 
     private static DocxInlineDiagramFootprint? ReadInlineDiagramFootprint(XElement run)
