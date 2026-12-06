@@ -94,6 +94,8 @@ internal sealed record DocxPageSettings(
     internal DocxCounterFormat PageNumberFormat { get; init; }
     public DocxNoteReferenceSettings FootnoteReferenceSettings { get; init; } = DocxNoteReferenceSettings.Empty;
     public DocxNoteReferenceSettings EndnoteReferenceSettings { get; init; } = DocxNoteReferenceSettings.Empty;
+    // Zero follows the body grid. Null means the authored override was invalid.
+    internal int? FootnoteColumnCount { get; init; } = 0;
 
     public IReadOnlyDictionary<string, IReadOnlyList<DocxBodyElement>> HeaderBodyElementsByType { get; init; } =
         ReadOnlyDictionary<string, IReadOnlyList<DocxBodyElement>>.Empty;

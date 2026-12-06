@@ -495,6 +495,82 @@ internal static partial class DocxFootnotesTests
         }
     }
 
+    public static void DocxOrdinaryColumnChangeKeepsOutgoingFootnoteContinuation()
+    {
+        const string incoming = "New section owner";
+        const string referenceId = "37";
+        static string NoteMarker(int index) => "Spill-" + index.ToString("D2", CultureInfo.InvariantCulture);
+
+        foreach ((int? noteColumns, int lineCount) in new (int?, int)[] { (null, 60), (1, 60), (null, 1) })
+        {
+            DocxDocument document = ReadSectionNumberingFixture("footnote", (xml, _, parts) =>
+            {
+                XElement root = xml.Root!;
+                XElement body = root.Element(NoteWord + "body")!;
+                XElement incomingSection = new(body.Element(NoteWord + "sectPr")!);
+                incomingSection.Elements().Where(e => e.Name.LocalName is
+                    "headerReference" or "footerReference" or "footnotePr" or "cols").Remove();
+                incomingSection.SetElementValue(NoteWord + "type", string.Empty);
+                incomingSection.Element(NoteWord + "type")!.SetAttributeValue(NoteWord + "val", "nextPage");
+                XElement outgoingSection = new(incomingSection);
+                outgoingSection.Add(new XElement(NoteWord + "cols", new XAttribute(NoteWord + "num", "2"),
+                    new XAttribute(NoteWord + "space", "360")));
+                if (noteColumns is int count)
+                {
+                    XNamespace w15 = OoxNamespaces.Office2012WordNamespace;
+                    root.SetAttributeValue(XNamespace.Xmlns + "w15", w15.NamespaceName);
+                    root.SetAttributeValue(OoxNamespaces.MarkupCompatibilityNamespace + "Ignorable", "w15");
+                    outgoingSection.Add(new XElement(w15 + "footnoteColumns", new XAttribute(NoteWord + "val", count)));
+                }
+
+                body.ReplaceNodes(
+                    new XElement(NoteWord + "p", new XElement(NoteWord + "pPr", outgoingSection),
+                        new XElement(NoteWord + "r", new XElement(NoteWord + "t", "Outgoing reference")),
+                        new XElement(NoteWord + "r", new XElement(NoteWord + "footnoteReference",
+                            new XAttribute(NoteWord + "id", referenceId)))),
+                    new XElement(NoteWord + "p", new XElement(NoteWord + "r", new XElement(NoteWord + "t", incoming))),
+                    incomingSection);
+
+                XDocument footnotes = XDocument.Parse(parts["word/footnotes.xml"]);
+                XElement notes = footnotes.Root!;
+                notes.Elements().Where(e => e.Attribute(NoteWord + "type") is null).Remove();
+                notes.Add(new XElement(NoteWord + "footnote", new XAttribute(NoteWord + "id", referenceId),
+                    Enumerable.Range(1, lineCount).Select(index => new XElement(NoteWord + "p", new XElement(NoteWord + "r",
+                        new XElement(NoteWord + "t", NoteMarker(index)))))));
+                parts["word/footnotes.xml"] = footnotes.ToString();
+            }, OoxPdfDocxMarkupMode.Final);
+
+            int? savedNoteColumns = document.BodyElements.OfType<DocxSectionBreakElement>().Single().PageSettings.FootnoteColumnCount;
+            TestAssert.Equal(noteColumns.GetValueOrDefault(), savedNoteColumns!.Value);
+            DocxLayout layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, new DocxTests.FamilyWidthTextMeasurer(), default);
+            int incomingPage = layout.Pages.Select((page, index) => (page, index))
+                .Single(entry => entry.page.Items.OfType<DocxTextLineLayout>().Any(line => line.Text == incoming)).index;
+            var noteLines = layout.Pages.SelectMany((page, index) => page.PlacedRelatedStories
+                .Where(story => story.StoryLayout.Story.Id == referenceId)
+                .SelectMany(story => story.TextLines.Select(line => (PageIndex: index, line.Text)))).ToArray();
+            TestAssert.True(Enumerable.Range(1, lineCount).Select(NoteMarker).SequenceEqual(noteLines.Select(line => line.Text)),
+                "All outgoing note markers stay in complete source order.");
+            TestAssert.Equal(0, noteLines[0].PageIndex);
+            if (noteColumns is null && lineCount > 1)
+            {
+                int continuationPage = noteLines[^1].PageIndex;
+                TestAssert.True(continuationPage > 0 && continuationPage < incomingPage,
+                    "The final outgoing note line belongs to a continuation before the new section.");
+                TestAssert.Equal(0, layout.Pages[continuationPage].Items.Count);
+                TestAssert.Equal(2, layout.Pages[continuationPage].ColumnFrames.Count);
+                TestAssert.Equal(1, layout.Pages[incomingPage].ColumnFrames.Count);
+            }
+            else
+            {
+                TestAssert.Equal(1, incomingPage);
+                if (lineCount > 1)
+                    TestAssert.True(noteLines[^1].PageIndex >= incomingPage,
+                        "With an authored single note column the next section can start before the old note is drained.");
+            }
+        }
+    }
+
     public static void DocxSimpleSectionPaginationSeparatesPageBottomFootnotes()
     {
         foreach (string kind in new[] { "footnote", "endnote" })

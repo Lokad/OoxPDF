@@ -966,6 +966,8 @@ internal sealed partial class DocxReader
             GutterOnRight = ReadOnOff(sectionProperties?.Element(WordprocessingNamespace + "rtlGutter")) == true,
             PageNumberStart = pageNumberStart,
             PageNumberFormat = numberingFormat,
+            FootnoteColumnCount = sectionProperties?.Element(Office2012WordNamespace + "footnoteColumns") is { } noteColumns
+                ? ReadNonNegativeIntAttribute(noteColumns, WordprocessingNamespace + "val") : 0,
             FootnoteReferenceSettings = ReadNoteReferenceSettings(sectionProperties?.Element(WordprocessingNamespace + "footnotePr")),
             EndnoteReferenceSettings = ReadNoteReferenceSettings(sectionProperties?.Element(WordprocessingNamespace + "endnotePr"))
         };

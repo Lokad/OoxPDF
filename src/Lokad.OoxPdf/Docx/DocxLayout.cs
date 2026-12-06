@@ -1540,6 +1540,37 @@ internal sealed partial class DocxLayoutEngine
             }
         }
 
+        bool HasOutgoingFootnoteContinuation(int sectionEndIndex)
+        {
+            bool found = false;
+            foreach (InFlightRelatedStory note in inFlightNotes.Values)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (note.RemainingLineCount <= 0 || note.Location.Reference.Id is not { } id ||
+                    !placedStoryKeys.Contains((note.Location.Reference.Kind, id))) continue;
+                // The shared drain operates on all placed remainders. Do not
+                // transfer a different section's story to this page template.
+                if (note.PlacedLineCount == 0 || note.SourceBlockIndex < currentSectionStartIndex ||
+                    note.SourceBlockIndex >= sectionEndIndex) return false;
+                found = true;
+            }
+            return found;
+        }
+
+        bool ChangesFootnoteGridToSingleColumn(DocxEffectiveSectionSettings incoming)
+        {
+            DocxLayoutPage outgoing = pages[^1];
+            if (!ReferenceEquals(outgoing.SectionProperties, activeSectionSettings.SectionProperties) ||
+                outgoing.ColumnFrames.Count != 2 || outgoing.PageSettings.FootnoteColumnCount is not (0 or 2) ||
+                incoming.PageSettings.FootnoteColumnCount is not (0 or 1))
+            {
+                return false;
+            }
+
+            return ResolveSectionGeometry(document, incoming, reserveMarkupMargin, retuneReserveToPrintScale,
+                reservePrintScale, pages.Count + 1).ColumnFrames.Count == 1;
+        }
+
         void DrainRemainingInFlightFootnotes()
         {
             if (inFlightNotes.Count == 0 || pages.Count == 0)
@@ -2159,16 +2190,22 @@ internal sealed partial class DocxLayoutEngine
                      HasCurrentSectionFootnoteMarkers(elementIndex));
                 if (confirmContinuousForWarning && !startsNewPage)
                     admittedContinuousSectionBreaks++;
-                if (startsNewPage && HasPageContent())
+                bool finishedOutgoingPage = startsNewPage && HasPageContent();
+                if (finishedOutgoingPage)
                 {
                     FinishPage();
                 }
 
-                if (boundaryType is DocxSectionBreakType.OddPage or DocxSectionBreakType.EvenPage)
+                bool requiresParity = boundaryType is DocxSectionBreakType.OddPage or DocxSectionBreakType.EvenPage;
+                bool incompatibleFootnoteGrid = finishedOutgoingPage && following is not null &&
+                    boundaryType is null or DocxSectionBreakType.NextPage &&
+                    DocxSectionBreakTypeExtensions.FromValue(following.SectionProperties.BreakTypeValue) is null or DocxSectionBreakType.NextPage &&
+                    HasOutgoingFootnoteContinuation(elementIndex) && ChangesFootnoteGridToSingleColumn(following);
+                if (requiresParity || incompatibleFootnoteGrid)
                 {
                     // The outgoing references own their pending footnote
-                    // continuations. Admit those pages before deciding which
-                    // physical page can start the incoming parity section.
+                    // continuations. Admit those pages before binding the
+                    // incoming section and its physical page.
                     int beforeContinuations = pages.Count;
                     DrainRemainingInFlightFootnotes();
                     if (pages.Count != beforeContinuations)
@@ -2177,9 +2214,9 @@ internal sealed partial class DocxLayoutEngine
                         ApplyActiveColumnFrame();
                         currentPageFootnoteReserveHeight = FootnoteRemainderTotal();
                     }
-                    if (ShouldInsertParityBlankPage(boundaryType, ProjectCurrentPageNumber()))
-                        FinishPage(isSectionParityFiller: true);
                 }
+                if (requiresParity && ShouldInsertParityBlankPage(boundaryType, ProjectCurrentPageNumber()))
+                    FinishPage(isSectionParityFiller: true);
 
                 if (advanceSectionColumn)
                 {
