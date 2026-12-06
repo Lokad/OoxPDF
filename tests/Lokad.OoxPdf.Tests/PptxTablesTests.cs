@@ -515,7 +515,13 @@ internal static class PptxTablesTests
         var (ordinary, _) = Render(null, rowHeight: 48);
         TestAssert.Equal(ordinary.Content, taller.Content);
 
-        static (PdfPage Page, PptxTextFrameModelSnapshot Frame) Render(string? orientation, int rowHeight)
+        var (compressed, compressedFrame) = Render("wordArtVert", rowHeight: 6, pitch: 6, first: "I", second: "I");
+        var (compressedFallback, fallbackFrame) = Render(null, rowHeight: 6, pitch: 6, first: "I", second: "I");
+        TestAssert.Equal(fallbackFrame.FrameHeight, compressedFrame.FrameHeight);
+        TestAssert.Equal(compressedFallback.Content, compressed.Content);
+
+        static (PdfPage Page, PptxTextFrameModelSnapshot Frame) Render(
+            string? orientation, int rowHeight, int pitch = 24, string first = "v1", string second = "v2")
         {
             string orientationAttribute = orientation is null ? string.Empty : $"vert=\"{orientation}\"";
             using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
@@ -533,10 +539,10 @@ internal static class PptxTablesTests
                             <a:tbl><a:tblGrid><a:gridCol w="1524000"/></a:tblGrid>
                               <a:tr h="{{rowHeight * 12700}}"><a:tc>
                                 <a:txBody><a:bodyPr/><a:lstStyle/><a:p>
-                                  <a:pPr><a:lnSpc><a:spcPts val="2400"/></a:lnSpc></a:pPr>
-                                  <a:r><a:rPr sz="2000"><a:latin typeface="Arial"/></a:rPr><a:t>v1</a:t></a:r>
+                                  <a:pPr><a:lnSpc><a:spcPts val="{{pitch * 100}}"/></a:lnSpc></a:pPr>
+                                  <a:r><a:rPr sz="2000"><a:latin typeface="Arial"/></a:rPr><a:t>{{first}}</a:t></a:r>
                                   <a:br/>
-                                  <a:r><a:rPr sz="2000"><a:latin typeface="Arial"/></a:rPr><a:t>v2</a:t></a:r>
+                                  <a:r><a:rPr sz="2000"><a:latin typeface="Arial"/></a:rPr><a:t>{{second}}</a:t></a:r>
                                 </a:p></a:txBody>
                                 <a:tcPr marL="0" marR="0" marT="0" marB="0" {{orientationAttribute}}/>
                               </a:tc></a:tr>

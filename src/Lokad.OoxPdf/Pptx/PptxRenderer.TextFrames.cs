@@ -34,6 +34,8 @@ internal sealed partial class PptxRenderer
 
         var estimator = new TextAdvanceEstimator(context.FontResolver, context.CancellationToken);
         var flow = await BuildTextFlowFrameAsync(frame, context.Document, estimator).ConfigureAwait(false);
+        double baseline = ReadBaselineMetric(style.FontSize, style, estimator, frame.UseOfficeBaselineFloor, spacing).Value;
+        if (baseline <= 0d || baseline > height) return null;
         var runs = flow.Paragraphs[0].Runs;
         int glyphCount = 0;
         bool followsText = false;
@@ -55,6 +57,22 @@ internal sealed partial class PptxRenderer
                 double width = estimator.Measure(character.ToString(), style.FontSize, style.Typeface,
                     style.Bold, style.Italic, characterSpacing: 0d, kerningEnabled: false);
                 if (width <= 0d || width > advance) return null;
+
+                // Exact line spacing can be shorter than the painted font.
+                // Keep ordinary row sizing if the slot would clip its glyphs.
+                double above = style.FontSize * PdfFallbackFont.AscentEm;
+                double below = style.FontSize * PdfFallbackFont.DescentEm;
+                if (estimator.ResolveGlyphFont(style.Typeface, style.Bold, style.Italic, character) is { Font: { } font })
+                {
+                    if (font.UnitsPerEm == 0 || !font.TryGetGlyphBounds(font.MapCodePoint(character), out var bounds))
+                        return null;
+                    double scale = style.FontSize / font.UnitsPerEm;
+                    above = bounds.YMax * scale;
+                    below = -bounds.YMin * scale;
+                }
+                if (baseline - above < -PptxTextMetricRules.CoordinateTolerance ||
+                    baseline + below > height + PptxTextMetricRules.CoordinateTolerance)
+                    return null;
             }
             followsText = true;
         }
