@@ -766,7 +766,10 @@ internal sealed partial class DocxLayoutEngine
             IsSectionParityFiller = isSectionParityFiller
         };
 
-        void FinishPage(bool isSectionParityFiller = false, bool prepareNextPage = true)
+        DocxTwoColumnFootnotePlan? outgoingColumnNote = null;
+
+        void FinishPage(bool isSectionParityFiller = false, bool prepareNextPage = true,
+            (int SectionEnd, DocxEffectiveSectionSettings Incoming)? ordinarySectionStart = null)
         {
             OoxConversionBudget.Current?.AdmitDocxLayoutPages(pages.Count + 1);
             cancellationToken.ThrowIfCancellationRequested();
@@ -775,7 +778,7 @@ internal sealed partial class DocxLayoutEngine
             int flowPageNumber = isSectionParityFiller ? 0 : ++bodyFlowPageCount;
             pages.Add(CreatePageFrame(currentItems.ToArray(), flowPageNumber, projectedPageNumber, isSectionParityFiller));
             if (!isSectionParityFiller)
-                PlaceInFlightFootnotesOnCompletingPage(projectedPageNumber);
+                PlaceInFlightFootnotesOnCompletingPage(projectedPageNumber, ordinarySectionStart);
             if (completeFootnoteAdmission is not null)
                 foreach (var key in inFlightNotes.Where(note => note.Value.RemainingLineCount == 0).Select(note => note.Key).ToArray())
                     inFlightNotes.Remove(key);
@@ -1283,7 +1286,8 @@ internal sealed partial class DocxLayoutEngine
                 : Math.Max(currentPageFootnoteReserveHeight, Math.Max(0d, retainedReserve));
         }
 
-        void PlaceInFlightFootnotesOnCompletingPage(int projectedTemplatePageNumber)
+        void PlaceInFlightFootnotesOnCompletingPage(int projectedTemplatePageNumber,
+            (int SectionEnd, DocxEffectiveSectionSettings Incoming)? ordinarySectionStart)
         {
             if (inFlightNotes.Count == 0)
             {
@@ -1427,6 +1431,49 @@ internal sealed partial class DocxLayoutEngine
 
             DocxLayoutPage templatePage = pages[^1];
             int templatePageNumber = pages.Count;
+            if (ordinarySectionStart is { } boundary && continuedStories.Count == 0 &&
+                pageFootnoteStories is [var columnStory] && columnStory.Location.SourceBlockIndex >= currentSectionStartIndex &&
+                columnStory.Location.SourceBlockIndex < boundary.SectionEnd && columnStory.Location.Reference.Id is { } columnNoteId)
+            {
+                var columnKey = (DocxRelatedStoryKind.Footnote, columnNoteId);
+                if (inFlightNotes.TryGetValue(columnKey, out var flight) &&
+                    flight is { PlacedLineCount: 0, SeparatorPlaced: false } &&
+                    !inFlightNotes.Values.Any(n => !ReferenceEquals(n, flight) && n.RemainingLineCount > 0) &&
+                    CanMeasureTwoColumnFootnote(templatePage, document, paragraphSpacingScale) &&
+                    ChangesFootnoteGridToSingleColumn(boundary.Incoming))
+                {
+                    double width = templatePage.ColumnFrames[0].Width;
+                    var layouts = GetRelatedStoryLayouts(width);
+                    var narrow = layouts.FirstOrDefault(l => ReferenceEquals(l.Story, flight.StoryLayout.Story));
+                    if (narrow is not null)
+                    {
+                        var bound = BindRelatedStoryPage(narrow, width, templatePage.GetPageNumber(projectedTemplatePageNumber));
+                        var head = FindSpecialRelatedStoryLayout(layouts, DocxRelatedStoryKind.Footnote, DocxRelatedStoryType.Separator);
+                        var continuation = FindSpecialRelatedStoryLayout(layouts, DocxRelatedStoryKind.Footnote, DocxRelatedStoryType.ContinuationSeparator);
+                        var notice = FindPlainFootnoteContinuationNotice(layouts, document);
+                        double nextPageTop = Math.Min(templatePage.Height - templatePage.MarginTop,
+                            ResolveHeaderKeepOut(templatePage, templatePageNumber + 1, templatePageNumber + 1));
+                        if (head is not null && continuation is not null &&
+                            TryPlanTwoColumnFootnote(templatePage, new InFlightRelatedStory(bound, head, continuation,
+                                flight.SourceBlockIndex, flight.Location), notice, nextPageTop, separatorMeasurerForNotes,
+                                cancellationToken) is { } measured)
+                        {
+                            pages[^1] = templatePage with
+                            {
+                                PlacedRelatedStories = PlaceTwoColumnFootnote(templatePage, templatePageNumber - 1,
+                                    measured, separatorMeasurerForNotes, continuing: false)
+                            };
+                            measured.Owner.PlacedLineCount = measured.TailStart;
+                            measured.Owner.SeparatorPlaced = true;
+                            inFlightNotes[columnKey] = measured.Owner;
+                            placedStoryKeys.Add(columnKey);
+                            outgoingColumnNote = measured;
+                            return;
+                        }
+                    }
+                }
+            }
+
             var sharedBatch = new List<DocxReferencedRelatedStoryLayout>(continuedStories.Count + pageFootnoteStories.Count);
             sharedBatch.AddRange(continuedStories);
             sharedBatch.AddRange(pageFootnoteStories);
@@ -1590,6 +1637,21 @@ internal sealed partial class DocxLayoutEngine
             DocxLayoutPage tailPage = pages[^1];
             var tailPlacedStories = new List<DocxPlacedRelatedStoryLayout>();
             double tailCursorTop = 0d;
+            if (outgoingColumnNote is { } measured)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                MoveToRelatedStoryContinuationPage(pages, ref tailPageIndex, ref tailPage, ref tailPlacedStories,
+                    ref tailCursorTop, insertContinuationAfterActivePage: false, ResolveDrainHeaderKeepOut);
+                pages[tailPageIndex] = tailPage with
+                {
+                    PlacedRelatedStories = PlaceTwoColumnFootnote(tailPage, tailPageIndex, measured,
+                        separatorMeasurerForNotes, continuing: true)
+                };
+                measured.Owner.PlacedLineCount = measured.Owner.StoryLayout.TextLines.Count;
+                outgoingColumnNote = null;
+                return;
+            }
+
             var ownedTail = inFlightNotes.Values.Where(note => note.RemainingLineCount > 0 &&
                 note.Location.Reference.Id is { } id && placedStoryKeys.Contains((note.Location.Reference.Kind, id))).ToArray();
             if (tailPage.ColumnFrames.Count <= 1 && ownedTail.Length != 0 &&
@@ -2258,17 +2320,19 @@ internal sealed partial class DocxLayoutEngine
                 if (confirmContinuousForWarning && !startsNewPage)
                     admittedContinuousSectionBreaks++;
                 bool finishedOutgoingPage = startsNewPage && HasPageContent();
+                (int SectionEnd, DocxEffectiveSectionSettings Incoming)? ordinarySectionStart =
+                    finishedOutgoingPage && following is not null && boundaryType is null or DocxSectionBreakType.NextPage &&
+                    DocxSectionBreakTypeExtensions.FromValue(following.SectionProperties.BreakTypeValue) is null or DocxSectionBreakType.NextPage
+                        ? (elementIndex, following) : null;
                 if (finishedOutgoingPage)
                 {
-                    FinishPage();
+                    FinishPage(ordinarySectionStart: ordinarySectionStart);
                 }
 
                 bool requiresParity = boundaryType is DocxSectionBreakType.OddPage or DocxSectionBreakType.EvenPage;
-                bool incompatibleFootnoteGrid = finishedOutgoingPage && following is not null &&
-                    boundaryType is null or DocxSectionBreakType.NextPage &&
-                    DocxSectionBreakTypeExtensions.FromValue(following.SectionProperties.BreakTypeValue) is null or DocxSectionBreakType.NextPage &&
-                    HasOutgoingFootnoteContinuation(elementIndex) && ChangesFootnoteGridToSingleColumn(following);
-                if (requiresParity || incompatibleFootnoteGrid)
+                bool incompatibleFootnoteGrid = ordinarySectionStart is { } boundary &&
+                    HasOutgoingFootnoteContinuation(elementIndex) && ChangesFootnoteGridToSingleColumn(boundary.Incoming);
+                if (requiresParity || outgoingColumnNote is not null || incompatibleFootnoteGrid)
                 {
                     // The outgoing references own their pending footnote
                     // continuations. Admit those pages before binding the

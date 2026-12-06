@@ -575,6 +575,117 @@ internal static partial class DocxFootnotesTests
         }
     }
 
+    public static void DocxOutgoingTwoColumnFootnoteWrapsAndPaintsItsNotice()
+    {
+        const string referenceId = "37";
+        const string notice = "Continues on the next page.";
+        const string incoming = "New section owner";
+        static string NoteMarker(int index) => "Spill-" + index.ToString("D2", CultureInfo.InvariantCulture);
+
+        foreach ((bool single, bool hasNotice, int count) in new[] { (false, true, 22), (false, false, 22), (true, true, 22), (false, true, 4), (false, true, 60) })
+        {
+            DocxDocument document = ReadSectionNumberingFixture("footnote", (xml, settings, parts) =>
+            {
+                XElement root = xml.Root!;
+                XElement body = root.Element(NoteWord + "body")!;
+                XElement incomingSection = new(NoteWord + "sectPr",
+                    new XElement(NoteWord + "type", new XAttribute(NoteWord + "val", "nextPage")),
+                    new XElement(NoteWord + "pgSz", new XAttribute(NoteWord + "w", 8400), new XAttribute(NoteWord + "h", 6000)),
+                    new XElement(NoteWord + "pgMar", new[] { "left", "right", "top", "bottom" }
+                        .Select(edge => new XAttribute(NoteWord + edge, 720))));
+                XElement outgoing = new(incomingSection);
+                outgoing.Add(new XElement(NoteWord + "cols", new XAttribute(NoteWord + "num", "2"),
+                    new XAttribute(NoteWord + "space", "360")));
+                if (single)
+                {
+                    XNamespace w15 = OoxNamespaces.Office2012WordNamespace;
+                    root.SetAttributeValue(XNamespace.Xmlns + "w15", w15.NamespaceName);
+                    root.SetAttributeValue(OoxNamespaces.MarkupCompatibilityNamespace + "Ignorable", "w15");
+                    outgoing.Add(new XElement(w15 + "footnoteColumns", new XAttribute(NoteWord + "val", 1)));
+                }
+                body.ReplaceNodes(
+                    new XElement(NoteWord + "p", new XElement(NoteWord + "pPr", outgoing),
+                        new XElement(NoteWord + "r", new XElement(NoteWord + "t", "Outgoing reference")),
+                        new XElement(NoteWord + "r", new XElement(NoteWord + "footnoteReference",
+                            new XAttribute(NoteWord + "id", referenceId)))),
+                    new XElement(NoteWord + "p", new XElement(NoteWord + "r", new XElement(NoteWord + "t", incoming))),
+                    incomingSection);
+
+                XElement currentSettings = settings.Root!;
+                currentSettings.Elements(NoteWord + "compat").Remove();
+                currentSettings.Add(new XElement(NoteWord + "compat", new XElement(NoteWord + "compatSetting",
+                    new XAttribute(NoteWord + "name", "compatibilityMode"),
+                    new XAttribute(NoteWord + "uri", "http://schemas.microsoft.com/office/word"),
+                    new XAttribute(NoteWord + "val", 15))));
+                XDocument footnotes = XDocument.Parse(parts["word/footnotes.xml"]);
+                XElement notes = footnotes.Root!;
+                notes.Elements().Where(e => e.Attribute(NoteWord + "type") is null).Remove();
+                XElement TextParagraph(string text) => new(NoteWord + "p", new XElement(NoteWord + "pPr",
+                    new XElement(NoteWord + "spacing", new XAttribute(NoteWord + "after", "0"))),
+                    new XElement(NoteWord + "r", new XElement(NoteWord + "t", text)));
+                notes.Add(new XElement(NoteWord + "footnote", new XAttribute(NoteWord + "id", referenceId),
+                    Enumerable.Range(1, count).Select(i => TextParagraph(NoteMarker(i) + " Ordinary measured continuation payload."))));
+                if (hasNotice)
+                {
+                    const string noticeId = "91";
+                    notes.Add(new XElement(NoteWord + "footnote", new XAttribute(NoteWord + "id", noticeId),
+                        new XAttribute(NoteWord + "type", "continuationNotice"), TextParagraph(notice)));
+                    XElement? footnoteSettings = currentSettings.Element(NoteWord + "footnotePr");
+                    if (footnoteSettings is null)
+                    {
+                        footnoteSettings = new XElement(NoteWord + "footnotePr");
+                        currentSettings.Add(footnoteSettings);
+                    }
+                    footnoteSettings.Add(new XElement(NoteWord + "footnote", new XAttribute(NoteWord + "id", noticeId)));
+                }
+                parts["word/footnotes.xml"] = footnotes.ToString();
+            }, OoxPdfDocxMarkupMode.Final);
+
+            DocxLayout layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, new DocxTests.FamilyWidthTextMeasurer(), default);
+            var paragraphs = layout.Pages.SelectMany(p => p.PlacedRelatedStories)
+                .Where(s => s.StoryLayout.Story.Id == referenceId)
+                .SelectMany(s => s.TextLines).GroupBy(line => line.SourceParagraph).ToArray();
+            TestAssert.True(Enumerable.Range(1, count).Select(NoteMarker).SequenceEqual(paragraphs
+                .Select(p => p.First().Text.Split(' ')[0])), "Every source paragraph is painted once and in source order.");
+
+            DocxLayoutPage headPage = layout.Pages[0];
+            var head = headPage.PlacedRelatedStories.Where(story => story.StoryLayout.Story.Id == referenceId).ToArray();
+            var notices = headPage.PlacedRelatedStories.Where(story => story.StoryLayout.Story.Type == DocxRelatedStoryType.ContinuationNotice).ToArray();
+            if (single || count != 22)
+            {
+                TestAssert.Equal(1, head.Length);
+                TestAssert.Equal(0, notices.Length);
+                if (count == 4)
+                    TestAssert.True(layout.Pages[1].Items.OfType<DocxTextLineLayout>().Any(line => line.Text == incoming),
+                        "A non-spilling note leaves the next section on physical page two.");
+            }
+            else
+            {
+                DocxLayoutPage tailPage = layout.Pages[1];
+                var tail = tailPage.PlacedRelatedStories.Where(story => story.StoryLayout.Story.Id == referenceId).ToArray();
+                TestAssert.Equal(2, head.Length);
+                TestAssert.Equal(2, tail.Length);
+                TestAssert.Equal(0, tailPage.Items.Count);
+                TestAssert.True(layout.Pages[2].Items.OfType<DocxTextLineLayout>().Any(line => line.Text == incoming),
+                    "The outgoing two-track note finishes before the new section.");
+                TestAssert.True(paragraphs.All(paragraph => paragraph.Count() == 2),
+                    "Footnote paragraphs wrap to the measured track width.");
+                TestAssert.True(head[0].X < head[1].X && head.Select(s => s.X).SequenceEqual(tail.Select(s => s.X)),
+                    "Both pages retain the outgoing note axes.");
+                TestAssert.Equal(hasNotice ? 1 : 0, notices.Length);
+                if (hasNotice)
+                {
+                    var painted = notices.Single();
+                    TestAssert.Equal(notice, painted.TextLines.Single().Text);
+                    TestAssert.Equal(head[1].X, painted.X);
+                    TestAssert.True(painted.TextLines[0].BaselineY < head[1].TextLines[^1].BaselineY,
+                        "The notice follows the last line on the right track.");
+                }
+            }
+        }
+    }
+
     public static void DocxTerminalExplicitColumnsShareOnlyCompleteFootnoteHeads()
     {
         foreach (bool longRightNote in new[] { false, true })

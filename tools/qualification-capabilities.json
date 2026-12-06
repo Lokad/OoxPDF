@@ -20001,6 +20001,7 @@
   ],
   "docx-note-placement-work": [
     "=DocxOrdinaryColumnChangeKeepsOutgoingFootnoteContinuation",
+    "=DocxOutgoingTwoColumnFootnoteWrapsAndPaintsItsNotice",
     "=DocxTerminalExplicitColumnsShareOnlyCompleteFootnoteHeads",
     "=DocxParityStartsFollowInsertedEndnotePages",
     "=DocxParityStartsFollowInFlightFootnoteContinuations",

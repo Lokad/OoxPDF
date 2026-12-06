@@ -2403,21 +2403,24 @@ internal sealed partial class DocxLayoutEngine
         double topY,
         double storyTopOffset,
         double storyHeight,
-        double? separatorY)
+        double? separatorY,
+        DocxLayoutColumnFrame? column = null)
     {
         double clampedStoryTopOffset = Math.Max(0d, storyTopOffset);
         double clampedStoryHeight = Math.Min(
             Math.Max(0d, storyHeight),
             Math.Max(0d, storyLayout.ContentHeight - clampedStoryTopOffset));
         double deltaY = topY + clampedStoryTopOffset;
-        double storyWidthPoints = storyLayout.Story.Kind is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote
-            ? ResolvePageNoteTextWidth(page) : ResolvePageBodyWidth(page);
+        double storyX = column?.X ?? page.MarginLeft;
+        double storyWidthPoints = column?.Width ??
+            (storyLayout.Story.Kind is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote
+                ? ResolvePageNoteTextWidth(page) : ResolvePageBodyWidth(page));
 
         return new DocxPlacedRelatedStoryLayout(
             storyLayout,
             storyLayout.StoryIndex,
             sourceBlockIndex,
-            page.MarginLeft,
+            storyX,
             topY,
             storyWidthPoints,
             clampedStoryHeight,
@@ -2426,10 +2429,10 @@ internal sealed partial class DocxLayoutEngine
             separatorY,
             FootnoteSeparatorWidthPoints,
             FootnoteSeparatorThicknessPoints,
-            ShiftTextLines(storyLayout.TextLines, deltaY, page.MarginLeft),
-            ShiftInlineImages(storyLayout.InlineImages, deltaY, page.MarginLeft),
-            ShiftFloatingDrawings(storyLayout.FloatingDrawings, pageIndex, deltaY, page.MarginLeft),
-            ShiftTableRows(storyLayout.TableRows, deltaY, page.MarginLeft));
+            ShiftTextLines(storyLayout.TextLines, deltaY, storyX),
+            ShiftInlineImages(storyLayout.InlineImages, deltaY, storyX),
+            ShiftFloatingDrawings(storyLayout.FloatingDrawings, pageIndex, deltaY, storyX),
+            ShiftTableRows(storyLayout.TableRows, deltaY, storyX));
     }
 
     private static Dictionary<(DocxRelatedStoryKind Kind, string Id), DocxRelatedStoryLayout> CreateRelatedStoryLookup(IReadOnlyList<DocxRelatedStoryLayout> relatedStoryLayouts)
