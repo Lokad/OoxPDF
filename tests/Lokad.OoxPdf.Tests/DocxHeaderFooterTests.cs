@@ -845,8 +845,35 @@ internal static partial class DocxHeaderFooterTests
             displaced.Where(line => line.Text != "Body text")), "Both static stories keep their own origins.");
     }
 
-    private static (string Text, double X, double Y)[] ReadStaticStoryLines(string suffix, string pageMargins = "")
+    public static void DocxStaticHeaderAndFooterReportTextOutsideThePaper()
     {
+        const string margins =
+            """<w:pgMar w:top="-720" w:right="720" w:bottom="-720" w:left="720" w:header="180" w:footer="360"/>""";
+        const string warningId = "DOCX_CLIPPED_STATIC_STORY_TEXT";
+        var diagnostics = new List<OoxPdfDiagnostic>();
+        var fitting = ReadStaticStoryLines("fit", margins, diagnostics: diagnostics.Add);
+        TestAssert.True(fitting.Any(line => line.Text == "Footer fit"), "The ordinary footer must paint.");
+        TestAssert.True(diagnostics.All(item => item.Id != warningId), "Text on the sheet must not report clipping.");
+
+        foreach (bool footer in new[] { false, true })
+        {
+            diagnostics.Clear();
+            var overflowing = ReadStaticStoryLines("overflow", margins, diagnostics: diagnostics.Add,
+                headerRepeats: footer ? 1 : 96, footerRepeats: footer ? 96 : 1);
+            TestAssert.True(overflowing.Any(line => footer ? line.Text == "Footer overflow" && line.Y > 804d :
+                line.Text == "Header overflow" && line.Y < -12d), "Repeated story text must cross the paper edge.");
+            var warning = diagnostics.Single(item => item.Id == warningId);
+            TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+            TestAssert.Equal(1, warning.PageIndex);
+            TestAssert.Equal(footer ? "footer text" : "header text", warning.Feature);
+        }
+    }
+
+    private static (string Text, double X, double Y)[] ReadStaticStoryLines(string suffix, string pageMargins = "",
+        Action<OoxPdfDiagnostic>? diagnostics = null, int headerRepeats = 1, int footerRepeats = 1)
+    {
+        string header = string.Concat(Enumerable.Repeat($"<w:p><w:r><w:t>Header {suffix}</w:t></w:r></w:p>", headerRepeats));
+        string footer = string.Concat(Enumerable.Repeat($"<w:p><w:r><w:t>Footer {suffix}</w:t></w:r></w:p>", footerRepeats));
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = """
@@ -869,11 +896,11 @@ internal static partial class DocxHeaderFooterTests
                 """,
             ["word/header1.xml"] = $"""
                 <?xml version="1.0" encoding="UTF-8"?>
-                <w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Header {suffix}</w:t></w:r></w:p></w:hdr>
+                <w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{header}</w:hdr>
                 """,
             ["word/footer1.xml"] = $"""
                 <?xml version="1.0" encoding="UTF-8"?>
-                <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Footer {suffix}</w:t></w:r></w:p></w:ftr>
+                <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{footer}</w:ftr>
                 """,
             ["word/document.xml"] = $"""
                 <?xml version="1.0" encoding="UTF-8"?>
@@ -896,7 +923,7 @@ internal static partial class DocxHeaderFooterTests
         DocxDocument document = new DocxReader().Read(package, null, default, mode);
         var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
             OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
-        PdfPage page = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+        PdfPage page = renderer.RenderPagesAsync(document, diagnostics, default).ToBlockingEnumerable().Single();
         return ReadStaticStoryLines(page);
     }
 

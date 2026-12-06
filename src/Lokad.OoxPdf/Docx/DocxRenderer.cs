@@ -1650,7 +1650,8 @@ internal sealed partial class DocxRenderer
 
             IReadOnlyList<DocxLayoutItem> staticItems = EnumerateStaticLayoutItems(layoutPage, markupContext).ToArray();
             RenderLayoutItems(staticItems, graphics, pageImages, fontResources, markupContext, diagnosticSink,
-                pageNumber, layout.Pages.Count, cancellationToken, imageCache, ref imageIndex, navigation);
+                pageNumber, layout.Pages.Count, cancellationToken, imageCache, ref imageIndex, navigation,
+                checkStaticText: true);
             RenderLayoutItems(layoutPage.Items, graphics, pageImages, fontResources, markupContext, diagnosticSink,
                 pageNumber, layout.Pages.Count, cancellationToken, imageCache, ref imageIndex, navigation,
                 bodyPartName: document.MainPartName);
@@ -2678,13 +2679,29 @@ internal sealed partial class DocxRenderer
         ref int imageIndex,
         PictureNavigation navigation,
         RgbColor? background = null,
-        string? bodyPartName = null)
+        string? bodyPartName = null,
+        bool checkStaticText = false)
     {
         RenderParagraphBackgrounds(items, graphics, markupContext, cancellationToken);
         DocxTableRowLayout? nextRowGeometry = null;
         for (int i = 0; i < items.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (checkStaticText && diagnosticSink is not null && items[i] is DocxTextLineLayout staticLine &&
+                staticLine.Story is { Kind: DocxStoryKind.Header or DocxStoryKind.Footer } story)
+            {
+                var paper = navigation.Viewport;
+                if (RenderTextLine(staticLine, graphics, fontResources, markupContext, pageNumber, pageCount, cancellationToken,
+                    background, checkBelow: paper.Y, checkAbove: paper.Y + paper.Height))
+                {
+                    string feature = story.Kind == DocxStoryKind.Header ? "header text" : "footer text";
+                    diagnosticSink(new OoxPdfDiagnostic("DOCX_CLIPPED_STATIC_STORY_TEXT", OoxPdfSeverity.Warning,
+                        $"Some {feature} falls entirely outside the PDF page.",
+                        PageIndex: pageNumber.Physical, Feature: feature, Fallback: "Clipped"));
+                    checkStaticText = false;
+                }
+                continue;
+            }
             DocxTableRowLayout? previousRow = i > 0 ? items[i - 1] as DocxTableRowLayout : null;
             DocxTableRowLayout? nextRow = i + 1 < items.Count ? items[i + 1] as DocxTableRowLayout : null;
             RenderLayoutItem(items[i], previousRow, nextRow, ref nextRowGeometry, graphics, pageImages, fontResources, markupContext,

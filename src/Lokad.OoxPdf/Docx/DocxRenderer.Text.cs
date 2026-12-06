@@ -21,7 +21,8 @@ internal sealed partial class DocxRenderer
         DocxMarkupContext markupContext,
         CancellationToken cancellationToken,
         double? checkBelow,
-        TableTextClip? textClip)
+        TableTextClip? textClip,
+        double? checkAbove)
     {
         DocxTextRun style = segment.StyleRun;
         bool ShouldUseWordCompatibleRevisionDecorationProfile()
@@ -98,7 +99,9 @@ internal sealed partial class DocxRenderer
                 graphics);
         }
 
-        if (checkBelow is not { } edge || segment.IsTerminalLineSpace || segment.BaselineY >= edge)
+        bool above = checkAbove is { } upper && segment.BaselineY > upper;
+        if ((above ? checkAbove : checkBelow) is not { } edge ||
+            segment.IsTerminalLineSpace || !above && segment.BaselineY >= edge)
             return false;
 
         var embedded = resource.Embedded;
@@ -111,9 +114,11 @@ internal sealed partial class DocxRenderer
                 !face.TryGetGlyphBounds(glyph, out var bounds) ||
                 bounds.XMin >= bounds.XMax || bounds.YMin >= bounds.YMax)
                 continue;
-            double topEm = (double)bounds.YMax / face.UnitsPerEm;
+            double nearEdgeEm = (double)(above ? bounds.YMin : bounds.YMax) / face.UnitsPerEm;
+            double nearEdge = segment.BaselineY + nearEdgeEm * plan.PdfFontSize;
             // Both the baseline and the size are rounded in the PDF stream.
-            if (segment.BaselineY + topEm * plan.PdfFontSize + .001d * (1d + Math.Abs(topEm)) < edge)
+            double rounding = .001d * (1d + Math.Abs(nearEdgeEm));
+            if (above ? nearEdge - rounding > edge : nearEdge + rounding < edge)
                 return true;
         }
         return false;
@@ -611,7 +616,8 @@ internal sealed partial class DocxRenderer
         RgbColor? background = null,
         double? checkBelow = null,
         MathTableClip? mathClip = null,
-        TableTextClip? textClip = null)
+        TableTextClip? textClip = null,
+        double? checkAbove = null)
     {
         if (DocxInlineLineGeometry.IsNonPaintingSourceCarrier(line)) return false;
         background = ResolveParagraphBackground(line, background);
@@ -621,7 +627,7 @@ internal sealed partial class DocxRenderer
             return false;
         }
         RenderMarkupIndicators(line, graphics, fontResources, markupContext, pageNumber, pageCount, cancellationToken);
-        bool hasInkBelow = false;
+        bool hasInkOutside = false;
         foreach (DocxTextEmissionSegment segment in CreateTextEmissionSegments(
             line,
             fontResources,
@@ -633,10 +639,11 @@ internal sealed partial class DocxRenderer
             UsesWordCompatibleAllMarkupTextProfile(markupContext), cancellationToken, background))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (RenderTextEmissionSegment(segment, graphics, markupContext, cancellationToken, checkBelow, textClip))
+            if (RenderTextEmissionSegment(segment, graphics, markupContext, cancellationToken, checkBelow, textClip, checkAbove))
             {
-                hasInkBelow = true;
+                hasInkOutside = true;
                 checkBelow = null;
+                checkAbove = null;
             }
         }
         if (line.IsInlineMath && line.Math is { } inlineMath)
@@ -648,7 +655,7 @@ internal sealed partial class DocxRenderer
             PaintMath(placement.Math, line.X + placement.OffsetX, line.BaselineY, line.MathScale,
                 graphics, markupContext, cancellationToken, background, mathClip);
         }
-        return hasInkBelow;
+        return hasInkOutside;
     }
 
     private static void RenderMarkupIndicators(

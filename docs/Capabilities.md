@@ -113,6 +113,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 - At unit print scale in compatibility mode 15, eligible flow tables in
   footers center their top border on the row edge. The body reserves room
   for the part of the border above that edge.
+- `DOCX_CLIPPED_STATIC_STORY_TEXT` reports measured embedded header or footer
+  glyphs that fall wholly outside the sheet.
 - A plain `SECTIONPAGES` field at the end of a single-line header or footer
   can update when the section's physical page span is known and the new
   decimal total fits the same measured space in the existing font. Locked
