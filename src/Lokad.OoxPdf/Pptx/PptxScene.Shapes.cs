@@ -62,8 +62,16 @@ internal sealed partial class PptxSceneBuilder
             (fillReference.Reference is null ||
              fillReference.Style is { } style && style.Name != DrawingNamespace + "gradFill");
         XElement? explicitLine = shapeProperties?.Element(DrawingNamespace + "ln");
+        string? preset = OoxXml.ReadDrawingShapePreset(shapeProperties);
+        bool hasCustomGeometry = shapeProperties?.Element(DrawingNamespace + "custGeom") is not null;
+        bool noFill = shapeProperties?.Element(DrawingNamespace + "noFill") is not null;
+        // PowerPoint leaves these closed contours unstroked when the direct line is empty.
+        bool emptyClosedOutline = explicitLine is { HasAttributes: false, HasElements: false } &&
+            shape.Name == PresentationNamespace + "sp" && !hasCustomGeometry &&
+            (preset == "rect" && noFill || preset == "chevron" && fill.HasFill);
         PptxSceneLineStyle line = ReadShapeLine(explicitLine, theme, colorMap, lineReference,
-            widthSpecifiedByDefault: true, allowImplicitSolidFill: explicitLine is not null && !IsPlaceholder(shape));
+            widthSpecifiedByDefault: true,
+            allowImplicitSolidFill: explicitLine is not null && !IsPlaceholder(shape) && !emptyClosedOutline);
         var (effectOwner, effectReference) = ResolveDrawingEffectSource(shape, shapeProperties, theme);
         bool inheritsGradient = inheritedGroupFill?.Name == DrawingNamespace + "gradFill" &&
             shapeProperties?.Elements().Any(element => IsLocalFill(element) && element.Name != DrawingNamespace + "grpFill") != true;
@@ -71,11 +79,11 @@ internal sealed partial class PptxSceneBuilder
             ? ReadLinearGradient(inheritedGroupFill, theme, colorMap)
             : ReadLinearGradientFill(shapeProperties, theme, colorMap, fillReference, useDefaultGradientShade);
         return new PptxSceneShape(
-            OoxXml.ReadDrawingShapePreset(shapeProperties) ?? "rect",
+            preset ?? "rect",
             ReadPresetAdjustments(shapeProperties),
-            shapeProperties?.Element(DrawingNamespace + "custGeom") is not null,
+            hasCustomGeometry,
             ReadCustomGeometry(shapeProperties),
-            shapeProperties?.Element(DrawingNamespace + "noFill") is not null,
+            noFill,
             fill,
             gradient,
             ReadShapePatternFill(shapeProperties, theme, colorMap),

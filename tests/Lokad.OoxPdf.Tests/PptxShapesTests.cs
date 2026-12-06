@@ -1335,6 +1335,41 @@ internal static partial class PptxShapesTests
         }
     }
 
+    public static void PptxEmptyClosedShapeOutlineDoesNotPaint()
+    {
+        XNamespace presentation = OoxNamespaces.PresentationNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-06-explicit-arc-stealth.pptx"),
+            "F5E5A3EC71A9AA59AF0DE4B8AD6B15F18616AC7083A4B8F5A55C5D878AA021FB");
+        foreach (var (preset, fill) in new[]
+        {
+            ("rect", "<a:noFill/>"),
+            ("chevron", """<a:solidFill><a:srgbClr val="16618C"/></a:solidFill>""")
+        })
+        {
+            string absent = Render("");
+            TestAssert.Equal(absent, Render("<a:ln/>"));
+            TestAssert.True(Regex.IsMatch(Render("""<a:ln w="0"/>"""), @"(?m)^0 w$"),
+                "An explicitly authored hairline must still paint.");
+
+            string Render(string line)
+            {
+                var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+                PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
+                    slide.Root!.Element(presentation + "cSld")!.Element(presentation + "spTree")!
+                    .ReplaceNodes(XElement.Parse($$"""
+                        <p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                          <p:spPr>
+                            <a:xfrm><a:off x="1828800" y="914400"/><a:ext cx="3657600" cy="2286000"/></a:xfrm>
+                            <a:prstGeom prst="{{preset}}"><a:avLst/></a:prstGeom>{{fill}}{{line}}
+                          </p:spPr>
+                        </p:sp>
+                        """)));
+                using var input = TestFixtures.CreateZipPackage(parts);
+                return PptxTests.RenderSingleSlideContent(input).ReplaceLineEndings("\n");
+            }
+        }
+    }
+
     public static void PptxExplicitOutlineWithoutFillUsesMappedBackgroundColor()
     {
         XNamespace drawing = OoxNamespaces.DrawingNamespace;

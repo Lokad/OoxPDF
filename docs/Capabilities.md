@@ -161,7 +161,8 @@ painted shape and its link bounds.
   stays in slide coordinates when the object rotates or flips. Grouped shadow direction is approximate.
 - A direct non-placeholder outline without a style owner uses mapped `bg1`
   when its fill is omitted. A zero width paints a hairline. An omitted width
-  uses 0.75 points. An explicit no-fill suppresses the outline.
+  uses 0.75 points. An empty line on an unfilled rectangle or solid-filled
+  chevron leaves the contour unstroked. An explicit no-fill suppresses the outline.
 - In ordinary rectangular shapes, fitting WordArt stacks of Latin letters and
   digits paint upright from the authored left or right inset. Links follow the
   glyphs. The fitting stack pitch is approximate. Square wrapping can use
