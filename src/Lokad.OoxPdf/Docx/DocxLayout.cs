@@ -605,6 +605,7 @@ internal sealed partial class DocxLayoutEngine
             (Math.Abs(paragraphSpacingScale - 1d) < 0.000001d ||
              Math.Abs(paragraphSpacingScale - WordCompatibleAllMarkupParagraphSpacingScale) < 0.000001d);
         int currentSectionStartIndex = 0;
+        bool pendingContinuousTableStart = false;
         int sectionFirstPageNumber = 1;
         int pageSectionFirstPageNumber = 1;
         int bodyFlowPageCount = 0;
@@ -771,6 +772,14 @@ internal sealed partial class DocxLayoutEngine
             // charges once per final page and repagination never double-charges.
             OoxConversionBudget.Current?.ThrowIfLayoutPagesExceedBudget(pages.Count);
             if (!prepareNextPage) return;
+            if (pendingContinuousTableStart)
+            {
+                pendingContinuousTableStart = false;
+                // The outgoing page is published with its original stories.
+                // Rebind only if the first incoming table placed no row here.
+                if (!isSectionParityFiller && !currentItems.Any(item => item.GetSourceBlockIndex() >= currentSectionStartIndex))
+                    BindSectionPageStart(applyPageNumberStart: true);
+            }
             currentItems = [];
             paragraphBoxFrame = null;
             activeColumnIndex = 0;
@@ -1614,12 +1623,17 @@ internal sealed partial class DocxLayoutEngine
             FinishPage();
         }
 
-        void ApplySectionAfterBreak(DocxEffectiveSectionSettings section, bool applyPageNumberStart)
+        void BindSectionPageStart(bool applyPageNumberStart)
         {
             sectionFirstPageNumber = ProjectCurrentPageNumber();
-            if (applyPageNumberStart && section.PageSettings.PageNumberStart is { } start)
+            if (applyPageNumberStart && activeSectionSettings.PageSettings.PageNumberStart is { } start)
                 pageNumberOffset = start - sectionFirstPageNumber;
+        }
+
+        void ApplySectionAfterBreak(DocxEffectiveSectionSettings section, bool applyPageNumberStart)
+        {
             activeSectionSettings = section;
+            BindSectionPageStart(applyPageNumberStart);
             ResolveActiveSectionPage();
             activeColumnIndex = 0;
             ApplyActiveColumnFrame();
@@ -1969,7 +1983,12 @@ internal sealed partial class DocxLayoutEngine
                     // Keep the open page's frame and static story selection.
                     // New pages use the section now supplying body content.
                     activeSectionSettings = following;
-                    sectionFirstPageNumber = ProjectCurrentPageNumber();
+                    BindSectionPageStart(applyPageNumberStart: false);
+                    pendingContinuousTableStart = admitBoundary && continuous && !hasNormalNotes && !hasFloatingDrawings &&
+                        following.PageSettings is { TitlePage: true, PageNumberStart: not null } &&
+                        document.BodyElements[elementIndex + 1] is DocxTableElement
+                        { Table: { HasTextRelativeVerticalPosition: true, Revisions.Count: 0 } table } &&
+                        !table.Rows.Any(row => row.PageBreakBefore);
                 }
 
                 pendingSpacingAfter = 0d;
@@ -2102,6 +2121,7 @@ internal sealed partial class DocxLayoutEngine
                     resolveNoteFragments: noteAdmission is null ? null : (row, fragments) => noteAdmission.TryPlan(row, fragments,
                         NoteFrameBottom, cursorY, page.Height - page.MarginTop, cancellationToken),
                     resolveStaticContinuationCapacity: ResolveTableContinuationStaticCapacity(elementIndex, continuationNoteReserve));
+                pendingContinuousTableStart = false;
                 if (scaleBaselineOffsetTransitions &&
                     (completedPagesBeforeTable == pages.Count || projectsReviewTableFrames) && textMeasurer is not null)
                 {

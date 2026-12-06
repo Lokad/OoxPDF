@@ -33,6 +33,7 @@ internal sealed record DocxTable(
     public DocxTextAlignment Alignment { get; init; }
     public bool HasFloatingPosition { get; init; }
     public bool ReportsFloatingFlowFallback { get; init; }
+    public bool HasTextRelativeVerticalPosition { get; init; }
     public DocxPageTablePosition? PagePosition { get; init; }
 
     public double? ResolveCellSpacing(DocxTableRow row) => row.CellSpacingOverridePoints ?? CellSpacingPoints;

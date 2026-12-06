@@ -300,10 +300,12 @@ internal sealed partial class DocxReader
                         XElement? properties = element.Element(WordprocessingNamespace + "tblPr");
                         if (table.HasFloatingPosition && HasEffectiveTablePositionForFlowWarning(properties))
                         {
+                            var position = properties!.Element(WordprocessingNamespace + "tblpPr")!;
                             table = table with
                             {
                                 ReportsFloatingFlowFallback = true,
-                                PagePosition = ReadPageTablePosition(properties!.Element(WordprocessingNamespace + "tblpPr")!)
+                                HasTextRelativeVerticalPosition = ReadToken(position, "vertAnchor") == "text",
+                                PagePosition = ReadPageTablePosition(position)
                             };
                         }
                         elements.Add(DocxBodyElementFactory.CreateTable(table));

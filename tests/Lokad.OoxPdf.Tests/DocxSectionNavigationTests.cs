@@ -286,6 +286,65 @@ internal static class DocxSectionNavigationTests
         });
     }
 
+    public static void DocxContinuousSectionRestartsWhenItsFirstPositionedTableMoves()
+    {
+        foreach (var mode in Modes)
+        foreach (var (firstRowStays, hasLongRow) in new[] { (false, true), (true, false), (true, true) })
+        WithMutation("two-title", (parts, xml) =>
+        {
+            XElement body = xml.Root!.Element(W + "body")!;
+            XElement[] paragraphs = body.Elements(W + "p").ToArray();
+            XElement outgoing = paragraphs[0].Element(W + "pPr")!.Element(W + "sectPr")!;
+            XElement incoming = body.Element(W + "sectPr")!;
+            incoming.Element(W + "type")!.SetAttributeValue(W + "val", "continuous");
+            incoming.Element(W + "pgMar")!.AddAfterSelf(new XElement(W + "pgNumType", new XAttribute(W + "start", 1)));
+            AddFooter(parts, incoming, "default", "CONTINUOUS DEFAULT ", appendPage: true);
+            AddFooter(parts, incoming, "first", "CONTINUOUS FIRST ", appendPage: true);
+
+            for (int i = 1; i <= 51; i++)
+                paragraphs[0].AddBeforeSelf(ExactParagraph($"OUTGOING {i:00}"));
+            paragraphs[0].ReplaceWith(new XElement(W + "p", new XElement(W + "pPr", Spacing(), new XElement(outgoing))));
+            paragraphs[1].ReplaceWith(
+                new XElement(W + "tbl",
+                    new XElement(W + "tblPr", new XElement(W + "tblpPr",
+                        new XAttribute(W + "vertAnchor", "text"), new XAttribute(W + "tblpY", 1))),
+                    new XElement(W + "tblGrid", new XElement(W + "gridCol", new XAttribute(W + "w", 9000))),
+                    firstRowStays ? Row("FIRST INCOMING ROW", 400) : null,
+                    hasLongRow ? Row("TALL INCOMING ROW", 2000) : null),
+                ExactParagraph("AFTER TABLE", pageBreak: !hasLongRow),
+                ExactParagraph("INCOMING CONTINUATION", pageBreak: true));
+        }, path =>
+        {
+            PdfPage[] pages = Render(path, mode);
+            TestAssert.Equal(3, pages.Length);
+            string first = Text(pages[0]), second = Text(pages[1]), third = Text(pages[2]);
+            TestAssert.Contains("OUTGOING 51", first);
+            TestAssert.DoesNotContain("CONTINUOUS FIRST", first);
+            TestAssert.DoesNotContain("CONTINUOUS DEFAULT", first);
+            TestAssert.DoesNotContain("TALL INCOMING ROW", first);
+            if (firstRowStays) TestAssert.Contains("FIRST INCOMING ROW", first);
+            if (hasLongRow) TestAssert.Contains("TALL INCOMING ROW", second);
+            TestAssert.Contains("AFTER TABLE", second);
+            TestAssert.Contains("INCOMING CONTINUATION", third);
+            TestAssert.Contains(firstRowStays ? "CONTINUOUS DEFAULT 2" : "CONTINUOUS FIRST 1", second);
+            TestAssert.Contains(firstRowStays ? "CONTINUOUS DEFAULT 3" : "CONTINUOUS DEFAULT 2", third);
+        });
+
+        static XElement Spacing() => new(W + "spacing",
+            new XAttribute(W + "before", 0), new XAttribute(W + "after", 0),
+            new XAttribute(W + "line", 240), new XAttribute(W + "lineRule", "exact"));
+
+        static XElement ExactParagraph(string text, bool pageBreak = false) => new(W + "p",
+            new XElement(W + "pPr", pageBreak ? new XElement(W + "pageBreakBefore") : null, Spacing()),
+            new XElement(W + "r", new XElement(W + "t", text)));
+
+        static XElement Row(string text, int height) => new(W + "tr",
+            new XElement(W + "trPr", new XElement(W + "trHeight", new XAttribute(W + "val", height))),
+            new XElement(W + "tc", new XElement(W + "tcPr",
+                new XElement(W + "tcW", new XAttribute(W + "type", "dxa"), new XAttribute(W + "w", 9000))),
+                ExactParagraph(text)));
+    }
+
     public static void DocxDuplicateBookmarkUsesAuthoredOrderAndKeepsFirstRepeatedPlacement()
     {
         foreach (var mode in Modes)
@@ -2610,11 +2669,18 @@ internal static class DocxSectionNavigationTests
     private static XElement Paragraph(string text) => new(W+"p", new XElement(W+"r", new XElement(W+"t", text)));
     private static XElement Break() => new(W+"p", new XElement(W+"r", new XElement(W+"br", new XAttribute(W+"type", "page"))));
 
-    private static void AddFooter(Dictionary<string,byte[]> parts, XElement section, string type, string text)
+    private static void AddFooter(Dictionary<string,byte[]> parts, XElement section, string type, string text, bool appendPage = false)
     {
         string name = "footer-"+type;
         section.AddFirst(new XElement(W+"footerReference", new XAttribute(W+"type", type), new XAttribute(R+"id", name)));
-        AddStoryPart(parts, name, "footer", new XElement(W+"ftr", Paragraph(text)));
+        XElement paragraph = Paragraph(text);
+        if (appendPage)
+        {
+            paragraph.Descendants(W + "t").Single().SetAttributeValue(XNamespace.Xml + "space", "preserve");
+            paragraph.Add(new XElement(W + "fldSimple", new XAttribute(W + "instr", "PAGE"),
+                new XElement(W + "r", new XElement(W + "t", "99"))));
+        }
+        AddStoryPart(parts, name, "footer", new XElement(W+"ftr", paragraph));
     }
 
     private static void AddStoryPart(Dictionary<string, byte[]> parts, string name, string kind, XElement story)
