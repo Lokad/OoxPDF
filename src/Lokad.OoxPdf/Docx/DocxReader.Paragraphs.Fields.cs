@@ -52,10 +52,16 @@ internal sealed partial class DocxReader
     // A field can span projected paragraphs and generated page fragments.
     // A cell, nested story or intervening nonparagraph block ends that flow.
     private static ComplexFieldFlow ReadComplexFieldFlow(XElement owner, OoxPdfDocxMarkupMode markupMode,
-        CancellationToken token)
+        CancellationToken token, Action<XElement>? observeFieldDrawing = null)
     {
-        foreach (var cached in owner.Annotations<ComplexFieldFlow>())
-            if (cached.Mode == markupMode) return cached;
+        ComplexFieldFlow? cached = null;
+        foreach (var flow in owner.Annotations<ComplexFieldFlow>())
+        {
+            if (flow.Mode != markupMode) continue;
+            if (observeFieldDrawing is null) return flow;
+            cached = flow;
+            break;
+        }
 
         var fields = new List<DocxComplexFieldScanState>();
         var projections = new Dictionary<XElement, ComplexFieldProjection>();
@@ -69,7 +75,7 @@ internal sealed partial class DocxReader
         }
         FinishFlow();
         var result = new ComplexFieldFlow(markupMode, projections, unsupported);
-        owner.AddAnnotation(result);
+        if (cached is null) owner.AddAnnotation(result);
         return result;
 
         void FinishFlow()
@@ -94,6 +100,8 @@ internal sealed partial class DocxReader
                     foreach (XElement part in child.Elements())
                     {
                         token.ThrowIfCancellationRequested();
+                        if (observeFieldDrawing is not null && fields.Count != 0 && IsCachedFieldDrawing(part))
+                            observeFieldDrawing(part);
                         unsupported |= ProcessComplexFieldRunChild(part, fields, projections, markupMode, token);
                     }
                 }

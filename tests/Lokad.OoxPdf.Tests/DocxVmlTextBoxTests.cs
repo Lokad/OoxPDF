@@ -46,6 +46,79 @@ internal static class DocxVmlTextBoxTests
         });
     }
 
+    public static void DocxPositionedVmlTextBoxKeepsPictureAndParagraphsInItsOwnFrame()
+    {
+        const string frame = "position:absolute;margin-left:240pt;margin-top:220pt;width:240pt;height:100pt;" +
+            "mso-position-horizontal-relative:margin;mso-position-vertical-relative:margin;z-index:61";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var box = Box(new XElement(W + "p", Text("FIRST BOX LINE")),
+                new XElement(W + "p", Text("INNER BEFORE "), Picture(), Text(" INNER AFTER")),
+                new XElement(W + "p", Text("LAST BOX LINE")));
+            var shape = box.Descendants(V + "shape").Single();
+            shape.SetAttributeValue("style", frame);
+            shape.SetAttributeValue("filled", "f");
+            shape.SetAttributeValue("stroked", "f");
+            shape.SetAttributeValue("type", "#textbox");
+            var path = new XElement(V + "path");
+            box.Element(W + "pict")!.AddFirst(new XElement(V + "shapetype", new XAttribute("id", "textbox"),
+                new XAttribute(OoxNamespaces.OfficeVmlNamespace + "spt", "202"),
+                new XAttribute("coordsize", "21600,21600"), new XAttribute("path", "m,l,21600r21600,l21600,xe"), path));
+            shape.Element(V + "textbox")!.SetAttributeValue("inset", "0,0,0,0");
+            var paragraph = new XElement(W + "p", box, Text("BODY CAPTION"));
+
+            With(paragraph, mode, null, document =>
+            {
+                TestAssert.Equal("BODY CAPTION", Normalize(string.Concat(document.Paragraphs.Single().Runs.Select(run => run.Text))));
+                var drawing = document.FloatingDrawings.Single();
+                TestAssert.Equal(0, drawing.LayoutBlockIndex);
+                TestAssert.Equal(DocxFloatingWrapKind.None, drawing.WrapKind);
+                TestAssert.Equal("margin", drawing.EffectiveHorizontalRelativeFromValue);
+                TestAssert.Equal("margin", drawing.EffectiveVerticalRelativeFromValue);
+                TestAssert.Equal(3, drawing.TextBoxBodyElements.Count);
+                var geometry = mode == OoxPdfDocxMarkupMode.Final
+                    ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                    : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+                var page = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry)
+                    .RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+                string text = Normalize(DocxPageFootnoteNumberingTests.DecodeText(page));
+                TestAssert.Equal("BODY CAPTION FIRST BOX LINE INNER BEFORE INNER AFTER LAST BOX LINE", text);
+                var image = page.Images.Single();
+                var picture = DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+                    .Single(paint => paint.Block == $"/{image.ResourceName} Do").Transform;
+                TestAssert.True(picture.M31 > 240 && Math.Abs(picture.M11 - 12) < .001 && Math.Abs(picture.M22 - 12) < .001,
+                    "The picture retains its full inline extent inside the margin-positioned frame.");
+            });
+
+            path.SetAttributeValue("textboxrect", "5,5,100,100");
+            With(paragraph, mode, null, document =>
+            {
+                TestAssert.Equal(0, document.FloatingDrawings.Count);
+                TestAssert.Contains("FIRST BOX LINE", RenderText(document, mode));
+            });
+
+            path.SetAttributeValue("textboxrect", null);
+            var fieldResult = new XElement(W + "p", FieldChar("begin"), Instruction(" PAGE "), FieldChar("separate"),
+                Text("STORED"), new XElement(box), FieldChar("end"), Text(" BODY CAPTION"));
+            With(fieldResult, mode, null, document =>
+            {
+                TestAssert.Equal(0, document.FloatingDrawings.Count);
+                TestAssert.Contains("FIRST BOX LINE", RenderText(document, mode));
+            });
+
+            box.AddFirst(new XElement(W + "rPr", new XElement(W + "rStyle", new XAttribute(W + "val", "Hidden"))));
+            var styles = new XElement(W + "styles",
+                new XElement(W + "style", new XAttribute(W + "type", "character"), new XAttribute(W + "styleId", "Hidden"),
+                    new XElement(W + "rPr", new XElement(W + "vanish"))));
+            With(paragraph, mode, styles, document =>
+            {
+                TestAssert.Equal(0, document.FloatingDrawings.Count);
+                TestAssert.Equal("BODY CAPTION", RenderText(document, mode));
+            });
+        }
+    }
+
+
     public static void DocxVmlTextBoxesOwnInnerStylesWithoutLeakingToSiblings()
     {
         var paragraph = new XElement(W + "p", new XElement(W + "pPr", new XElement(W + "pStyle", new XAttribute(W + "val", "Outer"))),

@@ -691,7 +691,7 @@ internal sealed partial class DocxReader
         // Use the stored internal picture and its existing image-data crop.
         if (imageFile)
         {
-            XNamespace office = "urn:schemas-microsoft-com:office:office";
+            XNamespace office = OfficeVmlNamespace;
             if (element.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
                     attribute.Name != office + "spid" && attribute.Name != office + "title" &&
                     !(attribute.Name == office + "spt" && OoxXml.TrimXmlToken(attribute.Value) == "75") &&
@@ -813,7 +813,7 @@ internal sealed partial class DocxReader
         return true;
     }
 
-    private static bool TryParseVmlLengthPoints(string value, out double points)
+    private static bool TryParseVmlLengthPoints(string value, out double points, bool allowNonPositive = false)
     {
         points = 0d;
         string trimmed = value.Trim().ToLowerInvariant();
@@ -843,8 +843,8 @@ internal sealed partial class DocxReader
             "mm" => numeric * 72d / 25.4d,
             "pc" => numeric * 12d,
             "px" => numeric * 0.75d,
-            _ => 0d
+            _ => double.NaN
         };
-        return points > 0d;
+        return double.IsFinite(points) && (allowNonPositive || points > 0d);
     }
 }

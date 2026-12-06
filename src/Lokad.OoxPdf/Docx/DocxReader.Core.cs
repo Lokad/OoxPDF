@@ -24,6 +24,7 @@ internal sealed partial class DocxReader
         IMemoryReservation? modelStorage = OoxMemory.ReserveModel(document, cancellationToken);
         DocxDocument? result = null;
         List<XElement>? taggedDrawingOwners = null;
+        List<PositionedVmlTextBoxProjection>? positionedVmlTextBoxes = null;
         XElement? bookmarkPrecedenceOwner = null;
         try
         {
@@ -60,6 +61,7 @@ internal sealed partial class DocxReader
                 out string? themePartName, cancellationToken, modelStorage: modelStorage);
             var runThemeColors = ReadRunThemeColors(theme, settings, cancellationToken);
             DocxStyleSet styles = LoadStyles(package, documentPart.Name, runThemeColors, cancellationToken, modelStorage);
+            ProjectPositionedVmlTextBoxes(document, styles, revisionFilteringMarkupMode, cancellationToken, ref positionedVmlTextBoxes);
             int deferredContinuousSectionBreaks = EmitUnsupportedFeatureDiagnostics(package, document, documentPart.Name, relationships, styles, markupContext,
                 revisionFilteringMarkupMode, equationSourceCount, featureSink, warnedMustUnderstandParts, cancellationToken,
                 supportsPageHeaderWrap: documentSettings.CompatibilityMode == 15, deferredHeaderMarginTabs: deferredHeaderMarginTabs);
@@ -224,6 +226,8 @@ internal sealed partial class DocxReader
         finally
         {
             ClearParagraphDrawingOwners(taggedDrawingOwners);
+            if (positionedVmlTextBoxes is not null)
+                foreach (var projection in positionedVmlTextBoxes) projection.Restore();
             bookmarkPrecedenceOwner?.RemoveAnnotations<DocxSourceXml.BookmarkPrecedence>();
             if (result is null) modelStorage?.Dispose();
             else if (modelStorage is not null) OoxMemory.Resize(modelStorage, modelStorage.Bytes / 2);
