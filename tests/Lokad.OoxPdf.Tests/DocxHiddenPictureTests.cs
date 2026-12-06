@@ -47,6 +47,73 @@ internal static class DocxHiddenPictureTests
         }
     }
 
+    public static void DocxHiddenFloatingPicturesKeepVisibleSiblingAndFlow()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (string story in new[] { "body", "header" })
+        {
+            var removed = RenderVariant(story, mode, hidden: null);
+            foreach (string hidden in new[] { "1", "true" })
+            {
+                var page = RenderVariant(story, mode, hidden);
+                TestAssert.Equal(removed.Content, page.Content);
+                TestAssert.Contains("After picture", DocxPageFootnoteNumberingTests.DecodeText(page));
+            }
+
+            var shown = RenderVariant(story, mode, "0");
+            TestAssert.Equal(1, CountImagePaints(removed));
+            TestAssert.Equal(2, CountImagePaints(shown));
+        }
+
+        static int CountImagePaints(PdfPage page) => DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+            .Count(frame => frame.Block.EndsWith(" Do", StringComparison.Ordinal));
+
+        static PdfPage RenderVariant(string story, OoxPdfDocxMarkupMode mode, string? hidden)
+        {
+            var parts = Parts();
+            var document = Xml(parts, "word/document.xml");
+            var picture = PictureRun(document);
+            var drawing = new XElement(picture.Element(W + "drawing")!);
+            var anchor = drawing.Element(WP + "inline")!;
+            anchor.Name = WP + "anchor";
+            anchor.SetAttributeValue("behindDoc", "1");
+            anchor.AddFirst(
+                new XElement(WP + "positionH", new XAttribute("relativeFrom", "page"),
+                    new XElement(WP + "posOffset", 3048000)),
+                new XElement(WP + "positionV", new XAttribute("relativeFrom", "page"),
+                    new XElement(WP + "posOffset", 1524000)));
+            anchor.Element(WP + "docPr")!.SetAttributeValue("id", "104");
+            anchor.Element(WP + "docPr")!.SetAttributeValue("hidden", hidden);
+            var anchorRun = new XElement(W + "r", hidden is null ? null : drawing);
+            if (story == "body")
+            {
+                picture.AddAfterSelf(anchorRun);
+            }
+            else
+            {
+                var relationships = Xml(parts, "word/_rels/document.xml.rels");
+                Put(parts, "word/headerPicture.xml", new XDocument(new XElement(W + "hdr",
+                    new XElement(W + "p", anchorRun))));
+                Put(parts, "word/_rels/headerPicture.xml.rels", new XDocument(new XElement(relationships.Root!)));
+                relationships.Root!.Add(new XElement(PR + "Relationship", new XAttribute("Id", "pictureHeader"),
+                    new XAttribute("Type", R.NamespaceName + "/header"), new XAttribute("Target", "headerPicture.xml")));
+                Put(parts, "word/_rels/document.xml.rels", relationships);
+                document.Descendants(W + "sectPr").Single().AddFirst(new XElement(W + "headerReference",
+                    new XAttribute(W + "type", "default"), new XAttribute(R + "id", "pictureHeader")));
+                var types = Xml(parts, "[Content_Types].xml");
+                types.Root!.Add(new XElement(types.Root.Name.Namespace + "Override",
+                    new XAttribute("PartName", "/word/headerPicture.xml"),
+                    new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml")));
+                Put(parts, "[Content_Types].xml", types);
+            }
+            Put(parts, "word/document.xml", document);
+            using var stream = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(stream, default);
+            var parsed = new DocxReader().Read(package, null, default, markupMode: mode);
+            return Render(parsed, mode).Single();
+        }
+    }
+
     public static void DocxHiddenPicturesUseInheritedStylesAndExplicitFalse()
     {
         foreach (string owner in new[] { "direct", "character", "paragraph", "defaults" })

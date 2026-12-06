@@ -82,7 +82,8 @@ internal sealed partial class DocxReader
             foreach (XElement symbol in probeDocument.Descendants(WordprocessingNamespace + "sym"))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (symbol.Parent?.Name == WordprocessingNamespace + "r" && !TryReadSymbol(symbol, out _, out _))
+                if (symbol.Parent?.Name == WordprocessingNamespace + "r" &&
+                    !IsHiddenFloatingDrawingPayload(symbol) && !TryReadSymbol(symbol, out _, out _))
                 {
                     Emit("DOCX_UNSUPPORTED_SYMBOL", "malformed or nonprinting symbol payload", probePartName, "Replacement character");
                     break;
@@ -154,7 +155,7 @@ internal sealed partial class DocxReader
                 Emit("DOCX_UNSUPPORTED_CHART", "chart drawing payload", probePartName, "Ignored");
             }
             cancellationToken.ThrowIfCancellationRequested();
-            if (probeDocument.Descendants().Any(element => element.Name.Namespace == DiagramNamespace && !IsInDrawingExtension(element)))
+            if (probeDocument.Descendants().Any(element => element.Name.Namespace == DiagramNamespace && IsVisibleDrawingPayload(element)))
             {
                 Emit("DOCX_UNSUPPORTED_SMARTART", "SmartArt diagram payload", probePartName, "Ignored");
             }
@@ -480,7 +481,7 @@ internal sealed partial class DocxReader
         foreach (XElement element in document.Descendants().Where(element => element.Name.Namespace == VmlNamespace))
         {
             token.ThrowIfCancellationRequested();
-            if (!IsInDrawingExtension(element) && !IsSupportedVmlElement(element, package, relationships))
+            if (IsVisibleDrawingPayload(element) && !IsSupportedVmlElement(element, package, relationships))
             {
                 return true;
             }

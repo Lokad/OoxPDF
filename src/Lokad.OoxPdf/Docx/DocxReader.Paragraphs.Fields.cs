@@ -35,7 +35,8 @@ internal sealed partial class DocxReader
         foreach (XElement marker in document.Descendants())
         {
             token.ThrowIfCancellationRequested();
-            if (!IsComplexFieldMarkupElement(marker) || IsInsideExcludedRevisionContainer(marker, markupMode)) continue;
+            if (!IsComplexFieldMarkupElement(marker) || IsHiddenFloatingDrawingPayload(marker) ||
+                IsInsideExcludedRevisionContainer(marker, markupMode)) continue;
             if (marker.Parent?.Name != WordprocessingNamespace + "r") return true;
             XElement? container = marker.Parent.Parent;
             while (container is not null && IsVisibleRunContainer(container, markupMode))

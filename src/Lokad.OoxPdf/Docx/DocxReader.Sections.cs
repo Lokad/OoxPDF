@@ -301,7 +301,7 @@ internal sealed partial class DocxReader
             {
                 token.ThrowIfCancellationRequested();
                 if ((source.Name == WordprocessingDrawingNamespace + "inline" || IsVmlImageOwner(source)) &&
-                    !IsInDrawingExtension(source))
+                    IsVisibleDrawingPayload(source))
                     positions[source] = (textOffset, order++);
                 else if (source.Name == WordprocessingDrawingNamespace + "anchor" &&
                     ReferenceEquals(source.Parent, child) && child.Name == WordprocessingNamespace + "drawing" &&
@@ -559,7 +559,7 @@ internal sealed partial class DocxReader
         foreach (XElement element in candidates)
         {
             token.ThrowIfCancellationRequested();
-            if (!IsInDrawingExtension(element) &&
+            if (IsVisibleDrawingPayload(element) &&
                 ReferenceEquals(element.Ancestors(WordprocessingNamespace + "r").FirstOrDefault(), run))
                 yield return element;
         }
@@ -579,6 +579,14 @@ internal sealed partial class DocxReader
     // recognized extension, such as the selected blip's SVG, has its own reader.
     private static bool IsInDrawingExtension(XElement element) => element.Ancestors(DrawingNamespace + "extLst").Any();
 
+    private static bool IsHiddenFloatingDrawingPayload(XElement element) =>
+        element.AncestorsAndSelf(WordprocessingDrawingNamespace + "anchor").Any(anchor =>
+            OoxXml.TrimXmlToken((string?)anchor.Element(WordprocessingDrawingNamespace + "docPr")?.Attribute("hidden"))
+                is "1" or "true");
+
+    private static bool IsVisibleDrawingPayload(XElement element) =>
+        !IsInDrawingExtension(element) && !IsHiddenFloatingDrawingPayload(element);
+
     private static IEnumerable<XElement> EnumerateDrawingPayload(XContainer source, XName name, CancellationToken token,
         Func<XElement, bool>? includeAdditionalOwner = null)
     {
@@ -586,7 +594,7 @@ internal sealed partial class DocxReader
         foreach (XElement element in candidates)
         {
             token.ThrowIfCancellationRequested();
-            if ((element.Name == name || includeAdditionalOwner?.Invoke(element) == true) && !IsInDrawingExtension(element))
+            if ((element.Name == name || includeAdditionalOwner?.Invoke(element) == true) && IsVisibleDrawingPayload(element))
                 yield return element;
         }
     }

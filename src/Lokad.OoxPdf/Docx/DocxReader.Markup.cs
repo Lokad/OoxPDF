@@ -24,6 +24,9 @@ internal sealed partial class DocxReader
         {
             token.ThrowIfCancellationRequested();
             bool display = element.Name == MathNamespace + "oMathPara";
+            if (!display && element.Name != MathNamespace + "oMath" && !IsDisplayMathRun(element) ||
+                IsHiddenFloatingDrawingPayload(element))
+                continue;
             if (display)
             {
                 hasSource = hasDisplaySource = true;
@@ -31,7 +34,6 @@ internal sealed partial class DocxReader
                 // when they project only paragraph companions.
                 if (element.Descendants().Any(child => child.Name == MathNamespace + "oMath" || IsDisplayMathRun(child))) continue;
             }
-            else if (element.Name != MathNamespace + "oMath" && !IsDisplayMathRun(element)) continue;
 
             bool included = true;
             bool retainsDeletedStructure = true;

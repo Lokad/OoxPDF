@@ -1417,6 +1417,15 @@ internal sealed partial class DocxReader
             foreach (XElement child in run.Elements())
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (child.Name == WordprocessingNamespace + "drawing" &&
+                    child.Element(WordprocessingDrawingNamespace + "anchor") is { } hiddenAnchor &&
+                    IsHiddenFloatingDrawingPayload(hiddenAnchor) &&
+                    !child.Elements().Any(element => element != hiddenAnchor))
+                {
+                    childIndex++;
+                    continue;
+                }
+
                 bool fieldPicture = fieldPictureChildren?.Contains(child) == true;
                 if (fieldPicture) RecordComplexFieldResult();
                 DocxComplexFieldState? field = CurrentComplexField();

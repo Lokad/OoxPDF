@@ -389,7 +389,7 @@ internal sealed partial class DocxReader
             }
 
             // Ordinals belong to the authored source, including hidden siblings.
-            paragraphIndexes ??= IndexSources(EnumerateDrawingPayload(source, WordprocessingNamespace + "p", cancellationToken));
+            paragraphIndexes ??= IndexSources(source.Descendants(WordprocessingNamespace + "p"));
             blockIndexes ??= IndexSources(sourceBlocks);
             int? paragraphIndex = FindSourceAncestorIndex(anchor, paragraphIndexes);
             int? sourceBlockIndex = FindSourceAncestorIndex(anchor, blockIndexes);
@@ -421,7 +421,7 @@ internal sealed partial class DocxReader
             foreach (XElement element in elements)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                indexes.Add(element, indexes.Count);
+                if (!IsInDrawingExtension(element)) indexes.Add(element, indexes.Count);
             }
             return indexes;
         }
@@ -471,9 +471,10 @@ internal sealed partial class DocxReader
     }
 
     private static bool RecordsDrawingSourcePosition(XElement anchor) =>
-        DocxFloatingDrawing.IsTextRelativeReference(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionH")), horizontal: true) ||
-        DocxFloatingDrawing.IsTextRelativeReference(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionV")), horizontal: false) ||
-        IsBoundaryBodyRectangularPicture(anchor);
+        IsVisibleDrawingPayload(anchor) &&
+        (DocxFloatingDrawing.IsTextRelativeReference(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionH")), horizontal: true) ||
+         DocxFloatingDrawing.IsTextRelativeReference(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionV")), horizontal: false) ||
+         IsBoundaryBodyRectangularPicture(anchor));
 
     // Paragraph-relative rectangular pictures at a direct body boundary retain
     // source ownership for page admission and measured continuation.
