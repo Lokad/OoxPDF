@@ -85,17 +85,42 @@ internal static partial class DocxInlineCompositionTests
                     "The visible or empty joined item's 24pt after-spacing survives the consumed mark.");
             }
 
-            HiddenMarkInk[] Render(bool hiddenMark) => RenderHiddenParagraphMarkProbe(mode,
-                [
-                    HiddenMarkParagraph("Alpha", 1, hiddenMark: hiddenMark),
-                    HiddenMarkParagraph("Omega", 1, alignment: "center", after: 480),
-                    HiddenMarkParagraph("Beta", 1), HiddenMarkParagraph("Gamma", 1),
-                    HiddenMarkParagraph("Second list:"),
-                    HiddenMarkParagraph("Delta", 2, hiddenMark: hiddenMark),
-                    HiddenMarkParagraph("", 2, alignment: "center", after: 480),
-                    HiddenMarkParagraph("Beta", 2), HiddenMarkParagraph("Gamma", 2)
-                ],
-                [HiddenMarkAbstractList(0, [(1, "%1.")], 720, 360), HiddenMarkList(1, 0), HiddenMarkList(2, 0, restart: 1)]);
+            foreach (string wrapper in new[] { "customXml", "sdt" })
+                TestAssert.True(hidden.SequenceEqual(Render(hiddenMark: true, wrapper)),
+                    $"The body paragraph pair retains its labels and positions inside {wrapper} in {mode}.");
+
+            var separateControls = Render(hiddenMark: true, "sdt", separateControls: true);
+            TestAssert.True(NumberLabels(separateControls, ["1.", "2.", "3.", "4."]).SequenceEqual(["1.", "2.", "3.", "4.", "1.", "3.", "4."]) &&
+                FindWord(separateControls, "Alpha") == separateAlpha && FindWord(separateControls, "Omega") == separateOmega,
+                "Separate controls keep their own paragraph marks and retain the following list.");
+
+            HiddenMarkInk[] Render(bool hiddenMark, string? wrapper = null, bool separateControls = false)
+            {
+                XElement first = HiddenMarkParagraph("Alpha", 1, hiddenMark: hiddenMark);
+                XElement second = HiddenMarkParagraph("Omega", 1, alignment: "center", after: 480);
+                XNamespace w = HiddenMarkWord;
+                XElement[] leading = (wrapper, separateControls) switch
+                {
+                    ("customXml", _) => [new XElement(w + "customXml", new XAttribute(w + "element", "HiddenMarkProbe"), first, second)],
+                    ("sdt", true) => [RichText(801, first), RichText(802, second)],
+                    ("sdt", false) => [RichText(801, first, second)],
+                    _ => [first, second]
+                };
+                return RenderHiddenParagraphMarkProbe(mode,
+                    [
+                        .. leading,
+                        HiddenMarkParagraph("Beta", 1), HiddenMarkParagraph("Gamma", 1),
+                        HiddenMarkParagraph("Second list:"),
+                        HiddenMarkParagraph("Delta", 2, hiddenMark: hiddenMark),
+                        HiddenMarkParagraph("", 2, alignment: "center", after: 480),
+                        HiddenMarkParagraph("Beta", 2), HiddenMarkParagraph("Gamma", 2)
+                    ],
+                    [HiddenMarkAbstractList(0, [(1, "%1.")], 720, 360), HiddenMarkList(1, 0), HiddenMarkList(2, 0, restart: 1)]);
+
+                XElement RichText(int id, params XElement[] paragraphs) => new(w + "sdt",
+                    new XElement(w + "sdtPr", new XElement(w + "id", new XAttribute(w + "val", id)), new XElement(w + "richText")),
+                    new XElement(w + "sdtContent", paragraphs));
+            }
         }
     }
 

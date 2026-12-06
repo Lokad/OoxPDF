@@ -492,7 +492,7 @@ internal sealed partial class DocxReader
 
     private static bool CanComposeBodyParagraphMark(XElement source, XElement? properties, DocxParagraph paragraph, CancellationToken token)
     {
-        if (source.Parent?.Name != WordprocessingNamespace + "body" ||
+        if (DocxSourceXml.FindInlineSourceOwner(source, token)?.Name != WordprocessingNamespace + "body" ||
             properties?.Element(WordprocessingNamespace + "sectPr") is not null ||
             properties?.Element(WordprocessingNamespace + "framePr") is not null ||
             properties?.Element(WordprocessingNamespace + "pBdr") is not null ||
