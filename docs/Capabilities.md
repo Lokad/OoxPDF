@@ -135,7 +135,9 @@ nested nonuniform groups remains approximate.
   uses 0.75 points. An explicit no-fill suppresses the outline.
 - In ordinary rectangular shapes, fitting WordArt stacks of Latin letters and
   digits paint upright from the authored left or right inset. Links follow the
-  glyphs. Stack pitch is approximate. Wrapped and cropped stacks use fallback
+  glyphs. The fitting stack pitch is approximate. Square wrapping can use
+  upright columns with measured font cells for unbroken Latin letters and
+  digits that fit on the slide. Spaced, mixed and cropped stacks use fallback
   placement.
 - Fitting Latin letters and digits in Mongolian writing mode start at the
   physical left and top insets of a simple shape. Wrapped Latin text can use

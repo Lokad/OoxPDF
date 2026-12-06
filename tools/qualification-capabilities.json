@@ -19303,6 +19303,7 @@
   ],
   "pptx-typography-oracle-portability": [
     "PptxFittingStackedWordArtKeepsUprightGlyphsAtTheAuthoredEdge",
+    "PptxWrappedStackedWordArtUsesFaceCellsInBothDirections",
     "PptxFittingMongolianLatinTextStartsAtItsLeftAndTopInsets",
     "PptxWrappedVerticalLatinKeepsVisibleWordsTogetherAndPreservesBreakSpaces",
     "PptxFittingEastAsianLatinUsesPhysicalVerticalInsets",

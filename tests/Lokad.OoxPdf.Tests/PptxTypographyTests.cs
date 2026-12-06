@@ -463,6 +463,64 @@ internal static class PptxTypographyTests
             "The link hit area follows each painted glyph.");
     }
 
+    public static void PptxWrappedStackedWordArtUsesFaceCellsInBothDirections()
+    {
+        const string label = "Wxyzabcdefghijklmnop";
+        const string fittingLabel = "Wxyz";
+        const string square = """lIns="0" rIns="0" tIns="0" bIns="0" wrap="square" """;
+        const string noWrap = """lIns="0" rIns="0" tIns="0" bIns="0" wrap="none" """;
+        const int shapeWidth = 220 * 12_700;
+        // T11's Arial cell is 23.46pt in a 240pt frame. Keep the independent
+        // ten-cell threshold with the pinned DejaVu Sans file (24.4453125pt).
+        const int shapeHeight = 245 * 12_700;
+        const double cellSide = 24.4453125;
+        const double cellBaselineOffset = cellSide - 483d / 2048d * 18d;
+        string runs = VerticalProbeRun(label);
+        string firstRun = VerticalProbeRun(label[..9]);
+        PdfPage leftPage = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, square, runs);
+        PdfPage rightPage = RenderVerticalTextProbe("wordArtVertRtl", shapeWidth, shapeHeight, square, runs);
+        PdfPage linkedPage = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, square,
+            firstRun + VerticalProbeRun(label[9..], link: true));
+        TestAssert.Equal(leftPage.Content, RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, square,
+            firstRun + VerticalProbeRun(label[9..])).Content);
+
+        var left = PortableRenderingTests.ReadPaintedSourceLabel(leftPage, label);
+        var right = PortableRenderingTests.ReadPaintedSourceLabel(rightPage, label);
+        var linked = PortableRenderingTests.ReadPaintedSourceLabel(linkedPage, label);
+        TestAssert.Equal(label.Length, left.Count);
+        TestAssert.Equal(label.Length, right.Count);
+        for (int i = 0; i < label.Length; ++i)
+        {
+            int column = i / 10;
+            double expectedBaseline = leftPage.Height - 150 - cellBaselineOffset - i % 10 * cellSide;
+            TestAssert.True(Math.Abs(left[i].Origin.Y - expectedBaseline) < .02 &&
+                Math.Abs(right[i].Origin.Y - expectedBaseline) < .02,
+                "The two upright columns restart at the same top inset after ten glyphs.");
+            TestAssert.True(Math.Abs(right[i].Origin.X - left[i].Origin.X - (220 - (2 * column + 1) * cellSide)) < .02 &&
+                left[i].Origin.X >= 12 + column * cellSide - .02 &&
+                left[i].Origin.X < 12 + (column + 1) * cellSide,
+                "The same glyph is centered on the measured cell pitch from the two opposing frame edges.");
+            TestAssert.Equal(left[i].Origin, linked[i].Origin);
+        }
+
+        TestAssert.True(linkedPage.Annotations.Count == 11 && linkedPage.Annotations.Zip(linked.Skip(9)).All(pair =>
+            pair.First.Uri == VerticalProbeUri && Math.Abs(pair.First.X - pair.Second.Origin.X) < .02 &&
+            pair.First.Y <= pair.Second.Origin.Y && pair.First.Y + pair.First.Height >= pair.Second.Origin.Y),
+            "The linked source run keeps its glyph hit boxes across the column break.");
+
+        string fittingRuns = VerticalProbeRun(fittingLabel);
+        PdfPage fitting = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, square, fittingRuns);
+        TestAssert.Equal(RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, fittingRuns).Content,
+            fitting.Content);
+        var fittingInk = PortableRenderingTests.ReadPaintedSourceLabel(fitting, fittingLabel);
+        for (int i = 0; i < fittingLabel.Length; ++i)
+        {
+            TestAssert.True(Math.Abs(left[i].Ink.Width - fittingInk[i].Ink.Width) < .02 &&
+                Math.Abs(left[i].Ink.Height - fittingInk[i].Ink.Height) < .02,
+                "Wrapping preserves the upright glyph ink and font size of the fitting stack.");
+        }
+    }
+
     public static void PptxFittingMongolianLatinTextStartsAtItsLeftAndTopInsets()
     {
         const string label = "Wxyz";

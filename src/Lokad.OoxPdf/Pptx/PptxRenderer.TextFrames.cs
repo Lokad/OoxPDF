@@ -11,8 +11,8 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
-    private static PptxTextFrameLayout? TryBuildFittingStackedWordArtLayout(
-        PptxTextFlowFrame flowFrame, PptxDocument document, TextAdvanceEstimator advanceEstimator)
+    private static PptxTextFrameLayout? TryBuildStackedWordArtLayout(
+        PptxTextFlowFrame flowFrame, PptxDocument document, TextAdvanceEstimator advanceEstimator, bool allowWrapping)
     {
         PptxTextFrameModel frame = flowFrame.Model;
         if (frame.Orientation is not (PptxTextOrientation.WordArtVertical or PptxTextOrientation.WordArtVerticalRightToLeft) ||
@@ -31,8 +31,7 @@ internal sealed partial class PptxRenderer
         double height = OoxUnits.EmuToPoints(frame.Bounds.Height) - insets.Top - insets.Bottom;
         var commonStyle = paragraph.Runs[0].Style;
         LineSpacing spacing = paragraph.Style.LineSpacing;
-        // Use the ordinary font-relative line box for the cell pitch. The native
-        // observations establish stack direction and origins at the inset edges.
+        // Retain the established geometry for the fitting stack.
         double advance = ReadLineAdvance(spacing, commonStyle.FontSize);
         if (advance > width)
             return null;
@@ -42,7 +41,6 @@ internal sealed partial class PptxRenderer
         {
             advanceEstimator.CancellationToken.ThrowIfCancellationRequested();
             if (!TryReadUnscaledVerticalTextSegment(run, commonStyle, out var segment) ||
-                segment.Text.Length > height / advance - glyphCount ||
                 !segment.Text.All(char.IsAsciiLetterOrDigit))
             {
                 return null;
@@ -51,13 +49,58 @@ internal sealed partial class PptxRenderer
         }
 
         var baseline = ReadBaselineMetric(commonStyle.FontSize, commonStyle, advanceEstimator, frame.UseOfficeBaselineFloor, spacing);
-        double stackLeft = frame.Orientation == PptxTextOrientation.WordArtVertical ? left : left + width - advance;
-        double lineTop = document.SlideHeightPoints - top;
+        int glyphsPerColumn = glyphCount;
+        if (glyphCount > height / advance)
+        {
+            if (!allowWrapping || frame.BodyProperties.WrapMode != PptxTextWrapMode.Square ||
+                baseline.UnitsPerEm == 0 || baseline.WindowsAscender <= 0 || baseline.WindowsDescender <= 0)
+            {
+                return null;
+            }
+
+            // Native WordArt wrap stacks square cells sized to seven sixths
+            // of the resolved face's Windows font box (T11).
+            double fontScale = commonStyle.FontSize / baseline.UnitsPerEm;
+            double descender = baseline.WindowsDescender * fontScale;
+            advance = (baseline.WindowsAscender * fontScale + descender) * 7d / 6d;
+            if (height < advance || left < 0d || top < 0d ||
+                left + width > document.SlideWidthPoints || top + height > document.SlideHeightPoints)
+            {
+                return null;
+            }
+
+            glyphsPerColumn = (int)Math.Min(glyphCount, Math.Floor(height / advance));
+            int columnCount = 1 + (glyphCount - 1) / glyphsPerColumn;
+            if (columnCount < 2 || columnCount * advance > width)
+                return null;
+
+            baseline = baseline with
+            {
+                Source = "OS/2 WordArt cell",
+                Ratio = (advance - descender) / commonStyle.FontSize
+            };
+        }
+
+        bool stacksRight = frame.Orientation == PptxTextOrientation.WordArtVertical;
+        double firstStackLeft = stacksRight ? left : left + width - advance;
+        double stackLeft = firstStackLeft;
+        double firstLineTop = document.SlideHeightPoints - top;
+        double lineTop = firstLineTop;
+        int column = 0;
+        int columnGlyphCount = 0;
         var lines = new List<PptxTextLineLayout>(glyphCount);
         foreach (var run in paragraph.Runs)
         foreach (char character in run.Segments[0].Text)
         {
             advanceEstimator.CancellationToken.ThrowIfCancellationRequested();
+            if (columnGlyphCount == glyphsPerColumn)
+            {
+                column++;
+                stackLeft = firstStackLeft + (stacksRight ? advance : -advance) * column;
+                lineTop = firstLineTop;
+                columnGlyphCount = 0;
+            }
+
             var style = run.Style;
             var glyphRun = new TextRun(character.ToString(), stackLeft, lineTop - baseline.Value, advance, height,
                 frame.TextClipX, frame.TextClipY, frame.TextClipWidth, frame.TextClipHeight,
@@ -78,6 +121,7 @@ internal sealed partial class PptxRenderer
                 glyphSpan with { LayoutWidth = glyphWidth });
             lines.Add(new PptxTextLineLayout(box, glyphRun.X, endX, endX, TextAlignment.Left, [span]));
             lineTop -= advance;
+            columnGlyphCount++;
         }
 
         var physicalFrame = frame with
@@ -90,7 +134,7 @@ internal sealed partial class PptxRenderer
 
     private static async ValueTask<PptxTextFrameLayout> BuildTextFrameLayoutAsync(PptxTextFlowFrame flowFrame, PptxDocument document, TextAdvanceEstimator advanceEstimator, bool allowWrapping)
     {
-        if (TryBuildFittingStackedWordArtLayout(flowFrame, document, advanceEstimator) is { } stacked)
+        if (TryBuildStackedWordArtLayout(flowFrame, document, advanceEstimator, allowWrapping) is { } stacked)
             return stacked;
 
         PptxTextFrameLayout layout = (await BuildTextFrameLayoutAsync(flowFrame, document, advanceEstimator, allowWrapping, PptxTextColumnBreakMode.StrictFit, 0, 0).ConfigureAwait(false));
