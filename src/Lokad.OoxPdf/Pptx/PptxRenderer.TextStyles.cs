@@ -84,6 +84,19 @@ internal sealed partial class PptxRenderer
             hyperlinkProperties = paragraphDefaults;
             hyperlink = PptxSceneBuilder.ReadHyperlinkClick(hyperlinkProperties);
         }
+        if (!hyperlink.IsDefined)
+        {
+            // Use the selected list level from the slide shape itself. Layout and
+            // master properties can carry relationship IDs owned by another part.
+            XElement? listDefaults = cascade.Layers
+                .FirstOrDefault(layer => layer.Kind == PptxRunStyleLayerKind.ShapeListStyleDefaultRunProperties)?.Source;
+            if (listDefaults is not null && PptxSceneBuilder.ReadHyperlinkClick(listDefaults) is { IsDefined: true } listClick &&
+                OoxXml.IsSlideShapeListRunProperties(listDefaults, static child => child.Parent))
+            {
+                hyperlinkProperties = listDefaults;
+                hyperlink = listClick;
+            }
+        }
         double nominalFontSize = ReadFontSize(runProperties, defaultRunProperties) * fontScale;
         double baselineOffset = ReadBaselineOffset(runProperties, defaultRunProperties, nominalFontSize);
         double fontSize = PptxTextMetricRules.ShouldScaleSuperscriptSubscript(baselineOffset, nominalFontSize)

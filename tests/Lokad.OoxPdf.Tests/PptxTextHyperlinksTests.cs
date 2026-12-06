@@ -73,6 +73,99 @@ internal static partial class PptxTextHyperlinksTests
         }
     }
 
+    public static void PptxSlideShapeListDefaultsPreserveHyperlinkPaintAndPrecedence()
+    {
+        const string listUri = "https://example.invalid/list";
+        const string paragraphUri = "https://example.invalid/paragraph";
+        const string runUri = "https://example.invalid/run";
+        string listClick = Click("rIdList");
+        string paragraphClick = Click("rIdParagraph");
+        string runClick = Click("rIdRun");
+        string relationships = Relationship("rIdList", listUri) + Relationship("rIdParagraph", paragraphUri) +
+            Relationship("rIdRun", runUri);
+        var fonts = new TestFaceFontResolver();
+
+        PdfPage paragraph = Render(paragraphClick: listClick);
+        PdfPage list = Render(listClick: listClick);
+        TestAssert.Equal(paragraph.Content, list.Content);
+        TestAssert.Equal(paragraph.Annotations.Single(), list.Annotations.Single());
+        TestAssert.Equal(listUri, list.Annotations.Single().Uri);
+        TestAssert.Contains("1 0 0 rg", list.Content);
+        PdfPage nested = Render(listClick: listClick, nestedGroups: true);
+        TestAssert.Equal(list.Content, nested.Content);
+        TestAssert.Equal(list.Annotations.Single(), nested.Annotations.Single());
+
+        PdfPage theme = Render(listClick: Click("rIdList", textPaint: false));
+        TestAssert.Equal(Render(paragraphClick: Click("rIdList", textPaint: false)).Content, theme.Content);
+        TestAssert.True(theme.Content != list.Content, "The selected click chooses either theme or authored text paint.");
+        TestAssert.Equal(list.Annotations.Single(), theme.Annotations.Single());
+
+        PdfPage wrongLevel = Render(listClick: listClick, listLevel: "lvl2pPr");
+        TestAssert.Equal(Render().Content, wrongLevel.Content);
+        TestAssert.Equal(0, wrongLevel.Annotations.Count);
+
+        PdfPage localParagraph = Render(listClick: listClick, paragraphClick: paragraphClick);
+        PdfPage directRun = Render(listClick: listClick, paragraphClick: paragraphClick, runClick: runClick);
+        TestAssert.Equal(paragraph.Content, localParagraph.Content);
+        TestAssert.Equal(paragraph.Content, directRun.Content);
+        TestAssert.Equal(paragraphUri, localParagraph.Annotations.Single().Uri);
+        TestAssert.Equal(runUri, directRun.Annotations.Single().Uri);
+
+        PdfPage Render(string listClick = "", string paragraphClick = "", string runClick = "",
+            string listLevel = "lvl1pPr", bool nestedGroups = false)
+        {
+            var parts = RunLinkPackageParts($"""
+                <a:p><a:pPr><a:defRPr>{paragraphClick}</a:defRPr></a:pPr>
+                <a:r><a:rPr sz="1800"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:latin typeface="Link Sans"/>{runClick}</a:rPr><a:t>Link</a:t></a:r></a:p>
+                """, relationships, "<a:bodyPr/>");
+            const string slidePart = "ppt/slides/slide1.xml";
+            parts[slidePart] = parts[slidePart]
+                .Replace("<p:sld ", """
+                    <p:sld xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:ahyp="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" mc:Ignorable="ahyp"
+                    """ + " ", StringComparison.Ordinal)
+                .Replace("<a:lstStyle/>", $"""
+                    <a:lstStyle><a:{listLevel}><a:defRPr>{listClick}</a:defRPr></a:{listLevel}></a:lstStyle>
+                    """, StringComparison.Ordinal);
+            if (nestedGroups)
+            {
+                parts[slidePart] = parts[slidePart]
+                    .Replace("<p:spTree>", "<p:spTree>" + Group(3) + Group(4), StringComparison.Ordinal)
+                    .Replace("</p:spTree>", "</p:grpSp></p:grpSp></p:spTree>", StringComparison.Ordinal);
+            }
+            const string presentationRels = "ppt/_rels/presentation.xml.rels";
+            parts[presentationRels] = parts[presentationRels].Replace("</Relationships>", """
+                <Relationship Id="theme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/></Relationships>
+                """, StringComparison.Ordinal);
+            parts["[Content_Types].xml"] = parts["[Content_Types].xml"].Replace("</Types>", """
+                <Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>
+                """, StringComparison.Ordinal);
+            parts["ppt/theme/theme1.xml"] = """
+                <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Link">
+                  <a:themeElements><a:clrScheme name="Link"><a:hlink><a:srgbClr val="FFFFFF"/></a:hlink></a:clrScheme></a:themeElements>
+                </a:theme>
+                """;
+            string input = TestFixtures.WriteTempPackage(".pptx", parts);
+            var (pages, diagnostics) = RenderSlidePages(input, fonts);
+            TestAssert.Equal(0, diagnostics.Count);
+            return pages.Single();
+        }
+
+        static string Group(int id) => $"""
+            <p:grpSp><p:nvGrpSpPr><p:cNvPr id="{id}" name="Group {id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
+            """;
+
+        static string Click(string id, bool textPaint = true)
+        {
+            return textPaint ? $$"""
+                <a:hlinkClick r:id="{{id}}"><a:extLst><a:ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}"><ahyp:hlinkClr val="tx"/></a:ext></a:extLst></a:hlinkClick>
+                """ : $"""<a:hlinkClick r:id="{id}"/>""";
+        }
+
+        static string Relationship(string id, string uri) => $"""
+            <Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{uri}" TargetMode="External"/>
+            """;
+    }
+
     public static void PptxRunHyperlinkBoundaryKeepsAdjacentLinksSeparate()
     {
         string input = WriteRunLinkPackage(

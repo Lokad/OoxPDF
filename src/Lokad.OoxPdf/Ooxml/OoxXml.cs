@@ -102,10 +102,33 @@ internal static class OoxXml
         bool runOwner = properties.Name == DrawingNamespace + "rPr" &&
             (owner.Name == DrawingNamespace + "r" || owner.Name == DrawingNamespace + "fld");
         bool paragraphOwner = properties.Name == DrawingNamespace + "defRPr" && owner.Name == DrawingNamespace + "pPr";
-        return (runOwner || paragraphOwner) && parentOf(owner) is { } paragraph && paragraph.Name == DrawingNamespace + "p" &&
+        bool paragraphTextOwner = (runOwner || paragraphOwner) &&
+            parentOf(owner) is { } paragraph && paragraph.Name == DrawingNamespace + "p" &&
             parentOf(paragraph) is { } body &&
             (body.Name == PresentationNamespace + "txBody" && parentOf(body)?.Name == PresentationNamespace + "sp" ||
              body.Name == DrawingNamespace + "txBody" && parentOf(body)?.Name == DrawingNamespace + "tc");
+        return paragraphTextOwner || IsSlideShapeListRunProperties(properties, parentOf);
+    }
+
+    internal static bool IsSlideShapeListRunProperties(XElement properties, Func<XElement, XElement?> parentOf)
+    {
+        if (properties.Name != DrawingNamespace + "defRPr" ||
+            parentOf(properties) is not { } level || level.Name.Namespace != DrawingNamespace ||
+            level.Name.LocalName is not ("defPPr" or "lvl1pPr" or "lvl2pPr" or "lvl3pPr" or "lvl4pPr" or
+                "lvl5pPr" or "lvl6pPr" or "lvl7pPr" or "lvl8pPr" or "lvl9pPr") ||
+            parentOf(level) is not { } list || list.Name != DrawingNamespace + "lstStyle" ||
+            parentOf(list) is not { } body || body.Name != PresentationNamespace + "txBody" ||
+            parentOf(body) is not { } shape || shape.Name != PresentationNamespace + "sp")
+            return false;
+
+        XElement? container = parentOf(shape);
+        while (container?.Name == PresentationNamespace + "grpSp")
+            container = parentOf(container);
+
+        return container is not null && container.Name == PresentationNamespace + "spTree" &&
+            parentOf(container) is { } commonSlide && commonSlide.Name == PresentationNamespace + "cSld" &&
+            parentOf(commonSlide) is { } slide && slide.Name == PresentationNamespace + "sld" &&
+            ReferenceEquals(slide, body.Document?.Root);
     }
 
     public static bool UsesDrawingHyperlinkTextColor(XElement? properties)
