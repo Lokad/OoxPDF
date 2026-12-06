@@ -1102,7 +1102,7 @@ internal sealed partial class DocxLayoutEngine
             AdvanceColumnOrPage();
             RegisterInFlightFootnotesForSourceBlock(sourceBlockIndex);
             cursorY = ResolveBodyWrapCursor(cursorY, itemHeight);
-            while (!HasCurrentColumnContent() && cursorY - itemHeight < frameBottom() &&
+            while (!HasCurrentColumnContent() && !FitsLineAdvance(itemHeight, cursorY - frameBottom()) &&
                 (continuousColumnBand is not null || CanDrainFootnoteReserve()))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -2973,8 +2973,9 @@ internal sealed partial class DocxLayoutEngine
                                     break; // An unfit atomic item retains its existing placement fallback.
                                 }
                                 remaining++;
-                                full |= bottom - pending.OccupiedHeight < CurrentParagraphFrameBottom(
+                                double previewFrameBottom = CurrentParagraphFrameBottom(
                                     pending.EndCursor.IsComplete(atoms) ? spacingProfile.ParagraphAfterSpacing : 0d);
+                                full |= !FitsLineAdvance(pending.OccupiedHeight, bottom - previewFrameBottom);
                                 if (!full) { bottom -= pending.OccupiedHeight; fitting++; }
                                 previewCursor = pending.EndCursor;
                                 if (remaining >= fitting + 2) break;
@@ -3018,8 +3019,9 @@ internal sealed partial class DocxLayoutEngine
                             RegisterInFlightFootnotesForSourceBlock(elementIndex, line.Fragments.SelectMany(fragment => fragment.Text));
                         var lineFrame = bodyLine.Frame;
                         cursorY = ResolveBodyWrapCursor(lineFrame.Top, line.OccupiedHeight);
-                        if (cursorY - line.OccupiedHeight < CurrentParagraphFrameBottom(
-                            line.EndCursor.IsComplete(atoms) ? spacingProfile.ParagraphAfterSpacing : 0d) &&
+                        double orderedAdmissionBottom = CurrentParagraphFrameBottom(
+                            line.EndCursor.IsComplete(atoms) ? spacingProfile.ParagraphAfterSpacing : 0d);
+                        if (!FitsLineAdvance(line.OccupiedHeight, cursorY - orderedAdmissionBottom) &&
                             (HasCurrentColumnContent() || CanDrainFootnoteReserve()))
                         {
                             AdvanceForOverflowingItem(line.OccupiedHeight, elementIndex, () => CurrentParagraphFrameBottom(

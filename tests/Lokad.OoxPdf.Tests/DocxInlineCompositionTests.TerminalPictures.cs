@@ -64,11 +64,17 @@ internal static partial class DocxInlineCompositionTests
 
     public static void DocxPlainInlinePictureFitUsesWholeTwipHeight()
     {
-        foreach (var (extent, height, imagePage) in new[]
+        foreach (var (extent, height, pictureLine, bottomMargin, imagePage) in new[]
         {
-            (5_080_000, 400d, 1),
-            (5_080_634, 400d, 1),
-            (5_080_635, 400.05d, 2)
+            // An exact 698.45pt slot, the largest extent in that twip,
+            // and the first extent in the following twip.
+            (8_870_315, 698.45d, 240, 1143, 1),
+            (8_870_949, 698.45d, 240, 1143, 1),
+            (8_870_950, 698.50d, 240, 1143, 2),
+            (8_870_315, 698.45d, 240, 1144, 2),
+            // Multiple spacing still reserves its complete line advance.
+            (8_870_315, 698.45d, 276, 1110, 1),
+            (8_870_315, 698.45d, 276, 1111, 2)
         })
         {
             var mode = OoxPdfDocxMarkupMode.Final;
@@ -84,23 +90,27 @@ internal static partial class DocxInlineCompositionTests
                     size.SetAttributeValue("cy", extent);
                 // Put the label on a fixed-height line so the remaining capacity
                 // can be set independently of the resolved face.
-                paragraph.AddBeforeSelf(new XElement(w + "p", LineSpacing(320, "exact"), new XElement(runs[0])));
-                paragraph.ReplaceNodes(LineSpacing(240, "auto"), runs[1]);
-                xml.Descendants(w + "pgMar").Single().Attribute(w + "bottom")?.Remove();
+                paragraph.AddBeforeSelf(new XElement(w + "p", LineSpacing(309, "exact"), new XElement(runs[0])));
+                paragraph.ReplaceNodes(LineSpacing(pictureLine, "auto"), runs[1]);
+                xml.Descendants(w + "pgSz").Single().SetAttributeValue(w + "h", 16838);
+                var margins = xml.Descendants(w + "pgMar").Single();
+                margins.SetAttributeValue(w + "top", 1417);
+                margins.SetAttributeValue(w + "bottom", bottomMargin);
 
                 XElement LineSpacing(int line, string rule) => new(w + "pPr", new XElement(w + "spacing",
                     new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
                     new XAttribute(w + "line", line), new XAttribute(w + "lineRule", rule)));
             });
-            double bottom = source.PageHeightPoints - source.MarginTopPoints - 16d - 400.025d;
-            source = source with { MarginBottomPoints = bottom };
             var pages = PictureRunBoundaryRenderer(mode, mathFont: false).RenderPagesAsync(source, null, default)
                 .ToBlockingEnumerable().ToArray();
             var withImage = pages.Single(page => page.Images.Count != 0);
             TestAssert.True(Array.IndexOf(pages, withImage) + 1 == imagePage,
                 $"The {extent} EMU picture belongs to page {imagePage}.");
-            TestAssert.True(Math.Abs(ReadPictureRangeFrame(withImage).Height - height) < .001d,
+            var frame = ReadPictureRangeFrame(withImage);
+            TestAssert.True(Math.Abs(frame.Height - height) < .001d,
                 $"The {extent} EMU picture uses {height}pt for paint and page fit.");
+            TestAssert.True(frame.Y >= source.MarginBottomPoints - .001d,
+                "Admitted pictures retain their complete paint above the page limit.");
         }
     }
 
