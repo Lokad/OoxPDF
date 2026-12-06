@@ -9,6 +9,63 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxMathFractionTests
 {
+    public static void MathFontDefaultBorderAndHiddenPhantomKeepCompleteRow()
+    {
+        byte[] constants = Constants();
+        foreach (var metric in new[] { OpenTypeMathConstant.OverbarVerticalGap, OpenTypeMathConstant.UnderbarVerticalGap })
+            BinaryPrimitives.WriteInt16BigEndian(constants.AsSpan(18 + (int)metric * 4), 100);
+        var resource = Resource(TestFontBuilder.CreateMathFont(constants));
+        string Text(string value) => $"<m:r><m:rPr><m:sty m:val='p'/></m:rPr><m:t>{value}</m:t></m:r>";
+        string border = $"<m:borderBox><m:e>{Text("B+C")}<m:sSup><m:e>{Text("B")}</m:e><m:sup>{Text("C")}</m:sup></m:sSup></m:e></m:borderBox>";
+        string phantom = $"<m:phant><m:phantPr><m:show m:val='0'/></m:phantPr><m:e>{Text("CCC")}</m:e></m:phant>";
+        DocxEquation Equation(string frame, string gap) => Fraction() with { Content = DocxMathParser.Read(XElement.Parse(
+            "<m:oMath xmlns:m='http://schemas.openxmlformats.org/officeDocument/2006/math'>" +
+            $"<m:box><m:e>{Text("A")}</m:e></m:box>{frame}{Text("B")}{gap}{Text("A")}</m:oMath>"),
+            (_, text) => new(text, 12d, null, false, false, false, null, "TestFont"), default) };
+
+        var source = Equation(border, phantom);
+        TestAssert.True(DocxMathLayout.TryGetRuns(source, default, out var runs), "The complete compound row is admitted.");
+        TestAssert.Equal("AB+CBCBCCCA", string.Concat(runs.Select(item => item.Run.Text.Text)));
+        TestAssert.True(DocxMathLayout.TryMeasure(source, _ => resource, default, out var measured, out var fallback),
+            fallback ?? "The border and full-metric phantom compose inside the row.");
+        var box = TestAssert.NotNull(measured);
+        TestAssert.Equal("AB+CBCBA", string.Concat(box.Glyphs.Select(g => char.ConvertFromUtf32(g.SourceCodePoint))));
+        TestAssert.True(box.Glyphs[5].FontSize < box.Glyphs[4].FontSize, "The framed exponent retains the ordinary script tier.");
+        TestAssert.Equal(4, box.Rules.Count);
+        var (top, bottom, left, right) = (box.Rules[0], box.Rules[1], box.Rules[2], box.Rules[3]);
+        TestAssert.True(top.Width == bottom.Width && left.Thickness == right.Thickness &&
+            left.X == top.X && Math.Abs(right.X + right.Width - (top.X + top.Width)) < 1e-9 &&
+            left.Y == bottom.Y && Math.Abs(top.Y + top.Thickness - (left.Y + left.Thickness)) < 1e-9 &&
+            left.X + left.Width < box.Glyphs[1].X &&
+            box.Glyphs[5].X < right.X && right.X + right.Width <= box.Glyphs[6].X,
+            "The four painted sides enclose the framed child, leaving adjacent ink outside.");
+
+        TestAssert.True(DocxMathLayout.TryMeasure(Equation(border, string.Empty), _ => resource, default, out var noPhantom, out _),
+            "The same row with the phantom removed provides an advance control.");
+        var control = TestAssert.NotNull(noPhantom);
+        TestAssert.True(DocxMathRowLayout.TryMeasure(Row("CCC"), _ => resource, default, out var literal, out _,
+            neighbors: new(After: DocxMathRowLayout.AtomKind.Ordinary)), "The phantom's text has a measurable literal advance.");
+        TestAssert.True(Math.Abs(box.Glyphs[^1].X - control.Glyphs[^1].X - TestAssert.NotNull(literal).AdvanceWidth) < 1e-9,
+            "The hidden triple occupies its full advance without emitting paint.");
+        var hidden = new DocxMathHiddenPhantom(Row("CCC"));
+        TestAssert.True(DocxMathLayout.TryMeasure(source with { Content = new([hidden]) }, _ => resource, default,
+            out var hiddenMetrics, out _), "The literal phantom has its own measurable box.");
+        var hiddenBox = TestAssert.NotNull(hiddenMetrics);
+        TestAssert.Equal(TestAssert.NotNull(literal).AboveBaseline, hiddenBox.AboveBaseline);
+        TestAssert.Equal(TestAssert.NotNull(literal).BelowBaseline, hiddenBox.BelowBaseline);
+        TestAssert.Equal(0, hiddenBox.Glyphs.Count);
+
+        foreach (var unsupported in new[]
+        {
+            Equation(border.Replace("<m:borderBox>", "<m:borderBox><m:borderBoxPr><m:hideTop/></m:borderBoxPr>"), phantom),
+            Equation(border, phantom.Replace("</m:phantPr>", "<m:zeroWid/></m:phantPr>")),
+            Equation($"<m:borderBox><m:e>{border}</m:e></m:borderBox>", phantom),
+        })
+            TestAssert.True(!DocxMathLayout.TryGetRuns(unsupported, default, out _) &&
+                !DocxMathLayout.TryMeasure(unsupported, _ => resource, default, out var rejected, out _) && rejected is null,
+                "Custom sides, zeroed phantoms and deeper enclosures keep whole-equation fallback.");
+    }
+
     public static void MathFontDisplayFractionRadicalNumeratorKeepsBothRulesAndScriptInk()
     {
         var resource = RadicalResource();

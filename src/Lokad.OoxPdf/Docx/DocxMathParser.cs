@@ -58,9 +58,10 @@ internal static partial class DocxMathParser
             }
             bool sourceContainer = IsSourceContainer(element);
             bool mathWrapper = element.Name.Namespace == MathNamespace && name is "phant" or "box";
+            bool hiddenPhantom = mathWrapper && name == "phant" && IsHiddenFullMetricPhantom(element, cancellationToken);
             bool unsupportedWrapper = mathWrapper && !item.Expanded &&
                 (!HasOnlyRoles(element, "e") || !(name == "phant"
-                    ? IsVisibleTransparentPhantom(element, cancellationToken)
+                    ? hiddenPhantom || IsVisibleTransparentPhantom(element, cancellationToken)
                     : HasTransparentBoxBehavior(element, cancellationToken)));
             if (!revisionRow && !sourceContainer && (!IsContainer(element.Name) || unsupportedWrapper))
             {
@@ -103,7 +104,11 @@ internal static partial class DocxMathParser
             }
             else if (mathWrapper && Role(element, "e") is { } visibleBase)
             {
-                node = new DocxMathRow([visibleBase]);
+                node = hiddenPhantom ? new DocxMathHiddenPhantom(visibleBase) : new DocxMathRow([visibleBase]);
+            }
+            else if (name == "borderBox" && Role(element, "e") is { } framedBase && HasOnlyRoles(element, "e"))
+            {
+                node = ReadBorderBox(element, framedBase, readRun, cancellationToken);
             }
             else if (name == "mr" && element.Parent?.Name == MathNamespace + "m" && ContentChildren(element).Any() &&
                 ContentChildren(element).All(child => child.Name == MathNamespace + "e" && nodes[child] is DocxMathRow))
@@ -370,7 +375,8 @@ internal static partial class DocxMathParser
 
     private static bool IsSourceContainer(XElement? element) =>
         element is not null && (IsMathStoredContentContainer(element) || element.Name == WordprocessingNamespace + "hyperlink");
-    private static bool IsContainer(XName name) => IsMathRow(name) || IsMathControl(name) || name == MathNamespace + "mr";
+    private static bool IsContainer(XName name) => IsMathRow(name) || IsMathControl(name) ||
+        name.Namespace == MathNamespace && name.LocalName is "mr" or "borderBox";
     private static bool IsProperty(XElement element) => element.Name.Namespace == MathNamespace && element.Name.LocalName.EndsWith("Pr", StringComparison.Ordinal);
     internal static bool IsNonPrintingSourceMarker(XElement element) =>
         DocxSourceXml.IsNonPrintingMarker(element) ||

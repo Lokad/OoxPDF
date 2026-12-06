@@ -29,6 +29,10 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   and static-story layouts. Bookmarks, links and supported revision metadata
   retain their owners. Inline bidirectional overrides and embeddings preserve
   source order and report an approximation.
+- Native math can compose a default four-sided border around literal text or
+  simple right scripts. The border dimensions are approximate. A hidden
+  literal phantom preserves its measured space without painting its glyphs.
+  Custom border sides, strikes and zeroed phantom dimensions retain fallback.
 - `DOCX_CLIPPED_BODY_TABLE_ROW` reports text placed below the page in an
   unsplit body row. It also reports fully lost embedded text glyphs and
   ordinary inline raster pictures past a horizontal page edge in complete,

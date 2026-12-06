@@ -77,6 +77,13 @@ internal sealed record DocxMathScripts(DocxMathRow Base, DocxMathRow? Subscript,
     public DocxTextRun? ControlText { get; init; }
     public string? ControlFontFamily { get; init; }
 }
+internal sealed record DocxMathBorderBox(DocxMathRow Base) : DocxMathNode, IDocxMathControl
+{
+    public bool HasUnsupportedProperties { get; init; }
+    public DocxTextRun? ControlText { get; init; }
+    public string? ControlFontFamily { get; init; }
+}
+internal sealed record DocxMathHiddenPhantom(DocxMathRow Base) : DocxMathNode;
 internal interface IDocxMathControl
 {
     DocxTextRun? ControlText { get; }

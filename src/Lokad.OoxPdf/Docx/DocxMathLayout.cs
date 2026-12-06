@@ -125,6 +125,17 @@ internal static partial class DocxMathLayout
         {
             if (!AddRadicalRows(radical, nestedRadicalDepth, startingLevel)) { runs = []; return false; }
         }
+        else if (GetSupportedBorderBox(GetSingleSupportedChild(equation)) is { } border)
+        {
+            if (startingLevel != 0 || !IsLiteralOrSimpleRightScriptRow(border.Base, token) ||
+                !AddBoxArgumentRows(border.Base)) { runs = []; return false; }
+            controlOwner = border;
+        }
+        else if (GetSingleSupportedChild(equation) is DocxMathHiddenPhantom phantom)
+        {
+            if (startingLevel != 0 || !HasHiddenPhantomLiteral(phantom.Base, token) ||
+                !AddRow(phantom.Base, 0, false)) { runs = []; return false; }
+        }
         else if (GetStructuredRow(equation, token) is { } compound)
         {
             var sources = new List<DocxMathRunSource>();
@@ -305,6 +316,11 @@ internal static partial class DocxMathLayout
         if (GetRadical(equation) is { } radical)
             return TryMeasureRadical(equation, radical, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics,
                 assemblyStorage, startingLevel: startingLevel);
+        if (GetSupportedBorderBox(GetSingleSupportedChild(equation)) is { } border)
+            return TryMeasureBorderBox(equation, border, resolveFont, token, out box, out fallback, resolveControlFont,
+                resolveControlMetrics, assemblyStorage);
+        if (GetSingleSupportedChild(equation) is DocxMathHiddenPhantom phantom)
+            return TryMeasureHiddenPhantom(phantom, resolveFont, token, out box, out fallback);
         if (GetStructuredRow(equation, token) is { } compound)
             return TryMeasureStructuredRow(equation, compound, resolveFont, token, out box, out fallback, parentMetricsFont,
                 resolveControlFont, resolveControlMetrics, rowControlSize, assemblyStorage, startingLevel: startingLevel);
@@ -484,18 +500,23 @@ internal static partial class DocxMathLayout
         // A radical in the outer numerator can carry literal math and simple
         // right scripts. An additional box could restart a nested fraction or
         // radical through an argument role whose depth belongs to that box.
-        foreach (var (node, bookmark) in DocxMathRowLayout.EnumerateItems(RadicandForLayout(radical), token))
+        return IsLiteralOrSimpleRightScriptRow(RadicandForLayout(radical), token) ? radicalRow : null;
+    }
+
+    private static bool IsLiteralOrSimpleRightScriptRow(DocxMathRow row, CancellationToken token)
+    {
+        foreach (var (node, bookmark) in DocxMathRowLayout.EnumerateItems(row, token))
         {
             token.ThrowIfCancellationRequested();
             if (bookmark is not null || node is DocxMathRun) continue;
             if (GetSupportedScripts(node) is not { Prescript: false } script ||
                 !DocxMathRowLayout.TryGetRenderCodePoints(script.Base, token, out _, out _) ||
-                !IsLiteralScriptArgument(script.Subscript) || !IsLiteralScriptArgument(script.Superscript)) return null;
+                !IsLiteralScriptArgument(script.Subscript) || !IsLiteralScriptArgument(script.Superscript)) return false;
         }
-        return radicalRow;
+        return true;
 
-        bool IsLiteralScriptArgument(DocxMathRow? row) =>
-            row is null || DocxMathRowLayout.TryGetRenderCodePoints(row, token, out _, out _, allowArgumentSize: true);
+        bool IsLiteralScriptArgument(DocxMathRow? argument) =>
+            argument is null || DocxMathRowLayout.TryGetRenderCodePoints(argument, token, out _, out _, allowArgumentSize: true);
     }
 
     public static bool NeedsParentFractionMetrics(DocxEquation equation, IReadOnlyList<DocxMathRunSource> runs,

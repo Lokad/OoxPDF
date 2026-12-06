@@ -163,6 +163,35 @@ internal static partial class DocxMathParser
         return true;
     }
 
+    private static bool IsHiddenFullMetricPhantom(XElement element, CancellationToken token)
+    {
+        if (!ReadPropertyOwner(element, "phantPr", out XElement? owner, out XElement[] children) ||
+            owner?.Element(MathNamespace + "show") is null) return false;
+        foreach (var property in children)
+        {
+            token.ThrowIfCancellationRequested();
+            if (property.Name == MathNamespace + "ctrlPr" && HasPrintNeutralControl(property)) continue;
+            if (!HasKnownValueProperty(property) || !OoxBoolean.IsOff((string?)property.Attribute(MathNamespace + "val")) ||
+                property.Name.LocalName is not ("show" or "transp" or "zeroWid" or "zeroAsc" or "zeroDesc")) return false;
+        }
+        return true;
+    }
+
+    private static DocxMathBorderBox ReadBorderBox(XElement element, DocxMathRow basis,
+        Func<XElement, string, DocxTextRun> readRun, CancellationToken token)
+    {
+        bool valid = ReadPropertyOwner(element, "borderBoxPr", out XElement? owner, out XElement[] children);
+        foreach (var property in children)
+        {
+            token.ThrowIfCancellationRequested();
+            valid &= property.Name == MathNamespace + "ctrlPr" && HasKnownControl(property);
+        }
+        var control = owner?.Element(MathNamespace + "ctrlPr");
+        DocxTextRun? text = control is null ? null : readRun(control, string.Empty);
+        return new(basis)
+        { HasUnsupportedProperties = !valid, ControlText = text, ControlFontFamily = text is null ? null : ControlFontFamily(control, text) };
+    }
+
     private static bool HasOnlyWhitespaceText(XElement element) =>
         string.IsNullOrWhiteSpace(string.Concat(element.Nodes().OfType<XText>().Select(t => t.Value)));
 

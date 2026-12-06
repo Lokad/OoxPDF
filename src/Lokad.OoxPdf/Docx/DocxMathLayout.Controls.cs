@@ -79,6 +79,12 @@ internal static partial class DocxMathLayout
                 case DocxMathEquationArray array:
                     for (int r = array.Rows.Count - 1; r >= 0; r--) pending.Push(array.Rows[r].Content);
                     break;
+                case DocxMathBorderBox border:
+                    pending.Push(border.Base);
+                    break;
+                case DocxMathHiddenPhantom phantom:
+                    pending.Push(phantom.Base);
+                    break;
                 case DocxMathUnsupported unsupported:
                     for (int i = unsupported.Children.Count - 1; i >= 0; i--) pending.Push(unsupported.Children[i].Content);
                     break;
