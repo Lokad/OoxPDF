@@ -10,6 +10,21 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxLayoutEngine
 {
+    // Both cell passes share the automatic height of the one measured text line.
+    // The existing cell first-baseline calculation still owns its placement.
+    private static DocxLineHeightProfile ResolveSingleCellTextLineProfile(DocxTableCell cell, DocxParagraph paragraph,
+        DocxLineHeightProfile profile, DocxWrappedTextLine[] lines, IDocxTextMeasurer measurer, bool fitText)
+    {
+        if (lines is not [var line] || profile.EffectiveLineSpacingFactor is null || fitText ||
+            cell.ParticipatesInVerticalMerge || cell.TextDirectionValue is not (null or "lrTb") ||
+            paragraph.Images.Count != 0 || paragraph.InlineTextBoxes.Count != 0 || paragraph.Equations.Count != 0 ||
+            paragraph.ListLabel is not null || paragraph.DrawingOwners.Count != 0 || paragraph.InlineReferences.Count != 0 ||
+            paragraph.FieldReferences.Count != 0)
+            return profile;
+
+        return ApplyEastAsianLineHeight(paragraph, profile, line.RowSpans, measurer);
+    }
+
     // Parsed pictures own their source position and use authored paragraph
     // spacing. Unpositioned legacy cell objects retain their block fallback.
     private static double ResolveCellImageBlockAdvance(DocxInlineImage image, double height) =>
@@ -304,7 +319,8 @@ internal sealed partial class DocxLayoutEngine
                         firstParagraphWidth, continuationParagraphWidth, fontSize, measureContext);
                     containsMath |= inlineMath is not null;
                     int lineCount = estimateLines.Length;
-                    lineHeight = QuantizeTableCellWrappedLineHeight(lineHeight, lineCount);
+                    lineHeightProfile = ResolveSingleCellTextLineProfile(cell, paragraph, lineHeightProfile, estimateLines, textMeasurer, fitText);
+                    lineHeight = QuantizeTableCellWrappedLineHeight(lineHeightProfile.LineHeight, lineCount);
                     bool exactSpacing = IsExactLineSpacing(paragraph.EffectiveProperties);
                     double baselineOffset = DocxLineMetrics.ResolveTableCellBodyBaselineOffset(fontSize, lineHeight,
                         exactSpacing, paragraphs, paragraph, textMeasurer);
@@ -814,7 +830,8 @@ internal sealed partial class DocxLayoutEngine
                         ResolveImplicitCellDecimalStop(paragraph, fitText, context.ParagraphSpacingScale, context.CancellationToken) is { } decimalStop
                             ? MeasureImplicitCellDecimalAdvance(wrappedLines, textSpans, decimalStop, paragraphWidth, fontSize, measurer)
                             : null;
-                    lineHeight = QuantizeTableCellWrappedLineHeight(lineHeight, wrappedLines.Length);
+                    lineHeightProfile = ResolveSingleCellTextLineProfile(cell, paragraph, lineHeightProfile, wrappedLines, measurer, fitText);
+                    lineHeight = QuantizeTableCellWrappedLineHeight(lineHeightProfile.LineHeight, wrappedLines.Length);
                     // RV05: ordered inline atoms (table-cell path). Affined images in
                     // text-mixed paragraphs attach to wrapped lines at run position.
                     // RV06 cellmidline size matrix (Tahoma small slash medium slash large images): first-line

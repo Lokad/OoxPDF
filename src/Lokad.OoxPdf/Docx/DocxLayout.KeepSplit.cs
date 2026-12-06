@@ -320,10 +320,10 @@ internal sealed partial class DocxLayoutEngine
         double fontSize = ReferenceEquals(metricParagraph, paragraph) ? paragraphFontSize : GetParagraphFontSize(metricParagraph);
         var profile = ReferenceEquals(metricParagraph, paragraph) ? paragraphProfile :
             ResolveLineHeightProfile(metricParagraph, fontSize, textMeasurer);
-        return (metricParagraph, ApplyEastAsianBodyLineHeight(metricParagraph, profile, line.RowSpans, textMeasurer), fontSize);
+        return (metricParagraph, ApplyEastAsianLineHeight(metricParagraph, profile, line.RowSpans, textMeasurer), fontSize);
     }
 
-    private static DocxLineHeightProfile ApplyEastAsianBodyLineHeight(DocxParagraph paragraph, DocxLineHeightProfile profile,
+    private static DocxLineHeightProfile ApplyEastAsianLineHeight(DocxParagraph paragraph, DocxLineHeightProfile profile,
         IEnumerable<DocxTextSpan> spans, IDocxTextMeasurer measurer)
     {
         if (profile.EffectiveLineSpacingFactor is not { } factor || paragraph.EffectiveProperties.SnapToGrid == true ||

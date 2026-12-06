@@ -113,6 +113,56 @@ internal static partial class FontTests
         }
     }
 
+    public static void DocxEastAsianAutomaticCellsUseMeasuredLineHeightForRowAndText()
+    {
+        const double fontSize = 12d, exactHeight = 24d, minimumHeight = 14d;
+        byte[] ordinary = TestFontBuilder.CreateTestFont();
+        var (os2Offset, os2Length) = TestFontBuilder.GetTableRange(ordinary, "OS/2");
+        byte[] os2 = new byte[86];
+        ordinary.AsSpan(os2Offset, os2Length).CopyTo(os2);
+        os2[79] = 4;
+        byte[] eastAsian = TestFontBuilder.ReplaceTable(ordinary, "OS/2", os2);
+        var resolver = new FamilyFontResolver(new Dictionary<string, byte[]>
+        {
+            ["East Asian"] = eastAsian,
+            ["Ordinary"] = ordinary,
+        }, "Ordinary");
+
+        DocxTableRow Row(string text, string family, string? lineRule = null)
+        {
+            var paragraph = DocxTests.CreateFontPlanParagraph(new DocxTextRun(text, fontSize, null,
+                false, false, false, null, family));
+            if (lineRule is not null)
+                paragraph = paragraph with
+                {
+                    LineSpacingPoints = lineRule == "exact" ? exactHeight : minimumHeight,
+                    Spacing = DocxParagraphSpacing.Empty with { LineRuleValue = lineRule },
+                };
+            return new([new DocxTableCell([paragraph], null, null, null, null, [], DocxTableCellMargins.Empty)], null);
+        }
+
+        var table = new DocxTable(null, [120d],
+            [Row("漢", "East Asian"), Row("A", "Ordinary"), Row("漢", "East Asian", "exact"), Row("漢", "East Asian", "atLeast")]);
+        var document = new DocxDocument(200d, 200d, 10d, 10d, 10d, 10d,
+            DocxPageSettings.Empty, [], [], [], [new DocxTableElement(table)]);
+        var plan = DocxFontPlan.Create(document, resolver, default);
+        var measurer = DocxFontPlanTextMeasurer.CreateAsync(plan, null, default, resolver).GetAwaiter().GetResult();
+        var layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).Create(document, measurer, default);
+        var rows = layout.Pages.Single().Items.OfType<DocxTableRowLayout>().ToArray();
+        TestAssert.Equal(4, rows.Length);
+        var lines = rows.Select(row => row.Cells.Single().TextLines.Single()).ToArray();
+        TestAssert.Equal(fontSize * 83d / 64d, lines[0].LineHeight!.Value);
+        TestAssert.Equal(fontSize * 1.15d, lines[1].LineHeight!.Value);
+        TestAssert.Equal(exactHeight, lines[2].LineHeight!.Value);
+        TestAssert.Equal(minimumHeight, lines[3].LineHeight!.Value);
+        TestAssert.True(Math.Abs(rows[0].Height - rows[1].Height - (lines[0].LineHeight!.Value - lines[1].LineHeight!.Value)) < .000001d,
+            "The measured face changes the automatic row by exactly the difference in line height.");
+        double eastAsianFirstInset = rows[0].Y + rows[0].Height - lines[0].BaselineY;
+        double ordinaryFirstInset = rows[1].Y + rows[1].Height - lines[1].BaselineY;
+        TestAssert.True(Math.Abs(eastAsianFirstInset - ordinaryFirstInset) < .000001d,
+            "The larger automatic line keeps the established cell baseline inset.");
+    }
+
     public static void DocxEastAsianLineHeightUsesTallestCoveredFaceAcrossRunSplits()
     {
         const string primaryFamily = "Compact Han";

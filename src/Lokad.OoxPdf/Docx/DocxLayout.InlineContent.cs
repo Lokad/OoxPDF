@@ -142,7 +142,7 @@ internal sealed partial class DocxLayoutEngine
             };
             double lineSize = GetParagraphFontSize(metricParagraph);
             var profile = ResolveLineHeightProfile(metricParagraph, lineSize, measurer);
-            var measuredProfile = ApplyEastAsianBodyLineHeight(metricParagraph, profile,
+            var measuredProfile = ApplyEastAsianLineHeight(metricParagraph, profile,
                 line.Fragments.SelectMany(fragment => fragment.Text), measurer);
             if (UsesBodyTextLineMetrics(metricParagraph, profile, measurer) || measuredProfile != profile)
             {
