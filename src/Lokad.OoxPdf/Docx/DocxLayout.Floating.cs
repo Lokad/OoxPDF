@@ -491,7 +491,7 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken,
         IDocxTextMeasurer? unscaledTextMeasurer,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
-        IReadOnlyDictionary<DocxFloatingDrawing, DocxParagraphTextBoxWrapPlacement>? paragraphBoxWraps)
+        IReadOnlyDictionary<DocxFloatingDrawing, DocxParagraphVerticalWrapPlacement>? paragraphWraps)
     {
         var drawings = document.FloatingDrawings;
         var layouts = new DocxFloatingDrawingLayout[drawings.Count];
@@ -591,7 +591,7 @@ internal sealed partial class DocxLayoutEngine
             }
             int? anchorPageIndex = textFrame?.PageIndex ?? continuationBlock?.FirstPageIndex ?? sourceBlock?.FirstPageIndex;
             var paragraphReference = continuationBlock;
-            if (sourceBlock is not null && paragraphBoxWraps?.TryGetValue(drawing, out var boxWrap) == true &&
+            if (sourceBlock is not null && paragraphWraps?.TryGetValue(drawing, out var boxWrap) == true &&
                 boxWrap.Page == anchorPageIndex && boxWrap.AnchorTop is { } anchorTop)
                 paragraphReference = sourceBlock with { VerticalTop = anchorTop };
             DocxLayoutPage? anchorPage = anchorPageIndex is int index ? pages[index] : pages.FirstOrDefault();
@@ -685,6 +685,10 @@ internal sealed partial class DocxLayoutEngine
             }
         return layouts;
     }
+
+    internal static bool IsPlainParagraphWrapPicture(DocxFloatingDrawing drawing) =>
+        drawing is { Image: { Opacity: > 0d } picture, TextBoxBodyElements.Count: 0 } &&
+        IsUntransformedEmbeddedPicture(picture) && OoxImageDecoder.CanDecodePixels(picture.ContentType, picture.Bytes!);
 
     private static bool IsCellWrapPicture(DocxFloatingDrawing drawing) =>
         drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom && drawing.Image is { RotationDegrees: 0d } &&

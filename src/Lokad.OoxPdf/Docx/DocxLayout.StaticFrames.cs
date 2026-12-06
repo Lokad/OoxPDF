@@ -77,9 +77,8 @@ internal sealed partial class DocxLayoutEngine
         if (selected.Drawings is not [{
                 ParagraphOwner: { } owner, WrapKind: DocxFloatingWrapKind.TopAndBottom,
                 EffectiveHorizontalRelativeFromValue: "margin", EffectiveVerticalRelativeFromValue: "paragraph",
-                TextBoxBodyElements.Count: 0, IsLegacyParagraphFrame: false,
-                Image: { ContentType: "image/png" or "image/jpeg", Opacity: > 0d } picture
-            } drawing] || !IsUntransformedEmbeddedPicture(picture) ||
+                IsLegacyParagraphFrame: false, Image.ContentType: "image/png" or "image/jpeg"
+            } drawing] || !IsPlainParagraphWrapPicture(drawing) ||
             story.BodyElements.FirstOrDefault() is not DocxParagraphElement { Paragraph: { } opening } ||
             !opening.DrawingOwners.Contains(owner) ||
             layout is not { TextLines.Count: > 0, InlineImages.Count: 0, InlineTextBoxes.Count: 0, TableRows.Count: 0,

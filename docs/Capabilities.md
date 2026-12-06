@@ -53,6 +53,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   letters and referenced levels. Unknown formats fall back to decimal.
 - A fitting plain body line can stay above the page margin when only its
   extra automatic line spacing extends below it.
+- Supported paragraph-anchored pictures with top-and-bottom wrap clear their
+  own text line. Opening pictures in plain headers and footers also reserve
+  the measured height in body pagination.
 - Direct table properties override styles. The first row can supply preferred
   width, indent and layout to a standalone table. Supported rows and nested
   tables continue at measured boundaries. A height without a rule is a minimum.

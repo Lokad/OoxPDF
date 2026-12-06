@@ -1082,6 +1082,60 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxParagraphTopBottomPictureClearsItsOwnLabel()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        var owner = document.Descendants(w + "p").Single();
+        var anchor = owner.Descendants(wp + "anchor").Single();
+        XElement spacing = new(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
+            new XAttribute(w + "line", 480), new XAttribute(w + "lineRule", "exact"));
+        XElement TextRun(string text) => new(w + "r", new XElement(w + "t", text));
+        owner.AddBeforeSelf(new XElement(w + "p", new XElement(w + "pPr", new XElement(spacing)), TextRun("BEFORE LABEL")));
+        owner.AddFirst(new XElement(w + "pPr", spacing, new XElement(w + "jc", new XAttribute(w + "val", "center"))));
+        owner.Add(TextRun("OWN WRAP LABEL"));
+        owner.AddAfterSelf(new XElement(w + "p", new XElement(w + "pPr", new XElement(spacing)), TextRun("AFTER LABEL")));
+        anchor.SetAttributeValue("distT", 0);
+        anchor.SetAttributeValue("distB", 0);
+        anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 40.5 * 12700), new XAttribute("cy", 29.25 * 12700));
+        var horizontal = anchor.Element(wp + "positionH")!;
+        horizontal.SetAttributeValue("relativeFrom", "margin");
+        horizontal.ReplaceNodes(new XElement(wp + "posOffset", 213.75 * 12700));
+        var vertical = anchor.Element(wp + "positionV")!;
+        var wrap = anchor.Element(wp + "wrapSquare")!;
+        wrap.RemoveAttributes();
+        string intentionalOverlay = Write("wrapNone", "paragraph", 2.25);
+        string wrappedOwner = Write("wrapTopAndBottom", "paragraph", 2.25);
+        string fixedWrap = Write("wrapTopAndBottom", "page", 98.25);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var overlay = Render(intentionalOverlay, resolver, mode, geometry);
+            var actual = Render(wrappedOwner, resolver, mode, geometry);
+            var expected = Render(fixedWrap, resolver, mode, geometry);
+            var paintedFrame = PaintedFrame(actual.Single());
+            TestAssert.True(paintedFrame.SequenceEqual(PaintedFrame(overlay.Single())) &&
+                paintedFrame.SequenceEqual(PaintedFrame(expected.Single())), "Only the text moves out of the picture's measured exclusion.");
+            TestAssert.Equal(expected[0].Content, actual[0].Content);
+            TestAssert.Equal(FindLabel(overlay, "BEFORE LABEL"), FindLabel(actual, "BEFORE LABEL"));
+            TestAssert.True(FindLabel(overlay, "OWN WRAP LABEL").Y > paintedFrame[3] &&
+                FindLabel(actual, "OWN WRAP LABEL").Y < paintedFrame[3], "The owner clears the picture when wrapping is requested.");
+            TestAssert.True(FindLabel(actual, "AFTER LABEL").Y < FindLabel(actual, "OWN WRAP LABEL").Y,
+                "Following content advances below the cleared owner.");
+        }
+
+        string Write(string wrapMode, string reference, double offset)
+        {
+            wrap.Name = wp + wrapMode;
+            vertical.SetAttributeValue("relativeFrom", reference);
+            vertical.Element(wp + "posOffset")!.SetValue((long)(offset * 12700));
+            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+            return TestFixtures.WriteTempPackage(".docx", parts);
+        }
+    }
+
     public static void DocxTerminalSquarePictureUsesMeasuredParagraphContinuation()
     {
         const string uri = "https://example.invalid/terminal-picture";
