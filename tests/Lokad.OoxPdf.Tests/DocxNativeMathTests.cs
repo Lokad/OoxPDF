@@ -13,8 +13,9 @@ internal static class DocxNativeMathTests
     {
         var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true),
             OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
-        foreach (string control in new[] { "literal", "structured-delimiter", "structured-label" })
+        foreach (string control in new[] { "literal", "fenced-fraction", "structured-exponent", "structured-label" })
         {
+            bool fenced = control is "fenced-fraction" or "structured-exponent";
             var source = DocxInlineCompositionTests.ReadMutation("docx-omml-fraction-after", OoxPdfDocxMarkupMode.Final, false, false,
                 (xml, _, m) =>
                 {
@@ -30,37 +31,59 @@ internal static class DocxNativeMathTests
                         new(m + (role == "sup" ? "sSup" : "sSub"), new XElement(m + "e", basis), new XElement(m + role, label));
 
                     XElement math = xml.Descendants(m + "oMath").Single();
-                    var argument = control == "structured-delimiter"
-                        ? new[] { Script("sup", Delimiter(Run("1+"), new XElement(math.Element(m + "f")!)), Run("n")) }
-                        : new[] { Run("f"), Delimiter(Run("x")) };
+                    if (fenced)
+                    {
+                        XElement exponent = control == "structured-exponent" ? Script("sup", Run("n"), Run("i")) : Run("n");
+                        var fraction = new XElement(m + "f", new XElement(m + "num", Run("1")), new XElement(m + "den", Run("n")));
+                        math.ReplaceNodes(Function(Run("sin", upright: true), Script("sup", Run("θ"), Run("2"))), Run("+"),
+                            Function(Run("cos", upright: true), Script("sup", Run("θ"), Run("2"))), Run("=1"), Run(" "),
+                            Function(Limit("limLow", Run("lim", upright: true), Run("n→∞")),
+                                Script("sup", Delimiter(Run("1+"), fraction), exponent)), Run("=e"));
+                        return;
+                    }
                     XElement label = control == "structured-label" ? Script("sub", Run("x"), Run("i")) : Run("x∈S");
-                    math.ReplaceNodes(Function(Limit("limLow", Run("max", upright: true), label), argument), Run(" "),
+                    math.ReplaceNodes(Function(Limit("limLow", Run("max", upright: true), label), Run("f"), Delimiter(Run("x"))), Run(" "),
                         Limit("limUpp", Run("A"), Run("def")), Run(" "), Function(Run("log", upright: true), Script("sub", Run("b"), Run("x"))));
                 });
             var equation = source.Paragraphs.SelectMany(p => p.Equations).Single();
-            TestAssert.Equal(control == "literal", DocxMathLayout.TryGetRuns(equation, default, out var runs));
+            bool admitted = control is "literal" or "fenced-fraction";
+            TestAssert.Equal(admitted, DocxMathLayout.TryGetRuns(equation, default, out var runs));
             var diagnostics = new List<OoxPdfDiagnostic>();
             var page = renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single();
             var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: true,
                 fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
                 .Where(g => !string.IsNullOrWhiteSpace(g.Text)).ToArray();
-            if (control != "literal")
+            if (!admitted)
             {
                 TestAssert.Equal(0, shows.Length);
                 TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_UNSUPPORTED_EQUATION"),
-                    "Structured limit labels and superscripts over a structured delimiter retain complete fallback.");
+                    "Structured limit labels and deeper superscripts on a fenced fraction retain complete fallback.");
+                continue;
+            }
+            TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_EQUATION") &&
+                diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"), "The complete authored display paints.");
+            string painted = string.Concat(shows.Select(g => g.Text)).Normalize(NormalizationForm.FormKC);
+            if (fenced)
+            {
+                var delimiterSource = runs.Single(s => s.ControlOwners.Any(owner => owner is DocxMathDelimiter));
+                TestAssert.Equal("1+", delimiterSource.Run.Text.Text);
+                TestAssert.Equal(0, delimiterSource.ScriptLevel);
+                TestAssert.Equal(1, runs[^2].ScriptLevel);
+                TestAssert.Equal("sinθ2+cosθ2=1limn→∞(1+1n)n=e", painted);
+                TestAssert.Equal(1, System.Text.RegularExpressions.Regex.Matches(page.Content, @" re f").Count);
+                TestAssert.True(shows[22].Size == shows[23].Size && shows[25].Size < shows[23].Size &&
+                    shows[25].X > shows[24].X && shows[25].Y > shows[24].Y && shows[22].Y > shows[23].Y,
+                    "The display fraction retains both full-size operands and its exterior exponent starts beyond the closing mark.");
                 continue;
             }
             TestAssert.Equal("0,1,0,0,0,0,1,0,0,0,1", string.Join(',', runs.Select(run => run.ScriptLevel)));
-            TestAssert.Equal("maxx∈Sf(x)Adeflogbx", string.Concat(shows.Select(g => g.Text)).Normalize(NormalizationForm.FormKC));
+            TestAssert.Equal("maxx∈Sf(x)Adeflogbx", painted);
             TestAssert.True(shows[3].Y < shows[0].Y && shows[11].Y > shows[10].Y &&
                 shows[3].Size < shows[0].Size && shows[11].Size < shows[10].Size,
                 "The reduced lower and upper labels paint on opposite sides of the common baseline.");
             TestAssert.True(shows[3].X > shows[0].X && shows[5].X < shows[6].X &&
                 shows[11].X < shows[10].X && shows[13].X > shows[10].X,
                 "The lower label sits beneath its wider name and the upper label straddles its narrower base.");
-            TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_EQUATION") &&
-                diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"), "The complete authored display paints.");
         }
     }
 

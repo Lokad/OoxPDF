@@ -20,6 +20,26 @@ internal static partial class DocxMathLayout
         parent.Superscript is { HasSupportedProperties: true } argument &&
         GetScriptArgument(argument) is { Prescript: false, Subscript: null, Superscript: not null } nested ? nested : null;
 
+    private static DocxMathDelimiter? GetDelimitedSuperscriptBase(DocxEquation equation, DocxMathScripts scripts,
+        int startingLevel, CancellationToken token)
+    {
+        if (!equation.Display || startingLevel != 0 ||
+            scripts is not { Prescript: false, Subscript: null, Superscript: { } exponent } ||
+            GetDelimiter(equation with { Content = scripts.Base }) is not { Arguments: [var operand] } delimiter ||
+            !HasDelimiterMarks(delimiter) || !IsLiteral(exponent, allowArgumentSize: true)) return null;
+
+        // The delimiter may wrap literals and one bar fraction. Require
+        // literal operands before using the general delimiter composer.
+        var argument = equation with { Content = operand };
+        DocxMathFraction? fraction = GetFraction(argument) is { TypeValue: null or "bar" } single ? single :
+            GetStructuredRow(argument, token, StructuredArgumentKind.BarFraction) is
+                { Parts: [{ Structure: DocxMathFraction mixed }] } ? mixed : null;
+        return fraction is not null && IsLiteral(fraction.Numerator) && IsLiteral(fraction.Denominator) ? delimiter : null;
+
+        bool IsLiteral(DocxMathRow row, bool allowArgumentSize = false) =>
+            DocxMathRowLayout.TryGetRenderCodePoints(row, token, out var glyphs, out _, allowArgumentSize) && glyphs.Count != 0;
+    }
+
     internal static bool IsEmptyScripts(DocxEquation equation, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -31,7 +51,7 @@ internal static partial class DocxMathLayout
     private static bool TryMeasureScripts(DocxEquation equation, DocxMathScripts scripts,
         Func<DocxMathRun, PdfFontResource?> resolveFont, CancellationToken token, out DocxMathBox? box, out string? fallback,
         Func<IDocxMathControl, OpenTypeFont?>? resolveControlMetrics, int startingLevel = 0,
-        IMemoryReservation? assemblyStorage = null)
+        IMemoryReservation? assemblyStorage = null, Func<IDocxMathControl, PdfFontResource?>? resolveControlFont = null)
     {
         box = null; fallback = null;
         if (!TryGetRuns(equation, token, out IReadOnlyList<DocxMathRunSource> sources) ||
@@ -59,15 +79,17 @@ internal static partial class DocxMathLayout
         if (startingLevel != 0 && !DocxMathArgumentMetrics.TryGetNominalScriptFontSize(font, size, startingLevel, out styleSize))
         { fallback = "MissingMathScriptScale"; return false; }
         DocxEquation baseEquation = equation with { Content = scripts.Base };
-        bool fractionBase = GetFraction(baseEquation) is not null;
-        // Discovery has already required literal fraction children. This one
-        // composition step cannot recurse through arbitrary authored nesting.
-        bool measuredBase = fractionBase
+        var delimiter = GetDelimitedSuperscriptBase(equation, scripts, startingLevel, token);
+        bool structuredBase = delimiter is not null || GetFraction(baseEquation) is not null;
+        // Discovery has already bounded the fraction and delimiter operands.
+        bool measuredBase = structuredBase
             ? TryMeasure(baseEquation, resolveFont, token, out DocxMathBox? basis, out fallback,
+                resolveControlFont: delimiter is null ? null : resolveControlFont,
                 resolveControlMetrics: resolveControlMetrics, assemblyStorage: assemblyStorage)
             : TryMeasureLiteralArgument(scripts.Base, resolveFont, font, size, startingLevel, token, out basis, out fallback, out _, exportFontSize: true);
         if (!measuredBase || basis is null) { fallback ??= "EmptyMathScriptBase"; return false; }
-        if (basis.Glyphs.Any(glyph => !ReferenceEquals(glyph.Font.Font.Font, font)))
+        if (basis.Glyphs.Any(glyph => !ReferenceEquals(glyph.Font.Font.Font, font) &&
+            (delimiter is null || !ReferenceEquals(glyph.ControlOwner, delimiter))))
             { fallback = "MixedMathScriptBaseMetrics"; return false; }
         DocxMathBox? subscript = null, superscript = null;
         int argumentLevel = Math.Min(2, startingLevel + 1);
@@ -89,7 +111,7 @@ internal static partial class DocxMathLayout
         }
         double scale = styleSize / font.UnitsPerEm;
         double Value(OpenTypeMathConstant field) => constants.GetValue(field) * scale;
-        bool boxBase = fractionBase || basis.Glyphs.Count > 1;
+        bool boxBase = structuredBase || basis.Glyphs.Count > 1;
         if (!boxBase)
         {
             // An empty literal base is one metric-only placeholder atom,
@@ -118,7 +140,7 @@ internal static partial class DocxMathLayout
         {
             DocxMathGlyphPlacement? last = basis.Glyphs.Count == 0 ? null : basis.Glyphs[^1];
             short correction = 0;
-            if (!fractionBase && last is not null && !font.TryGetMathItalicCorrection(last.OriginalGlyph, out correction))
+            if (!structuredBase && last is not null && !font.TryGetMathItalicCorrection(last.OriginalGlyph, out correction))
             { fallback = "InvalidMathScriptItalicCorrection"; return false; }
             subX = basis.AdvanceWidth - (last is null ? 0d : correction * last.FontSize / font.UnitsPerEm);
             supX = basis.AdvanceWidth;

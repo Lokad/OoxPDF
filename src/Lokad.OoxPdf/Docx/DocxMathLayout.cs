@@ -241,7 +241,12 @@ internal static partial class DocxMathLayout
         {
             if (script.Prescript && (!equation.Display || startingLevel != 0 || literalBase)) return false;
             literalBase |= script.Prescript || startingLevel != 0;
-            if (!(literalBase ? AddRow(script.Base, startingLevel, false) : AddArgumentRows(script.Base))) return false;
+            if (!literalBase && GetDelimitedSuperscriptBase(equation, script, startingLevel, token) is { } delimiter)
+            {
+                if (!TryGetDelimiterRuns(equation with { Content = script.Base }, delimiter, token, out var sources)) return false;
+                result.AddRange(sources);
+            }
+            else if (!(literalBase ? AddRow(script.Base, startingLevel, false) : AddArgumentRows(script.Base))) return false;
             if (!literalBase && GetNestedSuperscript(equation, script, startingLevel) is { } nested)
                 return AddScriptRows(nested, startingLevel + 1);
             foreach (DocxMathRow? argument in new[] { script.Subscript, script.Superscript })
@@ -314,7 +319,7 @@ internal static partial class DocxMathLayout
             return TryMeasureFunction(equation, function, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics, rowControlSize, assemblyStorage);
         if (GetScripts(equation) is { } scripts)
             return TryMeasureScripts(equation, scripts, resolveFont, token, out box, out fallback, resolveControlMetrics,
-                startingLevel, assemblyStorage);
+                startingLevel, assemblyStorage, resolveControlFont);
         if (GetNary(equation, token) is { } nary)
             return TryMeasureNary(equation, nary, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics, assemblyStorage: assemblyStorage);
         if (GetDelimiter(equation) is { } delimiter)
