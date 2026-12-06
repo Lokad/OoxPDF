@@ -172,7 +172,22 @@ internal sealed partial class DocxReader
                         {
                             if (string.Equals(part.BreakValue, "column", StringComparison.OrdinalIgnoreCase))
                             {
-                                elements.Add(DocxBodyElementFactory.CreateManualBreak(DocxBreakSourceKind.RunBreak, "column", null));
+                                var columnBreak = DocxBodyElementFactory.CreateManualBreak(DocxBreakSourceKind.RunBreak, "column", null);
+                                // An ordinary unformatted marker at the very start of the source paragraph
+                                // leaves an empty line behind. Preserve its style without changing the
+                                // legacy placement of breaks outside a measured continuous band.
+                                if (i == 0 && inheritedRevision is null && sourceNumbering is null &&
+                                    element.Elements().FirstOrDefault(child => child != paragraphProperties) is { } firstRun &&
+                                    firstRun.Name == WordprocessingNamespace + "r" &&
+                                    firstRun.Element(WordprocessingNamespace + "br") is { } marker &&
+                                    firstRun.Elements().Take(2).Count() == 1 && VisibleColumnBreak(marker))
+                                {
+                                    var empty = new XElement(WordprocessingNamespace + "p", paragraphProperties is null ? null : new XElement(paragraphProperties));
+                                    columnBreak = columnBreak with { OutgoingEmptyLine = ReadParagraph(empty, styles, numbering,
+                                        numberingCounters, package, relationships, null, null, documentSettings, null, markupMode,
+                                        cancellationToken, continuesAfterBreak: true) };
+                                }
+                                elements.Add(columnBreak);
                             }
                             else
                             {

@@ -144,6 +144,9 @@ internal sealed record DocxPageBreakElement(DocxBreakSourceKind SourceKind, stri
 
 internal sealed record DocxManualBreakElement(DocxBreakSourceKind SourceKind, string? Value, DocxParagraph? BreakParagraph) : DocxBodyElement
 {
+    // A leading break in a text-bearing paragraph can occupy an empty line in
+    // the outgoing column. It is separate from the break-only continuation mark.
+    public DocxParagraph? OutgoingEmptyLine { get; init; }
     // A break-only paragraph can cross several columns while owning one mark.
     public int BreakCount { get; init; } = 1;
 }

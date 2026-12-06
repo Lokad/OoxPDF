@@ -1702,13 +1702,21 @@ internal sealed partial class DocxLayoutEngine
                 incoming.ColumnFrames is not [var left, var right] || left.Width != right.Width)
                 return null;
 
-            // A following full-width section on this sheet establishes the
-            // balancing boundary. Ordinary page turns need no lookahead here.
+            // A following full-width section on this sheet closes the band.
+            int? explicitBreakIndex = null;
             for (int end = firstSourceBlockIndex; end < document.BodyElements.Count; end++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var block = document.BodyElements[end];
                 if (block is DocxParagraphElement) continue;
+                if (block is DocxManualBreakElement { SourceKind: DocxBreakSourceKind.RunBreak, Value: "column",
+                    BreakCount: 1, BreakParagraph: null, OutgoingEmptyLine: not null, Revisions.Count: 0 } &&
+                    explicitBreakIndex is null && end > firstSourceBlockIndex &&
+                    end + 1 < document.BodyElements.Count && document.BodyElements[end + 1] is DocxParagraphElement)
+                {
+                    explicitBreakIndex = end;
+                    continue;
+                }
                 if (block is not DocxSectionBreakElement { Revisions.Count: 0 } ||
                     ResolveFollowingSectionSettings(end) is not { SectionProperties.BreakTypeValue: "continuous" } following)
                     return null;
@@ -1721,7 +1729,7 @@ internal sealed partial class DocxLayoutEngine
 
                 return MeasureBalancedColumnPlan(document.BodyElements, firstSourceBlockIndex, end, left.Width,
                     top - CurrentFrameBottom(), textMeasurer, defaultTabStopPoints, CurrentPageNumber(),
-                    document.Settings.CompatibilityMode == 15, cancellationToken);
+                    document.Settings.CompatibilityMode == 15, cancellationToken, explicitBreakIndex);
             }
             return null;
         }
@@ -1938,6 +1946,12 @@ internal sealed partial class DocxLayoutEngine
             {
                 if (manualBreak.Value?.Equals("column", StringComparison.OrdinalIgnoreCase) == true)
                 {
+                    if (balancedColumnPlan is { BreakLineAdvance: > 0d } split &&
+                        split.RightStartBlockIndex == elementIndex && activeColumnIndex == 0)
+                    {
+                        cursorY -= split.BreakLineAdvance;
+                        pendingSpacingAfter = 0d;
+                    }
                     DocxParagraph? breakParagraph = manualBreak.BreakParagraph;
                     DocxParagraphSpacingProfile? breakSpacing = breakParagraph is null ? null
                         : ResolveParagraphSpacingProfile(previousParagraph, breakParagraph, pendingSpacingAfter, paragraphSpacingScale);

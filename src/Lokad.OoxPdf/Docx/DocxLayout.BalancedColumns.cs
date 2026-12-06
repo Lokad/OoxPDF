@@ -3,7 +3,7 @@ namespace Lokad.OoxPdf.Docx;
 internal sealed partial class DocxLayoutEngine
 {
     private sealed record DocxBalancedColumnPlan(int EndBlockIndex, int RightStartBlockIndex, int RightStartLineIndex,
-        IReadOnlyDictionary<int, DocxWrappedTextLine[]> ParagraphLines);
+        IReadOnlyDictionary<int, DocxWrappedTextLine[]> ParagraphLines, double BreakLineAdvance = 0d);
 
     private static bool IsPlainColumnParagraph(DocxBodyElement element) =>
         element is DocxParagraphElement
@@ -32,7 +32,7 @@ internal sealed partial class DocxLayoutEngine
 
     private static DocxBalancedColumnPlan? MeasureBalancedColumnPlan(IReadOnlyList<DocxBodyElement> elements,
         int start, int end, double width, double availableDepth, IDocxTextMeasurer measurer, double defaultTabStop,
-        DocxPageNumber page, bool justifySpaces, CancellationToken token)
+        DocxPageNumber page, bool justifySpaces, CancellationToken token, int? explicitBreakIndex)
     {
         if (!(availableDepth > 0d)) return null;
         var paragraphs = new Dictionary<int, DocxWrappedTextLine[]>();
@@ -41,9 +41,20 @@ internal sealed partial class DocxLayoutEngine
         double lineDepth = 0d;
         double after = 0d;
         DocxParagraph? previous = null;
+        double breakAdvance = 0d;
         for (int index = start; index < end; index++)
         {
             token.ThrowIfCancellationRequested();
+            if (index == explicitBreakIndex && elements[index] is DocxManualBreakElement { OutgoingEmptyLine: { } emptyLine })
+            {
+                var breakSpacing = ResolveParagraphSpacingProfile(previous, emptyLine, after, 1d);
+                breakAdvance = breakSpacing.AppliedBeforeSpacing + ResolveLineHeight(emptyLine, GetParagraphFontSize(emptyLine), measurer);
+                if (!double.IsFinite(breakAdvance) || breakAdvance <= 0d || depth + breakAdvance > availableDepth) return null;
+                depth = 0d;
+                after = 0d;
+                previous = null;
+                continue;
+            }
             if (!IsPlainColumnParagraph(elements[index]) || elements[index] is not DocxParagraphElement element)
                 return null;
             var paragraph = element.Paragraph;
@@ -61,14 +72,14 @@ internal sealed partial class DocxLayoutEngine
                 1d, 0, justifySpaces, unobstructed: true);
             if (lines.Length == 0) return null;
             paragraphs.Add(index, lines);
-            if (index != start) cuts.Add((index, 0, depth, rightSpacing.AppliedBeforeSpacing - spacing.AppliedBeforeSpacing, after));
+            if (explicitBreakIndex is null && index != start) cuts.Add((index, 0, depth, rightSpacing.AppliedBeforeSpacing - spacing.AppliedBeforeSpacing, after));
             depth += spacing.AppliedBeforeSpacing;
             var profile = ResolveLineHeightProfile(paragraph, size, measurer);
             bool useLineMetrics = UsesBodyTextLineMetrics(paragraph, profile, measurer);
             for (int line = 0; line < lines.Length; line++)
             {
                 token.ThrowIfCancellationRequested();
-                if (line != 0 && !DocxParagraphFragmentPolicy.HasOneLineHead(paragraph, lines.Length, line) &&
+                if (explicitBreakIndex is null && line != 0 && !DocxParagraphFragmentPolicy.HasOneLineHead(paragraph, lines.Length, line) &&
                     !DocxParagraphFragmentPolicy.HasOneLineTail(paragraph, lines.Length, line))
                     cuts.Add((index, line, depth, 0d, 0d));
                 double advance = ResolveWrappedBodyLineProfile(paragraph, profile, size, lines[line], measurer, useLineMetrics).Profile.LineHeight;
@@ -82,6 +93,9 @@ internal sealed partial class DocxLayoutEngine
             previous = paragraph;
             after = spacing.ParagraphAfterSpacing;
         }
+
+        if (explicitBreakIndex is { } authoredBreak)
+            return depth + after <= availableDepth ? new(end, authoredBreak, 0, paragraphs, breakAdvance) : null;
 
         (int Block, int Line)? chosen = null;
         double lowestDepth = availableDepth;

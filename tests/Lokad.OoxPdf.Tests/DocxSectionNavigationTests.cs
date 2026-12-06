@@ -130,6 +130,23 @@ internal static class DocxSectionNavigationTests
             TestAssert.Equal(6d, deeperLeft["Right three"].BaselineY - deeperLeft["Left two"].BaselineY);
             TestAssert.Equal(24d, deeperLeft["Left two"].BaselineY - deeperLeft["Later"].BaselineY);
 
+            DocxLayoutPage explicitPage = Layout(mode, 8000, leadingColumnBreak: true).Pages.Single();
+            var explicitBand = explicitPage.ContinuousColumnBands.Single();
+            var explicitLines = explicitPage.Items.OfType<DocxTextLineLayout>().ToDictionary(line => line.Text.TrimEnd());
+            TestAssert.Equal(left, explicitLines["Right one"].X);
+            TestAssert.Equal(right, explicitLines["Right two"].X);
+            TestAssert.Equal(right, explicitLines["Right three"].X);
+            TestAssert.Equal(left, explicitLines["Later"].X);
+            TestAssert.Equal(12d, explicitLines["Right two"].BaselineY - explicitLines["Left one"].BaselineY);
+            TestAssert.Equal(36d, explicitLines["Right one"].BaselineY - explicitLines["Later"].BaselineY);
+            TestAssert.True(!explicitBand.Contains(explicitLines["Later"].SourceBlockIndex), "The full-width continuation follows the authored band.");
+
+            var explicitOverflow = Layout(mode, 2240, leadingColumnBreak: true);
+            TestAssert.True(explicitOverflow.Pages.Count > 1, "A short frame cannot admit the authored break line.");
+            TestAssert.Equal(0, explicitOverflow.Pages[0].ContinuousColumnBands.Count);
+            TestAssert.True(explicitOverflow.Pages.SelectMany(p => p.Items).OfType<DocxTextLineLayout>().Any(line =>
+                line.Text.TrimEnd() == "Later"), "The full-width continuation survives the fallback.");
+
             var noBalance = Layout(mode, 8000, noColumnBalance: true);
             TestAssert.Equal(2, noBalance.Pages.Count);
             TestAssert.True(noBalance.Pages.All(p => p.ContinuousColumnBands.Count == 0), "The compatibility setting disables balancing.");
@@ -142,7 +159,7 @@ internal static class DocxSectionNavigationTests
         }
 
         static DocxLayout Layout(OoxPdfDocxMarkupMode mode, int height, bool noColumnBalance = false,
-            int closingAfter = 0, int openingBefore = 240)
+            int closingAfter = 0, int openingBefore = 240, bool leadingColumnBreak = false)
         {
             static XElement Node(string name, params (string Name, object Value)[] attributes) =>
                 new(W + name, attributes.Select(attribute => new XAttribute(W + attribute.Name, attribute.Value)));
@@ -152,8 +169,9 @@ internal static class DocxSectionNavigationTests
                 Node("pgSz", ("w", 12240), ("h", height)),
                 Node("pgMar", ("top", 240), ("bottom", 240), ("left", 720), ("right", 720)),
                 twoColumns ? Node("cols", ("num", 2), ("space", 360)) : null);
-            XElement Paragraph(string text, int before = 0, int after = 0, XElement? section = null) => new(W + "p",
+            XElement Paragraph(string text, int before = 0, int after = 0, XElement? section = null, bool columnBreak = false) => new(W + "p",
                 new XElement(W + "pPr", Node("spacing", ("before", before), ("after", after), ("line", 240), ("lineRule", "exact")), section),
+                columnBreak ? new XElement(W + "r", Node("br", ("type", "column"))) : null,
                 new XElement(W + "r", new XElement(W + "t", text)));
             var parts = new Dictionary<string, string>
             {
@@ -168,7 +186,7 @@ internal static class DocxSectionNavigationTests
                     Node("noColumnBalance", ("val", noColumnBalance ? 1 : 0)))).ToString(SaveOptions.DisableFormatting),
                 ["word/document.xml"] = new XElement(W + "document", new XElement(W + "body",
                     Paragraph("Earlier", after: 480, section: Section(false)), Paragraph("Left one", before: openingBefore),
-                    Paragraph("Left two"), Paragraph("Right one"), Paragraph("Right two"),
+                    Paragraph("Left two"), Paragraph("Right one"), Paragraph("Right two", columnBreak: leadingColumnBreak),
                     Paragraph("Right three", after: closingAfter, section: Section(true, twoColumns: true)), Paragraph("Later", before: 240),
                     Section(true))).ToString(SaveOptions.DisableFormatting),
             };
