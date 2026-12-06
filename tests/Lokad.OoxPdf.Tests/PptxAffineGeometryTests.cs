@@ -63,12 +63,20 @@ internal static class PptxAffineGeometryTests
         string plainLeaf = AffineLinkRectangle(90, false, 90, 85, 120, 30);
         string wrapped = ScaleAffineLinkChildren(plainLeaf + sibling,
             id: 5, offsetX: 0, offsetY: 0, outputWidth: 240);
+        string zoomed = ScaleAffineLinkChildren(plainLeaf + sibling,
+            id: 5, offsetX: 0, offsetY: 0, outputHeight: 600);
         foreach (int turn in new[] { 0, 90 })
         {
             PdfPage direct = RenderLinkPage(ScaleAffineLinkChildren(plainLeaf + sibling, angle: turn));
             PdfPage nested = RenderLinkPage(ScaleAffineLinkChildren(wrapped, angle: turn));
             TestAssert.Equal(direct.Content, nested.Content);
             TestAssert.Equal(direct.Annotations.Single(), nested.Annotations.Single());
+
+            // A uniform inner 2x and halved outer scales reproduce the direct mapping.
+            PdfPage factored = RenderLinkPage(ScaleAffineLinkChildren(zoomed,
+                inputWidth: 480, inputHeight: 600, angle: turn));
+            TestAssert.Equal(direct.Content, factored.Content);
+            TestAssert.Equal(direct.Annotations.Single(), factored.Annotations.Single());
         }
 
         string scaled = ScaleAffineLinkChildren(plainLeaf, id: 5, offsetX: 0, offsetY: 0);
@@ -239,10 +247,11 @@ internal static class PptxAffineGeometryTests
     }
 
     private static string ScaleAffineLinkChildren(string children, int id = 3, int inputWidth = 240,
-        int offsetX = 36, int offsetY = 54, int outputWidth = 480, int angle = 0) => $$"""
+        int offsetX = 36, int offsetY = 54, int outputWidth = 480, int angle = 0,
+        int inputHeight = 300, int outputHeight = 300) => $$"""
         <p:grpSp><p:nvGrpSpPr><p:cNvPr id="{{id}}" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm rot="{{angle * 60000}}">
-        <a:off x="{{offsetX * 12700}}" y="{{offsetY * 12700}}"/><a:ext cx="{{outputWidth * 12700}}" cy="3810000"/>
-        <a:chOff x="0" y="0"/><a:chExt cx="{{inputWidth * 12700}}" cy="3810000"/>
+        <a:off x="{{offsetX * 12700}}" y="{{offsetY * 12700}}"/><a:ext cx="{{outputWidth * 12700}}" cy="{{outputHeight * 12700}}"/>
+        <a:chOff x="0" y="0"/><a:chExt cx="{{inputWidth * 12700}}" cy="{{inputHeight * 12700}}"/>
         </a:xfrm></p:grpSpPr>{{children}}</p:grpSp>
         """;
 

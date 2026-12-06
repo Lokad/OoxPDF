@@ -65,8 +65,8 @@ internal sealed partial class PptxRenderer
             XElement? parentTransform = parentProperties?.Element(transformName);
             XElement? offset = parentTransform?.Element(childOffsetName);
             XElement? extent = parentTransform?.Element(childExtentName);
-            // A plain wrapper that repeats its parent's child frame adds no
-            // mapping. The outer group's measured leaf rule still applies.
+            // A plain unturned wrapper in the parent's child frame can add
+            // uniform scale. That scale commutes with the outer leaf-axis swap.
             if (transform is null || properties is null || properties.Elements().Any(child => child != transform) ||
                 properties.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
                 OoxXml.ReadOptionalLong(transform, "rot", transform.Attribute("rot") is null ? 0L : -1L) != 0L ||
@@ -74,7 +74,7 @@ internal sealed partial class PptxRenderer
                 !SameCoordinates(transform.Element(DrawingNamespace + "off"), offset, "x", "y") ||
                 !SameCoordinates(transform.Element(childOffsetName), offset, "x", "y") ||
                 !SameCoordinates(transform.Element(DrawingNamespace + "ext"), extent, "cx", "cy") ||
-                !SameCoordinates(transform.Element(childExtentName), extent, "cx", "cy"))
+                !HasUniformScale(extent, transform.Element(childExtentName)))
                 return false;
 
             group = parent;
@@ -94,6 +94,16 @@ internal sealed partial class PptxRenderer
             return left != long.MinValue && top != long.MinValue &&
                 left == OoxXml.ReadOptionalLong(second, x, long.MinValue) &&
                 top == OoxXml.ReadOptionalLong(second, y, long.MinValue);
+        }
+
+        static bool HasUniformScale(XElement? extent, XElement? childExtent)
+        {
+            long width = OoxXml.ReadOptionalLong(extent, "cx", 0);
+            long height = OoxXml.ReadOptionalLong(extent, "cy", 0);
+            long childWidth = OoxXml.ReadOptionalLong(childExtent, "cx", 0);
+            long childHeight = OoxXml.ReadOptionalLong(childExtent, "cy", 0);
+            return width > 0 && height > 0 && childWidth > 0 && childHeight > 0 &&
+                (Int128)width * childHeight == (Int128)height * childWidth;
         }
     }
 

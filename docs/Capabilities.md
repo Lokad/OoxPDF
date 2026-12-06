@@ -131,6 +131,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 
 Within one nonuniform group, supported text-free vector shapes and their links
 use the turned scale axes for local angles in [45°, 135°) and [225°, 315°).
+Uniform, unturned wrappers that share the parent's child frame preserve this
+placement.
 In nested nonuniform groups, combined scale and rotation can displace the
 painted shape and its link bounds.
 
