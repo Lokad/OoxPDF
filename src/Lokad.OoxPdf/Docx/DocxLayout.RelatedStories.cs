@@ -144,7 +144,8 @@ internal sealed partial class DocxLayoutEngine
             DocxRelatedStoryLayout? footnoteContinuationLayout = FindSpecialRelatedStoryLayout(footnoteLayouts, DocxRelatedStoryKind.Footnote, DocxRelatedStoryType.ContinuationSeparator) ?? footnoteSeparatorLayout;
             PlaceFootnoteStories(outputPages, outputIndex, page, pageFootnoteStories, footnoteSeparatorLayout, footnoteContinuationLayout, separatorMeasurer, printScale, headerKeepOut,
                 footerKeepOut: CanUsePlainFootnoteStaticFrame(document, page, separatorMeasurer, printScale, cancellationToken) ? footerKeepOut : null,
-                availableFooterKeepOut: ownedFootnoteFooterKeepOut ?? footerKeepOut, cancellationToken: cancellationToken);
+                availableFooterKeepOut: ownedFootnoteFooterKeepOut ?? footerKeepOut, cancellationToken: cancellationToken,
+                footnoteNoticeLayout: FindPlainFootnoteContinuationNotice(footnoteLayouts, document));
             outputShift += outputPages.Count - countBefore;
         }
 
@@ -911,7 +912,8 @@ internal sealed partial class DocxLayoutEngine
         double noteDestinationTopOffset = 0d,
         Func<DocxLayoutPage, int, int, double>? frameBottom = null,
         bool usesPlainFootnoteFrame = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        DocxRelatedStoryLayout? footnoteNoticeLayout = null)
     {
         if (inFlight is null && !stopAfterCurrentPage &&
             TryPlaceCompleteEndnoteBlocks(outputPages, ref activePageIndex, ref activePage,
@@ -927,6 +929,7 @@ internal sealed partial class DocxLayoutEngine
         double[] lineAfters = GetStoryLineAfterSpacings(storyLayout);
         double[] lineBoxes = GetStoryTextLineBoxHeights(storyLayout);
         int lineIndex = 0;
+        int sourcePageIndex = activePageIndex;
         double consumedHeight = 0d;
         bool physicalFootnoteFrame = frameBottom is not null && storyLayout.Story.Kind == DocxRelatedStoryKind.Footnote;
         bool plainParagraphFlow = plainDocumentEndnoteFlow || physicalFootnoteFrame;
@@ -947,7 +950,6 @@ internal sealed partial class DocxLayoutEngine
                 availableHeight = Math.Max(0d, cursorTop - FrameBottom(activePage, activePageIndex));
             }
 
-            int remainingLines = storyLayout.TextLines.Count - lineIndex;
             bool isFreshHead = lineIndex == 0 && (inFlight is null || inFlight.PlacedLineCount == 0);
             // The physical note frame consumes design line boxes. Fresh heads
             // may hang trailing after-space regardless of the print transform;
@@ -955,12 +957,13 @@ internal sealed partial class DocxLayoutEngine
             double[]? fitAfters = printScale >= 1d || physicalFootnoteFrame && isFreshHead ? lineAfters : null;
             bool hasPageContent = activePage.Items.Count != 0 ||
                 activePlacedStories.Any(s => s.StoryLayout.Story.IsNormalStoryType);
-            (int takeCount, double takeHeight) = plainParagraphFlow
-                ? TakeParagraphStoryLines(storyLayout.TextLines[0].SourceParagraph!, lineBoxes, lineIndex,
-                    remainingLines, availableHeight, fitAfters, hasPageContent,
-                    isFreshHead)
-                : TakeStoryLines(lineBoxes, lineIndex, remainingLines, availableHeight, fitAfters,
-                    forceProgress: !hasPageContent || storyLayout.Story.Kind != DocxRelatedStoryKind.Endnote);
+            double headPushdown = lineIndex == 0 ? Math.Max(0d, headContentPushdownPoints) : 0d;
+            DocxRelatedStoryLayout? eligibleNotice = isFreshHead && activePageIndex == sourcePageIndex
+                ? footnoteNoticeLayout : null;
+            (int takeCount, double takeHeight, double noticeCharge) = TakeRelatedStoryLinesWithNotice(
+                storyLayout, lineBoxes, lineIndex, availableHeight, fitAfters, hasPageContent, isFreshHead,
+                plainParagraphFlow, !hasPageContent || storyLayout.Story.Kind != DocxRelatedStoryKind.Endnote,
+                eligibleNotice, headPushdown);
             if (hasPageContent && takeCount == 0)
             {
                 if (stopAfterCurrentPage) return;
@@ -985,7 +988,7 @@ internal sealed partial class DocxLayoutEngine
             // RV06 mixlong probes (Word 16.0): overflowing head slices hang content below
             // the take-driven rule like fitting notes instead of seating at storiesTop,
             // while takes, take heights and the cursor chain keep full boxes.
-            double placementTop = lineIndex == 0 ? cursorTop - Math.Max(0d, headContentPushdownPoints) : cursorTop;
+            double placementTop = cursorTop - headPushdown;
             if (inFlight is not null)
             {
                 inFlight.PlacedLineCount += takeCount;
@@ -1005,6 +1008,15 @@ internal sealed partial class DocxLayoutEngine
                 UsesPlainFootnoteFrame = usesPlainFootnoteFrame && frameBottom is not null && storyLayout.Story.Kind == DocxRelatedStoryKind.Footnote,
                 NoteDestinationTopOffset = lineIndex == 0 ? noteDestinationTopOffset : 0d,
             });
+            if (noticeCharge > 0d && eligibleNotice is not null)
+            {
+                activePlacedStories.Add(PlaceRelatedStoryAtTop(activePage, activePageIndex, eligibleNotice,
+                    sourceBlockIndex, placementTop - takeHeight, separatorY: null) with
+                {
+                    UsesPlainFootnoteFrame = usesPlainFootnoteFrame && frameBottom is not null,
+                });
+            }
+
             outputPages[activePageIndex] = activePage with { PlacedRelatedStories = activePlacedStories.ToArray() };
             lineIndex += takeCount;
             consumedHeight += takeHeight;
@@ -1938,10 +1950,52 @@ internal sealed partial class DocxLayoutEngine
                 hasPageContent: true, isFreshHead: true).TakeCount >= 2;
     }
 
+    private static (int Count, double Height, double NoticeCharge) TakeRelatedStoryLinesWithNotice(
+        DocxRelatedStoryLayout story, double[] lineBoxes, int start, double capacity, double[]? trailingSpacing,
+        bool hasPageContent, bool freshHead, bool useParagraphFlow, bool forceProgress,
+        DocxRelatedStoryLayout? notice, double headPushdown)
+    {
+        int remaining = story.TextLines.Count - start;
+        (int Count, double Height) Fit(double space) => useParagraphFlow
+            ? TakeParagraphStoryLines(story.TextLines[0].SourceParagraph!, lineBoxes, start, remaining,
+                space, trailingSpacing, hasPageContent, freshHead)
+            : TakeStoryLines(lineBoxes, start, remaining, space, trailingSpacing, forceProgress);
+
+        var take = Fit(capacity);
+        if (notice is not null && take.Count > 0 && take.Count < remaining)
+        {
+            // The notice follows the painted lines, including any downward
+            // displacement from their nominal flow origin.
+            double charge = notice.ContentHeight + headPushdown;
+            if (capacity > charge)
+            {
+                var reservedTake = Fit(capacity - charge);
+                if (reservedTake.Count > 0 && reservedTake.Height + charge <= capacity + 0.001d)
+                    return (reservedTake.Count, reservedTake.Height, charge);
+            }
+        }
+        // Keep the existing note admission if the notice and a real source line cannot fit.
+        return (take.Count, take.Height, 0d);
+    }
+
+    private static DocxRelatedStoryLayout? FindPlainFootnoteContinuationNotice(
+        IReadOnlyList<DocxRelatedStoryLayout> layouts, DocxDocument document)
+    {
+        if (!document.Settings.FootnoteReferenceSettings.PlacesSectionFootnotesAtPageBottom)
+            return null;
+
+        return layouts.FirstOrDefault(layout => layout.Story.IsRegisteredContinuationNotice &&
+            layout.ContentHeight > 0d && layout is { TextLines: [var line], InlineImages.Count: 0,
+                FloatingDrawings.Count: 0, TableRows.Count: 0 } &&
+            line.SourceParagraph is { FieldReferences.Count: 0, Hyperlinks.Count: 0, BookmarkAnchors.Count: 0,
+                CommentRanges.Count: 0, Revisions.Count: 0, ListLabel: null, InlineReferences.Count: 0 } &&
+            !string.IsNullOrWhiteSpace(line.Text));
+    }
+
     private static double ResolveSeatedFootnoteTop(DocxLayoutPage page,
         IReadOnlyList<DocxReferencedRelatedStoryLayout> notes, double top, double bottom,
         Dictionary<(DocxRelatedStoryKind Kind, string Id), InFlightRelatedStory>? inFlightNotes,
-        double printScale, bool usesParagraphFrames)
+        double printScale, bool usesParagraphFrames, DocxRelatedStoryLayout? footnoteNoticeLayout, double headPushdown)
     {
         double seated = 0d;
         foreach (var head in usesParagraphFrames ? notes : notes.Take(1))
@@ -1954,14 +2008,14 @@ internal sealed partial class DocxLayoutEngine
                 !inFlightNotes.TryGetValue((head.Location.Reference.Kind, head.Location.Reference.Id), out var flight) ||
                 flight.PlacedLineCount == 0;
             double[]? afters = fresh && (printScale >= 1d || usesParagraphFrames) ? GetStoryLineAfterSpacings(layout) : null;
-            (int take, double height) = usesParagraphFrames
-                ? TakeParagraphStoryLines(layout.TextLines[0].SourceParagraph!, boxes, 0, layout.TextLines.Count,
-                    capacity, afters, page.Items.Count != 0 || seated != 0d, fresh)
-                : TakeStoryLines(boxes, 0, layout.TextLines.Count, capacity, afters, forceProgress: seated == 0d);
+            (int take, double height, double noticeCharge) = TakeRelatedStoryLinesWithNotice(
+                layout, boxes, 0, capacity, afters, page.Items.Count != 0 || seated != 0d, fresh,
+                usesParagraphFrames, seated == 0d, fresh ? footnoteNoticeLayout : null,
+                Math.Max(0d, headPushdown));
             // A continued tail and a fresh head share one bottom-anchored batch.
             if (take < layout.TextLines.Count)
             {
-                double seatedTop = bottom + seated + height;
+                double seatedTop = bottom + seated + height + noticeCharge;
                 // The fit may discard trailing after-space while its occupied
                 // height retains it. Keep the already admitted top boundary;
                 // trailing paragraph space can hang below the frame instead.
@@ -1990,7 +2044,8 @@ internal sealed partial class DocxLayoutEngine
         Func<DocxLayoutPage, int, int, double>? footerKeepOut = null,
         Func<DocxLayoutPage, int, int, double>? availableFooterKeepOut = null,
         bool hasSourceOwnedReserve = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        DocxRelatedStoryLayout? footnoteNoticeLayout = null)
     {
         if (footnoteStories.Count == 0)
         {
@@ -2005,6 +2060,13 @@ internal sealed partial class DocxLayoutEngine
         List<DocxPlacedRelatedStoryLayout> activePlacedStories = activePage.PlacedRelatedStories.ToList();
         int placementPageNumber = pageNumberOverride ?? outputIndex + 1;
         int placementPageCount = pageCountOverride ?? outputPages.Count;
+        if (footnoteNoticeLayout is not null &&
+            (activePage.ColumnFrames.Count != 1 || printScale != 1d || footnoteStories.Count != 1 ||
+             !activePage.PageSettings.FootnoteReferenceSettings.PlacesSectionFootnotesAtPageBottom ||
+             activePlacedStories.Any(story => story.StoryLayout.Story.IsNormalStoryType) ||
+             !HasParagraphNoteFlowStory(footnoteStories[0].StoryLayout, cancellationToken)))
+            footnoteNoticeLayout = null;
+
         var (placementFooter, frameBottom, cursorTop) = ResolveFootnotePlacementFrame(
             activePage, footnoteStories, placementPageNumber, placementPageCount, footerKeepOut, availableFooterKeepOut);
         var (contentTop, contentPushdown, sharedSeparatorPlaced, impliedParagraphFrame) = separatorLayout is null
@@ -2073,7 +2135,7 @@ internal sealed partial class DocxLayoutEngine
                     ref contentTop, story.StoryLayout, story.Location.SourceBlockIndex, insertContinuationAfterActivePage: true,
                     continuationSeparatorLayout, separatorMeasurer, printScale, headerKeepOut, stopAfterCurrentPage: sharedSlicePlacement,
                     inFlight: trackedStory, headContentPushdownPoints: contentPushdown, frameBottom: placementFooter,
-                    usesPlainFootnoteFrame: footerKeepOut is not null);
+                    usesPlainFootnoteFrame: footerKeepOut is not null, footnoteNoticeLayout: footnoteNoticeLayout);
                 if (synthesizeHead)
                 {
                     PatchSyntheticRuleOntoHeadSlice(outputPages, headPageIndex, headCount, separatorMeasurer, defaultContinuationWidth);
@@ -2144,7 +2206,7 @@ internal sealed partial class DocxLayoutEngine
             // same clamped capacity, so take counts are unchanged; fitting stories keep the
             // legacy whole placement bit-identically.
             storiesTop = ResolveSeatedFootnoteTop(activePage, footnoteStories, storiesTop, frameBottom,
-                inFlightNotes, printScale, placementFooter is not null);
+                inFlightNotes, printScale, placementFooter is not null, footnoteNoticeLayout, footnoteContentPushdownPoints);
             bool sharesContinuationSeparator = plainSharedHead && continuationSeparatorLayout is { TextLines.Count: > 0 };
             bool drawHeadSeparator = !sharesContinuationSeparator;
             if (inFlightNotes is not null && !sharesContinuationSeparator)
@@ -2207,7 +2269,7 @@ internal sealed partial class DocxLayoutEngine
             if (ownedInlineFrame || paragraphBodyFrame)
             {
                 storiesTop = ResolveSeatedFootnoteTop(activePage, footnoteStories, storiesTop, frameBottom,
-                    inFlightNotes, printScale, usesParagraphFrames: true);
+                    inFlightNotes, printScale, usesParagraphFrames: true, footnoteNoticeLayout, headPushdown: 0d);
             }
             return (storiesTop, 0d, false, ownedInlineFrame || paragraphBodyFrame);
         }

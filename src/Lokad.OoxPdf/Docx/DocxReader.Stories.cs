@@ -358,6 +358,9 @@ internal sealed partial class DocxReader
                 story = replacements.Replace(story);
             }
             if (usesDefaultSeparator) story = story with { IsSynthetic = true };
+            if (story is { Kind: DocxRelatedStoryKind.Footnote, Type: DocxRelatedStoryType.ContinuationNotice, Id: { } noticeId } &&
+                registeredSeparators.Contains(noticeId))
+                story = story with { IsRegisteredContinuationNotice = true };
             if (story.BodyElements.Count > 0)
             {
                 parsedStories.Add((source.Index, story));

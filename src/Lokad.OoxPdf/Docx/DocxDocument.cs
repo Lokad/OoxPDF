@@ -61,6 +61,7 @@ internal sealed record DocxRelatedStory(
     // separator when an endnote part lacks one. Layout uses this flag to
     // distinguish default separator geometry from authored content.
     public bool IsSynthetic { get; init; }
+    public bool IsRegisteredContinuationNotice { get; init; }
     public int SourceEquationCount { get; init; }
     public bool IsNormalStoryType => Type is null || Type == DocxRelatedStoryType.Normal;
     public DocxCommentMetadata? CommentMetadata { get; init; }

@@ -586,7 +586,7 @@ internal sealed partial class DocxLayoutEngine
         Dictionary<int, List<DocxInlineReferenceLocation>> locationsByBlock = BuildInlineReferenceLocationsByBlock(document, cancellationToken);
         var footnoteLookupByWidth = new Dictionary<double, (
             Dictionary<(DocxRelatedStoryKind Kind, string Id), DocxRelatedStoryLayout> Stories,
-            DocxRelatedStoryLayout? Separator, DocxRelatedStoryLayout? Continuation)>();
+            DocxRelatedStoryLayout? Separator, DocxRelatedStoryLayout? Continuation, DocxRelatedStoryLayout? Notice)>();
         var keepLookaheadYielded = new HashSet<(DocxRelatedStoryKind Kind, string Id)>();
         var footnotePlacedLinesAtLastYield = new Dictionary<(DocxRelatedStoryKind Kind, string Id), int>();
         var continuationHeaderByPage = new Dictionary<(DocxPageSettings, double, DocxPageNumber, int, int), DocxStaticStoryLayoutResult?>();
@@ -650,7 +650,7 @@ internal sealed partial class DocxLayoutEngine
             new Dictionary<double, IReadOnlyList<DocxRelatedStoryLayout>>();
 
         (Dictionary<(DocxRelatedStoryKind Kind, string Id), DocxRelatedStoryLayout> Stories,
-            DocxRelatedStoryLayout? Separator, DocxRelatedStoryLayout? Continuation) GetFootnoteStoryLookup()
+            DocxRelatedStoryLayout? Separator, DocxRelatedStoryLayout? Continuation, DocxRelatedStoryLayout? Notice) GetFootnoteStoryLookup()
         {
             // A fixed review lane can give different note widths the same
             // body width. Match the width used by the measurement memo.
@@ -660,7 +660,7 @@ internal sealed partial class DocxLayoutEngine
                 var layouts = GetRelatedStoryLayouts(key);
                 var separator = FindSpecialRelatedStoryLayout(layouts, DocxRelatedStoryKind.Footnote, DocxRelatedStoryType.Separator);
                 var continuation = FindSpecialRelatedStoryLayout(layouts, DocxRelatedStoryKind.Footnote, DocxRelatedStoryType.ContinuationSeparator) ?? separator;
-                lookup = (CreateRelatedStoryLookup(layouts), separator, continuation);
+                lookup = (CreateRelatedStoryLookup(layouts), separator, continuation, FindPlainFootnoteContinuationNotice(layouts, document));
                 footnoteLookupByWidth[key] = lookup;
             }
             return lookup;
@@ -1134,7 +1134,7 @@ internal sealed partial class DocxLayoutEngine
 
                     // Endnotes and already consumed references do not need a
                     // footnote measurement at this body's width.
-                    var (storyByKey, separatorLayout, continuationLayout) = GetFootnoteStoryLookup();
+                    var (storyByKey, separatorLayout, continuationLayout, _) = GetFootnoteStoryLookup();
                     if (!storyByKey.TryGetValue(key, out DocxRelatedStoryLayout? storyLayout) || storyLayout.ContentHeight <= 0d)
                     {
                         continue;
@@ -1210,7 +1210,7 @@ internal sealed partial class DocxLayoutEngine
                     continue;
                 }
 
-                var (storyByKey, separatorLayout, continuationLayout) = GetFootnoteStoryLookup();
+                var (storyByKey, separatorLayout, continuationLayout, _) = GetFootnoteStoryLookup();
                 if (!storyByKey.TryGetValue(key, out DocxRelatedStoryLayout? storyLayout) || storyLayout.ContentHeight <= 0d)
                 {
                     continue;
@@ -1429,7 +1429,7 @@ internal sealed partial class DocxLayoutEngine
             }
 
             var headScratchPages = new List<DocxLayoutPage> { templatePage };
-            var (_, separatorLayout, continuationLayout) = GetFootnoteStoryLookup();
+            var (_, separatorLayout, continuationLayout, noticeLayout) = GetFootnoteStoryLookup();
             IDocxTextMeasurer? separatorMeasurer = unscaledTextMeasurer ?? textMeasurer;
             Func<DocxLayoutPage, int, int, double> availableFootnoteFrameBottom =
                 (p, _, _) => ResolveNoteFooterKeepOut(p, projectedTemplatePageNumber, projectedTemplatePageNumber);
@@ -1494,7 +1494,8 @@ internal sealed partial class DocxLayoutEngine
                     sharedContentTop: cursorY - Math.Max(0d, pendingSpacingAfter) -
                         (authoredSeparatorHeight ?? 0d), footerKeepOut: footnoteFrameBottom,
                         availableFooterKeepOut: availableFootnoteFrameBottom,
-                    hasSourceOwnedReserve: authoredSeparatorHeight is not null, cancellationToken: cancellationToken);
+                    hasSourceOwnedReserve: authoredSeparatorHeight is not null,
+                    cancellationToken: cancellationToken, footnoteNoticeLayout: noticeLayout);
             }
 
             var harvestedStories = new List<DocxPlacedRelatedStoryLayout>();

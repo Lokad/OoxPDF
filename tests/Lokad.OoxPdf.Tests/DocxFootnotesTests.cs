@@ -3132,24 +3132,36 @@ internal static partial class DocxFootnotesTests
         return new DocxReader().Read(package, null, CancellationToken.None, OoxPdfDocxMarkupMode.Final);
     }
 
-    public static void DocxLongFootnoteSplitsAcrossPagesWithContinuationSeparator() =>
-        CheckLongFootnotePagination(authoredHead: true);
+    public static void DocxLongFootnoteSplitsAcrossPagesWithContinuationSeparator()
+    {
+        int unreservedHead = CheckLongFootnotePagination(authoredHead: true);
+        int noticeHead = CheckLongFootnotePagination(authoredHead: true, authoredNotice: true);
+        TestAssert.True(noticeHead < unreservedHead, "The continuation notice reserves its own line on the splitting page.");
+        TestAssert.Equal(2, CheckLongFootnotePagination(authoredHead: true, authoredNotice: true, lineCount: 2));
+        TestAssert.Equal(1, CheckLongFootnotePagination(authoredHead: true, authoredNotice: true, lineCount: 4,
+            pageHeight: 3000));
+        TestAssert.Equal(1, CheckLongFootnotePagination(authoredHead: true, authoredNotice: true, lineCount: 4,
+            pageHeight: 2800, expectNoticeOnSplit: false));
+    }
 
     public static void DocxLongFootnoteWithoutSeparatorSplitsAcrossPages() =>
         CheckLongFootnotePagination(authoredHead: false);
 
-    private static void CheckLongFootnotePagination(bool authoredHead)
+    private static int CheckLongFootnotePagination(bool authoredHead, bool authoredNotice = false, int lineCount = 60,
+        int? pageHeight = null, bool expectNoticeOnSplit = true)
     {
         // Both sources author the same continuation rule. Only the first-page
         // separator differs, so the implied path must supply its own head rule.
-        const int lineCount = 60;
         static string NoteLine(int index) => $"Note body line {index.ToString(CultureInfo.InvariantCulture)} words here";
         string paragraphs = string.Concat(Enumerable.Range(0, lineCount).Select(index =>
             $"<w:p><w:r><w:t>{NoteLine(index)}</w:t></w:r></w:p>"));
         string head = authoredHead
             ? """<w:footnote w:type="separator" w:id="0"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"""
             : "";
-        using MemoryStream input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+        const string noticeText = "The note continues on the next page.";
+        const string settingsType = """<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>""";
+        const string settingsRelationship = """<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>""";
+        var parts = new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = """<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>""",
             ["_rels/.rels"] = """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>""",
@@ -3157,14 +3169,35 @@ internal static partial class DocxFootnotesTests
             ["word/document.xml"] = """<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:r><w:t xml:space="preserve">Body with note</w:t></w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="2"/></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>""",
             ["word/footnotes.xml"] = """<?xml version="1.0" encoding="UTF-8"?><w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">""" + head +
                 """<w:footnote w:type="continuationSeparator" w:id="1"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:id="2">""" + paragraphs + "</w:footnote></w:footnotes>"
-        });
+        };
+        if (authoredNotice)
+        {
+            parts["[Content_Types].xml"] = parts["[Content_Types].xml"].Replace("</Types>", settingsType + "</Types>", StringComparison.Ordinal);
+            const string relationships = "word/_rels/document.xml.rels";
+            parts[relationships] = parts[relationships].Replace("</Relationships>", settingsRelationship + "</Relationships>", StringComparison.Ordinal);
+            parts["word/settings.xml"] = """<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnotePr><w:footnote w:id="0"/><w:footnote w:id="1"/><w:footnote w:id="3"/></w:footnotePr></w:settings>""";
+            parts["word/footnotes.xml"] = parts["word/footnotes.xml"].Replace("</w:footnotes>",
+                $"""<w:footnote w:type="continuationNotice" w:id="3"><w:p><w:pPr><w:spacing w:after="0"/></w:pPr><w:r><w:t>{noticeText}</w:t></w:r></w:p></w:footnote></w:footnotes>""",
+                StringComparison.Ordinal);
+        }
+        if (pageHeight is int height)
+        {
+            parts["word/document.xml"] = parts["word/document.xml"]
+                .Replace("<w:p><w:r>", """<w:p><w:pPr><w:spacing w:after="0"/></w:pPr><w:r>""", StringComparison.Ordinal)
+                .Replace("""w:h="15840"/>""", $"""w:h="{height}"/><w:pgMar w:top="720" w:bottom="720"/>""", StringComparison.Ordinal);
+            parts["word/footnotes.xml"] = parts["word/footnotes.xml"]
+                .Replace("<w:p><w:r>", """<w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:after="0"/></w:pPr><w:r>""", StringComparison.Ordinal);
+        }
+        using MemoryStream input = TestFixtures.CreateZipPackage(parts);
         using OoxPackage package = OoxPackage.Open(input, CancellationToken.None);
         DocxDocument document = new DocxReader().Read(package, null, CancellationToken.None, OoxPdfDocxMarkupMode.Final);
         DocxLayout layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
             .Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None);
 
-        TestAssert.True(layout.Pages.Count > 1, "The complete note must continue past its reference page.");
+        bool shouldSplit = lineCount > 2;
+        TestAssert.Equal(shouldSplit, layout.Pages.Count > 1);
         int nextLine = 0;
+        int firstPageLines = 0;
         for (int pageIndex = 0; pageIndex < layout.Pages.Count; pageIndex++)
         {
             DocxLayoutPage page = layout.Pages[pageIndex];
@@ -3181,6 +3214,17 @@ internal static partial class DocxFootnotesTests
             }
 
             TestAssert.True(nextLine > pageStart, $"Page {pageIndex + 1} must carry part of the note.");
+            var notices = footnotes.Where(story => story.StoryLayout.Story.Type == DocxRelatedStoryType.ContinuationNotice).ToArray();
+            if (pageIndex == 0) firstPageLines = nextLine;
+            if (authoredNotice && shouldSplit && expectNoticeOnSplit && pageIndex == 0)
+            {
+                var notice = notices.Single().TextLines.Single();
+                var lastLine = footnotes.Last(story => story.StoryLayout.Story.IsNormalStoryType).TextLines[^1];
+                TestAssert.Equal(noticeText, notice.Text);
+                TestAssert.True(notice.BaselineY < lastLine.BaselineY && notice.BaselineY >= page.MarginBottom - 1d,
+                    "The notice follows visible note lines inside their owning page.");
+            }
+            else TestAssert.Equal(0, notices.Length);
             var rule = footnotes.Single(story => story.SeparatorY is not null);
             if (pageIndex != 0)
             {
@@ -3198,6 +3242,34 @@ internal static partial class DocxFootnotesTests
         }
 
         TestAssert.Equal(lineCount, nextLine);
+        if (authoredNotice && pageHeight is null)
+        {
+            var renderer = new DocxRenderer(new TestFaceFontResolver(), OoxPdfDocxMarkupMode.Final,
+                OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+            PdfPage[] pages = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+            TestAssert.Equal(shouldSplit, DocxPageFootnoteNumberingTests.DecodeText(pages[0]).Contains(noticeText, StringComparison.Ordinal));
+            TestAssert.True(pages[1..].All(page => !DocxPageFootnoteNumberingTests.DecodeText(page).Contains(noticeText, StringComparison.Ordinal)),
+                "The continuation notice is not painted with the completed tail.");
+            TestAssert.Equal(0, pages[0].Annotations.Single().Destination!.Value.PageIndex);
+            if (!shouldSplit)
+            {
+                parts["word/footnotes.xml"] = Regex.Replace(parts["word/footnotes.xml"],
+                    """<w:footnote w:type="continuationNotice" w:id="3">.*?</w:footnote>""", string.Empty);
+                parts["word/settings.xml"] = parts["word/settings.xml"].Replace("""<w:footnote w:id="3"/>""",
+                    string.Empty, StringComparison.Ordinal);
+                using MemoryStream controlInput = TestFixtures.CreateZipPackage(parts);
+                using OoxPackage controlPackage = OoxPackage.Open(controlInput, default);
+                var control = new DocxReader().Read(controlPackage, null, default, OoxPdfDocxMarkupMode.Final);
+                var controlPage = renderer.RenderPagesAsync(control, null, default).ToBlockingEnumerable().Single();
+                TestAssert.Equal(DocxPageFootnoteNumberingTests.DecodeText(controlPage),
+                    DocxPageFootnoteNumberingTests.DecodeText(pages.Single()));
+                TestAssert.Equal(Regex.Replace(controlPage.Content, "<[0-9A-F]+>", "<glyphs>"),
+                    Regex.Replace(pages[0].Content, "<[0-9A-F]+>", "<glyphs>"));
+                TestAssert.True(controlPage.Annotations.SequenceEqual(pages[0].Annotations),
+                    "A complete note retains its reference and target when a continuation notice is authored.");
+            }
+        }
+        return firstPageLines;
     }
 
     public static void DocxFootnoteRemainderAccountsSeparatorUntilPlaced()
