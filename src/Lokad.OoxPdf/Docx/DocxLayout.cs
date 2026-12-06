@@ -2749,6 +2749,10 @@ internal sealed partial class DocxLayoutEngine
                         paragraphTabs, defaultParagraphTab, CurrentPageNumber(), inlineWidth);
                     return (shape, textX, available);
                 }
+                DocxParagraph? followingBreakSpillParagraph = elementIndex + 1 < document.BodyElements.Count &&
+                    document.BodyElements[elementIndex + 1] is DocxPageBreakElement { BreakParagraph: { } breakParagraph } &&
+                    breakParagraph.Images.Count == 0 && breakParagraph.InlineTextBoxes.Count == 0 &&
+                    breakParagraph.Runs.All(static run => run.Text.Length == 0) ? breakParagraph : null;
                 bool useLineMetrics = UsesBodyTextLineMetrics(paragraph, lineHeightProfile, textMeasurer);
                 if (ShouldMoveLeadingPictureOwner() ||
                     ShouldMoveParagraphForWidowControl(paragraph, lines, cursorY, useLineMetrics, lineHeightProfile,
@@ -3172,6 +3176,56 @@ internal sealed partial class DocxLayoutEngine
                             _ => null
                         }
                     };
+                    if (firstLine && lastLine && lineImages is null && lineMath is null &&
+                        ShouldMoveReferenceWithFootnoteHead(placedLine, cursorY - lineAdvance - admissionAfter))
+                    {
+                        AdvanceColumnOrPage();
+                        RegisterInFlightFootnotesForSourceBlock(elementIndex);
+                        lineIndex--;
+                        continue;
+                    }
+
+                    bool ShouldMoveReferenceWithFootnoteHead(DocxTextLineLayout owner, double bodyFlowBottom)
+                    {
+                        if (paragraph.InlineReferences.Count != 1 || completeFootnoteAdmission is not null ||
+                            paragraphSpacingScale != 1d || page.ColumnFrames.Count != 1 || !HasCurrentColumnContent() ||
+                            !page.PageSettings.FootnoteReferenceSettings.PlacesSectionFootnotesAtPageBottom ||
+                            !document.Settings.FootnoteReferenceSettings.PlacesSectionFootnotesAtPageBottom ||
+                            HasStaticSectionContent(page.PageSettings) || ResolveBodyWrapBands() is not null ||
+                            drawingPositions.Count != 0 || currentPageFootnoteReserveHeight != 0d ||
+                            projectedNotePageShifts is not null || paragraph.Shading is not null ||
+                            followingBreakSpillParagraph is not null || !DocxPlainBodyFrame.HasPlainTextContent(paragraph) ||
+                            keepRules.KeepLines == true || elementIndex <= keepChainEndIndex ||
+                            inFlightNotes.Count != 1 || paragraph.InlineReferences[0] is not
+                                { Kind: DocxRelatedStoryKind.Footnote, Id: { } noteId, SourceRunIndex: >= 0,
+                                    CustomMarkText: null, RestoresDeletedCustomMark: false, Revision: null, Revisions.Count: 0 } reference ||
+                            !inFlightNotes.TryGetValue((reference.Kind, noteId), out var note) ||
+                            note is not { PlacedLineCount: 0, SeparatorPlaced: false, SeparatorLayout: { } separator } ||
+                            note.SourceBlockIndex != elementIndex || !ReferenceEquals(note.Location.SourceParagraph, paragraph) ||
+                            !owner.Segments.Any(segment => segment.SourceTextRunIndex == reference.SourceRunIndex &&
+                                reference.TextOffsetInRun >= Math.Max(0, segment.SourceTextOffsetInRun) &&
+                                reference.TextOffsetInRun - Math.Max(0, segment.SourceTextOffsetInRun) < segment.Text.Length))
+                            return false;
+
+                        // The measured line and note head can be translated only
+                        // into the same usable frame with no fresh-page exclusions.
+                        var fresh = ResolveSectionGeometry(document, activeSectionSettings, reserveMarkupMargin,
+                            retuneReserveToPrintScale, reservePrintScale, pageNumber: pages.Count + 2);
+                        if (!HasMatchingSectionPageBox(page, fresh) || !page.ColumnFrames.SequenceEqual(fresh.ColumnFrames) ||
+                            FootnoteStoryLayoutWidth(page) != FootnoteStoryLayoutWidth(fresh) ||
+                            HasStaticSectionContent(fresh.PageSettings) ||
+                            floatingWrapBandsByPage?.GetValueOrDefault(ProjectCurrentPageNumber())?.ColumnBands is [not null, ..])
+                            return false;
+
+                        // Only the measured line being admitted owns this note.
+                        // Preview its existing placement frame before consuming it.
+                        currentItems.Add(owner);
+                        bool move = ShouldKeepFreshFootnoteHeadWithReference(CreatePageFrame(currentItems), bodyFlowBottom,
+                            fresh.Height - fresh.MarginTop - cursorY, note, separator, separatorMeasurerForNotes, cancellationToken);
+                        currentItems.RemoveAt(currentItems.Count - 1);
+                        return move;
+                    }
+
                     if (usesPrintedNaturalPaint)
                         placedLine = JoinPrintedParagraphShading(currentItems, placedLine, spacingProfile);
                     currentItems.Add(placedLine);
@@ -3241,13 +3295,7 @@ internal sealed partial class DocxLayoutEngine
                 if (paragraph.Images.Count == 0 &&
                     paragraph.InlineTextBoxes.Count == 0 &&
                     lines.Length > 0 &&
-                    elementIndex + 1 < document.BodyElements.Count &&
-                    document.BodyElements[elementIndex + 1] is DocxPageBreakElement nextBreak &&
-                    nextBreak.BreakParagraph is { } nextBreakParagraph &&
-                    nextBreakParagraph.Images.Count == 0 &&
-                    nextBreakParagraph.InlineTextBoxes.Count == 0 &&
-                    nextBreakParagraph.Runs.All(static run => run.Text.Length == 0) &&
-                    breakSpillLineIndex >= 0)
+                    followingBreakSpillParagraph is { } nextBreakParagraph && breakSpillLineIndex >= 0)
                 {
                     // Office sets the spill row past the paragraph after-spacing gap,
                     // not on the immediate next line slot.

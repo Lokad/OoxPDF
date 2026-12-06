@@ -1896,6 +1896,48 @@ internal sealed partial class DocxLayoutEngine
         };
     }
 
+    private static double ClampAuthoredFootnoteHeadToBody(double storiesTop, double bodyBottom, DocxLayoutPage page,
+        DocxRelatedStoryLayout separator, IDocxTextMeasurer? separatorMeasurer,
+        IReadOnlyList<DocxRelatedStoryLayout> contentStories)
+    {
+        // Use the placed body boundary so the earlier reserve does not charge
+        // the separator a second time.
+        double charge = ResolveParagraphBoundarySeparatorHeight(separator, page, separatorMeasurer, contentStories);
+        return Math.Min(storiesTop, bodyBottom - charge);
+    }
+
+    private static bool ShouldKeepFreshFootnoteHeadWithReference(DocxLayoutPage page, double bodyFlowBottom,
+        double freshPageAdvance, InFlightRelatedStory note, DocxRelatedStoryLayout separator,
+        IDocxTextMeasurer? measurer, CancellationToken cancellationToken)
+    {
+        var story = note.StoryLayout;
+        if (story.TextLines.Count < 2 || story.TextLines[0].SourceParagraph is not { } paragraph ||
+            !DocxParagraphFragmentPolicy.HasWidowControl(paragraph) ||
+            !HasPlainNoteFlowStory(story) || !HasParagraphNoteFlowStory(story, cancellationToken) ||
+            !TryResolveFootnoteBodyBottom(page, 1d, null, out double bodyBottom)) return false;
+
+        double separatorHeight = ResolvePlacedStoryHeight(separator, page);
+        double storyTop = Math.Min(page.MarginBottom + ResolvePlacedStoryHeight(story, page),
+            ResolveFootnoteClampBodyBottom(page, 1, 1, story, null) - separatorHeight);
+        DocxRelatedStoryLayout[] contentStories = [story];
+        double[] boxes = GetStoryTextLineBoxHeights(story);
+        double[] afters = GetStoryLineAfterSpacings(story);
+        double capacity = ClampAuthoredFootnoteHeadToBody(Math.Min(storyTop, bodyFlowBottom), bodyBottom,
+            page, separator, measurer, contentStories) - page.MarginBottom;
+        int fitting = TakeStoryLines(boxes, 0, boxes.Length, capacity, afters, forceProgress: false).TakeCount;
+        if (!DocxParagraphFragmentPolicy.HasOneLineHead(paragraph, boxes.Length, fitting)) return false;
+
+        // Verify that the reference and the minimum drawable note head fit
+        // together on the fresh sheet before yielding the occupied page.
+        var owner = (DocxTextLineLayout)page.Items[^1];
+        var freshPage = page with { Items = [owner with { BaselineY = owner.BaselineY + freshPageAdvance }] };
+        if (!TryResolveFootnoteBodyBottom(freshPage, 1d, null, out double freshBodyBottom)) return false;
+        double freshCapacity = ClampAuthoredFootnoteHeadToBody(Math.Min(storyTop, bodyFlowBottom + freshPageAdvance),
+            freshBodyBottom, freshPage, separator, measurer, contentStories) - page.MarginBottom;
+        return TakeParagraphStoryLines(paragraph, boxes, 0, boxes.Length, freshCapacity, afters,
+                hasPageContent: true, isFreshHead: true).TakeCount >= 2;
+    }
+
     private static double ResolveSeatedFootnoteTop(DocxLayoutPage page,
         IReadOnlyList<DocxReferencedRelatedStoryLayout> notes, double top, double bottom,
         Dictionary<(DocxRelatedStoryKind Kind, string Id), InFlightRelatedStory>? inFlightNotes,
@@ -2094,14 +2136,8 @@ internal sealed partial class DocxLayoutEngine
             }
             if (!ownedInlineFrame && !hasSourceOwnedReserve &&
                 TryResolveFootnoteBodyBottom(activePage, printScale, null, out double bodyBottom))
-            {
-                // Body geometry owns the boundary even when note typography keeps
-                // its fallback. Derive it from placed content so admission's prior
-                // separator reserve is not subtracted a second time.
-                double headCharge = ResolveParagraphBoundarySeparatorHeight(authoredSeparator, activePage,
-                    separatorMeasurer, ContentStories());
-                storiesTop = Math.Min(storiesTop, bodyBottom - headCharge);
-            }
+                storiesTop = ClampAuthoredFootnoteHeadToBody(storiesTop, bodyBottom, activePage,
+                    authoredSeparator, separatorMeasurer, ContentStories());
             // RV06 p1-position probes (Word 16.0): Office seats the overflowing head block
             // bottom-up (storiesTop = margin + takeHeight), so absolute positions match instead
             // of leaving capacity slack above the margin. The head take still comes from the

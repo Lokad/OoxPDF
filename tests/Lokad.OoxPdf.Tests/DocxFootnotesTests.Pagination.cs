@@ -175,6 +175,98 @@ internal static partial class DocxFootnotesTests
         }
     }
 
+    public static void DocxFootnoteReferenceFollowsItsWidowControlledHead()
+    {
+        var engine = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var measurer = new LogicalBoundaryTextMeasurer();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (int bodyLineCount in new[] { 51, 52 })
+        {
+            var off = ReadLayout(bodyLineCount, false, mode);
+            var on = ReadLayout(bodyLineCount, true, mode);
+            TestAssert.Equal(2, off.Pages.Count);
+            TestAssert.Equal(2, on.Pages.Count);
+            TestAssert.Equal(1, OwnerPage(off));
+            TestAssert.Equal(1, Slices(off)[0].Page);
+            TestAssert.Equal(53 - bodyLineCount, Slices(off)[0].Story.TextLines.Count);
+            int expectedPage = bodyLineCount == 52 ? 2 : 1;
+            TestAssert.Equal(expectedPage, OwnerPage(on));
+            TestAssert.Equal(expectedPage, Slices(on)[0].Page);
+            if (expectedPage == 2)
+            {
+                TestAssert.Equal(2, AuthoredSeparatorPage(on));
+                var mirrored = ReadLayout(bodyLineCount, true, mode, mirror: true);
+                TestAssert.Equal(1, OwnerPage(mirrored));
+                TestAssert.Equal(2, Slices(mirrored)[0].Page);
+                var authoredMove = ReadLayout(bodyLineCount, true, mode, mirror: true, pageBreakBeforeOwner: true);
+                TestAssert.Equal(2, OwnerPage(authoredMove));
+                TestAssert.True(authoredMove.Pages[0].MarginLeft != authoredMove.Pages[1].MarginLeft,
+                    "A facing page with body flow has a materially different frame origin.");
+            }
+            TestAssert.True(Slices(on)[0].Story.TextLines.Count >= 2, "The occupied note frame retains at least two fresh head lines.");
+            TestAssert.True(Slices(off).SelectMany(slice => slice.Story.TextLines).Select(line => line.Text)
+                .SequenceEqual(Slices(on).SelectMany(slice => slice.Story.TextLines).Select(line => line.Text)),
+                "The actual note lines stay in source order and occur once.");
+        }
+
+        static int OwnerPage(DocxLayout layout) => layout.Pages.Select((page, index) => (page, index))
+            .Single(pair => pair.page.Items.OfType<DocxTextLineLayout>().Any(line =>
+                line.Text.Contains("REFERENCE OWNER", StringComparison.Ordinal))).index + 1;
+
+        static int AuthoredSeparatorPage(DocxLayout layout) => layout.Pages.SelectMany((page, index) =>
+            page.PlacedRelatedStories.Where(story => story.StoryLayout.Story.Type == DocxRelatedStoryType.Separator &&
+                story.SeparatorY is not null).Select(_ => index + 1)).Single();
+
+        static (int Page, DocxPlacedRelatedStoryLayout Story)[] Slices(DocxLayout layout) => layout.Pages
+            .SelectMany((page, index) => page.PlacedRelatedStories.Where(story => story.StoryLayout.Story.IsNormalStoryType)
+                .Select(story => (index + 1, story))).ToArray();
+
+        DocxLayout ReadLayout(int bodyLineCount, bool widow, OoxPdfDocxMarkupMode mode,
+            bool mirror = false, bool pageBreakBeforeOwner = false)
+        {
+            const string Word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+            var parts = new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>",
+                    """<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>""", StringComparison.Ordinal),
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/_rels/document.xml.rels"] = """
+                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                      <Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                      <Relationship Id="notes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>
+                    </Relationships>
+                    """,
+            };
+            string body = string.Concat(Enumerable.Range(1, bodyLineCount - 1).Select(line => Paragraph($"Body line {line}."))) +
+                Paragraph("REFERENCE OWNER", """<w:r><w:footnoteReference w:id="1"/></w:r>""",
+                    pageBreakBefore: pageBreakBeforeOwner);
+            parts["word/settings.xml"] = $"""
+                <w:settings xmlns:w="{Word}">{(mirror ? "<w:mirrorMargins/>" : "")}</w:settings>
+                """;
+            int left = mirror ? 1260 : 1440, right = mirror ? 1500 : 1440, gutter = mirror ? 120 : 0;
+            parts["word/document.xml"] = $"""
+                <w:document xmlns:w="{Word}"><w:body>{body}<w:sectPr><w:footnotePr><w:pos w:val="pageBottom"/></w:footnotePr>
+                <w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:bottom="1440" w:left="{left}" w:right="{right}" w:gutter="{gutter}"/>
+                </w:sectPr></w:body></w:document>
+                """;
+            string text = string.Join(' ', Enumerable.Range(0, 60).Select(index => $"n{index:D3} a long footnote that runs on."));
+            string separator = Paragraph("", "<w:r><w:separator/></w:r>");
+            parts["word/footnotes.xml"] = $"""
+                <w:footnotes xmlns:w="{Word}"><w:footnote w:type="separator" w:id="-1">{separator}</w:footnote>
+                <w:footnote w:id="1">{Paragraph(text, widow: widow)}</w:footnote></w:footnotes>
+                """;
+            string input = TestFixtures.WriteTempPackage(".docx", parts);
+            try { return engine.Create(DocxTests.ReadDocx(input, mode), measurer, default); }
+            finally { File.Delete(input); }
+        }
+
+        static string Paragraph(string text, string tail = "", bool widow = false, bool pageBreakBefore = false) => $"""
+            <w:p><w:pPr>{(pageBreakBefore ? "<w:pageBreakBefore/>" : "")}<w:widowControl w:val="{(widow ? 1 : 0)}"/>
+            <w:spacing w:before="0" w:after="0" w:lineRule="exact" w:line="240"/></w:pPr>
+            <w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="20"/></w:rPr><w:t>{text}</w:t></w:r>{tail}</w:p>
+            """;
+    }
+
     public static void DocxHeaderFootnoteFramesPreserveCompleteCanonicalOwners()
     {
         var engine = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
