@@ -84,7 +84,7 @@ internal sealed partial class DocxReader
                 ref taggedDrawingOwners, cancellationToken) ? new(ReferenceEqualityComparer.Instance) : null;
             bookmarkPrecedenceOwner = DocxSourceXml.MarkMainStoryBookmarkPrecedence(document, cancellationToken);
             var (bodyElements, terminalSectionProperties, framedPictures, legacyParagraphFrames) = ReadBodyElements(document, styles, numbering, package, relationships, settings, documentSettings,
-                revisionFilteringMarkupMode, cancellationToken, storyCache, floatingBlocks, documentPart.Name, diagnosticSink,
+                revisionFilteringMarkupMode, cancellationToken, storyCache, floatingBlocks,
                 projectCommentSelections: markupMode == OoxPdfDocxMarkupMode.AllMarkup && markupContext.DrawsCommentMarkers &&
                     commentAnchorInventory.PackageAnchorIds.Count > 0);
             if (deferredContinuousSectionBreaks != 0 && diagnosticSink is not null &&

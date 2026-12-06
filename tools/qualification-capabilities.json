@@ -14073,6 +14073,8 @@
     "PortableRenderingNestedReport"
   ],
   "docx-table-frame-chain": [
+    "=DocxEffectiveBodyFloatingTablePositionsReportFlowFallbackOnce",
+    "=DocxPagePositionedBodyTablesKeepContentAndFlow",
     "DocxInlineCompositionReviewNestedPlacement",
     "DocxInlineCompositionNestedCellNeighbors",
     "PortableRenderingNestedCellNeighbors",

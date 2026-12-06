@@ -2,7 +2,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Xml.Linq;
-using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Imaging;
 using Lokad.OoxPdf.Ooxml;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
@@ -24,8 +23,6 @@ internal sealed partial class DocxReader
         CancellationToken cancellationToken,
         RelatedStoryPartCache storyCache,
         Dictionary<XElement, int>? floatingBlocks,
-        string partName,
-        Action<OoxPdfDiagnostic>? diagnosticSink,
         bool projectCommentSelections)
     {
             void AddImplicitTerminalTableParagraph(List<DocxBodyElement> elements)
@@ -47,7 +44,6 @@ internal sealed partial class DocxReader
             }
 
         var elements = new List<DocxBodyElement>();
-        bool reportedFloatingTableFlow = false;
         Dictionary<XElement, DocxFloatingDrawing>? framedPictures = null;
         List<DocxLegacyParagraphFrame>? legacyParagraphFrames = null;
         PendingLegacyParagraphFrame? pendingLegacyFrame = null;
@@ -301,16 +297,16 @@ internal sealed partial class DocxReader
                         if (comments is null && inheritedRevision is null && tableFragments is null &&
                             scopedElement.LeadingBookmarks is not { Count: > 0 })
                             pendingLegacyTableFrame = ReadLegacyTableFrame(element, table, elements.Count, cancellationToken);
-                        elements.Add(DocxBodyElementFactory.CreateTable(table));
-                        if (!reportedFloatingTableFlow && diagnosticSink is not null && table.HasFloatingPosition &&
-                            HasEffectiveTablePositionForFlowWarning(element.Element(WordprocessingNamespace + "tblPr")))
+                        XElement? properties = element.Element(WordprocessingNamespace + "tblPr");
+                        if (table.HasFloatingPosition && HasEffectiveTablePositionForFlowWarning(properties))
                         {
-                            reportedFloatingTableFlow = true;
-                            diagnosticSink(new OoxPdfDiagnostic("DOCX_FLOATING_TABLE_FLOW_FALLBACK", OoxPdfSeverity.Warning,
-                                "A positioned body table was laid out in document flow. Its floating placement and text wrapping were ignored.",
-                                partName, SlideIndex: null, PageIndex: null, Feature: "floating table positioning",
-                                Fallback: "Document flow"));
+                            table = table with
+                            {
+                                ReportsFloatingFlowFallback = true,
+                                PagePosition = ReadPageTablePosition(properties!.Element(WordprocessingNamespace + "tblpPr")!)
+                            };
                         }
+                        elements.Add(DocxBodyElementFactory.CreateTable(table));
                     }
                 }
                 if (pendingLegacyTableFrame is null || pendingLegacyFrame is not { Drawing.IsAutomaticPageLegacyFrame: true } frame ||
@@ -353,6 +349,27 @@ internal sealed partial class DocxReader
                 if (markupMode != OoxPdfDocxMarkupMode.Original || !IsInsideExcludedRevisionContainer(anchor, markupMode))
                     yield return anchor;
             }
+        }
+    }
+
+    private static DocxPageTablePosition? ReadPageTablePosition(XElement position)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (ReadToken(position, "horzAnchor") != "page" || ReadToken(position, "vertAnchor") != "page" ||
+            position.Attribute(w + "tblpXSpec") is not null || position.Attribute(w + "tblpYSpec") is not null ||
+            ReadTwipsAttribute(position, w + "tblpX") is not double x ||
+            ReadTwipsAttribute(position, w + "tblpY") is not double y ||
+            !ReadClearance("leftFromText", out double left) || !ReadClearance("rightFromText", out double right) ||
+            !ReadClearance("topFromText", out double top) || !ReadClearance("bottomFromText", out double bottom))
+            return null;
+
+        return new DocxPageTablePosition(x, y, left, top, right, bottom);
+
+        bool ReadClearance(string name, out double value)
+        {
+            double? parsed = ReadTwipsAttribute(position, w + name);
+            value = parsed ?? 0d;
+            return parsed is >= 0d || position.Attribute(w + name) is null;
         }
     }
 

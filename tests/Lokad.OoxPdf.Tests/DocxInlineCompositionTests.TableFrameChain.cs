@@ -183,11 +183,13 @@ internal static partial class DocxInlineCompositionTests
             OoxPdfDiagnostic[] Read(Action<XNamespace, XElement[]> change, string path = fixture, bool includeNestedTables = false)
             {
                 var diagnostics = new List<OoxPdfDiagnostic>();
-                ReadMutation(path, mode, false, false, (source, w, _) =>
+                var document = ReadMutation(path, mode, false, false, (source, w, _) =>
                 {
                     var body = source.Root!.Element(w + "body")!;
                     change(w, (includeNestedTables ? body.Descendants(w + "tbl") : body.Elements(w + "tbl")).ToArray());
-                }, diagnosticSink: diagnostics.Add);
+                });
+                var renderer = MathContentControlRenderer(mode);
+                foreach (var _ in renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable()) { }
                 return diagnostics.Where(diagnostic => diagnostic.Id == warning).ToArray();
             }
         }
@@ -195,6 +197,68 @@ internal static partial class DocxInlineCompositionTests
         static void AddPosition(XNamespace w, XElement table, params (string Name, string Value)[] attributes) =>
             table.Element(w + "tblPr")!.AddFirst(new XElement(w + "tblpPr",
                 attributes.Select(attribute => new XAttribute(w + attribute.Name, attribute.Value))));
+    }
+
+    public static void DocxPagePositionedBodyTablesKeepContentAndFlow()
+    {
+        const string caption = "Positioned table";
+        const string bodyLabel = "Following flow";
+        const string warning = "DOCX_FLOATING_TABLE_FLOW_FALLBACK";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var control = Render(null, 0);
+            var beside = Render(9600, 3000);
+            var atTop = Render(5400, 600);
+            var intersecting = Render(5600, 3400);
+            var bodyOrigin = PortableRenderingTests.ReadPaintedSourceLabel(control.Page, bodyLabel)[0].Origin;
+            var besideOrigin = PortableRenderingTests.ReadPaintedSourceLabel(beside.Page, caption)[0].Origin;
+            var topOrigin = PortableRenderingTests.ReadPaintedSourceLabel(atTop.Page, caption)[0].Origin;
+            var atTopBody = PortableRenderingTests.ReadPaintedSourceLabel(atTop.Page, bodyLabel)[0].Origin;
+            var fallbackOrigin = PortableRenderingTests.ReadPaintedSourceLabel(intersecting.Page, caption)[0].Origin;
+            PortableRenderingTests.ReadPaintedSourceLabel(intersecting.Page, bodyLabel);
+
+            TestAssert.Equal(bodyOrigin, PortableRenderingTests.ReadPaintedSourceLabel(beside.Page, bodyLabel)[0].Origin);
+            TestAssert.True(besideOrigin.X is >= 479 and <= 486 && besideOrigin.Y is > 620 and < 650,
+                $"The side table should paint at its page-relative origin, got {besideOrigin}.");
+            TestAssert.True(topOrigin.X is >= 269 and <= 276 && topOrigin.Y > atTopBody.Y + 50f,
+                $"The top table should paint above the body, got {topOrigin} and {atTopBody}.");
+            TestAssert.True(atTopBody.Y <= bodyOrigin.Y, $"Top clearance should not advance flow above {bodyOrigin}.");
+            TestAssert.True(fallbackOrigin.X < 100f, $"An intersecting table should remain in body flow, got {fallbackOrigin}.");
+            TestAssert.Equal(0, beside.Warnings);
+            TestAssert.Equal(0, atTop.Warnings);
+            TestAssert.Equal(1, intersecting.Warnings);
+
+            (PdfPage Page, int Warnings) Render(int? tableX, int tableY)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var document = ReadMutation("AdjacentTables/boundary-frame-both-fixed", mode, false, false, (source, w, _) =>
+                {
+                    XElement Element(string name, params object[] content) => new(w + name, content);
+                    XAttribute Attr(string name, object value) => new(w + name, value);
+                    XElement Paragraph(string value) => Element("p", Element("r", Element("t", value)));
+
+                    var body = source.Root!.Element(w + "body")!;
+                    body.RemoveNodes();
+                    body.Add(Element("p"));
+                    if (tableX is int x)
+                        body.Add(Element("tbl",
+                            Element("tblPr",
+                                Element("tblpPr", Attr("horzAnchor", "page"), Attr("vertAnchor", "page"),
+                                    Attr("tblpX", x), Attr("tblpY", tableY), Attr("leftFromText", 180)),
+                                Element("tblW", Attr("w", 1800), Attr("type", "dxa")),
+                                Element("tblLayout", Attr("type", "fixed"))),
+                            Element("tblGrid", Element("gridCol", Attr("w", 1800))),
+                            Element("tr", Element("trPr", Element("trHeight", Attr("val", 2100), Attr("hRule", "atLeast"))),
+                                Element("tc", Paragraph(caption)))));
+                    body.Add(Paragraph(bodyLabel), Element("sectPr",
+                        Element("pgSz", Attr("w", 12000), Attr("h", 16000)),
+                        Element("pgMar", Attr("top", 2400), Attr("right", 3200), Attr("bottom", 1400), Attr("left", 1600))));
+                });
+                PdfPage page = renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
+                return (page, diagnostics.Count(diagnostic => diagnostic.Id == warning));
+            }
+        }
     }
 
     public static void DocxInlineCompositionTableFrameChainMatchesIndependentWordGapsAndFollowingFlow()

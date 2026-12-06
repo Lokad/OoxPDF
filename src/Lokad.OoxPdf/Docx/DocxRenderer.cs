@@ -1485,6 +1485,11 @@ internal sealed partial class DocxRenderer
         ReportEquationDiagnostics(document, EnumeratePaintedEquations(layout, cancellationToken), diagnosticSink, cancellationToken, layout);
         DocxLayoutEngine.ReportHeaderMarginTabWarnings(document, layout.Pages, diagnosticSink, cancellationToken);
         ReportDeferredContinuousSectionBreakWarning(document, layout.AdmittedContinuousSectionBreaks, diagnosticSink);
+        if (layout.UsesFloatingTableFlowFallback)
+            diagnosticSink?.Invoke(new OoxPdfDiagnostic("DOCX_FLOATING_TABLE_FLOW_FALLBACK", OoxPdfSeverity.Warning,
+                "A positioned body table was laid out in document flow. Its floating placement and text wrapping were ignored.",
+                document.MainPartName, SlideIndex: null, PageIndex: null, Feature: "floating table positioning",
+                Fallback: "Document flow"));
         if (diagnosticSink is not null)
         {
             bool reportedIgnored = document.ReportedUnsupportedFloatingDrawing;

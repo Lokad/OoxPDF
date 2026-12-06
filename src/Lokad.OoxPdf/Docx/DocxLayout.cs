@@ -18,6 +18,7 @@ internal sealed record DocxLayout(
 {
     internal bool UsesSourceOwnedFootnoteReserve { get; init; }
     internal int AdmittedContinuousSectionBreaks { get; init; }
+    internal bool UsesFloatingTableFlowFallback { get; init; }
     internal bool AdmittedLegacyParagraphFrames { get; init; }
     internal bool HasUnverifiedParagraphTextBoxWraps { get; init; }
 
@@ -593,6 +594,7 @@ internal sealed partial class DocxLayoutEngine
         bool hasSourceSectionStarts = document.FinalSectionBreak is not null && document.Settings.MirrorMargins != true;
         bool useSourceSectionStarts = hasSourceSectionStarts && !hasFloatingDrawings;
         int admittedContinuousSectionBreaks = 0;
+        bool usesFloatingTableFlowFallback = false;
         bool hasNormalNotes = document.RelatedStories.Any(story =>
             story.IsNormalStoryType && story.Kind is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote);
         int nextColumnPictureBoundary = hasSourceSectionStarts && hasFloatingDrawings
@@ -1966,6 +1968,14 @@ internal sealed partial class DocxLayoutEngine
                 DocxTable bodyTable = page.ColumnFrames.Count <= 1
                     ? DocxTableBorderGeometry.ResolveUniformDoubleBodyTable(tableElement.Table, paragraphSpacingScale, width)
                     : tableElement.Table;
+                int currentTableIndex = tableIndex++;
+                if (bodyTable.PagePosition is not null && paragraphSpacingScale == 1d && !hasNormalNotes &&
+                    page.ColumnFrames.Count == 1 && ResolveBodyWrapBands() is null &&
+                    TryPlacePageTable(bodyTable, currentTableIndex, elementIndex, page, ref cursorY, currentItems,
+                        textMeasurer, defaultTabStopPoints, CurrentPageNumber(), knownPageCount, mathEquations, cancellationToken))
+                    continue;
+
+                usesFloatingTableFlowFallback |= bodyTable.ReportsFloatingFlowFallback;
                 double? precedingBodyBaselineInset = firstBodyLineBaselineOffset;
                 int completedPagesBeforeTable = pages.Count;
                 int columnBeforeTable = activeColumnIndex;
@@ -1977,7 +1987,6 @@ internal sealed partial class DocxLayoutEngine
                 previousParagraph = null;
                 firstBodyLineBaselineOffset = null;
                 int itemCountBeforeTable = currentItems.Count;
-                int currentTableIndex = tableIndex++;
                 bool tableActiveFrameHasContent = false;
                 bool projectsReviewTableFrames = scaleBaselineOffsetTransitions && page.ColumnFrames.Count <= 1;
                 bool projectsReviewTableFragments = projectsReviewTableFrames && paragraphSpacingScale < 1d && CanUsePrintedReviewTextTableFrame(bodyTable);
@@ -3567,6 +3576,7 @@ internal sealed partial class DocxLayoutEngine
         {
             UsesSourceOwnedFootnoteReserve = completeFootnoteAdmission is not null,
             AdmittedContinuousSectionBreaks = admittedContinuousSectionBreaks,
+            UsesFloatingTableFlowFallback = usesFloatingTableFlowFallback,
             HasUnverifiedParagraphTextBoxWraps = appliedBoxBands is { Count: > 0 }
         };
     }

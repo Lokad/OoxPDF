@@ -32,6 +32,8 @@ internal sealed record DocxTable(
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
     public DocxTextAlignment Alignment { get; init; }
     public bool HasFloatingPosition { get; init; }
+    public bool ReportsFloatingFlowFallback { get; init; }
+    public DocxPageTablePosition? PagePosition { get; init; }
 
     public double? ResolveCellSpacing(DocxTableRow row) => row.CellSpacingOverridePoints ?? CellSpacingPoints;
 
@@ -98,6 +100,9 @@ internal sealed record DocxTable(
         return false;
     }
 }
+
+internal sealed record DocxPageTablePosition(double X, double Y,
+    double LeftClearance, double TopClearance, double RightClearance, double BottomClearance);
 
 // Keep the authored width and type for inspection alongside the effective unit.
 internal enum DocxTableWidthKind

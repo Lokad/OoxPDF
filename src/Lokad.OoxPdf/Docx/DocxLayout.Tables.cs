@@ -331,13 +331,22 @@ internal sealed partial class DocxLayoutEngine
         bool anchorAuthoredCellText,
         CancellationToken cancellationToken)
     {
-        var cellMemo = new DocxTableCellTextLinesMemo();
         DocxTableLayoutFrame frame = CreateTableLayoutFrame(table, tableIndex, sourceBlockIndex,
             x, width, UnpagedRelatedStoryCanvasHeightPoints, textMeasurer, defaultTabStopPoints, cancellationToken,
             pageNumber, pageCount, paragraphSpacingScale, mathEquations: mathEquations,
             anchorAuthoredCellText: anchorAuthoredCellText);
-        DocxPageNumber rowPageNumber = pageNumber ?? new DocxPageNumber(1);
-        Func<DocxPageNumber> getPageNumber = () => rowPageNumber;
+        return AppendCompleteTableRows(rows.Add, rows.LastOrDefault(), table, frame, cursorY, staticStory,
+            textMeasurer, defaultTabStopPoints, paragraphSpacingScale, pageNumber ?? new DocxPageNumber(1),
+            pageCount, cancellationToken);
+    }
+
+    private static double AppendCompleteTableRows(
+        Action<DocxTableRowLayout> append, DocxTableRowLayout? previousRow, DocxTable table, DocxTableLayoutFrame frame,
+        double cursorY, DocxStoryId? story, IDocxTextMeasurer? textMeasurer, double defaultTabStopPoints,
+        double paragraphSpacingScale, DocxPageNumber pageNumber, int? pageCount, CancellationToken cancellationToken)
+    {
+        var cellMemo = new DocxTableCellTextLinesMemo();
+        Func<DocxPageNumber> getPageNumber = () => pageNumber;
         for (int rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -345,15 +354,72 @@ internal sealed partial class DocxLayoutEngine
             DocxTableRowLayout row = CreateTableRowLayout(table, frame.Context, table.Rows[rowIndex], rowIndex,
                 frame.RowHeights, frame.EffectiveColumns, frame.Scale, textMeasurer, defaultTabStopPoints,
                 getPageNumber, cursorY, rowHeight, cursorY, FragmentIndex: 0, FragmentCount: 1,
-                FragmentReason: "None", Story: staticStory, pageCount: pageCount,
-                paragraphSpacingScale: paragraphSpacingScale, cellMemo: cellMemo, previousRow: rows.LastOrDefault());
+                FragmentReason: "None", Story: story, pageCount: pageCount,
+                paragraphSpacingScale: paragraphSpacingScale, cellMemo: cellMemo, previousRow: previousRow);
             // A related story lays out in its own frame and projects the contained baselines.
-            rows.Add(staticStory is null && textMeasurer is not null
+            previousRow = story is null && textMeasurer is not null
                 ? ProjectContainedTableBaselines(row, textMeasurer, paragraphSpacingScale, cancellationToken)
-                : row);
+                : row;
+            append(previousRow);
             cursorY -= rowHeight;
         }
         return cursorY;
+    }
+
+    private static bool TryPlacePageTable(
+        DocxTable table, int tableIndex, int sourceBlockIndex, DocxPageGeometry page, ref double cursorY,
+        List<DocxLayoutItem> items, IDocxTextMeasurer? measurer, double tabStop, DocxPageNumber pageNumber,
+        int? pageCount, IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations, CancellationToken token)
+    {
+        if (table.PagePosition is not { } position || table is not
+            { Alignment: DocxTextAlignment.Left, IndentPoints: null or 0d, HasExplicitGrid: true, Revisions.Count: 0 } ||
+            table.EffectivePreferredWidth.Kind == DocxTableWidthKind.Percent ||
+            table.Rows.Any(row => row.PageBreakBefore) ||
+            position.X >= page.Width || position.Y >= page.Height)
+            return false;
+
+        var (widthKind, preferredWidth) = table.EffectivePreferredWidth;
+        double tableWidth = preferredWidth ?? table.ColumnWidthsPoints.Sum();
+        if (!(tableWidth > 0d && position.X + tableWidth <= page.Width))
+            return false;
+
+        DocxTableLayoutFrame frame = CreateTableLayoutFrame(table, tableIndex, sourceBlockIndex,
+            position.X, page.Width - position.X, page.Height, measurer, tabStop, token,
+            pageNumber, pageCount, paragraphSpacingScale: 1d, mathEquations: mathEquations,
+            anchorAuthoredCellText: widthKind == DocxTableWidthKind.Dxa);
+        double left = frame.TableX;
+        double right = left + frame.Context.ResolvedTableWidth;
+        double top = page.Height - position.Y;
+        double bottom = top - frame.RowHeights.Sum();
+        if (!(left >= 0d && right <= page.Width && bottom >= 0d && bottom < top))
+            return false;
+
+        // A table wholly beside the flow needs no text wrapping. A table starting
+        // above the body can clear its leading blank lines before the first ink.
+        // Other intersections need wrapping and retain document-flow placement.
+        bool besideBody = right + position.RightClearance <= page.MarginLeft ||
+            left - position.LeftClearance >= page.Width - page.MarginRight;
+        if (!besideBody &&
+            (position.Y >= page.MarginTop || bottom - position.BottomClearance <= page.MarginBottom ||
+             items.Any(item => item is not DocxTextLineLayout
+                { InlineFrame: null, SourceParagraph: { Shading: null, Images.Count: 0, InlineTextBoxes.Count: 0 } } line ||
+                DocxInlineLineGeometry.HasTextOrMath(line))))
+            return false;
+
+        foreach (DocxLayoutItem item in items)
+        {
+            token.ThrowIfCancellationRequested();
+            if (item is DocxTableRowLayout prior && prior.Y + prior.Height > bottom - position.BottomClearance &&
+                prior.Y < top + position.TopClearance &&
+                prior.Table.TableX < right + position.RightClearance &&
+                prior.Table.TableX + prior.Table.ResolvedTableWidth > left - position.LeftClearance)
+                return false;
+        }
+
+        AppendCompleteTableRows(items.Add, null, table, frame, top, null, measurer,
+            tabStop, 1d, pageNumber, pageCount, token);
+        if (!besideBody) cursorY = Math.Min(cursorY, bottom - position.BottomClearance);
+        return true;
     }
 
     private static DocxTableRowLayout ProjectContainedTableBaselines(DocxTableRowLayout row,
