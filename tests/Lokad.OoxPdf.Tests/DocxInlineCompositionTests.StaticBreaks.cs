@@ -59,12 +59,53 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxOwnedHeaderAndFootnotePageColumnBreaksUseLocalLines()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, CachedMathGeometry(mode));
+            var header = Render(ReadStaticBreakFrame("header", mode, 2));
+            AssertMetricPaint(header, Render(ReadStaticBreakFrame("header", mode, 2, pageAndColumn: true)));
+            AssertMetricPaint(Render(ReadStaticBreakFrame("footer", mode, 0)),
+                Render(ReadStaticBreakFrame("footer", mode, 2, pageAndColumn: true)));
+            TestAssert.True(Math.Abs(BreakOrigin(header, "BreakOmega.") - BreakOrigin(header, "BreakAlpha.")) > 0d,
+                "The header has two distinct painted baselines.");
+
+            var footnote = Render(ReadFootnote(false));
+            AssertMetricPaint(footnote, Render(ReadFootnote(true)));
+            TestAssert.True(Math.Abs(BreakOrigin(footnote, "BreakOmega.") - BreakOrigin(footnote, "BreakAlpha.")) > 0d,
+                "The note has two distinct painted baselines.");
+            TestAssert.True(footnote.Any(page => page.Annotations.Any(annotation => annotation.Destination is not null)),
+                "The composed footnote keeps its navigation destination.");
+
+            PdfPage[] Render(DocxDocument source) =>
+                renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+
+            DocxDocument ReadFootnote(bool pageAndColumn) =>
+                ReadMutation("CompositionProbes/linked-footnote-picture-report", mode, false, false,
+                    (xml, w, _) =>
+                    {
+                        var note = xml.Root!.Elements(w + "footnote").Single(story => (string?)story.Attribute(w + "id") == "1");
+                        var paragraph = note.Element(w + "p")!;
+                        paragraph.Elements().Where(child => child.Name != w + "pPr" &&
+                            child.Element(w + "footnoteRef") is null).Remove();
+                        paragraph.Add(new XElement(w + "r", new XElement(w + "t", "BreakAlpha.")),
+                            new XElement(w + "r", SourceBreak(w, pageAndColumn ? "page" : null)),
+                            new XElement(w + "r", SourceBreak(w, pageAndColumn ? "column" : null)),
+                            new XElement(w + "r", new XElement(w + "t", "BreakOmega.")));
+                    }, partOverride: "word/footnotes.xml");
+        }
+    }
+
+    private static XElement SourceBreak(XNamespace w, string? type) =>
+        new(w + "br", type is null ? null : new XAttribute(w + "type", type));
+
     private static double BreakOrigin(PdfPage[] pages, string word) => pages.SelectMany(page =>
         DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, true, includeTextTransforms: true, honorActualText: false))
         .Single(show => show.Text.Contains(word, StringComparison.Ordinal)).Y;
 
     private static DocxDocument ReadStaticBreakFrame(string container, OoxPdfDocxMarkupMode mode,
-        int breaks, bool hidden = false, int leading = 0, int trailing = 0) =>
+        int breaks, bool hidden = false, int leading = 0, int trailing = 0, bool pageAndColumn = false) =>
         ReadPlainTabFields(container, mode, "none", paragraphChange: (paragraph, w) =>
         {
             var properties = paragraph.Element(w + "pPr")!;
@@ -72,7 +113,10 @@ internal static partial class DocxInlineCompositionTests
             paragraph.Elements().Where(element => element != properties).Remove();
             AddBreaks(leading, false);
             paragraph.Add(Run(new XElement(w + "t", "BreakAlpha.")));
-            AddBreaks(breaks, hidden);
+            if (pageAndColumn)
+                paragraph.Add(Run(SourceBreak(w, "page")), Run(SourceBreak(w, "column")));
+            else
+                AddBreaks(breaks, hidden);
             paragraph.Add(Run(new XElement(w + "t", "BreakOmega.")));
             AddBreaks(trailing, false);
             paragraph.AddAfterSelf(new XElement(w + "p", new XElement(properties), Run(new XElement(w + "t", "BreakFollowing."))));

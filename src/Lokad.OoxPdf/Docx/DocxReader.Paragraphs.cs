@@ -2849,12 +2849,26 @@ internal sealed partial class DocxReader
             return "\u00AD";
         }
 
-        if (DocxSourceXml.IsTextWrappingBreak(child))
+        if (DocxSourceXml.IsTextWrappingBreak(child) || IsOwnedStoryLineBreak(child))
         {
             return "\n";
         }
 
         return string.Empty;
+    }
+
+    private static bool IsOwnedStoryLineBreak(XElement child)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (child.Name != w + "br" || child.Parent?.Name != w + "r" || !IsPageOrColumnBreak(child))
+            return false;
+
+        // A direct header or ordinary footnote paragraph keeps these run breaks
+        // inside its story. Sharing the text path also preserves source offsets.
+        XElement? paragraph = child.Ancestors(w + "p").FirstOrDefault();
+        XElement? owner = paragraph?.Parent;
+        return owner?.Name == w + "hdr" ||
+            owner?.Name == w + "footnote" && (string?)owner.Attribute(w + "type") is null or "normal";
     }
 
     private static bool IsXmlWhitespace(char value) => value is ' ' or '\t' or '\r' or '\n';
