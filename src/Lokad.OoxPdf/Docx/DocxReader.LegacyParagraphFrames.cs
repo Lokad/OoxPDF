@@ -51,7 +51,7 @@ internal sealed partial class DocxReader
 
         XElement? border = properties.Element(WordprocessingNamespace + "pBdr");
         if (current is not null && block == current.FirstBlock + current.Count &&
-            (SameFrameAttributes(current.Properties, frame) ||
+            (SameFrameAttributes(current.Properties, frame, matchOmittedVerticalAnchor: true) ||
              current.Drawing.IsAutomaticPageLegacyFrame &&
              SamePageFrameWithUnstatedHorizontalProperties(current.Properties, frame)) &&
             XNode.DeepEquals(current.Border, border))
@@ -182,13 +182,24 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static bool SameFrameAttributes(XElement left, XElement right)
+    private static bool SameFrameAttributes(XElement left, XElement right, bool matchOmittedVerticalAnchor = false)
     {
-        var attributes = left.Attributes().Where(attribute => !attribute.IsNamespaceDeclaration);
+        XName anchor = WordprocessingNamespace + "vAnchor";
+        bool compareDefault = matchOmittedVerticalAnchor &&
+            (left.Attribute(anchor) is null || right.Attribute(anchor) is null);
+        var attributes = left.Attributes().Where(IsCompared);
         return !right.HasElements && right.Value.Length == 0 &&
-            right.Attributes().Count(attribute => !attribute.IsNamespaceDeclaration) == attributes.Count() &&
+            (!compareDefault || ReadLegacyFrameVerticalReference(left) == ReadLegacyFrameVerticalReference(right)) &&
+            right.Attributes().Count(IsCompared) == attributes.Count() &&
             attributes.All(attribute => (string?)right.Attribute(attribute.Name) == attribute.Value);
+
+        bool IsCompared(XAttribute attribute) =>
+            !attribute.IsNamespaceDeclaration && (!compareDefault || attribute.Name != anchor);
     }
+
+    // Word defaults an omitted vAnchor to text (MS-OI29500, Part 1, 17.3.1.11(g)).
+    private static string? ReadLegacyFrameVerticalReference(XElement frame) =>
+        frame.Attribute(WordprocessingNamespace + "vAnchor") is null ? "text" : ReadToken(frame, "vAnchor");
 
     private static bool SamePageFrameWithUnstatedHorizontalProperties(XElement first, XElement next)
     {
@@ -215,7 +226,7 @@ internal sealed partial class DocxReader
         // Fixed heights use the authored viewport, with the same ink and
         // page-ownership checks as measured frames.
         string? horizontalReference = ReadToken(frame, "hAnchor");
-        string? verticalReference = ReadToken(frame, "vAnchor");
+        string? verticalReference = ReadLegacyFrameVerticalReference(frame);
         string? align = ReadToken(frame, "xAlign");
         string? wrap = ReadToken(frame, "wrap");
         string? heightRule = ReadToken(frame, "hRule");

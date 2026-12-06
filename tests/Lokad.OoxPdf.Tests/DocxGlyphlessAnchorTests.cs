@@ -1512,6 +1512,23 @@ internal static class DocxGlyphlessAnchorTests
                 15840, mode, geometry);
             TestAssert.Equal(FindLabel(unframed, "AnchorFirst").Y, FindLabel(unframed, "AnchorLast").Y);
 
+            const string explicitAnchor = """w:vAnchor="text" """;
+            string defaultAnchor = frame.Replace(explicitAnchor, "", StringComparison.Ordinal);
+            foreach (var (firstFrame, secondFrame) in new[] { (defaultAnchor, defaultAnchor), (defaultAnchor, frame), (frame, defaultAnchor) })
+            {
+                var equivalent = RenderBody(prefix + Paragraph("FrameAlpha", firstFrame) + Paragraph("FrameBeta", secondFrame) +
+                    Paragraph(following), 15840, mode, geometry);
+                CheckAlignedGroup(equivalent, expectedPage: 1);
+                TestAssert.Equal(pages[0].Content, equivalent.Single().Content);
+            }
+            foreach (string reference in new[] { "page", "margin", "invalid", "" })
+            {
+                string distinct = frame.Replace(explicitAnchor, $"""w:vAnchor="{reference}" """, StringComparison.Ordinal);
+                CheckOrdinaryFallback(Paragraph("FrameAlpha", defaultAnchor) + Paragraph("FrameBeta", distinct) + Paragraph(following),
+                    Paragraph("FrameAlpha") + Paragraph("FrameBeta") + Paragraph(following),
+                    mode, geometry, "FrameAlpha", "FrameBeta", "AnchorFirst", "AnchorLast");
+            }
+
             var nextPage = RenderBody(prefix + group + Paragraph(following, "<w:pageBreakBefore/>"),
                 15840, mode, geometry);
             TestAssert.Equal(2, nextPage.Length);

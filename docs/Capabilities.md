@@ -68,6 +68,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 - Consecutive empty continuous-section markers that share a body frame stop
   consuming room at the bottom of the occupied page. Visible content and
   section changes keep their normal placement rules.
+- Supported legacy paragraph frames use the text-relative vertical anchor
+  when the source omits it.
 - At unit print scale in compatibility mode 15, eligible flow tables in
   footers center their top border on the row edge. The body reserves room
   for the part of the border above that edge.
