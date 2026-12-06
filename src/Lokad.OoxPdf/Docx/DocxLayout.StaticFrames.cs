@@ -163,14 +163,14 @@ internal sealed partial class DocxLayoutEngine
             CanUseStaticStoryFrame(story, width / scale, mathEquations, token);
         var selected = isHeader && story.VariantType is { } variant
             ? SelectStaticHeaderFooterDrawings(page.PageSettings, header: true, variant) : null;
-        bool allowHeaderMarginTab = selected is { Drawings.Count: 0 };
+        bool unobstructedHeader = selected is { Drawings.Count: 0 };
         if (!canMap)
         {
             bool measureWrap = scale == 1d && staticMetrics is not null &&
                 selected?.Drawings is [{ IsPageHeaderWrapRectangle: true }];
             var layout = CreateStaticStoryLayout(story, x, width, startY, isHeader, pageNumber, pageCount,
                 textMeasurer, staticMetrics, defaultTabStopPoints, scale, unscaledLineMetrics, token, mathEquations, measureWrap,
-                allowHeaderMarginTab);
+                unobstructedHeader, tabbedPicturePaperRight: scale == 1d && unobstructedHeader && x >= 0d ? page.Width : null);
             if (measureWrap)
                 return WrapPageHeaderRectangle(page, selected!, story, layout, width, pageNumber.Physical - 1, pageCount,
                     textMeasurer, defaultTabStopPoints, token);
@@ -192,7 +192,7 @@ internal sealed partial class DocxLayoutEngine
         // in the same coordinate system, including prepared mathematical boxes.
         var source = CreateStaticStoryLayout(story, x, width / scale, startY, isHeader, pageNumber, pageCount,
             unscaledTextMeasurer!, (IDocxStaticTextMetricsProvider)unscaledTextMeasurer!,
-            defaultTabStopPoints, 1d, unscaledLineMetrics, token, mathEquations, allowHeaderMarginTab: allowHeaderMarginTab,
+            defaultTabStopPoints, 1d, unscaledLineMetrics, token, mathEquations, allowHeaderMarginTab: unobstructedHeader,
             allowCenteredFooterTopBorder: false);
         if (!HasVisibleStaticContent(source)) { return source with { DrawingAnchorsUseDesignY = true }; }
         double center = page.Height / 2d;

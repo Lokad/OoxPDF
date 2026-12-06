@@ -2412,14 +2412,23 @@ internal sealed partial class DocxLayoutEngine
                         imageHeight > bodyHeight && imageHeight <= ResolvePageStartCursor();
                 }
 
+                bool TryWrapBodyAtoms(ref DocxMeasuredInlineAtoms atoms,
+                    [NotNullWhen(true)] out IReadOnlyList<DocxMeasuredInlineLine>? lines)
+                {
+                    if (page.ColumnFrames.Count == 1 && paragraphSpacingScale == 1d && x >= 0d &&
+                        document.Settings.MirrorMargins != true && floatingWrapBandsByPage is null && ResolveBodyWrapBands() is null)
+                        atoms = AdmitTabbedPictureExtent(atoms, nominalNextWidth, page.Width - x - nextInset, cancellationToken);
+                    return TryWrapOrderedInlineAtoms(atoms, nominalFirstWidth, nominalNextWidth, cancellationToken, out lines,
+                        physicalTextBaselineInset: baseInset * paragraphSpacingScale);
+                }
+
                 if (TryMeasureOrderedInlineAtoms(paragraph, mathEquations, textMeasurer, paragraphFontSize,
                     baseInset, lineHeight, paragraphSpacingScale, cancellationToken, out var atoms,
                     defaultTabStopPoints: defaultTabStopPoints, pageNumber: CurrentPageNumber(), pageCount: knownPageCount,
                     physicalTextBaselineInset: baseInset * paragraphSpacingScale,
                     standaloneBodyPictureWidths: page.ColumnFrames.Count == 1 ? (nominalFirstWidth, nominalNextWidth) : null,
                     allowInlinePicturePosition: ResolveBodyWrapBands() is null) &&
-                    TryWrapOrderedInlineAtoms(atoms, nominalFirstWidth, nominalNextWidth, cancellationToken, out var measured,
-                        physicalTextBaselineInset: baseInset * paragraphSpacingScale) &&
+                    TryWrapBodyAtoms(ref atoms, out var measured) &&
                     measured.All(CanAdmitOrderedBodyLine))
                 {
                     firstBodyLineBaselineOffset ??= baseInset;

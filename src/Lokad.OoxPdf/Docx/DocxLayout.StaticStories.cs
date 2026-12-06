@@ -354,7 +354,8 @@ internal sealed partial class DocxLayoutEngine
         IDocxLineMetricsProvider? unscaledLineMetrics,
         CancellationToken cancellationToken,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
-        bool measureHeaderWrap = false, bool allowHeaderMarginTab = false, bool allowCenteredFooterTopBorder = true)
+        bool measureHeaderWrap = false, bool allowHeaderMarginTab = false, bool allowCenteredFooterTopBorder = true,
+        double? tabbedPicturePaperRight = null)
     {
         List<DocxOccupiedLineBox>? headerWrapLineBoxes = measureHeaderWrap ? [] : null;
         var lines = new List<DocxTextLineLayout>();
@@ -459,7 +460,7 @@ internal sealed partial class DocxLayoutEngine
                     sourceInset * paragraphSpacingScale, sourceHeight * factor * paragraphSpacingScale,
                     paragraphSpacingScale, cancellationToken, out var measured, defaultTabStopPoints: defaultTabStopPoints,
                     pageNumber: pageNumber, pageCount: pageCount, allowStaticFallback: true, bindDrawingPositions: true,
-                    allowInlinePicturePosition: !measureHeaderWrap) &&
+                    allowInlinePicturePosition: !measureHeaderWrap, tabbedPicturePhysicalWidth: tabbedPicturePaperRight - x - nextInset) &&
                     (headerTabParagraph is null || measured is [{ EndsInAlignedTabField: true, Advance: var advance }] &&
                         (paragraph.HeaderMarginTab?.Alignment == "center" || Math.Abs(advance - width) <= LineWidthTolerance)))
                 {

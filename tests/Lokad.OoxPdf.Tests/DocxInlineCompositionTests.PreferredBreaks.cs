@@ -347,6 +347,69 @@ internal static partial class DocxInlineCompositionTests
         XElement Justification(string value) => new(word + "jc", new XAttribute(word + "val", value));
     }
 
+    public static void DocxTabbedWidePictureWrapsAtItsAuthoredWidth()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (bool body in new[] { true, false })
+        {
+            var renderer = new DocxRenderer(resolver, mode, CachedMathGeometry(mode));
+            var fitting = Paint(420);
+            var wide = Paint(480);
+            var fittingPicture = ReadPictureBounds(fitting).Single();
+            var widePicture = ReadPictureBounds(wide).Single();
+            TestAssert.Equal(480d, widePicture.Bounds.Width);
+            TestAssert.Equal(fittingPicture.Bounds.X, widePicture.Bounds.X);
+            TestAssert.Equal(fittingPicture.Bounds.Y, widePicture.Bounds.Y);
+            TestAssert.Equal(fittingPicture.Bounds.Height, widePicture.Bounds.Height);
+            TestAssert.Equal(fittingPicture.Clip.X, widePicture.Clip.X);
+            TestAssert.Equal(fittingPicture.Clip.Width, widePicture.Clip.Width);
+            TestAssert.Equal(fittingPicture.Clip.Y + fittingPicture.Clip.Height, widePicture.Clip.Y + widePicture.Clip.Height);
+            TestAssert.Equal(!body, widePicture.Bounds.X + widePicture.Bounds.Width > widePicture.Clip.X + widePicture.Clip.Width);
+            var afterFitting = PortableRenderingTests.ReadPaintedSourceLabel(fitting, "After picture.").First().Origin;
+            var afterWide = PortableRenderingTests.ReadPaintedSourceLabel(wide, "After picture.").First().Origin;
+            TestAssert.Equal(afterFitting.X, afterWide.X);
+            TestAssert.True(afterWide.Y < afterFitting.Y,
+                "The trailing tab moves below the full authored-width picture before the following paragraph.");
+            if (body)
+                TestAssert.True(ReadPictureBounds(Paint(570)).Single().Bounds.Width < 570d,
+                    "An image that would exceed the physical sheet retains the existing fallback.");
+
+            PdfPage Paint(int imageWidth)
+            {
+                var document = ReadMutation("docx-run-picture-visible", mode, false, false, (xml, w, _) =>
+                {
+                    var (paragraph, drawing) = CreateExactPictureCell(xml, w, 9360, 1320, 320, "After picture.");
+                    var section = xml.Root!.Element(w + "body")!.Element(w + "sectPr")!;
+                    var page = section.Element(w + "pgSz")!;
+                    page.SetAttributeValue(w + "w", 12240);
+                    var margins = section.Element(w + "pgMar")!;
+                    margins.SetAttributeValue(w + "left", 1440);
+                    margins.SetAttributeValue(w + "right", 1440);
+                    paragraph.Ancestors(w + "tr").Single().Element(w + "trPr")!.Remove();
+                    var properties = paragraph.Element(w + "pPr")!;
+                    properties.Element(w + "spacing")!.ReplaceWith(new XElement(w + "spacing",
+                        new XAttribute(w + "before", "0"), new XAttribute(w + "after", "0")));
+                    properties.Add(new XElement(w + "tabs",
+                        new XElement(w + "tab", new XAttribute(w + "val", "left"), new XAttribute(w + "pos", "1660")),
+                        new XElement(w + "tab", new XAttribute(w + "val", "center"), new XAttribute(w + "pos", "4025"))));
+                    XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+                    XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+                    foreach (var extent in drawing.Descendants(wp + "extent").Concat(
+                        drawing.Descendants(a + "xfrm").Elements(a + "ext")))
+                    {
+                        extent.SetAttributeValue("cx", imageWidth * 12700);
+                        extent.SetAttributeValue("cy", 381000);
+                    }
+                    paragraph.Add(PictureCellRun(w, new XElement(w + "tab")), PictureCellRun(w, drawing),
+                        PictureCellRun(w, new XElement(w + "tab")), PictureCellRun(w, PictureCellText(w, " ")));
+                    if (body) MovePictureParagraphToBody(paragraph, w);
+                });
+                return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+            }
+        }
+    }
+
     private static PdfPage PaintPictureTabField(DocxRenderer renderer, OoxPdfDocxMarkupMode mode,
         string alignment, IReadOnlyList<string> number, bool body = false, bool composed = true, string? leader = null)
     {

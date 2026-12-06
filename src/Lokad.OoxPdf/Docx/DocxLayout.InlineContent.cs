@@ -52,6 +52,7 @@ internal sealed record DocxMeasuredInlineAtoms(DocxParagraph Paragraph,
     public IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? MathEquations { get; init; }
     public DocxMathDisplayAlignment? DisplayAlignment { get; init; }
     public double AutomaticSpacingPoints { get; init; }
+    public bool KeepsTabbedPictureExtent { get; init; }
 }
 
 internal sealed partial class DocxLayoutEngine
@@ -212,6 +213,12 @@ internal sealed partial class DocxLayoutEngine
             picture is { ContentType: "image/png" or "image/jpeg", Opacity: > 0d, Revisions.Count: 0 } &&
             IsUntransformedEmbeddedPicture(picture) && KeepsAuthoredNestedCellPictureExtent(paragraph, picture, context))
             firstWidth = Math.Max(firstWidth, pictureWidth);
+
+        // A fixed cell retains its authored clip while the sole picture chooses
+        // a continuation row. Fit-text and changed cell ownership stay separate.
+        if (scale == 1d && cell is { UsesFixedRowLayout: true, HasHorizontalTextDirection: true, HasVerticalMerge: false,
+                Revisions.Count: 0 } && !fitText)
+            atoms = AdmitTabbedPictureExtent(atoms, nextWidth, double.PositiveInfinity, context.CancellationToken);
 
         if (!TryWrapOrderedInlineAtoms(atoms, firstWidth, nextWidth, context.CancellationToken, out var measuredLines,
             physicalTextBaselineInset: physicalBaseline,
@@ -408,7 +415,8 @@ internal sealed partial class DocxLayoutEngine
         double? physicalTextBaselineInset = null, double defaultTabStopPoints = WordDefaultTabStopPoints,
         DocxPageNumber? pageNumber = null, int? pageCount = null, bool allowStaticFallback = false,
         bool includeInlineTextBoxes = true, (double Position, double FrameWidth)? leadingDecimalTab = null,
-        bool bindDrawingPositions = false, bool fitStandaloneBodyPictures = false, bool allowInlinePicturePosition = false)
+        bool bindDrawingPositions = false, bool fitStandaloneBodyPictures = false, bool allowInlinePicturePosition = false,
+        double? tabbedPicturePhysicalWidth = null)
     {
         lines = null;
         return double.IsFinite(firstWidth) && double.IsFinite(nextWidth) && firstWidth > 0d && nextWidth > 0d &&
@@ -416,8 +424,9 @@ internal sealed partial class DocxLayoutEngine
                 token, out var atoms, defaultTabStopPoints, pageNumber, pageCount, allowStaticFallback, physicalTextBaselineInset,
                 includeInlineTextBoxes, fitStandaloneBodyPictures ? (firstWidth, nextWidth) : null,
                 allowInlinePicturePosition: allowInlinePicturePosition) &&
-            TryWrapOrderedInlineAtoms(atoms, firstWidth, nextWidth, token, out lines, physicalTextBaselineInset,
-                leadingDecimalTab, bindDrawingPositions);
+            TryWrapOrderedInlineAtoms(tabbedPicturePhysicalWidth is { } physicalWidth
+                ? AdmitTabbedPictureExtent(atoms, nextWidth, physicalWidth, token) : atoms,
+                firstWidth, nextWidth, token, out lines, physicalTextBaselineInset, leadingDecimalTab, bindDrawingPositions);
     }
 
     internal static bool TryMeasureOrderedInlineAtoms(DocxParagraph paragraph,
@@ -790,6 +799,31 @@ internal sealed partial class DocxLayoutEngine
         }
     }
 
+    private static DocxMeasuredInlineAtoms AdmitTabbedPictureExtent(DocxMeasuredInlineAtoms atoms,
+        double width, double availablePhysicalWidth, CancellationToken token)
+    {
+        if (atoms.Paragraph is not { Alignment: DocxTextAlignment.Left, ListLabel: null, Images.Count: 1 } ||
+            !DocxPlainBodyFrame.HasAutomaticLineFlow(atoms.Paragraph) || atoms.Fragments.Count < 3 ||
+            atoms.Fragments[0].Source is not DocxInlineTab ||
+            atoms.Fragments[1] is not { Source: DocxInlinePicture { Image: var picture }, PositionedPicture: null, Advance: var advance } ||
+            FitsLineWidth(advance, width) || advance > availablePhysicalWidth ||
+            picture is not { ContentType: "image/png" or "image/jpeg", Opacity: > 0d, InlineBaselineOffsetPoints: 0d, Revisions.Count: 0 } ||
+            !IsUntransformedEmbeddedPicture(picture) ||
+            atoms.Fragments[2].Source is not DocxInlineTab)
+            return atoms;
+
+        var stop = ResolveNextTabStop(0d, atoms.FirstLineTabStops ?? atoms.TabStops, atoms.DefaultTabStopPoints);
+        if (stop.Kind != DocxTabStopKind.Left || !HasNoTabLeader(stop.LeaderValue)) return atoms;
+        for (int i = 3; i < atoms.Fragments.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (atoms.Fragments[i].Source is not DocxInlineText text ||
+                text.Run.Text.AsSpan(text.Start, text.Length).ContainsAnyExcept(' ')) return atoms;
+        }
+
+        return atoms with { KeepsTabbedPictureExtent = true };
+    }
+
     private static bool IsUntransformedEmbeddedPicture(DocxInlineImage picture) =>
         picture is { Bytes.Length: > 0, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false,
             IsCroppedOut: false, Crop.IsEmpty: true, Fill.IsEmpty: true };
@@ -994,7 +1028,11 @@ internal sealed partial class DocxLayoutEngine
             // A moved word must fit the continuation frame. A wider first
             // line cannot make a word on a hanging continuation fit.
             double emptyLineWidth = text && (wraps || output.Count > 0) ? nextWidth : Math.Max(firstWidth, nextWidth);
-            bool overwide = fontlessBox is null && !FitsLineWidth(groupWidth, emptyLineWidth);
+            // The first tab stays on its own line when the sole picture cannot
+            // follow it. The picture's physical owner can admit its full extent
+            // on the continuation without widening the nominal tab stops.
+            bool keepsPictureExtent = index == 1 && atoms.KeepsTabbedPictureExtent;
+            bool overwide = !keepsPictureExtent && fontlessBox is null && !FitsLineWidth(groupWidth, emptyLineWidth);
             DocxWrappedTextLine[]? wrapped = null;
             DocxTextSpan[]? spans = null;
             if (wraps && !space && remainingWidth > 0d && text &&
@@ -1073,7 +1111,7 @@ internal sealed partial class DocxLayoutEngine
             }
             DocxMeasuredInlineFragment? fittedBox = null;
             double lineWidth = output.Count == 0 ? firstWidth : nextWidth;
-            if (current.Count == 0 && !FitsLineWidth(groupWidth, lineWidth))
+            if (!keepsPictureExtent && current.Count == 0 && !FitsLineWidth(groupWidth, lineWidth))
             {
                 if (fontlessBox is not null)
                 {
