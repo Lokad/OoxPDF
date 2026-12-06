@@ -1107,6 +1107,45 @@ internal static partial class DocxHeaderFooterTests
         TestAssert.Equal(2, fixedLayout.Pages.Single().Items.OfType<DocxTextLineLayout>().Count());
     }
 
+    public static void DocxBodyWidowGroupFitsExactlyBetweenStaticStoryEdges()
+    {
+        // The tall-story Word witness fits both 12pt lines exactly after the
+        // caption. Either measured edge can leave a binary64 subtraction short.
+        const double pageHeight = 841.9d;
+        const double topMargin = 56.7d;
+        const double bottomMargin = 65.2d;
+        const double storyHeight = 59 * 12d;
+        const double twip = .05d;
+        var caption = DocxTests.CreateDocxLayoutParagraph("Caption", 12d, 12d);
+        var body = DocxTests.CreateDocxLayoutParagraph("First line\nSecond line", 12d, 12d,
+            DocxParagraphKeepRules.Empty with { WidowControl = true });
+        var document = new DocxDocument(300d, pageHeight, 40d, 40d, topMargin, bottomMargin,
+            DocxPageSettings.Empty, [], [], [], DocxTests.CreateParagraphBlocks(caption, body));
+        var engine = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var measurer = new DocxTests.FamilyWidthTextMeasurer();
+        var baseline = engine.Create(document, measurer, default);
+
+        foreach (bool header in new[] { true, false })
+        {
+            foreach (double space in new[] { twip, 0d, -twip })
+            {
+                var previous = header ? baseline with
+                {
+                    HeaderContentBottomByPage = new Dictionary<int, double> { [0] = pageHeight - 32.7d - storyHeight + space }
+                } : baseline with
+                {
+                    FooterContentTopByPage = new Dictionary<int, double> { [0] = 41.2d + storyHeight - space }
+                };
+                var layout = engine.Create(document, measurer, default, previousStaticLayout: previous);
+                int bodyPage = space < 0d ? 1 : 0;
+                TestAssert.Equal(bodyPage + 1, layout.Pages.Count);
+                var placed = layout.Pages[bodyPage].Items.OfType<DocxTextLineLayout>().Select(line => line.Text).ToArray();
+                TestAssert.True(placed.TakeLast(2).SequenceEqual(new[] { "First line", "Second line" }),
+                    "Both lines of the widow-controlled paragraph belong to the same page.");
+            }
+        }
+    }
+
     public static void DocxTerminalAutoLeadingDoesNotDisplaceTextClearOfARaisedFooter()
     {
         const string preceding = "Preceding body", target = "Target gyp", footer = "First footer";

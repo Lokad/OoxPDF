@@ -10,11 +10,11 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxLayoutEngine
 {
-    // Insets and scaled advances can reach the same boundary through different
-    // floating-point sums. Ignore arithmetic roundoff, not visible overflow.
-    private const double LineWidthTolerance = 0.0000001d;
+    // Insets and measured advances can reach the same frame edge through
+    // different sums. Allow roundoff well below one authored twip.
+    private const double LineFitRoundoff = 0.0000001d;
 
-    private static bool FitsLineWidth(double measured, double available) => measured <= available + LineWidthTolerance;
+    private static bool FitsLineAdvance(double measured, double available) => measured <= available + LineFitRoundoff;
 
     // RV05: image-driven breaking. Character offset of an affined image in the concatenated
     // paragraph text, shared by wrapping and mid-line placement.
@@ -134,8 +134,8 @@ internal sealed partial class DocxLayoutEngine
             double width = images.PrefixSums[after] - images.PrefixSums[index];
             index = after - 1;
             double before = measurePrefix(offset) + ImageWidthInRange(images, start, offset);
-            if (FitsLineWidth(before, available) && !FitsLineWidth(before + width, available) &&
-                FitsLineWidth(width, nextAvailable)) return offset;
+            if (FitsLineAdvance(before, available) && !FitsLineAdvance(before + width, available) &&
+                FitsLineAdvance(width, nextAvailable)) return offset;
         }
         return -1;
     }
@@ -414,13 +414,13 @@ internal sealed partial class DocxLayoutEngine
                     double tokenWidth = MeasureWrapSlice(measureMemo, segmentHasHiddenBreaks, segmentHasDynamicFields,
                         spans, token.Start, token.Length, fontSize, textMeasurer, tabStops, defaultTabStopPoints,
                         preserveTerminalSoftHyphen: false, dynamicFieldPageNumber, spanStarts);
-                    if (!FitsLineWidth(tokenWidth, lineWidth))
+                    if (!FitsLineAdvance(tokenWidth, lineWidth))
                     {
                         int endOfRow = lineIndex + remainingIntervals;
                         for (int interval = lineIndex + 1; interval <= endOfRow; interval++)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            if (!FitsLineWidth(tokenWidth, maxWidth(interval))) continue;
+                            if (!FitsLineAdvance(tokenWidth, maxWidth(interval))) continue;
                             // Empty slots reserve horizontal space without
                             // consuming the source before its fitting interval.
                             for (; lineIndex < interval; lineIndex++)
@@ -490,18 +490,18 @@ internal sealed partial class DocxLayoutEngine
         {
             double limit = maxWidth(lineIndex);
             double continuationLimit = maxWidth(lineIndex + 1);
-            if (following.IsBreakableWhitespace || Math.Abs(continuationLimit - limit) > LineWidthTolerance)
+            if (following.IsBreakableWhitespace || Math.Abs(continuationLimit - limit) > LineFitRoundoff)
                 return null;
 
             double firstStop = ResolveNextTabStop(MeasureLineSlice(lineLength), tabStops, defaultTabStopPoints).PositionPoints;
             double stopIndex = Math.Round((limit - firstStop) / defaultTabStopPoints);
             if (!(stopIndex >= 0d && stopIndex < tabs.Length - 1) ||
-                Math.Abs(firstStop + stopIndex * defaultTabStopPoints - limit) > LineWidthTolerance)
+                Math.Abs(firstStop + stopIndex * defaultTabStopPoints - limit) > LineFitRoundoff)
                 return null;
 
             int consumedTabs = (int)stopIndex + 1;
             int nextStart = tabs.Start + consumedTabs;
-            if (Math.Abs(MeasureLineSlice(nextStart - lineStart) - limit) > LineWidthTolerance)
+            if (Math.Abs(MeasureLineSlice(nextStart - lineStart) - limit) > LineFitRoundoff)
                 return null;
 
             // Measure the first continuation token with the remaining tabs. A
@@ -509,14 +509,14 @@ internal sealed partial class DocxLayoutEngine
             double advance = MeasureWrapSlice(measureMemo, segmentHasHiddenBreaks, segmentHasDynamicFields, spans,
                 nextStart, following.Start + following.Length - nextStart, fontSize, textMeasurer, tabStops,
                 defaultTabStopPoints, preserveTerminalSoftHyphen: false, dynamicFieldPageNumber, spanStarts);
-            return FitsLineWidth(advance, continuationLimit) ? consumedTabs : null;
+            return FitsLineAdvance(advance, continuationLimit) ? consumedTabs : null;
         }
 
         bool TryFitCandidateLine(int tokenIndex, TextToken token, int length)
         {
             double natural = MeasureLineSlice(length) + ImageWidthInRange(imageWrapIndex, lineStart, lineStart + length);
             double limit = maxWidth(lineIndex);
-            if (FitsLineWidth(natural, limit)) return true;
+            if (FitsLineAdvance(natural, limit)) return true;
             if (!canCompress || tokenIndex == 0 || !tokens[tokenIndex - 1].IsBreakableWhitespace) return false;
 
             int gapStart = tokens[tokenIndex - 1].Start - lineStart;
@@ -807,7 +807,7 @@ internal sealed partial class DocxLayoutEngine
         {
             double tokenWidth = MeasureWrapSlice(measureMemo, segmentHasHiddenBreaks, segmentHasDynamicFields, spans, token.Start, token.Length, fontSize, textMeasurer, tabStops, defaultTabStopPoints, preserveTerminalSoftHyphen: false, dynamicFieldPageNumber, spanStarts);
             RecordChainAverageWidth(chainAverages, token, tokenWidth);
-            if (FitsLineWidth(tokenWidth, maxWidth))
+            if (FitsLineAdvance(tokenWidth, maxWidth))
             {
                 return false;
             }
@@ -930,7 +930,7 @@ internal sealed partial class DocxLayoutEngine
             double width = MeasureWrapSlice(measureMemo, segmentHasHiddenBreaks, segmentHasDynamicFields,
                 spans, token.Start, length, fontSize, textMeasurer, tabStops, defaultTabStopPoints, preserve,
                 dynamicFieldPageNumber, spanStarts);
-            return FitsLineWidth(width, maxWidth);
+            return FitsLineAdvance(width, maxWidth);
         }
     }
 
@@ -1004,7 +1004,7 @@ internal sealed partial class DocxLayoutEngine
         out double averageCharWidth)
     {
         if (chainAverages.TryGetValue(token.Start + token.Length, out averageCharWidth) &&
-            averageCharWidth * token.Length > maxWidth + LineWidthTolerance)
+            averageCharWidth * token.Length > maxWidth + LineFitRoundoff)
         {
             return true;
         }

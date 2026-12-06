@@ -400,7 +400,7 @@ internal sealed partial class DocxLayoutEngine
             double height = paragraphProfile.Source == DocxLineHeightSource.BodySingleLineAuto
                 ? ResolveWrappedBodyLineProfile(paragraph, paragraphProfile, paragraphFontSize, line, textMeasurer, useLineMetrics).Profile.LineHeight
                 : fallbackLineHeight;
-            if (remaining < height) break;
+            if (!FitsLineAdvance(height, remaining)) break;
             remaining -= height;
             fittingLineCount++;
         }

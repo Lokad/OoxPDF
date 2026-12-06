@@ -2586,7 +2586,7 @@ internal sealed partial class DocxLayoutEngine
                             double nextWidth = widerContinuations is null ? ContinuationWidth(currentFrame, 0) : widerContinuations[0];
                             if (!TryGetNextOrderedInlineLine(bound, from, lineWidth, nextWidth, cancellationToken, out var next,
                                     physicalTextBaselineInset: baseInset * paragraphSpacingScale) ||
-                                currentFrame.ClearTop is not null && !FitsLineWidth(next.Advance, lineWidth))
+                                currentFrame.ClearTop is not null && !FitsLineAdvance(next.Advance, lineWidth))
                             {
                                 if (!TryClear()) return null;
                                 continue;
@@ -2602,7 +2602,7 @@ internal sealed partial class DocxLayoutEngine
                                     ? widerContinuations![interval] : lineWidth;
                                 if (!TryGetNextOrderedInlineLine(bound, next.EndCursor, available, following, cancellationToken,
                                         out var fragment, physicalTextBaselineInset: baseInset * paragraphSpacingScale) ||
-                                    fragment.IsDisplayGroup || !FitsLineWidth(fragment.Advance, available) ||
+                                    fragment.IsDisplayGroup || !FitsLineAdvance(fragment.Advance, available) ||
                                     !ConsumedSource(next.EndCursor, fragment.EndCursor))
                                     continue;
 
@@ -3109,13 +3109,13 @@ internal sealed partial class DocxLayoutEngine
                         // Use the ordinary measured line admission before committing
                         // its shared boundary. A line still moving to a fresh frame
                         // retains the existing fresh-page spacing path.
-                        if (cursorY + beforeCredit - admissionHeight >= frameBottom)
+                        if (FitsLineAdvance(admissionHeight, cursorY + beforeCredit - frameBottom))
                         {
                             cursorY += beforeCredit;
                             spacingProfile = withTableMark;
                         }
                     }
-                    if ((cursorY - extraAbove - extraBelow - admissionAdvance < frameBottom &&
+                    if ((!FitsLineAdvance(admissionHeight, cursorY - frameBottom) &&
                          (HasCurrentColumnContent() || continuousColumnBand is not null || CanDrainFootnoteReserve()) && !CanClearRaisedFooter()) ||
                         (reserveTail && ShouldMoveTerminalPictureTail()))
                     {

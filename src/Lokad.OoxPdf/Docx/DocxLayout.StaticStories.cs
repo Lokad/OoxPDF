@@ -462,7 +462,7 @@ internal sealed partial class DocxLayoutEngine
                     pageNumber: pageNumber, pageCount: pageCount, allowStaticFallback: true, bindDrawingPositions: true,
                     allowInlinePicturePosition: !measureHeaderWrap, tabbedPicturePhysicalWidth: tabbedPicturePaperRight - x - nextInset) &&
                     (headerTabParagraph is null || measured is [{ EndsInAlignedTabField: true, Advance: var advance }] &&
-                        (paragraph.HeaderMarginTab?.Alignment == "center" || Math.Abs(advance - width) <= LineWidthTolerance)))
+                        (paragraph.HeaderMarginTab?.Alignment == "center" || Math.Abs(advance - width) <= LineFitRoundoff)))
                 {
                     for (int index = 0; index < measured.Count; index++)
                     {

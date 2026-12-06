@@ -612,7 +612,7 @@ internal sealed partial class DocxLayoutEngine
                         // Use the ordinary picture fit for an authored line.
                         // A temporary wrap band can clear the fitted picture.
                         double nominalWidth = sourceItemIndex == 0 ? widths.First : widths.Next;
-                        if (!FitsLineWidth(imageWidth, nominalWidth))
+                        if (!FitsLineAdvance(imageWidth, nominalWidth))
                             (imageWidth, imageHeight) = ResolveInlineImageSize(picture.Image, nominalWidth, scale);
                     }
                     // A picture's source run owns its font strut even though it
@@ -806,7 +806,7 @@ internal sealed partial class DocxLayoutEngine
             !DocxPlainBodyFrame.HasAutomaticLineFlow(atoms.Paragraph) || atoms.Fragments.Count < 3 ||
             atoms.Fragments[0].Source is not DocxInlineTab ||
             atoms.Fragments[1] is not { Source: DocxInlinePicture { Image: var picture }, PositionedPicture: null, Advance: var advance } ||
-            FitsLineWidth(advance, width) || advance > availablePhysicalWidth ||
+            FitsLineAdvance(advance, width) || advance > availablePhysicalWidth ||
             picture is not { ContentType: "image/png" or "image/jpeg", Opacity: > 0d, InlineBaselineOffsetPoints: 0d, Revisions.Count: 0 } ||
             !IsUntransformedEmbeddedPicture(picture) ||
             atoms.Fragments[2].Source is not DocxInlineTab)
@@ -1024,7 +1024,7 @@ internal sealed partial class DocxLayoutEngine
             double groupWidth = MeasureGroup(index, end).Advance;
             double width = output.Count == 0 ? firstWidth : nextWidth;
             double remainingWidth = width - advance - BoundaryBefore(Atom(index));
-            bool wraps = current.Count != 0 && !FitsLineWidth(groupWidth, remainingWidth);
+            bool wraps = current.Count != 0 && !FitsLineAdvance(groupWidth, remainingWidth);
             // A moved word must fit the continuation frame. A wider first
             // line cannot make a word on a hanging continuation fit.
             double emptyLineWidth = text && (wraps || output.Count > 0) ? nextWidth : Math.Max(firstWidth, nextWidth);
@@ -1032,7 +1032,7 @@ internal sealed partial class DocxLayoutEngine
             // follow it. The picture's physical owner can admit its full extent
             // on the continuation without widening the nominal tab stops.
             bool keepsPictureExtent = index == 1 && atoms.KeepsTabbedPictureExtent;
-            bool overwide = !keepsPictureExtent && fontlessBox is null && !FitsLineWidth(groupWidth, emptyLineWidth);
+            bool overwide = !keepsPictureExtent && fontlessBox is null && !FitsLineAdvance(groupWidth, emptyLineWidth);
             DocxWrappedTextLine[]? wrapped = null;
             DocxTextSpan[]? spans = null;
             if (wraps && !space && remainingWidth > 0d && text &&
@@ -1111,7 +1111,7 @@ internal sealed partial class DocxLayoutEngine
             }
             DocxMeasuredInlineFragment? fittedBox = null;
             double lineWidth = output.Count == 0 ? firstWidth : nextWidth;
-            if (!keepsPictureExtent && current.Count == 0 && !FitsLineWidth(groupWidth, lineWidth))
+            if (!keepsPictureExtent && current.Count == 0 && !FitsLineAdvance(groupWidth, lineWidth))
             {
                 if (fontlessBox is not null)
                 {
@@ -1123,7 +1123,7 @@ internal sealed partial class DocxLayoutEngine
                     if (frame is null) return false;
                     fittedBox = WithInlineBoxFrame(Atom(index), frame);
                 }
-                else if (output.Count == 0 && FitsLineWidth(groupWidth, nextWidth))
+                else if (output.Count == 0 && FitsLineAdvance(groupWidth, nextWidth))
                 {
                     if (Atom(index).Math is { Box.AllowsInlineRelocation: false }) return false;
                     Flush(new(index));
