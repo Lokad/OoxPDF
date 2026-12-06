@@ -211,10 +211,14 @@ internal static class DocxFontRenderingTests
 
         TestAssert.Equal(2, lines.Length);
         DocxTextLineLayout firstLine = lines[0];
-        TestAssert.Equal(5, firstLine.Segments.Count);
-        TestAssert.True(firstLine.Segments.All(segment => segment.Text.IndexOf(' ') < 0), "Expected justified DOCX layout to make word positions explicit instead of rendering stretchable spaces.");
+        TestAssert.Equal("A B C D E", string.Concat(firstLine.Segments.Select(segment => segment.Text)));
+        DocxTextSegmentLayout[] words = firstLine.Segments
+            .Where(segment => segment.Role == DocxTextSegmentRole.Text).ToArray();
+        TestAssert.Equal("ABCDE", string.Concat(words.Select(word => word.Text)));
+        TestAssert.True(firstLine.Segments.Where(segment => segment.Role == DocxTextSegmentRole.JustificationSpace)
+            .All(segment => segment.Width == 0d), "Authored spaces must not add another advance to the measured gaps.");
         TestAssert.True(Math.Abs(firstLine.Width - 52d) < 0.001d, "Expected justified line inspection to expose the full paragraph width.");
-        TestAssert.True(Math.Abs(firstLine.Segments.Last().X + firstLine.Segments.Last().Width - 62d) < 0.001d, "Expected non-final justified DOCX lines to stretch to the paragraph edge while excluding trailing wrap spaces.");
+        TestAssert.True(Math.Abs(words[^1].X + words[^1].Width - 62d) < 0.001d, "Expected non-final justified DOCX lines to stretch to the paragraph edge while excluding trailing wrap spaces.");
         TestAssert.True(lines[1].Width < firstLine.Width, "Expected the final line to keep its natural width instead of being justified.");
     }
 
