@@ -729,6 +729,7 @@ internal sealed partial class DocxLayoutEngine
                     HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) &&
                     rowHeight > ResolveTableRowContinuationCapacity(row, frame, headerRows, continuationContentHeight) + .001d;
                 if (canSplit && remainingPageHeight > 0.001d &&
+                    (triedFreshPage || !frameContainsNonHeadingContent || !FirstSplitNeedsLargerStaticFrame(row, rowIndex, frame, rowHeight)) &&
                     CanSplitTableRowAtPageBoundary(row, frame, rowHeight, remainingPageHeight,
                         isTerminalSourceRow: rowIndex == table.Rows.Count - 1, out double splitPitch,
                         out IReadOnlyList<double> fragmentBoundaries, out var cellFragments))
@@ -799,6 +800,24 @@ internal sealed partial class DocxLayoutEngine
                 firstPageRows = null;
                 advanceFrame();
             }
+        }
+
+        bool FirstSplitNeedsLargerStaticFrame(DocxTableRow row, int rowIndex, DocxTableLayoutFrame frame, double rowHeight)
+        {
+            if (!usePageEdges || headerRows.Count != 0 || resolveStaticContinuationCapacity is null ||
+                row is not { IsHeader: false, HeightValue: not null, HeightPoints: <= MaximumWordDeclaredRowHeight } ||
+                !HasMinimumTableRowHeight(row.HeightPoints, row.HeightRuleValue)) return false;
+
+            // A static story can make the first frame too short for the authored
+            // minimum even when the row's visible head could form a fragment.
+            // If that minimum fits the next frame, retry before consuming lines.
+            double bottomMargin = frame.Context.AlignedMinimumRowBottomMargins.Count > rowIndex
+                ? frame.Context.AlignedMinimumRowBottomMargins[rowIndex] : 0d;
+            double minimum = ResolveTableRowHeight(row, 0d, paragraphSpacingScale,
+                isLastRow: rowIndex == table.Rows.Count - 1, declaredBottomMarginAdvance: bottomMargin);
+            if (minimum <= resolveStaticContinuationCapacity(0) + .001d) return false;
+            double freshHeight = resolveStaticContinuationCapacity(1);
+            return minimum <= freshHeight + .001d && rowHeight > freshHeight + .001d;
         }
 
         // RV06 pagination probe (edge-page-auto, Word 16.0): split fragments pack whole

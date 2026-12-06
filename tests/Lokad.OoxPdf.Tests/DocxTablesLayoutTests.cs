@@ -1712,6 +1712,79 @@ internal static class DocxTablesLayoutTests
             Enumerable.Range(start, count).Select(index => prefix + index.ToString("D2", CultureInfo.InvariantCulture));
     }
 
+    public static void DocxSplitMinimumRowStartsBelowTheFirstPageHeaderOnAFreshPage()
+    {
+        string[] continuationLabels = Enumerable.Range(1, 60)
+            .Select(index => "Continuation" + index.ToString("D2", CultureInfo.InvariantCulture)).ToArray();
+        IEnumerable<string> expectedLabels = new[] { "Header", "Before", "Minimum", "Second" }.Concat(continuationLabels);
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var shifted = Read(minimum: true);
+            TestAssert.True(Read(minimum: true, explicitPageBreak: true).SequenceEqual(shifted),
+                "The automatic admission shares the explicit fresh-page owners for every line.");
+            TestAssert.Equal("Header|Before", shifted[0]);
+            TestAssert.True(shifted[1].StartsWith("Minimum|Second|", StringComparison.Ordinal),
+                "The full row head starts in the fresh frame.");
+            TestAssert.True(expectedLabels.SequenceEqual(shifted.SelectMany(page => page.Split('|'))),
+                "Every source label is emitted exactly once and in source order.");
+            TestAssert.True(Read(minimum: false)[0].StartsWith("Header|Before|Minimum|Second|", StringComparison.Ordinal),
+                "An automatic row can split on the first frame.");
+            TestAssert.True(Read(minimum: true, tallHeader: false)[0].StartsWith("Header|Before|Minimum|Second|", StringComparison.Ordinal),
+                "A first frame tall enough for the declared minimum can still split there.");
+
+            string[] Read(bool minimum, bool explicitPageBreak = false, bool tallHeader = true)
+            {
+                const string Word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+                const string Relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+                string rowProperties = minimum ? """<w:trPr><w:trHeight w:val="7000"/></w:trPr>""" : "";
+                string cell = Para("Minimum", explicitPageBreak) + Para("Second") +
+                    string.Concat(continuationLabels.Select(label => Para(label)));
+                var parts = new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>",
+                        """<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>""",
+                        StringComparison.Ordinal),
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/_rels/document.xml.rels"] = $"""
+                        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                          <Relationship Id="rId1" Type="{Relationships}/header" Target="header1.xml"/>
+                        </Relationships>
+                        """,
+                    ["word/header1.xml"] = $"""
+                        <w:hdr xmlns:w="{Word}"><w:p><w:pPr><w:spacing w:before="0" w:after="0"
+                            w:line="{(tallHeader ? 3200 : 240)}" w:lineRule="exact"/></w:pPr><w:r><w:t>Header</w:t></w:r></w:p></w:hdr>
+                        """,
+                    ["word/document.xml"] = $"""
+                        <w:document xmlns:w="{Word}" xmlns:r="{Relationships}"><w:body>{Para("Before")}
+                          <w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="8000"/></w:tblGrid>
+                            <w:tr>{rowProperties}<w:tc>{cell}</w:tc></w:tr>
+                          </w:tbl><w:sectPr><w:headerReference w:type="first" r:id="rId1"/>
+                            <w:pgSz w:w="10000" w:h="10000"/><w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"
+                              w:header="120" w:footer="120"/><w:titlePg/>
+                          </w:sectPr>
+                        </w:body></w:document>
+                        """,
+                };
+                string path = TestFixtures.WriteTempPackage(".docx", parts);
+                try
+                {
+                    var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                        OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+                    return new DocxRenderer(new TestFaceFontResolver(), mode, geometry)
+                        .RenderPagesAsync(DocxTests.ReadDocx(path, mode), null, default).ToBlockingEnumerable()
+                        .Select(page => string.Join('|', DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                            .OrderByDescending(show => show.Y).Select(show => show.Text.Trim()).Where(text => text.Length != 0))).ToArray();
+                }
+                finally { File.Delete(path); }
+            }
+        }
+
+        static string Para(string text, bool pageBreak = false) => $"""
+            <w:p><w:pPr>{(pageBreak ? "<w:pageBreakBefore/>" : "")}<w:spacing w:before="0" w:after="0"/></w:pPr>
+              <w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>{text}</w:t></w:r></w:p>
+            """;
+    }
+
     public static void DocxSplitMinimumRowKeepsShortAlignedCellsOnTheFirstPage()
     {
         // WordCraft #6645: the first row part keeps the short cells and
