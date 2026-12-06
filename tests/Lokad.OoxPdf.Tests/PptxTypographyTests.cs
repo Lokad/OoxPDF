@@ -521,6 +521,56 @@ internal static class PptxTypographyTests
         }
     }
 
+    public static void PptxStackedWordArtStartsOneColumnPerFittingParagraph()
+    {
+        const string label = "Wxyz";
+        const string noWrap = """lIns="0" rIns="0" tIns="0" bIns="0" wrap="none" """;
+        const int shapeWidth = 220 * 12_700;
+        const int shapeHeight = 240 * 12_700;
+        // T11 reads one four-letter column per paragraph, mirrored between
+        // orientations. The portable DejaVu Sans face changes the cell size.
+        const double cellSide = 24.4453125;
+        const double baselineOffset = cellSide - 483d / 2048d * 18d;
+        string run = VerticalProbeRun(label);
+        string second = VerticalProbeParagraph(VerticalProbeRun(label, link: true));
+        const string doubled = label + label;
+
+        foreach (bool stacksRight in new[] { true, false })
+        {
+            string orientation = stacksRight ? "wordArtVert" : "wordArtVertRtl";
+            PdfPage page = RenderVerticalTextProbe(orientation, shapeWidth, shapeHeight, noWrap, run, additionalParagraphs: second);
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, doubled);
+            TestAssert.Equal(doubled.Length, glyphs.Count);
+            double frameEdge = stacksRight ? 12 : 232 - cellSide;
+            double step = stacksRight ? cellSide : -cellSide;
+
+            for (int i = 0; i < label.Length; ++i)
+            {
+                double baseline = page.Height - 150 - baselineOffset - i * cellSide;
+                TestAssert.True(glyphs[i].Origin.X >= frameEdge - .02 &&
+                    glyphs[i].Origin.X < frameEdge + cellSide &&
+                    Math.Abs(glyphs[i + label.Length].Origin.X - glyphs[i].Origin.X - step) < .02,
+                    "Each paragraph owns a column at the expected side and pitch.");
+                TestAssert.True(Math.Abs(glyphs[i].Origin.Y - baseline) < .02 &&
+                    Math.Abs(glyphs[i + label.Length].Origin.Y - baseline) < .02,
+                    "A new paragraph restarts the upright glyphs at the top inset.");
+            }
+
+            TestAssert.True(page.Annotations.Count == label.Length && page.Annotations.Zip(glyphs.Skip(label.Length)).All(pair =>
+                pair.First.Uri == VerticalProbeUri && Math.Abs(pair.First.X - pair.Second.Origin.X) < .02 &&
+                pair.First.Y <= pair.Second.Origin.Y && pair.First.Y + pair.First.Height >= pair.Second.Origin.Y),
+                "Only the second paragraph's painted glyphs retain its destination.");
+        }
+
+        string third = VerticalProbeParagraph(run);
+        PdfPage threeColumns = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, run,
+            additionalParagraphs: second + third);
+        var all = PortableRenderingTests.ReadPaintedSourceLabel(threeColumns, doubled + label);
+        TestAssert.True(Math.Abs(all[8].Origin.X - all[0].Origin.X - 2 * cellSide) < .02 &&
+            Math.Abs(all[8].Origin.Y - all[0].Origin.Y) < .02,
+            "A third fitting paragraph advances to the third column.");
+    }
+
     public static void PptxFittingMongolianLatinTextStartsAtItsLeftAndTopInsets()
     {
         const string label = "Wxyz";
@@ -657,7 +707,8 @@ internal static class PptxTypographyTests
         return RenderVerticalTextProbe(orientation, insets ? 2540000 : 1905000, insets ? 2540000 : 3302000, insetAttributes, runs);
     }
 
-    private static PdfPage RenderVerticalTextProbe(string orientation, int width, int height, string bodyAttributes, string runs, int x = 152400)
+    private static PdfPage RenderVerticalTextProbe(string orientation, int width, int height, string bodyAttributes,
+        string runs, int x = 152400, string? additionalParagraphs = null)
     {
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
         {
@@ -679,7 +730,7 @@ internal static class PptxTypographyTests
                     </p:spPr>
                     <p:txBody>
                       <a:bodyPr vert="{{orientation}}" anchor="t" {{bodyAttributes}}/>
-                      <a:lstStyle/><a:p><a:pPr marL="0" indent="0" algn="l"/>{{runs}}</a:p>
+                      <a:lstStyle/>{{VerticalProbeParagraph(runs)}}{{additionalParagraphs}}
                     </p:txBody>
                   </p:sp></p:spTree></p:cSld>
                 </p:sld>
@@ -690,6 +741,9 @@ internal static class PptxTypographyTests
         return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
             .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
     }
+
+    private static string VerticalProbeParagraph(string runs) =>
+        $"""<a:p><a:pPr marL="0" indent="0" algn="l"/>{runs}</a:p>""";
 
     private static string VerticalProbeRun(string text, bool link = false) => $$"""
         <a:r><a:rPr sz="1800" kern="0"><a:latin typeface="Arial"/>{{(link ? """<a:hlinkClick r:id="paintedLink"/>""" : "")}}</a:rPr><a:t>{{text}}</a:t></a:r>

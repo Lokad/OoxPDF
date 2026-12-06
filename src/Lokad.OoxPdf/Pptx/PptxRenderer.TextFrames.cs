@@ -17,48 +17,65 @@ internal sealed partial class PptxRenderer
         PptxTextFrameModel frame = flowFrame.Model;
         if (frame.Orientation is not (PptxTextOrientation.WordArtVertical or PptxTextOrientation.WordArtVerticalRightToLeft) ||
             !UsesOrdinaryTopAnchoredSlideTextFrame(frame) ||
-            flowFrame.Paragraphs is not [var paragraph] ||
-            !UsesOrdinaryUnindentedParagraph(paragraph.Model) ||
-            paragraph.Runs.Count == 0)
+            flowFrame.Paragraphs.Count == 0 ||
+            flowFrame.Paragraphs[0].Runs.Count == 0)
         {
             return null;
         }
 
+        bool paragraphColumns = flowFrame.Paragraphs.Count > 1;
+        if (paragraphColumns && frame.BodyProperties.WrapMode != PptxTextWrapMode.None)
+            return null;
+
+        var firstParagraph = flowFrame.Paragraphs[0];
         TextInsets insets = frame.Insets;
         double left = OoxUnits.EmuToPoints(frame.Bounds.X) + insets.Left;
         double top = OoxUnits.EmuToPoints(frame.Bounds.Y) + insets.Top;
         double width = OoxUnits.EmuToPoints(frame.Bounds.Width) - insets.Left - insets.Right;
         double height = OoxUnits.EmuToPoints(frame.Bounds.Height) - insets.Top - insets.Bottom;
-        var commonStyle = paragraph.Runs[0].Style;
-        LineSpacing spacing = paragraph.Style.LineSpacing;
+        var commonStyle = firstParagraph.Runs[0].Style;
+        LineSpacing spacing = firstParagraph.Style.LineSpacing;
         // Retain the established geometry for the fitting stack.
         double advance = ReadLineAdvance(spacing, commonStyle.FontSize);
         if (advance > width)
             return null;
 
         int glyphCount = 0;
-        foreach (var run in paragraph.Runs)
+        int largestParagraphGlyphCount = 0;
+        foreach (var paragraph in flowFrame.Paragraphs)
         {
-            advanceEstimator.CancellationToken.ThrowIfCancellationRequested();
-            if (!TryReadUnscaledVerticalTextSegment(run, commonStyle, out var segment) ||
-                !segment.Text.All(char.IsAsciiLetterOrDigit))
-            {
+            if (!UsesOrdinaryUnindentedParagraph(paragraph.Model) || paragraph.Runs.Count == 0)
                 return null;
+
+            int paragraphGlyphCount = 0;
+            foreach (var run in paragraph.Runs)
+            {
+                advanceEstimator.CancellationToken.ThrowIfCancellationRequested();
+                if (!TryReadUnscaledVerticalTextSegment(run, commonStyle, out var segment) ||
+                    !segment.Text.All(char.IsAsciiLetterOrDigit))
+                {
+                    return null;
+                }
+                paragraphGlyphCount += segment.Text.Length;
             }
-            glyphCount += segment.Text.Length;
+            glyphCount += paragraphGlyphCount;
+            largestParagraphGlyphCount = Math.Max(largestParagraphGlyphCount, paragraphGlyphCount);
         }
 
         var baseline = ReadBaselineMetric(commonStyle.FontSize, commonStyle, advanceEstimator, frame.UseOfficeBaselineFloor, spacing);
         int glyphsPerColumn = glyphCount;
-        if (glyphCount > height / advance)
+        bool wrapsWord = !paragraphColumns && glyphCount > height / advance;
+        if (wrapsWord && (!allowWrapping || frame.BodyProperties.WrapMode != PptxTextWrapMode.Square))
+            return null;
+
+        if (paragraphColumns || wrapsWord)
         {
-            if (!allowWrapping || frame.BodyProperties.WrapMode != PptxTextWrapMode.Square ||
-                baseline.UnitsPerEm == 0 || baseline.WindowsAscender <= 0 || baseline.WindowsDescender <= 0)
+            if (baseline.UnitsPerEm == 0 || baseline.WindowsAscender <= 0 || baseline.WindowsDescender <= 0)
             {
                 return null;
             }
 
-            // Native WordArt wrap stacks square cells sized to seven sixths
+            // Native WordArt columns use square cells sized to seven sixths
             // of the resolved face's Windows font box (T11).
             double fontScale = commonStyle.FontSize / baseline.UnitsPerEm;
             double descender = baseline.WindowsDescender * fontScale;
@@ -70,7 +87,10 @@ internal sealed partial class PptxRenderer
             }
 
             glyphsPerColumn = (int)Math.Min(glyphCount, Math.Floor(height / advance));
-            int columnCount = 1 + (glyphCount - 1) / glyphsPerColumn;
+            if (paragraphColumns && largestParagraphGlyphCount > glyphsPerColumn)
+                return null;
+
+            int columnCount = paragraphColumns ? flowFrame.Paragraphs.Count : 1 + (glyphCount - 1) / glyphsPerColumn;
             if (columnCount < 2 || columnCount * advance > width)
                 return null;
 
@@ -88,40 +108,44 @@ internal sealed partial class PptxRenderer
         double lineTop = firstLineTop;
         int column = 0;
         int columnGlyphCount = 0;
-        var lines = new List<PptxTextLineLayout>(glyphCount);
-        foreach (var run in paragraph.Runs)
-        foreach (char character in run.Segments[0].Text)
+        var paragraphLayouts = new List<PptxTextParagraphLayout>(flowFrame.Paragraphs.Count);
+        foreach (var paragraph in flowFrame.Paragraphs)
         {
-            advanceEstimator.CancellationToken.ThrowIfCancellationRequested();
-            if (columnGlyphCount == glyphsPerColumn)
+            if (paragraphLayouts.Count > 0)
+                AdvanceColumn();
+
+            var lines = new List<PptxTextLineLayout>(paragraphColumns ? 0 : glyphCount);
+            foreach (var run in paragraph.Runs)
+            foreach (char character in run.Segments[0].Text)
             {
-                column++;
-                stackLeft = firstStackLeft + (stacksRight ? advance : -advance) * column;
-                lineTop = firstLineTop;
-                columnGlyphCount = 0;
+                advanceEstimator.CancellationToken.ThrowIfCancellationRequested();
+                if (columnGlyphCount == glyphsPerColumn)
+                    AdvanceColumn();
+
+                var style = run.Style;
+                var glyphRun = new TextRun(character.ToString(), stackLeft, lineTop - baseline.Value, advance, height,
+                    frame.TextClipX, frame.TextClipY, frame.TextClipWidth, frame.TextClipHeight,
+                    style.FontSize, 0d, 0d, style.Color, style.Alpha, style.Highlight, style.Bold, style.Italic,
+                    style.Underline, style.Strike, KerningEnabled: false, TextAlignment.Left, style.Typeface,
+                    0d, frame.RotationCenterX, frame.RotationCenterY, FlipHorizontal: false, FlipVertical: false,
+                    PreventCoalesce: true, style.Outline, StrictClip: false);
+                var glyphSpan = BuildGlyphSpan(glyphRun, advanceEstimator, 0d);
+                double glyphWidth = glyphSpan.NaturalWidth;
+                if (glyphWidth <= 0d || glyphWidth > advance)
+                    return null;
+
+                glyphRun = glyphRun with { X = stackLeft + (advance - glyphWidth) / 2d, Width = glyphWidth };
+                double endX = glyphRun.X + glyphWidth;
+                var box = new PptxTextLineBoxLayout(lineTop, glyphRun.Y, advance, baseline.Value, style.FontSize, spacing, baseline);
+                var span = new PptxTextSpanLayout(run.Source, glyphRun, endX,
+                    [new PptxTextAtomLayout(PptxTextAtomKind.Word, glyphRun.Text, glyphRun.X, glyphWidth, Draw: true)],
+                    glyphSpan with { LayoutWidth = glyphWidth });
+                lines.Add(new PptxTextLineLayout(box, glyphRun.X, endX, endX, TextAlignment.Left, [span]));
+                lineTop -= advance;
+                columnGlyphCount++;
             }
 
-            var style = run.Style;
-            var glyphRun = new TextRun(character.ToString(), stackLeft, lineTop - baseline.Value, advance, height,
-                frame.TextClipX, frame.TextClipY, frame.TextClipWidth, frame.TextClipHeight,
-                style.FontSize, 0d, 0d, style.Color, style.Alpha, style.Highlight, style.Bold, style.Italic,
-                style.Underline, style.Strike, KerningEnabled: false, TextAlignment.Left, style.Typeface,
-                0d, frame.RotationCenterX, frame.RotationCenterY, FlipHorizontal: false, FlipVertical: false,
-                PreventCoalesce: true, style.Outline, StrictClip: false);
-            var glyphSpan = BuildGlyphSpan(glyphRun, advanceEstimator, 0d);
-            double glyphWidth = glyphSpan.NaturalWidth;
-            if (glyphWidth <= 0d || glyphWidth > advance)
-                return null;
-
-            glyphRun = glyphRun with { X = stackLeft + (advance - glyphWidth) / 2d, Width = glyphWidth };
-            double endX = glyphRun.X + glyphWidth;
-            var box = new PptxTextLineBoxLayout(lineTop, glyphRun.Y, advance, baseline.Value, style.FontSize, spacing, baseline);
-            var span = new PptxTextSpanLayout(run.Source, glyphRun, endX,
-                [new PptxTextAtomLayout(PptxTextAtomKind.Word, glyphRun.Text, glyphRun.X, glyphWidth, Draw: true)],
-                glyphSpan with { LayoutWidth = glyphWidth });
-            lines.Add(new PptxTextLineLayout(box, glyphRun.X, endX, endX, TextAlignment.Left, [span]));
-            lineTop -= advance;
-            columnGlyphCount++;
+            paragraphLayouts.Add(new PptxTextParagraphLayout(paragraph.Model, lines));
         }
 
         var physicalFrame = frame with
@@ -129,7 +153,15 @@ internal sealed partial class PptxRenderer
             TextX = left, FlowYTop = top, TextWidth = width, TextWrapWidth = width,
             TextHeight = height, TextRotationDegrees = 0d
         };
-        return new PptxTextFrameLayout(physicalFrame, [new PptxTextParagraphLayout(paragraph.Model, lines)], false, 0d);
+        return new PptxTextFrameLayout(physicalFrame, paragraphLayouts, false, 0d);
+
+        void AdvanceColumn()
+        {
+            column++;
+            stackLeft = firstStackLeft + (stacksRight ? advance : -advance) * column;
+            lineTop = firstLineTop;
+            columnGlyphCount = 0;
+        }
     }
 
     private static async ValueTask<PptxTextFrameLayout> BuildTextFrameLayoutAsync(PptxTextFlowFrame flowFrame, PptxDocument document, TextAdvanceEstimator advanceEstimator, bool allowWrapping)

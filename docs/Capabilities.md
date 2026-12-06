@@ -137,8 +137,9 @@ nested nonuniform groups remains approximate.
   digits paint upright from the authored left or right inset. Links follow the
   glyphs. The fitting stack pitch is approximate. Square wrapping can use
   upright columns with measured font cells for unbroken Latin letters and
-  digits that fit on the slide. Spaced, mixed and cropped stacks use fallback
-  placement.
+  digits that fit on the slide. Fitting unbroken paragraphs with wrapping
+  disabled each start a new measured column. Spaced, mixed and cropped stacks
+  use fallback placement.
 - Fitting Latin letters and digits in Mongolian writing mode start at the
   physical left and top insets of a simple shape. Wrapped Latin text can use
   the same origin in ordinary, top-aligned rectangular shapes. It keeps its
