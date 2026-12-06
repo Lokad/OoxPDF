@@ -53,12 +53,19 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   drawings marked hidden consume no paint or wrap space. Fitting child tables and
   text boxes can stay together. Eligible oversized objects can continue at
   measured boundaries. Unmeasured or overlapping fragments use layout fallbacks.
+  In eligible automatic-spacing lines, a directly raised or lowered inline
+  picture keeps its authored dimensions while the line reserves room for it.
+  Exact-spacing lines and transformed pictures use their existing placement.
 - `PAGE`, `NUMPAGES` and supported note counters update. `PAGE` follows eligible
   section starts and restarts. `NUMPAGES` counts physical pages, including parity
   fillers. Decimal, dashed decimal and supported Roman and repeated-letter kinds
   render. Roman covers 1–3999 and repeated letters cover 1–832. Continuous
   section restarts, conflicting parity and the zero-numbered title-page
   adjustment remain unsupported.
+- A plain `SECTIONPAGES` field at the end of a single-line header or footer
+  can update when the section's physical page span is known and the new
+  decimal total fits the same measured space in the existing font. Locked
+  fields and other layouts retain usable saved values.
 - Stored `HYPERLINK` results can link to bookmarks and absolute HTTP(S) addresses.
   An authored anchor becomes a URI fragment. Supported switches include `\l`,
   `\o`, `\t` and `\n`. `REF <bookmark> \h` and `PAGEREF <bookmark> \h` can
@@ -90,6 +97,10 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 - A direct non-placeholder outline without a style owner uses mapped `bg1`
   when its fill is omitted. A zero width paints a hairline. An omitted width
   uses 0.75 points. An explicit no-fill suppresses the outline.
+- In ordinary rectangular shapes, fitting WordArt stacks of Latin letters and
+  digits paint upright from the authored left or right inset. Links follow the
+  glyphs. Stack pitch is approximate. Wrapped and cropped stacks use fallback
+  placement.
 - Direct run clicks take precedence over defaults authored in the same paragraph.
   First, Previous, Next and Last Slide actions use emitted pages. Numbered links
   use authored numbers, including gaps for hidden slides. Slide-number fields
