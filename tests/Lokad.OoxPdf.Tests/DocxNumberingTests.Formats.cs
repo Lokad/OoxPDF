@@ -62,6 +62,101 @@ internal static partial class DocxNumberingTests
         }
     }
 
+    public static void DocxPortableProseFallbackKeepsHollowListBullets()
+    {
+        const string primaryFamily = "Malgun Gothic";
+        const string portableFamily = "DejaVu Sans";
+        const string preferredFamily = "Arial";
+        const string hollow = "\u25E6";
+        const string filled = "\u2022";
+        const string prose = "Independent list item";
+        var fonts = new Dictionary<string, byte[]>
+        {
+            [primaryFamily] = BulletFont(primaryFamily, 0x2022),
+            [portableFamily] = BulletFont(portableFamily, 0x25E6)
+        };
+        var portable = new FontTests.FamilyFontResolver(fonts, primaryFamily);
+        var preferred = new FontTests.FamilyFontResolver(new Dictionary<string, byte[]>(fonts)
+        {
+            [preferredFamily] = BulletFont(preferredFamily, 0x25E6)
+        }, primaryFamily);
+        FontFaceResolution primary = portable.Resolve(new FontRequest(primaryFamily));
+        FontFaceResolution exact = portable.Resolve(new FontRequest(portableFamily));
+        FontFaceResolution documentFallback = preferred.Resolve(new FontRequest(preferredFamily));
+        var order = DocxFontFallbackRules.ResolveCandidateResolutions(portable, null, primaryFamily,
+            primary, documentFallback, includeEastAsian: false);
+        TestAssert.True(order.Select(face => face.ResolvedFamily).SequenceEqual([primaryFamily, preferredFamily, portableFamily]),
+            "The exact portable prose face follows the established document fallback.");
+        var alias = new PortableProseSubstitutionResolver(portable, exact with { ResolvedFamily = "Another Family" });
+        var substitute = new PortableProseSubstitutionResolver(portable, exact with { IsFallback = true });
+        foreach (var refused in new[] { alias, substitute })
+        {
+            var candidates = DocxFontFallbackRules.ResolveCandidateResolutions(refused, null, primaryFamily,
+                primary, null, includeEastAsian: false);
+            TestAssert.Equal(1, candidates.Count);
+        }
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            string levels = FormatLevel(0, "bullet", 1, filled, MarkerProperties(720)) +
+                FormatLevel(1, "bullet", 1, hollow, MarkerProperties(1120));
+            var document = ReadFormatNumbering(levels, FormatParagraph(0) + FormatParagraph(1), mode: mode);
+            AssertFormatLabels(document, [filled, hollow]);
+
+            var recovered = Paint(portable, hollow, portableFamily);
+            var prior = Paint(preferred, hollow, preferredFamily);
+            var missing = Paint(substitute, "?", primaryFamily);
+            TestAssert.Equal(prior.Marker, recovered.Marker);
+            TestAssert.Equal(prior.Filled, recovered.Filled);
+            TestAssert.Equal(missing.Filled, recovered.Filled);
+            TestAssert.True(recovered.Prose.SequenceEqual(prior.Prose) && recovered.Prose.SequenceEqual(missing.Prose),
+                "Changing marker coverage leaves both list text origins unchanged.");
+            TestAssert.True(recovered.Marker.X > recovered.Filled.X,
+                "The deeper marker retains its authored list indent.");
+
+            ((double X, double Y) Marker, (double X, double Y) Filled, (double X, double Y)[] Prose)
+                Paint(IFontResolver resolver, string marker, string expectedFamily)
+            {
+                var geometry = mode == OoxPdfDocxMarkupMode.Final
+                    ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                    : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var page = new DocxRenderer(resolver, mode, geometry)
+                    .RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
+                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false);
+                var hollowShow = shows.Single(show => show.Text == marker);
+                var filledShow = shows.Single(show => show.Text == filled);
+                TestAssert.Equal(expectedFamily, hollowShow.Font.Font.FamilyName);
+                TestAssert.Equal(primaryFamily, filledShow.Font.Font.FamilyName);
+                TestAssert.Equal(marker == "?" ? 1 : 0, diagnostics.Count(d => d.Id == "FONT_MISSING_GLYPHS"));
+                if (marker == "?")
+                    TestAssert.Contains("U+25E6", diagnostics.Single(d => d.Id == "FONT_MISSING_GLYPHS").Message);
+                var paintedProse = shows.Where(show => show.Text == prose).Select(show => (show.X, show.Y)).ToArray();
+                TestAssert.Equal(2, paintedProse.Length);
+                return ((hollowShow.X, hollowShow.Y), (filledShow.X, filledShow.Y), paintedProse);
+            }
+        }
+
+        static string MarkerProperties(int left) =>
+            $"""<w:pPr><w:ind w:left="{left}" w:hanging="360"/></w:pPr>""";
+
+        static byte[] BulletFont(string family, int marker)
+        {
+            var original = OpenTypeFont.Load(TestFontBuilder.CreateFontWithFamilyNames((0x0409, family)));
+            var mappings = TestFontBuilder.AllCodePoints().ToDictionary(codepoint => original.MapCodePoint(codepoint));
+            mappings[original.MapCodePoint('o')] = marker;
+            TestAssert.True(OpenTypeFontSubsetter.TryCreate(original, mappings, default, out var subset, out var reason),
+                reason ?? "Expected the test font to map its bullet.");
+            return subset!.Bytes;
+        }
+    }
+
+    private sealed class PortableProseSubstitutionResolver(IFontResolver inner, FontFaceResolution substitution) : IFontResolver
+    {
+        public FontFaceResolution Resolve(FontRequest request) =>
+            request.FamilyName == "DejaVu Sans" ? substitution : inner.Resolve(request);
+    }
+
     public static void DocxListFormatsResolveReferencedLevelsAndConcreteOverrides()
     {
         string levels = FormatLevel(0, "upperRoman", 4, "%1.") +

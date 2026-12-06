@@ -90,6 +90,17 @@ internal static class DocxFontFallbackRules
             resolutions.Add(documentFallback);
         }
 
+        // A portable prose face can cover symbols omitted by the selected text
+        // face even when its MATH table excludes it from generic resolution.
+        const string portableProseFamily = "DejaVu Sans";
+        FontFaceResolution portableProse = fontResolver.Resolve(new FontRequest(portableProseFamily, bold, italic));
+        if (!portableProse.IsFallback &&
+            portableProse.ResolvedFamily.Equals(portableProseFamily, StringComparison.OrdinalIgnoreCase) &&
+            !ContainsResolution(resolutions, portableProse))
+        {
+            resolutions.Add(portableProse);
+        }
+
         return resolutions;
 
         void AddFamily(string family)
