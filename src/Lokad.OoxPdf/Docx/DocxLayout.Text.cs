@@ -378,9 +378,9 @@ internal sealed partial class DocxLayoutEngine
                     isSpace ? 0d : width,
                     spanFontSize,
                     baselineOffset,
-                    SourceTextRunIndex: span.SourceTextRunIndex,
+                    SourceTextRunIndex: isSpace ? -1 : span.SourceTextRunIndex,
                     SourceTextOffsetInRun: span.SourceTextOffsetInRun + start, PdfCharacterSpacing: 0d,
-                    PdfCharacterSpacingSource: DocxTextStateCharacterSpacingSource.None, CompensatePdfCharacterSpacing: true,
+                    PdfCharacterSpacingSource: DocxTextStateCharacterSpacingSource.None, CompensatePdfCharacterSpacing: !isSpace,
                     Role: isSpace ? DocxTextSegmentRole.JustificationSpace : DocxTextSegmentRole.Text));
                 hasPrecedingContent = true;
             }

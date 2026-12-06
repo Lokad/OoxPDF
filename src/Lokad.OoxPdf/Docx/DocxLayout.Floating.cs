@@ -871,7 +871,8 @@ internal sealed partial class DocxLayoutEngine
             foreach (var segment in line.Segments)
             {
                 token.ThrowIfCancellationRequested();
-                Include(segment.X, lineBottom, segment.X + segment.Width, lineTop);
+                if (segment.Role != DocxTextSegmentRole.JustificationSpace)
+                    Include(segment.X, lineBottom, segment.X + segment.Width, lineTop);
             }
             foreach (var extent in line.InlineSourceExtents)
             {

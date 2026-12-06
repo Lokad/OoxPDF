@@ -4374,8 +4374,8 @@ internal sealed partial class DocxLayoutEngine
                     (!ownerRectangle || drawing.Drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom ||
                      drawing.PageStartIndex == band.Page && drawing.PageEndIndex == band.Page &&
                      drawing.AnchorTextLine is { Segments.Count: > 0 } ownerLine &&
-                        ownerLine.Segments.All(segment => segment.X >= band.Left + band.Width - .000001d ||
-                            segment.X + segment.Width <= band.Left + .000001d)) &&
+                        ownerLine.Segments.All(segment => segment.Role == DocxTextSegmentRole.JustificationSpace ||
+                            segment.X >= band.Left + band.Width - .000001d || segment.X + segment.Width <= band.Left + .000001d)) &&
                     (ownerRectangle || drawing.TextBoxLayout is { TextLines.Count: > 0 } ||
                      drawing is { Drawing.Image: not null, PlacedX: not null, PlacedTop: not null, ExtentHeightPoints: > 0d, ExtentWidthPoints: > 0d }))
                 {

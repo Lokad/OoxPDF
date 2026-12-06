@@ -591,7 +591,8 @@ internal sealed partial record DocxLayoutSnapshot(
 
         int CountTextSegments(DocxTextLineLayout text, Func<DocxRunStyleResolution, bool> predicate)
         {
-            return text.Segments.Count(segment => predicate(segment.StyleRun.StyleResolution));
+            return text.Segments.Count(segment => segment.Role != DocxTextSegmentRole.JustificationSpace &&
+                predicate(segment.StyleRun.StyleResolution));
         }
     }
 

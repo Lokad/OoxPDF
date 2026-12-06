@@ -318,22 +318,22 @@ internal sealed partial class DocxRenderer
         foreach (DocxTextSegmentLayout segment in segments)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            DocxRunFontResource? resource = ResolveFontResource(segment.StyleRun, fontResources);
             if (segment.Role == DocxTextSegmentRole.JustificationSpace)
             {
-                if (includeJustificationSpaces && resource is not null &&
-                    CanEmitBlankJustificationSpace(resource.Embedded))
+                if (includeJustificationSpaces && ResolveFontResource(segment.StyleRun, fontResources) is { } spaceResource &&
+                    CanEmitBlankJustificationSpace(spaceResource.Embedded))
                 {
-                    emissionSegments.Add(new DocxTextEmissionSegment(segment.Text, segment.StyleRun, resource,
+                    emissionSegments.Add(new DocxTextEmissionSegment(segment.Text, segment.StyleRun, spaceResource,
                         ResolveRunTextColor(segment.StyleRun.EffectiveProperties, background),
                         segment.X + xOffset + substitutedFieldXAdjustment, GetSegmentBaselineY(segment, line.BaselineY) - baselineOffsetY,
                         0d, ResolveTextEmissionSegmentFontSize(segment, line, fontScale),
-                        0d, DocxTextStateCharacterSpacingSource.None, true, false, false, false,
+                        0d, DocxTextStateCharacterSpacingSource.None, false, false, false, false,
                         segment.SourceTextRunIndex, segment.SourceTextOffsetInRun, segment.Role, FontScale: fontScale));
                 }
                 continue;
             }
 
+            DocxRunFontResource? resource = ResolveFontResource(segment.StyleRun, fontResources);
             PdfFallbackFontResource? fallbackFace = null;
             if (resource is null)
             {
@@ -579,7 +579,8 @@ internal sealed partial class DocxRenderer
         bool useWordCompatibleTextProfile)
     {
         return useWordCompatibleTextProfile &&
-            segments.Any(segment => ShouldCapWordCompatibleAllMarkupTextFontSize(GetSegmentFontSize(segment, line.FontSize) * fontScale, useWordCompatibleTextProfile));
+            segments.Any(segment => segment.Role != DocxTextSegmentRole.JustificationSpace &&
+                ShouldCapWordCompatibleAllMarkupTextFontSize(GetSegmentFontSize(segment, line.FontSize) * fontScale, useWordCompatibleTextProfile));
     }
 
     private static bool ShouldCapWordCompatibleAllMarkupTextFontSize(double fontSize, bool useWordCompatibleTextProfile)
