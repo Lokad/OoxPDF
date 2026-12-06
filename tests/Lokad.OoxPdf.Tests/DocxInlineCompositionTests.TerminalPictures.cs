@@ -72,9 +72,9 @@ internal static partial class DocxInlineCompositionTests
             (8_870_949, 698.45d, 240, 1143, 1),
             (8_870_950, 698.50d, 240, 1143, 2),
             (8_870_315, 698.45d, 240, 1144, 2),
-            // Multiple spacing still reserves its complete line advance.
-            (8_870_315, 698.45d, 276, 1110, 1),
-            (8_870_315, 698.45d, 276, 1111, 2)
+            // At 1.15 spacing the 12pt default contributes 1.8pt of leading.
+            (8_870_315, 698.45d, 276, 1107, 1),
+            (8_870_315, 698.45d, 276, 1108, 2)
         })
         {
             var mode = OoxPdfDocxMarkupMode.Final;
@@ -105,7 +105,7 @@ internal static partial class DocxInlineCompositionTests
                 .ToBlockingEnumerable().ToArray();
             var withImage = pages.Single(page => page.Images.Count != 0);
             TestAssert.True(Array.IndexOf(pages, withImage) + 1 == imagePage,
-                $"The {extent} EMU picture belongs to page {imagePage}.");
+                $"The {extent} EMU picture at line spacing {pictureLine} and bottom margin {bottomMargin} belongs to page {imagePage}.");
             var frame = ReadPictureRangeFrame(withImage);
             TestAssert.True(Math.Abs(frame.Height - height) < .001d,
                 $"The {extent} EMU picture uses {height}pt for paint and page fit.");
