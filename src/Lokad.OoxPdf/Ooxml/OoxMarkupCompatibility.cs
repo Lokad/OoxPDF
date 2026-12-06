@@ -361,6 +361,18 @@ internal static class OoxMarkupCompatibility
             OoxXml.TryParsePercentage(offset.Value, out _);
     }
 
+    private static bool IsDrawingSvgBlipChoice(XElement choice, XElement? owner, Func<XElement, XElement?> parentOf)
+    {
+        // Only the embedded SVG leaf consumed by the ordinary blip reader is supported.
+        // Match against the owner it will have after the selected branch is unwrapped.
+        using var elements = choice.Elements().GetEnumerator();
+        if (!elements.MoveNext()) return false;
+        XElement leaf = elements.Current;
+        return !elements.MoveNext() && !leaf.HasElements &&
+            !string.IsNullOrWhiteSpace((string?)leaf.Attribute(OoxNamespaces.RelationshipsNamespace + "embed")) &&
+            OoxXml.IsOwnedDrawingSvgBlip(leaf, element => ReferenceEquals(element, leaf) ? owner : parentOf(element));
+    }
+
     private static bool IsUnderstoodChoice(XElement choice, XElement? owner, Func<XElement, XElement?> parentOf)
     {
         string requires = (string?)choice.Attribute("Requires") ?? string.Empty;
@@ -374,7 +386,8 @@ internal static class OoxMarkupCompatibility
         {
             XNamespace? required = choice.GetNamespaceOfPrefix(prefix);
             if (!UnderstoodNamespaces.Contains(required?.NamespaceName ?? string.Empty) &&
-                !(required == OoxNamespaces.Office2010WordDrawingNamespace && IsWordAnchorPercentageChoice(choice, owner, parentOf)))
+                !(required == OoxNamespaces.Office2010WordDrawingNamespace && IsWordAnchorPercentageChoice(choice, owner, parentOf)) &&
+                !(required == OoxNamespaces.DrawingSvgNamespace && IsDrawingSvgBlipChoice(choice, owner, parentOf)))
             {
                 return false;
             }

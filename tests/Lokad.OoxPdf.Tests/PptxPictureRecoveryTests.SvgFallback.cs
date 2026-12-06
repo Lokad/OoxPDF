@@ -73,6 +73,53 @@ internal static partial class PptxPictureRecoveryTests
         }
     }
 
+    public static void PptxPictureRecoverySelectsAnOwnedEmbeddedSvgChoice()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        const string relationshipsPart = "ppt/slides/_rels/slide1.xml.rels";
+        const string uri = "https://example.invalid/svg-choice";
+        XNamespace mc = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+        var parts = FallbackParts("missing");
+        var slide = XDocument.Parse(Encoding.UTF8.GetString(parts[slidePart]));
+        var relationships = XDocument.Parse(Encoding.UTF8.GetString(parts[relationshipsPart]));
+        relationships.Root!.Add(new XElement(relationships.Root.Name.Namespace + "Relationship",
+            new XAttribute("Id", "click"), new XAttribute("Type", R.NamespaceName + "/hyperlink"),
+            new XAttribute("Target", uri), new XAttribute("TargetMode", "External")));
+        parts[relationshipsPart] = TestFixtures.Utf8(relationships.ToString());
+        slide.Descendants(P + "cNvPr").Single().Add(new XElement(A + "hlinkClick", new XAttribute(R + "id", "click")));
+
+        XElement blip = slide.Descendants(A + "blip").Single();
+        blip.Attribute(R + "embed")!.Remove();
+        XElement extension = blip.Descendants(A + "ext").Single();
+        XElement leaf = extension.Elements().Single();
+        slide.Root!.Add(new XAttribute(XNamespace.Xmlns + "asvg", leaf.Name.NamespaceName),
+            new XAttribute(XNamespace.Xmlns + "x", "urn:unknown-svg-choice"));
+        byte[] direct = Render();
+        AssertRedSvgPicture(direct);
+        TestAssert.Contains(uri, Encoding.Latin1.GetString(direct));
+
+        var choice = new XElement(mc + "Choice", new XAttribute("Requires", "a"), new XElement(leaf));
+        var alternate = new XElement(mc + "AlternateContent", choice);
+        leaf.ReplaceWith(alternate);
+        TestAssert.True(direct.AsSpan().SequenceEqual(Render()), "An understood core choice retains the picture and link.");
+        choice.SetAttributeValue("Requires", "asvg");
+        TestAssert.True(direct.AsSpan().SequenceEqual(Render()), "The owned SVG choice retains the picture and link.");
+
+        // Use a distinct relationship so accidentally selecting the mixed choice cannot pass this check.
+        choice.SetAttributeValue("Requires", "asvg x");
+        choice.Elements().Single().SetAttributeValue(R + "embed", "unresolved");
+        alternate.Add(new XElement(mc + "Fallback", leaf));
+        TestAssert.True(direct.AsSpan().SequenceEqual(Render()), "An unknown required namespace preserves the usable fallback.");
+
+        byte[] Render()
+        {
+            parts[slidePart] = TestFixtures.Utf8(slide.ToString());
+            byte[] result = ConvertFallback(parts, new RecoveryFontResolver(), out var diagnostics);
+            TestAssert.Equal(0, diagnostics.Count);
+            return result;
+        }
+    }
+
     public static void PptxPictureRecoverySharedPreviewKeepsDiagnosticsOnBothSlides()
     {
         foreach (bool cropped in new[] { false, true })
