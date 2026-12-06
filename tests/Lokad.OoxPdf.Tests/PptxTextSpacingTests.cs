@@ -2291,6 +2291,74 @@ internal static class PptxTextSpacingTests
         TestAssert.True(Math.Abs(glyphRun.StrikeWidth.GetValueOrDefault() - glyphRun.Width) < 0.01d, "Expected strike geometry to be owned by the emitted glyph-run width.");
     }
 
+    public static void PptxDoubleStrikePaintsBothRulesWithoutMovingGlyphs()
+    {
+        const string label = "Alpha bravo";
+        foreach (int size in new[] { 1800, 6600 })
+        {
+            PdfPage singlePage = Render("sngStrike", size);
+            PdfPage doublePage = Render("dblStrike", size);
+            PdfPage paragraphDefault = Render("dblStrike", size, useParagraphDefault: true);
+            PdfPage plainPage = Render("noStrike", size);
+            var single = ReadRules(singlePage).Single();
+            var pair = ReadRules(doublePage);
+            TestAssert.Equal(2, pair.Length);
+            TestAssert.Equal(0, ReadRules(plainPage).Length);
+            TestAssert.Equal(doublePage.Content, paragraphDefault.Content);
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(singlePage, label);
+            TestAssert.True(glyphs.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(doublePage, label)),
+                "The second rule preserves every glyph origin and ink box.");
+            TestAssert.True(glyphs.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(plainPage, label)),
+                "Removing strike rules preserves the glyphs.");
+
+            double thickness = single.Top - single.Bottom;
+            TestAssert.True(thickness > 0d, "The single rule has visible thickness.");
+            TestAssert.True(pair.All(rule => rule.Left == single.Left && rule.Right == single.Right &&
+                Math.Abs(rule.Top - rule.Bottom - thickness) < .003), "Both rules retain the single rule's width and thickness.");
+            TestAssert.True(Math.Abs(pair[0].Top - single.Top + thickness) < .003 &&
+                Math.Abs(pair[1].Top - single.Top - thickness) < .003,
+                "Each strike band is one thickness from the single-strike position.");
+        }
+
+        static (double Left, double Right, double Bottom, double Top)[] ReadRules(PdfPage page)
+        {
+            const string number = @"[-\d.]+";
+            string path = $@"(?m)^({number}) ({number}) m\s+{number} {number} l\s+({number}) {number} l\s+{number} ({number}) l\s+{number} {number} l\s+{number} {number} l\s+h\s+f\*";
+            return Regex.Matches(page.Content, path)
+                .Select(match => (Read(match, 1), Read(match, 3), Read(match, 4), Read(match, 2))).ToArray();
+
+            static double Read(Match match, int group) =>
+                double.Parse(match.Groups[group].Value, CultureInfo.InvariantCulture);
+        }
+
+        static PdfPage Render(string strike, int size, bool useParagraphDefault = false)
+        {
+            string paragraph = useParagraphDefault ? $"<a:pPr><a:defRPr strike=\"{strike}\"/></a:pPr>" : "";
+            string runStrike = useParagraphDefault ? "" : $" strike=\"{strike}\"";
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
+                ["_rels/.rels"] = PptxTests.PackageRelationship(),
+                ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
+                ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
+                ["ppt/slides/slide1.xml"] = $$"""
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                      <p:cSld><p:spTree><p:sp>
+                        <p:spPr><a:xfrm><a:off x="1524000" y="1524000"/><a:ext cx="7620000" cy="3048000"/></a:xfrm><a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>
+                        <p:txBody><a:bodyPr anchor="t" lIns="0" rIns="0" tIns="0" bIns="0"/><a:lstStyle/>
+                          <a:p>{{paragraph}}<a:r><a:rPr sz="{{size}}"{{runStrike}}><a:latin typeface="Arial"/></a:rPr><a:t>{{label}}</a:t></a:r></a:p>
+                        </p:txBody>
+                      </p:sp></p:spTree></p:cSld>
+                    </p:sld>
+                    """
+            });
+            using var package = OoxPackage.Open(input, default);
+            return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(new PptxReader().Read(package, default), package, null, default)
+                .ToBlockingEnumerable().Single();
+        }
+    }
+
     public static void PptxSyntheticTextBoxHonorsParagraphSpacing()
     {
         string arial = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "arial.ttf");

@@ -40,7 +40,8 @@ internal sealed partial class PptxRenderer
         bool PreventCoalesce,
         TextOutline? Outline,
         bool StrictClip,
-        int GlyphRotationQuarterTurns = 0);
+        int GlyphRotationQuarterTurns = 0,
+        bool DoubleStrike = false);
 
     private sealed record TextGlyphRun(
         TextRun Source,

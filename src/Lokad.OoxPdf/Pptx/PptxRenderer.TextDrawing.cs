@@ -799,7 +799,7 @@ internal sealed partial class PptxRenderer
             graphics.SetFillRgb(run.Color.Red, run.Color.Green, run.Color.Blue);
             if (TryGetStrikeRectangle(glyphRun.Font, glyphRun, out TextDecorationRectangle strike))
             {
-                FillTextDecorationRectangleEvenOdd(graphics, strike);
+                FillStrikeRectangles(graphics, strike, run.DoubleStrike);
             }
         }
 
@@ -826,7 +826,7 @@ internal sealed partial class PptxRenderer
             if (run.Underline || run.Strike)
             {
                 graphics.SetFillRgb(run.Color.Red, run.Color.Green, run.Color.Blue);
-                FillFallbackTextDecoration(graphics, run.X, baselineY, run.Width, pdfFontSize, run.Underline, run.Strike);
+                FillFallbackTextDecoration(graphics, run, baselineY, pdfFontSize);
             }
 
             if (alphaApplied)

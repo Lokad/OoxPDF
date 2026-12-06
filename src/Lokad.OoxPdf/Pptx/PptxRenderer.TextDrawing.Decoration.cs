@@ -55,33 +55,53 @@ internal sealed partial class PptxRenderer
     private static bool TryGetStrikeRectangle(PdfEmbeddedFont embedded, TextGlyphRun glyphRun, out TextDecorationRectangle rectangle)
     {
         TextRun run = glyphRun.Source;
+        double thickness = PptxTextMetricRules.StrikeThickness(embedded, run.FontSize);
+        double y = PptxTextMetricRules.StrikeY(glyphRun.BaselineY, run.FontSize);
         rectangle = new TextDecorationRectangle(
             glyphRun.X,
-            PptxTextMetricRules.StrikeY(glyphRun.BaselineY, run.FontSize),
+            run.DoubleStrike ? y - thickness : y,
             glyphRun.Width,
-            PptxTextMetricRules.StrikeThickness(embedded, run.FontSize));
+            thickness);
         return glyphRun.Width > PptxTextMetricRules.TextStateTolerance && rectangle.Height > 0d;
     }
 
     // RV01: fallback decoration and highlight rectangles from diagnosed constants
     // (no font tables available). Widths come from measured layout geometry.
-    private static void FillFallbackTextDecoration(PdfGraphicsBuilder graphics, double x, double baselineY, double width, double fontSize, bool underline, bool strike)
+    private static void FillFallbackTextDecoration(PdfGraphicsBuilder graphics, TextRun run, double baselineY, double fontSize)
     {
-        if (width <= 0d || (!underline && !strike))
+        if (run.Width <= 0d)
         {
             return;
         }
 
-        if (underline)
+        if (run.Underline)
         {
             double thickness = fontSize * PdfFallbackFont.UnderlineThicknessEm;
-            graphics.FillRectangle(x, baselineY + fontSize * PdfFallbackFont.UnderlinePositionEm - thickness / 2d, width, thickness);
+            graphics.FillRectangle(run.X, baselineY + fontSize * PdfFallbackFont.UnderlinePositionEm - thickness / 2d, run.Width, thickness);
         }
 
-        if (strike)
+        if (run.Strike)
         {
             double thickness = fontSize * PdfFallbackFont.StrikeoutThicknessEm;
-            graphics.FillRectangle(x, baselineY + fontSize * PdfFallbackFont.StrikeoutPositionEm - thickness / 2d, width, thickness);
+            double y = baselineY + fontSize * PdfFallbackFont.StrikeoutPositionEm - thickness / 2d;
+            if (run.DoubleStrike)
+            {
+                FillStrikeRectangles(graphics, new TextDecorationRectangle(run.X, y - thickness, run.Width, thickness), true);
+            }
+            else
+            {
+                graphics.FillRectangle(run.X, y, run.Width, thickness);
+            }
+        }
+    }
+
+    private static void FillStrikeRectangles(PdfGraphicsBuilder graphics, TextDecorationRectangle first, bool doubleStrike)
+    {
+        FillTextDecorationRectangleEvenOdd(graphics, first);
+        if (doubleStrike)
+        {
+            // PowerPoint puts a one-band gap between the two strike rules.
+            FillTextDecorationRectangleEvenOdd(graphics, first with { Y = first.Y + 2d * first.Height });
         }
     }
 

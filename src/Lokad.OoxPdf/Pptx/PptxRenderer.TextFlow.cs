@@ -868,7 +868,10 @@ internal sealed partial class PptxRenderer
                 lineState.Frame.Model.ColumnCount,
                 lineState.Frame.Model.ColumnSpacing,
                 lineState.Line.Alignment,
-                PlaceTextClip(span.Run, lineState.Frame.Model, document),
+                PlaceTextClip(span.Run with
+                {
+                    DoubleStrike = span.Run.Strike && span.SourceRun?.Style.StrikeValue == "dblStrike"
+                }, lineState.Frame.Model, document),
                 span.EndX,
                 span.Atoms,
                 span.GlyphSpan,
@@ -981,6 +984,7 @@ internal sealed partial class PptxRenderer
                     HighlightPaint = null,
                     Underline = false,
                     Strike = false,
+                    DoubleStrike = false,
                     Outline = null
                 };
 

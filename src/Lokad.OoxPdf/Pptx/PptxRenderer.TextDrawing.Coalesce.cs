@@ -107,6 +107,7 @@ internal sealed partial class PptxRenderer
             left.Italic == right.Italic &&
             left.Underline == right.Underline &&
             left.Strike == right.Strike &&
+            left.DoubleStrike == right.DoubleStrike &&
             left.KerningEnabled == right.KerningEnabled &&
             left.Alignment == right.Alignment &&
             string.Equals(left.FontFamily, right.FontFamily, StringComparison.OrdinalIgnoreCase) &&
