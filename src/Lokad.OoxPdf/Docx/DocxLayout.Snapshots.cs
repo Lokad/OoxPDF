@@ -69,7 +69,14 @@ internal sealed record DocxLayoutPageSnapshot(
     IReadOnlyList<DocxPlacedRelatedStoryLayoutSnapshot> PlacedRelatedStories,
     IReadOnlyList<DocxLayoutItemSnapshot> PlacedRelatedItems,
     IReadOnlyList<DocxLayoutItemSnapshot> Items,
-    IReadOnlyList<DocxTableRowSnapshot> TableRows);
+    IReadOnlyList<DocxTableRowSnapshot> TableRows)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DocxBodyColumnBandSnapshot? ContinuousColumnBand { get; init; }
+}
+
+internal sealed record DocxBodyColumnBandSnapshot(int FirstSourceBlockIndex, double Top,
+    IReadOnlyList<DocxLayoutColumnFrameSnapshot> Columns);
 
 internal sealed record DocxPlacedRelatedStoryLayoutSnapshot(
     string Kind,

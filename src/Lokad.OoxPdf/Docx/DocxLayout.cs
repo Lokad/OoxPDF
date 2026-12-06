@@ -609,6 +609,7 @@ internal sealed partial class DocxLayoutEngine
              Math.Abs(paragraphSpacingScale - WordCompatibleAllMarkupParagraphSpacingScale) < 0.000001d);
         int currentSectionStartIndex = 0;
         bool pendingContinuousTableStart = false;
+        DocxBodyColumnBand? continuousColumnBand = null;
         int sectionFirstPageNumber = 1;
         int pageSectionFirstPageNumber = 1;
         int bodyFlowPageCount = 0;
@@ -730,7 +731,7 @@ internal sealed partial class DocxLayoutEngine
 
         void ApplyActiveColumnFrame()
         {
-            DocxLayoutColumnFrame frame = ResolveActiveColumnFrame(page, activeColumnIndex);
+            var frame = continuousColumnBand is { } band ? band.Columns[activeColumnIndex] : ResolveActiveColumnFrame(page, activeColumnIndex);
             x = frame.X;
             width = frame.Width;
         }
@@ -747,6 +748,8 @@ internal sealed partial class DocxLayoutEngine
             page.MarginTop, page.MarginBottom, page.PageSettings, page.SectionProperties, page.ColumnFrames,
             [], [], [], [], items)
         {
+            ContinuousColumnBand = continuousColumnBand is { } band &&
+                items.Any(item => item.GetSourceBlockIndex() >= band.FirstSourceBlockIndex) ? band : null,
             HasFixedTopMargin = page.HasFixedTopMargin,
             HasFixedBottomMargin = page.HasFixedBottomMargin,
             MarkupLaneDesignBodyEnd = page.MarkupLaneDesignBodyEnd,
@@ -785,6 +788,7 @@ internal sealed partial class DocxLayoutEngine
             }
             currentItems = [];
             paragraphBoxFrame = null;
+            continuousColumnBand = null;
             activeColumnIndex = 0;
             ResolveActiveSectionPage();
             ApplyActiveColumnFrame();
@@ -1085,7 +1089,8 @@ internal sealed partial class DocxLayoutEngine
             AdvanceColumnOrPage();
             RegisterInFlightFootnotesForSourceBlock(sourceBlockIndex);
             cursorY = ResolveBodyWrapCursor(cursorY, itemHeight);
-            while (!HasCurrentColumnContent() && cursorY - itemHeight < frameBottom() && CanDrainFootnoteReserve())
+            while (!HasCurrentColumnContent() && cursorY - itemHeight < frameBottom() &&
+                (continuousColumnBand is not null || CanDrainFootnoteReserve()))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 AdvanceColumnOrPage();
@@ -1611,11 +1616,11 @@ internal sealed partial class DocxLayoutEngine
 
         void AdvanceColumnOrPage()
         {
-            if (activeColumnIndex + 1 < page.ColumnFrames.Count)
+            if (activeColumnIndex + 1 < (continuousColumnBand?.Columns.Count ?? page.ColumnFrames.Count))
             {
                 activeColumnIndex++;
                 ApplyActiveColumnFrame();
-                cursorY = ResolvePageStartCursor();
+                cursorY = continuousColumnBand?.Top ?? ResolvePageStartCursor();
                 pendingSpacingAfter = 0d;
                 previousParagraph = null;
                 firstBodyLineBaselineOffset = null;
@@ -1650,6 +1655,40 @@ internal sealed partial class DocxLayoutEngine
 
         bool HasPageContent() => currentItems.Count > 0;
         bool HasCurrentColumnContent() => activeColumnHasContent;
+
+        bool CanStartTerminalColumnBand(DocxPageGeometry incoming, int firstSourceBlockIndex)
+        {
+            if (!useSourceSectionStarts || !HasPageContent() || hasNormalNotes || paragraphSpacingScale != 1d ||
+                page.ColumnFrames.Count != 1 || incoming.ColumnFrames.Count <= 1 ||
+                !HasMatchingSectionPageBox(page, incoming) || HasStaticSectionContent(page.PageSettings) ||
+                HasStaticSectionContent(incoming.PageSettings) || incoming.PageSettings.PageNumberStart is not null ||
+                page.PageSettings.PageNumberFormat != incoming.PageSettings.PageNumberFormat)
+                return false;
+
+            // Authored breaks assign every column in this terminal section.
+            // Automatic balancing and resuming a later section need more geometry.
+            int remainingBreaks = incoming.ColumnFrames.Count - 1;
+            for (int index = firstSourceBlockIndex; index < document.BodyElements.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                switch (document.BodyElements[index])
+                {
+                    case DocxManualBreakElement { SourceKind: DocxBreakSourceKind.RunBreak, Value: "column", BreakParagraph: null } columnBreak:
+                        if (columnBreak.BreakCount > remainingBreaks) return false;
+                        remainingBreaks -= columnBreak.BreakCount;
+                        break;
+                    case DocxParagraphElement { Revisions.Count: 0, Paragraph: { PageBreakBefore: false,
+                        HasStyleSeparator: false, InlineReferences.Count: 0, CommentRanges.Count: 0,
+                        KeepRules: { KeepLines: not true, KeepNext: not true } } paragraph }
+                        when DocxPlainBodyFrame.HasPlainTextContent(paragraph):
+                        break;
+                    default:
+                        return false;
+                }
+            }
+
+            return remainingBreaks == 0;
+        }
 
         DocxEffectiveSectionSettings? ResolveFollowingSectionSettings(int sectionBreakIndex) =>
             document.FinalSectionBreak is not null &&
@@ -1896,6 +1935,7 @@ internal sealed partial class DocxLayoutEngine
                 bool admitBoundary = false;
                 bool confirmContinuousForWarning = false;
                 bool advanceSectionColumn = false;
+                DocxBodyColumnBand? incomingColumnBand = null;
                 DocxEffectiveSectionSettings? following = ResolveFollowingSectionSettings(elementIndex);
                 // Following-section source ownership does not depend on the
                 // paragraph's inline content. The extra continuous-footnote
@@ -1928,6 +1968,14 @@ internal sealed partial class DocxLayoutEngine
                         {
                             // Each physical page has one paper size.
                             boundaryType = DocxSectionBreakType.NextPage;
+                        }
+                        else if (CanStartTerminalColumnBand(nextGeometry, elementIndex + 1))
+                        {
+                            // The incoming continuous section owns these live
+                            // column origins. The preceding section owns the sheet.
+                            incomingColumnBand = new(elementIndex + 1, cursorY, nextGeometry.ColumnFrames);
+                            boundaryType = followingType;
+                            admitBoundary = true;
                         }
                         else if (sectionBreak.TypeValue == DocxSectionBreakType.NextColumn)
                         {
@@ -2047,6 +2095,13 @@ internal sealed partial class DocxLayoutEngine
                     // New pages use the section now supplying body content.
                     activeSectionSettings = following;
                     BindSectionPageStart(applyPageNumberStart: false);
+                    if (incomingColumnBand is not null)
+                    {
+                        continuousColumnBand = incomingColumnBand;
+                        activeColumnIndex = 0;
+                        ApplyActiveColumnFrame();
+                        activeColumnHasContent = false;
+                    }
                     pendingContinuousTableStart = admitBoundary && continuous && !hasNormalNotes && !hasFloatingDrawings &&
                         following.PageSettings is { TitlePage: true, PageNumberStart: not null } &&
                         document.BodyElements[elementIndex + 1] is DocxTableElement
@@ -2987,7 +3042,7 @@ internal sealed partial class DocxLayoutEngine
                         }
                     }
                     if ((cursorY - extraAbove - extraBelow - admissionAdvance < frameBottom &&
-                         (HasCurrentColumnContent() || CanDrainFootnoteReserve()) && !CanClearRaisedFooter()) ||
+                         (HasCurrentColumnContent() || continuousColumnBand is not null || CanDrainFootnoteReserve()) && !CanClearRaisedFooter()) ||
                         (reserveTail && ShouldMoveTerminalPictureTail()))
                     {
                         AdvanceForOverflowingItem(admissionHeight, elementIndex, () => CurrentParagraphFrameBottom(admissionAfter));
@@ -3468,7 +3523,8 @@ internal sealed partial class DocxLayoutEngine
                 cursorY = ResolveBodyWrapCursor(cursorY, lineHeight);
                 if (paragraphTextBoxes is not null && paragraph is { ListLabel: null, InlineReferences.Count: 0, FieldReferences.Count: 0 })
                     cursorY = ClearGlyphlessParagraphTextBox(elementIndex, cursorY, lineHeight, CurrentParagraphFrameBottom());
-                if (cursorY - lineHeight < CurrentParagraphFrameBottom() && (HasCurrentColumnContent() || CanDrainFootnoteReserve()))
+                if (cursorY - lineHeight < CurrentParagraphFrameBottom() &&
+                    (HasCurrentColumnContent() || continuousColumnBand is not null || CanDrainFootnoteReserve()))
                 {
                     AdvanceForOverflowingItem(lineHeight, elementIndex, () => CurrentParagraphFrameBottom());
                 }

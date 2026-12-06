@@ -14,6 +14,84 @@ internal static class DocxSectionNavigationTests
     private static readonly XNamespace W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     private static readonly XNamespace R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
+    public static void DocxContinuousTerminalColumnsKeepTheirPhysicalPageBand()
+    {
+        foreach (var mode in Modes)
+        {
+            DocxLayout shared = Layout(mode, height: 8000);
+            DocxLayoutPage page = shared.Pages.Single();
+            var band = TestAssert.NotNull(page.ContinuousColumnBand);
+            TestAssert.Equal(1, page.ColumnFrames.Count);
+            TestAssert.Equal(2, band.Columns.Count);
+            TestAssert.Equal("oddPage", page.SectionProperties.BreakTypeValue);
+            TestAssert.Equal(1, page.GetPageNumber(1).Displayed);
+            var (owner, left, right) = (Find(page, "Ending line"), Find(page, "Left line"), Find(page, "Right line"));
+            TestAssert.Equal(left.BaselineY, right.BaselineY);
+            TestAssert.Equal(12d, owner.BaselineY - left.BaselineY);
+            TestAssert.Equal(band.Columns[0].X, left.X);
+            TestAssert.Equal(band.Columns[1].X, right.X);
+
+            // Three 12pt outgoing lines leave only 5pt on this sheet.
+            // Neither empty column may consume a new 12pt line below the margin.
+            DocxLayout shallow = Layout(mode, height: 1300);
+            TestAssert.Equal(2, shallow.Pages.Count);
+            TestAssert.True(shallow.Pages[0].ContinuousColumnBand is null, "An empty provisional band must not replace the physical page's source geometry.");
+            TestAssert.True(!shallow.Pages[0].Items.OfType<DocxTextLineLayout>().Any(line =>
+                line.Text.Contains("Left line", StringComparison.Ordinal) || line.Text.Contains("Right line", StringComparison.Ordinal)),
+                "The empty shallow band advances to a full-height physical page.");
+            var fresh = shallow.Pages[1];
+            TestAssert.True(fresh.ContinuousColumnBand is null, "A new page only uses the current section's full-height columns.");
+            TestAssert.Equal(Find(fresh, "Left line").BaselineY, Find(fresh, "Right line").BaselineY);
+
+            DocxLayout parity = Layout(mode, height: 8000, incomingType: "oddPage");
+            TestAssert.Equal(3, parity.Pages.Count);
+            TestAssert.True(parity.Pages[1].IsBlankParityPage, "A real incoming odd-page break retains the physical filler.");
+            Find(parity.Pages[2], "Right line");
+            DocxLayout formatted = Layout(mode, height: 8000, format: "upperRoman");
+            TestAssert.Equal(2, formatted.Pages.Count);
+            TestAssert.True(formatted.Pages[0].ContinuousColumnBand is null, "Distinct display formats retain the separate-page fallback.");
+            Find(formatted.Pages[1], "Left line");
+
+            DocxLayout automatic = Layout(mode, height: 8000, columnCount: 3);
+            TestAssert.Equal(2, automatic.Pages.Count);
+            TestAssert.True(automatic.Pages[0].ContinuousColumnBand is null, "One break does not assign all three columns.");
+            Find(automatic.Pages[1], "Right line");
+        }
+
+        static DocxTextLineLayout Find(DocxLayoutPage page, string text) => page.Items.OfType<DocxTextLineLayout>()
+            .Single(line => line.Text.TrimEnd() == text);
+
+        static DocxLayout Layout(OoxPdfDocxMarkupMode mode, int height, string incomingType = "continuous",
+            string? format = null, int columnCount = 2)
+        {
+            XElement Section(string type, bool columns = false) => new(W + "sectPr",
+                new XElement(W + "type", new XAttribute(W + "val", type)),
+                new XElement(W + "pgSz", new XAttribute(W + "w", 12240), new XAttribute(W + "h", height)),
+                new XElement(W + "pgMar", new XAttribute(W + "top", 240), new XAttribute(W + "bottom", 240),
+                    new XAttribute(W + "left", 720), new XAttribute(W + "right", 720)),
+                columns && format is not null ? new XElement(W + "pgNumType", new XAttribute(W + "fmt", format)) : null,
+                columns ? new XElement(W + "cols", new XAttribute(W + "num", columnCount), new XAttribute(W + "space", 360)) : null);
+
+            XElement Line(string text, XElement? section = null, bool breakBefore = false) => new(W + "p",
+                new XElement(W + "pPr", new XElement(W + "spacing", new XAttribute(W + "before", 0), new XAttribute(W + "after", 0),
+                    new XAttribute(W + "line", 240), new XAttribute(W + "lineRule", "exact")), section),
+                new XElement(W + "r", breakBefore ? new XElement(W + "br", new XAttribute(W + "type", "column")) : null,
+                    new XElement(W + "t", text)));
+
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/document.xml"] = new XElement(W + "document", new XElement(W + "body",
+                    Line("First line"), Line("Second line"), Line("Ending line", Section("oddPage")),
+                    Line("Left line"), Line("Right line", breakBefore: true), Section(incomingType, columns: true)))
+                    .ToString(SaveOptions.DisableFormatting),
+            });
+            return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(DocxTests.ReadDocx(input, mode), new DocxTests.FamilyWidthTextMeasurer(), default);
+        }
+    }
+
     public static void DocxSectionNavigationKeepsIndependentWordControlContent()
     {
         foreach (var mode in Modes)

@@ -25,6 +25,7 @@ internal sealed record DocxLayoutPage(
     IReadOnlyList<DocxPlacedRelatedStoryLayout> PlacedRelatedStories,
     IReadOnlyList<DocxLayoutItem> Items)
 {
+    internal DocxBodyColumnBand? ContinuousColumnBand { get; init; }
     public bool HasFixedTopMargin { get; init; }
     public bool HasFixedBottomMargin { get; init; }
     // A physical wrap band consumes space after this source origin is measured.
@@ -54,6 +55,8 @@ internal sealed record DocxLayoutPage(
     // Unlike the body keep-out edge, this maps about the page center.
     public double? StaticFooterFrameTop { get; init; }
 }
+
+internal sealed record DocxBodyColumnBand(int FirstSourceBlockIndex, double Top, IReadOnlyList<DocxLayoutColumnFrame> Columns);
 
 // One positioned content item on a laid-out page, emitted in the order the
 // renderer draws it. Implementors (text line, inline image, table row fragment)
