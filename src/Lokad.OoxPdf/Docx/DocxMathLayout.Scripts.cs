@@ -15,10 +15,15 @@ internal static partial class DocxMathLayout
         node is DocxMathScripts { HasUnsupportedProperties: false } scripts &&
         (scripts.Subscript is not null || scripts.Superscript is not null) ? scripts : null;
 
+    private static DocxMathScripts? GetNestedSuperscript(DocxEquation equation, DocxMathScripts parent, int startingLevel) =>
+        equation.Display && startingLevel == 0 && !parent.Prescript && parent.Subscript is null &&
+        parent.Superscript is { HasSupportedProperties: true } argument &&
+        GetScriptArgument(argument) is { Prescript: false, Subscript: null, Superscript: not null } nested ? nested : null;
+
     internal static bool IsEmptyScripts(DocxEquation equation, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        return GetScripts(equation) is { } scripts && IsEmptyArgument(scripts.Base, token) &&
+        return GetScripts(equation) is { Prescript: false } scripts && IsEmptyArgument(scripts.Base, token) &&
             (scripts.Subscript is null || IsEmptyArgument(scripts.Subscript, token, allowArgumentSize: true)) &&
             (scripts.Superscript is null || IsEmptyArgument(scripts.Superscript, token, allowArgumentSize: true));
     }
@@ -66,10 +71,22 @@ internal static partial class DocxMathLayout
             { fallback = "MixedMathScriptBaseMetrics"; return false; }
         DocxMathBox? subscript = null, superscript = null;
         int argumentLevel = Math.Min(2, startingLevel + 1);
-        if (scripts.Subscript is { } sub && (!TryMeasureScriptArgument(sub, resolveFont, font, size, token, out subscript, out fallback, argumentLevel) ||
+        if (scripts.Subscript is { } sub && (!TryMeasureScriptArgument(sub, resolveFont, font, size, token, out subscript, out fallback,
+            argumentLevel, useCanonicalGlyphs: scripts.Prescript) ||
             subscript is null)) { fallback ??= "EmptyMathSubscript"; return false; }
-        if (scripts.Superscript is { } sup && (!TryMeasureScriptArgument(sup, resolveFont, font, size, token, out superscript, out fallback, argumentLevel) ||
-            superscript is null)) { fallback ??= "EmptyMathSuperscript"; return false; }
+        if (scripts.Superscript is { } sup)
+        {
+            var childEquation = equation with { Content = sup };
+            var nested = GetNestedSuperscript(equation, scripts, startingLevel);
+            bool measured = nested is not null
+                ? TryMeasureScripts(childEquation, nested, resolveFont, token, out superscript, out fallback,
+                    resolveControlMetrics, argumentLevel, assemblyStorage)
+                : TryMeasureScriptArgument(sup, resolveFont, font, size, token, out superscript, out fallback, argumentLevel,
+                    useCanonicalGlyphs: scripts.Prescript);
+            if (!measured || superscript is null) { fallback ??= "EmptyMathSuperscript"; return false; }
+            if (nested is not null)
+                superscript = WithStandaloneBookmarks(childEquation, superscript, token);
+        }
         double scale = styleSize / font.UnitsPerEm;
         double Value(OpenTypeMathConstant field) => constants.GetValue(field) * scale;
         bool boxBase = fractionBase || basis.Glyphs.Count > 1;
@@ -83,31 +100,48 @@ internal static partial class DocxMathLayout
         }
         GetScriptShifts(constants, scale, basis, subscript, superscript,
             boxBase, equation.Cramped, out double up, out double down);
-        DocxMathGlyphPlacement? last = basis.Glyphs.Count == 0 ? null : basis.Glyphs[^1];
-        short correction = 0;
-        if (!fractionBase && last is not null && !font.TryGetMathItalicCorrection(last.OriginalGlyph, out correction))
-        { fallback = "InvalidMathScriptItalicCorrection"; return false; }
-        double subX = basis.AdvanceWidth - (last is null ? 0d : correction * last.FontSize / font.UnitsPerEm);
-        double supX = basis.AdvanceWidth;
-        if (basis.Glyphs.Count == 1 && last is not null)
+        double baseX = 0d, subX, supX, trailing = Value(OpenTypeMathConstant.SpaceAfterScript);
+        if (scripts.Prescript)
         {
-            if (subscript?.Glyphs.Count == 1)
+            // Word scales the canonical glyphs in the shared leading slot.
+            // Preserve their advance and keep the unsupported overlap fallback.
+            if (basis.Glyphs.Count != 1 || subscript?.Glyphs.Count != 1 || superscript?.Glyphs.Count != 1 ||
+                !TryScriptKern(basis.Glyphs[0], subscript.Glyphs[0], -down, superscript: false, token, out _, preceding: true) ||
+                !TryScriptKern(basis.Glyphs[0], superscript.Glyphs[0], up, superscript: true, token, out _, preceding: true))
+            { fallback = "UnsupportedMathPrescriptFrame"; return false; }
+            baseX = Math.Max(subscript.AdvanceWidth, superscript.AdvanceWidth);
+            subX = baseX - subscript.AdvanceWidth;
+            supX = baseX - superscript.AdvanceWidth;
+            trailing = 0d;
+        }
+        else
+        {
+            DocxMathGlyphPlacement? last = basis.Glyphs.Count == 0 ? null : basis.Glyphs[^1];
+            short correction = 0;
+            if (!fractionBase && last is not null && !font.TryGetMathItalicCorrection(last.OriginalGlyph, out correction))
+            { fallback = "InvalidMathScriptItalicCorrection"; return false; }
+            subX = basis.AdvanceWidth - (last is null ? 0d : correction * last.FontSize / font.UnitsPerEm);
+            supX = basis.AdvanceWidth;
+            if (basis.Glyphs.Count == 1 && last is not null)
             {
-                if (!TryScriptKern(last, subscript.Glyphs[0], -down, superscript: false, token, out double kern))
-                { fallback = "InvalidMathScriptKern"; return false; }
-                subX += kern;
-            }
-            if (superscript?.Glyphs.Count == 1)
-            {
-                if (!TryScriptKern(last, superscript.Glyphs[0], up, superscript: true, token, out double kern))
-                { fallback = "InvalidMathScriptKern"; return false; }
-                supX += kern;
+                if (subscript?.Glyphs.Count == 1)
+                {
+                    if (!TryScriptKern(last, subscript.Glyphs[0], -down, superscript: false, token, out double kern))
+                    { fallback = "InvalidMathScriptKern"; return false; }
+                    subX += kern;
+                }
+                if (superscript?.Glyphs.Count == 1)
+                {
+                    if (!TryScriptKern(last, superscript.Glyphs[0], up, superscript: true, token, out double kern))
+                    { fallback = "InvalidMathScriptKern"; return false; }
+                    supX += kern;
+                }
             }
         }
-        double advanceWidth = Math.Max(basis.AdvanceWidth, Math.Max(subscript is null ? 0d : subX + subscript.AdvanceWidth,
-            superscript is null ? 0d : supX + superscript.AdvanceWidth)) + Value(OpenTypeMathConstant.SpaceAfterScript);
-        double width = Math.Max(advanceWidth, Math.Max(basis.Width, Math.Max(subscript is null ? 0d : subX + subscript.Width,
-            superscript is null ? 0d : supX + superscript.Width)) + Value(OpenTypeMathConstant.SpaceAfterScript));
+        double advanceWidth = Math.Max(baseX + basis.AdvanceWidth, Math.Max(subscript is null ? 0d : subX + subscript.AdvanceWidth,
+            superscript is null ? 0d : supX + superscript.AdvanceWidth)) + trailing;
+        double width = Math.Max(advanceWidth, Math.Max(baseX + basis.Width, Math.Max(subscript is null ? 0d : subX + subscript.Width,
+            superscript is null ? 0d : supX + superscript.Width)) + trailing);
         double above = Math.Max(basis.AboveBaseline, Math.Max(subscript is null ? 0d : subscript.AboveBaseline - down,
             superscript is null ? 0d : superscript.AboveBaseline + up));
         double below = Math.Max(basis.BelowBaseline, Math.Max(subscript is null ? 0d : subscript.BelowBaseline + down,
@@ -118,7 +152,7 @@ internal static partial class DocxMathLayout
         var glyphs = new List<DocxMathGlyphPlacement>(basis.Glyphs.Count + (subscript?.Glyphs.Count ?? 0) + (superscript?.Glyphs.Count ?? 0));
         var rules = new List<DocxMathRulePlacement>(basis.Rules.Count);
         List<DocxMathBookmarkPoint>? bookmarks = null;
-        Append(basis, 0d, 0d);
+        Append(basis, baseX, 0d);
         if (subscript is not null) { Append(subscript, subX, -down); }
         if (superscript is not null) { Append(superscript, supX, up); }
         double? enclosureBelow = null;
@@ -157,12 +191,13 @@ internal static partial class DocxMathLayout
     }
 
     private static bool TryMeasureScriptArgument(DocxMathRow argument, Func<DocxMathRun, PdfFontResource?> resolveFont,
-        OpenTypeFont metricFont, double size, CancellationToken token, out DocxMathBox? child, out string? fallback, int startingLevel = 1)
+        OpenTypeFont metricFont, double size, CancellationToken token, out DocxMathBox? child, out string? fallback,
+        int startingLevel = 1, bool useCanonicalGlyphs = false)
     {
         child = null; fallback = "UnsupportedMathScriptArgument";
         return DocxMathArgumentMetrics.TryGetScriptLevel(argument, out int level, startingLevel) &&
             TryMeasureLiteralArgument(argument, resolveFont, metricFont, size, level, token, out child, out fallback, out _,
-                exportFontSize: true, allowArgumentSize: true);
+                exportFontSize: true, allowArgumentSize: true, useCanonicalGlyphs: useCanonicalGlyphs);
     }
 
     private static bool HasValidScriptConstants(OpenTypeMathConstants constants, bool cramped)
@@ -203,7 +238,7 @@ internal static partial class DocxMathLayout
     }
 
     private static bool TryScriptKern(DocxMathGlyphPlacement basis, DocxMathGlyphPlacement script,
-        double scriptBaseline, bool superscript, CancellationToken token, out double result)
+        double scriptBaseline, bool superscript, CancellationToken token, out double result, bool preceding = false)
     {
         result = 0d;
         token.ThrowIfCancellationRequested();
@@ -213,14 +248,32 @@ internal static partial class DocxMathLayout
         if (scriptGlyph == 0 || !baseFont.TryGetGlyphBounds(baseGlyph, out var baseBounds) ||
             !scriptFont.TryGetGlyphBounds(scriptGlyph, out var scriptBounds)) { return false; }
         double baseScale = basis.FontSize / baseFont.UnitsPerEm, scriptScale = script.FontSize / scriptFont.UnitsPerEm;
-        MathKernCorner baseCorner = superscript ? MathKernCorner.TopRight : MathKernCorner.BottomRight;
-        MathKernCorner scriptCorner = superscript ? MathKernCorner.BottomLeft : MathKernCorner.TopLeft;
+        MathKernCorner baseCorner = (superscript, preceding) switch
+        {
+            (true, false) => MathKernCorner.TopRight,
+            (true, true) => MathKernCorner.TopLeft,
+            (false, true) => MathKernCorner.BottomLeft,
+            _ => MathKernCorner.BottomRight
+        };
+        MathKernCorner scriptCorner = (superscript, preceding) switch
+        {
+            (true, false) => MathKernCorner.BottomLeft,
+            (true, true) => MathKernCorner.BottomRight,
+            (false, true) => MathKernCorner.TopRight,
+            _ => MathKernCorner.TopLeft
+        };
         double scriptEdge = (superscript ? scriptBounds.YMin : scriptBounds.YMax) * scriptScale;
         double baseEdge = (superscript ? baseBounds.YMax : baseBounds.YMin) * baseScale;
         if (!baseFont.TryGetMathKern(baseGlyph, baseCorner, (scriptBaseline + scriptEdge) / baseScale, out short baseAtScript) ||
             !scriptFont.TryGetMathKern(scriptGlyph, scriptCorner, scriptEdge / scriptScale, out short scriptAtScript) ||
             !baseFont.TryGetMathKern(baseGlyph, baseCorner, baseEdge / baseScale, out short baseAtBase) ||
             !scriptFont.TryGetMathKern(scriptGlyph, scriptCorner, (baseEdge - scriptBaseline) / scriptScale, out short scriptAtBase)) { return false; }
+        // The supported leading slot has no corner adjustment or ink crossing
+        // the base origin. Leave other leading interactions to a matched control.
+        if (preceding)
+            return baseAtScript == 0 && scriptAtScript == 0 && baseAtBase == 0 && scriptAtBase == 0 &&
+                basis.TextShear == 0d && script.TextShear == 0d &&
+                baseBounds.XMin >= 0 && scriptBounds.XMax * scriptScale <= script.Advance;
         // Word lower/upper-pair comparisons favor the greater corner sum.
         // The OpenType overview describes the minimum; retain this deliberate
         // Office behavior with independent glyph/height contrasts and gates.

@@ -128,7 +128,7 @@ internal static partial class DocxMathParser
                 node = ReadFraction(element, numerator, denominator, readRun,
                     item.IncludeAnnotations && included ? item.Hyperlink : null, cancellationToken);
             }
-            else if (name is "sSub" or "sSup" or "sSubSup" && Role(element, "e") is { } basis &&
+            else if (name is "sSub" or "sSup" or "sSubSup" or "sPre" && Role(element, "e") is { } basis &&
                 (name == "sSup" || Role(element, "sub") is not null) &&
                 (name == "sSub" || Role(element, "sup") is not null) &&
                 HasOnlyRoles(element, name == "sSub" ? ["e", "sub"] : name == "sSup" ? ["e", "sup"] : ["e", "sub", "sup"]))
@@ -322,7 +322,7 @@ internal static partial class DocxMathParser
     // A single control has the same grammar inside an admitted revision wrapper.
     // Role rows and orphan matrix rows still require their actual source parent.
     internal static bool IsMathControl(XName name) => name.Namespace == MathNamespace &&
-        name.LocalName is "f" or "sSub" or "sSup" or "sSubSup" or "rad" or "d" or "nary" or "func" or "m" or "eqArr" or "phant" or "box";
+        name.LocalName is "f" or "sSub" or "sSup" or "sSubSup" or "sPre" or "rad" or "d" or "nary" or "func" or "m" or "eqArr" or "phant" or "box";
 
     private static bool IsReadableRevision(XElement[] children, bool allowsDeletedText)
     {

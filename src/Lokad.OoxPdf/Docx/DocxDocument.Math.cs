@@ -72,6 +72,7 @@ internal sealed record DocxMathFraction(DocxMathRow Numerator, DocxMathRow Denom
 }
 internal sealed record DocxMathScripts(DocxMathRow Base, DocxMathRow? Subscript, DocxMathRow? Superscript) : DocxMathNode, IDocxMathControl
 {
+    public bool Prescript { get; init; }
     public bool HasUnsupportedProperties { get; init; }
     public DocxTextRun? ControlText { get; init; }
     public string? ControlFontFamily { get; init; }

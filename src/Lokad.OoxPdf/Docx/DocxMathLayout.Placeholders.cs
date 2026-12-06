@@ -43,12 +43,13 @@ internal static partial class DocxMathLayout
         OpenTypeFont font, double size, int scriptLevel, CancellationToken token,
         out DocxMathBox? box, out string? fallback, out bool empty,
         bool allowArgumentSize = false, bool exportFontSize = false, double? operatorSpacingFontSize = null,
-        DocxMathRowLayout.Neighbors neighbors = default)
+        DocxMathRowLayout.Neighbors neighbors = default, bool useCanonicalGlyphs = false)
     {
         empty = IsEmptyArgument(row, token, allowArgumentSize);
         if (!empty)
             return DocxMathRowLayout.TryMeasure(row, resolveFont, token, out box, out fallback, scriptLevel,
-                operatorSpacingFontSize: operatorSpacingFontSize, scriptMetricsFont: font, allowArgumentSize: allowArgumentSize, exportFontSize: exportFontSize, neighbors: neighbors);
+                operatorSpacingFontSize: operatorSpacingFontSize, scriptMetricsFont: font, allowArgumentSize: allowArgumentSize,
+                exportFontSize: exportFontSize, neighbors: neighbors, useCanonicalGlyphs: useCanonicalGlyphs);
         box = null;
         fallback = "MissingMathArgumentPlaceholder";
         double argumentSize = size;

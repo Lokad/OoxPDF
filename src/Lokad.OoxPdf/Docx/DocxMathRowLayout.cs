@@ -18,7 +18,7 @@ internal static partial class DocxMathRowLayout
     public static bool TryMeasure(DocxMathRow row, Func<DocxMathRun, PdfFontResource?> resolveFont,
         CancellationToken token, out DocxMathBox? box, out string? fallback, int scriptLevel = 0, bool exportFontSize = false,
         bool allowArgumentSize = false, double? operatorSpacingFontSize = null,
-        Lokad.OoxPdf.Fonts.OpenTypeFont? scriptMetricsFont = null, Neighbors neighbors = default)
+        Lokad.OoxPdf.Fonts.OpenTypeFont? scriptMetricsFont = null, Neighbors neighbors = default, bool useCanonicalGlyphs = false)
     {
         box = null;
         token.ThrowIfCancellationRequested();
@@ -47,7 +47,7 @@ internal static partial class DocxMathRowLayout
             else if (exportFontSize) { size = OfficePdfTextEmissionProfile.FontSize(size); }
             if (!double.IsFinite(size) || size <= 0d) { fallback = "InvalidMathFontSize"; return false; }
             ushort glyph = MapRenderGlyph(font, atom.Render.Value);
-            if (scriptLevel != 0 && !atom.Run.NormalText && !font.TryGetMathScriptGlyph(glyph, scriptLevel, token, out glyph))
+            if (scriptLevel != 0 && !useCanonicalGlyphs && !atom.Run.NormalText && !font.TryGetMathScriptGlyph(glyph, scriptLevel, token, out glyph))
             { fallback = "UnsupportedMathScriptGlyph"; return false; }
             if (glyph == 0) { fallback = "MissingMathGlyph"; return false; }
             if (!resource.Font.TryGetEncodedCid(glyph, atom.Render.Value, out ushort cid)) { fallback = "MissingMathEncoding"; return false; }

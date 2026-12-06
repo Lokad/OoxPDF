@@ -9,6 +9,51 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxMathFractionTests
 {
+    public static void MathFontDisplayPrescriptsAndNestedSuperscriptsRetainCompleteOrderAndRoles()
+    {
+        byte[] constants = Constants();
+        BinaryPrimitives.WriteInt16BigEndian(constants.AsSpan(12), 60);
+        BinaryPrimitives.WriteInt16BigEndian(constants.AsSpan(18 + (int)OpenTypeMathConstant.SuperscriptShiftUp * 4), 450);
+        BinaryPrimitives.WriteInt16BigEndian(constants.AsSpan(18 + (int)OpenTypeMathConstant.SubscriptShiftDown * 4), 350);
+        var resource = Resource(TestFontBuilder.CreateMathFont(constants));
+        string Text(string value) => $"<m:r><m:rPr><m:sty m:val='p'/></m:rPr><m:t>{value}</m:t></m:r>";
+        string Post(string basis, string sup) => $"<m:sSup><m:e>{basis}</m:e><m:sup>{sup}</m:sup></m:sSup>";
+        string Pre(string basis, string sub, string sup) =>
+            $"<m:sPre><m:sub>{sub}</m:sub><m:sup>{sup}</m:sup><m:e>{basis}</m:e></m:sPre>";
+        DocxEquation EquationFrom(string xml) => Fraction() with { Content = DocxMathParser.Read(XElement.Parse(
+            "<m:oMath xmlns:m='http://schemas.openxmlformats.org/officeDocument/2006/math'>" + xml + "</m:oMath>"),
+            (_, text) => new(text, 12d, null, false, false, false, null, "TestFont"), default) };
+        string nested = Post(Text("C"), Text("B"));
+        string leading = Post(Text("A"), Text("B"));
+        var equation = EquationFrom(leading + Text("+") + Pre(Text("A"), Text("B"), Text("C")) +
+            Text("+") + Post(Text("A"), nested));
+        TestAssert.True(DocxMathLayout.TryGetRuns(equation, default, out var runs), "The compound row must prepare all of its literal operands.");
+        TestAssert.Equal("AB+ABC+ACB", string.Concat(runs.Select(r => r.Run.Text.Text)));
+        TestAssert.Equal("0,1,0,0,1,1,0,0,1,2", string.Join(',', runs.Select(r => r.ScriptLevel)));
+        TestAssert.True(runs.Where(r => r.UseCanonicalGlyphs).SequenceEqual(runs.Skip(4).Take(2)),
+            "The prescript alone uses canonical glyphs at a smaller script size.");
+        TestAssert.True(DocxMathLayout.TryMeasure(equation, _ => resource, default, out var result, out var reason),
+            reason ?? "Expected the supported leading and nested script boxes.");
+        var box = TestAssert.NotNull(result);
+        TestAssert.Equal("AB+ABC+ACB", string.Concat(box.Glyphs.Select(g => char.ConvertFromUtf32(g.SourceCodePoint))));
+        var prescript = box.Glyphs.Skip(3).Take(3).ToArray();
+        var exponent = box.Glyphs.Skip(7).ToArray();
+        TestAssert.True(prescript[1].X < prescript[0].X && prescript[2].X < prescript[0].X &&
+            prescript[1].BaselineY < prescript[0].BaselineY && prescript[2].BaselineY > prescript[0].BaselineY,
+            "The authored scripts precede their own base and straddle its baseline.");
+        TestAssert.True(exponent[0].X < exponent[1].X && exponent[1].X < exponent[2].X &&
+            exponent[0].BaselineY < exponent[1].BaselineY && exponent[1].BaselineY < exponent[2].BaselineY &&
+            exponent[0].FontSize > exponent[1].FontSize && exponent[1].FontSize > exponent[2].FontSize,
+            "A nested exponent uses two distinct upward attachments and the second script style.");
+        var existing = EquationFrom(leading);
+        TestAssert.True(DocxMathLayout.TryMeasure(existing, _ => resource, default, out var ordinary, out _) &&
+            TestAssert.NotNull(ordinary).Glyphs.SequenceEqual(box.Glyphs.Take(2)), "The existing post-script sibling keeps its geometry.");
+        foreach (var unsupported in new[] { EquationFrom(Pre(Text("AC"), Text("B"), Text("C"))),
+            EquationFrom(leading + Post(Text("A"), Post(Text("A"), nested))), equation with { Display = false } })
+            TestAssert.True(!DocxMathLayout.TryMeasure(unsupported, _ => resource, default, out var absent, out _) && absent is null,
+                "Unqualified prescript geometry, deeper script roles and inline roles retain complete fallback.");
+    }
+
     public static void MathFontNestedDisplayRadicalsRetainOrderedRootOwnersAndBars()
     {
         var resource = RadicalResource();

@@ -55,7 +55,8 @@ internal static partial class DocxMathParser
         XElement? control = owner?.Element(MathNamespace + "ctrlPr");
         DocxTextRun text = readRun(control ?? element, string.Empty);
         return new(basis, subscript, superscript)
-        { HasUnsupportedProperties = !valid, ControlText = valid ? text : null, ControlFontFamily = ControlFontFamily(control, text) };
+        { Prescript = element.Name == MathNamespace + "sPre", HasUnsupportedProperties = !valid,
+            ControlText = valid ? text : null, ControlFontFamily = ControlFontFamily(control, text) };
     }
 
     private static DocxMathFunction ReadFunction(XElement element, DocxMathRow name, DocxMathRow argument,

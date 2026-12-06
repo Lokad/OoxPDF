@@ -8,6 +8,7 @@ namespace Lokad.OoxPdf.Docx;
 // Nested metric-only controls do not duplicate source runs or PDF resources.
 internal sealed record DocxMathRunSource(DocxMathRun Run, int ScriptLevel)
 {
+    public bool UseCanonicalGlyphs { get; init; }
     public IReadOnlyList<IDocxMathControl> ControlOwners { get; init; } = [];
     public IDocxMathControl? ControlOwner => ControlOwners.Count == 0 ? null : ControlOwners[0];
 }
@@ -209,12 +210,16 @@ internal static partial class DocxMathLayout
 
         bool AddScriptRows(DocxMathScripts script, int startingLevel = 0, bool literalBase = false)
         {
+            if (script.Prescript && (!equation.Display || startingLevel != 0 || literalBase)) return false;
+            literalBase |= script.Prescript || startingLevel != 0;
             if (!(literalBase ? AddRow(script.Base, startingLevel, false) : AddArgumentRows(script.Base))) return false;
+            if (!literalBase && GetNestedSuperscript(equation, script, startingLevel) is { } nested)
+                return AddScriptRows(nested, startingLevel + 1);
             foreach (DocxMathRow? argument in new[] { script.Subscript, script.Superscript })
             {
                 if (argument is null) { continue; }
                 if (!DocxMathArgumentMetrics.TryGetScriptLevel(argument, out int level, Math.Min(2, startingLevel + 1))) { return false; }
-                if (!AddRow(argument, level, true)) return false;
+                if (!AddRow(argument, level, true, useCanonicalGlyphs: script.Prescript)) return false;
             }
             return true;
         }
@@ -230,7 +235,7 @@ internal static partial class DocxMathLayout
             return AddRow(argument, 0, false);
         }
 
-        bool AddRow(DocxMathRow row, int level, bool allowArgumentSize)
+        bool AddRow(DocxMathRow row, int level, bool allowArgumentSize, bool useCanonicalGlyphs = false)
         {
             if (!DocxMathRowLayout.TryGetRenderCodePoints(row, token, out _, out _, allowArgumentSize)) return false;
             var pending = new Stack<DocxMathNode>();
@@ -238,7 +243,7 @@ internal static partial class DocxMathLayout
             while (pending.TryPop(out DocxMathNode? node))
             {
                 token.ThrowIfCancellationRequested();
-                if (node is DocxMathRun run) result.Add(new(run, level));
+                if (node is DocxMathRun run) result.Add(new(run, level) { UseCanonicalGlyphs = useCanonicalGlyphs });
                 else if (node is DocxMathRow sequence)
                     for (int index = sequence.Children.Count - 1; index >= 0; index--) pending.Push(sequence.Children[index]);
             }
