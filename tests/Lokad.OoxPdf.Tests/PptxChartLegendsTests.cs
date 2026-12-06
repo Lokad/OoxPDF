@@ -18,7 +18,27 @@ internal static partial class PptxChartLegendsTests
 {
     public static void PptxSyntheticChartLegendManualBoxDrivesPlacement()
     {
-        using var input = PptxTests.CreateSingleChartPackageStream("""
+        string content = RenderManualLegend("edge", "0.5", "edge", "0.8");
+        TestAssert.True(Regex.IsMatch(content, @"1 0 0 1 [0-9.]+ 338\.4 Tm"), "Expected explicit chart legend manualLayout to drive the legend text baseline.");
+    }
+
+    public static void PptxAuthoredLegendKeepsItsWidthAtTheChartRightEdge()
+    {
+        // Both valid source positions would put part of a 30%-wide legend
+        // beyond the chart. The matching edge control retains that same width.
+        string atRightEdge = RenderManualLegend("edge", "0.7", "factor", "0.3");
+        TestAssert.Equal(atRightEdge, RenderManualLegend("edge", "0.9", "factor", "0.3"));
+        TestAssert.Equal(atRightEdge, RenderManualLegend("factor", "1", "factor", "0.3"));
+
+        string inside = RenderManualLegend("edge", "0.2", "factor", "0.3");
+        TestAssert.True(inside != atRightEdge, "An already fitting authored legend keeps its requested position.");
+        TestAssert.True(Regex.IsMatch(inside, @"1 0 0 1 [0-9.]+ 338\.4 Tm") &&
+            Regex.IsMatch(atRightEdge, @"1 0 0 1 [0-9.]+ 338\.4 Tm"), "The legend caption must paint at the authored baseline.");
+    }
+
+    private static string RenderManualLegend(string xMode, string x, string widthMode, string width)
+    {
+        using var input = PptxTests.CreateSingleChartPackageStream($$"""
             <?xml version="1.0" encoding="UTF-8"?>
             <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
                           xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
@@ -34,13 +54,14 @@ internal static partial class PptxChartLegendsTests
                 </c:plotArea>
                 <c:legend>
                   <c:legendPos val="b"/>
-                  <c:layout><c:manualLayout><c:xMode val="edge"/><c:yMode val="edge"/><c:wMode val="edge"/><c:hMode val="edge"/><c:x val="0.5"/><c:y val="0.5"/><c:w val="0.8"/><c:h val="0.6"/></c:manualLayout></c:layout>
+                  <c:layout><c:manualLayout><c:xMode val="{{xMode}}"/><c:yMode val="edge"/>
+                    <c:wMode val="{{widthMode}}"/><c:hMode val="edge"/><c:x val="{{x}}"/><c:y val="0.5"/>
+                    <c:w val="{{width}}"/><c:h val="0.6"/></c:manualLayout></c:layout>
                 </c:legend>
               </c:chart>
             </c:chartSpace>
             """);
-        string content = PptxTests.RenderSingleSlideContent(input, new TestFaceFontResolver());
-        TestAssert.True(Regex.IsMatch(content, @"1 0 0 1 [0-9.]+ 338\.4 Tm"), "Expected explicit chart legend manualLayout to drive the legend text baseline.");
+        return PptxTests.RenderSingleSlideContent(input, new TestFaceFontResolver());
     }
 
     public static void PptxSyntheticChartStyleLegendDefaultsDriveChartLegendRendering()

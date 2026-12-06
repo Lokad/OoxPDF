@@ -720,6 +720,14 @@ internal sealed partial class PptxRenderer
         {
             x = manualBox.X;
             width = manualBox.Width;
+            if (layout.Layout.Width is > 0d and <= 1d &&
+                layout.Layout.X is double authoredX && authoredX <= 1d &&
+                authoredX >= (IsManualLayoutFactorMode(layout.Layout.XModeKind) ? -1d : 0d))
+            {
+                // MS-OI29500 x (Left) moves a valid authored box inside the
+                // chart while preserving its width. Keys and text share it.
+                x = Math.Min(x, frame.X + Math.Max(0d, frame.Width - width));
+            }
             clipY = manualBox.Y;
             clipHeight = manualBox.Height;
             firstY = horizontal

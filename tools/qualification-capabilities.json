@@ -6698,6 +6698,7 @@
     "PptxAutomaticColumnInsets",
     "PptxSyntheticBarChartOverlayLegendDoesNotReservePlotSpace",
     "PptxSyntheticChartLegendManualBoxDrivesPlacement",
+    "PptxAuthoredLegendKeepsItsWidthAtTheChartRightEdge",
     "PortableRenderingPptxPreservesCompositeChartAndText",
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
