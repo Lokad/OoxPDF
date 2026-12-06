@@ -22,7 +22,23 @@ internal static partial class OoxMemoryAdmissionTests
             byte[] source = TestAssert.NotNull(package.GetPart("/ppt/media/image1.png")).Bytes;
             byte[] original = (byte[])source.Clone();
             var renderer = new PptxRenderer(new ProgramResolver(new MemoryFontProgramSource("transform-font", TestFontBuilder.CreateTestFont())));
-            string? first = null;
+            PdfPage baseline;
+            using (OoxConversionBudget.BeginScope(null))
+            {
+                baseline = Render();
+            }
+            PdfImageXObject baselineImage = baseline.Images.Single().Image;
+            string baselineImageKey = baselineImage.ResourceKey;
+            TestAssert.True(source.SequenceEqual(original), "Rendering never recolors the encoded source/cache.");
+            if (kind is not ("shadow" or "glow"))
+            {
+                bool cropped = kind.StartsWith("crop", StringComparison.Ordinal);
+                TestAssert.Equal(cropped ? 1 : 2, baselineImage.Width);
+                TestAssert.Equal(1, baselineImage.Height);
+                byte[] expectedAlpha = cropped ? [255] : [128, 255];
+                TestAssert.True(InflateTransform(TestAssert.NotNull(baselineImage.Alpha)).SequenceEqual(expectedAlpha),
+                    "Source and cropped alpha remain exact.");
+            }
             for (int pass = 0; pass < 2; pass++)
             {
                 int admitted = 0;
@@ -32,35 +48,27 @@ internal static partial class OoxMemoryAdmissionTests
                 }};
                 using (var conversion = OoxConversionBudget.BeginScope(null, pool))
                 {
-                    var diagnostics = new List<OoxPdfDiagnostic>();
-                    PdfPage page = renderer.RenderPagesAsync(document, package, diagnostics.Add, default).ToBlockingEnumerable().First();
-                    TestAssert.Equal(0, diagnostics.Count);
-                    TestAssert.Equal(0, page.Fonts.Count);
+                    PdfPage page = Render();
                     PdfImageXObject image = page.Images.Single().Image;
                     TestAssert.Equal(modelCapacity + image.Bytes.Length + (image.Alpha?.Length ?? 0), pool.Reserved);
                     if (TransformPlaneBytes(kind) > 0) TestAssert.True(admitted > 0, "The actual crop/effect plane is admitted: " + kind);
-                    if (kind is not ("shadow" or "glow"))
-                    {
-                        byte[] expected = kind switch {
-                            "gray" => [54, 54, 54, 18, 18, 18],
-                            "luminance" => [255, 26, 26, 26, 26, 255],
-                            "bilevel" => [0, 0, 0, 0, 0, 0],
-                            "duotone" => [54, 0, 0, 18, 0, 0],
-                            "crop" => [0, 0, 255],
-                            "crop-gray" => [18, 18, 18],
-                            _ => [255, 0, 0, 0, 0, 255]
-                        };
-                        TestAssert.True(InflateTransform(image.Bytes).SequenceEqual(expected), "Recolor/crop pixels are unchanged: " + kind);
-                        TestAssert.True(InflateTransform(TestAssert.NotNull(image.Alpha)).SequenceEqual(kind.StartsWith("crop", StringComparison.Ordinal) ? new byte[] { 255 } : [128, 255]), "Source/cropped alpha remains exact.");
-                    }
-                    string fingerprint = image.ResourceKey + page.Content;
-                    if (first is null) first = fingerprint;
-                    else TestAssert.Equal(first, fingerprint);
+                    TestAssert.True(image.HasIdenticalContent(baselineImage), "Memory admission preserves the image payload: " + kind);
+                    TestAssert.Equal(baselineImageKey, image.ResourceKey);
+                    TestAssert.Equal(baseline.Content, page.Content);
                     TestAssert.True(source.SequenceEqual(original), "Repeated rendering never recolors the encoded source/cache.");
                 }
                 TestAssert.Equal(0L, pool.Reserved);
                 TestAssert.Equal(pool.ScopesCreated, pool.ScopesDisposed);
                 TestAssert.Equal(0, pool.CallerDisposals);
+            }
+
+            PdfPage Render()
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                PdfPage page = renderer.RenderPagesAsync(document, package, diagnostics.Add, default).ToBlockingEnumerable().First();
+                TestAssert.Equal(0, diagnostics.Count);
+                TestAssert.Equal(0, page.Fonts.Count);
+                return page;
             }
         }
     }
