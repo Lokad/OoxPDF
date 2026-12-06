@@ -150,6 +150,88 @@ internal static class PptxEffectColorTests
         }
     }
 
+    public static void PptxOpaqueCrossPatternKeepsTheOfficeTileAndOtherShapeFills()
+    {
+        (PdfPage page, IReadOnlyList<OoxPdfDiagnostic> diagnostics) = Render("cross");
+        TestAssert.Equal(0, diagnostics.Count);
+        PdfTilingPatternResource resource = page.Patterns.Single();
+        PdfTilingPattern tile = resource.Pattern;
+        TestAssert.Equal(16d, tile.XStep);
+        TestAssert.Equal(16d, tile.YStep);
+        TestAssert.Equal(new PdfPatternMatrix(.375d, 0d, 0d, .375d, 0d, 0d), tile.Matrix!.Value);
+        TestAssert.Contains("/Pattern cs /" + resource.ResourceName + " scn", page.Content);
+        TestAssert.Contains("200 140 re f", page.Content);
+        byte[] rgb = TestFixtures.InflateZlib(tile.Images.Single().Image.Bytes);
+        TestAssert.Equal(16 * 16 * 3, rgb.Length);
+        for (int y = 0; y < 16; y++)
+        {
+            for (int x = 0; x < 16; x++)
+            {
+                int offset = (y * 16 + x) * 3;
+                TestAssert.Equal(new RgbColor(0, x < 2 || y < 2 ? (byte)0 : (byte)255, 255),
+                    new RgbColor(rgb[offset], rgb[offset + 1], rgb[offset + 2]));
+            }
+        }
+
+        // The vector diagonal sibling still emits its existing stroke operators.
+        const string diagonalPaint = "1 0 0 RG";
+        TestAssert.Contains(diagonalPaint, page.Content);
+        (PdfPage unsupported, var unsupportedDiagnostics) = Render("pct40");
+        (PdfPage translucent, var translucentDiagnostics) = Render("cross", """<a:alpha val="50000"/>""");
+        TestAssert.Equal(0, unsupported.Patterns.Count);
+        TestAssert.Equal(unsupported.Content, translucent.Content);
+        TestAssert.Equal("PPTX_UNSUPPORTED_PATTERN_FILL", unsupportedDiagnostics.Single().Id);
+        TestAssert.True(translucentDiagnostics.Any(item => item.Id == "PPTX_UNSUPPORTED_PATTERN_FILL"),
+            "Unsupported pattern alpha keeps its diagnosed fallback.");
+        TestAssert.Equal(unsupported.Content[unsupported.Content.IndexOf(diagonalPaint, StringComparison.Ordinal)..],
+            page.Content[page.Content.IndexOf(diagonalPaint, StringComparison.Ordinal)..]);
+
+        static (PdfPage Page, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(string pattern, string alpha = "")
+        {
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
+                ["_rels/.rels"] = PptxTests.PackageRelationship(),
+                ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
+                ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
+                ["ppt/slides/slide1.xml"] = $$"""
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                      <p:cSld><p:spTree>
+                        <p:sp><p:nvSpPr><p:cNvPr id="2" name="Cross pattern"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                          <p:spPr>
+                            <a:xfrm><a:off x="1778000" y="698500"/><a:ext cx="2540000" cy="1778000"/></a:xfrm>
+                            <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                            <a:pattFill prst="{{pattern}}">
+                              <a:fgClr><a:srgbClr val="0000FF">{{alpha}}</a:srgbClr></a:fgClr>
+                              <a:bgClr><a:srgbClr val="00FFFF"/></a:bgClr>
+                            </a:pattFill>
+                            <a:ln><a:noFill/></a:ln>
+                          </p:spPr>
+                        </p:sp>
+                        <p:sp><p:nvSpPr><p:cNvPr id="3" name="Diagonal pattern"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                          <p:spPr>
+                            <a:xfrm><a:off x="4572000" y="698500"/><a:ext cx="2540000" cy="1778000"/></a:xfrm>
+                            <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                            <a:pattFill prst="ltUpDiag">
+                              <a:fgClr><a:srgbClr val="FF0000"/></a:fgClr>
+                              <a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr>
+                            </a:pattFill>
+                            <a:ln><a:noFill/></a:ln>
+                          </p:spPr>
+                        </p:sp>
+                      </p:spTree></p:cSld>
+                    </p:sld>
+                    """
+            });
+            using var package = OoxPackage.Open(input, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var document = new PptxReader().Read(package, default);
+            var page = new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, diagnostics.Add, default).ToBlockingEnumerable().Single();
+            return (page, diagnostics);
+        }
+    }
+
     public static void PptxEffectColorFormsKeepPaintAcrossSupportedOwners()
     {
         string[] colors =

@@ -126,7 +126,8 @@ internal sealed partial class PptxSceneBuilder
         return true;
     }
 
-    private static PptxScenePatternFill ReadShapePatternFill(XElement? shapeProperties, PptxTheme theme, PptxColorMap colorMap)
+    private static PptxScenePatternFill ReadShapePatternFill(XElement? shapeProperties, string? shapePreset,
+        bool hasCustomGeometry, PptxSceneBounds? bounds, PptxTheme theme, PptxColorMap colorMap)
     {
         XElement? patternFill = shapeProperties?.Element(DrawingNamespace + "pattFill");
         if (patternFill is null)
@@ -135,6 +136,17 @@ internal sealed partial class PptxSceneBuilder
         }
 
         string? preset = (string?)patternFill.Attribute("prst");
+        if (preset == "cross" && shapePreset == "rect" && !hasCustomGeometry &&
+            bounds is { WidthEmu: > 0L, HeightEmu: > 0L, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false } &&
+            shapeProperties?.Parent is { } shape && shape.Name == PresentationNamespace + "sp" &&
+            shape.Parent is { } tree && tree.Name == PresentationNamespace + "spTree" &&
+            tree.Parent?.Name == PresentationNamespace + "cSld" && tree.Parent.Parent?.Name == PresentationNamespace + "sld" &&
+            !IsPlaceholder(shape) && !OoxBoolean.IsXmlTrue((string?)shape.Attribute("useBgFill")) &&
+            shapeProperties.Elements().Count(IsLocalFill) == 1)
+        {
+            return ReadPatternFill(patternFill, preset, theme, colorMap, requireOpaqueColors: true);
+        }
+
         if (preset is null || !IsSupportedDiagonalPatternFill(preset))
         {
             return new PptxScenePatternFill(false, true, preset ?? string.Empty, default, default);
@@ -144,12 +156,14 @@ internal sealed partial class PptxSceneBuilder
     }
 
     private static PptxScenePatternFill ReadPatternFill(
-        XElement patternFill, string preset, PptxTheme theme, PptxColorMap colorMap)
+        XElement patternFill, string preset, PptxTheme theme, PptxColorMap colorMap, bool requireOpaqueColors = false)
     {
         bool hasForeground = PptxColorResolver.TryReadSolidColorWithAlpha(patternFill.Element(DrawingNamespace + "fgClr"),
             theme, colorMap, out RgbColor foreground, out double foregroundAlpha);
         bool hasBackground = PptxColorResolver.TryReadSolidColorWithAlpha(patternFill.Element(DrawingNamespace + "bgClr"),
             theme, colorMap, out RgbColor background, out double backgroundAlpha);
+        if (requireOpaqueColors && (!hasForeground || !hasBackground || foregroundAlpha != 1d || backgroundAlpha != 1d))
+            return new PptxScenePatternFill(false, true, preset, default, default);
         return new PptxScenePatternFill(true, false, preset,
             hasForeground ? foreground : new RgbColor(0, 0, 0),
             hasBackground ? background : new RgbColor(255, 255, 255),

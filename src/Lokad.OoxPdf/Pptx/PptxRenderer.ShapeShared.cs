@@ -401,7 +401,7 @@ internal sealed partial class PptxRenderer
         graphics.ClosePath();
     }
 
-    private static void StrokeShapePatternFill(
+    private static void PaintShapePatternFill(
         PdfGraphicsBuilder graphics,
         string preset,
         double x,
@@ -411,6 +411,20 @@ internal sealed partial class PptxRenderer
         PptxScenePatternFill fill,
         IReadOnlyDictionary<string, double>? presetAdjustments)
     {
+        if (fill.Preset == "cross")
+        {
+            RgbColor foreground = fill.Foreground;
+            RgbColor background = fill.Background;
+            var pattern = PdfTilingPattern.OfficeBitmapStripeLines(PdfStripePatternKind.Cross, thin: false,
+                foreground.Red, foreground.Green, foreground.Blue, background.Red, background.Green, background.Blue);
+            graphics.SaveState();
+            graphics.FillRectangleWithTilingPattern(x, y, width, height, pattern);
+            graphics.RestoreState();
+            return;
+        }
+
+        graphics.SetFillRgb(fill.Background.Red, fill.Background.Green, fill.Background.Blue);
+        DrawPresetFill(graphics, preset, x, y, width, height, presetAdjustments);
         if (width <= 0d || height <= 0d)
         {
             return;

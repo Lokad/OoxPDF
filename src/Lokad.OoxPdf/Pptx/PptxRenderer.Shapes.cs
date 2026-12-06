@@ -558,9 +558,7 @@ internal sealed partial class PptxRenderer
         }
         else if (patternFill is { HasPattern: true, IsFullyTransparent: false })
         {
-            graphics.SetFillRgb(patternFill.Background.Red, patternFill.Background.Green, patternFill.Background.Blue);
-            DrawPresetFill(graphics, preset, x, y, width, height, presetAdjustments);
-            StrokeShapePatternFill(graphics, preset, x, y, width, height, patternFill, presetAdjustments);
+            PaintShapePatternFill(graphics, preset, x, y, width, height, patternFill, presetAdjustments);
         }
         else if (hasFill)
         {

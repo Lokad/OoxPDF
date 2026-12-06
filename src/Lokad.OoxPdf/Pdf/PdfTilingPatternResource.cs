@@ -73,7 +73,10 @@ internal sealed class PdfTilingPattern
                     PdfStripePatternKind.DownDiagonal => PositiveModulo(x - diagonalOffset, 8),
                     _ => 0
                 };
-                bool foreground = position >= 8 - stripeWidth;
+                // The cross uses one horizontal and one vertical band per Office bitmap.
+                bool foreground = kind == PdfStripePatternKind.Cross
+                    ? x < stripeWidth || y < stripeWidth
+                    : position >= 8 - stripeWidth;
                 int index = (y * OfficeBitmapSize + x) * 3;
                 rgb[index] = foreground ? foregroundRed : backgroundRed;
                 rgb[index + 1] = foreground ? foregroundGreen : backgroundGreen;
@@ -154,5 +157,6 @@ internal enum PdfStripePatternKind
     Horizontal,
     Vertical,
     UpDiagonal,
-    DownDiagonal
+    DownDiagonal,
+    Cross
 }
