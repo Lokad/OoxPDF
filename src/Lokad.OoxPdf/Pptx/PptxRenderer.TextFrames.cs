@@ -23,7 +23,7 @@ internal sealed partial class PptxRenderer
     private static PptxTextFrameLayout CenterTextBlock(PptxTextFrameLayout layout, CancellationToken cancellationToken)
     {
         PptxTextFrameModel frame = layout.Model;
-        if (frame.BodyProperties is not { AnchorCenter: true, AnchorCenterSource: PptxTextBodyPropertySource.DirectBodyPr } ||
+        if (frame.BodyProperties.AnchorCenter != true ||
             !UsesOrdinaryRectangularTextFlow(frame) || frame.Shape.Ancestors(PresentationNamespace + "grpSp").Any())
             return layout;
 

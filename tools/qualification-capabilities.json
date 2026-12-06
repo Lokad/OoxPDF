@@ -553,6 +553,7 @@
     "PptxPointLabelManualLinksTranslateWithPaint"
   ],
   "pptx-text-link-clipping": [
+    "=PptxAnchorCenterUsesTheEffectivePlaceholderOwner",
     "PptxPointLabelManualLinksTranslateWithPaint",
     "PptxRunHyperlinksKeepVisibleHorizontalAndSlideCrops",
     "PptxTransformedRunHyperlinksStayInsidePhysicalPaintClips",

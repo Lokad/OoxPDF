@@ -9,6 +9,45 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class PptxInheritanceTests
 {
+    public static void PptxAnchorCenterUsesTheEffectivePlaceholderOwner()
+    {
+        const string label = "INHERITED";
+        string master = PlaceholderShape("1", PlaceholderFrame(40));
+        string layout = PlaceholderShape("1", "");
+        string slide = PlaceholderShape("1", "", label);
+        string centeredMaster = WithAnchorCenter(master, "1");
+        string centeredLayout = WithAnchorCenter(layout, "1");
+
+        PdfPage defaultPage = RenderPlaceholderFrames(master, layout, slide);
+        PdfPage direct = RenderPlaceholderFrames(master, layout, WithAnchorCenter(slide, "1"));
+        PdfPage fromLayout = RenderPlaceholderFrames(master, centeredLayout, slide);
+        PdfPage fromMaster = RenderPlaceholderFrames(centeredMaster, layout, slide);
+        TestAssert.Equal(direct.Content, fromLayout.Content);
+        TestAssert.Equal(direct.Content, fromMaster.Content);
+        TestAssert.Equal(defaultPage.Content, RenderPlaceholderFrames(centeredMaster, centeredLayout, WithAnchorCenter(slide, "0")).Content);
+        TestAssert.Equal(defaultPage.Content, RenderPlaceholderFrames(centeredMaster, WithAnchorCenter(layout, "0"), slide).Content);
+
+        var ordinary = PortableRenderingTests.ReadPaintedSourceLabel(defaultPage, label);
+        var centered = PortableRenderingTests.ReadPaintedSourceLabel(direct, label);
+        TestAssert.Equal(label.Length, centered.Count);
+        TestAssert.Equal(label.Length, ordinary.Count);
+        TestAssert.True(centered[0].Origin.X - ordinary[0].Origin.X > 40d, "The effective flag centers the visible label in its inherited frame.");
+        TestAssert.Equal(ordinary[0].Origin.Y, centered[0].Origin.Y);
+
+        foreach (string axis in new[] { "vert='vert270'", "rot='5400000'" })
+        {
+            string transformed = BodyProperty(slide, axis);
+            TestAssert.Equal(RenderPlaceholderFrames(master, layout, transformed).Content,
+                RenderPlaceholderFrames(centeredMaster, layout, transformed).Content);
+        }
+        TestAssert.Equal(RenderPlaceholderFrames(master, layout, slide, grouped: true).Content,
+            RenderPlaceholderFrames(centeredMaster, layout, slide, grouped: true).Content);
+
+        static string WithAnchorCenter(string shape, string value) => BodyProperty(shape, $"anchorCtr='{value}'");
+        static string BodyProperty(string shape, string attribute) =>
+            shape.Replace("<a:bodyPr ", $"<a:bodyPr {attribute} ", StringComparison.Ordinal);
+    }
+
     public static void PptxUprightBodyTextKeepsItsPaintAngleAcrossPlaceholderOwners()
     {
         const string label = "UPRIGHT";
