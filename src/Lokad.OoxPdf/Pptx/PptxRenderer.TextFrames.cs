@@ -294,6 +294,8 @@ internal sealed partial class PptxRenderer
             frame.TextClipWidth < document.SlideWidthPoints - PptxTextMetricRules.CoordinateTolerance);
         bool strictClip = ClipsTextVerticalOverflow(frame.BodyProperties.VerticalOverflow);
         bool cullOutOfFrameLines = frame.BodyProperties.VerticalOverflow == PptxTextVerticalOverflow.Clip;
+        bool chunksOrdinaryWrappedWords = allowWrapping && frame.Orientation == PptxTextOrientation.Horizontal &&
+            UsesOrdinaryTopAnchoredSlideTextFrame(frame);
         bool clipFullLines = cullOutOfFrameLines && frame.BodyProperties.VerticalAnchor == TextVerticalAnchor.Top &&
             UsesOrdinaryRectangularTextFlow(frame) && frame.Paragraphs.All(UsesOrdinaryLineSpacing);
         bool hasCulledVisibleTableText = false;
@@ -344,6 +346,9 @@ internal sealed partial class PptxRenderer
 
             string? bulletText = ReadBulletText(paragraph.Bullet, paragraph.Level, ref autoNumberValue, autoNumberSequences, useNumberSequence, advanceSequence: true);
             bool bulletPending = bulletText is not null;
+            bool canChunkWrappedWord = chunksOrdinaryWrappedWords && bulletText is null &&
+                paragraphStyle.Alignment == TextAlignment.Left && paragraphStyle.Indent == default &&
+                !OoxBoolean.IsTrue((string?)paragraph.Properties?.Attribute("latinLnBrk"));
             double effectiveTextWidth = frame.Orientation == PptxTextOrientation.Horizontal
                 ? Math.Max(1d, columnWrapWidth - paragraphStyle.Indent.MarginRight)
                 : columnWrapWidth;
@@ -546,107 +551,7 @@ internal sealed partial class PptxRenderer
                             wrapFitWidth > frame.TextWidth) ||
                         splitOverwideFirstSegment)
                     {
-                        // Office starts every vertical chunk run on a fresh pitch row instead
-                        // of gluing it after the previous segment on one line. This mirrors the
-                        // manual-break path (no leading-space shuffling: observed vertical chunk
-                        // runs carry trailing spaces, never leading ones).
-                        if (frame.Orientation == PptxTextOrientation.Vertical && line.Spans.Count > 0)
-                        {
-                            double freshLineFontSize = ResolveLineFontSize(maxFontSize, paragraphStyle.FontSize);
-                            CommitParagraphLine(freshLineFontSize, columnStartX, effectiveTextWidth, justify: false,
-                                distribute: paragraphStyle.Alignment == TextAlignment.Distributed);
-                            double freshLineAdvance = ReadLineAdvance(paragraphStyle.LineSpacing, freshLineFontSize);
-                            AdvanceTextLine(freshLineAdvance);
-                            cursorY = cursorLineTop - LineBaselineOffset(fragmentFontSize, paragraphStyle.LineSpacing, runStyle, advanceEstimator, frame.UseOfficeBaselineFloor, useExplicitMultipleBaselineOffset);
-                            cursorX = paragraphTextX;
-                            line.Reset(paragraphTextX);
-                            maxFontSize = 0d;
-                            previousAdvanceCodePoint = null;
-                            pendingVisibleLeadingAdjustment = 0d;
-                            EndWrapTail();
-                        }
-
-                        double chunkMaxWidth = frame.Orientation == PptxTextOrientation.Horizontal
-                            ? effectiveTextWidth
-                            : frame.TextWidth;
-                        // Vertical and qualified two/three-column chunks split at the column edge.
-                        // A font-sized allowance changes the character boundary of unbroken
-                        // column text and displaces its following lines.
-                        double chunkFitTolerance = frame.Orientation == PptxTextOrientation.Vertical ||
-                            (frame.Orientation == PptxTextOrientation.Horizontal && frame.ColumnCount is 2 or 3)
-                            ? PptxTextMetricRules.CoordinateTolerance
-                            : PptxTextMetricRules.WrapFitTolerance(fragmentFontSize);
-                        // Office glues trailing spaces to the final vertical chunk ('al ')
-                        // instead of stranding them on their own pitch step.
-                        string chunkSourceText = currentSegment;
-                        string chunkTrailingSpaces = string.Empty;
-                        if (frame.Orientation == PptxTextOrientation.Vertical)
-                        {
-                            int chunkContentEnd = chunkSourceText.Length;
-                            while (chunkContentEnd > 0 && chunkSourceText[chunkContentEnd - 1] == ' ')
-                            {
-                                chunkContentEnd--;
-                            }
-
-                            if (chunkContentEnd > 0 && chunkContentEnd < chunkSourceText.Length)
-                            {
-                                chunkTrailingSpaces = chunkSourceText[chunkContentEnd..];
-                                chunkSourceText = chunkSourceText[..chunkContentEnd];
-                            }
-                        }
-
-                        string[] chunks = SplitTextIntoFittingChunks(chunkSourceText, chunkMaxWidth + chunkFitTolerance, fragmentFontSize, runStyle, advanceEstimator);
-                        if (chunkTrailingSpaces.Length != 0 && chunks.Length != 0)
-                        {
-                            chunks[^1] += chunkTrailingSpaces;
-                        }
-                        for (int chunkIndex = 0; chunkIndex < chunks.Length; chunkIndex++)
-                        {
-                            string chunk = chunks[chunkIndex];
-                            double chunkWidth = advanceEstimator.Measure(chunk, fragmentFontSize, runStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, runStyle.KerningEnabled);
-                            double chunkBoundaryAdjustment = chunkIndex == 0
-                                ? MeasureFlowSegmentBoundaryAdjustment(advanceEstimator, chunk, previousAdvanceCodePoint, fragmentFontSize, new TextAdvanceOptions(runStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, runStyle.KerningEnabled))
-                                : 0d;
-                            double chunkTotalWidth = Math.Max(0d, chunkWidth + chunkBoundaryAdjustment);
-                            maxFontSize = Math.Max(maxFontSize, fragmentFontSize);
-                            double chunkX = cursorX + chunkBoundaryAdjustment;
-                            double chunkClipX = frame.Orientation == PptxTextOrientation.Horizontal ? columnClipX : frame.TextClipX;
-                            double chunkClipWidth = frame.Orientation == PptxTextOrientation.Horizontal ? columnClipWidth : frame.TextClipWidth;
-                            TextRun textRun = new(chunk, chunkX, cursorY, PptxTextMetricRules.MinimumWidth(chunkWidth), frame.TextHeight, chunkClipX, frame.TextClipY, chunkClipWidth, frame.TextClipHeight, fragmentFontSize, runStyle.CharacterSpacing, runStyle.BaselineOffset, runStyle.Color, runStyle.Alpha, runStyle.Highlight, runStyle.Bold, runStyle.Italic, runStyle.Underline, runStyle.Strike, runStyle.KerningEnabled, paragraphStyle.Alignment, runStyle.Typeface, frame.TextRotationDegrees, frame.RotationCenterX, frame.RotationCenterY, FlipHorizontal: false, FlipVertical: false, flowSegment.PreventCoalesce, Outline: runStyle.Outline, StrictClip: strictClip);
-                            double chunkLeadingAdjustment = pendingVisibleLeadingAdjustment + chunkBoundaryAdjustment;
-                            EndWrapTail();
-                            line.Add(modelRun, textRun, cursorX + chunkTotalWidth, BuildTextAtoms(textRun, advanceEstimator, null), BuildGlyphSpan(textRun, advanceEstimator, chunkLeadingAdjustment));
-                            pendingVisibleLeadingAdjustment = 0d;
-                            cursorX += chunkTotalWidth;
-                            line.AdvanceTo(cursorX);
-                            if (chunkIndex < chunks.Length - 1)
-                            {
-                                double lineFontSize = ResolveLineFontSize(maxFontSize, paragraphStyle.FontSize);
-                                double lineTextX = frame.Orientation == PptxTextOrientation.Horizontal ? columnStartX : frame.TextX;
-                                double lineTextWidth = frame.Orientation == PptxTextOrientation.Horizontal ? effectiveTextWidth : frame.TextWidth;
-                                CommitParagraphLine(lineFontSize, lineTextX, lineTextWidth, justify: false,
-                                    distribute: paragraphStyle.Alignment == TextAlignment.Distributed);
-                                double lineAdvance = ReadLineAdvance(paragraphStyle.LineSpacing, lineFontSize);
-                                AdvanceTextLine(lineAdvance);
-                                cursorY = cursorLineTop - LineBaselineOffset(fragmentFontSize, paragraphStyle.LineSpacing, runStyle, advanceEstimator, frame.UseOfficeBaselineFloor, useExplicitMultipleBaselineOffset);
-                                cursorX = paragraphTextX;
-                                line.Reset(paragraphTextX);
-                                maxFontSize = 0d;
-                                previousAdvanceCodePoint = null;
-                                pendingVisibleLeadingAdjustment = 0d;
-                            }
-                        }
-
-                        previousAdvanceCodePoint = LastCodePoint(currentAdvanceText);
-                        if (currentAdvanceText.EndsWith(' '))
-                        {
-                            EndWrapTail();
-                        }
-                        if (isDrawableTextSegment)
-                        {
-                            remainingDrawableSegments--;
-                        }
-
+                        AppendOverwideTextChunks();
                         continue;
                     }
 
@@ -675,6 +580,8 @@ internal sealed partial class PptxRenderer
                         cursorX + wrapFitWidth > columnStartX + effectiveTextWidth + wrapTolerance;
                     if (overflowsLine)
                     {
+                        bool startsOrdinaryWord = !trailingHasNoBreakSpace && softHyphen is null &&
+                            (currentAdvanceText.StartsWith(' ') || previousAdvanceCodePoint == ' ');
                         List<PptxTextSpanLayout>? movedNoBreakSpans = null;
                         double movedNoBreakAdvance = 0d;
                         if (isDrawableTextSegment && trailingHasNoBreakSpace &&
@@ -799,6 +706,16 @@ internal sealed partial class PptxRenderer
                         currentAdvanceText = currentAdvanceText.TrimStart();
                         (segmentIntrinsicWidth, segmentBoundaryAdjustment) = MeasureFlowText(advanceEstimator, currentAdvanceText, previousAdvanceCodePoint, fragmentFontSize, runStyle);
                         segmentWidth = Math.Max(0d, segmentIntrinsicWidth + segmentBoundaryAdjustment);
+                        // A word moved by the normal break now owns an empty line.
+                        // Use the same chunking rule as a word that started there.
+                        if (canChunkWrappedWord && startsOrdinaryWord && line.Spans.Count == 0 &&
+                            !currentSegment.Any(char.IsWhiteSpace) &&
+                            IsOverwideDrawableTextSegment(flowSegment with { Text = currentSegment, AdvanceText = currentAdvanceText },
+                                segmentWidth, effectiveTextWidth))
+                        {
+                            AppendOverwideTextChunks();
+                            continue;
+                        }
                     }
 
                     if (currentAdvanceText.Length == 0)
@@ -835,6 +752,110 @@ internal sealed partial class PptxRenderer
                     if (isDrawableTextSegment)
                     {
                         remainingDrawableSegments--;
+                    }
+
+                    void AppendOverwideTextChunks()
+                    {
+                        // Office starts every vertical chunk run on a fresh pitch row instead
+                        // of gluing it after the previous segment on one line. This mirrors the
+                        // manual-break path (no leading-space shuffling: observed vertical chunk
+                        // runs carry trailing spaces, never leading ones).
+                        if (frame.Orientation == PptxTextOrientation.Vertical && line.Spans.Count > 0)
+                        {
+                            double freshLineFontSize = ResolveLineFontSize(maxFontSize, paragraphStyle.FontSize);
+                            CommitParagraphLine(freshLineFontSize, columnStartX, effectiveTextWidth, justify: false,
+                                distribute: paragraphStyle.Alignment == TextAlignment.Distributed);
+                            double freshLineAdvance = ReadLineAdvance(paragraphStyle.LineSpacing, freshLineFontSize);
+                            AdvanceTextLine(freshLineAdvance);
+                            cursorY = cursorLineTop - LineBaselineOffset(fragmentFontSize, paragraphStyle.LineSpacing, runStyle, advanceEstimator, frame.UseOfficeBaselineFloor, useExplicitMultipleBaselineOffset);
+                            cursorX = paragraphTextX;
+                            line.Reset(paragraphTextX);
+                            maxFontSize = 0d;
+                            previousAdvanceCodePoint = null;
+                            pendingVisibleLeadingAdjustment = 0d;
+                            EndWrapTail();
+                        }
+
+                        double chunkMaxWidth = frame.Orientation == PptxTextOrientation.Horizontal
+                            ? effectiveTextWidth
+                            : frame.TextWidth;
+                        // Vertical and qualified two/three-column chunks split at the column edge.
+                        // A font-sized allowance changes the character boundary of unbroken
+                        // column text and displaces its following lines.
+                        double chunkFitTolerance = frame.Orientation == PptxTextOrientation.Vertical ||
+                            (frame.Orientation == PptxTextOrientation.Horizontal && frame.ColumnCount is 2 or 3)
+                            ? PptxTextMetricRules.CoordinateTolerance
+                            : PptxTextMetricRules.WrapFitTolerance(fragmentFontSize);
+                        // Office glues trailing spaces to the final vertical chunk ('al ')
+                        // instead of stranding them on their own pitch step.
+                        string chunkSourceText = currentSegment;
+                        string chunkTrailingSpaces = string.Empty;
+                        if (frame.Orientation == PptxTextOrientation.Vertical)
+                        {
+                            int chunkContentEnd = chunkSourceText.Length;
+                            while (chunkContentEnd > 0 && chunkSourceText[chunkContentEnd - 1] == ' ')
+                            {
+                                chunkContentEnd--;
+                            }
+
+                            if (chunkContentEnd > 0 && chunkContentEnd < chunkSourceText.Length)
+                            {
+                                chunkTrailingSpaces = chunkSourceText[chunkContentEnd..];
+                                chunkSourceText = chunkSourceText[..chunkContentEnd];
+                            }
+                        }
+
+                        string[] chunks = SplitTextIntoFittingChunks(chunkSourceText, chunkMaxWidth + chunkFitTolerance, fragmentFontSize, runStyle, advanceEstimator);
+                        if (chunkTrailingSpaces.Length != 0 && chunks.Length != 0)
+                        {
+                            chunks[^1] += chunkTrailingSpaces;
+                        }
+                        for (int chunkIndex = 0; chunkIndex < chunks.Length; chunkIndex++)
+                        {
+                            string chunk = chunks[chunkIndex];
+                            double chunkWidth = advanceEstimator.Measure(chunk, fragmentFontSize, runStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, runStyle.KerningEnabled);
+                            double chunkBoundaryAdjustment = chunkIndex == 0
+                                ? MeasureFlowSegmentBoundaryAdjustment(advanceEstimator, chunk, previousAdvanceCodePoint, fragmentFontSize, new TextAdvanceOptions(runStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, runStyle.KerningEnabled))
+                                : 0d;
+                            double chunkTotalWidth = Math.Max(0d, chunkWidth + chunkBoundaryAdjustment);
+                            maxFontSize = Math.Max(maxFontSize, fragmentFontSize);
+                            double chunkX = cursorX + chunkBoundaryAdjustment;
+                            double chunkClipX = frame.Orientation == PptxTextOrientation.Horizontal ? columnClipX : frame.TextClipX;
+                            double chunkClipWidth = frame.Orientation == PptxTextOrientation.Horizontal ? columnClipWidth : frame.TextClipWidth;
+                            TextRun textRun = new(chunk, chunkX, cursorY, PptxTextMetricRules.MinimumWidth(chunkWidth), frame.TextHeight, chunkClipX, frame.TextClipY, chunkClipWidth, frame.TextClipHeight, fragmentFontSize, runStyle.CharacterSpacing, runStyle.BaselineOffset, runStyle.Color, runStyle.Alpha, runStyle.Highlight, runStyle.Bold, runStyle.Italic, runStyle.Underline, runStyle.Strike, runStyle.KerningEnabled, paragraphStyle.Alignment, runStyle.Typeface, frame.TextRotationDegrees, frame.RotationCenterX, frame.RotationCenterY, FlipHorizontal: false, FlipVertical: false, flowSegment.PreventCoalesce, Outline: runStyle.Outline, StrictClip: strictClip);
+                            double chunkLeadingAdjustment = pendingVisibleLeadingAdjustment + chunkBoundaryAdjustment;
+                            EndWrapTail();
+                            line.Add(modelRun, textRun, cursorX + chunkTotalWidth, BuildTextAtoms(textRun, advanceEstimator, null), BuildGlyphSpan(textRun, advanceEstimator, chunkLeadingAdjustment));
+                            pendingVisibleLeadingAdjustment = 0d;
+                            cursorX += chunkTotalWidth;
+                            line.AdvanceTo(cursorX);
+                            if (chunkIndex < chunks.Length - 1)
+                            {
+                                double lineFontSize = ResolveLineFontSize(maxFontSize, paragraphStyle.FontSize);
+                                double lineTextX = frame.Orientation == PptxTextOrientation.Horizontal ? columnStartX : frame.TextX;
+                                double lineTextWidth = frame.Orientation == PptxTextOrientation.Horizontal ? effectiveTextWidth : frame.TextWidth;
+                                CommitParagraphLine(lineFontSize, lineTextX, lineTextWidth, justify: false,
+                                    distribute: paragraphStyle.Alignment == TextAlignment.Distributed);
+                                double lineAdvance = ReadLineAdvance(paragraphStyle.LineSpacing, lineFontSize);
+                                AdvanceTextLine(lineAdvance);
+                                cursorY = cursorLineTop - LineBaselineOffset(fragmentFontSize, paragraphStyle.LineSpacing, runStyle, advanceEstimator, frame.UseOfficeBaselineFloor, useExplicitMultipleBaselineOffset);
+                                cursorX = paragraphTextX;
+                                line.Reset(paragraphTextX);
+                                maxFontSize = 0d;
+                                previousAdvanceCodePoint = null;
+                                pendingVisibleLeadingAdjustment = 0d;
+                            }
+                        }
+
+                        previousAdvanceCodePoint = LastCodePoint(currentAdvanceText);
+                        if (currentAdvanceText.EndsWith(' '))
+                        {
+                            EndWrapTail();
+                        }
+                        if (isDrawableTextSegment)
+                        {
+                            remainingDrawableSegments--;
+                        }
                     }
                 }
             }

@@ -2359,6 +2359,54 @@ internal static class PptxTextSpacingTests
         }
     }
 
+    public static void PptxWrapChunksTheOverwideWordAfterAnOrdinarySpace()
+    {
+        PdfPage automatic = Render(122, wrap: "square");
+        PdfPage authoredOff = Render(122, wrap: "square", latinLineBreak: "0");
+        PdfPage explicitBreak = Render(122, wrap: "square", hardBreak: true);
+        PdfPage wide = Render(400, wrap: "square");
+        PdfPage noWrap = Render(400, wrap: "none");
+
+        TestAssert.Equal(explicitBreak.Content, automatic.Content);
+        TestAssert.Equal(automatic.Content, authoredOff.Content);
+        TestAssert.Equal(wide.Content, noWrap.Content);
+        var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(automatic).ToArray();
+        TestAssert.Equal("abantidisestablishmentarian",
+            string.Concat(shows.Select(show => show.Text)).Replace(" ", string.Empty, StringComparison.Ordinal));
+        TestAssert.True(shows.Length > 2, "The overwide word should paint in multiple chunks after the first short line.");
+
+        static PdfPage Render(int width, string wrap, bool hardBreak = false, string? latinLineBreak = null)
+        {
+            const string Word = "antidisestablishmentarian";
+            string runProperties = """<a:rPr lang="en-US" sz="2400" kern="0"><a:latin typeface="Arial"/></a:rPr>""";
+            string runs = hardBreak
+                ? $"<a:r>{runProperties}<a:t xml:space=\"preserve\">ab </a:t></a:r><a:br/><a:r>{runProperties}<a:t>{Word}</a:t></a:r>"
+                : $"<a:r>{runProperties}<a:t>ab {Word}</a:t></a:r>";
+            string paragraphFlag = latinLineBreak is null ? "" : $" latinLnBrk=\"{latinLineBreak}\"";
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
+                ["_rels/.rels"] = PptxTests.PackageRelationship(),
+                ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
+                ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
+                ["ppt/slides/slide1.xml"] = $$"""
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                      <p:cSld><p:spTree><p:sp>
+                        <p:spPr><a:xfrm><a:off x="127000" y="127000"/><a:ext cx="{{width * 12700}}" cy="609600"/></a:xfrm><a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>
+                        <p:txBody><a:bodyPr anchor="t" wrap="{{wrap}}" lIns="0" rIns="0" tIns="0" bIns="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>
+                          <a:p><a:pPr algn="l"{{paragraphFlag}}><a:lnSpc><a:spcPct val="100000"/></a:lnSpc><a:buNone/></a:pPr>{{runs}}</a:p>
+                        </p:txBody>
+                      </p:sp></p:spTree></p:cSld>
+                    </p:sld>
+                    """
+            });
+            using var package = OoxPackage.Open(input, default);
+            return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(new PptxReader().Read(package, default), package, null, default)
+                .ToBlockingEnumerable().Single();
+        }
+    }
+
     public static void PptxSyntheticTextBoxHonorsParagraphSpacing()
     {
         string arial = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "arial.ttf");
