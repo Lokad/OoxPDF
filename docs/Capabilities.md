@@ -163,6 +163,9 @@ painted shape and its link bounds.
   when its fill is omitted. A zero width paints a hairline. An omitted width
   uses 0.75 points. An empty line on an unfilled rectangle or solid-filled
   chevron leaves the contour unstroked. An explicit no-fill suppresses the outline.
+  Ordinary unrotated slide rectangles, rounded rectangles and ellipses can
+  paint opaque horizontal or vertical gradients on centered single outlines.
+  Other gradient outlines use diagnosed fallbacks.
 - In ordinary rectangular shapes, fitting WordArt stacks of Latin letters and
   digits paint upright from the authored left or right inset. Links follow the
   glyphs. The fitting stack pitch is approximate. Square wrapping can use

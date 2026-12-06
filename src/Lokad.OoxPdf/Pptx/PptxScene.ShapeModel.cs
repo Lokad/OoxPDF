@@ -229,6 +229,7 @@ internal sealed record PptxSceneShape(
     PptxSceneLineEnd HeadEnd,
     PptxSceneLineEnd TailEnd)
 {
+    public PptxSceneGradientFill? OutlineGradient { get; init; }
     public bool UsesGroupGradientFill { get; init; }
     public bool UsesSlideBackgroundFill { get; init; }
 }

@@ -107,13 +107,15 @@ internal sealed partial class PptxRenderer
         }
 
         bool hasPictureBackground = sceneSlide.BackgroundCandidates().Any(candidate => candidate.Background.HasStretchPicture);
+        HashSet<XElement>? paintedOutlineGradients = null;
         foreach (var source in EnumerateScenePaintSources(sceneSlide))
             EmitNodeDiagnostics(source.Nodes, source.ColorMap, source.RenderPlaceholders, source.PartName ?? partName);
 
         // Non-scene fallbacks retain background and orphan-content diagnostics,
         // while drawing-owned content shares scene visibility, including groups.
         // Part-level compatibility, timing and transition checks stay independent.
-        if (VisibleSlideElements(DrawingNamespace + "gradFill").Any(IsUnsupportedNonShapeGradientFill))
+        if (VisibleSlideElements(DrawingNamespace + "gradFill").Any(gradient =>
+            paintedOutlineGradients?.Contains(gradient) != true && IsUnsupportedNonShapeGradientFill(gradient)))
             Emit("PPTX_UNSUPPORTED_GRADIENT_FILL", "gradient fill");
         foreach (var (background, owner) in sceneSlide.BackgroundCandidates())
         {
@@ -147,6 +149,10 @@ internal sealed partial class PptxRenderer
             foreach (PptxSceneNode node in EnumerateRenderedSceneNodes(nodes, renderPlaceholders))
             {
                 var shape = node.Shape;
+                if (shape?.OutlineGradient is not null &&
+                    node.Source.Element(PresentationNamespace + "spPr")?
+                        .Element(DrawingNamespace + "ln")?.Element(DrawingNamespace + "gradFill") is { } outlineGradient)
+                    (paintedOutlineGradients ??= []).Add(outlineGradient);
                 gradient = gradient || shape is { GradientFill.HasUnsupportedGradient: true } ||
                     shape is { GradientFill.HasGradient: true, CustomGeometry.HasGeometry: true, UsesSlideBackgroundFill: false } &&
                     !TryResolveCustomShapeFillPath(shape.CustomGeometry, out _, requireNormalFill: true) ||

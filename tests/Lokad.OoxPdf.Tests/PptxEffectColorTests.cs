@@ -72,6 +72,84 @@ internal static class PptxEffectColorTests
         }
     }
 
+    public static void PptxOpaqueCardinalGradientOutlinePaintsThePresetStroke()
+    {
+        const string stops = """
+            <a:gsLst>
+              <a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs>
+              <a:gs pos="50000"><a:srgbClr val="00CC00"/></a:gs>
+              <a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs>
+            </a:gsLst>
+            """;
+        const string linear = """<a:lin ang="5400000" scaled="0"/>""";
+        (PdfPage page, IReadOnlyList<OoxPdfDiagnostic> diagnostics) = Render(stops + linear, gradient: true);
+        TestAssert.Equal(0, diagnostics.Count);
+        PdfShadingPatternResource pattern = page.ShadingPatterns.Single();
+        TestAssert.True(pattern.Pattern.Shading is PdfAxialShading, "Paint the outline with a native axial stroke.");
+        var axial = (PdfAxialShading)pattern.Pattern.Shading;
+        TestAssert.True(Math.Abs(axial.X0 - (360d + 1500000d / 12700d)) < .001d && Math.Abs(axial.X0 - axial.X1) < .001d,
+            "The stroke shading follows the authored vertical axis.");
+        TestAssert.True(Math.Abs(axial.Y0 - (page.Height - 33d)) < .001d &&
+            Math.Abs(axial.Y1 - (page.Height - 39d - 2400000d / 12700d)) < .001d,
+            "Use the full centered stroke bounds as the stop domain.");
+        TestAssert.True(axial.Stops.SequenceEqual(new[]
+        {
+            new PdfShadingStop(0d, 255, 0, 0), new PdfShadingStop(.5d, 0, 204, 0), new PdfShadingStop(1d, 0, 0, 255)
+        }), "Preserve every authored stop in order.");
+        TestAssert.Contains("/Pattern CS /" + pattern.ResourceName + " SCN", page.Content);
+        TestAssert.Contains("6 w", page.Content);
+        TestAssert.Contains("0.667 G", page.Content);
+        TestAssert.Contains("[3 2.25 ] 0 d", page.Content);
+
+        (PdfPage fallback, var unsupported) = Render(stops + "<a:path/>", gradient: true);
+        (PdfPage noOutline, var none) = Render("<a:noFill/>", gradient: false);
+        TestAssert.Equal(0, fallback.ShadingPatterns.Count);
+        TestAssert.Equal(noOutline.Content, fallback.Content);
+        TestAssert.Equal(0, none.Count);
+        TestAssert.Equal("PPTX_UNSUPPORTED_GRADIENT_FILL", unsupported.Single().Id);
+
+        static (PdfPage Page, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(string linePaint, bool gradient)
+        {
+            if (gradient) linePaint = "<a:gradFill>" + linePaint + "</a:gradFill>";
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
+                ["_rels/.rels"] = PptxTests.PackageRelationship(),
+                ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
+                ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
+                ["ppt/slides/slide1.xml"] = $$"""
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                      <p:cSld><p:spTree>
+                        <p:sp><p:nvSpPr><p:cNvPr id="2" name="GradOutline"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                          <p:spPr>
+                            <a:xfrm><a:off x="4572000" y="457200"/><a:ext cx="3000000" cy="2400000"/></a:xfrm>
+                            <a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom>
+                            <a:solidFill><a:srgbClr val="E8F4FD"/></a:solidFill>
+                            <a:ln w="76200">{{linePaint}}</a:ln>
+                          </p:spPr>
+                        </p:sp>
+                        <p:sp><p:nvSpPr><p:cNvPr id="3" name="Ordinary outline"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                          <p:spPr>
+                            <a:xfrm><a:off x="457200" y="457200"/><a:ext cx="3429000" cy="2400000"/></a:xfrm>
+                            <a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>
+                            <a:ln w="9525" cap="rnd">
+                              <a:solidFill><a:srgbClr val="AAAAAA"/></a:solidFill><a:prstDash val="dash"/>
+                            </a:ln>
+                          </p:spPr>
+                        </p:sp>
+                      </p:spTree></p:cSld>
+                    </p:sld>
+                    """
+            });
+            using var package = OoxPackage.Open(input, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var document = new PptxReader().Read(package, default);
+            var page = new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, diagnostics.Add, default).ToBlockingEnumerable().Single();
+            return (page, diagnostics);
+        }
+    }
+
     public static void PptxEffectColorFormsKeepPaintAcrossSupportedOwners()
     {
         string[] colors =

@@ -6,13 +6,40 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxSceneBuilder
 {
+    private static PptxSceneGradientFill? ReadShapeOutlineGradient(XElement shape, string? preset, bool hasCustomGeometry,
+        PptxSceneBounds? bounds, XElement? line, XElement? themeLine, PptxTheme theme, PptxColorMap colorMap)
+    {
+        XElement? tree = shape.Parent;
+        if (line?.Element(DrawingNamespace + "gradFill") is not { } gradient ||
+            preset is not ("rect" or "roundRect" or "ellipse") || hasCustomGeometry ||
+            shape.Name != PresentationNamespace + "sp" || IsPlaceholder(shape) ||
+            tree?.Name != PresentationNamespace + "spTree" ||
+            tree.Parent?.Name != PresentationNamespace + "cSld" ||
+            tree.Parent.Parent?.Name != PresentationNamespace + "sld" ||
+            bounds is not { Width: >= 1d, Height: >= 1d, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false } ||
+            (string?)(line.Attribute("algn") ?? themeLine?.Attribute("algn")) is not (null or "ctr") ||
+            (string?)(line.Attribute("cmpd") ?? themeLine?.Attribute("cmpd")) is not (null or "sng") ||
+            PptxLineStyleReader.ReadWidth(line) is not > 0d ||
+            line.Elements().Count(IsLocalFill) != 1 ||
+            gradient.Element(DrawingNamespace + "path") is not null ||
+            !long.TryParse((string?)gradient.Element(DrawingNamespace + "lin")?.Attribute("ang"),
+                System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long angle) ||
+            angle is < 0L or >= 21600000L || angle % 5400000L != 0L)
+            return null;
+
+        var parsed = ReadLinearGradient(gradient, theme, colorMap);
+        return parsed is { HasGradient: true, HasUnsupportedGradient: false } && parsed.Stops.All(stop => stop.Alpha == 1d)
+            ? parsed : null;
+    }
+
     private static PptxSceneLineStyle ReadShapeLine(
         XElement? explicitLine,
         PptxTheme theme,
         PptxColorMap colorMap,
         PptxFormatSchemeReference lineReference,
         bool widthSpecifiedByDefault,
-        bool allowImplicitSolidFill = false)
+        bool allowImplicitSolidFill = false,
+        bool hasLocalGradient = false)
     {
         if (explicitLine?.Element(DrawingNamespace + "noFill") is not null)
         {
@@ -22,6 +49,11 @@ internal sealed partial class PptxSceneBuilder
         XElement? themeLine = lineReference.Style;
         double? localWidth = PptxLineStyleReader.ReadWidth(explicitLine);
         bool hasLocalPaint = PptxColorResolver.TryReadSolidColorWithAlpha(explicitLine, theme, colorMap, out RgbColor color, out double alpha);
+        if (hasLocalGradient)
+        {
+            hasLocalPaint = true;
+            alpha = 1d;
+        }
         if (!hasLocalPaint && !TryReadThemeLineColor(themeLine, lineReference.Reference, theme, colorMap, out color, out alpha))
         {
             // A direct outline with an omitted fill choice defaults to solid.

@@ -301,6 +301,7 @@ internal sealed partial class PptxSceneBuilder
                 continue;
             }
 
+            PptxSceneBounds? bounds = ReadBounds(child, placeholderSources);
             nodes.Add(PptxSceneNode.Create(
                 kind,
                 ReadNonVisualId(nonVisualProperties),
@@ -308,8 +309,8 @@ internal sealed partial class PptxSceneBuilder
                 IsPlaceholder(child),
                 kind == PptxSceneNodeKind.UnknownGraphicFrame && IsSmartArtGraphicData(GetGraphicData(child)),
                 ReadHyperlinkClick(nonVisualProperties),
-                ReadBounds(child, placeholderSources),
-                kind is PptxSceneNodeKind.Shape or PptxSceneNodeKind.Connector ? ReadShape(child, theme, colorMap, package, relationships) : null,
+                bounds,
+                kind is PptxSceneNodeKind.Shape or PptxSceneNodeKind.Connector ? ReadShape(child, bounds, theme, colorMap, package, relationships) : null,
                 ReadTextBody(child, placeholderSources, defaultTextStyle),
                 kind == PptxSceneNodeKind.Picture ? ReadPicture(child, theme, colorMap, package, relationships, cancellationToken) : null,
                 kind == PptxSceneNodeKind.Table ? ReadTable(child, theme, colorMap, cancellationToken) : null,

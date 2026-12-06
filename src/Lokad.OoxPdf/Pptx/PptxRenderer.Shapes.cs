@@ -178,7 +178,10 @@ internal sealed partial class PptxRenderer
             ToGlow(shape.Shape.Glow),
             ToDrawingOuterShadow(shape.Shape.OuterShadow, shape, bounds.Value,
                 bounds.Value.RotationDegrees != 0d || bounds.Value.FlipHorizontal || bounds.Value.FlipVertical),
-            ToLineStyle(shape.Shape.Line),
+            ToLineStyle(shape.Shape.Line) with
+            {
+                OutlineGradient = shape.Shape.OutlineGradient is { } outline ? ToGradientFill(outline) : null
+            },
             shape.Shape.HeadEnd,
             shape.Shape.TailEnd,
             shape.HyperlinkClick.IsDefined,
@@ -606,7 +609,8 @@ internal sealed partial class PptxRenderer
             bool insetRectangle = line.Inset && preset == "rect" && !hasCustomGeometry && !hasDash &&
                 width > 0d && height > 0d && lineWidth > 0d;
             bool transparentStroke = strokeAlpha < 0.999d;
-            if (insetRectangle || transparentStroke)
+            bool gradientStroke = line.OutlineGradient is not null;
+            if (insetRectangle || transparentStroke || gradientStroke)
                 graphics.SaveState();
             if (insetRectangle)
                 graphics.ClipRectangle(x, y, width, height);
@@ -615,9 +619,19 @@ internal sealed partial class PptxRenderer
                 graphics.SetAlpha(useFilledLineEndOutline ? strokeAlpha : 1d, strokeAlpha);
             }
 
-            // The interior half of the doubled stroke supplies the authored width.
-            // Its original frame remains the owner of the fill and text.
-            graphics.SetStrokeRgb(stroke.Red, stroke.Green, stroke.Blue);
+            if (line.OutlineGradient is { } outlineGradient)
+            {
+                // The centered stroke's outer bounds own its color axis.
+                double outset = lineWidth / 2d;
+                PdfAxialShading shading = CreateDrawingLinearShading(outlineGradient,
+                    x - outset, y - outset, width + lineWidth, height + lineWidth);
+                graphics.SetStrokeShadingPattern(new PdfShadingPattern(shading, new PdfPatternMatrix(1d, 0d, 0d, 1d, 0d, 0d)));
+            }
+            else
+            {
+                graphics.SetStrokeRgb(stroke.Red, stroke.Green, stroke.Blue);
+            }
+            // The interior half of a doubled inset stroke supplies the authored width.
             graphics.SetLineWidth(insetRectangle ? 2d * lineWidth : lineWidth);
             if (hasDash)
             {
@@ -670,7 +684,7 @@ internal sealed partial class PptxRenderer
                 graphics.SetLineJoin(0);
             }
 
-            if (insetRectangle || transparentStroke)
+            if (insetRectangle || transparentStroke || gradientStroke)
             {
                 graphics.RestoreState();
             }

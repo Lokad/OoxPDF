@@ -43,6 +43,7 @@ internal sealed partial class PptxSceneBuilder
 
     private static PptxSceneShape ReadShape(
         XElement shape,
+        PptxSceneBounds? bounds,
         PptxTheme theme,
         PptxColorMap colorMap,
         OoxPackage package,
@@ -69,9 +70,12 @@ internal sealed partial class PptxSceneBuilder
         bool emptyClosedOutline = explicitLine is { HasAttributes: false, HasElements: false } &&
             shape.Name == PresentationNamespace + "sp" && !hasCustomGeometry &&
             (preset == "rect" && noFill || preset == "chevron" && fill.HasFill);
+        PptxSceneGradientFill? outlineGradient = ReadShapeOutlineGradient(
+            shape, preset, hasCustomGeometry, bounds, explicitLine, lineReference.Style, theme, colorMap);
         PptxSceneLineStyle line = ReadShapeLine(explicitLine, theme, colorMap, lineReference,
             widthSpecifiedByDefault: true,
-            allowImplicitSolidFill: explicitLine is not null && !IsPlaceholder(shape) && !emptyClosedOutline);
+            allowImplicitSolidFill: explicitLine is not null && !IsPlaceholder(shape) && !emptyClosedOutline,
+            hasLocalGradient: outlineGradient is not null);
         var (effectOwner, effectReference) = ResolveDrawingEffectSource(shape, shapeProperties, theme);
         bool inheritsGradient = inheritedGroupFill?.Name == DrawingNamespace + "gradFill" &&
             shapeProperties?.Elements().Any(element => IsLocalFill(element) && element.Name != DrawingNamespace + "grpFill") != true;
@@ -96,6 +100,7 @@ internal sealed partial class PptxSceneBuilder
             ReadLineEnd(explicitLine, lineReference.Style, "headEnd"),
             ReadLineEnd(explicitLine, lineReference.Style, "tailEnd"))
         {
+            OutlineGradient = outlineGradient,
             UsesGroupGradientFill = inheritsGradient,
             UsesSlideBackgroundFill = shape.Name == PresentationNamespace + "sp" &&
                 OoxBoolean.IsXmlTrue((string?)shape.Attribute("useBgFill"))

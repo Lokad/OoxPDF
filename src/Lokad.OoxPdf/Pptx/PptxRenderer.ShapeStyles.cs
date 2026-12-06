@@ -564,6 +564,7 @@ internal sealed partial class PptxRenderer
     {
         public bool HasDash => DashPattern is { Count: > 0 };
         public bool Inset { get; init; }
+        public GradientFill? OutlineGradient { get; init; }
     }
 
     private sealed record GradientFill(double AngleDegrees, IReadOnlyList<GradientStop> Stops);

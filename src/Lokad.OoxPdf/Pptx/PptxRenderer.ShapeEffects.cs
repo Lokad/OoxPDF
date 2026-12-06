@@ -287,6 +287,22 @@ internal sealed partial class PptxRenderer
             return;
         }
 
+        bool alphaState = PptxColorResolver.TryGetUniformGradientAlpha(gradient.Stops, static stop => stop.Alpha, out double alpha) && alpha < 0.999d;
+        if (alphaState)
+        {
+            graphics.SaveState();
+            graphics.SetAlpha(alpha, 1d);
+        }
+
+        graphics.PaintShading(CreateDrawingLinearShading(gradient, x, y, width, height));
+        if (alphaState)
+        {
+            graphics.RestoreState();
+        }
+    }
+
+    private static PdfAxialShading CreateDrawingLinearShading(GradientFill gradient, double x, double y, double width, double height)
+    {
         double radians = DegreesToRadians(gradient.AngleDegrees);
         double dx = Math.Cos(radians);
         // Office places the first gradient stop at the top for a 90-degree linear gradient;
@@ -295,23 +311,12 @@ internal sealed partial class PptxRenderer
         double half = Math.Abs(dx) * width / 2d + Math.Abs(dy) * height / 2d;
         double centerX = x + width / 2d;
         double centerY = y + height / 2d;
-        bool alphaState = PptxColorResolver.TryGetUniformGradientAlpha(gradient.Stops, static stop => stop.Alpha, out double alpha) && alpha < 0.999d;
-        if (alphaState)
-        {
-            graphics.SaveState();
-            graphics.SetAlpha(alpha, 1d);
-        }
-
-        graphics.PaintAxialShading(
+        return new PdfAxialShading(
             centerX - dx * half,
             centerY - dy * half,
             centerX + dx * half,
             centerY + dy * half,
             gradient.Stops.Select(stop => new PdfShadingStop(stop.Offset, stop.Color.Red, stop.Color.Green, stop.Color.Blue)).ToArray());
-        if (alphaState)
-        {
-            graphics.RestoreState();
-        }
     }
 
     private static void DrawPresetArcStroke(
