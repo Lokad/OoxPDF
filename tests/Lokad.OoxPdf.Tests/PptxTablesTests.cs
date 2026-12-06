@@ -675,6 +675,90 @@ internal static class PptxTablesTests
         }
     }
 
+    public static void PptxStyledTableKeepsUnaffectedGridSegmentsWithOneDirectEdge()
+    {
+        const string direct = """<a:lnR w="38100"><a:solidFill><a:srgbClr val="C9D201"/></a:solidFill></a:lnR>""";
+        const string noFill = "<a:lnB><a:noFill/></a:lnB>";
+        const string unresolved = "<a:lnB/>";
+        const string opposing = """<a:lnL w="12700"><a:solidFill><a:srgbClr val="C9D302"/></a:solidFill></a:lnL>""";
+        PdfPage baseline = Render("");
+        PdfPage directPage = Render(direct);
+        PdfPage noFillPage = Render(noFill);
+        PdfPage unresolvedPage = Render(unresolved);
+        PdfPage conflict = Render(direct, opposing);
+
+        var baselineEdges = ReadEdges(baseline);
+        TestAssert.Equal(24, baselineEdges.Count);
+        TestAssert.True(baselineEdges.SetEquals(ReadEdges(directPage)), "A replacement rule owns only its existing segment.");
+        TestAssert.Contains("1.5 w", directPage.Content);
+        baselineEdges.Remove((180d, 396d));
+        TestAssert.True(baselineEdges.SetEquals(ReadEdges(noFillPage)), "A no-fill side clears only its interior segment.");
+        TestAssert.Equal(0, ReadEdges(unresolvedPage).Count);
+        TestAssert.True(ReadEdges(conflict).SetEquals([(216d, 414d)]), "Conflicting sides retain the explicit-only path.");
+
+        var labels = DocxCommentsTests.ReadEmbeddedGlyphTextShows(baseline).Select(show => (show.Text, show.X, show.Y)).ToArray();
+        TestAssert.Equal(9, labels.Length);
+        foreach (PdfPage page in new[] { directPage, noFillPage, conflict })
+        {
+            TestAssert.True(labels.SequenceEqual(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page)
+                .Select(show => (show.Text, show.X, show.Y))), "The border override preserves all cell text positions.");
+        }
+
+        static HashSet<(double X, double Y)> ReadEdges(PdfPage page)
+        {
+            const string number = @"[-\d.]+";
+            var strokes = Regex.Matches(page.Content, $@"(?m)^({number}) ({number}) m ({number}) ({number}) l S\r?$")
+                .Select(m => (X1: Read(1, m), Y1: Read(2, m), X2: Read(3, m), Y2: Read(4, m))).ToArray();
+            var covered = new HashSet<(double, double)>();
+            for (int boundary = 0; boundary <= 3; boundary++)
+            for (int cell = 0; cell < 3; cell++)
+            {
+                double x = 72d + boundary * 72d;
+                double y = 468d - cell * 36d - 18d;
+                if (strokes.Any(s => s.X1 == x && s.X2 == x && y >= Math.Min(s.Y1, s.Y2) && y <= Math.Max(s.Y1, s.Y2)))
+                    covered.Add((x, y));
+
+                x = 72d + cell * 72d + 36d;
+                y = 468d - boundary * 36d;
+                if (strokes.Any(s => s.Y1 == y && s.Y2 == y && x >= Math.Min(s.X1, s.X2) && x <= Math.Max(s.X1, s.X2)))
+                    covered.Add((x, y));
+            }
+            return covered;
+
+            static double Read(int group, Match match) => double.Parse(match.Groups[group].Value, CultureInfo.InvariantCulture);
+        }
+
+        static PdfPage Render(string mainBorder, string neighborBorder = "")
+        {
+            var rows = new StringBuilder();
+            for (int row = 0; row < 3; row++)
+            {
+                rows.Append("<a:tr h=\"457200\">");
+                for (int column = 0; column < 3; column++)
+                {
+                    string border = (row, column) switch { (1, 1) => mainBorder, (1, 2) => neighborBorder, _ => "" };
+                    rows.Append($"""<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="1200"/><a:t>{row + 1},{column + 1}</a:t></a:r></a:p></a:txBody><a:tcPr>{border}</a:tcPr></a:tc>""");
+                }
+                rows.Append("</a:tr>");
+            }
+            using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries($$"""
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                      <p:cSld><p:spTree><p:graphicFrame>
+                        <p:xfrm><a:off x="914400" y="914400"/><a:ext cx="2743200" cy="1371600"/></p:xfrm>
+                        <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">
+                          <a:tbl><a:tblPr firstRow="1" bandRow="1"><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId></a:tblPr>
+                            <a:tblGrid><a:gridCol w="914400"/><a:gridCol w="914400"/><a:gridCol w="914400"/></a:tblGrid>{{rows}}</a:tbl>
+                        </a:graphicData></a:graphic>
+                      </p:graphicFrame></p:spTree></p:cSld>
+                    </p:sld>
+                    """));
+            using var package = OoxPackage.Open(input, default);
+            return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(new PptxReader().Read(package, default), package, null, default)
+                .ToBlockingEnumerable().Single();
+        }
+    }
+
     public static void PptxSyntheticUnsupportedTableStyleEmitsDiagnosticUntilCascadeExists()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, byte[]>

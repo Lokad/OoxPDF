@@ -252,6 +252,9 @@ internal sealed partial class PptxRenderer
         var skippedVerticalGridSegments = new bool[rawColumnWidths.Count + 1, rows.Count];
         var skippedHorizontalGridSegments = new bool[rows.Count + 1, rawColumnWidths.Count];
         var explicitBorders = new List<TableBorderLine>();
+        bool canKeepPartialGrid = table.HasStandaloneUnmergedGrid &&
+            tableStyle is { IsSupported: true, Kind: PptxBuiltInTableStyleKind.MediumStyle2 };
+        (bool Vertical, int Boundary, int Segment)? replacedGridSegment = null;
         int textClippedCellCount = 0;
         rowTops[0] = yTop;
         for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
@@ -313,7 +316,7 @@ internal sealed partial class PptxRenderer
                     cellFills.Add(new TableCellFill(cellX, cellBottom, columnWidth, cellHeight, fill, fillAlpha));
                 }
 
-                AddTableCellBorders(sceneCell.Borders, cellX, cellBottom, columnWidth, cellHeight);
+                AddTableCellBorders(sceneCell.Borders, cellX, cellBottom, columnWidth, cellHeight, rowIndex, columnIndex);
                 double declaredRowHeight = rawRowHeights[rowIndex] * OoxUnits.PointsPerInch / OoxUnits.EmusPerInch;
                 double declaredRowSpanHeight = rawRowHeights
                     .Skip(rowIndex)
@@ -341,9 +344,16 @@ internal sealed partial class PptxRenderer
         }
 
         double paintedTableHeight = grewToFitText ? Math.Max(frameHeight, frameTop - yTop) : frameHeight;
-        if (!TableHasExplicitBorders(table))
+        TableDefaultGrid? defaultGrid = null;
+        if (canKeepPartialGrid || !TableHasExplicitBorders(table))
         {
-            var defaultGrid = new TableDefaultGrid(
+            if (replacedGridSegment is { } segment)
+            {
+                bool[,] edges = segment.Vertical ? skippedVerticalGridSegments : skippedHorizontalGridSegments;
+                edges[segment.Boundary, segment.Segment] = true;
+            }
+
+            defaultGrid = new TableDefaultGrid(
                 frameX,
                 frameWidth,
                 columnEdges,
@@ -351,17 +361,43 @@ internal sealed partial class PptxRenderer
                 tableStyle,
                 skippedVerticalGridSegments,
                 skippedHorizontalGridSegments);
-            return new TableFrameLayout(textSpans, textFrames ?? [], cellFills, frameX, frameTop, frameWidth, paintedTableHeight, defaultGrid, [], textClippedCellCount);
         }
 
-        return new TableFrameLayout(textSpans, textFrames ?? [], cellFills, frameX, frameTop, frameWidth, paintedTableHeight, DefaultGrid: null, explicitBorders, textClippedCellCount);
+        return new TableFrameLayout(textSpans, textFrames ?? [], cellFills, frameX, frameTop, frameWidth, paintedTableHeight, defaultGrid, explicitBorders, textClippedCellCount);
 
-        void AddTableCellBorders(PptxSceneTableCellBorders cellBorders, double x, double y, double width, double height)
+        void AddTableCellBorders(PptxSceneTableCellBorders cellBorders, double x, double y, double width, double height,
+            int row, int column)
         {
             AddTableBorder(explicitBorders, cellBorders.Left, x, y, x, y + height);
             AddTableBorder(explicitBorders, cellBorders.Right, x + width, y, x + width, y + height);
             AddTableBorder(explicitBorders, cellBorders.Top, x, y + height, x + width, y + height);
             AddTableBorder(explicitBorders, cellBorders.Bottom, x, y, x + width, y);
+
+            if (canKeepPartialGrid && cellBorders.HasExplicitBorder)
+            {
+                RecordReplacement(cellBorders.Left, vertical: true, column, row);
+                RecordReplacement(cellBorders.Right, vertical: true, column + 1, row);
+                RecordReplacement(cellBorders.Top, vertical: false, row, column);
+                RecordReplacement(cellBorders.Bottom, vertical: false, row + 1, column);
+            }
+        }
+
+        void RecordReplacement(PptxSceneTableCellBorder border, bool vertical, int boundary, int segment)
+        {
+            if (!canKeepPartialGrid || !border.IsSpecified)
+                return;
+
+            // A single resolved interior side replaces its default segment.
+            // Outer, conflicting and unsupported sides keep the explicit-only path.
+            int outerBoundary = vertical ? rawColumnWidths.Count : rows.Count;
+            if (replacedGridSegment is not null || boundary <= 0 || boundary >= outerBoundary ||
+                !(border.IsNoFill || border.Line is { HasLine: true, Alpha: > 0d }))
+            {
+                canKeepPartialGrid = false;
+                return;
+            }
+
+            replacedGridSegment = (vertical, boundary, segment);
         }
     }
 
@@ -621,7 +657,7 @@ internal sealed partial class PptxRenderer
         {
             StrokeDefaultTableGrid(graphics, defaultGrid);
         }
-        else
+        if (layout.ExplicitBorders.Count != 0)
         {
             StrokeTableBorders(
                 graphics,

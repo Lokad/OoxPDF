@@ -474,8 +474,12 @@ internal sealed partial class PptxSceneBuilder
             return default;
         }
 
-        if (line.Element(DrawingNamespace + "noFill") is not null ||
-            !PptxColorResolver.TryReadSolidColorWithAlpha(line, theme, colorMap, out RgbColor color, out double alpha))
+        if (line.Element(DrawingNamespace + "noFill") is not null)
+        {
+            return new PptxSceneTableCellBorder(IsSpecified: true, default, IsNoFill: true);
+        }
+
+        if (!PptxColorResolver.TryReadSolidColorWithAlpha(line, theme, colorMap, out RgbColor color, out double alpha))
         {
             return new PptxSceneTableCellBorder(IsSpecified: true, default);
         }
