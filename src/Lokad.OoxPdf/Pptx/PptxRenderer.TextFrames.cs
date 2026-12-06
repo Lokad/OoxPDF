@@ -267,7 +267,13 @@ internal sealed partial class PptxRenderer
             double effectiveTextWidth = frame.Orientation == PptxTextOrientation.Horizontal
                 ? Math.Max(1d, columnWrapWidth - paragraphStyle.Indent.MarginRight)
                 : columnWrapWidth;
-            double bulletInset = PptxTextMetricRules.ClampNonNegative(paragraphStyle.Indent.MarginLeft + paragraphStyle.Indent.Hanging);
+            bool useCharacterBulletFirstLine = bulletText is not null && paragraph.Bullet.Kind == PptxParagraphBulletKind.Character &&
+                paragraphStyle.Indent.Hanging >= 0d && paragraphStyle.Alignment == TextAlignment.Left &&
+                UsesOrdinaryRectangularTextFlow(frame) && !frame.Shape.Ancestors(PresentationNamespace + "grpSp").Any();
+            // The positive first-line indent belongs to the text after a fixed
+            // character, while the marker and later lines use the paragraph margin.
+            double bulletInset = PptxTextMetricRules.ClampNonNegative(paragraphStyle.Indent.MarginLeft +
+                (useCharacterBulletFirstLine ? 0d : paragraphStyle.Indent.Hanging));
             double paragraphInset = bulletText is null ? bulletInset : PptxTextMetricRules.ClampNonNegative(paragraphStyle.Indent.MarginLeft);
             RecordParagraphSpacing(paragraphStyle.SpacingBefore, paragraphStyle.SpacingAfter);
             if (hasPlacedParagraph || useParagraphSpacing)
@@ -288,7 +294,8 @@ internal sealed partial class PptxRenderer
             bool shapeAutoFit = HasShapeAutoFit(frame.BodyProperties);
             bool useExplicitMultipleBaselineOffset = ShouldUseExplicitMultipleBaselineOffset(frame, paragraphStyle.LineSpacing);
             double cursorY = cursorLineTop - ReadFirstLineBaselineOffset(paragraph, paragraphStyle.LineSpacing, advanceEstimator, frame.UseOfficeBaselineFloor, useExplicitMultipleBaselineOffset);
-            double cursorX = paragraphTextX;
+            double firstLineIndent = useCharacterBulletFirstLine ? paragraphStyle.Indent.Hanging : 0d;
+            double cursorX = paragraphTextX + firstLineIndent;
             double maxFontSize = 0d;
             var line = new TextLayoutLine(paragraphTextX);
             int? previousAdvanceCodePoint = null;
@@ -371,10 +378,10 @@ internal sealed partial class PptxRenderer
                     double bulletEndX = useNumberingLabelLayout ? numberingEndX : bulletX + advanceEstimator.Measure(bulletText, bulletStyle.FontSize, bulletStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, true);
                     TextRun bulletRun = new(bulletText, bulletX, cursorY, bulletWidth, frame.TextHeight, columnClipX, frame.TextClipY, columnClipWidth, frame.TextClipHeight, bulletStyle.FontSize, runStyle.CharacterSpacing, 0d, bulletStyle.Color, bulletStyle.Alpha, null, runStyle.Bold, runStyle.Italic, runStyle.Underline, runStyle.Strike, useNumberingLabelLayout ? false : runStyle.KerningEnabled, paragraphStyle.Alignment, bulletStyle.Typeface, frame.TextRotationDegrees, frame.RotationCenterX, frame.RotationCenterY, FlipHorizontal: false, FlipVertical: false, PreventCoalesce: false, Outline: null, StrictClip: strictClip);
                     line.Add(modelRun, bulletRun, bulletEndX, BuildTextAtoms(bulletRun, advanceEstimator, PptxTextAtomKind.Word), BuildGlyphSpan(bulletRun, advanceEstimator, 0d));
-                    if (useNumberingLabelLayout)
+                    if (useNumberingLabelLayout || useCharacterBulletFirstLine)
                     {
-                        // Office keeps the continuation indent, but the first body
-                        // fragment cannot start inside a wide numbering label.
+                        // Keep the continuation indent. The first body fragment
+                        // starts at or after the marker's measured end.
                         cursorX = Math.Max(cursorX, bulletEndX);
                     }
                     bulletPending = false;

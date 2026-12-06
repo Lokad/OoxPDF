@@ -209,6 +209,39 @@ internal static partial class PptxTextHyperlinksTests
         }
     }
 
+    public static void PptxFixedBulletKeepsFirstLineClearOfMarker()
+    {
+        foreach (var (indent, markerX, firstX) in new[] { (36, 92f, 128f), (0, 92f, 92f), (-20, 72f, 92f) })
+        {
+            var parts = RunLinkPackageParts($$"""
+                <a:p><a:pPr algn="l" marL="254000" indent="{{indent * 12700}}"><a:buChar char="*"/></a:pPr>
+                <a:r><a:rPr sz="1800"><a:hlinkClick r:id="rIdLink"/></a:rPr><a:t>AaL1</a:t></a:r>
+                <a:br/><a:r><a:rPr sz="1800"/><a:t>AaL2</a:t></a:r></a:p>
+                """,
+                """<Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/first-line" TargetMode="External"/>""",
+                """<a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0"/>""");
+            using var input = TestFixtures.CreateZipPackage(parts);
+            PdfPage page = PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
+            var markers = PortableRenderingTests.ReadPaintedSourceLabel(page, "*");
+            TestAssert.Equal(1, markers.Count);
+            var marker = markers[0];
+            var first = PortableRenderingTests.ReadPaintedSourceLabel(page, "AaL1");
+            var second = PortableRenderingTests.ReadPaintedSourceLabel(page, "AaL2");
+            TestAssert.Equal(4, first.Count);
+            TestAssert.Equal(4, second.Count);
+            TestAssert.Equal(markerX, marker.Origin.X);
+            if (indent != 0)
+                TestAssert.Equal(firstX, first[0].Origin.X);
+            TestAssert.Equal(92f, second[0].Origin.X);
+            TestAssert.Equal(marker.Origin.Y, first[0].Origin.Y);
+            if (indent >= 0)
+                TestAssert.True(marker.Ink.X + marker.Ink.Width < first[0].Ink.X,
+                    "The first line's glyphs clear the marker.");
+            TestAssert.True(page.Annotations.Any(link => link.Uri == "https://example.invalid/first-line" &&
+                Math.Abs(link.X - first[0].Origin.X) < .002d), "The first-line link follows its text.");
+        }
+    }
+
     private static PdfPage RenderCroppedRunLink(double left, bool clips, string transformAttributes, bool missing,
         string text = "LONG-LINK", bool clipVertically = false, string? horizontalOverflow = null)
     {

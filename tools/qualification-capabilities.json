@@ -556,6 +556,7 @@
   "pptx-text-link-clipping": [
     "=PptxAnchorCenterUsesTheEffectivePlaceholderOwner",
     "=PptxVerticalAnchorCenterMovesThePaintedBlockAndItsLink",
+    "=PptxFixedBulletKeepsFirstLineClearOfMarker",
     "PptxPointLabelManualLinksTranslateWithPaint",
     "PptxRunHyperlinksKeepVisibleHorizontalAndSlideCrops",
     "PptxTransformedRunHyperlinksStayInsidePhysicalPaintClips",
