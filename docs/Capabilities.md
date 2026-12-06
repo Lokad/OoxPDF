@@ -111,6 +111,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   physical left and top insets of a simple shape. Wrapped Latin text can use
   the same origin in ordinary, top-aligned rectangular shapes. It keeps its
   rotation, break spaces and links. Mongolian script uses fallback placement.
+- Fitting Latin text in East Asian vertical writing mode follows the physical
+  right and top insets in ordinary, top-aligned rectangular shapes.
 - Direct run clicks take precedence over defaults authored in the same paragraph.
   First, Previous, Next and Last Slide actions use emitted pages. Numbered links
   use authored numbers, including gaps for hidden slides. Slide-number fields

@@ -164,7 +164,9 @@ internal sealed partial class PptxRenderer
         bool wraps = TextBodyAllowsWrapping(frame.BodyProperties);
         bool usesLeftLane = frame.Orientation == PptxTextOrientation.MongolianVertical;
         TextInsets insets = frame.Insets;
+        bool fitsRightLane = frame.Orientation == PptxTextOrientation.EastAsianVertical && !insets.IsEmpty;
         double flowLength = OoxUnits.EmuToPoints(frame.Bounds.Height) - insets.Top - insets.Bottom;
+        double rightLaneFitWidth = Math.Min(flowLength, frame.TextWrapWidth);
         double physicalWidth = OoxUnits.EmuToPoints(frame.Bounds.Width);
         double stackingRoom = physicalWidth - insets.Left - insets.Right;
         var commonStyle = paragraph.Runs[0].Style;
@@ -188,20 +190,38 @@ internal sealed partial class PptxRenderer
                     return (frame, false, false);
                 }
 
-                if (!usesLeftLane)
+                if (!usesLeftLane && !fitsRightLane)
                     continue;
 
-                string textToFit = wraps ? segment.AdvanceText.Trim(' ') : segment.AdvanceText;
+                bool fitsIndividualWords = usesLeftLane && wraps;
+                string textToFit = fitsIndividualWords ? segment.AdvanceText.Trim(' ') : segment.AdvanceText;
                 var (advance, boundary) = MeasureFlowText(advanceEstimator, textToFit, previousCodePoint, commonStyle.FontSize, run.Style);
-                width = wraps ? advance : width + Math.Max(0d, advance + boundary);
-                if (width > flowLength)
+                width = fitsIndividualWords ? advance : width + Math.Max(0d, advance + boundary);
+                if (usesLeftLane && width > flowLength)
                     return (frame, false, false);
+                fitsRightLane &= width <= rightLaneFitWidth;
                 previousCodePoint = LastCodePoint(segment.AdvanceText);
             }
         }
 
         if (!usesLeftLane)
+        {
+            if (fitsRightLane)
+            {
+                // Native eaVert Latin has the same inset basis as vert when
+                // the run fits in either frame. Keep its authored orientation.
+                var (oldLineStart, _, oldStackStart) = ReadShapeTextFlowInsets(insets, frame.Orientation);
+                var (lineStart, _, stackStart) = ReadShapeTextFlowInsets(insets, PptxTextOrientation.Vertical);
+                frame = frame with
+                {
+                    TextX = frame.TextX + lineStart - oldLineStart,
+                    TextWidth = flowLength,
+                    TextWrapWidth = flowLength,
+                    FlowYTop = frame.FlowYTop + stackStart - oldStackStart
+                };
+            }
             return (frame, wraps, false);
+        }
 
         // Keep the 90-degree basis for the Latin run. Its flow begins at the
         // physical top inset. The first line's box ends at the physical left
@@ -247,9 +267,7 @@ internal sealed partial class PptxRenderer
         // Top; l14.4/r7.2 keeps 321.41 unchanged, killing Left. A uniform -0.09 start
         // residual stands across all five vertical samples. Vertical270 keeps legacy Top
         // (unobserved).
-        double stackOriginInset = frame.Orientation == PptxTextOrientation.Vertical
-            ? frame.Insets.Right
-            : frame.Insets.Top;
+        var (_, _, stackOriginInset) = ReadShapeTextFlowInsets(frame.Insets, frame.Orientation);
         return document.SlideHeightPoints - frame.FlowYTop - stackOriginInset - frame.VerticalOffset;
     }
 

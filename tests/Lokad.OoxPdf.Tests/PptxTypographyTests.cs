@@ -423,6 +423,49 @@ internal static class PptxTypographyTests
             $"The rotated hit rectangle follows only the linked source run. Rectangle: {link}. Glyphs: {string.Join(", ", linked.Select(glyph => glyph.Origin))}.");
     }
 
+    public static void PptxFittingEastAsianLatinUsesPhysicalVerticalInsets()
+    {
+        const string label = "Wxyz";
+        const string noInsets = """lIns="0" tIns="0" rIns="0" bIns="0" """;
+        const string asymmetric = """lIns="165100" tIns="254000" rIns="38100" bIns="63500" """;
+        const int shapeExtent = 200 * 12_700;
+        const int edgeX = -168 * 12_700;
+
+        // Native T6 pages 41 and 44 have the same box, physical inset origin,
+        // and Latin draw. The equal-source zero-inset pair is pages 9 and 21.
+        AssertEquivalent(noInsets, 152400);
+        AssertEquivalent(asymmetric, 152400);
+        AssertEquivalent(asymmetric, edgeX);
+
+        AssertLegacyPlacement("WΩ", "WΩ", shapeExtent);
+        AssertLegacyPlacement("Alpha Bravo Charlie Delta", "Alpha", 111 * 12_700);
+
+        void AssertEquivalent(string insets, int x)
+        {
+            string runs = VerticalProbeRun(label, link: true);
+            PdfPage standard = RenderVerticalTextProbe("vert", shapeExtent, shapeExtent, insets, runs, x);
+            PdfPage eastAsian = RenderVerticalTextProbe("eaVert", shapeExtent, shapeExtent, insets, runs, x);
+            TestAssert.Equal(standard.Content, eastAsian.Content);
+            TestAssert.Equal(standard.Annotations.Single(), eastAsian.Annotations.Single());
+            TestAssert.Equal(VerticalProbeUri, eastAsian.Annotations.Single().Uri);
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(eastAsian, label);
+            TestAssert.True(glyphs.All(glyph => glyph.Ink.X > 0),
+                "The source-equivalent left-edge crop retains the full relocated label.");
+        }
+
+        void AssertLegacyPlacement(string text, string firstLabel, int height)
+        {
+            string runs = VerticalProbeRun(text);
+            var plain = PortableRenderingTests.ReadPaintedSourceLabel(
+                RenderVerticalTextProbe("eaVert", shapeExtent, height, noInsets, runs), firstLabel);
+            var inset = PortableRenderingTests.ReadPaintedSourceLabel(
+                RenderVerticalTextProbe("eaVert", shapeExtent, height, asymmetric, runs), firstLabel);
+            TestAssert.True(Math.Abs(inset[0].Origin.X - plain[0].Origin.X + 20) < .001 &&
+                Math.Abs(inset[0].Origin.Y - plain[0].Origin.Y + 13) < .001,
+                "Mixed-script and wrapped Latin placements keep their existing inset policy.");
+        }
+    }
+
     public static void PptxWrappedVerticalLatinKeepsVisibleWordsTogetherAndPreservesBreakSpaces()
     {
         string[] columns = ["Alpha Bravo ", "Charlie ", "Delta Echo ", "Foxtrot Golf ", "Hotel India ", "Juliet Kilo ", "Lima"];
@@ -479,7 +522,7 @@ internal static class PptxTypographyTests
         return RenderVerticalTextProbe(orientation, insets ? 2540000 : 1905000, insets ? 2540000 : 3302000, insetAttributes, runs);
     }
 
-    private static PdfPage RenderVerticalTextProbe(string orientation, int width, int height, string bodyAttributes, string runs)
+    private static PdfPage RenderVerticalTextProbe(string orientation, int width, int height, string bodyAttributes, string runs, int x = 152400)
     {
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
         {
@@ -496,7 +539,7 @@ internal static class PptxTypographyTests
                 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
                   <p:cSld><p:spTree><p:sp>
                     <p:spPr>
-                      <a:xfrm><a:off x="152400" y="1905000"/><a:ext cx="{{width}}" cy="{{height}}"/></a:xfrm>
+                      <a:xfrm><a:off x="{{x}}" y="1905000"/><a:ext cx="{{width}}" cy="{{height}}"/></a:xfrm>
                       <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
                     </p:spPr>
                     <p:txBody>

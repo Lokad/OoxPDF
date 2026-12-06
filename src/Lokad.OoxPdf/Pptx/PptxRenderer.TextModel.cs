@@ -287,8 +287,7 @@ internal sealed partial class PptxRenderer
         // Vertical text wraps and centers against the top/bottom insets: the flow column
         // spans the shape height, so Office measures it with the vertical insets (six Office
         // renders agree on tokens and centering). Tables keep Left/Right (unobserved).
-        double columnInsetStart = orientation == PptxTextOrientation.Vertical ? insets.Top : insets.Left;
-        double columnInsetEnd = orientation == PptxTextOrientation.Vertical ? insets.Bottom : insets.Right;
+        var (columnInsetStart, columnInsetEnd, _) = ReadShapeTextFlowInsets(insets, orientation);
         double horizontalRoom = flowWidth - columnInsetStart - columnInsetEnd;
         double verticalRoom = flowHeight - insets.Top - insets.Bottom;
         double textX = flowX + columnInsetStart;
@@ -616,6 +615,12 @@ internal sealed partial class PptxRenderer
             bodyProperties.ColumnCount == 1 &&
             Math.Abs(textRotationDegrees) < PptxTextMetricRules.CoordinateTolerance;
     }
+
+    private static (double LineStart, double LineEnd, double StackStart) ReadShapeTextFlowInsets(
+        TextInsets insets, PptxTextOrientation orientation) =>
+        orientation == PptxTextOrientation.Vertical
+            ? (insets.Top, insets.Bottom, insets.Right)
+            : (insets.Left, insets.Right, insets.Top);
 
     private static (double X, double YTop, double Width, double Height) ResolveTextFlowRectangle(
         double x, double yTop, double width, double height, double centerYFromTop, double orientationRotation,

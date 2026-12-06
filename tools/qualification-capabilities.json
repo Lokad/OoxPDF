@@ -19293,6 +19293,10 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "pptx-typography-oracle-portability": [
+    "PptxFittingStackedWordArtKeepsUprightGlyphsAtTheAuthoredEdge",
+    "PptxFittingMongolianLatinTextStartsAtItsLeftAndTopInsets",
+    "PptxWrappedVerticalLatinKeepsVisibleWordsTogetherAndPreservesBreakSpaces",
+    "PptxFittingEastAsianLatinUsesPhysicalVerticalInsets",
     "PptxPortableManualBreakKeepsUnicodeAndCoalescedGlyphContent",
     "PptxPortableTrailingEmphasisKeepsItsLineEndGlyphOperation",
     "PptxTextOfficeTrailingEmphasisRunOwnsLineEndGlyphOperation",
