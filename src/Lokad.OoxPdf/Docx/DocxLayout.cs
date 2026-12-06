@@ -1698,13 +1698,15 @@ internal sealed partial class DocxLayoutEngine
             CommentRanges.Count: 0, InlineReferences.Count: 0, BookmarkAnchors.Count: 0, Hyperlinks.Count: 0, FieldReferences.Count: 0,
             Revisions.Count: 0, RevisionRanges.Count: 0, HasDeletedParagraphMark: false, HasStyleSeparator: false,
             PageBreakBefore: false, Shading: null, ListLabel: null } &&
-            paragraph.Runs is [var breakRun, ..] && breakRun.Text.StartsWith('\n') &&
             paragraph.Runs.All(run => !run.EffectiveProperties.Hidden) &&
             paragraph.EffectiveProperties.KeepRules.KeepLines != true && elementIndex > keepChainEndIndex &&
             elementIndex > 0 && document.BodyElements[elementIndex - 1] is DocxTableElement { Table.HasFloatingPosition: true } &&
             currentItems.LastOrDefault() is DocxTableRowLayout precedingRow &&
             precedingRow.Table.SourceBlockIndex == elementIndex - 1 &&
             page.ColumnFrames.Count == 1 && precedingRow.Table.ResolvedTableWidth < width &&
+            (paragraph.LeadingTableClearance.SourceLength != 2 ||
+                x + width - (precedingRow.Table.TableX + precedingRow.Table.ResolvedTableWidth) >=
+                    (paragraph.LeadingTableClearance.RightFromTable + defaultTabStopPoints) * paragraphSpacingScale) &&
             ResolveBodyWrapBands() is null;
 
         bool CanOmitPositionedTableClearSectionCarrier(DocxParagraph paragraph, int elementIndex)
@@ -2546,12 +2548,21 @@ internal sealed partial class DocxLayoutEngine
                 }
             }
 
-            // The fallback has already consumed the positioned table's
-            // vertical space. Its directly adjacent clearance starts beside
-            // that table in Word. Keep the continuation or empty mark.
-            bool tableClearanceConsumed = paragraph.HasLeadingClearAllBreak && HasAdjacentTableClearance(paragraph, elementIndex);
+            // The fallback already reserved the table's height. The directly
+            // adjacent clear-all break can use the slot beside it. Keep every
+            // subsequent break and the terminal paragraph mark.
+            int consumedTableClearance = paragraph.LeadingTableClearance.SourceLength;
+            bool beginsWithClearance = consumedTableClearance switch
+            {
+                1 => paragraph.Runs is [var first, ..] && first.Text.StartsWith('\n'),
+                2 => paragraph.Runs is [var first, ..] && (first.Text.StartsWith("\t\n", StringComparison.Ordinal) ||
+                    first.Text == "\t" && paragraph.Runs is [_, var next, ..] && next.Text.StartsWith('\n')),
+                _ => false
+            };
+            if (!beginsWithClearance || !HasAdjacentTableClearance(paragraph, elementIndex))
+                consumedTableClearance = 0;
             DocxPageNumber wrappedPage = CurrentPageNumber();
-            IReadOnlyList<DocxTextSpan> textSpans = textMeasurer is null || tableClearanceConsumed && paragraph.Runs is [{ Text: "\n" }]
+            IReadOnlyList<DocxTextSpan> textSpans = textMeasurer is null || consumedTableClearance == 1 && paragraph.Runs is [{ Text: "\n" }]
                 ? [] : CreateTextSpans(paragraph.Runs, wrappedPage, null);
             DocxMidLinePlan? midLinePlan = null;
             if (textMeasurer is not null && textSpans.Count > 0)
@@ -2559,7 +2570,7 @@ internal sealed partial class DocxLayoutEngine
                 var (textStartOffset, labelStartOffset) = ResolveParagraphFirstLineOffsets(paragraph, paragraphFontSize,
                     textMeasurer, paragraphSpacingScale, defaultTabStopPoints, alignBodyListMarker: true);
                 double continuationTextStartOffset = GetParagraphTextStartOffset(paragraph, paragraphSpacingScale);
-                if (tableClearanceConsumed) textStartOffset = continuationTextStartOffset;
+                if (consumedTableClearance != 0) textStartOffset = continuationTextStartOffset;
                 double rightInset = GetParagraphRightInset(paragraph, paragraphSpacingScale);
                 double paragraphWidth = Math.Max(1d, width - textStartOffset - rightInset);
                 DocxBodySideFrame FullFrame() => new(x, width, 0d, null);
@@ -2574,7 +2585,7 @@ internal sealed partial class DocxLayoutEngine
                     paragraphFontSize, textMeasurer, paragraphTabs, defaultParagraphTab,
                     ShouldAllowCharacterLevelWordWrap(paragraph), CurrentPageNumber(), cancellationToken,
                     inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, paragraphSpacingScale),
-                    sourceStartOffset: tableClearanceConsumed ? 1 : 0, sourceParagraph: paragraph, firstLineTabStops: firstLineTabs,
+                    sourceStartOffset: consumedTableClearance, sourceParagraph: paragraph, firstLineTabStops: firstLineTabs,
                     allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15,
                     wrapDefaultTabsAtEdge: ResolveBodyWrapBands() is null).ToArray();
                 DocxMidLineMath? inlineMath = TryGetSinglePreparedMath(paragraph, mathEquations, out var preparedMath) &&

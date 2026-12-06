@@ -339,8 +339,8 @@ internal sealed partial class DocxReader
                 };
             if (section.Revisions.Count == 0 && carrier?.Parent?.Name == WordprocessingNamespace + "body" &&
                 paragraphProperties.Elements().FirstOrDefault() == sectionProperties && !sectionProperties.ElementsAfterSelf().Any() &&
-                HasPositionedTableBeforeClearCarrier(carrier) &&
-                HasSingleLeadingClearAllBreak(carrier, paragraphProperties, cancellationToken, allowTrailingText: false))
+                ReadAdjacentTextRelativeTablePosition(carrier) is not null &&
+                ReadLeadingClearAllBreakLength(carrier, paragraphProperties, cancellationToken, allowTrailingText: false) == 1)
                 section = section with { HasClearOnlyParagraphCarrier = true };
             elements.Add(section);
             numberingCounters.RestartSection(numbering.SectionRestartGroups, cancellationToken);
@@ -356,11 +356,11 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static bool HasPositionedTableBeforeClearCarrier(XElement carrier)
+    private static XElement? ReadAdjacentTextRelativeTablePosition(XElement carrier)
     {
         XNamespace w = WordprocessingNamespace;
         XElement? preceding = AdjacentSourceElement(carrier, previous: true);
-        if (preceding?.Name != w + "tbl") return false;
+        if (preceding?.Name != w + "tbl") return null;
         XElement? properties = preceding.Element(w + "tblPr");
         XElement? position = properties?.Element(w + "tblpPr");
         // An adjacent text-relative table at its carrier, without a vertical
@@ -371,7 +371,7 @@ internal sealed partial class DocxReader
             ReadToken(position, "tblpY") is (null or "0" or "1") &&
             ReadToken(position, "topFromText") is (null or "0") &&
             ReadToken(position, "bottomFromText") is (null or "0") &&
-            HasEffectiveTablePositionForFlowWarning(properties);
+            HasEffectiveTablePositionForFlowWarning(properties) ? position : null;
     }
 
     private static DocxFloatingDrawing? ReadLegacyPictureFrame(XElement source, DocxParagraph paragraph, out XElement? inline)

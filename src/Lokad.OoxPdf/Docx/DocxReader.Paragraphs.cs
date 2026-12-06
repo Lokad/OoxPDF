@@ -436,6 +436,28 @@ internal sealed partial class DocxReader
             commentRanges.Count == 0 && bookmarkAnchors.Count == 0)
             inlineItems = [footprint];
 
+        (int SourceLength, double RightFromTable) leadingTableClearance = default;
+        if (paragraphProperties?.Element(WordprocessingNamespace + "sectPr") is null &&
+            runs is [{ EffectiveProperties.Hidden: false } first, ..])
+        {
+            if (first.Text.StartsWith('\n'))
+                leadingTableClearance.SourceLength = ReadLeadingClearAllBreakLength(paragraph, paragraphProperties, cancellationToken);
+            else if (!isContinuationFragment && !continuesAfterBreak && first.Text.StartsWith('\t') &&
+                resolvedParagraph.TabStops.Count == 0 &&
+                paragraph.Parent?.Name == WordprocessingNamespace + "body" &&
+                ReadAdjacentTextRelativeTablePosition(paragraph) is { } position &&
+                ReadToken(position, "horzAnchor") is (null or "text" or "margin") &&
+                ReadToken(position, "tblpX") is (null or "0" or "1") &&
+                ReadToken(position, "tblpXSpec") is (null or "left"))
+            {
+                var rightFromText = position.Attribute(WordprocessingNamespace + "rightFromText");
+                double? rightFromTable = rightFromText is null ? 0d : ReadTwipsAttribute(position, rightFromText.Name);
+                if (rightFromTable is >= 0d)
+                    leadingTableClearance = (ReadLeadingClearAllBreakLength(paragraph, paragraphProperties, cancellationToken,
+                        allowTabPrefix: true), rightFromTable.Value);
+            }
+        }
+
         var result = new DocxParagraph(
             runs,
             images,
@@ -489,9 +511,7 @@ internal sealed partial class DocxReader
             HasStyleSeparator = !isContinuationFragment && !continuesAfterBreak &&
                 ReadOnOff(paragraphMarkRunProperties?.Element(WordprocessingNamespace + "vanish")) == true &&
                 ReadOnOff(paragraphMarkRunProperties?.Element(WordprocessingNamespace + "specVanish")) == true,
-            HasLeadingClearAllBreak = paragraphProperties?.Element(WordprocessingNamespace + "sectPr") is null &&
-                runs is [{ EffectiveProperties.Hidden: false } first, ..] && first.Text.StartsWith('\n') &&
-                HasSingleLeadingClearAllBreak(paragraph, paragraphProperties, cancellationToken),
+            LeadingTableClearance = leadingTableClearance,
             DeletedText = deletedText.ToString(),
             ParagraphMarkFontSize = paragraphMarkRun.SelectedFontSize ?? DocxDefaults.UnstyledRunFontSizePoints,
             ParagraphMarkRun = retainedMark
@@ -2728,27 +2748,36 @@ internal sealed partial class DocxReader
         return false;
     }
 
-    private static bool HasSingleLeadingClearAllBreak(XElement paragraph, XElement? properties, CancellationToken cancellationToken,
-        bool allowTrailingText = true)
+    private static int ReadLeadingClearAllBreakLength(XElement paragraph, XElement? properties, CancellationToken cancellationToken,
+        bool allowTrailingText = true, bool allowTabPrefix = false)
     {
         XNamespace w = WordprocessingNamespace;
         bool foundBreak = false;
+        int prefixLength = 0;
         foreach (XElement run in paragraph.Elements())
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (run == properties) continue;
-            if (run.Name != w + "r") return false;
+            if (run.Name != w + "r") return 0;
             foreach (XElement child in run.Elements())
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (child.Name == w + "rPr") continue;
+                if (prefixLength == 0 && allowTabPrefix && child.Name == w + "tab" &&
+                    !child.HasAttributes && !child.Nodes().Any())
+                {
+                    prefixLength = 1;
+                    continue;
+                }
                 if (foundBreak && allowTrailingText && child.Name == w + "t") continue;
-                if (foundBreak || child.Name != w + "br" || !DocxSourceXml.IsTextWrappingBreak(child) ||
-                    OoxXml.TrimXmlToken((string?)child.Attribute(w + "clear")) != "all") return false;
+                if (child.Name != w + "br" || !DocxSourceXml.IsTextWrappingBreak(child) ||
+                    OoxXml.TrimXmlToken((string?)child.Attribute(w + "clear")) != "all" ||
+                    foundBreak && prefixLength == 1) return 0;
+                if (!foundBreak) prefixLength++;
                 foundBreak = true;
             }
         }
-        return foundBreak;
+        return foundBreak ? prefixLength : 0;
     }
 
     private static string ReadRunTextChild(XElement child, bool includeInstructionText = false)

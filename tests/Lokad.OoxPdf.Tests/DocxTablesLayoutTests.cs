@@ -1854,6 +1854,30 @@ internal static class DocxTablesLayoutTests
                 "The already consumed positioned-table fallback must cost exactly one less clear-only line.");
             TestAssert.Equal(inline.Following, ordinaryBreak.Following);
 
+            // The tab belongs to the slot beside the positioned table. Its
+            // first clear has already been paid for by the flow fallback.
+            for (int clearCount = 1; clearCount <= 2; clearCount++)
+            {
+                var tabClear = Layout(mode, positioned: true, count: clearCount, leadingTab: true);
+                var noFloat = Layout(mode, positioned: false, count: clearCount, leadingTab: true);
+                TestAssert.Equal(clearCount, tabClear.BreakLines.Length);
+                TestAssert.Equal(clearCount + 1, noFloat.BreakLines.Length);
+                TestAssert.Equal(16d, tabClear.Following - noFloat.Following);
+                TestAssert.Equal("", tabClear.BreakLines[^1].Text);
+            }
+            var packedContinuation = Layout(mode, positioned: true, count: 2, leadingTab: true, packed: true, text: "GREETING");
+            TestAssert.Equal(2, packedContinuation.BreakLines.Length);
+            TestAssert.Equal("GREETING", packedContinuation.BreakLines[^1].Text);
+            TestAssert.Equal(3, packedContinuation.BreakLines[^1].Segments.Single().SourceTextOffsetInRun);
+            var visiblePrefix = Layout(mode, positioned: true, count: 2, leadingTab: true, leadingText: "KEEP");
+            TestAssert.Equal(3, visiblePrefix.BreakLines.Length);
+            TestAssert.True(visiblePrefix.BreakLines[0].Text.Contains("KEEP", StringComparison.Ordinal),
+                "A painted prefix still needs its own line.");
+            TestAssert.Equal(3, Layout(mode, positioned: true, count: 2, leadingTab: true, spacer: true).BreakLines.Length);
+            TestAssert.Equal(3, Layout(mode, positioned: true, count: 2, leadingTab: true, tableOffset: 240).BreakLines.Length);
+            TestAssert.Equal(3, Layout(mode, positioned: true, count: 2, leadingTab: true, tableGap: 8000).BreakLines.Length);
+            TestAssert.Equal(3, Layout(mode, positioned: true, count: 2, leadingTab: true, clear: false).BreakLines.Length);
+
             foreach (string text in new[] { "GREETING", "   " })
             {
                 var opening = Layout(mode, positioned: true, text: text);
@@ -1877,7 +1901,8 @@ internal static class DocxTablesLayoutTests
         }
 
         (DocxTextLineLayout[] BreakLines, double Following) Layout(OoxPdfDocxMarkupMode mode, bool positioned, bool clear = true, bool spacer = false,
-            int count = 1, string? text = null, bool trailingClear = false)
+            int count = 1, string? text = null, bool trailingClear = false, bool leadingTab = false,
+            bool packed = false, string? leadingText = null, int tableOffset = 1, int tableGap = 0)
         {
             const int tableWidth = 4820;
             var table = WordNestedTablePaginationProbeTable([tableWidth],
@@ -1887,7 +1912,7 @@ internal static class DocxTablesLayoutTests
             ]);
             if (positioned)
                 table.Element(w + "tblPr")!.AddFirst(new XElement(w + "tblpPr", new XAttribute(w + "vertAnchor", "text"),
-                    new XAttribute(w + "tblpY", 1)));
+                    new XAttribute(w + "tblpY", tableOffset), new XAttribute(w + "rightFromText", tableGap)));
 
             var paragraph = WordNestedTablePaginationProbeParagraph(null, 320);
             XElement properties = paragraph.Element(w + "pPr")!;
@@ -1895,12 +1920,23 @@ internal static class DocxTablesLayoutTests
             XElement spacing = properties.Element(w + "spacing")!;
             spacing.SetAttributeValue(w + "before", 80);
             spacing.SetAttributeValue(w + "after", 120);
+            var run = new XElement(w + "r");
+            if (leadingText is not null) run.Add(new XElement(w + "t", leadingText));
+            if (leadingTab) run.Add(new XElement(w + "tab"));
+            if (run.HasElements) paragraph.Add(run);
             for (int i = 0; i < count; i++)
-                paragraph.Add(new XElement(w + "r", new XElement(w + "br", new XAttribute(w + "type", "textWrapping"),
-                    clear ? new XAttribute(w + "clear", "all") : null)));
+            {
+                if (!packed)
+                {
+                    run = new XElement(w + "r");
+                    paragraph.Add(run);
+                }
+                run.Add(new XElement(w + "br", new XAttribute(w + "type", "textWrapping"),
+                    clear ? new XAttribute(w + "clear", "all") : null));
+            }
             if (text is not null)
             {
-                var run = paragraph.Element(w + "r")!;
+                run = paragraph.Element(w + "r")!;
                 var content = new XElement(w + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), text);
                 if (trailingClear) run.AddFirst(content);
                 else run.Add(content);
