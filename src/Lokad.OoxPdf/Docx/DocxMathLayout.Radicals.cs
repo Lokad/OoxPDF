@@ -71,7 +71,7 @@ internal static partial class DocxMathLayout
         if (gap < 0d || rule <= 0d || extra < 0d || !double.IsFinite(needed) ||
             !TryMeasureVerticalGlyphShape(resource, 0x221A, needed / glyphScale, glyphScale, nearest: false, token, out var shape, assemblyStorage))
         { fallback = "UnsupportedMathRadicalVariant"; return false; }
-        gap += Math.Max(0d, shape.AdvanceHeight * glyphScale - needed) / 2d;
+        gap += Math.Max(0d, shape.ConstructionAdvance * glyphScale - needed) / 2d;
         double baseline = child.AboveBaseline + gap + rule - shape.YMax * glyphScale;
         double childX = shape.AdvanceWidth * glyphScale;
         double advance = childX + child.AdvanceWidth;

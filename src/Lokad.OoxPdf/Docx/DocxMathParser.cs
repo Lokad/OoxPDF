@@ -116,6 +116,10 @@ internal static partial class DocxMathParser
             {
                 node = ReadDecoration(element, decoratedBase, readRun, cancellationToken);
             }
+            else if (name == "groupChr" && Role(element, "e") is { } groupedBase && HasOnlyRoles(element, "e"))
+            {
+                node = ReadGroupCharacter(element, groupedBase, readRun, cancellationToken);
+            }
             else if (name == "mr" && element.Parent?.Name == MathNamespace + "m" && ContentChildren(element).Any() &&
                 ContentChildren(element).All(child => child.Name == MathNamespace + "e" && nodes[child] is DocxMathRow))
             {
@@ -387,7 +391,7 @@ internal static partial class DocxMathParser
     private static bool IsSourceContainer(XElement? element) =>
         element is not null && (IsMathStoredContentContainer(element) || element.Name == WordprocessingNamespace + "hyperlink");
     private static bool IsContainer(XName name) => IsMathRow(name) || IsMathControl(name) ||
-        name.Namespace == MathNamespace && name.LocalName is "mr" or "borderBox" or "lim" or "limLow" or "limUpp" or "acc" or "bar";
+        name.Namespace == MathNamespace && name.LocalName is "mr" or "borderBox" or "lim" or "limLow" or "limUpp" or "acc" or "bar" or "groupChr";
     private static bool IsProperty(XElement element) => element.Name.Namespace == MathNamespace && element.Name.LocalName.EndsWith("Pr", StringComparison.Ordinal);
     internal static bool IsNonPrintingSourceMarker(XElement element) =>
         DocxSourceXml.IsNonPrintingMarker(element) ||

@@ -91,6 +91,12 @@ internal sealed record DocxMathDecoration(DocxMathRow Base, DocxMathDecorationKi
     public DocxTextRun? ControlText { get; init; }
     public string? ControlFontFamily { get; init; }
 }
+internal sealed record DocxMathGroupCharacter(DocxMathRow Base, int? Mark, bool Above) : DocxMathNode, IDocxMathControl
+{
+    public bool HasUnsupportedProperties { get; init; }
+    public DocxTextRun? ControlText { get; init; }
+    public string? ControlFontFamily { get; init; }
+}
 internal sealed record DocxMathLimit(DocxMathRow Base, DocxMathRow Label, bool Upper) : DocxMathNode, IDocxMathControl
 {
     public bool HasUnsupportedProperties { get; init; }

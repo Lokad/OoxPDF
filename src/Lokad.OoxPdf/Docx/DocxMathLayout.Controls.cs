@@ -88,6 +88,9 @@ internal static partial class DocxMathLayout
                 case DocxMathDecoration decoration:
                     pending.Push(decoration.Base);
                     break;
+                case DocxMathGroupCharacter groupCharacter:
+                    pending.Push(groupCharacter.Base);
+                    break;
                 case DocxMathLimit limit:
                     pending.Push(limit.Label); pending.Push(limit.Base);
                     break;

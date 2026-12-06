@@ -240,6 +240,31 @@ internal static partial class DocxMathParser
         (properties.Element(WordprocessingNamespace + "rFonts") is not null ||
          properties.Element(WordprocessingNamespace + "rStyle") is not null) ? text.FontFamily : null;
 
+    private static DocxMathGroupCharacter ReadGroupCharacter(XElement element, DocxMathRow basis,
+        Func<XElement, string, DocxTextRun> readRun, CancellationToken token)
+    {
+        bool valid = ReadPropertyOwner(element, "groupChrPr", out XElement? owner, out XElement[] children);
+        foreach (var property in children)
+        {
+            token.ThrowIfCancellationRequested();
+            valid &= property.Name == MathNamespace + "ctrlPr" ? HasKnownControl(property) :
+                HasKnownValueProperty(property) && property.Name.LocalName is "chr" or "pos" or "vertJc";
+        }
+        XElement argument = element.Element(MathNamespace + "e")!;
+        valid &= argument.Attributes().All(a => a.IsNamespaceDeclaration) && HasOnlyWhitespaceText(argument);
+        string? value = ReadCharacter(owner, "chr");
+        int? mark = value is not null && Rune.TryGetRuneAt(value, 0, out var rune) &&
+            rune.Utf16SequenceLength == value.Length ? rune.Value : null;
+        string? position = PropertyValue(owner, "pos"), alignment = PropertyValue(owner, "vertJc");
+        bool above = position == "top";
+        valid &= above ? alignment == "bot" && mark is 0x23DC or 0x23DE :
+            position == "bot" && alignment == "top" && mark is 0x23DD or 0x23DF;
+        var control = owner?.Element(MathNamespace + "ctrlPr");
+        DocxTextRun? text = control is null ? null : readRun(control, string.Empty);
+        return new(basis, mark, above)
+        { HasUnsupportedProperties = !valid, ControlText = text, ControlFontFamily = text is null ? null : ControlFontFamily(control, text) };
+    }
+
     private static DocxMathDelimiter ReadDelimiter(XElement element, IReadOnlyList<DocxMathRow> arguments,
         Func<XElement, string, DocxTextRun> readRun, CancellationToken token)
     {

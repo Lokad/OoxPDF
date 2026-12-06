@@ -52,6 +52,7 @@ internal static partial class DocxMathLayout
         DocxMathFraction { TypeValue: "skw" } => [0x2044],
         DocxMathNary { Character: { Length: > 0 } character } => [Rune.GetRuneAt(character, 0).Value],
         DocxMathDecoration { Mark: { } mark } => [mark],
+        DocxMathGroupCharacter { Mark: { } mark } => [mark],
         DocxMathDelimiter delimiter => (delimiter.BeginCharacter + delimiter.EndCharacter +
             (delimiter.Arguments.Count > 1 ? delimiter.SeparatorCharacter : string.Empty)).EnumerateRunes()
             .Select(rune => rune.Value).Distinct().ToArray(),
@@ -157,7 +158,7 @@ internal static partial class DocxMathLayout
             if (resource is null || font is null) return false;
             token.ThrowIfCancellationRequested();
             int point = Rune.GetRuneAt(character, 0).Value;
-            VerticalGlyphShape? shape;
+            MathGlyphShape? shape;
             bool measured = delimiter.GrowValue == false
                 ? TryMeasureFixedGlyphShape(resource, font.MapCodePoint(point), 0d, point, out shape)
                 : TryMeasureVerticalGlyphShape(resource, point, height / scale, scale, nearest: true, token, out shape, assemblyStorage);

@@ -137,6 +137,11 @@ internal static partial class DocxMathLayout
             if (startingLevel != 0 || !AddRow(decoration.Base, 0, false)) { runs = []; return false; }
             controlOwner = decoration;
         }
+        else if (GetGroupCharacter(equation) is { } groupCharacter)
+        {
+            if (startingLevel != 0 || !AddRow(groupCharacter.Base, 0, false)) { runs = []; return false; }
+            controlOwner = groupCharacter;
+        }
         else if (GetSupportedBorderBox(GetSingleSupportedChild(equation)) is { } border)
         {
             if (startingLevel != 0 || !IsLiteralOrSimpleRightScriptRow(border.Base, token) ||
@@ -339,6 +344,9 @@ internal static partial class DocxMathLayout
         if (GetDecoration(equation) is { } decoration)
             return TryMeasureDecoration(equation, decoration, resolveFont, token, out box, out fallback,
                 resolveControlFont, resolveControlMetrics, startingLevel);
+        if (GetGroupCharacter(equation) is { } groupCharacter)
+            return TryMeasureGroupCharacter(equation, groupCharacter, resolveFont, token, out box, out fallback,
+                resolveControlFont, assemblyStorage, startingLevel);
         if (GetSupportedBorderBox(GetSingleSupportedChild(equation)) is { } border)
             return TryMeasureBorderBox(equation, border, resolveFont, token, out box, out fallback, resolveControlFont,
                 resolveControlMetrics, assemblyStorage);

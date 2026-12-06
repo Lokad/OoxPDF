@@ -281,7 +281,7 @@ internal sealed partial class DocxRenderer
             HashSet<(ushort Glyph, int Unicode)>? Aliases)>();
         var runKeys = new Dictionary<DocxMathRun, (string StableId, int FaceIndex)>();
         var controlFaces = new Dictionary<OpenTypeFont, (Dictionary<ushort, int> Glyphs, Dictionary<ushort, int> Operators,
-            Dictionary<ushort, int> AssemblyParts, HashSet<int> Characters)>(ReferenceEqualityComparer.Instance);
+            Dictionary<ushort, int> AssemblyParts, HashSet<(int Point, bool Horizontal)> Characters)>(ReferenceEqualityComparer.Instance);
         var controlKeys = new Dictionary<IDocxMathControl, (string StableId, int FaceIndex)>(ReferenceEqualityComparer.Instance);
         var unavailableControlFaces = new HashSet<OpenTypeFont>(ReferenceEqualityComparer.Instance);
         var staticSources = DocxBlockTraversal.EnumerateStaticStorySources(document, token).ToArray();
@@ -429,7 +429,7 @@ internal sealed partial class DocxRenderer
                             { controlGroup = (controlFont, new Dictionary<ushort, int>(), null); groups.Add(controlKey, controlGroup); }
                             if (!controlFaces.TryGetValue(controlFont, out var face))
                             {
-                                face = (controlGroup.Glyphs, new Dictionary<ushort, int>(), new Dictionary<ushort, int>(), new HashSet<int>());
+                                face = (controlGroup.Glyphs, new Dictionary<ushort, int>(), new Dictionary<ushort, int>(), []);
                                 controlFaces.Add(controlFont, face);
                             }
                             foreach (int point in controlPoints)
@@ -444,19 +444,23 @@ internal sealed partial class DocxRenderer
                                     // A later growing control adds its own variants.
                                     continue;
                                 }
-                                if (face.Characters.Contains(point)) continue;
+                                bool horizontal = control is DocxMathGroupCharacter;
+                                if (face.Characters.Contains((point, horizontal))) continue;
                                 ushort glyph = controlFont.MapCodePoint(point);
-                                double height = 0d;
+                                double extent = 0d;
                                 bool found = false;
-                                while (controlFont.TryGetMathVerticalVariant(glyph, height, token, out var variant))
+                                while (horizontal ? controlFont.TryGetMathHorizontalVariant(glyph, extent, token, out var variant) :
+                                    controlFont.TryGetMathVerticalVariant(glyph, extent, token, out variant))
                                 {
                                     found = true;
                                     if (!TryRegisterOperatorGlyph(face.Operators, variant.Glyph, point))
                                         unavailableControlFaces.Add(controlFont);
-                                    height = variant.Advance + 1d;
+                                    extent = variant.Advance + 1d;
                                 }
-                                if (control is DocxMathRadical or DocxMathDelimiter &&
-                                    controlFont.TryGetMathVerticalAssembly(glyph, token, out var assembly) && assembly is not null)
+                                OpenTypeMathGlyphAssembly? assembly = null;
+                                bool assembled = horizontal ? controlFont.TryGetMathHorizontalAssembly(glyph, token, out assembly) :
+                                    (control is DocxMathRadical or DocxMathDelimiter) && controlFont.TryGetMathVerticalAssembly(glyph, token, out assembly);
+                                if (assembled && assembly is not null)
                                 {
                                     foreach (var part in assembly.Parts)
                                     {
@@ -469,7 +473,7 @@ internal sealed partial class DocxRenderer
                                     }
                                 }
                                 if (!found) return false;
-                                face.Characters.Add(point);
+                                face.Characters.Add((point, horizontal));
                             }
                         }
                         controlKeys.Add(control, controlKey);

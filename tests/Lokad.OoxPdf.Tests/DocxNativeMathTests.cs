@@ -9,6 +9,76 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxNativeMathTests
 {
+    public static void DocxNativeHorizontalGroupCharactersKeepLiteralInkAndOneLogicalMark()
+    {
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true),
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var groups = new[] { ("a+b+c+d", '⏞', true), ("a+b+c+d", '⏟', false), ("x+y+z", '⏜', true), ("x+y+z", '⏝', false) };
+        foreach (bool mismatched in new[] { false, true })
+        {
+            var source = DocxInlineCompositionTests.ReadMutation("docx-omml-fraction-after", OoxPdfDocxMarkupMode.Final, false, false,
+                (xml, w, m) =>
+                {
+                    XElement Run(string text) => new(m + "r", new XElement(w + "rPr",
+                        new XElement(w + "sz", new XAttribute(w + "val", "24"))), new XElement(m + "t", text));
+                    XElement Value(string property, string value) => new(m + property, new XAttribute(m + "val", value));
+                    var row = groups.Select((g, index) => new XElement(m + "groupChr", new XElement(m + "groupChrPr",
+                        Value("chr", g.Item2.ToString()), Value("pos", g.Item3 ? "top" : "bot"),
+                        Value("vertJc", g.Item3 && !(mismatched && index == 0) ? "bot" : "top")),
+                        new XElement(m + "e", Run(g.Item1))));
+                    xml.Descendants(m + "oMath").Single().ReplaceNodes(row.SelectMany(g => new[] { g, Run(" ") }));
+                });
+            var equation = source.Paragraphs.SelectMany(p => p.Equations).Single();
+            TestAssert.Equal(!mismatched, DocxMathLayout.TryGetRuns(equation, default, out var runs));
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var page = renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single();
+            if (mismatched)
+            {
+                TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_UNSUPPORTED_EQUATION") &&
+                    page.Fonts.All(f => !f.ResourceName.StartsWith("Eq", StringComparison.Ordinal)),
+                    "A group with mismatched placement and alignment keeps the complete fallback.");
+                continue;
+            }
+            TestAssert.Equal(4, runs.SelectMany(run => run.ControlOwners).OfType<DocxMathGroupCharacter>().Count());
+            TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_EQUATION") &&
+                diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"), "The four horizontal controls paint as one row.");
+            var program = OpenTypeFont.Load(page.Fonts.Single(f => f.ResourceName.StartsWith("Eq", StringComparison.Ordinal))
+                .Font.FontProgramBytes.ToArray());
+            var actual = new List<(double Left, double Right, double Bottom, double Top, double Size)>();
+            var logical = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: true,
+                fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal), glyphPaint: glyph =>
+                {
+                    if (char.IsWhiteSpace(char.ConvertFromUtf32(glyph.Unicode), 0)) return 0d;
+                    TestAssert.True(program.TryGetGlyphBounds(glyph.Cid, out var ink) && ink.XMin < ink.XMax && ink.YMin < ink.YMax,
+                        "A physical part must use a real embedded outline.");
+                    double scale = glyph.Size / program.UnitsPerEm;
+                    actual.Add((glyph.Matrix.M31 + ink.XMin * scale, glyph.Matrix.M31 + ink.XMax * scale,
+                        glyph.Matrix.M32 + ink.YMin * scale, glyph.Matrix.M32 + ink.YMax * scale, glyph.Size));
+                    return 0d;
+                }).ToArray();
+            string expected = string.Concat(groups.Select(g => g.Item1 + g.Item2));
+            TestAssert.Equal(expected, string.Concat(logical.Select(g => g.Text).Where(text => !string.IsNullOrWhiteSpace(text)))
+                .Normalize(NormalizationForm.FormKC));
+            var bases = actual.Where(g => g.Size == 12d).ToArray();
+            TestAssert.Equal(24, bases.Length);
+            int offset = 0;
+            foreach (var (operand, mark, above) in groups)
+            {
+                var span = bases.AsSpan(offset, operand.Length).ToArray();
+                offset += operand.Length;
+                double start = (span[0].Left + span[0].Right) / 2d;
+                double end = (span[^1].Left + span[^1].Right) / 2d;
+                var parts = actual.Where(g => g.Size < 12d && g.Right >= start && g.Left <= end).ToArray();
+                TestAssert.True(parts.Length > 2 && parts.Min(g => g.Left) < start && parts.Max(g => g.Right) > end,
+                    "The mark assembly spans the first and last operand glyphs.");
+                TestAssert.True(above ? parts.Min(g => g.Bottom) > span.Max(g => g.Top) :
+                    parts.Max(g => g.Top) < span.Min(g => g.Bottom), "The full mark ink remains on its authored side.");
+                string actualText = $"/ActualText <FEFF{(int)mark:X4}>";
+                TestAssert.Equal(1, System.Text.RegularExpressions.Regex.Matches(page.Content, actualText).Count);
+            }
+        }
+    }
+
     public static void DocxNativeDirectAccentsAndBarsKeepBaseStyleAndMarkMeaning()
     {
         const string marks = "\u0307\u0308\u20DB\u0302\u030C\u0303\u0306\u0301\u0300\u0305\u033F\u20D7";
