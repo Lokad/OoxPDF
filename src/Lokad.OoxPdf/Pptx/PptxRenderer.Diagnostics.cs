@@ -9,8 +9,7 @@ namespace Lokad.OoxPdf.Pptx;
 internal sealed partial class PptxRenderer
 {
     private static void EmitUnsupportedFeatureDiagnostics(PptxSceneSlide sceneSlide, XDocument slideXml, string partName, int slideIndex, Action<OoxPdfDiagnostic>? diagnosticSink, HashSet<string> warnedParts,
-        IReadOnlyDictionary<PptxTextSpanMemoKey, IReadOnlyList<PptxPositionedTextSpan>>? textSpanMemo,
-        PptxSceneBackground selectedBackground)
+        IReadOnlyDictionary<PptxTextSpanMemoKey, IReadOnlyList<PptxPositionedTextSpan>>? textSpanMemo)
     {
         if (diagnosticSink is null)
         {
@@ -107,6 +106,7 @@ internal sealed partial class PptxRenderer
             Emit("PPTX_UNSUPPORTED_GRAPHIC_FRAME", "graphic frame");
         }
 
+        bool hasPictureBackground = sceneSlide.BackgroundCandidates().Any(candidate => candidate.Background.HasStretchPicture);
         foreach (var source in EnumerateScenePaintSources(sceneSlide))
             EmitNodeDiagnostics(source.Nodes, source.ColorMap, source.RenderPlaceholders, source.PartName ?? partName);
 
@@ -156,7 +156,7 @@ internal sealed partial class PptxRenderer
                 orientation = orientation || HasUnsupportedSceneTextOrientation(node);
                 overflow = overflow || HasUnsupportedSceneTextVerticalOverflow(node, colorMap, renderPlaceholders, textSpanMemo);
                 pictureFill = pictureFill || HasUnsupportedShapePictureFill(shape) ||
-                    shape is { UsesSlideBackgroundFill: true } && selectedBackground.HasStretchPicture;
+                    shape is { UsesSlideBackgroundFill: true } && hasPictureBackground;
                 if ((!gradient || !pictureFill) && node.Chart is { } chart)
                 {
                     foreach (PptxSceneChartShapeStyle style in EnumerateChartShapeStyles(chart))
