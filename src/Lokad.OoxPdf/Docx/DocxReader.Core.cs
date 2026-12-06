@@ -631,6 +631,8 @@ internal sealed partial class DocxReader
             Revisions = RevisionList(revision),
             TextBoxBodyElements = headerRectangle is null ? textBoxBodyElements : [],
             UsesTextBoxShapeAutoFit = UsesTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties, inline: false),
+            HasFixedTextBoxFlowClip = wrapKind == DocxFloatingWrapKind.None &&
+                HasFixedTextBoxFlowClip(textBoxContent, textBoxBodyProperties),
             IsPageHeaderWrapRectangle = headerRectangle is not null,
             IsBodyWrapRectangle = bodyRectangle is not null && !fixedBodyRectangle,
             IsFixedBodyWrapRectangle = bodyRectangle is not null && fixedBodyRectangle,
@@ -758,23 +760,39 @@ internal sealed partial class DocxReader
             bodyProperties.Element(DrawingNamespace + "spAutoFit") is null ||
             bodyProperties.Element(DrawingNamespace + "noAutofit") is not null ||
             bodyProperties.Element(DrawingNamespace + "normAutofit") is not null ||
-            AttributeToken("vert") is not (null or "horz") ||
-            AttributeToken("wrap") is not (null or "square") || AttributeToken("numCol") is not (null or "1"))
+            !HasPlainTextBoxFlow(shape, bodyProperties))
             return false;
 
         string? preset = OoxXml.ReadDrawingShapePreset(shape);
-        string? anchor = AttributeToken("anchor");
-        if (inline
-            ? preset is not ("rect" or "roundRect") || anchor is not (null or "t" or "ctr") ||
-                OoxXml.ParseOptionalBool(bodyProperties, "anchorCtr")
-            : preset != "rect" || anchor is not (null or "t"))
-            return false;
+        string? anchor = OoxXml.TrimXmlToken((string?)bodyProperties.Attribute("anchor"));
+        return inline
+            ? preset is ("rect" or "roundRect") && anchor is (null or "t" or "ctr") &&
+                !OoxXml.ParseOptionalBool(bodyProperties, "anchorCtr")
+            : preset == "rect" && anchor is (null or "t");
+    }
 
+    private static bool HasFixedTextBoxFlowClip(XElement? content, XElement? bodyProperties)
+    {
+        XElement? shape = ReadTextBoxShapeProperties(content);
+        return shape is not null && bodyProperties is not null && bodyProperties.Parent == shape.Parent &&
+            OoxXml.ReadDrawingShapePreset(shape) == "rect" &&
+            OoxXml.TrimXmlToken((string?)bodyProperties.Attribute("anchor")) is (null or "t") &&
+            !OoxXml.ParseOptionalBool(bodyProperties, "anchorCtr") &&
+            bodyProperties.Attribute("horzOverflow") is null && bodyProperties.Attribute("vertOverflow") is null &&
+            bodyProperties.Element(DrawingNamespace + "noAutofit") is not null &&
+            bodyProperties.Element(DrawingNamespace + "spAutoFit") is null &&
+            bodyProperties.Element(DrawingNamespace + "normAutofit") is null &&
+            HasPlainTextBoxFlow(shape, bodyProperties);
+    }
+
+    private static bool HasPlainTextBoxFlow(XElement shape, XElement bodyProperties)
+    {
         XElement? transform = shape.Element(DrawingNamespace + "xfrm");
-        return IsUnrotated(bodyProperties) && IsUnrotated(transform) &&
+        return AttributeToken("vert") is (null or "horz") && AttributeToken("wrap") is (null or "square") &&
+            AttributeToken("numCol") is (null or "1") && IsUnrotated(bodyProperties) && IsUnrotated(transform) &&
             !OoxXml.ParseOptionalBool(transform, "flipH") && !OoxXml.ParseOptionalBool(transform, "flipV");
 
-        string? AttributeToken(string name) => OoxXml.TrimXmlToken((string?)bodyProperties?.Attribute(name));
+        string? AttributeToken(string name) => OoxXml.TrimXmlToken((string?)bodyProperties.Attribute(name));
         static bool IsUnrotated(XElement? element) => element?.Attribute("rot") is null ||
             OoxXml.ReadOptionalDouble(element, "rot", double.NaN) == 0d;
     }

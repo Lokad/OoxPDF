@@ -56,6 +56,7 @@ internal sealed record DocxFloatingDrawing(
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
     public IReadOnlyList<DocxBodyElement> TextBoxBodyElements { get; init; } = [];
     public bool UsesTextBoxShapeAutoFit { get; init; }
+    public bool HasFixedTextBoxFlowClip { get; init; }
     public bool IsPageHeaderWrapRectangle { get; init; }
     public bool IsBodyWrapRectangle { get; init; }
     public bool IsFixedBodyWrapRectangle { get; init; }

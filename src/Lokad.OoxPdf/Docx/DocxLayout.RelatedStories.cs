@@ -2513,10 +2513,12 @@ internal sealed partial class DocxLayoutEngine
         DocxPageNumber? pageNumber,
         int? pageCount,
         CancellationToken cancellationToken,
-        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations)
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
+        bool hasFixedTextBoxFlowClip = false)
     {
         var layout = CreateRelatedStoryLayout(story, -1, width, textMeasurer, defaultTabStopPoints,
-            paragraphSpacingScale, pageNumber, pageCount, cancellationToken, mathEquations: mathEquations);
+            paragraphSpacingScale, pageNumber, pageCount, cancellationToken, mathEquations: mathEquations,
+            hasFixedTextBoxFlowClip: hasFixedTextBoxFlowClip);
         return textMeasurer is null && layout is { InlineImages.Count: 0, TableRows.Count: 0 } ? null : layout;
     }
 
@@ -2532,7 +2534,8 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken,
         IDocxTextMeasurer? unscaledTextMeasurer = null,
         DocxTextRun? customNoteMarker = null,
-        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null)
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
+        bool hasFixedTextBoxFlowClip = false)
     {
         double sourceStoryScale = paragraphSpacingScale;
         // RV06 anchor probe (edge-footanchor-5, Word 16.0): footnote and endnote
@@ -2649,7 +2652,8 @@ internal sealed partial class DocxLayoutEngine
                     Math.Max(1d, bodyWidth - firstInset - rightInset), Math.Max(1d, bodyWidth - nextInset - rightInset),
                     baseline, lineHeight, paragraphSpacingScale, cancellationToken, out var measured,
                     defaultTabStopPoints: defaultTabStopPoints, pageNumber: pageNumber, pageCount: pageCount,
-                    allowStaticFallback: ordinaryBoxParagraph, includeInlineTextBoxes: false))
+                    allowStaticFallback: ordinaryBoxParagraph, includeInlineTextBoxes: false,
+                    tabbedPicturePhysicalWidth: hasFixedTextBoxFlowClip ? double.PositiveInfinity : null))
                 {
                     for (int index = 0; index < measured.Count; index++)
                     {

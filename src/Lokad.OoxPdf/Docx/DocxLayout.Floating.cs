@@ -1468,7 +1468,9 @@ internal sealed partial class DocxLayoutEngine
                 pageNumber: pageNumber,
                 pageCount: pageCount,
                 cancellationToken: cancellationToken,
-                mathEquations: mathEquations);
+                mathEquations: mathEquations,
+                hasFixedTextBoxFlowClip: paragraphSpacingScale == 1d && extentHeight is > 0d &&
+                    drawing is { HasFixedTextBoxFlowClip: true, Revisions.Count: 0 });
         }
 
         DocxWrapExclusionFrame? CreateWrapExclusionFrame()

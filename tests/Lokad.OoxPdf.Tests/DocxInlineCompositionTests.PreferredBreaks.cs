@@ -351,7 +351,7 @@ internal static partial class DocxInlineCompositionTests
     {
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
-        foreach (bool body in new[] { true, false })
+        foreach (string owner in new[] { "body", "cell", "box" })
         {
             var renderer = new DocxRenderer(resolver, mode, CachedMathGeometry(mode));
             var fitting = Paint(420);
@@ -365,17 +365,20 @@ internal static partial class DocxInlineCompositionTests
             TestAssert.Equal(fittingPicture.Clip.X, widePicture.Clip.X);
             TestAssert.Equal(fittingPicture.Clip.Width, widePicture.Clip.Width);
             TestAssert.Equal(fittingPicture.Clip.Y + fittingPicture.Clip.Height, widePicture.Clip.Y + widePicture.Clip.Height);
-            TestAssert.Equal(!body, widePicture.Bounds.X + widePicture.Bounds.Width > widePicture.Clip.X + widePicture.Clip.Width);
+            TestAssert.Equal(owner != "body", widePicture.Bounds.X + widePicture.Bounds.Width > widePicture.Clip.X + widePicture.Clip.Width);
             var afterFitting = PortableRenderingTests.ReadPaintedSourceLabel(fitting, "After picture.").First().Origin;
             var afterWide = PortableRenderingTests.ReadPaintedSourceLabel(wide, "After picture.").First().Origin;
             TestAssert.Equal(afterFitting.X, afterWide.X);
             TestAssert.True(afterWide.Y < afterFitting.Y,
                 "The trailing tab moves below the full authored-width picture before the following paragraph.");
-            if (body)
+            if (owner == "body")
                 TestAssert.True(ReadPictureBounds(Paint(570)).Single().Bounds.Width < 570d,
                     "An image that would exceed the physical sheet retains the existing fallback.");
+            if (owner == "box")
+                TestAssert.True(ReadPictureBounds(Paint(480, "normAutofit")).Single().Bounds.Width < 480d,
+                    "Text autofit keeps its existing fallback.");
 
-            PdfPage Paint(int imageWidth)
+            PdfPage Paint(int imageWidth, string autofit = "noAutofit")
             {
                 var document = ReadMutation("docx-run-picture-visible", mode, false, false, (xml, w, _) =>
                 {
@@ -403,10 +406,36 @@ internal static partial class DocxInlineCompositionTests
                     }
                     paragraph.Add(PictureCellRun(w, new XElement(w + "tab")), PictureCellRun(w, drawing),
                         PictureCellRun(w, new XElement(w + "tab")), PictureCellRun(w, PictureCellText(w, " ")));
-                    if (body) MovePictureParagraphToBody(paragraph, w);
+                    if (owner == "body") MovePictureParagraphToBody(paragraph, w);
+                    if (owner == "box") MoveIntoFixedTextBox(paragraph, w, wp, a, autofit);
                 });
                 return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
             }
+        }
+
+        static void MoveIntoFixedTextBox(XElement paragraph, XNamespace w, XNamespace wp, XNamespace a, string autofit)
+        {
+            var table = paragraph.Ancestors(w + "tbl").Single();
+            var following = table.ElementsAfterSelf(w + "p").Single();
+            paragraph.Remove();
+            following.Remove();
+            XNamespace wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+            var anchor = XElement.Parse($$"""
+                <wp:anchor xmlns:wp="{{wp}}" xmlns:a="{{a}}" xmlns:wps="{{wps}}" distT="0" distB="0" distL="0" distR="0"
+                    relativeHeight="1" behindDoc="0" layoutInCell="1" allowOverlap="1">
+                  <wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>
+                  <wp:positionV relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionV>
+                  <wp:extent cx="5943600" cy="1524000"/><wp:wrapNone/><wp:docPr id="2" name="Fixed text box"/>
+                  <a:graphic><a:graphicData uri="{{wps}}"><wps:wsp><wps:cNvSpPr txBox="1"/>
+                    <wps:spPr><a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>
+                    <wps:txbx/><wps:bodyPr vert="horz" wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t">
+                      <a:{{autofit}}/>
+                    </wps:bodyPr>
+                  </wps:wsp></a:graphicData></a:graphic>
+                </wp:anchor>
+                """);
+            anchor.Descendants(wps + "txbx").Single().Add(new XElement(w + "txbxContent", paragraph, following));
+            table.ReplaceWith(new XElement(w + "p", PictureCellRun(w, new XElement(w + "drawing", anchor))));
         }
     }
 
