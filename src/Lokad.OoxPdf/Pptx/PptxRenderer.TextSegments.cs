@@ -50,7 +50,8 @@ internal sealed partial class PptxRenderer
         var columns = layout.Paragraphs
             .SelectMany((paragraph, paragraphIndex) => paragraph.Lines.Select(line => (line.StartX, ParagraphIndex: paragraphIndex)))
             .GroupBy(item => Math.Round(item.StartX, 2))
-            .OrderBy(group => group.Key)
+            // The balance checks distinguish the first and last flow columns.
+            .OrderBy(group => frame.BodyProperties.RightToLeftColumns ? -group.Key : group.Key)
             .ToArray();
         if (columns.Length != frame.ColumnCount)
         {

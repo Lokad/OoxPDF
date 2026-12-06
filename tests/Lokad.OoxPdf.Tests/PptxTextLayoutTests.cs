@@ -995,6 +995,42 @@ internal static class PptxTextLayoutTests
         }
     }
 
+    public static void PptxOverflowTextColumnsBalanceInReadingOrder()
+    {
+        string[] labels = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"];
+        string paragraphs = string.Concat(labels.Select(label =>
+            $"""<a:p><a:r><a:rPr sz="1800"><a:latin typeface="Portable"/></a:rPr><a:t>{label}</a:t></a:r></a:p>"""));
+        foreach (int columns in new[] { 2, 3 })
+        foreach (int spacing in new[] { 0, 18 })
+        {
+            double pitch = (300d + spacing) / columns;
+            foreach (bool rtl in new[] { false, true })
+            {
+                string slide = $$"""
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                      <p:cSld><p:spTree><p:sp>
+                        <p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="3810000" cy="1397000"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+                        <p:txBody><a:bodyPr rtlCol="{{(rtl ? 1 : 0)}}" numCol="{{columns}}" spcCol="{{spacing * 12700}}"
+                           lIns="0" rIns="0" tIns="0" bIns="0"/><a:lstStyle/>{{paragraphs}}</p:txBody>
+                      </p:sp></p:spTree></p:cSld>
+                    </p:sld>
+                    """;
+                using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries(slide));
+                PdfPage page = PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
+                var painted = PortableRenderingTests.ReadPaintedSourceLabels(page, labels);
+                for (int i = 0; i < labels.Length; i++)
+                {
+                    TestAssert.Equal(labels[i].Length, painted[i].Count);
+                    int column = i < 5 ? 0 : 1;
+                    double x = 72d + (rtl ? columns - 1 - column : column) * pitch;
+                    TestAssert.True(Math.Abs(painted[i][0].Origin.X - x) < .02d,
+                        $"{labels[i]} keeps column {column} in {(rtl ? "RTL" : "LTR")} flow.");
+                }
+                TestAssert.Equal(painted[0][0].Origin.Y, painted[5][0].Origin.Y);
+            }
+        }
+    }
+
     public static void PptxSyntheticNoAutoFitTextOverflowColumnsBalanceOverloadedLastColumn()
     {
         string cambria = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "cambria.ttc");
