@@ -12,7 +12,7 @@ from CheckHostedPackage import checked, physical
 from QualificationRuntime import bind_runtime, check_runtime_files
 
 
-def run(runtime, test_set, output, portable_environment, dotnet, identity_sha256=None):
+def run(runtime, test_set, output, portable_environment, dotnet, identity_sha256=None, skip_expectations=None):
     executable = which(dotnet)
     require(executable is not None, f"Cannot find .NET host: {dotnet}")
     executable = Path(executable).absolute()
@@ -33,6 +33,13 @@ def run(runtime, test_set, output, portable_environment, dotnet, identity_sha256
     methods = read(checked(selection))
     require(isinstance(methods, list) and methods and all(isinstance(method, str) and method.strip() for method in methods)
             and len(methods) == len(set(methods)), "Expected unique exact test names")
+    skip_policy = None
+    expected_skips = {}
+    if skip_expectations is not None:
+        skip_policy = pin(physical(skip_expectations))
+        expected_skips = read(checked(skip_policy))
+        require(isinstance(expected_skips, dict) and all(name in methods and isinstance(reason, str) and reason.strip()
+                for name, reason in expected_skips.items()), "Expected skip reasons for selected exact test names")
     cwd = REPOSITORY
     environment_pin = None
     fonts = []
@@ -61,10 +68,13 @@ def run(runtime, test_set, output, portable_environment, dotnet, identity_sha256
     failure = f"Exact selection failed or skipped; see {log.as_posix()}"
     require(result.returncode == 0 and report.is_file(), failure)
     results = read(physical(report))
-    names = [entry["name"] for entry in results["tests"]]
-    require(sorted(names) == sorted(methods) and results["passed"] == len(methods) and
-            all(entry["outcome"] == "passed" for entry in results["tests"]) and results["failed"] == results["skipped"] == 0,
-            failure)
+    tests = results["tests"]
+    names = [entry["name"] for entry in tests]
+    passed = sum(entry["outcome"] == "passed" for entry in tests)
+    skipped = {entry["name"]: entry["detail"] for entry in tests if entry["outcome"] == "skipped"}
+    require(sorted(names) == sorted(methods) and passed > 0 and passed + len(skipped) == len(methods) and
+            (results["passed"], results["failed"], results["skipped"]) == (passed, 0, len(skipped)) and
+            all(name in expected_skips and expected_skips[name] == reason for name, reason in skipped.items()), failure)
     check_runtime_files(runtime, {**entries, "identity.json": identity_pin["Sha256"]})
     for asset in [selection, *fonts]:
         checked(asset)
@@ -73,10 +83,17 @@ def run(runtime, test_set, output, portable_environment, dotnet, identity_sha256
     if environment_pin is not None:
         checked(environment_pin)
         evidence["PortableEnvironment"] = environment_pin
+    if skip_policy is not None:
+        checked(skip_policy)
+        evidence["SkipExpectations"] = skip_policy
+        evidence["ExpectedSkips"] = skipped
     publish_json(output / "evidence.json", evidence)
     if not any(scratch.iterdir()):
         scratch.rmdir()
-    print(f"{host}: all {len(methods)} exact tests passed on the frozen {framework} runner.")
+    if skipped:
+        print(f"{host}: {passed} passed and {len(skipped)} skipped as expected on the frozen {framework} runner.")
+    else:
+        print(f"{host}: all {passed} exact tests passed on the frozen {framework} runner.")
 
 
 if __name__ == "__main__":
@@ -86,7 +103,9 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path, help="Fresh output directory under artifacts/")
     parser.add_argument("--runtime-identity-sha256", help="Expected identity.json SHA-256 (required outside the repository)")
     parser.add_argument("--portable-environment", type=Path, help="Existing binding with a working directory and font pins")
+    parser.add_argument("--expected-skips", type=Path, help="JSON object mapping selected test names to exact skip reasons")
     parser.add_argument("--dotnet", default=str(Path.home() / ".dotnet" / ("dotnet.exe" if os.name == "nt" else "dotnet")))
     args = parser.parse_args()
     require(Path.cwd() == REPOSITORY, "Run from the repository root")
-    run(args.runtime, args.test_set, args.output, args.portable_environment, args.dotnet, args.runtime_identity_sha256)
+    run(args.runtime, args.test_set, args.output, args.portable_environment, args.dotnet, args.runtime_identity_sha256,
+        args.expected_skips)
