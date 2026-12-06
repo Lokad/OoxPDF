@@ -2774,8 +2774,12 @@ internal sealed partial class DocxLayoutEngine
                     cursorY = candidateTop;
                     double frameBottom = CurrentParagraphFrameBottom(admissionAfter);
                     double admissionHeight = extraAbove + extraBelow + admissionAdvance;
+                    bool lastLine = lineIndex == lines.Length - 1;
+                    double sourceMinimumLeading = scalesMinimumBodyAdvance && lineHeightProfile.SingleLineHeight is { } naturalHeight
+                        ? Math.Max(0d, baselineLineHeight - naturalHeight) / paragraphSpacingScale : 0d;
+                    double? measuredBaselineOffset = null;
                     if ((cursorY - extraAbove - extraBelow - admissionAdvance < frameBottom &&
-                         (HasCurrentColumnContent() || CanDrainFootnoteReserve())) ||
+                         (HasCurrentColumnContent() || CanDrainFootnoteReserve()) && !CanClearRaisedFooter()) ||
                         (reserveTail && ShouldMoveTerminalPictureTail()))
                     {
                         AdvanceForOverflowingItem(admissionHeight, elementIndex, () => CurrentParagraphFrameBottom(admissionAfter));
@@ -2809,37 +2813,70 @@ internal sealed partial class DocxLayoutEngine
                         return CanDeferParagraphPicture(drawing, baseline + inset, admissionHeight, frameBottom);
                     }
 
-                    cursorY -= extraAbove;
-
-                    // Minimum slots retain their source baseline bearing while
-                    // their occupied advance uses the printed frame, as do the
-                    // surrounding natural lines. Do not mix scaled font metrics
-                    // with an authored, unscaled minimum height.
-                    IDocxTextMeasurer? baselineMeasurer = scalesMinimumBodyAdvance ? unscaledTextMeasurer : textMeasurer;
-                    double? bodyHheaAscender = DocxLineMetrics.ResolveHheaAscenderPoints(metricParagraph, baselineMeasurer as IDocxLineMetricsProvider);
-                    double? bodyTierAMax = DocxLineMetrics.ResolveBodyTierAMaxPoints(metricParagraph, baselineMeasurer);
-                    double baselineOffset = DocxLineMetrics.ResolveBodyBaselineOffset(lineFontSize, lineBaselineHeight, IsExactLineSpacing(effective), bodyHheaAscender, bodyTierAMax);
-                    baselineOffset = lineTypographicInset ?? baselineOffset;
-                    double sourceMinimumLeading = scalesMinimumBodyAdvance && lineHeightProfile.SingleLineHeight is { } naturalHeight
-                        ? Math.Max(0d, baselineLineHeight - naturalHeight) / paragraphSpacingScale : 0d;
-                    baselineOffset += sourceMinimumLeading;
-                    if (HasNoSpacingElement(effective) && Math.Abs(paragraphFontSize - 11d) < 0.000000001d)
+                    bool CanClearRaisedFooter()
                     {
-                        // Office A/B (w18/w20/w21/w26/w29/w32 untokened probes, Word-COM
-                        // rendered): bare 11pt paragraphs (no w:spacing element, max
-                        // nominal size 11 including footnote marks) place baselines 0.12
-                        // deeper with identical boxes (doc-start first baselines minus
-                        // 0.12 at top 72 and 144; mixed mid-doc edges plus 0.09 and
-                        // minus 0.09 with page totals preserved; phantom-before refuted
-                        // by the shrunken following gap). Other sizes keep legacy
-                        // placement (10/12/14/20pt bare match the tokened model to
-                        // 0.06); w:line-only paragraphs keep legacy placement
-                        // (explicit-rule first-gap anomaly persists); serif residuals
-                        // (Times exact, Georgia minus 0.24) await the font-by-size
-                        // inset matrix program.
-                        baselineOffset += UntokenedParagraphBaselineExtraPoints;
+                        if (!lastLine || line.Spans.Count == 0 || reserveTail || midLinePlan is not null || inlineMath is not null ||
+                            paragraphSpacingScale != 1d || ResolveBodyWrapBands() is not null || drawingPositions.Count != 0 ||
+                            currentPageFootnoteReserveHeight != 0d ||
+                            lineProfile is not { Source: DocxLineHeightSource.BodySingleLineAuto, EffectiveLineSpacingFactor: > 1d } ||
+                            !DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) || !DocxPlainBodyFrame.IsPlainParagraph(paragraph) ||
+                            paragraph is not { PageBreakBefore: false, HasStyleSeparator: false, InlineReferences.Count: 0, Shading: null } ||
+                            paragraph.Runs.Any(run => run.Text.AsSpan().ContainsAny('\t', '\n', '\r')) ||
+                            keepRules.KeepLines == true || elementIndex <= keepChainEndIndex ||
+                            textMeasurer is not DocxFontPlanTextMeasurer fontPlan) return false;
+
+                        double footerDisplacement = ResolveBodyFooterDisplacement();
+                        if (!(footerDisplacement > 0d) || frameBottom != page.MarginBottom + footerDisplacement)
+                            return false;
+
+                        // Word leaves unused trailing leading below the last
+                        // line at a raised footer. Keep the full flow advance
+                        // and compare only known glyph ink with the footer edge.
+                        double offset = ResolveRawBaselineOffset();
+                        double baseline = cursorY - offset;
+                        const double emissionRounding = .001d;
+                        if (!(baseline > frameBottom + emissionRounding)) return false;
+                        foreach (var span in line.Spans)
+                        {
+                            if (!fontPlan.TryMeasurePlainTextInkDescent(span, out double descent) ||
+                                baseline - descent <= frameBottom + emissionRounding) return false;
+                        }
+                        measuredBaselineOffset = offset;
+                        return true;
                     }
-                    double rawBaselineOffset = baselineOffset;
+
+                    double ResolveRawBaselineOffset()
+                    {
+                        // Minimum slots retain their source baseline bearing
+                        // while their occupied advance uses the printed frame.
+                        IDocxTextMeasurer? baselineMeasurer = scalesMinimumBodyAdvance ? unscaledTextMeasurer : textMeasurer;
+                        double? bodyHheaAscender = DocxLineMetrics.ResolveHheaAscenderPoints(metricParagraph, baselineMeasurer as IDocxLineMetricsProvider);
+                        double? bodyTierAMax = DocxLineMetrics.ResolveBodyTierAMaxPoints(metricParagraph, baselineMeasurer);
+                        double offset = lineTypographicInset ?? DocxLineMetrics.ResolveBodyBaselineOffset(
+                            lineFontSize, lineBaselineHeight, IsExactLineSpacing(effective), bodyHheaAscender, bodyTierAMax);
+                        offset += sourceMinimumLeading;
+                        if (HasNoSpacingElement(effective) && Math.Abs(paragraphFontSize - 11d) < 0.000000001d)
+                        {
+                            // Office A/B (w18/w20/w21/w26/w29/w32 untokened probes, Word-COM
+                            // rendered): bare 11pt paragraphs (no w:spacing element, max
+                            // nominal size 11 including footnote marks) place baselines 0.12
+                            // deeper with identical boxes (doc-start first baselines minus
+                            // 0.12 at top 72 and 144; mixed mid-doc edges plus 0.09 and
+                            // minus 0.09 with page totals preserved; phantom-before refuted
+                            // by the shrunken following gap). Other sizes keep legacy
+                            // placement (10/12/14/20pt bare match the tokened model to
+                            // 0.06); w:line-only paragraphs keep legacy placement
+                            // (explicit-rule first-gap anomaly persists); serif residuals
+                            // (Times exact, Georgia minus 0.24) await the font-by-size
+                            // inset matrix program.
+                            offset += UntokenedParagraphBaselineExtraPoints;
+                        }
+                        return offset;
+                    }
+
+                    cursorY -= extraAbove;
+                    double rawBaselineOffset = measuredBaselineOffset ?? ResolveRawBaselineOffset();
+                    double baselineOffset = rawBaselineOffset;
                     // An exact paragraph starting a printed continuation page
                     // retains the document's body origin; choosing its tall box
                     // as a new anchor would leave the first line too low.
@@ -2859,7 +2896,6 @@ internal sealed partial class DocxLayoutEngine
                         // Same-size lines self-zero and other modes keep legacy.
                         baselineOffset -= (baselineOffset - firstOffset) * (1d - paragraphSpacingScale);
                     }
-                    bool lastLine = lineIndex == lines.Length - 1;
                     double inlineWidth = (midLinePlan?.LineImageWidths[lineIndex] ?? 0d) +
                         (inlineMath?.LineIndex == lineIndex ? inlineMath.Width : 0d);
                     var followingFragments = line.FollowingFragments;

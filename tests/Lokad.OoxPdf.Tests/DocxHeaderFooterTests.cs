@@ -1107,6 +1107,93 @@ internal static partial class DocxHeaderFooterTests
         TestAssert.Equal(2, fixedLayout.Pages.Single().Items.OfType<DocxTextLineLayout>().Count());
     }
 
+    public static void DocxTerminalAutoLeadingDoesNotDisplaceTextClearOfARaisedFooter()
+    {
+        const string preceding = "Preceding body", target = "Target gyp", footer = "First footer";
+        const double footerTop = 96d; // 24pt footer distance and three exact 24pt paragraphs
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(),
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var calibration = Render(2350, fixedBottom: true).Single();
+        double inkBottom = InkBottom(calibration);
+        int clearPush = 2350 + (int)Math.Round((inkBottom - footerTop - .25d) * 20d);
+        int crossingPush = clearPush + 10;
+
+        var fixedClear = Render(clearPush, fixedBottom: true).Single();
+        var fixedCrossing = Render(crossingPush, fixedBottom: true).Single();
+        TestAssert.True(InkBottom(fixedClear) > footerTop && InkBottom(fixedCrossing) < footerTop,
+            "The 0.5pt pair straddles the footer edge in actual glyph ink.");
+        var clear = Render(clearPush).Single();
+        TestAssert.Equal(fixedClear.Content, clear.Content);
+        string[] labels = [preceding, target, footer, "Second footer", "Third footer"];
+        var paint = PortableRenderingTests.ReadPaintedSourceLabels(clear, labels);
+
+        var crossing = Render(crossingPush);
+        TestAssert.Equal(2, crossing.Length);
+        _ = PortableRenderingTests.ReadPaintedSourceLabels(crossing[0], [preceding, footer]);
+        _ = PortableRenderingTests.ReadPaintedSourceLabels(crossing[1], [target, footer]);
+        TestAssert.True(!DocxPageFootnoteNumberingTests.DecodeText(crossing[0]).Contains(target, StringComparison.Ordinal),
+            "The crossing line appears only on the next page.");
+        // This pinned face has a slightly taller natural slot than its ink.
+        int singlePush = clearPush - 40;
+        var single = Render(singlePush, line: 240).Single();
+        TestAssert.Equal(Render(singlePush, line: 240, fixedBottom: true).Single().Content, single.Content);
+
+        var following = Render(clearPush, followingLabel: "Following body");
+        TestAssert.Equal(2, following.Length);
+        var followingPaint = PortableRenderingTests.ReadPaintedSourceLabels(following[0], labels);
+        for (int label = 0; label < labels.Length; label++)
+            TestAssert.True(paint[label].SequenceEqual(followingPaint[label]), "The added paragraph keeps prior paint in place.");
+        _ = PortableRenderingTests.ReadPaintedSourceLabel(following[1], "Following body");
+
+        var authoredBreak = Render(clearPush, breakBeforeTarget: true);
+        TestAssert.Equal(2, authoredBreak.Length);
+        _ = PortableRenderingTests.ReadPaintedSourceLabel(authoredBreak[1], target);
+
+        double InkBottom(PdfPage page) => PortableRenderingTests.ReadPaintedSourceLabel(page, target).Min(glyph => glyph.Ink.Y);
+
+        PdfPage[] Render(int after, int line = 360, bool fixedBottom = false, string? followingLabel = null,
+            bool breakBeforeTarget = false)
+        {
+            var w = OoxNamespaces.WordprocessingNamespace;
+            var r = OoxNamespaces.RelationshipsNamespace;
+            const string footerType = """<Override PartName="/word/footer.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>""";
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>", footerType + "</Types>", StringComparison.Ordinal),
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/_rels/document.xml.rels"] = $$"""
+                    <Relationships xmlns="{{OoxNamespaces.PackageRelationshipsNamespace}}">
+                      <Relationship Id="footer" Type="{{r}}/footer" Target="footer.xml"/>
+                    </Relationships>
+                    """,
+                ["word/document.xml"] = $$"""
+                    <w:document xmlns:w="{{w}}" xmlns:r="{{r}}"><w:body>
+                      {{Paragraph(preceding, after: after)}}{{Paragraph(target, line: line, breakBefore: breakBeforeTarget)}}
+                      {{(followingLabel is null ? "" : Paragraph(followingLabel))}}
+                      <w:sectPr><w:footerReference w:type="default" r:id="footer"/>
+                        <w:pgSz w:w="6000" w:h="6000"/>
+                        <w:pgMar w:top="600" w:bottom="{{(fixedBottom ? -600 : 600)}}" w:left="600" w:right="600" w:footer="480"/>
+                      </w:sectPr>
+                    </w:body></w:document>
+                    """,
+                ["word/footer.xml"] = $"""
+                    <w:ftr xmlns:w="{w}">{Paragraph(footer, 480, "exact")}{Paragraph("Second footer", 480, "exact")}
+                      {Paragraph("Third footer", 480, "exact")}</w:ftr>
+                    """
+            });
+            return renderer.RenderPagesAsync(DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final), null, default)
+                .ToBlockingEnumerable().ToArray();
+        }
+
+        static string Paragraph(string label, int line = 240, string rule = "auto", int after = 0, bool breakBefore = false) => $"""
+            <w:p><w:pPr>{(breakBefore ? "<w:pageBreakBefore/>" : "")}<w:spacing w:before="0" w:after="{after}" w:line="{line}" w:lineRule="{rule}"/>
+              <w:widowControl w:val="0"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="DejaVu Sans" w:hAnsi="DejaVu Sans"/>
+                <w:sz w:val="24"/></w:rPr><w:t>{label}</w:t></w:r>
+            </w:p>
+            """;
+    }
+
+
     public static void DocxBodyTrailingAfterDoesNotMoveFooter()
     {
         // Office A/B (w49 body-trailing probe, Word-COM rendered): body trailing

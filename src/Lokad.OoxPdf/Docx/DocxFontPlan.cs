@@ -1,4 +1,5 @@
 using Lokad.OoxPdf.Fonts;
+using Lokad.OoxPdf.Pdf;
 using System.Text;
 
 namespace Lokad.OoxPdf.Docx;
@@ -222,6 +223,34 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
         if (fallbackResolution is not null)
             _ = await result.PrepareFontAsync(fallbackResolution).ConfigureAwait(false);
         return result;
+    }
+
+    internal bool TryMeasurePlainTextInkDescent(DocxTextSpan span, out double descent)
+    {
+        descent = 0d;
+        var style = span.StyleRun.EffectiveProperties;
+        if (span.IsInlineObjectMarker ||
+            style is not { FontSize: > 0d, VerticalAlignment: DocxRunVerticalAlignment.Baseline,
+                Hidden: false, AllCaps: false, SmallCaps: false, Underline: false, Strike: false, DoubleStrike: false,
+                HighlightValue: null, ShadingFillHex: null, ShadingValue: null, ShadingColor: null } ||
+            !runsByReference.TryGetValue(span.StyleRun, out var owner) || owner.Resolution is not { } resolution ||
+            LoadFont(resolution) is not { HasTrueTypeOutlines: true, UnitsPerEm: > 0 } font)
+            return false;
+
+        // Unit-scale ordinary text uses this same PDF size. Keep the existing
+        // flow if the prepared primary does not own every painted glyph.
+        double size = Math.Round(OfficePdfTextEmissionProfile.FontSize(style.FontSize), 3);
+        if (!double.IsFinite(size) || size <= 0d) return false;
+        foreach (Rune rune in span.Text.EnumerateRunes())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ushort glyph = font.MapCodePoint(rune.Value);
+            if (glyph == 0) return false;
+            if (font.TryGetGlyphBounds(glyph, out var bounds))
+                descent = Math.Max(descent, -bounds.YMin * size / font.UnitsPerEm);
+            else if (!font.IsEmptyTrueTypeGlyph(glyph)) return false;
+        }
+        return true;
     }
 
     public bool TryGetUnderlineRuleMetrics(DocxTextRun? run, out double positionEm, out double thicknessEm)

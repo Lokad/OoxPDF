@@ -2685,6 +2685,7 @@
     "DocxUnitPrintOrigins",
     "DocxBalloonFrames",
     "DocxBodyBreaksBeforeRaisedFooterFrameBottom",
+    "=DocxTerminalAutoLeadingDoesNotDisplaceTextClearOfARaisedFooter",
     "DocxFooterLeadingBeforeDoesNotMoveFooter",
     "DocxStaticFooterAutoAdvanceBottomAnchorsBlock",
     "DocxStaticFooterFollowerLinesUseBodyRuleOffsets",
