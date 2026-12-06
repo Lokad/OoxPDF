@@ -57,7 +57,12 @@ internal sealed partial class DocxRenderer
                 drawing = drawing with { TextBoxBackingFill = (color, 1d) };
                 members[0] = new DocxParagraphElement(paragraph with { Shading = null });
             }
-            drawings.Add(drawing with { TextBoxBodyElements = members });
+            // An empty vanished mark belongs to the source group, but contributes
+            // no measured row to the projected visible frame.
+            drawings.Add(drawing with
+            {
+                TextBoxBodyElements = group.HasVanishedLeadingMark && members.Length > 1 ? members[1..] : members
+            });
             selected.Add(group);
         }
         return body is null ? document : document with

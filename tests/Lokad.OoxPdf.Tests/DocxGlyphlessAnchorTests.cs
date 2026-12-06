@@ -1598,6 +1598,49 @@ internal static class DocxGlyphlessAnchorTests
             RenderFrameBody(body, height, resolver, mode, geometry);
     }
 
+    public static void DocxAutomaticMarginFrameKeepsSoftLinesAndSuppressesVanishedLeadingMark()
+    {
+        const string frame = """
+            <w:framePr w:w="2126" w:hSpace="283" w:wrap="around"
+                       w:vAnchor="margin" w:hAnchor="margin" w:x="0" w:y="480"/>
+            """;
+        const string before = "FrameBefore";
+        const string following = "FrameBeside";
+        const string ink = "FrameInk";
+        const string tail = "FrameTail";
+        string text = $"""
+            <w:p><w:pPr>{frame}</w:pPr>
+              <w:r><w:t>{ink}</w:t><w:br/><w:t>{tail}</w:t></w:r>
+            </w:p>
+            """;
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var hidden = Render(Mark("<w:vanish/>"));
+            var removed = Render("");
+            var visible = Render(Mark("""<w:vanish w:val="0"/>"""));
+            var ordinary = Render("", text.Replace(frame, "", StringComparison.Ordinal));
+            TestAssert.Equal(removed.Single().Content, hidden.Single().Content);
+            var (page, x, y) = FindLabel(hidden, ink);
+            var (_, afterX, afterY) = FindLabel(hidden, following);
+            var (_, visibleX, visibleY) = FindLabel(visible, ink);
+            TestAssert.Equal(1, page);
+            double tailY = FindLabel(hidden, tail).Y;
+            TestAssert.True(Math.Abs(afterX - x - 120.45d) <= .01d && afterY >= tailY - .01d && afterY <= y + .01d,
+                "The following paragraph paints beside the measured frame and its two authored lines.");
+            TestAssert.True(Math.Abs(visibleX - x) <= .01d && visibleY < y - 6d &&
+                FindLabel(visible, tail).Y < visibleY,
+                "A visible leading mark retains its vertical advance while both authored lines still paint.");
+            TestAssert.Equal(FindLabel(ordinary, before), FindLabel(hidden, before));
+            TestAssert.Equal(FindLabel(ordinary, before).X, FindLabel(ordinary, following).X);
+
+            string Mark(string runProperties) => $"<w:p><w:pPr>{frame}<w:rPr>{runProperties}</w:rPr></w:pPr></w:p>";
+            PdfPage[] Render(string first, string? content = null) =>
+                RenderFrameBody(Paragraph(before) + first + (content ?? text) + Paragraph(following),
+                    15840, resolver, mode, geometry);
+        }
+    }
+
     public static void DocxSingleExactLegacyTextFrameReservesAuthoredWrapHeight()
     {
         const string shading = """<w:shd w:val="clear" w:fill="12BFD8"/>""";

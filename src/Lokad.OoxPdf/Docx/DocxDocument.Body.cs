@@ -64,6 +64,8 @@ internal sealed record DocxFloatingDrawing(
     public double? LegacyPictureFrameHorizontalSpacePoints { get; init; }
     public bool HasLegacyPictureFrameMark => LegacyPictureFrameHorizontalSpacePoints.HasValue && TextBoxBodyElements.Count != 0;
     public bool IsFixedLegacyParagraphFrame => IsLegacyParagraphFrame && VerticalRelativeFromValue is "page" or "margin";
+    public bool IsAutomaticMarginLegacySideFrame => IsLegacyParagraphFrame && WrapKind == DocxFloatingWrapKind.Square &&
+        HorizontalRelativeFromValue == "margin" && VerticalRelativeFromValue == "margin" && ExtentCyValue is null;
     public bool IsAutomaticPageLegacyFrame => IsLegacyParagraphFrame && VerticalRelativeFromValue == "page" &&
         WrapKind == DocxFloatingWrapKind.TopAndBottom && ExtentCyValue is null;
     public bool IsLegacyTopAndBottomFrame => IsLegacyParagraphFrame && !IsFixedLegacyParagraphFrame && WrapKind == DocxFloatingWrapKind.TopAndBottom;
@@ -118,7 +120,8 @@ internal sealed record DocxFramedParagraphSlot : DocxBodyElement
     public static DocxFramedParagraphSlot Instance { get; } = new();
 }
 
-internal sealed record DocxLegacyParagraphFrame(int FirstMemberBlock, int MemberCount, DocxFloatingDrawing Drawing);
+internal sealed record DocxLegacyParagraphFrame(int FirstMemberBlock, int MemberCount, DocxFloatingDrawing Drawing,
+    bool HasVanishedLeadingMark = false);
 
 internal sealed record DocxTableElement(DocxTable Table) : DocxBodyElement;
 
