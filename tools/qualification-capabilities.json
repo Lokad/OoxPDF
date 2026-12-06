@@ -19384,6 +19384,7 @@
     "=DocxLineRelativeSquarePictureRetainsPaintAndNavigation",
     "=DocxFixedSquareRectangleRehomesItsOwnerAndPreservesEarlierText",
     "=DocxHeaderMarginPictureUsesDisplacedBodyEdges",
+    "=DocxStaticCellColumnPictureUsesItsMeasuredCellOrigin",
     "=DocxOpeningStaticTopBottomPictureReservesItsMeasuredFrame",
     "=DocxOpeningSquareFooterPictureWrapsBothSidesOnOneBaseline",
     "=DocxParagraphTopBottomPictureClearsItsOwnLabel",

@@ -1011,7 +1011,8 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
         DocxAnchorReferenceFrame? headerMarginFrame)
     {
-        Dictionary<DocxParagraphDrawingOwner, (DocxPlacedDrawingAnchor Anchor, DocxStaticAnchorY Frame, PdfRectangle Clip)>? cellAnchors = null;
+        Dictionary<DocxParagraphDrawingOwner, (DocxPlacedDrawingAnchor Anchor, DocxStaticAnchorY Frame,
+            PdfRectangle Clip, DocxTableCellLayout? DirectCell)>? cellAnchors = null;
         Dictionary<DocxDrawingTextSource, DocxDrawingTextFrame>? textFrames = null;
         foreach (DocxFloatingDrawing drawing in selectedDrawings.Drawings)
         {
@@ -1024,6 +1025,7 @@ internal sealed partial class DocxLayoutEngine
             DocxLayoutSourceBlockBounds? sourceBlock = null;
             DocxStaticAnchorY? anchorY = null;
             PdfRectangle? cellClip = null;
+            DocxTableCellLayout? directStaticCell = null;
             if (drawing.ParagraphOwner is { } owner && placedStory is not null)
             {
                 if (placedStory.DrawingAnchors is { } anchors && anchors.TryGetValue(owner, out var anchor))
@@ -1037,16 +1039,17 @@ internal sealed partial class DocxLayoutEngine
                     {
                         cellAnchors = new();
                         foreach (var row in placedStory.TableRows)
-                        foreach (var (cellAnchor, clip, physicalY, _, _) in EnumerateCellDrawingAnchors(row, null, cancellationToken))
+                        foreach (var (cellAnchor, clip, physicalY, ownedCell, ownerRow) in EnumerateCellDrawingAnchors(row, null, cancellationToken))
                             cellAnchors.TryAdd(cellAnchor.Owner, (cellAnchor,
                                 physicalY ? DocxStaticAnchorY.Physical : DocxStaticAnchorY.Text,
-                                new(clip.X, clip.Y, clip.Width, clip.Height)));
+                                new(clip.X, clip.Y, clip.Width, clip.Height), ReferenceEquals(row, ownerRow) ? ownedCell : null));
                     }
                     if (cellAnchors.TryGetValue(owner, out var cell))
                     {
                         sourceBlock = new(pageIndex, pageIndex, null, cell.Anchor.Top, cell.Anchor.Bottom);
                         anchorY = cell.Frame;
                         cellClip = cell.Clip;
+                        directStaticCell = cell.DirectCell;
                     }
                 }
             }
@@ -1083,7 +1086,8 @@ internal sealed partial class DocxLayoutEngine
                 cancellationToken: cancellationToken,
                 unscaledTextMeasurer: unscaledTextMeasurer,
                 mathEquations: mathEquations,
-                textFrame: textFrame, headerMarginFrame: headerMarginFrame) with { StaticAnchorY = anchorY, StaticCellClip = cellClip };
+                textFrame: textFrame, headerMarginFrame: headerMarginFrame,
+                directStaticCell: directStaticCell) with { StaticAnchorY = anchorY, StaticCellClip = cellClip };
             yield return drawing.IsPageHeaderWrapRectangle ? placement with { PlacedX = null, PlacedTop = null } : placement;
         }
     }
@@ -1274,7 +1278,8 @@ internal sealed partial class DocxLayoutEngine
         DocxRelatedStoryLayout? measuredTextBox = null,
         DocxMeasuredCellAnchor? bodyCellAnchor = null,
         DocxLayoutSourceBlockBounds? paragraphReferenceBounds = null,
-        DocxAnchorReferenceFrame? headerMarginFrame = null)
+        DocxAnchorReferenceFrame? headerMarginFrame = null,
+        DocxTableCellLayout? directStaticCell = null)
     {
         var simplePosition = drawing.SimplePositionPoints;
         // Paragraph-opening anchors also work when the body line uses the
@@ -1305,6 +1310,18 @@ internal sealed partial class DocxLayoutEngine
             horizontalRelativeFrom, anchorPage, anchorPageIndex,
             textFrame?.ColumnIndex ?? paragraphReferenceBounds?.FirstColumnIndex ?? sourceBlock?.FirstColumnIndex,
             hasCharacterOffset ? textFrame : null);
+        if (directStaticCell is { ContentPaddingLeft: 0d } staticCell && anchorPage is not null &&
+            drawing.WrapKind == DocxFloatingWrapKind.None && horizontalRelativeFrom == "column" &&
+            string.IsNullOrEmpty(horizontalAlign) && drawing.HorizontalOffsetFraction is null &&
+            OoxBoolean.IsTrue(drawing.LayoutInCellValue) &&
+            horizontalAbsoluteOffset is >= 0d and double cellOffset && extentWidth is > 0d and double cellPictureWidth &&
+            staticCell.X + cellOffset >= 0d && staticCell.X + cellOffset + cellPictureWidth <= anchorPage.Width &&
+            IsPlainParagraphWrapPicture(drawing))
+        {
+            // A no-wrap picture can overlay the cell edge. Its explicit column
+            // offset still belongs to the cell, independently of the paint viewport.
+            horizontalReference = new DocxAnchorReferenceFrame(staticCell.X, staticCell.X + staticCell.Width);
+        }
         bool usesCellContentEdge = false;
         if (isSquareCellShapeAutoFit && horizontalRelativeFrom == "column" && string.IsNullOrEmpty(horizontalAlign) &&
             drawing.HorizontalOffsetFraction is null && horizontalAbsoluteOffset is >= 0d &&

@@ -3760,6 +3760,55 @@ internal static class DocxGlyphlessAnchorTests
                 new XElement(w + "sz", new XAttribute(w + "val", 20))), new XElement(w + "t", label)));
     }
 
+    public static void DocxStaticCellColumnPictureUsesItsMeasuredCellOrigin()
+    {
+        const int offset = 180, cellLeft = 72 + 156;
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace r = OoxNamespaces.RelationshipsNamespace;
+        var donor = ReadParts(CreateDocument());
+        XElement document = XElement.Parse(System.Text.Encoding.UTF8.GetString(donor["word/document.xml"]));
+        XElement owner = document.Descendants(w + "p").Single();
+        owner.ReplaceWith(Paragraph("Body label"));
+        XElement anchor = owner.Descendants(wp + "anchor").Single();
+        anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapNone"));
+        var position = anchor.Element(wp + "positionH")!;
+        var header = new XElement(w + "hdr", document.Attributes(),
+            new XElement(w + "tbl",
+                new XElement(w + "tblPr", Width("tblW", 9360),
+                    new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed")),
+                    new XElement(w + "tblCellMar", new[] { "top", "left", "bottom", "right" }.Select(edge => Width(edge, 0)))),
+                new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", 3120)),
+                    new XElement(w + "gridCol", new XAttribute(w + "w", 6240))),
+                new XElement(w + "tr", Cell(3120, Paragraph("Left cell label")), Cell(6240, owner))));
+        document.Descendants(w + "sectPr").Single().AddFirst(new XElement(w + "headerReference",
+            new XAttribute(w + "type", "default"), new XAttribute(r + "id", "rIdHeader1")));
+        var resolver = new PortableRenderingTests.PinnedResolver();
+
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage actual = Paint("column", offset, true);
+            TestAssert.Equal((double)(cellLeft + offset), PaintedFrame(actual)[2]);
+            TestAssert.Equal(Paint("page", cellLeft + offset, true).Content, actual.Content);
+            TestAssert.Equal(72d + offset, PaintedFrame(Paint("column", offset, false))[2]);
+            _ = PortableRenderingTests.ReadPaintedSourceLabels(actual, ["Left cell label", "Body label"]);
+
+            PdfPage Paint(string reference, int x, bool inCell)
+            {
+                position.SetAttributeValue("relativeFrom", reference);
+                position.ReplaceNodes(new XElement(wp + "posOffset", x * 12700));
+                anchor.SetAttributeValue("layoutInCell", inCell ? 1 : 0);
+                string input = TestFixtures.WriteDocxHeaderImage(document.ToString(SaveOptions.DisableFormatting),
+                    header.ToString(SaveOptions.DisableFormatting), donor["word/media/image1.png"]);
+                return Render(input, resolver, mode, geometry).Single();
+            }
+        }
+
+        XElement Paragraph(string text) => new(w + "p", new XElement(w + "r", new XElement(w + "t", text)));
+        XElement Width(string name, int twips) => new(w + name, new XAttribute(w + "w", twips), new XAttribute(w + "type", "dxa"));
+        XElement Cell(int twips, XElement paragraph) => new(w + "tc", new XElement(w + "tcPr", Width("tcW", twips)), paragraph);
+    }
+
     public static void DocxHeaderMarginPictureUsesDisplacedBodyEdges()
     {
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
