@@ -187,8 +187,8 @@ internal static partial class DocxMathLayout
             int first = result.Count;
             bool skewed = fraction.TypeValue == "skw";
             int level = skewed || equation.Display ? 0 : 1;
-            var numeratorRow = GetContinuedFractionArgument(equation, fraction, fraction.Numerator, remainingDepth, token);
-            var denominatorRow = GetContinuedFractionArgument(equation, fraction, fraction.Denominator, remainingDepth, token);
+            var numeratorRow = GetStructuredFractionArgument(equation, fraction, fraction.Numerator, remainingDepth, token, numerator: true);
+            var denominatorRow = GetStructuredFractionArgument(equation, fraction, fraction.Denominator, remainingDepth, token, numerator: false);
             if (numeratorRow is not null && denominatorRow is not null) return false;
             allowScripts &= numeratorRow is null && denominatorRow is null;
             if (!AddArgument(fraction.Numerator, numeratorRow) || !AddArgument(fraction.Denominator, denominatorRow)) return false;
@@ -202,9 +202,12 @@ internal static partial class DocxMathLayout
                     return AddScriptRows(child, level, literalBase: true);
                 if (row is null) return AddRow(argument, level, false);
                 StructuredPart part = row.Parts[0];
-                return AddRow(part.Before, level, false) &&
-                    AddFractionRows((DocxMathFraction)part.Structure, remainingDepth: remainingDepth - 1) &&
-                    AddRow(row.After, level, false);
+                return AddRow(part.Before, level, false) && (part.Structure switch
+                {
+                    DocxMathFraction childFraction => AddFractionRows(childFraction, remainingDepth: remainingDepth - 1),
+                    DocxMathRadical radical => AddRadicalRows(radical, MaxNestedRadicalDepth),
+                    _ => false
+                }) && AddRow(row.After, level, false);
             }
         }
 
@@ -358,11 +361,12 @@ internal static partial class DocxMathLayout
                 return TryMeasureScripts(childEquation, childScripts, resolveFont, token, out child, out reason,
                     resolveControlMetrics, startingLevel: scriptLevel, assemblyStorage: assemblyStorage);
             }
-            if (GetContinuedFractionArgument(equation, fraction, argument, remainingDepth, token) is { } row)
+            if (GetStructuredFractionArgument(equation, fraction, argument, remainingDepth, token, numerator: !denominator) is { } row)
             {
                 empty = false;
+                int? depth = row.Parts[0].Structure is DocxMathFraction ? remainingDepth - 1 : null;
                 return TryMeasureStructuredRow(childEquation, row, resolveFont, token, out child, out reason,
-                    metricOwner, resolveControlFont, resolveControlMetrics, parentSize, assemblyStorage, remainingDepth - 1);
+                    metricOwner, resolveControlFont, resolveControlMetrics, parentSize, assemblyStorage, depth);
             }
             return TryMeasureLiteralArgument(argument, resolveFont, metricOwner, parentSize, scriptLevel, token,
                 out child, out reason, out empty, operatorSpacingFontSize: parentSize);
@@ -444,14 +448,32 @@ internal static partial class DocxMathLayout
         node is DocxMathFraction { HasUnsupportedProperties: false } fraction && DocxMathFraction.IsIndivisibleType(fraction.TypeValue)
             ? fraction : null;
 
-    private static StructuredRow? GetContinuedFractionArgument(DocxEquation equation, DocxMathFraction fraction,
-        DocxMathRow argument, int remainingDepth, CancellationToken token)
+    private static StructuredRow? GetStructuredFractionArgument(DocxEquation equation, DocxMathFraction fraction,
+        DocxMathRow argument, int remainingDepth, CancellationToken token, bool numerator)
     {
-        // A continued display fraction joins one stacked child to an ordinary
-        // literal row. Keep the display operand sizes and bound the chain.
-        return remainingDepth > 0 && equation.Display && fraction.TypeValue is null or "bar" &&
-            argument.Children.Any(node => node is not DocxMathRun) &&
-            GetStructuredRow(equation with { Content = argument }, token, StructuredArgumentKind.BarFraction) is { Parts.Count: 1 } row ? row : null;
+        if (remainingDepth == 0 || !equation.Display || fraction.TypeValue is not (null or "bar") ||
+            !argument.Children.Any(node => node is not DocxMathRun)) return null;
+        var child = equation with { Content = argument };
+        if (GetStructuredRow(child, token, StructuredArgumentKind.BarFraction) is { Parts.Count: 1 } continued) return continued;
+        if (!numerator || remainingDepth != MaxNestedBarDepth ||
+            GetStructuredRow(child, token, StructuredArgumentKind.Radical) is not { Parts.Count: 1 } radicalRow ||
+            radicalRow.Parts[0].Structure is not DocxMathRadical radical) return null;
+
+        // A radical in the outer numerator can carry literal math and simple
+        // right scripts. An additional box could restart a nested fraction or
+        // radical through an argument role whose depth belongs to that box.
+        foreach (var (node, bookmark) in DocxMathRowLayout.EnumerateItems(RadicandForLayout(radical), token))
+        {
+            token.ThrowIfCancellationRequested();
+            if (bookmark is not null || node is DocxMathRun) continue;
+            if (GetSupportedScripts(node) is not { Prescript: false } script ||
+                !DocxMathRowLayout.TryGetRenderCodePoints(script.Base, token, out _, out _) ||
+                !IsLiteralScriptArgument(script.Subscript) || !IsLiteralScriptArgument(script.Superscript)) return null;
+        }
+        return radicalRow;
+
+        bool IsLiteralScriptArgument(DocxMathRow? row) =>
+            row is null || DocxMathRowLayout.TryGetRenderCodePoints(row, token, out _, out _, allowArgumentSize: true);
     }
 
     public static bool NeedsParentFractionMetrics(DocxEquation equation, IReadOnlyList<DocxMathRunSource> runs,

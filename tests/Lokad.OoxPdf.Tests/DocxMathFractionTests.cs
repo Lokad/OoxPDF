@@ -9,6 +9,46 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxMathFractionTests
 {
+    public static void MathFontDisplayFractionRadicalNumeratorKeepsBothRulesAndScriptInk()
+    {
+        var resource = RadicalResource();
+        var radical = (DocxMathRadical)RadicalEquation(12d).Content.Children[0];
+        var superscript = new DocxMathScripts(Row("B"), null, Row("C"));
+        var root = radical with { Radicand = new([superscript, Row("+B")]) };
+        DocxEquation EquationWith(DocxMathRadical child) => Fraction() with
+        {
+            Content = new([Row("B+"), new DocxMathFraction(new([Row("C+"), child]), Row("C"), null)])
+        };
+        var equation = EquationWith(root);
+        TestAssert.True(DocxMathLayout.TryGetRuns(equation, default, out var runs), "The compound numerator keeps all source operands.");
+        TestAssert.Equal("B+C+BC+BC", string.Concat(runs.Select(r => r.Run.Text.Text)));
+        TestAssert.True(runs.Any(r => ReferenceEquals(r.ControlOwner, root)) && runs.Count(r => r.ScriptLevel == 1) == 1,
+            "The radical retains its glyph owner and the exponent retains the ordinary script role.");
+        TestAssert.True(DocxMathLayout.TryMeasure(equation, _ => resource, default, out var output, out var reason),
+            reason ?? "Expected the supported numerator box.");
+        var box = TestAssert.NotNull(output);
+        TestAssert.Equal("B+C+√BC+BC", string.Concat(box.Glyphs.Select(g => char.ConvertFromUtf32(g.SourceCodePoint))));
+        var standalone = equation with { Content = new([root]) };
+        TestAssert.True(DocxMathLayout.TryMeasure(standalone, _ => resource, default, out var standaloneRoot, out _),
+            "Expected the same independently supported radical.");
+        var radicand = TestAssert.NotNull(standaloneRoot).Glyphs;
+        TestAssert.True(box.Glyphs[6].FontSize < box.Glyphs[5].FontSize && Math.Abs(
+            (box.Glyphs[6].BaselineY - box.Glyphs[5].BaselineY) - (radicand[2].BaselineY - radicand[1].BaselineY)) < 1e-9,
+            "The numerator retains the size and baseline separation of the existing cramped script.");
+        TestAssert.Equal(2, box.Rules.Count);
+        var fractionRule = box.Rules[0];
+        var vinculum = box.Rules[1];
+        TestAssert.True(vinculum.Y > fractionRule.Y + fractionRule.Thickness && vinculum.X > fractionRule.X &&
+            vinculum.X + vinculum.Width <= fractionRule.X + fractionRule.Width + 1e-9,
+            "The radical and fraction rules occupy independent translated bands.");
+
+        var unsupportedRoot = root with { Radicand = new([new DocxMathFraction(Row("B"), Row("C"), null)]) };
+        foreach (var unsupported in new[] { EquationWith(unsupportedRoot), equation with { Display = false } })
+            TestAssert.True(!DocxMathLayout.TryGetRuns(unsupported, default, out _) &&
+                !DocxMathLayout.TryMeasure(unsupported, _ => resource, default, out var absent, out _) && absent is null,
+                "Unqualified nesting and the inline composition must retain whole-equation fallback.");
+    }
+
     public static void MathFontDisplayPrescriptsAndNestedSuperscriptsRetainCompleteOrderAndRoles()
     {
         byte[] constants = Constants();
