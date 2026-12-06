@@ -254,9 +254,12 @@ internal sealed partial class PptxSceneBuilder
         return true;
     }
 
+    // Both flags default to XML false. In a complete grid, an explicitly
+    // written default can be redundant just like an omitted continuation flag.
     private static bool AgreesWithCoverage(XElement cell, string name, bool covered, bool allowsOrphan) =>
         (string?)cell.Attribute(name) is not { } value ||
-        (covered ? OoxBoolean.IsTrue(value) : OoxBoolean.IsOff(value) || allowsOrphan && OoxBoolean.IsXmlTrue(value));
+        (covered ? OoxBoolean.IsTrue(value) || OoxBoolean.IsXmlFalse(value, StringComparison.Ordinal)
+            : OoxBoolean.IsOff(value) || allowsOrphan && OoxBoolean.IsXmlTrue(value));
 
     private static bool TryReadCompleteGridSpan(XElement cell, string name, int maximum, out int span)
     {

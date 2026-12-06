@@ -215,6 +215,35 @@ internal static partial class PptxTableMergeTests
         }, addColumn: true);
     }
 
+    public static void PptxCompleteGridExplicitFalseKeepsHorizontalOwnerAndTailLink()
+    {
+        PdfPage canonical = Render(coveredFlag: "1", ordinaryFlag: null);
+        foreach (string? flag in new[] { null, "false", "0" })
+        {
+            PdfPage recovered = Render(flag, ordinaryFlag: "false");
+            TestAssert.Equal(canonical.Content, recovered.Content);
+            TestAssert.True(canonical.Annotations.SequenceEqual(recovered.Annotations),
+                "The written default preserves the continuation and the exposed cell links.");
+
+            var tail = PortableRenderingTests.ReadPaintedSourceLabel(recovered, "r1c4");
+            TestAssert.True(tail.Count == 4 && recovered.Annotations.Any(link =>
+                link.Uri == "https://example.invalid/merged-cell" && tail.All(glyph =>
+                    glyph.Origin.X >= link.X - .02 && glyph.Origin.X <= link.X + link.Width + .02 &&
+                    glyph.Origin.Y >= link.Y - .02 && glyph.Origin.Y <= link.Y + link.Height + .02)),
+                "The last cell paints and keeps its link at its physical position.");
+            TestAssert.True(DocxCommentsTests.ReadEmbeddedGlyphTextShows(recovered).All(show => show.Text != "r1c2"),
+                "The true covered cell contributes no label.");
+        }
+
+        static PdfPage Render(string? coveredFlag, string? ordinaryFlag) => RenderLabeledRectangle(cells =>
+        {
+            cells[0][0].SetAttributeValue("gridSpan", "2");
+            cells[0][1].SetAttributeValue("hMerge", coveredFlag);
+            cells[1][1].SetAttributeValue("hMerge", ordinaryFlag);
+            AddRunLink(cells[0][3]);
+        }, addColumn: true);
+    }
+
     public static void PptxCompleteGridKeepsVerticalAndCornerMergeOwners()
     {
         PdfPage canonical = Render(verticalFlag: "1", cornerFlags: true);
@@ -227,9 +256,14 @@ internal static partial class PptxTableMergeTests
         Near(shows.Single(show => show.Text == "Right tail").X, shows.Single(show => show.Text == "Below right").X,
             .001d, "A flagless corner keeps the lower visible label in its physical column.");
 
-        PdfPage conflict = Render(verticalFlag: "0", cornerFlags: true);
-        TestAssert.True(DocxCommentsTests.ReadEmbeddedGlyphTextShows(conflict).Any(show => show.Text == "Vertical covered"),
-            "A conflicting explicit false flag retains the legacy placement.");
+        // The written XML defaults keep the same declared vertical coverage
+        // as the omitted flag.
+        foreach (string flag in new[] { "0", "false" })
+            TestAssert.Equal(canonical.Content, Render(verticalFlag: flag, cornerFlags: true).Content);
+
+        PdfPage legacyLexical = Render(verticalFlag: "off", cornerFlags: true);
+        TestAssert.True(DocxCommentsTests.ReadEmbeddedGlyphTextShows(legacyLexical).Any(show => show.Text == "Vertical covered"),
+            "The non-XML off token retains the legacy placement.");
 
         static PdfPage Render(string? verticalFlag, bool cornerFlags)
         {
