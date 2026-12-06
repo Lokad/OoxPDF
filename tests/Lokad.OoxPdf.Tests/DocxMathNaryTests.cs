@@ -8,6 +8,69 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxMathNaryTests
 {
+    public static void MathFontNonGrowingStackedOperatorsUseLargestFixedFaceVariant()
+    {
+        var font = OpenTypeFont.Load(File.ReadAllBytes(TestFixtures.PublicCasePath("PortableFonts/DejaVuMathTeXGyre.ttf")));
+        TestAssert.True(font.TryGetMathConstants(out var constants), "The pinned math font defines the display target.");
+        double target = Math.Max(constants.DisplayOperatorMinHeight, constants.DelimitedSubFormulaMinHeight);
+        const int circled = 0x2A00;
+        var canonical = font.MapCodePoint(circled);
+        TestAssert.True(!font.TryGetMathVerticalVariant(canonical, target, default, out _) &&
+            !font.TryGetMathVerticalAssembly(canonical, default, out _),
+            "The pinned circled operator cannot reach the display target.");
+        TestAssert.True(font.TryGetLargestMathVerticalVariant(canonical, default, out var largest) &&
+            largest.Glyph != canonical && largest.Advance < target, "A distinct fixed display outline remains available.");
+
+        var mappings = new List<(ushort Glyph, int Unicode)>();
+        foreach (int point in new[] { circled, 0x2211, 0x222B })
+        {
+            double height = 0d;
+            while (font.TryGetMathVerticalVariant(font.MapCodePoint(point), height, default, out var variant))
+            {
+                mappings.Add((variant.Glyph, point));
+                height = variant.Advance + 1d;
+            }
+        }
+        foreach (int point in new[] { 'B', 'C' })
+        {
+            ushort glyph = font.MapCodePoint(point);
+            mappings.Add((glyph, point));
+            TestAssert.True(font.TryGetMathScriptGlyph(glyph, 1, default, out ushort script), "The limits retain their script roles.");
+            mappings.Add((script, point));
+        }
+        var resource = new PdfFontResource("PortableOperators", PdfEmbeddedFont.CreateForGlyphMappings(font, mappings, default));
+        var nary = Nary("⨀");
+        foreach (bool? grow in new bool?[] { null, false })
+        {
+            var source = nary with { GrowValue = grow };
+            TestAssert.True(DocxMathLayout.TryMeasure(Equation(source), _ => resource, default, out var box, out var fallback),
+                fallback ?? "The fixed display approximation keeps the complete operator, body and stacked limits.");
+            var glyphs = TestAssert.NotNull(box).Glyphs;
+            TestAssert.Equal("⨀BCB", string.Concat(glyphs.Select(g => char.ConvertFromUtf32(g.SourceCodePoint))));
+            TestAssert.Equal(largest.Glyph, glyphs[0].OriginalGlyph);
+            TestAssert.True(ReferenceEquals(source, glyphs[0].ControlOwner) && glyphs[2].BaselineY > glyphs[0].BaselineY &&
+                glyphs[3].BaselineY < glyphs[0].BaselineY, "The selected fallback keeps ownership and places both limits.");
+        }
+        foreach (var excluded in new[] { nary with { GrowValue = true }, nary with { LimitLocationValue = "subSup" } })
+            TestAssert.True(!DocxMathLayout.TryMeasure(Equation(excluded), _ => resource, default, out var absent, out _) && absent is null,
+                "Explicit growth and display side limits retain strict selection.");
+
+        foreach (var control in new[] { Equation(nary) with { Display = false }, Equation(Nary("∑")), Equation(Nary("∫")) })
+        {
+            var owner = (DocxMathNary)control.Content.Children[0];
+            int point = char.ConvertToUtf32(owner.Character, 0);
+            TestAssert.True(font.TryGetMathVerticalVariant(font.MapCodePoint(point), control.Display ? target : 0d,
+                default, out var expected), "The inline circled operator and ordinary display neighbors have adequate variants.");
+            TestAssert.True(DocxMathLayout.TryMeasure(control, _ => resource, default, out var measured, out var reason),
+                reason ?? "Adequate variants keep their existing paint.");
+            TestAssert.Equal(expected.Glyph, TestAssert.NotNull(measured).Glyphs[0].OriginalGlyph);
+        }
+        var missing = new PdfFontResource("MissingOperator", PdfEmbeddedFont.CreateForGlyphMappings(font,
+            mappings.Where(m => m.Glyph != largest.Glyph), default));
+        TestAssert.True(!DocxMathLayout.TryMeasure(Equation(nary), _ => missing, default, out var unsupported, out _) && unsupported is null,
+            "An unencoded largest fixed glyph cannot publish an incomplete row.");
+    }
+
     public static void MathFontMixedNaryRowsKeepSemanticEdgesControlsAndCompleteFallback()
     {
         var font = OpenTypeFont.Load(FontBytes(0x2211));

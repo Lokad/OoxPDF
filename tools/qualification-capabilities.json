@@ -12692,6 +12692,7 @@
   ],
   "docx-explicit-math-controls": [
     "=DocxNativeWideArrowsHatAndVectorKeepOneLogicalMarkAndOwnedBar",
+    "=MathFontNonGrowingStackedOperatorsUseLargestFixedFaceVariant",
     "=DocxNativeHorizontalGroupCharactersKeepLiteralInkAndOneLogicalMark",
     "=DocxNativeDirectAccentsAndBarsKeepBaseStyleAndMarkMeaning",
     "=DocxNativeLiteralLimitsKeepCompleteFunctionRowAndOwnedTiers",

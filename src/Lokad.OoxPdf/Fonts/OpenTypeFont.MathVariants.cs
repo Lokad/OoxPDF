@@ -23,6 +23,9 @@ internal sealed partial class OpenTypeFont
     public bool TryGetLargestMathHorizontalVariant(ushort glyph, CancellationToken token, out OpenTypeMathGlyphVariant variant) =>
         TrySelectMathVariant(glyph, ushort.MaxValue, token, horizontal: true, nearest: true, out variant, allowInadequate: true);
 
+    public bool TryGetLargestMathVerticalVariant(ushort glyph, CancellationToken token, out OpenTypeMathGlyphVariant variant) =>
+        TrySelectMathVariant(glyph, ushort.MaxValue, token, horizontal: false, nearest: true, out variant, allowInadequate: true);
+
     private bool TrySelectMathVariant(ushort glyph, double target, CancellationToken token,
         bool horizontal, bool nearest, out OpenTypeMathGlyphVariant variant, bool allowInadequate = false)
     {
