@@ -19380,6 +19380,7 @@
     "=DocxLineRelativeSquarePictureRetainsPaintAndNavigation",
     "=DocxFixedSquareRectangleRehomesItsOwnerAndPreservesEarlierText",
     "=DocxHeaderMarginPictureUsesDisplacedBodyEdges",
+    "=DocxOpeningStaticTopBottomPictureReservesItsMeasuredFrame",
     "=DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing",
     "=DocxGlyphlessAutofitHonorsFixedNoWrapWidthFloors",
     "=DocxCellTextSizingPreservesPicturesAndCaption",

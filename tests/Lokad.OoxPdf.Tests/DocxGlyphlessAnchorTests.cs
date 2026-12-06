@@ -3533,6 +3533,93 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxOpeningStaticTopBottomPictureReservesItsMeasuredFrame()
+    {
+        const double reserve = 5d + 36d + 4d; // paragraph offset, image height, distance below
+        const string first = "Picture owner", second = "Following story label", body = "Body label";
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace r = OoxNamespaces.RelationshipsNamespace;
+        var donor = ReadParts(CreateDocument());
+        var resolver = new PortableRenderingTests.PinnedResolver();
+
+        foreach (var (mode, geometry) in Views())
+        foreach (bool header in new[] { true, false })
+        {
+            PdfPage plain = Paint(wrap: false), wrapped = Paint(wrap: true);
+            double[] plainImage = PaintedFrame(plain), wrappedImage = PaintedFrame(wrapped);
+            TestAssert.True(plainImage.Take(3).SequenceEqual(wrappedImage.Take(3)), "The picture extent and horizontal position are unchanged.");
+            TestAssert.Equal(header ? 0d : reserve, Math.Round(wrappedImage[3] - plainImage[3], 3));
+            foreach (string label in new[] { first, second })
+            {
+                var oldGlyphs = PortableRenderingTests.ReadPaintedSourceLabel(plain, label);
+                var newGlyphs = PortableRenderingTests.ReadPaintedSourceLabel(wrapped, label);
+                TestAssert.Equal(oldGlyphs.Count, newGlyphs.Count);
+                for (int i = 0; i < oldGlyphs.Count; i++)
+                {
+                    TestAssert.Equal(oldGlyphs[i].Origin.X, newGlyphs[i].Origin.X);
+                    TestAssert.Equal(header ? -reserve : 0d, Math.Round(newGlyphs[i].Origin.Y - oldGlyphs[i].Origin.Y, 3));
+                }
+                TestAssert.True(newGlyphs.Max(glyph => glyph.Ink.Y + glyph.Ink.Height) < wrappedImage[3] - 4d,
+                    "The picture and its authored distance clear both static labels.");
+            }
+            double bodyShift = PortableRenderingTests.ReadPaintedSourceLabel(wrapped, body)[0].Origin.Y -
+                PortableRenderingTests.ReadPaintedSourceLabel(plain, body)[0].Origin.Y;
+            TestAssert.Equal(header ? -reserve : 0d, Math.Round(bodyShift, 3));
+            TestAssert.Equal(Paint(wrap: false, pageRelative: true).Content, Paint(wrap: true, pageRelative: true).Content);
+
+            PdfPage Paint(bool wrap, bool pageRelative = false)
+            {
+                var parts = new Dictionary<string, byte[]>(donor);
+                XElement document = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+                XElement owner = document.Descendants(w + "p").Single();
+                owner.ReplaceWith(Line(body));
+                XElement firstLabel = Line(first);
+                owner.AddFirst(firstLabel.Element(w + "pPr")!);
+                owner.Add(firstLabel.Element(w + "r")!);
+                XElement anchor = owner.Descendants(wp + "anchor").Single();
+                anchor.SetAttributeValue("distT", 0);
+                anchor.SetAttributeValue("distB", 4 * 12700);
+                anchor.Element(wp + "extent")!.SetAttributeValue("cy", 36 * 12700);
+                anchor.Element(wp + "positionH")!.ReplaceWith(new XElement(wp + "positionH",
+                    new XAttribute("relativeFrom", "margin"), new XElement(wp + "posOffset", 150 * 12700)));
+                if (pageRelative)
+                    anchor.Element(wp + "positionV")!.SetAttributeValue("relativeFrom", "page");
+                anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + (wrap ? "wrapTopAndBottom" : "wrapNone")));
+
+                string kind = header ? "header" : "footer";
+                XElement section = document.Descendants(w + "sectPr").Single();
+                section.AddFirst(new XElement(w + (kind + "Reference"), new XAttribute(w + "type", "default"),
+                    new XAttribute(r + "id", "rIdStory")));
+                XElement margins = section.Element(w + "pgMar")!;
+                margins.SetAttributeValue(w + "top", 400);
+                margins.SetAttributeValue(w + "bottom", 400);
+                XNamespace package = OoxNamespaces.PackageRelationshipsNamespace;
+                parts["word/_rels/" + kind + ".xml.rels"] = parts["word/_rels/document.xml.rels"];
+                Write("word/_rels/document.xml.rels", new XElement(package + "Relationships",
+                    new XElement(package + "Relationship", new XAttribute("Id", "rIdStory"),
+                        new XAttribute("Type", r.NamespaceName + "/" + kind), new XAttribute("Target", kind + ".xml"))));
+                XElement types = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["[Content_Types].xml"]));
+                types.Add(new XElement(types.Name.Namespace + "Override", new XAttribute("PartName", "/word/" + kind + ".xml"),
+                    new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml." + kind + "+xml")));
+                Write("[Content_Types].xml", types);
+                Write("word/document.xml", document);
+                Write("word/" + kind + ".xml", new XElement(w + (header ? "hdr" : "ftr"), document.Attributes(), owner, Line(second)));
+                return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry).Single();
+
+                void Write(string name, XElement xml) => parts[name] = TestFixtures.Utf8(xml.ToString(SaveOptions.DisableFormatting));
+            }
+        }
+
+        XElement Line(string label) => new(w + "p",
+            new XElement(w + "pPr", new XElement(w + "jc", new XAttribute(w + "val", "center")),
+                new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
+                    new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", "auto"))),
+            new XElement(w + "r", new XElement(w + "rPr",
+                new XElement(w + "rFonts", new XAttribute(w + "ascii", "DejaVu Sans"), new XAttribute(w + "hAnsi", "DejaVu Sans")),
+                new XElement(w + "sz", new XAttribute(w + "val", 20))), new XElement(w + "t", label)));
+    }
+
     public static void DocxHeaderMarginPictureUsesDisplacedBodyEdges()
     {
         XNamespace w = OoxNamespaces.WordprocessingNamespace;

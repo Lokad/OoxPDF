@@ -69,6 +69,83 @@ internal sealed partial class DocxLayoutEngine
         return wrapped;
     }
 
+    private static DocxStaticStoryLayoutResult WrapOpeningStaticPicture(DocxLayoutPage page,
+        DocxSelectedStaticDrawings selected, DocxSelectedStaticStory story, DocxStaticStoryLayoutResult layout,
+        bool isHeader, int pageIndex, int pageCount, IDocxTextMeasurer? textMeasurer, double defaultTabStopPoints,
+        CancellationToken token)
+    {
+        if (selected.Drawings is not [{
+                ParagraphOwner: { } owner, WrapKind: DocxFloatingWrapKind.TopAndBottom,
+                EffectiveHorizontalRelativeFromValue: "margin", EffectiveVerticalRelativeFromValue: "paragraph",
+                TextBoxBodyElements.Count: 0, IsLegacyParagraphFrame: false,
+                Image: { ContentType: "image/png" or "image/jpeg", Opacity: > 0d } picture
+            } drawing] || !IsUntransformedEmbeddedPicture(picture) ||
+            story.BodyElements.FirstOrDefault() is not DocxParagraphElement { Paragraph: { } opening } ||
+            !opening.DrawingOwners.Contains(owner) ||
+            layout is not { TextLines.Count: > 0, InlineImages.Count: 0, InlineTextBoxes.Count: 0, TableRows.Count: 0,
+                DrawingAnchors: { Count: 1 } anchors } || !anchors.TryGetValue(owner, out var anchor))
+            return layout;
+
+        foreach (var block in story.BodyElements)
+        {
+            token.ThrowIfCancellationRequested();
+            if (block is not DocxParagraphElement { Paragraph: { } paragraph } ||
+                !DocxPlainBodyFrame.HasPlainTextContent(paragraph)) return layout;
+        }
+
+        var source = new DocxLayoutSourceBlockBounds(pageIndex, pageIndex, null, anchor.Top, anchor.Bottom);
+        var placed = CreateFloatingDrawingLayout(drawing, page, pageIndex, pageIndex, pageIndex, null, source,
+            DocxStoryId.HeaderOrFooter(isHeader, selected.VariantType), pageCount, textMeasurer, defaultTabStopPoints, 1d, token);
+        if (placed is not { PlacedX: >= 0d and double x, ExtentWidthPoints: > 0d and double w,
+                PlacedTop: double top, ExtentHeightPoints: > 0d and double h,
+                HorizontalPlacementSource: DocxAnchorPlacementSource.Offset, VerticalPlacementSource: DocxAnchorPlacementSource.Offset,
+                WrapExclusionTop: double bandTop, WrapExclusionHeight: > 0d and double bandHeight } ||
+            x + w > page.Width || bandTop < top || bandTop > anchor.Top)
+            return layout;
+
+        double bandBottom = bandTop - bandHeight;
+        double clearance = anchor.Top - bandBottom;
+        if (!(clearance > 0d) || bandBottom > top - h) return layout;
+
+        if (isHeader)
+        {
+            double end = layout.EndCursorY - clearance;
+            if (anchor.Top > page.Height || end - layout.EndPendingAfterSpacing < page.MarginBottom) return layout;
+            var lines = new DocxTextLineLayout[layout.TextLines.Count];
+            for (int i = 0; i < lines.Length; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                lines[i] = layout.TextLines[i].Translate(0d, -clearance);
+            }
+            // The opening picture keeps its anchor at the existing story top.
+            return layout with
+            {
+                TextLines = lines,
+                EndCursorY = end,
+                DrawingAnchors = ExpandedAnchor(anchor with { Bottom = anchor.Bottom - clearance })
+            };
+        }
+
+        if (layout.BodyFooterContentTop is not double footerTop ||
+            !layout.TextLines.Any(line => line.SingleLineHeight.HasValue))
+            return layout;
+
+        double wrappedTop = Math.Max(footerTop, anchor.Top) + clearance;
+        if (!(anchor.Top >= 0d && wrappedTop <= page.Height - page.MarginTop)) return layout;
+        // A bottom-anchored footer absorbs the new clearance before its text:
+        // its paragraph anchor moves up while every text baseline stays put.
+        return layout with
+        {
+            DrawingAnchors = ExpandedAnchor(anchor with { Top = anchor.Top + clearance }),
+            EndCursorY = layout.EndCursorY - clearance,
+            BodyFooterContentTop = wrappedTop,
+            PhysicalFooterFrameTop = wrappedTop
+        };
+
+        Dictionary<DocxParagraphDrawingOwner, DocxPlacedDrawingAnchor> ExpandedAnchor(DocxPlacedDrawingAnchor expanded) =>
+            new() { [owner] = expanded };
+    }
+
     private static bool HasCompleteStaticContent(DocxStaticStoryLayoutResult? story,
         IReadOnlyList<DocxBodyElement> source, DocxLayoutPage page, double bottom, double top, CancellationToken token)
     {
@@ -161,12 +238,12 @@ internal sealed partial class DocxLayoutEngine
             // floating drawings already own independent page/margin frames.
             // Body content and columns do not change the page-wide static frame.
             CanUseStaticStoryFrame(story, width / scale, mathEquations, token);
-        var selected = isHeader && story.VariantType is { } variant
-            ? SelectStaticHeaderFooterDrawings(page.PageSettings, header: true, variant) : null;
-        bool unobstructedHeader = selected is { Drawings.Count: 0 };
+        var selected = (isHeader || scale == 1d) && story.VariantType is { } variant
+            ? SelectStaticHeaderFooterDrawings(page.PageSettings, isHeader, variant) : null;
+        bool unobstructedHeader = isHeader && selected is { Drawings.Count: 0 };
         if (!canMap)
         {
-            bool measureWrap = scale == 1d && staticMetrics is not null &&
+            bool measureWrap = isHeader && scale == 1d && staticMetrics is not null &&
                 selected?.Drawings is [{ IsPageHeaderWrapRectangle: true }];
             var layout = CreateStaticStoryLayout(story, x, width, startY, isHeader, pageNumber, pageCount,
                 textMeasurer, staticMetrics, defaultTabStopPoints, scale, unscaledLineMetrics, token, mathEquations, measureWrap,
@@ -182,9 +259,12 @@ internal sealed partial class DocxLayoutEngine
                     BodyFooterContentTop = top,
                     PhysicalFooterFrameTop = double.IsFinite(top) ? top : null
                 };
-                return PlaceFooterTableDrawingFrames(layout, page.MarginBottom, token);
+                layout = PlaceFooterTableDrawingFrames(layout, page.MarginBottom, token);
             }
-            return layout;
+            return scale == 1d && staticMetrics is not null && selected is not null
+                ? WrapOpeningStaticPicture(page, selected, story, layout, isHeader, pageNumber.Physical - 1,
+                    pageCount, textMeasurer, defaultTabStopPoints, token)
+                : layout;
         }
 
         // Lay out one source block using the existing natural metrics. Mapping
