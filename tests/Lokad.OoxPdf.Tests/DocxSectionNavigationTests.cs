@@ -88,6 +88,96 @@ internal static class DocxSectionNavigationTests
     }
 
 
+
+    public static void DocxFooterFlowTableReservesCenteredTopBorder()
+    {
+        const string footerLabel = "FOOTER ROW", bodyLabel = "Tagged gypsy";
+        foreach (var mode in Modes)
+        {
+            PdfPage[] crossing = RenderTable("top", 528);
+            PdfPage fitting = RenderTable("top", 510).Single();
+            PdfPage borderless = RenderTable(null, 528).Single();
+            PdfPage[] bottom = RenderTable("bottom", 528);
+            PdfPage legacy = RenderTable("top", 528, compatibility: 14).Single();
+
+            TestAssert.Equal(2, crossing.Length);
+            TestAssert.Equal(2, bottom.Length);
+            TestAssert.DoesNotContain(bodyLabel, Text(crossing[0]));
+            PortableRenderingTests.ReadPaintedSourceLabel(crossing[1], bodyLabel);
+            PortableRenderingTests.ReadPaintedSourceLabel(fitting, bodyLabel);
+            PortableRenderingTests.ReadPaintedSourceLabel(borderless, bodyLabel);
+            PortableRenderingTests.ReadPaintedSourceLabel(legacy, bodyLabel);
+
+            var fittingBorder = DocxParagraphShadingTests.ReadRectangles(fitting.Content).Single(r => r.Color == "FF0088");
+            foreach (PdfPage page in crossing.Append(fitting))
+            {
+                var rectangles = DocxParagraphShadingTests.ReadRectangles(page.Content);
+                var cell = rectangles.Single(r => r.Color == "C0E0F0");
+                var border = rectangles.Single(r => r.Color == "FF0088");
+                TestAssert.Equal(fittingBorder, border);
+                TestAssert.True(Math.Abs(cell.Y + cell.Height - (border.Y + border.Height / 2d)) < .01d,
+                    "The visible stroke is centered on the measured row edge.");
+                TestAssert.Equal(PortableRenderingTests.ReadPaintedSourceLabel(legacy, footerLabel)[0].Origin,
+                    PortableRenderingTests.ReadPaintedSourceLabel(page, footerLabel)[0].Origin);
+            }
+
+            var bottomRects = DocxParagraphShadingTests.ReadRectangles(bottom[0].Content);
+            var bottomCell = bottomRects.Single(r => r.Color == "C0E0F0");
+            TestAssert.Equal(bottomCell.Y, bottomRects.Single(r => r.Color == "FF0088").Y);
+            var legacyRects = DocxParagraphShadingTests.ReadRectangles(legacy.Content);
+            var legacyCell = legacyRects.Single(r => r.Color == "C0E0F0");
+            var legacyBorder = legacyRects.Single(r => r.Color == "FF0088");
+            TestAssert.True(Math.Abs(legacyCell.Y + legacyCell.Height - legacyBorder.Y - legacyBorder.Height) < .01d,
+                "The control remains entirely inside the row.");
+
+            PdfPage[] RenderTable(string? edge, int filler, int compatibility = 15)
+            {
+                PdfPage[] pages = [];
+                WithMutation("two-default", (parts, xml) =>
+                {
+                    var settings = XDocument.Parse(Encoding.UTF8.GetString(parts["word/settings.xml"]));
+                    settings.Root!.Elements(W + "compat").Remove();
+                    settings.Root.Add(new XElement(W + "compat", new XElement(W + "compatSetting",
+                        new XAttribute(W + "name", "compatibilityMode"), new XAttribute(W + "val", compatibility),
+                        new XAttribute(W + "uri", "http://schemas.microsoft.com/office/word"))));
+                    parts["word/settings.xml"] = Encoding.UTF8.GetBytes(settings.ToString());
+                    var section = new XElement(W + "sectPr",
+                        new XElement(W + "footerReference", new XAttribute(W + "type", "default"), new XAttribute(R + "id", "footer-test")),
+                        Node("pgSz", ("w", 12240), ("h", 15840)),
+                        Node("pgMar", ("top", 1440), ("bottom", 1440), ("left", 1440), ("right", 1440), ("header", 720), ("footer", 720)));
+                    xml.Root!.Element(W + "body")!.ReplaceNodes(Line("PRECEDING BODY", filler), Line(bodyLabel, 12), section);
+                    var cellProperties = new XElement(W + "tcPr", new XElement(W + "shd",
+                        new XAttribute(W + "val", "clear"), new XAttribute(W + "fill", "C0E0F0")));
+                    if (edge is not null)
+                        cellProperties.AddFirst(new XElement(W + "tcBorders", new XElement(W + edge,
+                            new XAttribute(W + "val", "single"), new XAttribute(W + "sz", 96), new XAttribute(W + "color", "FF0088"))));
+                    var table = new XElement(W + "tbl", new XElement(W + "tblPr",
+                        new XElement(W + "tblW", new XAttribute(W + "w", 9360), new XAttribute(W + "type", "dxa")),
+                        new XElement(W + "tblLayout", new XAttribute(W + "type", "fixed")),
+                        new XElement(W + "tblCellMar", new[] { "top", "bottom", "left", "right" }.Select(side =>
+                            new XElement(W + side, new XAttribute(W + "w", 0), new XAttribute(W + "type", "dxa"))))),
+                        new XElement(W + "tblGrid", Node("gridCol", ("w", 9360))),
+                        new XElement(W + "tr", new XElement(W + "trPr", new XElement(W + "trHeight",
+                            new XAttribute(W + "val", 2880), new XAttribute(W + "hRule", "exact"))),
+                            new XElement(W + "tc", cellProperties, Line(footerLabel, 12))));
+                    AddStoryPart(parts, "footer-test", "footer", new XElement(W + "ftr", table));
+                }, path => pages = Render(path, mode, new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                    mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                        OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)));
+                return pages;
+            }
+        }
+
+        static XElement Node(string name, params (string Name, int Value)[] attributes) =>
+            new(W + name, attributes.Select(value => new XAttribute(W + value.Name, value.Value)));
+
+        static XElement Line(string text, int height) => new(W + "p",
+            new XElement(W + "pPr", Node("widowControl", ("val", 0)), new XElement(W + "spacing",
+                new XAttribute(W + "before", 0), new XAttribute(W + "after", 0),
+                new XAttribute(W + "line", height * 20), new XAttribute(W + "lineRule", "exact"))),
+            new XElement(W + "r", new XElement(W + "rPr", Node("sz", ("val", 20))), new XElement(W + "t", text)));
+    }
+
     public static void DocxStackedContinuousSectionMarksStopAtPhysicalPageBottom()
     {
         const string firstLabel = "START BODY", finalLabel = "END BODY", visibleLabel = "VISIBLE CARRIER";

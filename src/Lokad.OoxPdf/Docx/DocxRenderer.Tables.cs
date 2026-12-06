@@ -478,7 +478,7 @@ internal sealed partial class DocxRenderer
             cancellationToken.ThrowIfCancellationRequested();
             if (!hasPreviousRow && ShouldRenderTableCellVisualFragment(cellLayout) && ShouldRenderTableRowEdge(row, top: true))
             {
-                RenderHorizontalBorderJunctions(cellLayout.X, cellLayout.X + cellLayout.Width, cellLayout.Y + cellLayout.Height, cellLayout.VisualCell, "top", rowBoundaryIndex.SliceRaw(cellLayout.X, cellLayout.X + cellLayout.Width, cancellationToken), graphics, emittedJunctions);
+                RenderHorizontalBorderJunctions(cellLayout.X, cellLayout.X + cellLayout.Width, ResolveTopBorderJunctionY(row, cellLayout), cellLayout.VisualCell, "top", rowBoundaryIndex.SliceRaw(cellLayout.X, cellLayout.X + cellLayout.Width, cancellationToken), graphics, emittedJunctions);
             }
 
             if (!hasNextRow && OwnsHorizontalBottom(cellLayout) && ShouldRenderTableRowEdge(row, top: false))
@@ -503,6 +503,13 @@ internal sealed partial class DocxRenderer
         }
     }
 
+    private static double ResolveTopBorderJunctionY(DocxTableRowLayout row, DocxTableCellLayout cell)
+    {
+        if (!row.HasCenteredFooterTopBorder) return cell.Y + cell.Height;
+        double width = DocxTableBorderGeometry.ResolveVisibleWidth(DocxTableBorderGeometry.Find(cell.VisualCell.Borders, "top"));
+        return DocxTableBorderGeometry.ResolveTopStripTop(cell, width, centered: true) - width;
+    }
+
     private static void RenderOuterHorizontalFragmentCornerJunctions(
         DocxTableRowLayout row,
         IReadOnlyList<DocxTableBorderBoundary> boundaries,
@@ -522,7 +529,7 @@ internal sealed partial class DocxRenderer
         DocxTableCellBorder? lastHorizontal = DocxTableBorderGeometry.Find(lastCell.VisualCell.Borders, edge);
         DocxTableBorderBoundary? firstBoundary = boundaries.OrderBy(boundary => boundary.X).FirstOrDefault();
         DocxTableBorderBoundary? lastBoundary = boundaries.OrderByDescending(boundary => boundary.X).FirstOrDefault();
-        double y = top ? firstCell.Y + firstCell.Height : firstCell.Y;
+        double y = top ? ResolveTopBorderJunctionY(row, firstCell) : firstCell.Y;
 
         if (firstBoundary is not null && firstHorizontal is not null && !DocxTableBorderGeometry.IsSuppressed(firstHorizontal))
         {
@@ -531,7 +538,8 @@ internal sealed partial class DocxRenderer
 
         if (lastBoundary is not null && lastHorizontal is not null && !DocxTableBorderGeometry.IsSuppressed(lastHorizontal))
         {
-            RenderBorderJunctions([lastBoundary], y, lastHorizontal, graphics, []);
+            RenderBorderJunctions([lastBoundary], top && row.HasCenteredFooterTopBorder
+                ? ResolveTopBorderJunctionY(row, lastCell) : y, lastHorizontal, graphics, []);
         }
     }
 

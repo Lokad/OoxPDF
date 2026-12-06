@@ -329,7 +329,8 @@ internal sealed partial class DocxLayoutEngine
         int? pageCount,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
         bool anchorAuthoredCellText,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool allowCenteredFooterTopBorder = false)
     {
         DocxTableLayoutFrame frame = CreateTableLayoutFrame(table, tableIndex, sourceBlockIndex,
             x, width, UnpagedRelatedStoryCanvasHeightPoints, textMeasurer, defaultTabStopPoints, cancellationToken,
@@ -337,13 +338,14 @@ internal sealed partial class DocxLayoutEngine
             anchorAuthoredCellText: anchorAuthoredCellText);
         return AppendCompleteTableRows(rows.Add, rows.LastOrDefault(), table, frame, cursorY, staticStory,
             textMeasurer, defaultTabStopPoints, paragraphSpacingScale, pageNumber ?? new DocxPageNumber(1),
-            pageCount, cancellationToken);
+            pageCount, cancellationToken, allowCenteredFooterTopBorder);
     }
 
     private static double AppendCompleteTableRows(
         Action<DocxTableRowLayout> append, DocxTableRowLayout? previousRow, DocxTable table, DocxTableLayoutFrame frame,
         double cursorY, DocxStoryId? story, IDocxTextMeasurer? textMeasurer, double defaultTabStopPoints,
-        double paragraphSpacingScale, DocxPageNumber pageNumber, int? pageCount, CancellationToken cancellationToken)
+        double paragraphSpacingScale, DocxPageNumber pageNumber, int? pageCount, CancellationToken cancellationToken,
+        bool allowCenteredFooterTopBorder = false)
     {
         var cellMemo = new DocxTableCellTextLinesMemo();
         Func<DocxPageNumber> getPageNumber = () => pageNumber;
@@ -356,6 +358,16 @@ internal sealed partial class DocxLayoutEngine
                 getPageNumber, cursorY, rowHeight, cursorY, FragmentIndex: 0, FragmentCount: 1,
                 FragmentReason: "None", Story: story, pageCount: pageCount,
                 paragraphSpacingScale: paragraphSpacingScale, cellMemo: cellMemo, previousRow: previousRow);
+            if (allowCenteredFooterTopBorder && rowIndex == 0 && table.AllowsCenteredFooterTopBorder &&
+                table.Revisions.Count == 0 && row.RevisionCount == 0 && !(table.ResolveCellSpacing(table.Rows[0]) > 0d) &&
+                row.Cells.All(cell => cell.VisualOwnership == DocxTableCellVisualOwnership.OwnCell &&
+                    cell.Width > DocxTableBorderGeometry.ResolveLeftVerticalBorderWidth(cell) / 2d &&
+                    cell.VerticalMergeOwner is null && cell.VisualCell.Revisions.Count == 0 &&
+                    cell.VisualCell.Borders.All(border => DocxTableBorderGeometry.Classify(border.Value) is
+                        DocxTableBorderKind.Single or DocxTableBorderKind.Suppressed)) &&
+                row.Cells.Any(cell => DocxTableBorderGeometry.ResolveVisibleWidth(
+                    DocxTableBorderGeometry.Find(cell.VisualCell.Borders, "top")) > 0d))
+                row = row with { HasCenteredFooterTopBorder = true };
             // A related story lays out in its own frame and projects the contained baselines.
             previousRow = story is null && textMeasurer is not null
                 ? ProjectContainedTableBaselines(row, textMeasurer, paragraphSpacingScale, cancellationToken)

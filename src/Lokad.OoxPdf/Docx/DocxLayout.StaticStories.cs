@@ -122,7 +122,18 @@ internal sealed partial class DocxLayoutEngine
         }
 
         foreach (DocxTableRowLayout row in footerLayout.TableRows)
+        {
             footerContentTop = Math.Max(footerContentTop, row.Y + row.Height);
+            if (!row.HasCenteredFooterTopBorder) continue;
+            foreach (DocxTableCellLayout cell in row.Cells)
+            {
+                double width = DocxTableBorderGeometry.ResolveVisibleWidth(
+                    DocxTableBorderGeometry.Find(cell.VisualCell.Borders, "top"));
+                if (width > 0d)
+                    footerContentTop = Math.Max(footerContentTop,
+                        DocxTableBorderGeometry.ResolveTopStripTop(cell, width, centered: true));
+            }
+        }
 
         foreach (DocxInlineTextBoxLayout box in footerLayout.InlineTextBoxes)
             footerContentTop = Math.Max(footerContentTop, box.BoxTop);
@@ -343,7 +354,7 @@ internal sealed partial class DocxLayoutEngine
         IDocxLineMetricsProvider? unscaledLineMetrics,
         CancellationToken cancellationToken,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
-        bool measureHeaderWrap = false, bool allowHeaderMarginTab = false)
+        bool measureHeaderWrap = false, bool allowHeaderMarginTab = false, bool allowCenteredFooterTopBorder = true)
     {
         List<DocxOccupiedLineBox>? headerWrapLineBoxes = measureHeaderWrap ? [] : null;
         var lines = new List<DocxTextLineLayout>();
@@ -368,7 +379,8 @@ internal sealed partial class DocxLayoutEngine
                 firstStaticLineBaselineOffset = null;
                 cursorY = AppendUnpagedStoryTable(tableRows, tableElement.Table, tableIndex++, elementIndex, x, width, cursorY,
                     DocxStoryId.HeaderOrFooter(isHeader, story.VariantType), textMeasurer, defaultTabStopPoints,
-                    paragraphSpacingScale, pageNumber, pageCount, mathEquations, anchorAuthoredCellText: false, cancellationToken);
+                    paragraphSpacingScale, pageNumber, pageCount, mathEquations, anchorAuthoredCellText: false, cancellationToken,
+                    allowCenteredFooterTopBorder: !isHeader && paragraphSpacingScale == 1d && allowCenteredFooterTopBorder);
 
                 continue;
             }

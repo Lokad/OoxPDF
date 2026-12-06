@@ -96,6 +96,15 @@ internal static class DocxTableBorderGeometry
         return ResolveNominalWidth(border) * WordPdfBorderWidthScale;
     }
 
+    public static double ResolveLeftVerticalBorderWidth(DocxTableCellLayout cell)
+    {
+        var borders = cell.VisualCell.Borders;
+        return ResolveVisibleWidth(Find(borders, "left") ?? Find(borders, "start"));
+    }
+
+    public static double ResolveTopStripTop(DocxTableCellLayout cell, double width, bool centered) =>
+        cell.Y + cell.Height + (centered ? width / 2d : 0d);
+
     public static double ResolveNominalWidth(DocxTableCellBorder? border)
     {
         if (border is null)

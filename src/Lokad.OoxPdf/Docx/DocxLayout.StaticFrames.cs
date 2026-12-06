@@ -192,7 +192,8 @@ internal sealed partial class DocxLayoutEngine
         // in the same coordinate system, including prepared mathematical boxes.
         var source = CreateStaticStoryLayout(story, x, width / scale, startY, isHeader, pageNumber, pageCount,
             unscaledTextMeasurer!, (IDocxStaticTextMetricsProvider)unscaledTextMeasurer!,
-            defaultTabStopPoints, 1d, unscaledLineMetrics, token, mathEquations, allowHeaderMarginTab: allowHeaderMarginTab);
+            defaultTabStopPoints, 1d, unscaledLineMetrics, token, mathEquations, allowHeaderMarginTab: allowHeaderMarginTab,
+            allowCenteredFooterTopBorder: false);
         if (!HasVisibleStaticContent(source)) { return source with { DrawingAnchorsUseDesignY = true }; }
         double center = page.Height / 2d;
         double frameAnchor = isHeader ? page.Height - page.MarginTop : page.MarginBottom;

@@ -9840,6 +9840,7 @@
     "PortableRenderingNormalNotesPreserveInlineImagesAndMath"
   ],
   "docx-footer-table-admission": [
+    "=DocxFooterFlowTableReservesCenteredTopBorder",
     "PortableRenderingFooterTableAdmissionKeepsBodyAboveTheCompleteFrame",
     "DocxStaticTableMathOccupiedHeightUsesPreparedCellFrames",
     "DocxStaticTableMathAndPlainFramesMatchIndependentWordAnchors",

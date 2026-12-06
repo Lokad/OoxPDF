@@ -35,7 +35,7 @@ internal sealed partial class DocxRenderer
 
             DocxTableCell visualCell = cellLayout.VisualCell;
             if (paintsCell && !hasPreviousRow && ShouldRenderTableRowEdge(row, top: true))
-                RenderHorizontalTableCellBorder(cellLayout, "top", graphics);
+                RenderHorizontalTableCellBorder(cellLayout, "top", graphics, row.HasCenteredFooterTopBorder);
 
             if (!hasNextRow && OwnsHorizontalBottom(cellLayout) && ShouldRenderTableRowEdge(row, top: false))
                 RenderHorizontalTableCellBorder(cellLayout, "bottom", graphics);
@@ -133,7 +133,7 @@ internal sealed partial class DocxRenderer
         RgbColor color = ReadColor(border.Color);
         graphics.SetFillRgb(color.Red, color.Green, color.Blue);
         double width = DocxTableBorderGeometry.ResolveVisibleWidth(border);
-        double leftBorderWidth = ResolveLeftVerticalBorderWidth(cellLayout);
+        double leftBorderWidth = DocxTableBorderGeometry.ResolveLeftVerticalBorderWidth(cellLayout);
         double segmentX = Math.Min(right, x + leftBorderWidth / 2d);
         if (right <= segmentX)
         {
@@ -158,7 +158,8 @@ internal sealed partial class DocxRenderer
             : DocxTableBorderGeometry.SelectStronger(bottom, nextTop);
     }
 
-    private static void RenderHorizontalTableCellBorder(DocxTableCellLayout cellLayout, string edge, PdfGraphicsBuilder graphics)
+    private static void RenderHorizontalTableCellBorder(DocxTableCellLayout cellLayout, string edge,
+        PdfGraphicsBuilder graphics, bool centerTop = false)
     {
         DocxTableCell visualCell = cellLayout.VisualCell;
         DocxTableCellBorder? border = DocxTableBorderGeometry.Find(visualCell.Borders, edge);
@@ -173,15 +174,17 @@ internal sealed partial class DocxRenderer
         switch (edge)
         {
             case "top":
-                double topX = cellLayout.X + ResolveLeftVerticalBorderWidth(cellLayout) / 2d;
+                double topX = cellLayout.X + DocxTableBorderGeometry.ResolveLeftVerticalBorderWidth(cellLayout) / 2d;
                 double topWidth = cellLayout.Width - (topX - cellLayout.X);
                 if (topWidth > 0d)
                 {
-                    RenderTableBorderStrip(graphics, border, topX, cellLayout.Y + cellLayout.Height - width, topWidth, width, DocxTableBorderOrientation.Horizontal);
+                    RenderTableBorderStrip(graphics, border, topX,
+                        DocxTableBorderGeometry.ResolveTopStripTop(cellLayout, width, centerTop) - width,
+                        topWidth, width, DocxTableBorderOrientation.Horizontal);
                 }
                 break;
             case "bottom":
-                double bottomX = cellLayout.X + ResolveLeftVerticalBorderWidth(cellLayout) / 2d;
+                double bottomX = cellLayout.X + DocxTableBorderGeometry.ResolveLeftVerticalBorderWidth(cellLayout) / 2d;
                 double bottomWidth = cellLayout.Width - (bottomX - cellLayout.X);
                 if (bottomWidth > 0d)
                 {
@@ -189,16 +192,6 @@ internal sealed partial class DocxRenderer
                 }
                 break;
         }
-    }
-
-    private static double ResolveLeftVerticalBorderWidth(DocxTableCellLayout cellLayout)
-    {
-        DocxTableCell visualCell = cellLayout.VisualCell;
-        DocxTableCellBorder? left = DocxTableBorderGeometry.Find(visualCell.Borders, "left") ??
-            DocxTableBorderGeometry.Find(visualCell.Borders, "start");
-        return DocxTableBorderGeometry.IsSuppressed(left)
-            ? 0d
-            : DocxTableBorderGeometry.ResolveVisibleWidth(left);
     }
 
     private static void RenderSharedVerticalTableBorder(
