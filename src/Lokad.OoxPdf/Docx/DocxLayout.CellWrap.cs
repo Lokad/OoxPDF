@@ -6,7 +6,7 @@ internal readonly record struct DocxCellWrapPicture(int SourceLineIndex, DocxVer
     double CharacterInset, double LineTopInset);
 
 internal sealed record DocxCellSquareWrapRectangle(DocxFloatingDrawing Drawing, double Width, double Height,
-    double ContentHeight, int PageIndex, DocxTextLineLayout SourceLine);
+    double ContentHeight, int PageIndex, DocxTextLineLayout SourceLine, bool CrossesPhysicalPage = false);
 
 internal sealed record DocxCellWrapClearance(DocxTableCell Cell,
     IReadOnlyList<DocxTextLineLayout> Lines, int ImageCount, double[] LineOffsets, bool FromFragmentedRow,
@@ -25,7 +25,7 @@ internal sealed partial class DocxLayoutEngine
     private readonly record struct CellWrapCandidate(int DrawingIndex, DocxFloatingDrawing Drawing,
         DocxDrawingTextFrame Frame, DocxVerticalWrapBand Band, DocxMeasuredCellAnchor Anchor);
 
-    private static DocxCellWrapClearance? MeasureFittingCellSquareWrap(DocxFloatingDrawingLayout placed,
+    private static DocxCellWrapClearance? MeasureCellSquareWrap(DocxFloatingDrawingLayout placed,
         DocxMeasuredCellAnchor owner, DocxLayoutPage page, double scale)
     {
         if (scale != 1d || page.ColumnFrames.Count != 1 || page.PlacedRelatedStories.Count != 0 ||
@@ -50,17 +50,35 @@ internal sealed partial class DocxLayoutEngine
         double end = owner.Cell.X + owner.Cell.Width - owner.Cell.ContentPaddingRight;
         double contentHeight = height + owner.Cell.ContentPaddingTop + owner.Cell.ContentPaddingBottom;
         double rowTop = owner.Row.Y + owner.Row.Height;
-        if (!(start + width < end && FitsLineAdvance(contentHeight,
-            Math.Min(owner.Row.Table.PageContentHeight, rowTop - page.MarginBottom))))
-            return null;
+        if (!(start + width < end)) return null;
+
+        int anchorPage = owner.Bounds.FirstPageIndex;
+        bool crossesPaper = false;
+        if (!FitsLineAdvance(contentHeight, Math.Min(owner.Row.Table.PageContentHeight, rowTop - page.MarginBottom)))
+        {
+            // A standalone row that carries a rectangle taller than the
+            // fresh physical frame owns one sheet. Preserve the unreflowed
+            // cell prose under foreground paint. A body-only overflow has
+            // a different placement contract and retains the old fallback.
+            double freshTop = page.Height - page.MarginTop;
+            double offsetFromRowTop = rowTop - owner.Bounds.VerticalTop;
+            if (owner.Row.Table.RowCount != 1 || offsetFromRowTop < 0d ||
+                FitsLineAdvance(height, freshTop - offsetFromRowTop) ||
+                owner.Row.Cells.Any(other => other is not { VisualOwnership: DocxTableCellVisualOwnership.OwnCell,
+                    TextLines.Count: 1, InlineImages.Count: 0, InlineTextBoxes.Count: 0, NestedRows.Count: 0,
+                    Cell: { ParticipatesInVerticalMerge: false } } || other.DrawingAnchors.Count > (ReferenceEquals(other, owner.Cell) ? 1 : 0)))
+                return null;
+            crossesPaper = true;
+            if (rowTop < freshTop - .000001d) anchorPage++;
+        }
 
         return new(cell, [], 0, [], false, new Dictionary<DocxFloatingDrawing, DocxCellWrapPicture>())
         {
-            SquareRectangle = new(placed.Drawing, width, height, contentHeight, owner.Bounds.FirstPageIndex, line)
+            SquareRectangle = new(placed.Drawing, width, height, contentHeight, anchorPage, line, crossesPaper)
         };
     }
 
-    private static bool ConfirmFittingCellSquareWrap(DocxFloatingDrawingLayout drawing, DocxMeasuredCellAnchor owner,
+    private static bool ConfirmCellSquareWrap(DocxFloatingDrawingLayout drawing, DocxMeasuredCellAnchor owner,
         DocxCellSquareWrapRectangle square, DocxLayoutPage page, CancellationToken token,
         out PdfRectangle clip)
     {
@@ -78,8 +96,19 @@ internal sealed partial class DocxLayoutEngine
         const double rounding = .000001d;
         if (left < viewport.X - rounding || right > viewport.X + viewport.Width + rounding ||
             top > viewport.Y + viewport.Height + rounding || bottom < viewport.Y - rounding ||
-            left < 0d || right > page.Width || top > page.Height || bottom < page.MarginBottom - rounding)
+            left < 0d || right > page.Width || top > page.Height)
             return false;
+        if (square.CrossesPhysicalPage)
+        {
+            if (bottom >= 0d || Math.Abs(owner.Row.Y + owner.Row.Height - (page.Height - page.MarginTop)) > rounding ||
+                owner.Cell.TextLines is not [var unchanged] || !DocxCellWrapClearance.MatchesSourceLine(square.SourceLine, unchanged) ||
+                unchanged.X != square.SourceLine.X)
+                return false;
+            var physical = DocxTableCellClipGeometry.Intersect(viewport, new(true, 0d, 0d, page.Width, page.Height));
+            clip = new(physical.X, physical.Y, physical.Width, physical.Height);
+            return clip.Width > 0d && clip.Height > 0d;
+        }
+        if (bottom < page.MarginBottom - rounding) return false;
         foreach (var line in owner.Cell.TextLines)
         {
             token.ThrowIfCancellationRequested();

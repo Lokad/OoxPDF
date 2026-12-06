@@ -750,9 +750,12 @@ internal sealed partial class DocxLayoutEngine
                 // A kept row first tries an empty frame. If its automatic content
                 // exceeds even that capacity, the normal fragment planner owns it.
                 // This table's headings reserve space on a fresh frame.
-                bool canSplit = !row.CantSplit || (triedFreshPage || !frameContainsNonHeadingContent) && !row.IsHeader &&
+                bool ownsOversizedSquare = frame.Context.CellWrapClearances is { } cellWraps &&
+                    row.Cells.Any(cell => cellWraps.GetValueOrDefault(cell)?.SquareRectangle is { CrossesPhysicalPage: true });
+                bool canSplit = !ownsOversizedSquare && (!row.CantSplit ||
+                    (triedFreshPage || !frameContainsNonHeadingContent) && !row.IsHeader &&
                     HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) &&
-                    rowHeight > ResolveTableRowContinuationCapacity(row, frame, headerRows, continuationContentHeight) + .001d;
+                    rowHeight > ResolveTableRowContinuationCapacity(row, frame, headerRows, continuationContentHeight) + .001d);
                 if (canSplit && remainingPageHeight > 0.001d &&
                     (triedFreshPage || !frameContainsNonHeadingContent || !FirstSplitNeedsLargerStaticFrame(row, rowIndex, frame, rowHeight)) &&
                     CanSplitTableRowAtPageBoundary(row, frame, rowHeight, remainingPageHeight,
@@ -770,7 +773,7 @@ internal sealed partial class DocxLayoutEngine
                     fragmented = true;
                     break;
                 }
-                bool needsFreshPhysicalPage = frame.OversizedKeptRows?.Contains(rowIndex) == true;
+                bool needsFreshPhysicalPage = ownsOversizedSquare || frame.OversizedKeptRows?.Contains(rowIndex) == true;
                 if (triedFreshPage || !(needsFreshPhysicalPage ? hasPageContent() : hasFrameContent())) break;
                 // A fitting first paragraph may require a fresh page before the
                 // rest of its row can flow. Reconsider the same source there.

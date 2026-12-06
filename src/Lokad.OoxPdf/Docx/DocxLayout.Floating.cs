@@ -631,12 +631,12 @@ internal sealed partial class DocxLayoutEngine
                 var placed = layouts[i];
                 if (applied?.SquareRectangle is { } square && ReferenceEquals(square.Drawing, drawing))
                 {
-                    if (ConfirmFittingCellSquareWrap(placed, squareOwner, square, pages[squarePage], cancellationToken,
+                    if (ConfirmCellSquareWrap(placed, squareOwner, square, pages[squarePage], cancellationToken,
                             out var clip))
                         layouts[i] = placed with { CellClip = clip, CellWrapClearance = applied,
                             AdmittedCellSquareWrapRectangle = true };
                 }
-                else if (applied is null && MeasureFittingCellSquareWrap(placed, squareOwner, pages[squarePage],
+                else if (applied is null && MeasureCellSquareWrap(placed, squareOwner, pages[squarePage],
                     paragraphSpacingScale) is { } requested)
                     layouts[i] = placed with { CellWrapClearance = requested };
                 continue;

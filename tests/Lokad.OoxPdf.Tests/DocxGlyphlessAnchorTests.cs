@@ -4023,13 +4023,56 @@ internal static class DocxGlyphlessAnchorTests
                 Math.Abs(owner.Y - tail.Y - 12) < .001,
                 "The full owner wraps beside the rectangle on its two original-pitch baselines.");
             TestAssert.True(FindLabel(wrapped, "After table").Y < bottom, "The rectangle contributes its height to the row.");
-            TestAssert.Equal(ordinary.Single().Content, Render(792).Single().Content);
+            var titleControl = Render(null, title: true);
+            var oversized = Render(792, title: true);
+            TestAssert.Equal(3, oversized.Length);
+            TestAssert.Equal(FindLabel(titleControl, "Before table"), FindLabel(oversized, "Before table"));
+            TestAssert.Equal(2, FindLabel(oversized, "Left label").Page);
+            var oversizedOwner = FindLabel(oversized, "Anchor paragraph with tail label");
+            TestAssert.Equal(2, oversizedOwner.Page);
+            TestAssert.Equal(FindLabel(titleControl, "Anchor paragraph with tail label").X, oversizedOwner.X);
+            TestAssert.Equal(3, FindLabel(oversized, "After table").Page);
+            TestAssert.True(Regex.IsMatch(oversized[1].Content, @"(?m)^262\.75 -36 106 792 re f\b"),
+                "The full authored rectangle keeps its original extent through the paper edge.");
+            TestAssert.True(Regex.IsMatch(oversized[1].Content, @"(?m)^262\.75 0 226\.75 756 re W n\b"),
+                "The shape uses the owning cell clip intersected with the physical sheet.");
+            TestAssert.Equal(titleControl.Single().Content, Render(730, title: true).Single().Content);
+
+            var alreadyFresh = Render(792);
+            TestAssert.Equal(2, alreadyFresh.Length);
+            TestAssert.Equal(1, FindLabel(alreadyFresh, "Left label").Page);
+            TestAssert.Equal(2, FindLabel(alreadyFresh, "After table").Page);
+
+            // Two crossing plans target the same preliminary page. The second
+            // cannot confirm after the first advances, so retain the fitting plan alone.
+            var rejectedCrossing = Render(120, following: [792, 792]);
+            var fittingOnly = Render(120, following: [null, null]);
+            TestAssert.Equal(fittingOnly.Single().Content, rejectedCrossing.Single().Content);
+            TestAssert.True(rejectedCrossing[0].Content.Contains(shape.Value, StringComparison.Ordinal),
+                "A rejected oversized placement must preserve an earlier fitting rectangle.");
+
             // The shape fits initially, but the measured side lines do not fit its height.
             TestAssert.Equal(ordinary.Single().Content, Render(18).Single().Content);
             TestAssert.Equal(ordinary.Single().Content, Render(120, width: 227).Single().Content);
             TestAssert.Equal(ordinary.Single().Content, Render(120, competing: true).Single().Content);
 
-            PdfPage[] Render(int? height, int width = 106, bool competing = false)
+            PdfPage[] Render(int? height, int width = 106, bool competing = false, bool title = false,
+                int?[]? following = null)
+            {
+                var body = RenderTable(height, "Left label", "Anchor paragraph with tail label", width, competing);
+                if (title) body = Paragraph("Before table", RectangleOwnerSpacing(12)) + body;
+                if (following is not null)
+                {
+                    for (int i = 0; i < following.Length; i++)
+                    {
+                        body += Paragraph($"Caption {i}", RectangleOwnerSpacing(12)) +
+                            RenderTable(following[i], $"Other left {i}", $"Other anchor label {i}");
+                    }
+                }
+                return RenderFrameBody(body + Paragraph("After table", RectangleOwnerSpacing(12)), 15840, resolver, mode, geometry);
+            }
+
+            string RenderTable(int? height, string leftLabel, string anchorLabel, int width = 106, bool competing = false)
             {
                 const string square = """<wp:wrapSquare wrapText="bothSides"/>""";
                 const string cell = """<w:tcPr><w:tcW w:w="4535" w:type="dxa"/></w:tcPr>""";
@@ -4042,16 +4085,15 @@ internal static class DocxGlyphlessAnchorTests
                         """ + " ", StringComparison.Ordinal)
                     .Replace("</w:drawing>", "</w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent>", StringComparison.Ordinal);
                 if (competing) rectangle += rectangle;
-                return RenderFrameBody($"""
+                return $"""
                     <w:tbl><w:tblPr><w:tblW w:w="9070" w:type="dxa"/><w:tblLayout w:type="fixed"/>
                       <w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
                       </w:tblPr><w:tblGrid><w:gridCol w:w="4535"/><w:gridCol w:w="4535"/></w:tblGrid>
-                      <w:tr><w:tc>{cell}{Paragraph("Left label", RectangleOwnerSpacing(12))}</w:tc>
+                      <w:tr><w:tc>{cell}{Paragraph(leftLabel, RectangleOwnerSpacing(12))}</w:tc>
                         <w:tc><w:tcPr><w:tcW w:w="4535" w:type="dxa"/><w:vAlign w:val="bottom"/></w:tcPr>
-                          <w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>{rectangle}<w:r><w:t>Anchor paragraph with tail label</w:t></w:r></w:p>
+                          <w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>{rectangle}<w:r><w:t>{anchorLabel}</w:t></w:r></w:p>
                         </w:tc></w:tr></w:tbl>
-                    {Paragraph("After table", RectangleOwnerSpacing(12))}
-                    """, 15840, resolver, mode, geometry);
+                    """;
             }
         }
     }

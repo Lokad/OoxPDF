@@ -719,7 +719,15 @@ internal sealed partial class DocxRenderer
                 if (displaced.HasUnverifiedParagraphWraps) return null;
                 if (clearances is not null &&
                     !CellWrapsMatchPlacedDrawings(first.FloatingDrawings, displaced.FloatingDrawings, clearances, cancellationToken))
-                    return null;
+                {
+                    if (clearances.Values.All(plan => plan.SquareRectangle is not { CrossesPhysicalPage: true })) return null;
+                    // A rejected page-crossing frame cannot revoke other
+                    // independently admitted cell or paragraph wraps.
+                    var fitting = new Dictionary<DocxTableCell, DocxCellWrapClearance>(
+                        clearances.Where(entry => entry.Value.SquareRectangle is not { CrossesPhysicalPage: true }),
+                        ReferenceEqualityComparer.Instance);
+                    return TryWrap(reference, bands, drawings, fitting, wrapScope, canReflowLegacyAnchors, paragraphWraps);
+                }
                 DocxLayout wrapped = displaced;
                 if (bands is not null)
                 {
