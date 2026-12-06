@@ -270,7 +270,7 @@ internal sealed partial class DocxRenderer
     // drawing still uses its paragraph's anchor and overlays the page.
     private static PdfRectangle? ResolveFloatingCellViewport(DocxFloatingDrawingLayout drawing) =>
         drawing.Drawing.WrapKind is not (null or DocxFloatingWrapKind.None) &&
-        OoxBoolean.IsTrue(drawing.Drawing.LayoutInCellValue) ? drawing.StaticCellClip : null;
+        OoxBoolean.IsTrue(drawing.Drawing.LayoutInCellValue) ? drawing.CellClip : null;
 
     private static void RenderFloatingDrawing(
         DocxFloatingDrawingLayout drawing,
@@ -338,10 +338,17 @@ internal sealed partial class DocxRenderer
         {
             RenderFloatingTextBox(drawing, textBoxLayout, placedX, placedTop, width, height, graphics, pageImages, fontResources, markupContext, pageNumber, pageCount, diagnosticSink, cancellationToken, imageCache, ref imageIndex, navigation, drawingClip);
         }
-        else if ((drawing.Drawing.IsPageHeaderWrapRectangle || drawing.AdmittedBodyWrapRectangle) &&
-            drawing.Drawing.TextBoxBackingFill is { } backing)
+        else if ((drawing.Drawing.IsPageHeaderWrapRectangle || drawing.AdmittedBodyWrapRectangle ||
+                drawing.AdmittedCellSquareWrapRectangle) && drawing.Drawing.TextBoxBackingFill is { } backing)
         {
+            PdfRectangle? cellClip = drawing.AdmittedCellSquareWrapRectangle ? drawingClip : null;
+            if (cellClip is { } viewport)
+            {
+                graphics.SaveState();
+                graphics.ClipRectangle(viewport.X, viewport.Y, viewport.Width, viewport.Height);
+            }
             PaintDrawingBacking(graphics, new PdfRectangle(placedX, placedTop - height, width, height), backing);
+            if (cellClip is not null) graphics.RestoreState();
         }
     }
 

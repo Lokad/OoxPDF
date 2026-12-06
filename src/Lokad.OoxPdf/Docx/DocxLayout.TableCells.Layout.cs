@@ -453,7 +453,7 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken = default,
         double? parentCellContentWidth = null,
         bool fitsNestedPictures = false,
-        bool alignContent = true)
+        bool alignContent = true, DocxCellSquareWrapRectangle? squareWrap = null)
     {
         var context = new DocxTableCellLayoutContext(
             TextMeasurer: textMeasurer,
@@ -461,7 +461,7 @@ internal sealed partial class DocxLayoutEngine
             ParagraphSpacingScale: paragraphSpacingScale,
             PageNumber: pageNumber,
             PageCount: pageCount,
-            CellMemo: cellMemo,
+            CellMemo: squareWrap is null ? cellMemo : null,
             MathEquations: mathEquations,
             CancellationToken: cancellationToken,
             ParentCellContentWidth: parentCellContentWidth,
@@ -495,10 +495,12 @@ internal sealed partial class DocxLayoutEngine
 
         IReadOnlyList<DocxParagraph> paragraphs = DocxTableCellContent.GetMetricParagraphs(bodyElements, hiddenMark is not null);
         double baselineInset = ResolveTableCellFirstBaselineInset(paragraphs, textMeasurer);
+        paddingLeft += squareWrap?.Width ?? 0d;
         double textWidth = Math.Max(1d, cellWidth - paddingLeft - paddingRight);
         double startBaselineY = cellY + cellHeight - baselineInset - paddingTop;
         var dependencies = DocxFieldText.GetDependencies(bodyElements, context.CancellationToken);
         var (lines, usedHeight, placedImages, placedBoxes, nestedRows, anchors, hiddenMarkBookmarks) = ComputeTableCellContent(cell, cellX, cellWidth, cellHeight, context, bodyElements, paragraphs, hiddenMark is not null, paddingLeft, textWidth, startBaselineY, rowTopPadding, cellX, cellY + cellHeight, dependencies, pageIndex);
+        usedHeight = Math.Max(usedHeight, squareWrap?.Height ?? 0d);
         double verticalOffset = 0d;
         if (alignContent && cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top)
         {

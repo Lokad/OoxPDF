@@ -71,14 +71,14 @@ internal sealed partial class DocxRenderer
             // stays in physical coordinates for clipping.
             var offsets = PageContext(pageIndex);
             double staticOffset = drawing.StaticAnchorY == DocxStaticAnchorY.Physical ? 0d :
-                (drawing.StaticCellClip is null ? offsets.WordCompatibleStaticTextYAdjustmentPoints : 0d) -
+                (drawing.CellClip is null ? offsets.WordCompatibleStaticTextYAdjustmentPoints : 0d) -
                 ResolveTextEmissionBaselineOffset(offsets);
             var frame = new DocxPrintedPageFrame(layout.Pages[pageIndex].Height, offsets.WordCompatiblePrintScale);
             staticChanged ??= layout.StaticFloatingDrawings.ToArray();
             var adjusted = DocxLayoutEngine.PlaceStaticAnchorInDesignFrame(drawing,
                 frame.UnmapY(textTop + staticOffset), frame.UnmapY(textBottom + staticOffset));
-            if (drawing.StaticCellClip is { } clip)
-                adjusted = adjusted with { StaticCellClip = clip with
+            if (drawing.CellClip is { } clip)
+                adjusted = adjusted with { CellClip = clip with
                 {
                     X = clip.X + ResolveTextEmissionXOffset(offsets), Y = clip.Y + staticOffset
                 } };

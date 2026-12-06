@@ -560,7 +560,7 @@ internal sealed partial class DocxLayoutEngine
             var applied = cellAnchor?.Cell.WrapClearance;
             DocxCellWrapPicture picture = default;
             double cellWrapTranslation = 0d;
-            if (applied is not null)
+            if (applied is { SquareRectangle: null })
             {
                 // Keep the frame used by the cell's exclusion. The row can
                 // move, so undo each source line's clearance in the final row.
@@ -622,7 +622,25 @@ internal sealed partial class DocxLayoutEngine
                 textFrame: textFrame,
                 bodyCellAnchor: cellAnchor,
                 paragraphReferenceBounds: paragraphReference,
-                hasBodyParagraphOwner: hasBodyParagraphOwner);
+                hasBodyParagraphOwner: hasBodyParagraphOwner,
+                useSquareCellContentEdge: applied?.SquareRectangle is { } squarePlan &&
+                    ReferenceEquals(squarePlan.Drawing, drawing));
+
+            if (drawing.IsCellSquareWrapRectangle && cellAnchor is { } squareOwner && anchorPageIndex is int squarePage)
+            {
+                var placed = layouts[i];
+                if (applied?.SquareRectangle is { } square && ReferenceEquals(square.Drawing, drawing))
+                {
+                    if (ConfirmFittingCellSquareWrap(placed, squareOwner, square, pages[squarePage], cancellationToken,
+                            out var clip))
+                        layouts[i] = placed with { CellClip = clip, CellWrapClearance = applied,
+                            AdmittedCellSquareWrapRectangle = true };
+                }
+                else if (applied is null && MeasureFittingCellSquareWrap(placed, squareOwner, pages[squarePage],
+                    paragraphSpacingScale) is { } requested)
+                    layouts[i] = placed with { CellWrapClearance = requested };
+                continue;
+            }
 
             if (cellWrapPicture && textFrame is { } cellLine && cellAnchor is { } measured)
             {
@@ -1100,7 +1118,7 @@ internal sealed partial class DocxLayoutEngine
                 unscaledTextMeasurer: unscaledTextMeasurer,
                 mathEquations: mathEquations,
                 textFrame: textFrame, paragraphReferenceBounds: paragraphReference, headerMarginFrame: headerMarginFrame,
-                directStaticCell: directStaticCell) with { StaticAnchorY = anchorY, StaticCellClip = cellClip };
+                directStaticCell: directStaticCell) with { StaticAnchorY = anchorY, CellClip = cellClip };
             yield return drawing.IsPageHeaderWrapRectangle ? placement with { PlacedX = null, PlacedTop = null } : placement;
         }
     }
@@ -1332,7 +1350,7 @@ internal sealed partial class DocxLayoutEngine
         DocxLayoutSourceBlockBounds? paragraphReferenceBounds = null,
         DocxAnchorReferenceFrame? headerMarginFrame = null,
         DocxTableCellLayout? directStaticCell = null,
-        bool hasBodyParagraphOwner = false)
+        bool hasBodyParagraphOwner = false, bool useSquareCellContentEdge = false)
     {
         var simplePosition = drawing.SimplePositionPoints;
         // Paragraph-opening anchors also work when the body line uses the
@@ -1376,7 +1394,8 @@ internal sealed partial class DocxLayoutEngine
             horizontalReference = new DocxAnchorReferenceFrame(staticCell.X, staticCell.X + staticCell.Width);
         }
         bool usesCellContentEdge = false;
-        if (isSquareCellShapeAutoFit && horizontalRelativeFrom == "column" && string.IsNullOrEmpty(horizontalAlign) &&
+        if ((isSquareCellShapeAutoFit || useSquareCellContentEdge) &&
+            horizontalRelativeFrom == "column" && string.IsNullOrEmpty(horizontalAlign) &&
             drawing.HorizontalOffsetFraction is null && horizontalAbsoluteOffset is >= 0d &&
             extentWidth is > 0d && bodyCellAnchor is { Cell: { } cell })
         {

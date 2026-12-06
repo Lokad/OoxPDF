@@ -1,13 +1,19 @@
+using Lokad.OoxPdf.Pdf;
+
 namespace Lokad.OoxPdf.Docx;
 
 internal readonly record struct DocxCellWrapPicture(int SourceLineIndex, DocxVerticalWrapBand Band,
     double CharacterInset, double LineTopInset);
 
+internal sealed record DocxCellSquareWrapRectangle(DocxFloatingDrawing Drawing, double Width, double Height,
+    double ContentHeight, int PageIndex, DocxTextLineLayout SourceLine);
+
 internal sealed record DocxCellWrapClearance(DocxTableCell Cell,
     IReadOnlyList<DocxTextLineLayout> Lines, int ImageCount, double[] LineOffsets, bool FromFragmentedRow,
     IReadOnlyDictionary<DocxFloatingDrawing, DocxCellWrapPicture> Pictures)
 {
-    public double Amount => LineOffsets[^1];
+    public double Amount => LineOffsets.Length == 0 ? 0d : LineOffsets[^1];
+    public DocxCellSquareWrapRectangle? SquareRectangle { get; init; }
 
     public static bool MatchesSourceLine(DocxTextLineLayout source, DocxTextLineLayout line) =>
         ReferenceEquals(line.SourceParagraph, source.SourceParagraph) && line.Text == source.Text &&
@@ -18,6 +24,79 @@ internal sealed partial class DocxLayoutEngine
 {
     private readonly record struct CellWrapCandidate(int DrawingIndex, DocxFloatingDrawing Drawing,
         DocxDrawingTextFrame Frame, DocxVerticalWrapBand Band, DocxMeasuredCellAnchor Anchor);
+
+    private static DocxCellWrapClearance? MeasureFittingCellSquareWrap(DocxFloatingDrawingLayout placed,
+        DocxMeasuredCellAnchor owner, DocxLayoutPage page, double scale)
+    {
+        if (scale != 1d || page.ColumnFrames.Count != 1 || page.PlacedRelatedStories.Count != 0 ||
+            HasStaticSectionContent(page.PageSettings) || owner.Row.Table.SourceBlockIndex < 0 ||
+            owner.Row is not { FragmentCount: 1, IsHeader: false, RevisionCount: 0 } ||
+            !HasAutomaticTableRowHeight(owner.Row.DeclaredHeightPoints, owner.Row.HeightRuleValue) ||
+            owner.Cell is not { VisualOwnership: DocxTableCellVisualOwnership.OwnCell, Cell: {
+                VerticalAlignment: DocxTableCellVerticalAlignment.Bottom, ParticipatesInVerticalMerge: false,
+                NoWrap: false, FitText: false, HasHorizontalTextDirection: true, Revisions.Count: 0 } cell } ||
+            placed is not { ExtentWidthPoints: > 0d and double width, ExtentHeightPoints: > 0d and double height,
+                HorizontalOffsetPoints: 0d, VerticalOffsetPoints: 0d,
+                DistanceTopPoints: null or 0d, DistanceBottomPoints: null or 0d,
+                DistanceLeftPoints: null or 0d, DistanceRightPoints: null or 0d } ||
+            placed.Drawing is not { Revisions.Count: 0, TextBoxBackingFill.Alpha: 1d,
+                WrapEffectExtentPoints: (0d, 0d, 0d, 0d) } ||
+            owner.Cell.TextLines is not [{ SourceParagraph: { Shading: null, InlineReferences.Count: 0 } } line] ||
+            line.SourceParagraph is not { SpacingBeforePoints: 0d, SpacingAfterPoints: 0d } paragraph ||
+            !DocxPlainBodyFrame.HasFixedLineFlow(paragraph) || !DocxPlainBodyFrame.IsPlainParagraph(paragraph))
+            return null;
+
+        double start = owner.Cell.X + owner.Cell.ContentPaddingLeft;
+        double end = owner.Cell.X + owner.Cell.Width - owner.Cell.ContentPaddingRight;
+        double contentHeight = height + owner.Cell.ContentPaddingTop + owner.Cell.ContentPaddingBottom;
+        double rowTop = owner.Row.Y + owner.Row.Height;
+        if (!(start + width < end && FitsLineAdvance(contentHeight,
+            Math.Min(owner.Row.Table.PageContentHeight, rowTop - page.MarginBottom))))
+            return null;
+
+        return new(cell, [], 0, [], false, new Dictionary<DocxFloatingDrawing, DocxCellWrapPicture>())
+        {
+            SquareRectangle = new(placed.Drawing, width, height, contentHeight, owner.Bounds.FirstPageIndex, line)
+        };
+    }
+
+    private static bool ConfirmFittingCellSquareWrap(DocxFloatingDrawingLayout drawing, DocxMeasuredCellAnchor owner,
+        DocxCellSquareWrapRectangle square, DocxLayoutPage page, CancellationToken token,
+        out PdfRectangle clip)
+    {
+        clip = default;
+        if (owner.Row.FragmentCount != 1 || owner.Bounds.FirstPageIndex != square.PageIndex ||
+            drawing is not { PlacedX: double left, PlacedTop: double top } ||
+            left != owner.Cell.X + owner.Cell.ContentPaddingLeft ||
+            drawing.WrapExclusionX != left || drawing.WrapExclusionTop != top ||
+            drawing.WrapExclusionWidth != square.Width || drawing.WrapExclusionHeight != square.Height ||
+            owner.Cell.TextLines.Count == 0) return false;
+
+        var viewport = owner.Clip;
+        double right = left + square.Width;
+        double bottom = top - square.Height;
+        const double rounding = .000001d;
+        if (left < viewport.X - rounding || right > viewport.X + viewport.Width + rounding ||
+            top > viewport.Y + viewport.Height + rounding || bottom < viewport.Y - rounding ||
+            left < 0d || right > page.Width || top > page.Height || bottom < page.MarginBottom - rounding)
+            return false;
+        foreach (var line in owner.Cell.TextLines)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(line.SourceParagraph, square.SourceLine.SourceParagraph) ||
+                line.X < right - rounding || line.X + line.Width > viewport.X + viewport.Width + rounding ||
+                !DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double lineBottom, out _) ||
+                lineBottom < bottom - rounding)
+                return false;
+        }
+        // Width changes can move source words to another line, but the
+        // admitted cell must still contain the complete original paragraph.
+        if (!square.SourceLine.Text.Where(ch => !char.IsWhiteSpace(ch)).SequenceEqual(owner.Cell.TextLines
+            .SelectMany(line => line.Text.Where(ch => !char.IsWhiteSpace(ch)))))
+            return false;
+        clip = new(viewport.X, viewport.Y, viewport.Width, viewport.Height);
+        return true;
+    }
 
     private static bool CanReflowCell(DocxMeasuredCellAnchor owner) =>
         owner.Row.Table.SourceBlockIndex >= 0 && !owner.Row.IsHeader &&
@@ -216,6 +295,8 @@ internal sealed partial class DocxLayoutEngine
         double cellTop, ref DocxPlacedCellBookmarks? hiddenMarkBookmarks)
     {
         // Only a plan normalized from fragment owners establishes clearance across page breaks.
+        if (context.CellWrapClearances?.GetValueOrDefault(cell) is { SquareRectangle: not null } square)
+            return fragmented ? null : square;
         if (context.CellWrapClearances?.GetValueOrDefault(cell) is not { } clearance ||
             fragmented && !clearance.FromFragmentedRow ||
             !TryApplyCellWrap(clearance, ref lines, ref images, ref anchors, cellTop, ref hiddenMarkBookmarks, context.CancellationToken))

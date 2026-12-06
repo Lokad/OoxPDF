@@ -19396,6 +19396,7 @@
     "=DocxFixedSquareRectangleRehomesItsOwnerAndPreservesEarlierText",
     "=DocxHeaderMarginPictureUsesDisplacedBodyEdges",
     "=DocxStaticCellColumnPictureUsesItsMeasuredCellOrigin",
+    "=DocxFittingSquareCellRectangleSharesItsRowWithVisibleText",
     "=DocxParagraphRelativeNoWrapTextBoxUsesMeasuredBeforeSpacing",
     "=DocxOpeningStaticTopBottomPictureReservesItsMeasuredFrame",
     "=DocxOpeningSquareFooterPictureWrapsBothSidesOnOneBaseline",

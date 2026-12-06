@@ -107,12 +107,13 @@ internal sealed record DocxFloatingDrawingLayout(
     // The measured body line owning a paragraph-top reference, when resolved.
     public DocxTextLineLayout? AnchorTextLine { get; init; }
     public bool AdmittedBodyWrapRectangle { get; init; }
+    public bool AdmittedCellSquareWrapRectangle { get; init; }
     public DocxTextLineLayout? SourcePositionLine { get; init; }
     public bool ApproximatesCellWrap { get; init; }
     public DocxCellWrapClearance? CellWrapClearance { get; init; }
     // Paragraph-relative static drawings can come from either static text path.
     public DocxStaticAnchorY? StaticAnchorY { get; init; }
-    public PdfRectangle? StaticCellClip { get; init; }
+    public PdfRectangle? CellClip { get; init; }
 }
 
 internal enum DocxStaticAnchorY { Design, Text, Physical }

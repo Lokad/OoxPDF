@@ -2011,7 +2011,8 @@ internal sealed partial class DocxLayoutEngine
                     DocxTableCellContentHeight measured = MeasureTableCellContentHeight(cell, cellWidths[columnIndex], textMeasurer, defaultTabStopPoints, rowTopPadding, rowPageNumber, pageCount, paragraphSpacingScale, mathEquations, cancellationToken, parentCellContentWidth, grid.FitsNestedPictures);
                     double full = measured.Resolve(adjustAlignedMinimumMargins && paragraphSpacingScale == 1d &&
                         IsEligibleTableMinimumCell(table, row, cell, textMeasurer));
-                    if (cellWrapClearances?.GetValueOrDefault(cell) is { } clearance) full += clearance.Amount;
+                    if (cellWrapClearances?.GetValueOrDefault(cell) is { } clearance)
+                        full = clearance.SquareRectangle is { } square ? Math.Max(full, square.ContentHeight) : full + clearance.Amount;
                     if (cellContentHeights.Length != 0) cellContentHeights[columnIndex] = full;
                     double unexpanded = full;
                     if (textMeasurer is not null && mergeSpans.TryGetValue(cell, out var span))
@@ -3748,7 +3749,10 @@ internal sealed partial class DocxLayoutEngine
                 : LayoutTableCellContent(contentCell, cellX, contentY, cellWidth, contentHeight, rowTopPadding, textMeasurer,
                     defaultTabStopPoints, counterPageNumber, pageCount, paragraphSpacingScale, cellMemo, currentPageIndex,
                     tableContext.MathEquations, tableContext.CancellationToken, tableContext.ParentCellContentWidth,
-                    tableContext.FitsNestedPictures, alignContent: sourceWindow is null);
+                    tableContext.FitsNestedPictures, alignContent: sourceWindow is null,
+                    squareWrap: FragmentCount == 1 && visualOwnership == DocxTableCellVisualOwnership.OwnCell
+                        ? tableContext.CellWrapClearances?.GetValueOrDefault(contentCell)?.SquareRectangle
+                        : null);
             DocxCellWrapClearance? appliedWrap = visualOwnership == DocxTableCellVisualOwnership.OwnCell
                 ? ApplyTableCellWrap(tableContext, contentCell, FragmentCount > 1,
                     ref cellTextLines, ref cellPlacedImages, ref drawingAnchors, ref cellUsedHeight,

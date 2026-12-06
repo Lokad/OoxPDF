@@ -1534,7 +1534,8 @@ internal sealed partial class DocxRenderer
                 if (!reportedIgnored && ((drawing.Drawing.NeedsSourcePosition || drawing.Drawing.IsPageHeaderWrapRectangle) &&
                     (drawing.PlacedX is null || drawing.PlacedTop is null) ||
                     (drawing.Drawing.IsBodyWrapRectangle || drawing.Drawing.IsBodyOwnerWrapRectangle || drawing.Drawing.IsFixedBodyWrapRectangle) &&
-                    !drawing.AdmittedBodyWrapRectangle))
+                    !drawing.AdmittedBodyWrapRectangle ||
+                    drawing.Drawing.IsCellSquareWrapRectangle && !drawing.AdmittedCellSquareWrapRectangle))
                 {
                     diagnosticSink(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_FLOATING_DRAWING", OoxPdfSeverity.Warning,
                         "Unsupported DOCX feature 'floating drawing' was detected and ignored or approximated.",

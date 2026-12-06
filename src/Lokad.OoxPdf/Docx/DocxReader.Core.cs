@@ -418,7 +418,8 @@ internal sealed partial class DocxReader
                 FindInheritedRevision(anchor, markupMode),
                 markupMode,
                 cancellationToken, sourcePartName);
-            if (drawing.IsBodyOwnerWrapRectangle && anchor.Parent is { Parent: { } run } carrier)
+            if ((drawing.IsBodyOwnerWrapRectangle || drawing.IsCellSquareWrapRectangle) &&
+                anchor.Parent is { Parent: { } run } carrier)
             {
                 if (IsHiddenMainStoryDrawingRun(run, styles)) continue;
                 if (fieldDrawings is null)
@@ -602,6 +603,7 @@ internal sealed partial class DocxReader
             .FirstOrDefault();
         XElement? headerRectangle = documentSettings?.CompatibilityMode == 15 ? ReadPageHeaderWrapRectangle(anchor) : null;
         XElement? bodyRectangle = ReadBodyWrapRectangle(anchor, out var bodyRectangleFrame);
+        XElement? cellRectangle = ReadCellSquareWrapRectangle(anchor);
         XElement? backingBlip = ReadTextBoxBackingBlip(textBoxContent);
         string? relationshipId = ReadDrawingImageRelationshipId(anchor, cancellationToken, backingBlip);
         DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, styles.RunThemeColors, revision, cancellationToken, backingBlip);
@@ -670,7 +672,8 @@ internal sealed partial class DocxReader
             IsBodyWrapRectangle = bodyRectangle is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraph,
             IsBodyOwnerWrapRectangle = bodyRectangle is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraphOwner,
             IsFixedBodyWrapRectangle = bodyRectangle is not null && bodyRectangleFrame == WrapRectangleFrame.FixedBody,
-            TextBoxBackingFill = (headerRectangle ?? bodyRectangle) is { } rectangle
+            IsCellSquareWrapRectangle = cellRectangle is not null,
+            TextBoxBackingFill = (headerRectangle ?? bodyRectangle ?? cellRectangle) is { } rectangle
                 ? ReadRectangularDrawingBacking(rectangle, styles.RunThemeColors)
                 : ReadTextBoxBacking(textBoxContent, styles.RunThemeColors),
             TextBoxGradientBacking = ReadTextBoxGradientBacking(textBoxContent, styles.RunThemeColors)
@@ -688,9 +691,11 @@ internal sealed partial class DocxReader
     // A direct, untransformed rectangle can share one physical paint path.
     // Header rectangles may carry an empty textbox; body wrapping keeps that
     // payload on its existing textbox path.
-    private enum WrapRectangleFrame { Header, BodyParagraph, BodyParagraphOwner, FixedBody }
+    private enum WrapRectangleFrame { Header, BodyParagraph, BodyParagraphOwner, FixedBody, Cell }
 
     private static XElement? ReadPageHeaderWrapRectangle(XElement anchor) => ReadPlainWrapRectangle(anchor, WrapRectangleFrame.Header);
+
+    private static XElement? ReadCellSquareWrapRectangle(XElement anchor) => ReadPlainWrapRectangle(anchor, WrapRectangleFrame.Cell);
 
     private static XElement? ReadBodyWrapRectangle(XElement anchor, out WrapRectangleFrame frame)
     {
@@ -712,9 +717,10 @@ internal sealed partial class DocxReader
         bool body = frame != WrapRectangleFrame.Header;
         bool wrapsOwner = frame == WrapRectangleFrame.BodyParagraphOwner;
         bool fixedBody = frame == WrapRectangleFrame.FixedBody;
+        bool cell = frame == WrapRectangleFrame.Cell;
         var owner = anchor.Parent?.Parent?.Parent;
         if (anchor.Parent?.Name != w + "drawing" || anchor.Parent.Parent?.Name != w + "r" ||
-            owner?.Name != w + "p" || owner.Parent?.Name != w + (body ? "body" : "hdr") ||
+            owner?.Name != w + "p" || owner.Parent?.Name != w + (cell ? "tc" : body ? "body" : "hdr") ||
             (string?)anchor.Attribute("behindDoc") is not (null or "0" or "false") ||
             (string?)anchor.Attribute("simplePos") is not (null or "0" or "false") ||
             (string?)anchor.Element(wp + "docPr")?.Attribute("hidden") is not (null or "0" or "false")) return null;
@@ -733,16 +739,22 @@ internal sealed partial class DocxReader
                 IsOffset(horizontal, "column") && OoxUnits.ReadCoordinateEmus(horizontal!.Element(wp + "posOffset")!.Value) == 0 &&
                 IsOffset(vertical, "paragraph") && OoxUnits.ReadCoordinateEmus(vertical!.Element(wp + "posOffset")!.Value) > 0 &&
                 topAndBottom,
+            WrapRectangleFrame.Cell => square && IsOffset(horizontal, "column") && IsOffset(vertical, "paragraph") &&
+                OoxUnits.ReadCoordinateEmus(horizontal!.Element(wp + "posOffset")!.Value) == 0 &&
+                OoxUnits.ReadCoordinateEmus(vertical!.Element(wp + "posOffset")!.Value) == 0 &&
+                OoxBoolean.IsTrue((string?)anchor.Attribute("layoutInCell")) && IsDirectOpeningCellRectangle(),
             _ => (IsOffset(horizontal, "page") || IsOffset(horizontal, "margin")) &&
                 (IsOffset(vertical, "page") || IsOffset(vertical, "margin")) && square
         };
         if (!wrapsInFrame) return null;
-        if (body && (!wrapsOwner && (owner.ElementsAfterSelf().FirstOrDefault() is not { } following || following.Name != w + "p" ||
+        if (body && (!wrapsOwner && !cell && (owner.ElementsAfterSelf().FirstOrDefault() is not { } following || following.Name != w + "p" ||
                 following.Element(w + "pPr")?.Element(w + "bidi") is not null) ||
             owner.Element(w + "pPr")?.Element(w + "bidi") is not null ||
             anchor.Element(wp + "effectExtent") is { } anchorEffect && ReadEffectExtent(anchorEffect) is null ||
             anchor.Element(wp + "wrapTopAndBottom")?.Element(wp + "effectExtent") is { } wrapEffect &&
-            ReadEffectExtent(wrapEffect) is null)) return null;
+            ReadEffectExtent(wrapEffect) is null ||
+            cell && anchor.Element(wp + "wrapSquare")?.Element(wp + "effectExtent") is { } squareEffect &&
+            ReadEffectExtent(squareEffect) is null)) return null;
         var data = anchor.Element(a + "graphic")?.Element(a + "graphicData");
         if ((string?)data?.Attribute("uri") != wps.NamespaceName || data!.Elements().ToArray() is not [var ownerShape] ||
             ownerShape.Name != wps + "wsp" || ownerShape.Element(wps + "spPr") is not { } shape ||
@@ -753,7 +765,7 @@ internal sealed partial class DocxReader
                 element.Name != a + "solidFill" && element.Name != a + "ln") ||
             ownerShape.Element(wps + "style") is not null ||
             ownerShape.Element(wps + "bodyPr") is { HasElements: true } bodyProperties &&
-                !(wrapsOwner && bodyProperties.Elements().Take(2).ToArray() is [var fit] && fit.Name == a + "noAutofit" &&
+                !((wrapsOwner || cell) && bodyProperties.Elements().Take(2).ToArray() is [var fit] && fit.Name == a + "noAutofit" &&
                     HasPlainTextBoxFlow(shape, bodyProperties))) return null;
         if (shape.Element(a + "xfrm") is { } transform &&
             (transform.HasAttributes || transform.Elements().ToArray() is not [var offset, var extent] ||
@@ -768,6 +780,16 @@ internal sealed partial class DocxReader
                     child.Name.LocalName.StartsWith("wrap", StringComparison.Ordinal)) != 1 ||
                     ReadRectangularDrawingBacking(shape, null) is not { Alpha: 1d })) return null;
         return shape;
+
+        // Markup compatibility has already selected and projected the active
+        // run payload. Admit only the opening drawing in a direct body cell.
+        bool IsDirectOpeningCellRectangle() =>
+            owner!.Parent?.Parent?.Parent?.Parent?.Name == w + "body" &&
+            owner.Parent.Elements().Where(child => child.Name != w + "tcPr").Take(2).ToArray() is [var paragraph] &&
+            ReferenceEquals(paragraph, owner) && owner.Descendants(wp + "anchor").Take(2).Count() == 1 &&
+            owner.Elements().FirstOrDefault(child => child.Name != w + "pPr") == anchor.Parent!.Parent &&
+            anchor.Parent!.Parent!.Elements().Where(child => child.Name != w + "rPr").Take(2).ToArray() is [var payload] &&
+            ReferenceEquals(payload, anchor.Parent);
 
         bool IsOpeningSideRectangle() =>
             owner!.Elements().FirstOrDefault(element => element.Name != w + "pPr") == anchor.Parent!.Parent &&

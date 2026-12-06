@@ -63,6 +63,7 @@ internal sealed record DocxFloatingDrawing(
     public bool IsBodyOwnerWrapRectangle { get; init; }
     public bool IsBodyFollowingWrapRectangle => IsBodyOwnerWrapRectangle && EffectiveHorizontalRelativeFromValue == "column";
     public bool IsFixedBodyWrapRectangle { get; init; }
+    public bool IsCellSquareWrapRectangle { get; init; }
     public bool IsLegacyParagraphFrame { get; init; }
     public double? LegacyPictureFrameHorizontalSpacePoints { get; init; }
     public bool HasLegacyPictureFrameMark => LegacyPictureFrameHorizontalSpacePoints.HasValue && TextBoxBodyElements.Count != 0;
