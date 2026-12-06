@@ -800,7 +800,10 @@ internal sealed partial class PptxRenderer
         line.TopY - line.Advance > bottom + PptxTextMetricRules.TextStateTolerance;
 
     private static bool UsesOrdinaryUnindentedParagraph(PptxTextParagraphModel paragraph) =>
-        UsesOrdinaryLineSpacing(paragraph) && paragraph.HasVisibleContent && paragraph.Bullet.Kind == PptxParagraphBulletKind.None &&
+        UsesOrdinaryLineSpacing(paragraph) && UsesUnindentedVisibleParagraph(paragraph);
+
+    private static bool UsesUnindentedVisibleParagraph(PptxTextParagraphModel paragraph) =>
+        paragraph.HasVisibleContent && paragraph.Bullet.Kind == PptxParagraphBulletKind.None &&
         paragraph.Style is { Alignment: TextAlignment.Left, Indent: { MarginLeft: 0d, MarginRight: 0d, Hanging: 0d }, TabStops.Count: 0 };
 
     private static bool CanPlaceStandaloneEllipsis(PptxTextParagraphModel paragraph) =>

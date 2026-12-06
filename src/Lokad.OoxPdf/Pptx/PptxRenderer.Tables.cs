@@ -49,7 +49,10 @@ internal sealed partial class PptxRenderer
 
     internal readonly record struct TableCellFill(double X, double Y, double Width, double Height, RgbColor Color, double Alpha);
 
-    private readonly record struct TableCellTextMeasurement(IReadOnlyList<PptxTextParagraphModel> Paragraphs, double? Height);
+    private readonly record struct TableCellTextMeasurement(IReadOnlyList<PptxTextParagraphModel> Paragraphs,
+        double? Height, TableWordArtSlots? WordArtSlots = null);
+
+    private readonly record struct TableWordArtSlots(PptxTextOrientation Orientation, string Value, double Advance, int GlyphCount);
 
     internal sealed record TableDefaultGrid(
         double X,
@@ -430,6 +433,8 @@ internal sealed partial class PptxRenderer
                 context.CancellationToken.ThrowIfCancellationRequested();
                 return cell is { RowSpan: 1, ColumnSpan: 1, IsMergedContinuation: false };
             }));
+        bool canUseWordArtSlots = rawColumnWidths.Count == 1 && sceneTable.HasStandaloneUnmergedGrid &&
+            Math.Abs(rowHeightSlackFactor - 1d) <= PptxTextMetricRules.TextStateTolerance;
         for (int rowIndex = 0; rowIndex < sceneTable.Rows.Count; rowIndex++)
         {
             PptxSceneTableRow row = sceneTable.Rows[rowIndex];
@@ -453,7 +458,9 @@ internal sealed partial class PptxRenderer
                     .Skip(columnIndex)
                     .Take(columnSpan)
                     .Sum() * columnScale;
-                double minimumHeight = await EstimateTableCellMinimumHeightAsync(sceneCell, columnWidth, sceneCell.StyleText, fitEmptyRow).ConfigureAwait(false);
+                double? wordArtRowHeight = canUseWordArtSlots ? rowHeights[rowIndex] : null;
+                double minimumHeight = await EstimateTableCellMinimumHeightAsync(
+                    sceneCell, columnWidth, sceneCell.StyleText, fitEmptyRow, wordArtRowHeight).ConfigureAwait(false);
                 if (minimumHeight > PptxTextMetricRules.TextStateTolerance)
                 {
                     if (rowSpan <= 1)
@@ -545,7 +552,7 @@ internal sealed partial class PptxRenderer
         }
 
         async ValueTask<double> EstimateTableCellMinimumHeightAsync(PptxSceneTableCell sceneCell, double width,
-            PptxSceneTableCellTextStyle tableStyleTextStyle, bool fitEmptyRow)
+            PptxSceneTableCellTextStyle tableStyleTextStyle, bool fitEmptyRow, double? wordArtRowHeight)
         {
             PptxTableCellTextFrame? tableTextFrame = BuildTableCellTextFrame(sceneCell, -1, -1, 1, 1, 1d, 1d, 1d, 1d, 0d, 0d, width, 1d, colorMap, tableStyleTextStyle);
             if (tableTextFrame is null)
@@ -554,6 +561,13 @@ internal sealed partial class PptxRenderer
             }
 
             PptxTextFrameModel frame = await BuildTableCellTextFrameModelAsync(tableTextFrame, context, estimateVerticalOffset: false).ConfigureAwait(false);
+            if (wordArtRowHeight is { } rowHeight && tableTextFrame.CellOrientationValue is { } orientation &&
+                await MeasureTableWordArtSlotsAsync(frame, orientation, rowHeight, context).ConfigureAwait(false) is { } slots)
+            {
+                textMeasurements.Add(frame.TextBody, new TableCellTextMeasurement(frame.Paragraphs, null, slots));
+                return 0d;
+            }
+
             string? authoredOverflow = (string?)tableTextFrame.TextBody
                 .Element(OoxNamespaces.DrawingNamespace + "bodyPr")?.Attribute("vertOverflow");
             if (fitEmptyRow && frame is { Orientation: PptxTextOrientation.Horizontal, ColumnCount: 1 } &&

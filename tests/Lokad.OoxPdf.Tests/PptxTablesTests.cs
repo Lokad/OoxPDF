@@ -495,6 +495,70 @@ internal static class PptxTablesTests
         TestAssert.True(tableFrames.All(frame => frame.FrameHeight > 20d), "Expected each row to preserve its content minimum rather than the declared 20pt row height.");
     }
 
+    public static void PptxWordArtTableCellsKeepOneAuthoredRowAndUprightGlyphOrder()
+    {
+        foreach (var (orientation, sign) in new[] { ("wordArtVert", 1), ("wordArtVertRtl", -1) })
+        {
+            var (page, frame) = Render(orientation, rowHeight: 24);
+            TestAssert.Equal(24d, frame.FrameHeight);
+            TestAssert.Equal("TableCellProperties", frame.OrientationSource);
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, "v1v2");
+            TestAssert.True(glyphs.All(glyph => Math.Abs(glyph.Origin.Y - glyphs[0].Origin.Y) < .001),
+                "All four glyphs paint on the same row baseline.");
+            TestAssert.True(Math.Abs(glyphs[2].Origin.X - glyphs[0].Origin.X - sign * 48) < .001,
+                "The repeated v verifies two authored slot advances in the selected direction.");
+            TestAssert.True(glyphs.Zip(glyphs.Skip(1)).All(pair => sign * (pair.Second.Origin.X - pair.First.Origin.X) > 0),
+                "The glyphs preserve source order across the break.");
+        }
+
+        var (taller, _) = Render("wordArtVert", rowHeight: 48);
+        var (ordinary, _) = Render(null, rowHeight: 48);
+        TestAssert.Equal(ordinary.Content, taller.Content);
+
+        static (PdfPage Page, PptxTextFrameModelSnapshot Frame) Render(string? orientation, int rowHeight)
+        {
+            string orientationAttribute = orientation is null ? string.Empty : $"vert=\"{orientation}\"";
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
+                ["_rels/.rels"] = PptxTests.PackageRelationship(),
+                ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
+                ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
+                ["ppt/slides/slide1.xml"] = $$"""
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                      <p:cSld><p:spTree>
+                        <p:graphicFrame>
+                          <p:xfrm><a:off x="914400" y="914400"/><a:ext cx="1524000" cy="{{rowHeight * 12700}}"/></p:xfrm>
+                          <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">
+                            <a:tbl><a:tblGrid><a:gridCol w="1524000"/></a:tblGrid>
+                              <a:tr h="{{rowHeight * 12700}}"><a:tc>
+                                <a:txBody><a:bodyPr/><a:lstStyle/><a:p>
+                                  <a:pPr><a:lnSpc><a:spcPts val="2400"/></a:lnSpc></a:pPr>
+                                  <a:r><a:rPr sz="2000"><a:latin typeface="Arial"/></a:rPr><a:t>v1</a:t></a:r>
+                                  <a:br/>
+                                  <a:r><a:rPr sz="2000"><a:latin typeface="Arial"/></a:rPr><a:t>v2</a:t></a:r>
+                                </a:p></a:txBody>
+                                <a:tcPr marL="0" marR="0" marT="0" marB="0" {{orientationAttribute}}/>
+                              </a:tc></a:tr>
+                            </a:tbl>
+                          </a:graphicData></a:graphic>
+                        </p:graphicFrame>
+                      </p:spTree></p:cSld>
+                    </p:sld>
+                    """
+            });
+            using var package = OoxPackage.Open(input, default);
+            var document = new PptxReader().Read(package, default);
+            var fonts = new PortableRenderingTests.PinnedResolver();
+            var frame = PptxRenderer.InspectTableTextFrameModels(document, package, 0,
+                inspectionFonts: new PresentationFontResolver(fonts)).Single();
+            var page = new PptxRenderer(fonts).RenderPagesAsync(document, package, null, default)
+                .ToBlockingEnumerable().Single();
+            return (page, frame);
+        }
+    }
+
+
     public static void PptxSyntheticTableTextFrameModelPreservesCellPropertySources()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, string>

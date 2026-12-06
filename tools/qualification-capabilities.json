@@ -7791,6 +7791,7 @@
     "FilePublicationFailureCleansStaging"
   ],
   "pptx-table-source-frame": [
+    "=PptxWordArtTableCellsKeepOneAuthoredRowAndUprightGlyphOrder",
     "TableCellSpansPreserveSourceContentAndDeclaredFrame",
     "=PptxTableCellLayoutReusesSourceAndTrimsOnlyLeadingEmptyParagraphs",
     "=PptxSyntheticTableIgnoresLeadingEmptyCellParagraph",

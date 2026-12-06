@@ -564,7 +564,7 @@ internal sealed partial class PptxRenderer
             }
         }
 
-        return new PptxTextFrameModel(
+        var model = new PptxTextFrameModel(
             textBody,
             textBody,
             InheritedTextBody: null,
@@ -603,6 +603,20 @@ internal sealed partial class PptxRenderer
             orientation,
             ShapeFontPaint: null,
             paragraphs);
+        if (measurement?.WordArtSlots is not { } slots) return model;
+
+        // The layout keeps the physical cell frame for upright glyphs.
+        return model with
+        {
+            Orientation = slots.Orientation,
+            BodyProperties = bodyProperties with
+            {
+                Orientation = slots.Orientation,
+                OrientationValue = slots.Value,
+                OrientationSource = PptxTextBodyPropertySource.TableCellProperties
+            },
+            WordArtSlots = slots
+        };
     }
 
     private static async ValueTask PrepareParagraphFontsAsync(IReadOnlyList<PptxTextParagraphModel> paragraphs,
