@@ -301,10 +301,10 @@ internal static class PptxTypographyTests
         {
             // T8 pairs each horizontal flip with the same authored rectangle
             // and measured text turn, including the oblique shape rotation.
-            var plain = PortableRenderingTests.ReadPaintedSourceLabel(Render(angle, false, false), label);
-            var horizontal = PortableRenderingTests.ReadPaintedSourceLabel(Render(angle, true, false), label);
-            var vertical = PortableRenderingTests.ReadPaintedSourceLabel(Render(angle, false, true), label);
-            var both = PortableRenderingTests.ReadPaintedSourceLabel(Render(angle, true, true), label);
+            var plain = PortableRenderingTests.ReadPaintedSourceLabel(RenderRectangleText(label, angle), label);
+            var horizontal = PortableRenderingTests.ReadPaintedSourceLabel(RenderRectangleText(label, angle, flipH: true), label);
+            var vertical = PortableRenderingTests.ReadPaintedSourceLabel(RenderRectangleText(label, angle, flipV: true), label);
+            var both = PortableRenderingTests.ReadPaintedSourceLabel(RenderRectangleText(label, angle, flipH: true, flipV: true), label);
             TestAssert.True(plain.SequenceEqual(horizontal), "The horizontal flip leaves both glyph origins and ink unchanged.");
             TestAssert.True(vertical.SequenceEqual(both), "The vertical half-turn survives when both flip flags are authored.");
 
@@ -316,37 +316,59 @@ internal static class PptxTypographyTests
                 (plainAdvance + verticalAdvance).Length() < .02,
                 "The emitted glyphs follow the shape angle and its measured vertical half-turn.");
         }
+    }
 
-        static PdfPage Render(int angle, bool flipH, bool flipV)
+    public static void PptxUprightQuarterTurnsUseTheCenteredSwappedTextFrame()
+    {
+        const string label = "Rotation";
+        var original = PortableRenderingTests.ReadPaintedSourceLabel(RenderRectangleText(label, 0), label);
+        var centeredSwap = PortableRenderingTests.ReadPaintedSourceLabel(
+            RenderRectangleText(label, 0, swappedFrame: true), label);
+        TestAssert.Equal(label.Length, original.Count);
+        TestAssert.Equal(label.Length, centeredSwap.Count);
+        TestAssert.True(Math.Abs(centeredSwap[0].Origin.X - original[0].Origin.X - 120d) < .001,
+            "The 400 by 160 point native rectangle moves the left edge inward by 120 points.");
+
+        foreach (int angle in new[] { 0, 30, 90, 180, 270 })
         {
-            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
-            {
-                ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
-                ["_rels/.rels"] = PptxTests.PackageRelationship(),
-                ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
-                ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
-                ["ppt/slides/slide1.xml"] = $$"""
-                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-                        <p:cSld><p:spTree><p:sp>
-                            <p:spPr>
-                                <a:xfrm rot="{{angle * 60000}}" flipH="{{(flipH ? 1 : 0)}}" flipV="{{(flipV ? 1 : 0)}}">
-                                    <a:off x="2286000" y="1524000"/><a:ext cx="5080000" cy="2032000"/>
-                                </a:xfrm>
-                                <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
-                            </p:spPr>
-                            <p:txBody>
-                                <a:bodyPr anchor="t" wrap="square" lIns="0" rIns="0" tIns="0" bIns="0"/><a:lstStyle/>
-                                <a:p><a:pPr algn="l"/><a:r><a:rPr sz="4000"><a:latin typeface="Arial"/></a:rPr><a:t>{{label}}</a:t></a:r></a:p>
-                            </p:txBody>
-                        </p:sp></p:spTree></p:cSld>
-                    </p:sld>
-                    """
-            });
-            using var package = OoxPackage.Open(input, default);
-            var document = new PptxReader().Read(package, default);
-            return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
-                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+            var upright = PortableRenderingTests.ReadPaintedSourceLabel(
+                RenderRectangleText(label, angle, upright: true), label);
+            TestAssert.True((angle is 90 or 270 ? centeredSwap : original).SequenceEqual(upright),
+                $"The painted upright glyphs at {angle} degrees match the equivalent unturned frame.");
         }
+    }
+
+    private static PdfPage RenderRectangleText(string label, int angle, bool flipH = false, bool flipV = false,
+        bool upright = false, bool swappedFrame = false)
+    {
+        using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+        {
+            ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
+            ["_rels/.rels"] = PptxTests.PackageRelationship(),
+            ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
+            ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
+            ["ppt/slides/slide1.xml"] = $$"""
+                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                    <p:cSld><p:spTree><p:sp>
+                        <p:spPr>
+                            <a:xfrm rot="{{angle * 60000}}" flipH="{{(flipH ? 1 : 0)}}" flipV="{{(flipV ? 1 : 0)}}">
+                                <a:off x="{{(swappedFrame ? 3810000 : 2286000)}}" y="{{(swappedFrame ? 0 : 1524000)}}"/>
+                                <a:ext cx="{{(swappedFrame ? 2032000 : 5080000)}}" cy="{{(swappedFrame ? 5080000 : 2032000)}}"/>
+                            </a:xfrm>
+                            <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
+                        </p:spPr>
+                        <p:txBody>
+                            <a:bodyPr anchor="t" wrap="square" lIns="0" rIns="0" tIns="0" bIns="0" upright="{{(upright ? 1 : 0)}}"/><a:lstStyle/>
+                            <a:p><a:pPr algn="l"/><a:r><a:rPr sz="4000"><a:latin typeface="Arial"/></a:rPr><a:t>{{label}}</a:t></a:r></a:p>
+                        </p:txBody>
+                    </p:sp></p:spTree></p:cSld>
+                </p:sld>
+                """
+        });
+        using var package = OoxPackage.Open(input, default);
+        var document = new PptxReader().Read(package, default);
+        return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+            .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
     }
 
     public static void PptxSyntheticBodyPrRotationAddsToShapeTextTransform()

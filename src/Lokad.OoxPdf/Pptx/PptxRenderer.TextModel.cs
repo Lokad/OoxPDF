@@ -259,21 +259,14 @@ internal sealed partial class PptxRenderer
         double rotationCenterX = x + width / 2d;
         double rotationCenterY = document.SlideHeightPoints - yTop - height / 2d;
         double orientationRotation = TextOrientationRotationDegrees(orientation);
-        TextInsets? customInsets = orientationRotation == 0d
-            ? ReadCustomTextRectInsets(shape, localBounds, width, height, cancellationToken)
-            : null;
-        var (flowX, flowYTop, flowWidth, flowHeight) = ResolveTextFlowRectangle(x, yTop, width, height,
-            document.SlideHeightPoints - rotationCenterY, orientationRotation,
-            customInsets ?? ReadPresetTextRectInsets(shape, width, height));
-
-        double bodyRotation = bodyProperties.RotationDegrees.GetValueOrDefault();
-        // In the native direct-rectangle probes, horizontal reflection leaves
-        // the text in place and vertical reflection turns its whole block.
-        bool useVerticalFlipOnly = localBounds.FlipHorizontal && !usesInheritedShapeBounds &&
+        bool uprightQuarterTurn = bodyProperties.Upright &&
+            localBounds is { RotationDegrees: 90d or 270d, FlipHorizontal: false, FlipVertical: false };
+        bool horizontalFlip = localBounds.FlipHorizontal && !bodyProperties.Upright;
+        bool usesOrdinaryRectangle = (uprightQuarterTurn || horizontalFlip) && !usesInheritedShapeBounds &&
             orientation == PptxTextOrientation.Horizontal &&
             bodyProperties is
             {
-                ColumnCount: 1, Upright: false, RotationValue: null, RightToLeftColumns: false,
+                ColumnCount: 1, RotationValue: null, RightToLeftColumns: false,
                 ClipsTextHorizontally: false, VerticalOverflow: PptxTextVerticalOverflow.Overflow
             } &&
             (HasAbsentAutofit(bodyProperties) || HasNoAutoFit(bodyProperties)) &&
@@ -282,6 +275,20 @@ internal sealed partial class PptxRenderer
             shape.Document?.Root?.Name == PresentationNamespace + "sld" &&
             !IsPlaceholder(shape) && !IsTextBox(shape) &&
             OoxXml.ReadDrawingShapePreset(shape.Element(PresentationNamespace + "spPr")) == "rect";
+        // An upright rectangle at an exact quarter turn uses the turned
+        // extents about the original center and keeps horizontal writing.
+        bool swapFlowExtents = orientationRotation != 0d || usesOrdinaryRectangle && uprightQuarterTurn;
+        TextInsets? customInsets = orientationRotation == 0d
+            ? ReadCustomTextRectInsets(shape, localBounds, width, height, cancellationToken)
+            : null;
+        var (flowX, flowYTop, flowWidth, flowHeight) = ResolveTextFlowRectangle(x, yTop, width, height,
+            document.SlideHeightPoints - rotationCenterY, swapFlowExtents,
+            customInsets ?? ReadPresetTextRectInsets(shape, width, height));
+
+        double bodyRotation = bodyProperties.RotationDegrees.GetValueOrDefault();
+        // In the native direct-rectangle probes, horizontal reflection leaves
+        // the text in place and vertical reflection turns its whole block.
+        bool useVerticalFlipOnly = usesOrdinaryRectangle && horizontalFlip;
         double transformRotation = DefaultShapeTextRotationDegrees(bounds.Value, useVerticalFlipOnly) + bodyRotation;
         if (bodyProperties.Upright)
         {
@@ -515,7 +522,7 @@ internal sealed partial class PptxRenderer
         double rotationCenterY = document.SlideHeightPoints - yTop - height / 2d;
         double orientationRotation = TextOrientationRotationDegrees(orientation);
         var (flowX, flowYTop, flowWidth, flowHeight) = ResolveTextFlowRectangle(x, yTop, width, height,
-            document.SlideHeightPoints - rotationCenterY, orientationRotation);
+            document.SlideHeightPoints - rotationCenterY, orientationRotation != 0d);
         double textRotationDegrees = (bodyProperties.RotationDegrees ?? 0d) + orientationRotation;
         double textX = flowX + insets.Left;
         double textWidth = Math.Max(1d, flowWidth - insets.Left - insets.Right);
@@ -638,10 +645,10 @@ internal sealed partial class PptxRenderer
             : (insets.Left, insets.Right, insets.Top);
 
     private static (double X, double YTop, double Width, double Height) ResolveTextFlowRectangle(
-        double x, double yTop, double width, double height, double centerYFromTop, double orientationRotation,
+        double x, double yTop, double width, double height, double centerYFromTop, bool swapExtents,
         TextInsets shapeInsets = default)
     {
-        if (orientationRotation != 0d)
+        if (swapExtents)
         {
             return (x + width / 2d - height / 2d, centerYFromTop - width / 2d, height, width);
         }
