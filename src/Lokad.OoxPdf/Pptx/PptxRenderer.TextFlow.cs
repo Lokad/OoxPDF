@@ -127,6 +127,9 @@ internal sealed partial class PptxRenderer
     private static async ValueTask<PptxTextFlowFrame> BuildTextFlowFrameAsync(PptxTextFrameModel frame, PptxDocument document, TextAdvanceEstimator advanceEstimator)
     {
         await PrepareParagraphFontsAsync(frame.Paragraphs, advanceEstimator, advanceEstimator.CancellationToken).ConfigureAwait(false);
+        bool attachSpacesToFollowingWord = UsesOfficeFollowingSpaceFlow(frame);
+        var paragraphs = frame.Paragraphs.Select(paragraph => BuildTextFlowParagraph(paragraph, attachSpacesToFollowingWord, advanceEstimator)).ToArray();
+        frame = ResolveFittingMongolianTextLane(frame, paragraphs, advanceEstimator);
         var box = new PptxTextFlowBox(
             frame.FlowYTop,
             ReadFlowFrameCursorTop(frame, document),
@@ -140,8 +143,75 @@ internal sealed partial class PptxRenderer
             frame.TextClipHeight,
             frame.RotationCenterX,
             frame.RotationCenterY);
-        bool attachSpacesToFollowingWord = UsesOfficeFollowingSpaceFlow(frame);
-        return new PptxTextFlowFrame(frame, box, frame.Paragraphs.Select(paragraph => BuildTextFlowParagraph(paragraph, attachSpacesToFollowingWord, advanceEstimator)).ToArray());
+        return new PptxTextFlowFrame(frame, box, paragraphs);
+    }
+
+    private static PptxTextFrameModel ResolveFittingMongolianTextLane(
+        PptxTextFrameModel frame, IReadOnlyList<PptxTextFlowParagraph> paragraphs, TextAdvanceEstimator advanceEstimator)
+    {
+        if (frame.Orientation != PptxTextOrientation.MongolianVertical ||
+            !UsesOrdinaryTopAnchoredSlideTextFrame(frame) ||
+            paragraphs is not [var paragraph] ||
+            !UsesOrdinaryUnindentedParagraph(paragraph.Model) ||
+            paragraph.Runs.Count == 0)
+        {
+            return frame;
+        }
+
+        TextInsets insets = frame.Insets;
+        double flowLength = OoxUnits.EmuToPoints(frame.Bounds.Height) - insets.Top - insets.Bottom;
+        double physicalWidth = OoxUnits.EmuToPoints(frame.Bounds.Width);
+        double stackingRoom = physicalWidth - insets.Left - insets.Right;
+        var commonStyle = paragraph.Runs[0].Style;
+        double lineAdvance = ReadLineAdvance(paragraph.Style.LineSpacing, commonStyle.FontSize);
+        if (lineAdvance > stackingRoom)
+            return frame;
+
+        double width = 0d;
+        int? previousCodePoint = null;
+        foreach (var run in paragraph.Runs)
+        {
+            advanceEstimator.CancellationToken.ThrowIfCancellationRequested();
+            if (!TryReadUnscaledVerticalTextSegment(run, commonStyle, out var segment) ||
+                !segment.Text.All(char.IsAsciiLetterOrDigit))
+            {
+                return frame;
+            }
+
+            var (advance, boundary) = MeasureFlowText(advanceEstimator, segment.AdvanceText, previousCodePoint, commonStyle.FontSize, run.Style);
+            width += Math.Max(0d, advance + boundary);
+            if (width > flowLength)
+                return frame;
+            previousCodePoint = LastCodePoint(segment.AdvanceText);
+        }
+
+        // Keep the 90-degree basis for the Latin run. Its flow begins at the
+        // physical top inset. The first line's box ends at the physical left
+        // inset, so the existing descent places its baseline inside that lane.
+        return frame with
+        {
+            TextX = frame.TextX - insets.Left + insets.Top,
+            TextWidth = flowLength,
+            TextWrapWidth = flowLength,
+            TextHeight = stackingRoom,
+            FlowYTop = frame.FlowYTop + physicalWidth - insets.Left - lineAdvance - insets.Top
+        };
+    }
+
+    private static bool TryReadUnscaledVerticalTextSegment(
+        PptxTextFlowRun run, ResolvedRunTextStyle commonStyle, out PptxTextFlowSegment segment)
+    {
+        if (run is { Source.Kind: PptxTextRunKind.Text, Segments: [{ Kind: PptxTextFlowSegmentKind.Text, Draw: true, FontScale: 1d } text] } &&
+            run.Style is { CharacterSpacing: 0d, BaselineOffset: 0d } &&
+            run.Style.FontSize == commonStyle.FontSize && run.Style.Bold == commonStyle.Bold && run.Style.Italic == commonStyle.Italic &&
+            string.Equals(run.Style.Typeface, commonStyle.Typeface, StringComparison.OrdinalIgnoreCase))
+        {
+            segment = text;
+            return true;
+        }
+
+        segment = default;
+        return false;
     }
 
     private static double ReadFlowFrameCursorTop(PptxTextFrameModel frame, PptxDocument document)
@@ -668,6 +738,19 @@ internal sealed partial class PptxRenderer
         frame.TextRotationDegrees == TextOrientationRotationDegrees(frame.Orientation) &&
         (HasAbsentAutofit(frame.BodyProperties) || HasNoAutoFit(frame.BodyProperties)) &&
         (string?)frame.Shape.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst") == "rect";
+
+    private static bool UsesOrdinaryTopAnchoredSlideTextFrame(PptxTextFrameModel frame) =>
+        UsesOrdinaryRectangularTextFrame(frame) &&
+        frame.InheritedPlaceholderCount == 0 &&
+        frame.Shape.Name == PresentationNamespace + "sp" &&
+        frame.Shape.Parent?.Name == PresentationNamespace + "spTree" &&
+        frame.Shape.Document?.Root?.Name == PresentationNamespace + "sld" &&
+        frame.TextBody.Element(DrawingNamespace + "bodyPr")?.Element(DrawingNamespace + "prstTxWarp") is null &&
+        frame.BodyProperties is
+        {
+            VerticalAnchor: TextVerticalAnchor.Top, AnchorCenter: not true, RightToLeftColumns: false,
+            ClipsTextHorizontally: false, VerticalOverflow: PptxTextVerticalOverflow.Overflow
+        };
 
     private static bool UsesOrdinaryLineSpacing(PptxTextParagraphModel paragraph) =>
         !paragraph.HasManualLineBreak && paragraph.Style is { LineSpacing.IsExplicit: false, SpacingBefore: 0d, SpacingAfter: 0d };

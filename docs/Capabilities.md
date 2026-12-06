@@ -101,6 +101,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   digits paint upright from the authored left or right inset. Links follow the
   glyphs. Stack pitch is approximate. Wrapped and cropped stacks use fallback
   placement.
+- Fitting Latin letters and digits in Mongolian writing mode start at the
+  physical left and top insets of a simple shape. The text retains its rotation
+  and links. Wrapped text and Mongolian script use fallback placement.
 - Direct run clicks take precedence over defaults authored in the same paragraph.
   First, Previous, Next and Last Slide actions use emitted pages. Numbered links
   use authored numbers, including gaps for hidden slides. Slide-number fields

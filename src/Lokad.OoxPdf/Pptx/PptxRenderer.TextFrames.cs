@@ -16,17 +16,7 @@ internal sealed partial class PptxRenderer
     {
         PptxTextFrameModel frame = flowFrame.Model;
         if (frame.Orientation is not (PptxTextOrientation.WordArtVertical or PptxTextOrientation.WordArtVerticalRightToLeft) ||
-            !UsesOrdinaryRectangularTextFrame(frame) ||
-            frame.InheritedPlaceholderCount != 0 ||
-            frame.Shape.Name != PresentationNamespace + "sp" ||
-            frame.Shape.Parent?.Name != PresentationNamespace + "spTree" ||
-            frame.Shape.Document?.Root?.Name != PresentationNamespace + "sld" ||
-            frame.TextBody.Element(DrawingNamespace + "bodyPr")?.Element(DrawingNamespace + "prstTxWarp") is not null ||
-            frame.BodyProperties is not
-            {
-                VerticalAnchor: TextVerticalAnchor.Top, AnchorCenter: not true, RightToLeftColumns: false,
-                ClipsTextHorizontally: false, VerticalOverflow: PptxTextVerticalOverflow.Overflow
-            } ||
+            !UsesOrdinaryTopAnchoredSlideTextFrame(frame) ||
             flowFrame.Paragraphs is not [var paragraph] ||
             !UsesOrdinaryUnindentedParagraph(paragraph.Model) ||
             paragraph.Runs.Count == 0)
@@ -51,10 +41,7 @@ internal sealed partial class PptxRenderer
         foreach (var run in paragraph.Runs)
         {
             advanceEstimator.CancellationToken.ThrowIfCancellationRequested();
-            if (run is not { Source.Kind: PptxTextRunKind.Text, Segments: [{ Kind: PptxTextFlowSegmentKind.Text, Draw: true, FontScale: 1d } segment] } ||
-                run.Style is not { CharacterSpacing: 0d, BaselineOffset: 0d } ||
-                run.Style.FontSize != commonStyle.FontSize || run.Style.Bold != commonStyle.Bold || run.Style.Italic != commonStyle.Italic ||
-                !string.Equals(run.Style.Typeface, commonStyle.Typeface, StringComparison.OrdinalIgnoreCase) ||
+            if (!TryReadUnscaledVerticalTextSegment(run, commonStyle, out var segment) ||
                 segment.Text.Length > height / advance - glyphCount ||
                 !segment.Text.All(char.IsAsciiLetterOrDigit))
             {

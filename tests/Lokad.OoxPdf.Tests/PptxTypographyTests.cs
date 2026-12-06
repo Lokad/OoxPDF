@@ -343,16 +343,16 @@ internal static class PptxTypographyTests
     public static void PptxFittingStackedWordArtKeepsUprightGlyphsAtTheAuthoredEdge()
     {
         const string label = "Wxyz";
-        const string uri = "https://example.invalid/stacked";
-        var left = PortableRenderingTests.ReadPaintedSourceLabel(Render("wordArtVert"), label);
-        var right = PortableRenderingTests.ReadPaintedSourceLabel(Render("wordArtVertRtl"), label);
-        var insetLeft = PortableRenderingTests.ReadPaintedSourceLabel(Render("wordArtVert", insets: true), label);
-        var rightInsetPage = Render("wordArtVertRtl", insets: true);
+        const string uri = VerticalProbeUri;
+        var left = PortableRenderingTests.ReadPaintedSourceLabel(RenderVerticalTextProbe("wordArtVert"), label);
+        var right = PortableRenderingTests.ReadPaintedSourceLabel(RenderVerticalTextProbe("wordArtVertRtl"), label);
+        var insetLeft = PortableRenderingTests.ReadPaintedSourceLabel(RenderVerticalTextProbe("wordArtVert", insets: true), label);
+        var rightInsetPage = RenderVerticalTextProbe("wordArtVertRtl", insets: true);
         var insetRight = PortableRenderingTests.ReadPaintedSourceLabel(rightInsetPage, label);
-        TestAssert.Equal(rightInsetPage.Content, Render("wordArtVertRtl", insets: true, split: true).Content);
-        var linked = Render("wordArtVertRtl", insets: true, split: true, link: true);
+        TestAssert.Equal(rightInsetPage.Content, RenderVerticalTextProbe("wordArtVertRtl", insets: true, split: true).Content);
+        var linked = RenderVerticalTextProbe("wordArtVertRtl", insets: true, split: true, link: true);
         var linkedGlyphs = PortableRenderingTests.ReadPaintedSourceLabel(linked, label);
-        var rotated = PortableRenderingTests.ReadPaintedSourceLabel(Render("vert"), label);
+        var rotated = PortableRenderingTests.ReadPaintedSourceLabel(RenderVerticalTextProbe("vert"), label);
 
         for (int i = 0; i < label.Length; ++i)
         {
@@ -384,45 +384,85 @@ internal static class PptxTypographyTests
             Math.Abs(pair.First.X - pair.Second.Origin.X) < .001 &&
             pair.First.Y <= pair.Second.Origin.Y && pair.First.Y + pair.First.Height >= pair.Second.Origin.Y),
             "The link hit area follows each painted glyph.");
+    }
 
-        static PdfPage Render(string orientation, bool insets = false, bool split = false, bool link = false)
+    public static void PptxFittingMongolianLatinTextStartsAtItsLeftAndTopInsets()
+    {
+        const string label = "Wxyz";
+        var edge = PortableRenderingTests.ReadPaintedSourceLabel(RenderVerticalTextProbe("mongolianVert"), label);
+        var inset = PortableRenderingTests.ReadPaintedSourceLabel(RenderVerticalTextProbe("mongolianVert", insets: true), label);
+        var linkedPage = RenderVerticalTextProbe("mongolianVert", insets: true, split: true, link: true);
+        var linked = PortableRenderingTests.ReadPaintedSourceLabel(linkedPage, label);
+        var right = PortableRenderingTests.ReadPaintedSourceLabel(RenderVerticalTextProbe("vert", insets: true), label);
+
+        // T6 slides 25 and 45 place the Latin block at (12,150) and (25,170)
+        // in slide coordinates, with a 21.6pt column. Slide 41 uses the right lane.
+        for (int i = 0; i < label.Length; ++i)
         {
-            string runs = split ? Run(label[..2]) + Run(label[2..], link) : Run(label);
-            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
-            {
-                ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
-                ["_rels/.rels"] = PptxTests.PackageRelationship(),
-                ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
-                ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
-                ["ppt/slides/_rels/slide1.xml.rels"] = $"""
-                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                      <Relationship Id="paintedLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{uri}" TargetMode="External"/>
-                    </Relationships>
-                    """,
-                ["ppt/slides/slide1.xml"] = $$"""
-                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-                      <p:cSld><p:spTree><p:sp>
-                        <p:spPr>
-                          <a:xfrm><a:off x="152400" y="1905000"/><a:ext cx="{{(insets ? 2540000 : 1905000)}}" cy="{{(insets ? 2540000 : 3302000)}}"/></a:xfrm>
-                          <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
-                        </p:spPr>
-                        <p:txBody>
-                          <a:bodyPr vert="{{orientation}}" anchor="t" lIns="{{(insets ? 165100 : 0)}}" tIns="{{(insets ? 254000 : 0)}}" rIns="{{(insets ? 38100 : 0)}}" bIns="{{(insets ? 63500 : 0)}}"/>
-                          <a:lstStyle/><a:p><a:pPr marL="0" indent="0" algn="l"/>{{runs}}</a:p>
-                        </p:txBody>
-                      </p:sp></p:spTree></p:cSld>
-                    </p:sld>
-                    """
-            });
-            using var package = OoxPackage.Open(input, default);
-            var document = new PptxReader().Read(package, default);
-            return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
-                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
-
-            static string Run(string text, bool link = false) => $$"""
-                <a:r><a:rPr sz="1800" kern="0"><a:latin typeface="Arial"/>{{(link ? """<a:hlinkClick r:id="paintedLink"/>""" : "")}}</a:rPr><a:t>{{text}}</a:t></a:r>
-                """;
+            TestAssert.True(edge[i].Origin.X is >= 12f and <= 33.6f && inset[i].Origin.X is >= 25f and <= 46.6f,
+                "The two fitting Latin runs paint in their native left lanes.");
+            TestAssert.True(Math.Abs(inset[i].Origin.X - edge[i].Origin.X - 13) < .001 &&
+                Math.Abs(inset[i].Origin.Y - edge[i].Origin.Y + 20) < .001,
+                "The line follows the physical left and top insets.");
+            TestAssert.True(Math.Abs(edge[i].Origin.X - edge[0].Origin.X) < .001 &&
+                (i == 0 || edge[i - 1].Origin.Y > edge[i].Origin.Y),
+                "The existing downward Latin run rotation is retained.");
+            TestAssert.True(right[i].Origin.X is >= 187f and < 209f,
+                "Ordinary vertical text retains the opposite stacking edge.");
+            TestAssert.True(Math.Abs(inset[i].Origin.X - linked[i].Origin.X) < .001 &&
+                Math.Abs(inset[i].Origin.Y - linked[i].Origin.Y) < .02,
+                "Splitting the source run keeps the lane and glyph placement within PDF spacing precision.");
         }
+
+        var link = linkedPage.Annotations.Single();
+        TestAssert.Equal(VerticalProbeUri, link.Uri);
+        TestAssert.True(link.X >= 23d && link.X + link.Width <= 49d &&
+            linked[1].Origin.Y > link.Y + link.Height &&
+            linked.Skip(2).All(glyph => glyph.Origin.X >= link.X - .02 && glyph.Origin.X <= link.X + link.Width + .02 &&
+                glyph.Origin.Y >= link.Y - .02 && glyph.Origin.Y <= link.Y + link.Height + .02),
+            $"The rotated hit rectangle follows only the linked source run. Rectangle: {link}. Glyphs: {string.Join(", ", linked.Select(glyph => glyph.Origin))}.");
+    }
+
+    private const string VerticalProbeUri = "https://example.invalid/stacked";
+
+    private static PdfPage RenderVerticalTextProbe(string orientation, bool insets = false, bool split = false, bool link = false)
+    {
+        const string label = "Wxyz";
+        string runs = split ? Run(label[..2]) + Run(label[2..], link) : Run(label, link);
+        using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+        {
+            ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
+            ["_rels/.rels"] = PptxTests.PackageRelationship(),
+            ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
+            ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
+            ["ppt/slides/_rels/slide1.xml.rels"] = $"""
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="paintedLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{VerticalProbeUri}" TargetMode="External"/>
+                </Relationships>
+                """,
+            ["ppt/slides/slide1.xml"] = $$"""
+                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <p:cSld><p:spTree><p:sp>
+                    <p:spPr>
+                      <a:xfrm><a:off x="152400" y="1905000"/><a:ext cx="{{(insets ? 2540000 : 1905000)}}" cy="{{(insets ? 2540000 : 3302000)}}"/></a:xfrm>
+                      <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
+                    </p:spPr>
+                    <p:txBody>
+                      <a:bodyPr vert="{{orientation}}" anchor="t" lIns="{{(insets ? 165100 : 0)}}" tIns="{{(insets ? 254000 : 0)}}" rIns="{{(insets ? 38100 : 0)}}" bIns="{{(insets ? 63500 : 0)}}"/>
+                      <a:lstStyle/><a:p><a:pPr marL="0" indent="0" algn="l"/>{{runs}}</a:p>
+                    </p:txBody>
+                  </p:sp></p:spTree></p:cSld>
+                </p:sld>
+                """
+        });
+        using var package = OoxPackage.Open(input, default);
+        var document = new PptxReader().Read(package, default);
+        return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+            .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+
+        static string Run(string text, bool link = false) => $$"""
+            <a:r><a:rPr sz="1800" kern="0"><a:latin typeface="Arial"/>{{(link ? """<a:hlinkClick r:id="paintedLink"/>""" : "")}}</a:rPr><a:t>{{text}}</a:t></a:r>
+            """;
     }
 
     public static void PptxSyntheticTextOrientationVariantsProduceTransforms()
