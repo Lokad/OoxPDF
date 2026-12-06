@@ -1232,6 +1232,66 @@ internal static partial class DocxHeaderFooterTests
             """;
     }
 
+    public static void DocxTerminalAutoLeadingDoesNotDisplaceTextClearOfThePageMargin()
+    {
+        const string preceding = "Preceding body", target = "Target gyp", following = "Following body";
+        const int clearMargin = 850, crossingMargin = 900;
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var roomy = Render(600).Single();
+            var targetPaint = PortableRenderingTests.ReadPaintedSourceLabel(roomy, target);
+            double inkBottom = targetPaint.Min(glyph => glyph.Ink.Y);
+            TestAssert.True(inkBottom > clearMargin / 20d && inkBottom < crossingMargin / 20d,
+                "The matched margin controls straddle actual glyph ink.");
+            TestAssert.Equal(roomy.Content, Render(clearMargin).Single().Content);
+            TestAssert.True(targetPaint.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(
+                Render(clearMargin, line: 240).Single(), target)), "Removing leading preserves the baseline and glyph ink.");
+
+            var crossing = Render(crossingMargin);
+            TestAssert.Equal(2, crossing.Length);
+            TestAssert.True(!DocxPageFootnoteNumberingTests.DecodeText(crossing[0]).Contains(target, StringComparison.Ordinal),
+                "The line whose ink crosses the boundary moves intact.");
+            _ = PortableRenderingTests.ReadPaintedSourceLabel(crossing[1], target);
+
+            var successor = Render(clearMargin, includeSuccessor: true);
+            TestAssert.Equal(2, successor.Length);
+            foreach (string label in new[] { preceding, target })
+                TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(roomy, label)
+                    .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(successor[0], label)),
+                    "Following text leaves the first sheet's glyphs in place.");
+            _ = PortableRenderingTests.ReadPaintedSourceLabel(successor[1], following);
+
+            PdfPage[] Render(int margin, int line = 360, bool includeSuccessor = false)
+            {
+                using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/document.xml"] = $$"""
+                        <w:document xmlns:w="{{OoxNamespaces.WordprocessingNamespace}}"><w:body>
+                          {{Paragraph(preceding, 240, "exact", after: 4000)}}{{Paragraph(target, line, "auto")}}
+                          {{(includeSuccessor ? Paragraph(following, 240, "auto") : "")}}
+                          <w:sectPr><w:pgSz w:w="6000" w:h="6000"/>
+                            <w:pgMar w:top="600" w:bottom="{{margin}}" w:left="600" w:right="600"/>
+                          </w:sectPr>
+                        </w:body></w:document>
+                        """,
+                });
+                return renderer.RenderPagesAsync(DocxTests.ReadDocx(input, mode), null, default).ToBlockingEnumerable().ToArray();
+            }
+        }
+
+        static string Paragraph(string label, int line, string rule, int after = 0) => $"""
+            <w:p><w:pPr><w:spacing w:before="0" w:after="{after}" w:line="{line}" w:lineRule="{rule}"/>
+              </w:pPr><w:r><w:rPr><w:rFonts w:ascii="DejaVu Sans" w:hAnsi="DejaVu Sans"/>
+                <w:sz w:val="24"/></w:rPr><w:t>{label}</w:t></w:r>
+            </w:p>
+            """;
+    }
+
 
     public static void DocxBodyTrailingAfterDoesNotMoveFooter()
     {

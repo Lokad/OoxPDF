@@ -43,6 +43,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   styling. Symbol runs use their declared font. Font and glyph availability still
   control paint. Numbering supports decimal, padded decimal, Roman, Latin
   letters and referenced levels. Unknown formats fall back to decimal.
+- A fitting plain body line can stay above the page margin when only its
+  extra automatic line spacing extends below it.
 - Direct table properties override styles. The first row can supply preferred
   width, indent and layout to a standalone table. Supported rows and nested
   tables continue at measured boundaries. A height without a rule is a minimum.

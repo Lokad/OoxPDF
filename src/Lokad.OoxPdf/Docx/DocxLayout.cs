@@ -3172,7 +3172,8 @@ internal sealed partial class DocxLayoutEngine
                         }
                     }
                     if ((!FitsLineAdvance(admissionHeight, cursorY - frameBottom) &&
-                         (HasCurrentColumnContent() || continuousColumnBand is not null || CanDrainFootnoteReserve()) && !CanClearRaisedFooter()) ||
+                         (HasCurrentColumnContent() || continuousColumnBand is not null || CanDrainFootnoteReserve()) &&
+                         !CanFitWithoutTrailingAutoLeading()) ||
                         (reserveTail && ShouldMoveTerminalPictureTail()))
                     {
                         AdvanceForOverflowingItem(admissionHeight, elementIndex, () => CurrentParagraphFrameBottom(admissionAfter));
@@ -3207,12 +3208,13 @@ internal sealed partial class DocxLayoutEngine
                         return CanDeferParagraphPicture(drawing, baseline + inset, admissionHeight, frameBottom);
                     }
 
-                    bool CanClearRaisedFooter()
+                    bool CanFitWithoutTrailingAutoLeading()
                     {
                         if (!lastLine || line.Spans.Count == 0 || reserveTail || midLinePlan is not null || inlineMath is not null ||
                             paragraphSpacingScale != 1d || ResolveBodyWrapBands() is not null || drawingPositions.Count != 0 ||
                             currentPageFootnoteReserveHeight != 0d ||
-                            lineProfile is not { Source: DocxLineHeightSource.BodySingleLineAuto, EffectiveLineSpacingFactor: > 1d } ||
+                            lineProfile is not { Source: DocxLineHeightSource.BodySingleLineAuto, EffectiveLineSpacingFactor: double factor } ||
+                            !(factor > 1d) ||
                             !DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) || !DocxPlainBodyFrame.IsPlainParagraph(paragraph) ||
                             paragraph is not { PageBreakBefore: false, HasStyleSeparator: false, InlineReferences.Count: 0, Shading: null } ||
                             paragraph.Runs.Any(run => run.Text.AsSpan().ContainsAny('\t', '\n', '\r')) ||
@@ -3220,12 +3222,15 @@ internal sealed partial class DocxLayoutEngine
                             textMeasurer is not DocxFontPlanTextMeasurer fontPlan) return false;
 
                         double footerDisplacement = ResolveBodyFooterDisplacement();
-                        if (!(footerDisplacement > 0d) || frameBottom != page.MarginBottom + footerDisplacement)
-                            return false;
+                        if (frameBottom != page.MarginBottom + footerDisplacement) return false;
+                        // At an ordinary page edge, Word can leave the unused
+                        // multiple-spacing increment below a fitting natural line.
+                        if (footerDisplacement == 0d && (page.HasFixedBottomMargin || page.ColumnFrames.Count != 1 ||
+                            continuousColumnBand is not null || hasNormalNotes ||
+                            !FitsLineAdvance(lineProfile.LineHeight / factor, cursorY - frameBottom))) return false;
 
-                        // Word leaves unused trailing leading below the last
-                        // line at a raised footer. Keep the full flow advance
-                        // and compare only known glyph ink with the footer edge.
+                        // Keep the full flow advance for following content and
+                        // also verify that the final emitted glyphs clear the edge.
                         double offset = ResolveRawBaselineOffset();
                         double baseline = cursorY - offset;
                         const double emissionRounding = .001d;

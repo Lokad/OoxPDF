@@ -2759,6 +2759,7 @@
   ],
   "docx-natural-body-lines": [
     "DocxNaturalBodyLines",
+    "=DocxTerminalAutoLeadingDoesNotDisplaceTextClearOfThePageMargin",
     "DocxBodyMixedSizePitchTransitionsScaleWithPrintScale",
     "DocxBodyExactFirstBaselineFollowsOfficeRatio",
     "DocxSyntheticParagraphKeepLinesStartsBlockOnNextPage",
