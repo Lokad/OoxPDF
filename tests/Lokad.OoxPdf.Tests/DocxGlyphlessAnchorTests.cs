@@ -3773,6 +3773,7 @@ internal static class DocxGlyphlessAnchorTests
         XElement anchor = owner.Descendants(wp + "anchor").Single();
         anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapNone"));
         var position = anchor.Element(wp + "positionH")!;
+        var verticalPosition = anchor.Element(wp + "positionV")!;
         var header = new XElement(w + "hdr", document.Attributes(),
             new XElement(w + "tbl",
                 new XElement(w + "tblPr", Width("tblW", 9360),
@@ -3783,6 +3784,8 @@ internal static class DocxGlyphlessAnchorTests
                 new XElement(w + "tr", Cell(3120, Paragraph("Left cell label")), Cell(6240, owner))));
         document.Descendants(w + "sectPr").Single().AddFirst(new XElement(w + "headerReference",
             new XAttribute(w + "type", "default"), new XAttribute(r + "id", "rIdHeader1")));
+        XElement row = header.Descendants(w + "tr").Single();
+        XElement pictureCellProperties = row.Elements(w + "tc").Last().Element(w + "tcPr")!;
         var resolver = new PortableRenderingTests.PinnedResolver();
 
         foreach (var (mode, geometry) in Views())
@@ -3793,11 +3796,52 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(72d + offset, PaintedFrame(Paint("column", offset, false))[2]);
             _ = PortableRenderingTests.ReadPaintedSourceLabels(actual, ["Left cell label", "Body label"]);
 
-            PdfPage Paint(string reference, int x, bool inCell)
+            CheckAlignment(minimumHeightTwips: 960, pictureFits: false);
+            CheckAlignment(minimumHeightTwips: 2400, pictureFits: true);
+            TestAssert.True(PaintedFrame(Paint("column", offset, true, 2400, "top", "page"))
+                .SequenceEqual(PaintedFrame(Paint("column", offset, true, 2400, "bottom", "page"))),
+                "A paper-relative anchor ignores cell alignment.");
+
+            void CheckAlignment(int minimumHeightTwips, bool pictureFits)
+            {
+                PdfPage top = Paint("column", offset, true, minimumHeightTwips, "top");
+                PdfPage bottom = Paint("column", offset, true, minimumHeightTwips, "bottom");
+                PdfPage center = Paint("column", offset, true, minimumHeightTwips, "center");
+                var topFrame = PaintedFrame(top);
+                // The visible left-cell line supplies the physical row clip
+                // independently of the picture's computed anchor.
+                double rowBottom = DocxNoteClippingTests.ReadPhysicalPaintFrames(top)
+                    .Where(paint => paint.Clip.X == 72d && paint.Clip.Width == 156d)
+                    .Select(paint => paint.Clip.Y).Distinct().Single();
+                TestAssert.Equal(pictureFits, topFrame[3] > rowBottom);
+                double expectedBottom = Math.Min(topFrame[3], rowBottom);
+                TestAssert.Equal(Math.Round(expectedBottom, 3), Math.Round(PaintedFrame(bottom)[3], 3));
+                TestAssert.Equal(Math.Round((expectedBottom + topFrame[3]) / 2d, 3), Math.Round(PaintedFrame(center)[3], 3));
+                foreach (PdfPage page in new[] { bottom, center })
+                {
+                    TestAssert.True(topFrame.Take(3).SequenceEqual(PaintedFrame(page).Take(3)),
+                        "Cell alignment retains the horizontal position and authored picture size.");
+                    foreach (string label in new[] { "Left cell label", "Body label" })
+                        TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(top, label)
+                            .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(page, label)),
+                            "Picture alignment leaves table and body text in place.");
+                }
+            }
+
+            PdfPage Paint(string reference, int x, bool inCell, int? minimumHeightTwips = null,
+                string? alignment = null, string verticalReference = "paragraph")
             {
                 position.SetAttributeValue("relativeFrom", reference);
                 position.ReplaceNodes(new XElement(wp + "posOffset", x * 12700));
+                verticalPosition.SetAttributeValue("relativeFrom", verticalReference);
                 anchor.SetAttributeValue("layoutInCell", inCell ? 1 : 0);
+                row.Element(w + "trPr")?.Remove();
+                if (minimumHeightTwips is int minimum)
+                    row.AddFirst(new XElement(w + "trPr", new XElement(w + "trHeight",
+                        new XAttribute(w + "val", minimum), new XAttribute(w + "hRule", "atLeast"))));
+                pictureCellProperties.Element(w + "vAlign")?.Remove();
+                if (alignment is not null)
+                    pictureCellProperties.Add(new XElement(w + "vAlign", new XAttribute(w + "val", alignment)));
                 string input = TestFixtures.WriteDocxHeaderImage(document.ToString(SaveOptions.DisableFormatting),
                     header.ToString(SaveOptions.DisableFormatting), donor["word/media/image1.png"]);
                 return Render(input, resolver, mode, geometry).Single();

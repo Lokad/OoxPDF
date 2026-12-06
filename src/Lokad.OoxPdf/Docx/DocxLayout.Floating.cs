@@ -1046,7 +1046,8 @@ internal sealed partial class DocxLayoutEngine
                     }
                     if (cellAnchors.TryGetValue(owner, out var cell))
                     {
-                        sourceBlock = new(pageIndex, pageIndex, null, cell.Anchor.Top, cell.Anchor.Bottom);
+                        var aligned = AlignStaticCellPicture(drawing, cell.Anchor, cell.DirectCell, page, paragraphSpacingScale);
+                        sourceBlock = new(pageIndex, pageIndex, null, aligned.Top, aligned.Bottom);
                         anchorY = cell.Frame;
                         cellClip = cell.Clip;
                         directStaticCell = cell.DirectCell;
@@ -1090,6 +1091,29 @@ internal sealed partial class DocxLayoutEngine
                 directStaticCell: directStaticCell) with { StaticAnchorY = anchorY, StaticCellClip = cellClip };
             yield return drawing.IsPageHeaderWrapRectangle ? placement with { PlacedX = null, PlacedTop = null } : placement;
         }
+    }
+
+    private static DocxPlacedDrawingAnchor AlignStaticCellPicture(DocxFloatingDrawing drawing, DocxPlacedDrawingAnchor anchor,
+        DocxTableCellLayout? cell, DocxLayoutPage page, double paragraphSpacingScale)
+    {
+        if (paragraphSpacingScale != 1d || cell is not { DrawingAnchors.Count: 1 } ||
+            anchor.DrawingOnlyAlignmentOffset is not (> 0d and double alignment) ||
+            drawing is not { WrapKind: DocxFloatingWrapKind.None, EffectiveVerticalRelativeFromValue: "paragraph",
+                VerticalOffsetFraction: null } || !string.IsNullOrEmpty(drawing.EffectiveVerticalAlignValue) ||
+            !OoxBoolean.IsTrue(drawing.LayoutInCellValue) ||
+            ReadEmuPoints(drawing.VerticalOffsetValue) is not (> 0d and double offset) ||
+            ReadEmuPoints(drawing.ExtentCyValue) is not (> 0d and double height) ||
+            !IsPlainParagraphWrapPicture(drawing))
+            return anchor;
+
+        // Start from the unaligned paragraph. The larger occupied extent
+        // controls alignment, but a no-wrap drawing leaves the row height alone.
+        double pictureBottom = anchor.Top + alignment - offset - height;
+        double freeBelowPicture = Math.Max(0d, pictureBottom - cell.Y - cell.ContentPaddingBottom);
+        double applied = Math.Min(alignment, ResolveVerticalContentOffset(cell.Cell, freeBelowPicture));
+        if (!(pictureBottom - applied >= 0d && pictureBottom - applied + height <= page.Height))
+            return anchor;
+        return anchor.TranslateY(alignment - applied);
     }
 
     private static IEnumerable<(DocxPlacedDrawingAnchor Anchor, DocxTableCellClipSnapshot Clip, bool PhysicalY, DocxTableCellLayout Cell, DocxTableRowLayout Row)> EnumerateCellDrawingAnchors(
