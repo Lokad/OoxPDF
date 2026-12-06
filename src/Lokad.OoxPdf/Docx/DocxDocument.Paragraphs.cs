@@ -6,6 +6,8 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed record DocxHeaderMarginTab(string PartName, int RunIndex, string Alignment);
 
+internal readonly record struct DocxFooterPageFrame(double MarginOffsetX, double PageOffsetY, double Width);
+
 internal sealed record DocxParagraph(
     IReadOnlyList<DocxTextRun> Runs,
     IReadOnlyList<DocxInlineImage> Images,
@@ -25,6 +27,7 @@ internal sealed record DocxParagraph(
     public DocxParagraphIndent DirectIndent { get; init; } = DocxParagraphIndent.Empty;
     public IReadOnlyList<DocxTabStop> TabStops { get; init; } = [];
     public DocxHeaderMarginTab? HeaderMarginTab { get; init; }
+    public DocxFooterPageFrame? FooterPageFrame { get; init; }
     public bool SuppressHangingIndentTab { get; init; }
     public bool? SnapToGrid { get; init; }
     public string? SnapToGridValue { get; init; }

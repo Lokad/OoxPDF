@@ -1232,6 +1232,78 @@ internal static partial class DocxHeaderFooterTests
             """;
     }
 
+    public static void DocxNoWrapFooterFramePaintsAtItsPagePositionWithoutMovingOrdinaryFlow()
+    {
+        const string frameLabel = "Floating label", footerLabel = "Anchor line", bodyLabel = "Body flow";
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(),
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var ordinary = Render(0, null);
+        var above = Render(5000, "none");
+        var below = Render(5480, "none");
+        foreach (string label in new[] { footerLabel, bodyLabel })
+        {
+            var ordinaryPaint = PortableRenderingTests.ReadPaintedSourceLabel(ordinary, label);
+            TestAssert.True(ordinaryPaint.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(above, label)), "The upper frame preserves ordinary paint.");
+            TestAssert.True(ordinaryPaint.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(below, label)), "The lower frame preserves ordinary paint.");
+        }
+
+        var ordinaryLabel = PortableRenderingTests.ReadPaintedSourceLabel(ordinary, frameLabel);
+        var aboveLabel = PortableRenderingTests.ReadPaintedSourceLabel(above, frameLabel);
+        var belowLabel = PortableRenderingTests.ReadPaintedSourceLabel(below, frameLabel);
+        int visibleGlyphs = frameLabel.Count(character => !char.IsWhiteSpace(character));
+        TestAssert.Equal(visibleGlyphs, aboveLabel.Count);
+        TestAssert.Equal(visibleGlyphs, belowLabel.Count);
+        for (int i = 0; i < aboveLabel.Count; i++)
+        {
+            TestAssert.True(Math.Abs(aboveLabel[i].Ink.X - ordinaryLabel[i].Ink.X - 120d) < .02d, "The label follows its authored margin offset.");
+            TestAssert.True(Math.Abs(belowLabel[i].Ink.Y - aboveLabel[i].Ink.Y + 24d) < .02d, "The label follows the authored vertical shift.");
+            TestAssert.True(belowLabel[i].Ink.Y is > 0d and < 24d, "The lower label paints below the ordinary footer distance.");
+        }
+        TestAssert.Equal(ordinary.Content, Render(5480, "around").Content);
+        TestAssert.Equal(ordinary.Content, Render(5900, "none").Content);
+
+        PdfPage Render(int pageY, string? wrap)
+        {
+            var w = OoxNamespaces.WordprocessingNamespace;
+            var r = OoxNamespaces.RelationshipsNamespace;
+            string frame = wrap is null ? "" : $"""
+                <w:framePr w:w="1700" w:hAnchor="margin" w:vAnchor="page" w:x="2400" w:y="{pageY}" w:wrap="{wrap}"/>
+                """;
+            const string footerType = """<Override PartName="/word/footer.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>""";
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>", footerType + "</Types>", StringComparison.Ordinal),
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/_rels/document.xml.rels"] = $$"""
+                    <Relationships xmlns="{{OoxNamespaces.PackageRelationshipsNamespace}}">
+                      <Relationship Id="footer" Type="{{r}}/footer" Target="footer.xml"/>
+                    </Relationships>
+                    """,
+                ["word/document.xml"] = $$"""
+                    <w:document xmlns:w="{{w}}" xmlns:r="{{r}}"><w:body>
+                      {{Paragraph(bodyLabel)}}
+                      <w:sectPr><w:footerReference w:type="default" r:id="footer"/>
+                        <w:pgSz w:w="6000" w:h="6000"/>
+                        <w:pgMar w:top="600" w:bottom="600" w:left="600" w:right="600" w:footer="480"/>
+                      </w:sectPr>
+                    </w:body></w:document>
+                    """,
+                ["word/footer.xml"] = $"""
+                    <w:ftr xmlns:w="{w}">{Paragraph(frameLabel, frame)}{Paragraph(footerLabel)}</w:ftr>
+                    """
+            });
+            return renderer.RenderPagesAsync(DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final), null, default)
+                .ToBlockingEnumerable().Single();
+        }
+
+        static string Paragraph(string label, string frame = "") => $"""
+            <w:p><w:pPr>{frame}<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>
+              </w:pPr><w:r><w:rPr><w:rFonts w:ascii="DejaVu Sans" w:hAnsi="DejaVu Sans"/>
+                <w:sz w:val="18"/></w:rPr><w:t>{label}</w:t></w:r>
+            </w:p>
+            """;
+    }
+
     public static void DocxTerminalAutoLeadingDoesNotDisplaceTextClearOfThePageMargin()
     {
         const string preceding = "Preceding body", target = "Target gyp", following = "Following body";

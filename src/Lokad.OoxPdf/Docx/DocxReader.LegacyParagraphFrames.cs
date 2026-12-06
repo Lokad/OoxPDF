@@ -232,6 +232,28 @@ internal sealed partial class DocxReader
             attribute.Name != w + "hAnchor" && attribute.Name != w + "hSpace";
     }
 
+    private static DocxFooterPageFrame? ReadFooterPageFrame(XElement paragraph, CancellationToken token)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (paragraph.Parent?.Name != w + "ftr") return null;
+        var properties = paragraph.Element(w + "pPr");
+        if (properties?.Element(w + "framePr") is not { } frame ||
+            properties.Element(w + "pBdr") is not null || properties.Element(w + "pPrChange") is not null ||
+            frame.HasElements || frame.Value.Length != 0 ||
+            frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
+                (attribute.Name.Namespace != w || attribute.Name.LocalName is not
+                    ("w" or "hAnchor" or "vAnchor" or "wrap" or "x" or "y"))) ||
+            ReadToken(frame, "hAnchor") != "margin" || ReadToken(frame, "vAnchor") != "page" ||
+            ReadToken(frame, "wrap") != "none" ||
+            ReadFrameTwips(frame, "w") is not int width || width <= 0 ||
+            ReadFrameTwips(frame, "x") is not int x || x < 0 ||
+            ReadFrameTwips(frame, "y") is not int y || y < 0 ||
+            !HasOnlyParagraphText(paragraph, token, allowTabs: false))
+            return null;
+
+        return new(x / 20d, y / 20d, width / 20d);
+    }
+
     private static DocxFloatingDrawing? ReadLegacyParagraphFrame(XElement frame, XElement? border)
     {
         // Fixed heights use the authored viewport, with the same ink and

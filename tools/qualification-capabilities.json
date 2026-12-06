@@ -8833,6 +8833,7 @@
     "DocxFootnoteContinuationTakeChargesRuleOverhead"
   ],
   "docx-static-frame": [
+    "DocxNoWrapFooterFramePaintsAtItsPagePositionWithoutMovingOrdinaryFlow",
     "PortableRenderingStaticDrawingSelectionKeepsPaintAndFooterInk",
     "DocxSectionNavigationKeepsIndependentWordControlContent",
     "DocxSectionNavigationSelectsFirstThenDefaultAndEvenStories",

@@ -333,7 +333,8 @@ internal sealed partial class DocxLayoutEngine
             var layout = CreateStaticStoryLayout(story, x, width, startY, isHeader, pageNumber, pageCount,
                 textMeasurer, staticMetrics, defaultTabStopPoints, scale, unscaledLineMetrics, token, mathEquations,
                 measureWrap || picture?.WrapKind == DocxFloatingWrapKind.Square,
-                unobstructedHeader, tabbedPicturePaperRight: scale == 1d && unobstructedHeader && x >= 0d ? page.Width : null);
+                unobstructedHeader, tabbedPicturePaperRight: scale == 1d && unobstructedHeader && x >= 0d ? page.Width : null,
+                unscaledFooterPage: !isHeader && scale == 1d ? page : null);
             if (measureWrap)
                 return WrapPageHeaderRectangle(page, selected!, story, layout, width, pageNumber.Physical - 1, pageCount,
                     textMeasurer, defaultTabStopPoints, token);

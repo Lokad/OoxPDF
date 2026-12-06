@@ -355,8 +355,10 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         bool measureStaticWrap = false, bool allowHeaderMarginTab = false, bool allowCenteredFooterTopBorder = true,
-        double? tabbedPicturePaperRight = null)
+        double? tabbedPicturePaperRight = null, DocxLayoutPage? unscaledFooterPage = null,
+        bool anchorFooterToBottom = true)
     {
+        List<DocxTextLineLayout>? footerFrameLines = null;
         List<DocxOccupiedLineBox>? staticWrapLineBoxes = measureStaticWrap ? [] : null;
         var lines = new List<DocxTextLineLayout>();
         var images = new List<DocxInlineImageLayout>();
@@ -395,6 +397,14 @@ internal sealed partial class DocxLayoutEngine
             }
 
             DocxParagraph paragraph = paragraphElement.Paragraph;
+            if (unscaledFooterPage is { } footerPage &&
+                paragraph.FooterPageFrame is { } footerFrame &&
+                PlaceFooterPageFrame(footerPage, footerFrame, paragraphElement) is { } frameLine)
+            {
+                (footerFrameLines ??= []).Add(frameLine with { SourceParagraphIndex = paragraphIndex++ });
+                continue;
+            }
+
             // Automatic lines use the shared same-style spacing rule. Keep the
             // established fallback for explicit line boxes and page starts.
             bool useContextualContributions = previousParagraph is { PageBreakBefore: false } &&
@@ -809,7 +819,7 @@ internal sealed partial class DocxLayoutEngine
 
         bool canAnchorInlineImages = images.All(image => image.Image.SourceRunIndex >= 0) &&
             lines.All(line => line.SingleLineHeight.HasValue || line.LineHeightSource == DocxLineHeightSource.ExactLineSpacing);
-        if (!isHeader &&
+        if (!isHeader && anchorFooterToBottom &&
             (images.Count == 0 || canAnchorInlineImages) &&
             (tableRows.Count != 0 || boxes.Count != 0 ||
              lines.Any(line => line.SingleLineHeight.HasValue || line.LineHeightSource == DocxLineHeightSource.ExactLineSpacing)))
@@ -850,8 +860,39 @@ internal sealed partial class DocxLayoutEngine
             }
         }
 
-        return new DocxStaticStoryLayoutResult(lines.ToArray(), images.ToArray(), tableRows.ToArray(), boxes.ToArray(), cursorY, pendingSpacingAfter)
+        var result = new DocxStaticStoryLayoutResult(lines.ToArray(), images.ToArray(), tableRows.ToArray(), boxes.ToArray(), cursorY, pendingSpacingAfter)
         { DrawingAnchors = drawingAnchors, StaticWrapLineBoxes = staticWrapLineBoxes };
+        if (footerFrameLines is not null)
+        {
+            // The authored no-wrap lines paint on the physical page. Only the
+            // ordinary footer flow contributes to the body's occupied edge.
+            result = result with
+            {
+                BodyFooterContentTop = ResolveStaticFooterContentTop(result, unscaledLineMetrics),
+                TextLines = [.. result.TextLines, .. footerFrameLines]
+            };
+        }
+        return result;
+
+        DocxTextLineLayout? PlaceFooterPageFrame(DocxLayoutPage page, DocxFooterPageFrame frame,
+            DocxParagraphElement element)
+        {
+            double left = page.MarginLeft + frame.MarginOffsetX;
+            double top = page.Height - frame.PageOffsetY;
+            if (staticMetrics is null || element.Paragraph is not
+                    { ListLabel: null, PageBreakBefore: false, Revisions.Count: 0, HasDeletedParagraphMark: false } ||
+                left < 0d || left + frame.Width > page.Width || top <= 0d || top > page.Height)
+                return null;
+
+            var isolated = CreateStaticStoryLayout(story with { BodyElements = [element] }, left, frame.Width,
+                top, false, pageNumber, pageCount, textMeasurer, staticMetrics, defaultTabStopPoints, 1d,
+                unscaledLineMetrics, cancellationToken, anchorFooterToBottom: false);
+            if (isolated.TextLines is not [{ } line] || isolated.EndCursorY < 0d ||
+                string.IsNullOrWhiteSpace(line.Text) || line.X < left || line.X + line.Width > left + frame.Width)
+                return null;
+
+            return line;
+        }
 
         // RV05: ordered inline atoms (static header/footer path). Growth uses the
         // largest per-line advance and baseline displacement, matching the scalar
