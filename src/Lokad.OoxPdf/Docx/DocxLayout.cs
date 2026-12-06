@@ -547,7 +547,16 @@ internal sealed partial class DocxLayoutEngine
         document = DocxFinalSectionParagraph.Materialize(document, cancellationToken, paragraphSpacingScale);
         DocxLayout first = CreateLayout(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
             previousStaticLayout, mathEquations,
-            floatingWrapBandsByPage, cellWrapClearances, paragraphWraps, null, out var notePageShifts);
+            floatingWrapBandsByPage, cellWrapClearances, paragraphWraps, null, allowKeptFollowingWrap: true,
+            out var notePageShifts, out bool usedKeptFollowingWrap);
+        if (usedKeptFollowingWrap && first.HasUnverifiedParagraphWraps)
+        {
+            // A failed kept chain must not revoke independently admitted
+            // paragraph bands. Retry the existing wrap path once.
+            first = CreateLayout(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
+                previousStaticLayout, mathEquations, floatingWrapBandsByPage, cellWrapClearances, paragraphWraps, null,
+                allowKeptFollowingWrap: false, out notePageShifts, out _);
+        }
         if (notePageShifts is null ||
             (!first.Pages.Any(page => page.PageSettings.PageNumberStart is not null ||
                 page.SectionProperties.BreakTypeValue is "oddPage" or "evenPage") &&
@@ -561,7 +570,7 @@ internal sealed partial class DocxLayoutEngine
         DocxLayout adjusted = CreateLayout(document, textMeasurer, cancellationToken, unscaledTextMeasurer,
             previousStaticLayout, mathEquations,
             floatingWrapBandsByPage, cellWrapClearances, paragraphWraps, notePageShifts,
-            out var confirmedShifts);
+            allowKeptFollowingWrap: false, out var confirmedShifts, out _);
         return confirmedShifts is not null && notePageShifts.AsSpan().SequenceEqual(confirmedShifts) ? adjusted : first;
 
         bool HasPageField(IReadOnlyList<DocxBodyElement> elements) =>
@@ -574,14 +583,15 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<int, DocxPageWrapBands>? floatingWrapBandsByPage,
         IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances,
         IReadOnlyDictionary<int, List<DocxFloatingDrawingLayout>>? paragraphWraps, int[]? projectedNotePageShifts,
-        out int[]? actualNotePageShifts)
+        bool allowKeptFollowingWrap, out int[]? actualNotePageShifts, out bool usedKeptFollowingWrap)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var pages = new List<DocxLayoutPage>();
         var currentItems = new List<DocxLayoutItem>();
         (int Page, int SectionStart, DocxPageGeometry Geometry, DocxColumnWrapBands Bands)? paragraphWrapFrame = null;
         Dictionary<DocxFloatingDrawing, DocxParagraphWrapPlacement>? appliedParagraphBands = null;
-        bool failedOwnerWrapRehome = false;
+        bool failedOwnerWrapAdmission = false;
+        usedKeptFollowingWrap = false;
         var inFlightNotes = new Dictionary<(DocxRelatedStoryKind Kind, string Id), InFlightRelatedStory>();
         var placedStoryKeys = new HashSet<(DocxRelatedStoryKind Kind, string Id)>();
         Dictionary<int, List<DocxInlineReferenceLocation>> locationsByBlock = BuildInlineReferenceLocationsByBlock(document, cancellationToken);
@@ -934,17 +944,25 @@ internal sealed partial class DocxLayoutEngine
                 !DocxPlainBodyFrame.IsPlainParagraph(paragraph) || Math.Abs(band.Top - cursorY) > .000001d ||
                 !FitsLineAdvance(band.Top - band.Bottom, band.Top - CurrentParagraphFrameBottom()) ||
                 ResolveBodyWrapBands()?.Side is not null ||
-                ResolveBodyWrapCursor(band.Top, band.Top - band.Bottom) != band.Top ||
-                textMeasurer is not DocxFontPlanTextMeasurer fontPlan) return false;
+                ResolveBodyWrapCursor(band.Top, band.Top - band.Bottom) != band.Top) return false;
 
-            // An exact slot can be shorter than its glyphs. A foreground
-            // rectangle can start at its bottom only if the owner ink clears it.
-            foreach (var segment in owner.Segments)
+            return PlainLineInkClearsRectangle(owner, band.Top, above: true);
+        }
+
+        bool PlainLineInkClearsRectangle(DocxTextLineLayout line, double edge, bool above)
+        {
+            if (textMeasurer is not DocxFontPlanTextMeasurer fontPlan) return false;
+            // Exact slots can be shorter than their glyphs; compare the
+            // actual text ink with the foreground rectangle's nearest edge.
+            foreach (var segment in line.Segments)
             {
                 if (segment is not { Role: DocxTextSegmentRole.Text, FallbackFace: null } ||
-                    !fontPlan.TryMeasurePlainTextInkDescent(new(segment.Text, segment.StyleRun,
-                        segment.SourceTextRunIndex, segment.SourceTextOffsetInRun), out double descent) ||
-                    owner.BaselineY + segment.BaselineOffsetY - descent <= band.Top + .001d) return false;
+                    !fontPlan.TryMeasurePlainTextInkVerticalBounds(new(segment.Text, segment.StyleRun,
+                        segment.SourceTextRunIndex, segment.SourceTextOffsetInRun), out double ascent, out double descent))
+                    return false;
+                double baseline = line.BaselineY + segment.BaselineOffsetY;
+                if (above ? baseline - descent <= edge + .001d : baseline + ascent >= edge - .001d)
+                    return false;
             }
             return true;
         }
@@ -1023,7 +1041,7 @@ internal sealed partial class DocxLayoutEngine
                 ResolveParagraphWrapBand(drawing, ownerTop) is not { } freshBand ||
                 !FitsLineAdvance(required, ownerTop - CurrentParagraphFrameBottom()))
             {
-                failedOwnerWrapRehome = true;
+                failedOwnerWrapAdmission = true;
                 return false;
             }
             band = freshBand;
@@ -2143,6 +2161,52 @@ internal sealed partial class DocxLayoutEngine
         // empty page. An oversized group may flow across pages; its suffixes must
         // not each request another fresh page. Keep-lines remains paragraph-owned.
         int keepChainEndIndex = -1;
+        (DocxFloatingDrawing Drawing, int Follower, int Page)? keptFollowingWrap = null;
+
+        DocxFloatingDrawingLayout? FindKeptFollowingRectangle(IReadOnlyList<int> chain)
+        {
+            if (!allowKeptFollowingWrap || paragraphWraps is null || chain.Count < 2 || chain[^1] - chain[0] + 1 != chain.Count ||
+                paragraphWraps.GetValueOrDefault(chain[^2]) is not
+                    [{ Drawing.IsBodyFollowingWrapRectangle: true, WrapExclusionHeight: > 0d } rectangle] ||
+                hasNormalNotes || paragraphSpacingScale != 1d || page.ColumnFrames.Count != 1)
+                return null;
+            foreach (int block in chain)
+            {
+                if (block != chain[^2] && paragraphWraps.ContainsKey(block) ||
+                    document.BodyElements[block] is not DocxParagraphElement { Paragraph: {
+                        PageBreakBefore: false, HasStyleSeparator: false, InlineReferences.Count: 0, Shading: null,
+                        KeepRules.KeepLines: not true, Spacing.ContextualSpacing: not true,
+                        SpacingBeforePoints: 0d, SpacingAfterPoints: 0d } source } ||
+                    !DocxPlainBodyFrame.HasFixedLineFlow(source) || !DocxPlainBodyFrame.IsPlainParagraph(source))
+                    return null;
+            }
+            return rectangle;
+        }
+
+        void ConfirmKeptFollowingRectangle(int nextBlock)
+        {
+            if (keptFollowingWrap is not { } kept || nextBlock != kept.Follower + 1) return;
+            keptFollowingWrap = null;
+            if (ProjectCurrentPageNumber() != kept.Page ||
+                appliedParagraphBands?.TryGetValue(kept.Drawing, out var band) != true || band.Page != kept.Page - 1)
+            {
+                failedOwnerWrapAdmission = true;
+                return;
+            }
+
+            // The kept follower must actually land below the same band's paint
+            // on the target page. A different owner or an ink collision rolls
+            // back the entire trial, including the keep-height decision.
+            for (int item = currentItems.Count - 1;
+                 item >= 0 && currentItems[item].GetSourceBlockIndex() == kept.Follower; item--)
+            {
+                if (currentItems[item] is not DocxTextLineLayout line ||
+                    !PlainLineInkClearsRectangle(line, band.Top - band.Height, above: false))
+                    break;
+                if (line.IsFirstParagraphLine == true && line.Segments.Count != 0) return;
+            }
+            failedOwnerWrapAdmission = true;
+        }
         (int TableBlockIndex, int OpeningPageIndex)? legacyTableKeepFlow = null;
         int legacyKeepContinuationIndex = -1;
 
@@ -2224,12 +2288,15 @@ internal sealed partial class DocxLayoutEngine
         for (int elementIndex = 0; elementIndex < document.BodyElements.Count; elementIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            ConfirmKeptFollowingRectangle(elementIndex);
             if (floatingWrapBandsByPage?.GetValueOrDefault(ProjectCurrentPageNumber() - 1)?
                     .PageBreakBeforeBlock == elementIndex && HasCurrentColumnContent())
                 FinishPage();
             if (paragraphWraps?.TryGetValue(elementIndex - 1, out var boxes) == true)
-                PlaceFollowingParagraphWrapBands(elementIndex - 1, boxes,
-                    canPlaceAfterOwner: elementIndex - 1 > keepChainEndIndex && pendingSpacingAfter == 0d);
+                PlaceFollowingParagraphWrapBands(elementIndex - 1, boxes, canPlaceAfterOwner: pendingSpacingAfter == 0d &&
+                    (elementIndex - 1 > keepChainEndIndex ||
+                        keptFollowingWrap is { } kept && kept.Follower == elementIndex &&
+                        kept.Page == ProjectCurrentPageNumber() && boxes is [var box] && ReferenceEquals(box.Drawing, kept.Drawing)));
             DocxBodyElement element = document.BodyElements[elementIndex];
             if (element is DocxPageBreakElement pageBreak)
             {
@@ -2827,6 +2894,15 @@ internal sealed partial class DocxLayoutEngine
                         allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15,
                         unobstructedBodyFlow: ResolveBodyWrapBands() is null,
                         allowSpacedDisplayWrap: AllowsSpacedDisplayWrap());
+                    if (startsKeepChain && FindKeptFollowingRectangle(keepBlocks) is
+                            { WrapExclusionHeight: double rectangleHeight } followingRectangle &&
+                        CanRehomeOwnWrapRectangle(keepHeight + rectangleHeight, keepBottom))
+                    {
+                        keepHeight += rectangleHeight;
+                        int targetPage = ProjectCurrentPageNumber() + (cursorY - keepHeight < keepBottom ? 1 : 0);
+                        keptFollowingWrap = (followingRectangle.Drawing, keepBlocks[^1], targetPage);
+                        usedKeptFollowingWrap = true;
+                    }
                     double keptTop = ResolveBodyWrapCursor(cursorY, keepHeight);
                     if (flowsThroughLegacyTable)
                         legacyTableKeepFlow = (keepBlocks[^1], pages.Count);
@@ -4118,6 +4194,7 @@ internal sealed partial class DocxLayoutEngine
             previousParagraph = paragraph;
         }
 
+        ConfirmKeptFollowingRectangle(document.BodyElements.Count);
         if (HasPageContent() || pages.Count == 0 ||
             currentSectionStartIndex == document.BodyElements.Count && DocxFinalSectionParagraph.OwnsDocumentEndnotes(document, cancellationToken))
         {
@@ -4320,7 +4397,7 @@ internal sealed partial class DocxLayoutEngine
             UsesSourceOwnedFootnoteReserve = completeFootnoteAdmission is not null,
             AdmittedContinuousSectionBreaks = admittedContinuousSectionBreaks,
             UsesFloatingTableFlowFallback = usesFloatingTableFlowFallback,
-            HasUnverifiedParagraphWraps = failedOwnerWrapRehome || appliedParagraphBands is { Count: > 0 }
+            HasUnverifiedParagraphWraps = failedOwnerWrapAdmission || appliedParagraphBands is { Count: > 0 }
         };
     }
 

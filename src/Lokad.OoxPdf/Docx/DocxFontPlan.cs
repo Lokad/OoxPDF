@@ -225,8 +225,12 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
         return result;
     }
 
-    internal bool TryMeasurePlainTextInkDescent(DocxTextSpan span, out double descent)
+    internal bool TryMeasurePlainTextInkDescent(DocxTextSpan span, out double descent) =>
+        TryMeasurePlainTextInkVerticalBounds(span, out _, out descent);
+
+    internal bool TryMeasurePlainTextInkVerticalBounds(DocxTextSpan span, out double ascent, out double descent)
     {
+        ascent = 0d;
         descent = 0d;
         var style = span.StyleRun.EffectiveProperties;
         if (span.IsInlineObjectMarker ||
@@ -247,7 +251,10 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
             ushort glyph = font.MapCodePoint(rune.Value);
             if (glyph == 0) return false;
             if (font.TryGetGlyphBounds(glyph, out var bounds))
+            {
+                ascent = Math.Max(ascent, bounds.YMax * size / font.UnitsPerEm);
                 descent = Math.Max(descent, -bounds.YMin * size / font.UnitsPerEm);
+            }
             else if (!font.IsEmptyTrueTypeGlyph(glyph)) return false;
         }
         return true;

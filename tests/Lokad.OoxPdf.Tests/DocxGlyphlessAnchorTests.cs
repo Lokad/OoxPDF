@@ -2028,16 +2028,34 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(ordinary.Single().Content, Render(31).Single().Content);
             TestAssert.Equal(ordinary.Single().Content, Render(30, offset: 11).Single().Content);
 
-            PdfPage[] Render(int? height, int offset = 12)
+            var keptControl = Render(null, keep: true);
+            var kept = Render(30, keep: true);
+            TestAssert.Equal(2, kept.Length);
+            TestAssert.Equal(FindLabel(keptControl, "Prior label"), FindLabel(kept, "Prior label"));
+            foreach (string label in new[] { "Kept heading", "Owner label", "Following label", "Following tail" })
+                TestAssert.Equal(2, FindLabel(kept, label).Page);
+            TestAssert.True(Regex.IsMatch(kept[1].Content, @"(?m)^36 702 144 30 re f\b"),
+                "Moving the keep chain also moves its full rectangle, below the owner line.");
+            TestAssert.Equal(keptControl.Single().Content, Render(690, keep: true).Single().Content);
+
+            var tallControl = Render(null, keep: true, tallFollower: true);
+            var rejectedInk = Render(30, keep: true, tallFollower: true);
+            TestAssert.True(tallControl.Select(page => page.Content).SequenceEqual(rejectedInk.Select(page => page.Content)),
+                "Oversized follower ink rejects the reservation and retains the original paragraph flow.");
+
+            PdfPage[] Render(int? height, int offset = 12, bool keep = false, bool tallFollower = false)
             {
                 string anchor = height is int extent ? OwnerRectangle(extent, false, horizontalReference: "column", verticalOffset: offset) : string.Empty;
-                string owner = $"<w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>{anchor}<w:r><w:t>Owner label</w:t></w:r></w:p>";
+                string keepProperties = keep ? "<w:keepNext/>" + RectangleOwnerSpacing(12) : RectangleOwnerSpacing(12);
+                string owner = $"<w:p><w:pPr>{keepProperties}</w:pPr>{anchor}<w:r><w:t>Owner label</w:t></w:r></w:p>";
+                string followerStyle = tallFollower ? """<w:rPr><w:sz w:val="72"/></w:rPr>""" : string.Empty;
                 string following = $"""
                     <w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>
-                      <w:r><w:t>Following label</w:t><w:br/><w:t>Following tail</w:t></w:r>
+                      <w:r>{followerStyle}<w:t>Following label</w:t><w:br/><w:t>Following tail</w:t></w:r>
                     </w:p>
                     """;
-                return RenderFrameBody(Paragraph("Prior label", RectangleOwnerSpacing(678)) + owner + following,
+                string heading = keep ? Paragraph("Kept heading", keepProperties) : string.Empty;
+                return RenderFrameBody(Paragraph("Prior label", RectangleOwnerSpacing(keep ? 666 : 678)) + heading + owner + following,
                     15840, resolver, mode, geometry);
             }
         }

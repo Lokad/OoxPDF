@@ -62,6 +62,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   headers and footers reserve the measured height in body pagination.
   A fitting rectangle at the occupied bottom of its exact owner line can
   remain with that line while following text advances to the next page.
+  An eligible plain keep-with-next chain reserves the same rectangle before
+  admitting its paragraphs together.
   Square-wrapped opening pictures can split plain static text across both sides
   when it fits on the existing row.
 - Direct table properties override styles. The first row can supply preferred
