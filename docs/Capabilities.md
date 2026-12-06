@@ -91,6 +91,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   render. Roman covers 1–3999 and repeated letters cover 1–832. Continuous
   section restarts, conflicting parity and the zero-numbered title-page
   adjustment remain unsupported.
+- At a supported change from two columns to one, a plain page-bottom footnote
+  can continue on two tracks with its authored notice and continuation rule.
 - Consecutive empty continuous-section markers that share a body frame stop
   consuming room at the bottom of the occupied page. Visible content and
   section changes keep their normal placement rules.
