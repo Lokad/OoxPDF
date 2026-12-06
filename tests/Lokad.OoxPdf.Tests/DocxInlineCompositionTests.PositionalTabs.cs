@@ -67,15 +67,17 @@ internal static partial class DocxInlineCompositionTests
             "An excluded deletion does not require an approximation in Final.");
     }
 
-    public static void DocxRightMarginPositionalTabUsesEachPrintedHeaderFrame()
+    public static void DocxMarginPositionalTabsUseEachPrintedHeaderFrame()
     {
         const string approximation = "DOCX_POSITIONAL_TAB_APPROXIMATION";
-        const string tab = """<w:ptab w:alignment="right" w:relativeTo="margin" w:leader="none"/>""";
         const string prefix = "<w:t>HeaderLeft</w:t>";
         const string suffix = "<w:t>HeaderRight</w:t>";
         string[] labels = ["HeaderLeft", "HeaderRight", "BodyLabel"];
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (string alignment in new[] { "right", "center" })
         {
+            string tab = $"""<w:ptab w:alignment="{alignment}" w:relativeTo="margin" w:leader="none"/>""";
+            bool center = alignment == "center";
             var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, CachedMathGeometry(mode));
             var wide = Render(1920, $"<w:r>{prefix}</w:r><w:r>{tab}</w:r><w:r>{suffix}</w:r>", out var wideWarnings);
             TestAssert.Equal(0, wideWarnings.Count(item => item.Id == approximation));
@@ -83,10 +85,17 @@ internal static partial class DocxInlineCompositionTests
             var second = PortableRenderingTests.ReadPaintedSourceLabels(wide[1], labels);
             TestAssert.Equal(first[0][0].Origin.Y, first[1][0].Origin.Y);
             TestAssert.Equal(second[0][0].Origin.Y, second[1][0].Origin.Y);
-            TestAssert.True(first[1][0].Origin.X > 460 && second[1][0].Origin.X > 430,
+            TestAssert.True(first[1][0].Origin.X > (center ? 240d : 460d) && second[1][0].Origin.X > (center ? 230d : 430d),
                 "The explicit ordinary stop near the left edge does not move the positional tab target.");
-            TestAssert.True(Math.Abs(first[1][0].Origin.X - second[1][0].Origin.X - 24d) < .01,
-                "A reused header aligns to the live right margin on each page.");
+            TestAssert.True(Math.Abs(first[1][0].Origin.X - second[1][0].Origin.X - (center ? 12d : 24d)) < .01,
+                "A reused header aligns to the live printed margin frame on each page.");
+
+            if (center)
+            {
+                const string overrun = "<w:t>Long left field to pass the narrower midpoint without wrapping before the tab.</w:t>";
+                _ = Render(1920, $"<w:r>{overrun}</w:r><w:r>{tab}</w:r><w:r>{suffix}</w:r>", out var overrunWarnings);
+                TestAssert.Equal("Space", overrunWarnings.Single(item => item.Id == approximation).Fallback);
+            }
 
             var narrow = Render(5340, $"<w:r>{prefix}</w:r><w:r>{tab}</w:r><w:r>{suffix}</w:r>", out var narrowWarnings, left: 5340);
             TestAssert.Equal("/word/header.xml", narrowWarnings.Single(item => item.Id == approximation).PartName);

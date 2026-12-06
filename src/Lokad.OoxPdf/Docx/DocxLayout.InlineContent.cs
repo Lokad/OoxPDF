@@ -26,6 +26,7 @@ internal sealed record DocxMeasuredInlineLine(IReadOnlyList<DocxMeasuredInlineFr
     public double LeadingTabAdvance { get; init; }
     public DocxInlineSourceCursor EndCursor { get; init; }
     public bool EndsAtExplicitBreak { get; init; }
+    public bool EndsInAlignedTabField { get; init; }
     public IReadOnlyList<DocxTextSegmentLayout> ListLabelSegments { get; init; } = [];
     public ReadOnlyMemory<DocxMeasuredDrawingTextPosition> DrawingTextPositions { get; init; }
 }
@@ -1276,7 +1277,6 @@ internal sealed partial class DocxLayoutEngine
         }
         void Flush(DocxInlineSourceCursor endCursor, bool explicitBreak = false)
         {
-            alignedTabField = false;
             // Only soft wrapping discards the next line's leading spaces.
             // Authored starts retain their spaces and the closing paragraph
             // mark owns a final text strut after a trailing hard break.
@@ -1425,9 +1425,11 @@ internal sealed partial class DocxLayoutEngine
                     ListLabelSegments = labelSegments, TextBaselineInset = textInset,
                     LeadingTabAdvance = leadingTabAdvance ?? 0d,
                     EndsAtExplicitBreak = explicitBreak,
+                    EndsInAlignedTabField = alignedTabField,
                     EndCursor = endCursor with { LineIndex = cursor.LineIndex + output.Count + 1 } });
             current.Clear(); advance = 0d; above = baselineInset; below = Math.Max(0d, lineHeight - baselineInset);
             leadingTabAdvance = null;
+            alignedTabField = false;
         }
     }
 }

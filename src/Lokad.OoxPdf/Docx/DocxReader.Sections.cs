@@ -107,8 +107,8 @@ internal sealed partial class DocxReader
                     leadingBookmarks: scopedElement.LeadingBookmarks, flowFields: flowFields);
                 if (paragraph is not null)
                 {
-                    if (headerPartName is not null && ReadHeaderMarginTabSource(element, cancellationToken) is int tabRun)
-                        paragraph = paragraph with { HeaderMarginTab = new(headerPartName, tabRun) };
+                    if (headerPartName is not null && ReadHeaderMarginTabSource(element, cancellationToken) is { } tab)
+                        paragraph = paragraph with { HeaderMarginTab = new(headerPartName, tab.RunIndex, tab.Alignment) };
                     bool VisibleBreak(XElement source) => IsPageOrColumnBreak(source) && !IsHiddenHardRunBreak(source, styles, null);
                     bool allowStyleSeparator = !retainBalloonParagraphMark && (paragraph.HasStyleSeparator || canConsumeStyleSeparator) &&
                         CanUseStyleSeparatorBoundary(element.Element(WordprocessingNamespace + "pPr"), inheritedRevision,
@@ -139,12 +139,12 @@ internal sealed partial class DocxReader
         return bodyElements;
     }
 
-    private static int? ReadHeaderMarginTabSource(XElement paragraph, CancellationToken token)
+    private static (int RunIndex, string Alignment)? ReadHeaderMarginTabSource(XElement paragraph, CancellationToken token)
     {
         XNamespace w = WordprocessingNamespace;
         if (paragraph.Name != w + "p" || paragraph.Parent?.Name != w + "hdr") return null;
         int runIndex = 0;
-        int? candidate = null;
+        (int RunIndex, string Alignment)? candidate = null;
         foreach (XElement run in paragraph.Elements())
         {
             token.ThrowIfCancellationRequested();
@@ -155,15 +155,16 @@ internal sealed partial class DocxReader
             {
                 token.ThrowIfCancellationRequested();
                 if (child.Name == w + "rPr" || child.Name == w + "t") continue;
+                string? alignment = OoxXml.TrimXmlToken((string?)child.Attribute(w + "alignment"));
                 if (child.Name != w + "ptab" || candidate is not null || child.HasElements ||
                     run.Elements().Any(other => other != child && other.Name != w + "rPr") ||
                     OoxXml.TrimXmlToken(child.Value) != "" ||
                     child.Attributes().Count(attribute => !attribute.IsNamespaceDeclaration) != 3 ||
                     OoxXml.TrimXmlToken((string?)child.Attribute(w + "relativeTo")) != "margin" ||
-                    OoxXml.TrimXmlToken((string?)child.Attribute(w + "alignment")) != "right" ||
+                    alignment is not ("center" or "right") ||
                     OoxXml.TrimXmlToken((string?)child.Attribute(w + "leader")) != "none")
                     return null;
-                candidate = runIndex;
+                candidate = (runIndex, alignment);
             }
             runIndex++;
         }

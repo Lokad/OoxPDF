@@ -4,7 +4,7 @@ using Lokad.OoxPdf.Pptx;
 
 namespace Lokad.OoxPdf.Docx;
 
-internal sealed record DocxHeaderMarginTab(string PartName, int RunIndex);
+internal sealed record DocxHeaderMarginTab(string PartName, int RunIndex, string Alignment);
 
 internal sealed record DocxParagraph(
     IReadOnlyList<DocxTextRun> Runs,

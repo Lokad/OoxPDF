@@ -354,8 +354,8 @@ internal sealed partial class DocxLayoutEngine
                     sourceInset * paragraphSpacingScale, sourceHeight * factor * paragraphSpacingScale,
                     paragraphSpacingScale, cancellationToken, out var measured, defaultTabStopPoints: defaultTabStopPoints,
                     pageNumber: pageNumber, pageCount: pageCount, allowStaticFallback: true, bindDrawingPositions: true) &&
-                    (headerTabParagraph is null || measured is [{ Advance: var advance }] &&
-                        Math.Abs(advance - width) <= LineWidthTolerance))
+                    (headerTabParagraph is null || measured is [{ EndsInAlignedTabField: true, Advance: var advance }] &&
+                        (paragraph.HeaderMarginTab?.Alignment == "center" || Math.Abs(advance - width) <= LineWidthTolerance)))
                 {
                     for (int index = 0; index < measured.Count; index++)
                     {
@@ -850,7 +850,7 @@ internal sealed partial class DocxLayoutEngine
 
     private static DocxParagraph? TryResolveHeaderMarginTab(DocxParagraph paragraph, double width, double scale)
     {
-        if (paragraph.HeaderMarginTab is not { RunIndex: var sourceRunIndex } ||
+        if (paragraph.HeaderMarginTab is not { } tab ||
             !DocxPlainBodyFrame.IsPlainParagraph(paragraph) || paragraph.Shading is not null ||
             GetParagraphFirstLineIndentOffset(paragraph, scale) != 0d || GetParagraphTextStartOffset(paragraph, scale) != 0d ||
             GetParagraphRightInset(paragraph, scale) != 0d ||
@@ -861,7 +861,7 @@ internal sealed partial class DocxLayoutEngine
         int tabRun = -1;
         for (int index = 0; index < runs.Count; index++)
         {
-            if (runs[index].SourceRunIndex != sourceRunIndex) continue;
+            if (runs[index].SourceRunIndex != tab.RunIndex) continue;
             if (tabRun != -1 || runs[index].Text != " ") return null;
             tabRun = index;
         }
@@ -874,7 +874,8 @@ internal sealed partial class DocxLayoutEngine
         // original identity used by the font plan and the same offsets.
         var candidate = runs.ToArray();
         candidate[tabRun] = candidate[tabRun] with { Text = "\t" };
-        return paragraph with { Runs = candidate, TabStops = [new(width / scale, null, "right", null)] };
+        double stop = (tab.Alignment == "center" ? width / 2d : width) / scale;
+        return paragraph with { Runs = candidate, TabStops = [new(stop, null, tab.Alignment, null)] };
     }
 
     private static double MeasureStaticTextSpans(IReadOnlyList<DocxTextSpan> spans, IDocxTextMeasurer textMeasurer)
