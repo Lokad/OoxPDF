@@ -1743,6 +1743,83 @@ internal static class DocxImagesTests
         TestAssert.True(Math.Abs(imageItem.Y - textItem.Y) < 0.5, "Image bottom must sit on the text baseline (Word 16.0 fnimg probe): imageY=" + imageItem.Y + " baseline=" + textItem.Y);
     }
 
+    public static void DocxPositionedInlinePictureUsesMeasuredInkAndLineReserve()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in new[]
+        {
+            (OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout),
+            (OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
+        })
+        {
+            var renderer = new DocxRenderer(resolver, mode, geometry);
+            var zero = Place("0");
+            var raised = Place("+20");
+            var lowered = Place("-20");
+            TestAssert.Equal(0d, zero.Picture.Y - zero.Line.Y);
+            TestAssert.Equal(10d, raised.Picture.Y - raised.Line.Y);
+            TestAssert.Equal(-10d, lowered.Picture.Y - lowered.Line.Y);
+            TestAssert.Equal(zero.Picture.Y + zero.Picture.Height, raised.Picture.Y + raised.Picture.Height);
+            TestAssert.Equal(zero.Picture.Y + zero.Picture.Height, lowered.Picture.Y + lowered.Picture.Height);
+            TestAssert.True(raised.Tail.Y < zero.Tail.Y, "Raising the picture reserves room before the next paragraph.");
+
+            var lowShort = Place("-60", height: 6);
+            TestAssert.Equal(lowShort.Line.Y, lowShort.Picture.Y + lowShort.Picture.Height);
+            TestAssert.True(lowShort.Line.Y - lowShort.Tail.Y >= 30d,
+                "The full authored descent clears the next paragraph even though the picture is only 6pt tall.");
+
+            var alone = Place("-60", height: 6, caption: false);
+            TestAssert.Equal(alone.Line.Y, alone.Picture.Y + alone.Picture.Height);
+            TestAssert.Equal(30d, alone.Line.LineHeightPoints ?? 0d);
+
+            var smallRaised = Place("6", height: 6, caption: false);
+            var smallLowered = Place("-6", height: 6, caption: false);
+            TestAssert.Equal(smallRaised.Line.LineHeightPoints, smallLowered.Line.LineHeightPoints);
+            TestAssert.Equal(smallRaised.Tail.Y, smallLowered.Tail.Y);
+            TestAssert.Equal(3d, smallRaised.Picture.Y - smallLowered.Picture.Y);
+
+            var exact = Place("0", rule: "exact");
+            TestAssert.Equal(exact.Content, Place("-20", rule: "exact").Content);
+            TestAssert.Equal(exact.Content, Place("+20", rule: "exact").Content);
+            TestAssert.Equal(zero.Content, Place("malformed").Content);
+
+            (DocxLayoutItemSnapshot Picture, DocxLayoutItemSnapshot Line,
+                DocxLayoutItemSnapshot Tail, string Content) Place(string signedHalfPoints,
+                int height = 30, string rule = "auto", bool caption = true)
+            {
+                string run = TestFixtures.DocxInlinePngRun
+                    .Replace("<w:r>", $"""<w:r><w:rPr><w:sz w:val="20"/><w:position w:val="{signedHalfPoints}"/></w:rPr>""",
+                        StringComparison.Ordinal)
+                    .Replace("cx=\"914400\" cy=\"914400\"", $"cx=\"{40 * 12700}\" cy=\"{height * 12700}\"",
+                        StringComparison.Ordinal);
+                const string before = """<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>Before</w:t></w:r>""";
+                const string after = """<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>After</w:t></w:r>""";
+                int spacing = rule == "exact" ? 800 : 240;
+                string path = TestFixtures.WriteDocxInlinePng($"""
+                    <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="{spacing}" w:lineRule="{rule}"/></w:pPr>
+                      {(caption ? before : "")}{run}{(caption ? after : "")}
+                    </w:p>
+                    <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>{after}</w:p>
+                    """, TestFixtures.CreateRgbPng(2, 1, [255, 0, 0, 0, 0, 255]));
+                var document = DocxTests.ReadDocx(path, mode);
+                var items = renderer.InspectLayout(document).Pages.Single().Items;
+                var picture = items.Single(item => item.Kind == "InlineImage");
+                var text = items.Where(item => item.Kind == "TextLine").ToArray();
+                var pdf = renderer.RenderPagesAsync(document, null, CancellationToken.None).ToBlockingEnumerable().Single();
+                var paint = Regex.Match(pdf.Content,
+                    @"([\d.]+) 0 0 ([\d.]+) ([-\d.]+) ([-\d.]+) cm\s*/" +
+                    Regex.Escape(pdf.Images.Single().ResourceName) + " Do");
+                TestAssert.True(paint.Success, "The image's native PDF resource must paint.");
+                double Read(int group) => double.Parse(paint.Groups[group].Value, CultureInfo.InvariantCulture);
+                TestAssert.Equal(40d, Read(1));
+                TestAssert.Equal((double)height, Read(2));
+                TestAssert.True(Math.Abs(picture.Y - Read(4)) < .001d && Math.Abs(picture.X - Read(3)) < .001d,
+                    "The rendered image must use the measured position without changing its extent.");
+                return (picture, text[0], text[1], pdf.Content);
+            }
+        }
+    }
+
     // RV05: a taller-than-line image shifts its auto-spaced line down so the image top
     // pins to the natural line top, while the advance below stays at the line height
     // (Word 16.0 calibration: pitch below unchanged, pitch above grown).

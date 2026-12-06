@@ -223,6 +223,11 @@ internal sealed partial class DocxReader
             if (textBoxContent is null && ReadDrawingImage(inline, package, relationships, styles.RunThemeColors,
                 revision, cancellationToken, useRotatedInlineExtents: documentSettings?.CompatibilityMode == 15) is { } image)
             {
+                string? baselinePosition = (string?)run.Element(WordprocessingNamespace + "rPr")?
+                    .Element(WordprocessingNamespace + "position")?.Attribute(WordprocessingNamespace + "val");
+                if (int.TryParse(OoxXml.TrimXmlToken(baselinePosition), NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out int halfPoints) && halfPoints != 0)
+                    image = image with { InlineBaselineOffsetPoints = halfPoints / 2d };
                 AddImage(inline, image);
                 continue;
             }

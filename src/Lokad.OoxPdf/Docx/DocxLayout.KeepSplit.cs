@@ -536,7 +536,7 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null, int? pageCount = null,
         bool scaleMinimumBodyAdvances = false, bool fitStandaloneBodyPictures = false, bool allowJustifiedSpaceCompression = false,
-        bool wrapDefaultTabsAtEdge = false)
+        bool unobstructedBodyFlow = false)
     {
         double height = ParagraphHeight(paragraph);
         for (int index = 1; index < keepBlocks.Count; index++)
@@ -582,14 +582,15 @@ internal sealed partial class DocxLayoutEngine
                     inlineInset, inlineHeight, paragraphSpacingScale, cancellationToken, out var measured,
                     physicalTextBaselineInset: DocxPlainBodyFrame.HasFixedLineFlow(value) ? inlineInset * paragraphSpacingScale : null,
                     defaultTabStopPoints: defaultTabStopPoints, pageNumber: pageNumber, pageCount: pageCount,
-                    fitStandaloneBodyPictures: fitStandaloneBodyPictures))
+                    fitStandaloneBodyPictures: fitStandaloneBodyPictures,
+                    allowInlinePicturePosition: unobstructedBodyFlow))
                     return measured.Sum(line => ResolveOrderedBodyLine(value, line, textMeasurer,
                         paragraphSpacingScale, inlineInset).Line.OccupiedHeight);
             }
             double regular = EstimateParagraphContentHeight(value, availableWidth, textMeasurer, defaultTabStopPoints, pageNumber,
                 paragraphSpacingScale, scaleExactBodyAdvances, scaleMinimumBodyAdvances, cancellationToken,
                 mathEquations: mathEquations, pageCount: pageCount, allowJustifiedSpaceCompression: allowJustifiedSpaceCompression,
-                wrapDefaultTabsAtEdge: wrapDefaultTabsAtEdge);
+                wrapDefaultTabsAtEdge: unobstructedBodyFlow);
             if (!TryGetSinglePreparedMath(value, mathEquations, out DocxPreparedMathParagraph? math)) { return regular; }
             if (DocxMathParagraphPolicy.GetStandaloneRow(value) is not null)
                 return FitsMathDisplayWidth(value, math, availableWidth, paragraphSpacingScale) ? math.LineHeight * paragraphSpacingScale : regular;

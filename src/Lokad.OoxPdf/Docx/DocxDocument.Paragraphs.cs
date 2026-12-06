@@ -902,6 +902,7 @@ internal sealed record DocxInlineImage(double WidthPoints, double HeightPoints, 
     public string? ClickTarget { get; init; }
     // Owning w:r properties for review decoration; an image-only run has no text.
     public DocxTextRun? SourceRunStyle { get; init; }
+    public double InlineBaselineOffsetPoints { get; init; }
     public DocxPictureRectangle Crop { get; init; }
     public DocxPictureRectangle Fill { get; init; }
     public bool IsCroppedOut { get; init; }

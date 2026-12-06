@@ -14,6 +14,7 @@ internal sealed record DocxMeasuredInlineFragment(DocxInlineItem Source, double 
     public double? MathContinuationAdvance { get; init; }
     public IReadOnlyList<DocxTextSegmentLayout> TextSegments { get; init; } = [];
     public DocxInlineTextBoxLayout? TextBox { get; init; }
+    public (double Height, double BottomOffset)? PositionedPicture { get; init; }
     public DocxCounterDependencies CounterDependencies { get; init; }
 }
 internal sealed record DocxMeasuredInlineLine(IReadOnlyList<DocxMeasuredInlineFragment> Fragments,
@@ -149,6 +150,11 @@ internal sealed partial class DocxLayoutEngine
                     TextBaselineInset = inset }, measuredProfile, lineSize);
             }
         }
+        // A positioned picture and its neighboring text already share the
+        // physical line box computed from their measured ascent and descent.
+        if (line.Fragments.Any(fragment => fragment.PositionedPicture is not null))
+            return (line, null, size);
+
         // Intrinsic objects and authored slots retain their shared frame.
         double objectInset = 0d;
         foreach (var fragment in line.Fragments)
@@ -187,7 +193,8 @@ internal sealed partial class DocxLayoutEngine
         if (!TryMeasureOrderedInlineAtoms(paragraph, context.MathEquations, context.TextMeasurer, fontSize,
             baselineInset, lineHeight, scale, context.CancellationToken, out var atoms,
             defaultTabStopPoints: context.DefaultTabStopPoints, pageNumber: context.PageNumber, pageCount: context.PageCount,
-            physicalTextBaselineInset: physicalBaseline, allowStandaloneFontlessPicture: standaloneFontlessPicture is not null)) return false;
+            physicalTextBaselineInset: physicalBaseline, allowStandaloneFontlessPicture: standaloneFontlessPicture is not null,
+            allowInlinePicturePosition: true)) return false;
 
         // Fitted text can change glyph advances. An intrinsic picture or box
         // still needs a physical line slot, even when the line includes a caption.
@@ -269,10 +276,9 @@ internal sealed partial class DocxLayoutEngine
             }
             else if (fragment.Math is { } math) equations.Add(new(math, offset));
             else if (fragment.Source is DocxInlinePicture picture)
-                images.Add(new(picture.Image, x + offset, top - measured.BaselineInset, fragment.Advance,
-                    // Pictures sit on the baseline. Their inset is the painted
-                    // height; occupied descent reserves space without stretching.
-                    fragment.BaselineInset, pageIndex, sourceBlock, sourceParagraph, story)
+                images.Add(new(picture.Image, x + offset, top - measured.BaselineInset + (fragment.PositionedPicture?.BottomOffset ?? 0d),
+                    fragment.Advance, fragment.PositionedPicture?.Height ?? fragment.BaselineInset,
+                    pageIndex, sourceBlock, sourceParagraph, story)
                     { SourceLineIndex = sourceLine,
                         // The placed line owns its full occupied slot. Rotation
                         // consumes this same frame instead of losing support when
@@ -402,13 +408,14 @@ internal sealed partial class DocxLayoutEngine
         double? physicalTextBaselineInset = null, double defaultTabStopPoints = WordDefaultTabStopPoints,
         DocxPageNumber? pageNumber = null, int? pageCount = null, bool allowStaticFallback = false,
         bool includeInlineTextBoxes = true, (double Position, double FrameWidth)? leadingDecimalTab = null,
-        bool bindDrawingPositions = false, bool fitStandaloneBodyPictures = false)
+        bool bindDrawingPositions = false, bool fitStandaloneBodyPictures = false, bool allowInlinePicturePosition = false)
     {
         lines = null;
         return double.IsFinite(firstWidth) && double.IsFinite(nextWidth) && firstWidth > 0d && nextWidth > 0d &&
             TryMeasureOrderedInlineAtoms(paragraph, equations, measurer, fontSize, baselineInset, lineHeight, scale,
                 token, out var atoms, defaultTabStopPoints, pageNumber, pageCount, allowStaticFallback, physicalTextBaselineInset,
-                includeInlineTextBoxes, fitStandaloneBodyPictures ? (firstWidth, nextWidth) : null) &&
+                includeInlineTextBoxes, fitStandaloneBodyPictures ? (firstWidth, nextWidth) : null,
+                allowInlinePicturePosition: allowInlinePicturePosition) &&
             TryWrapOrderedInlineAtoms(atoms, firstWidth, nextWidth, token, out lines, physicalTextBaselineInset,
                 leadingDecimalTab, bindDrawingPositions);
     }
@@ -419,7 +426,8 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken token, [NotNullWhen(true)] out DocxMeasuredInlineAtoms? atoms,
         double defaultTabStopPoints = WordDefaultTabStopPoints, DocxPageNumber? pageNumber = null, int? pageCount = null,
         bool allowStaticFallback = false, double? physicalTextBaselineInset = null, bool includeInlineTextBoxes = true,
-        (double First, double Next)? standaloneBodyPictureWidths = null, bool allowStandaloneFontlessPicture = false)
+        (double First, double Next)? standaloneBodyPictureWidths = null, bool allowStandaloneFontlessPicture = false,
+        bool allowInlinePicturePosition = false)
     {
         atoms = null;
         if (measurer is null && !allowStandaloneFontlessPicture && !HasFontlessMediaComposition(paragraph, includeInlineTextBoxes)) return false;
@@ -493,6 +501,9 @@ internal sealed partial class DocxLayoutEngine
         // their existing contracts.
         double automaticFactor = DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph)
             ? paragraph.LineSpacingFactor : 1d;
+        bool measurePicturePosition = allowInlinePicturePosition && scale == 1d && measurer is IDocxLineMetricsProvider &&
+            automaticFactor >= 1d && DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) &&
+            ordinaryContent && paragraph.ListLabel is null;
         double automaticSpacing = double.IsFinite(automaticFactor) && automaticFactor > 1d
             ? lineHeight - lineHeight / automaticFactor : 0d;
         lineHeight -= automaticSpacing;
@@ -599,6 +610,20 @@ internal sealed partial class DocxLayoutEngine
                     // paints no glyphs. Reuse the ordinary row's descent growth;
                     // the picture stays at the baseline while following content
                     // clears that same occupied height.
+                    double position = picture.Image.InlineBaselineOffsetPoints;
+                    if (measurePicturePosition && position != 0d && imageHeight > 0d &&
+                        IsUntransformedEmbeddedPicture(picture.Image))
+                    {
+                        double ascent = Math.Max(0d, imageHeight + position);
+                        double descent = Math.Max(0d, -position);
+                        // Word keeps the picture's top at the baseline when its
+                        // requested lowering exceeds the painted picture height.
+                        measured.Add(new(item, imageWidth, ascent, ascent + descent, [])
+                        {
+                            PositionedPicture = (imageHeight, Math.Max(-imageHeight, position))
+                        });
+                        break;
+                    }
                     double below = ResolveInlineImageExtraBelow(picture.Image, imageTextDescender, imageMetrics);
                     measured.Add(new(item, imageWidth, imageHeight, imageHeight + below, []));
                     break;
@@ -1368,7 +1393,7 @@ internal sealed partial class DocxLayoutEngine
                     hasFrame = true;
                     frameAbove = Math.Max(frameAbove, fragment.BaselineInset);
                     frameBelow = Math.Max(frameBelow, fragment.OccupiedHeight - fragment.BaselineInset);
-                    if (fragment.Source is DocxInlinePicture)
+                    if (fragment.Source is DocxInlinePicture && fragment.PositionedPicture is null)
                         imageExtraBelow = Math.Max(imageExtraBelow, fragment.OccupiedHeight - fragment.BaselineInset);
                 }
                 else
@@ -1382,7 +1407,15 @@ internal sealed partial class DocxLayoutEngine
             // A discarded trailing space must not leave an unused text descent.
             // Short frames keep the paragraph strut; authored minimum/exact slots
             // and the empty row after a hard break are resolved independently.
-            if (onlyFrames && frameAbove >= above && frameAbove + frameBelow >= lineHeight + atoms.AutomaticSpacingPoints)
+            if (current is [{ PositionedPicture: not null }])
+            {
+                // A sole picture keeps at least the font's height. Lowering
+                // occupies that strut before it lengthens the line.
+                above = Math.Max(frameAbove, lineHeight - frameBelow);
+                below = frameBelow;
+                textInset = above;
+            }
+            else if (onlyFrames && frameAbove >= above && frameAbove + frameBelow >= lineHeight + atoms.AutomaticSpacingPoints)
                 below = frameBelow;
             // Prepared mathematical rows retain their existing shared strut.
             // Its leading/descent contract is distinct from an ordinary text

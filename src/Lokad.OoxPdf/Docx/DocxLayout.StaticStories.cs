@@ -371,7 +371,8 @@ internal sealed partial class DocxLayoutEngine
                     Math.Max(1d, width - firstInset - rightInset), Math.Max(1d, width - nextInset - rightInset),
                     sourceInset * paragraphSpacingScale, sourceHeight * factor * paragraphSpacingScale,
                     paragraphSpacingScale, cancellationToken, out var measured, defaultTabStopPoints: defaultTabStopPoints,
-                    pageNumber: pageNumber, pageCount: pageCount, allowStaticFallback: true, bindDrawingPositions: true) &&
+                    pageNumber: pageNumber, pageCount: pageCount, allowStaticFallback: true, bindDrawingPositions: true,
+                    allowInlinePicturePosition: !measureHeaderWrap) &&
                     (headerTabParagraph is null || measured is [{ EndsInAlignedTabField: true, Advance: var advance }] &&
                         (paragraph.HeaderMarginTab?.Alignment == "center" || Math.Abs(advance - width) <= LineWidthTolerance)))
                 {

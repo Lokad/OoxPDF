@@ -2247,7 +2247,7 @@ internal sealed partial class DocxLayoutEngine
                         scaleMinimumBodyAdvances: UsesPrintedBodyFrame() && unscaledTextMeasurer is IDocxLineMetricsProvider,
                         fitStandaloneBodyPictures: page.ColumnFrames.Count == 1,
                         allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15,
-                        wrapDefaultTabsAtEdge: ResolveBodyWrapBands() is null);
+                        unobstructedBodyFlow: ResolveBodyWrapBands() is null);
                     double keptTop = ResolveBodyWrapCursor(cursorY, keepHeight);
                     if (keptTop - keepHeight < keepBottom)
                     {
@@ -2333,7 +2333,7 @@ internal sealed partial class DocxLayoutEngine
                     // Its layout frame is independent of the image encoding.
                     // Let the existing overflow path advance and place that line without losing its siblings.
                     return page.ColumnFrames.Count == 1 && paragraphSpacingScale == 1d && line.ListLabelSegments.Count == 0 &&
-                        line.Fragments is [{ Source: DocxInlinePicture { Image: var picture }, BaselineInset: var imageHeight }] &&
+                        line.Fragments is [{ Source: DocxInlinePicture { Image: var picture }, BaselineInset: var imageHeight, PositionedPicture: null }] &&
                         IsUntransformedEmbeddedPicture(picture) &&
                         imageHeight > bodyHeight && imageHeight <= ResolvePageStartCursor();
                 }
@@ -2342,7 +2342,8 @@ internal sealed partial class DocxLayoutEngine
                     baseInset, lineHeight, paragraphSpacingScale, cancellationToken, out var atoms,
                     defaultTabStopPoints: defaultTabStopPoints, pageNumber: CurrentPageNumber(), pageCount: knownPageCount,
                     physicalTextBaselineInset: baseInset * paragraphSpacingScale,
-                    standaloneBodyPictureWidths: page.ColumnFrames.Count == 1 ? (nominalFirstWidth, nominalNextWidth) : null) &&
+                    standaloneBodyPictureWidths: page.ColumnFrames.Count == 1 ? (nominalFirstWidth, nominalNextWidth) : null,
+                    allowInlinePicturePosition: ResolveBodyWrapBands() is null) &&
                     TryWrapOrderedInlineAtoms(atoms, nominalFirstWidth, nominalNextWidth, cancellationToken, out var measured,
                         physicalTextBaselineInset: baseInset * paragraphSpacingScale) &&
                     measured.All(CanAdmitOrderedBodyLine))

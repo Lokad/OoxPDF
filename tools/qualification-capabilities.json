@@ -10258,6 +10258,7 @@
     "DocxWordCompatibleTableCellInlineTextBoxLaysOutScaledContent",
     "DocxStaticHeaderInlineTextBoxLaysOutFileGeometryContent",
     "DocxInlineImagePaintsMidLineAtRunPosition",
+    "=DocxPositionedInlinePictureUsesMeasuredInkAndLineReserve",
     "DocxTallInlineImageShiftsLineDownKeepingAdvance",
     "DocxTableCellInlineImageEmitsBetweenSurroundingText",
     "DocxFootnoteInlineImageFollowsTextAdvanceAndBaseline",
