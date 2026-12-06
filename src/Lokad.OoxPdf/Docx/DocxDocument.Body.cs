@@ -58,6 +58,7 @@ internal sealed record DocxFloatingDrawing(
     public bool UsesTextBoxShapeAutoFit { get; init; }
     public bool IsPageHeaderWrapRectangle { get; init; }
     public bool IsBodyWrapRectangle { get; init; }
+    public bool IsFixedBodyWrapRectangle { get; init; }
     public bool IsLegacyParagraphFrame { get; init; }
     public double? LegacyPictureFrameHorizontalSpacePoints { get; init; }
     public bool HasLegacyPictureFrameMark => LegacyPictureFrameHorizontalSpacePoints.HasValue && TextBoxBodyElements.Count != 0;

@@ -657,6 +657,15 @@ internal sealed partial class DocxRenderer
         DocxLayout first = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer, mathEquations: fontResources.MathEquations);
         if (first.FloatingDrawings.Count != 0)
         {
+            if (markupContext.WordCompatiblePrintScale == 1d &&
+                MeasureFixedBodyRectangleWrap(document, first, cancellationToken) is { } fixedRectangle)
+            {
+                var proposed = engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
+                    first, fontResources.MathEquations, fixedRectangle.Bands);
+                if (ConfirmFixedBodyRectangleWrap(first, proposed, fixedRectangle, cancellationToken) is { } admittedRectangle)
+                    return admittedRectangle;
+            }
+
             bool hasFixedLegacyFrames = document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsFixedLegacyParagraphFrame);
             var scope = document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsLegacyTopAndBottomFrame)
                 ? LegacyWrapScope.SideParagraphFrames
@@ -1455,7 +1464,8 @@ internal sealed partial class DocxRenderer
 
     private static bool HasRenderableDrawings(IReadOnlyList<DocxFloatingDrawing> drawings)
     {
-        return drawings.Any(drawing => drawing.Image is not null || drawing.TextBoxBodyElements.Count != 0);
+        return drawings.Any(drawing => drawing.Image is not null || drawing.TextBoxBodyElements.Count != 0 ||
+            drawing.IsFixedBodyWrapRectangle);
     }
 
     private static bool HasRenderableDrawings(IReadOnlyDictionary<string, IReadOnlyList<DocxFloatingDrawing>> drawingsByType)
@@ -1507,7 +1517,8 @@ internal sealed partial class DocxRenderer
                 }
                 if (!reportedIgnored && ((drawing.Drawing.NeedsSourcePosition || drawing.Drawing.IsPageHeaderWrapRectangle) &&
                     (drawing.PlacedX is null || drawing.PlacedTop is null) ||
-                    drawing.Drawing.IsBodyWrapRectangle && !drawing.AdmittedBodyWrapRectangle))
+                    (drawing.Drawing.IsBodyWrapRectangle || drawing.Drawing.IsFixedBodyWrapRectangle) &&
+                    !drawing.AdmittedBodyWrapRectangle))
                 {
                     diagnosticSink(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_FLOATING_DRAWING", OoxPdfSeverity.Warning,
                         "Unsupported DOCX feature 'floating drawing' was detected and ignored or approximated.",

@@ -1951,6 +1951,56 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxFixedSquareRectangleRehomesItsOwnerAndPreservesEarlierText()
+    {
+        const string spacing = """<w:spacing w:before="0" w:after="0" w:line="500" w:lineRule="exact"/>""";
+        const string rectangle = "36 35 540 705 re f";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            string prefix = Paragraph("FirstBefore", spacing) + Paragraph("SecondBefore", spacing);
+            string following = Paragraph("FirstAfter", spacing) + Paragraph("SecondAfter", spacing);
+            PdfPage[] control = RenderFrameBody(prefix + following, 15840, resolver, mode, geometry);
+            PdfPage[] rehomed = RenderFrameBody(prefix + Anchor("rect") + following, 15840, resolver, mode, geometry);
+            TestAssert.Equal(3, rehomed.Length);
+            foreach (string label in new[] { "FirstBefore", "SecondBefore" })
+                TestAssert.Equal(FindLabel(control, label), FindLabel(rehomed, label));
+            TestAssert.Equal(3, FindLabel(rehomed, "FirstAfter").Page);
+            TestAssert.Equal(3, FindLabel(rehomed, "SecondAfter").Page);
+            TestAssert.Contains(rectangle, rehomed[1].Content);
+            TestAssert.Equal(1, rehomed.Count(page => page.Content.Contains(rectangle, StringComparison.Ordinal)));
+
+            PdfPage[] first = RenderFrameBody(Anchor("rect") + following, 15840, resolver, mode, geometry);
+            TestAssert.Equal(2, first.Length);
+            TestAssert.Contains(rectangle, first[0].Content);
+            TestAssert.Equal(2, FindLabel(first, "FirstAfter").Page);
+
+            PdfPage fallback = RenderFrameBody(prefix + Anchor("ellipse") + following, 15840, resolver, mode, geometry).Single();
+            TestAssert.DoesNotContain(rectangle, fallback.Content);
+            PdfPage shortOverlap = RenderFrameBody(prefix + Anchor("rect", height: 100) + following,
+                15840, resolver, mode, geometry).Single();
+            TestAssert.DoesNotContain("36 640 540 100 re f", shortOverlap.Content);
+        }
+
+        static string Anchor(string preset, int height = 705) => $$"""
+            <w:p><w:pPr>{{spacing}}</w:pPr><w:r><w:drawing xmlns:wp="{{OoxNamespaces.WordprocessingDrawingNamespace}}"
+                xmlns:a="{{OoxNamespaces.DrawingNamespace}}" xmlns:wps="{{OoxNamespaces.WordprocessingShapeNamespace}}">
+              <wp:anchor behindDoc="0" simplePos="0">
+                <wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>
+                <wp:positionV relativeFrom="margin"><wp:posOffset>203200</wp:posOffset></wp:positionV>
+                <wp:extent cx="6858000" cy="{{height * 12700}}"/><wp:wrapSquare wrapText="bothSides"/>
+                <wp:docPr id="1" name="Square wrap rectangle"/>
+                <a:graphic><a:graphicData uri="{{OoxNamespaces.WordprocessingShapeNamespace}}">
+                  <wps:wsp><wps:cNvSpPr/><wps:spPr>
+                    <a:prstGeom prst="{{preset}}"><a:avLst/></a:prstGeom>
+                    <a:solidFill><a:srgbClr val="AAAAAA"/></a:solidFill>
+                  </wps:spPr><wps:bodyPr/></wps:wsp>
+                </a:graphicData></a:graphic>
+              </wp:anchor>
+            </w:drawing></w:r></w:p>
+            """;
+    }
+
     public static void DocxLegacyFramedTableOwnsItsMeasuredGridAndCellClip()
     {
         const string frame = """

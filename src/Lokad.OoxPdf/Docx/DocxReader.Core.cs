@@ -571,7 +571,7 @@ internal sealed partial class DocxReader
         XElement? textBoxContent = EnumerateDrawingOwnedElements(anchor, WordprocessingNamespace + "txbxContent", cancellationToken)
             .FirstOrDefault();
         XElement? headerRectangle = documentSettings?.CompatibilityMode == 15 ? ReadPageHeaderWrapRectangle(anchor) : null;
-        XElement? bodyRectangle = ReadBodyWrapRectangle(anchor);
+        XElement? bodyRectangle = ReadBodyWrapRectangle(anchor, out bool fixedBodyRectangle);
         XElement? backingBlip = ReadTextBoxBackingBlip(textBoxContent);
         string? relationshipId = ReadDrawingImageRelationshipId(anchor, cancellationToken, backingBlip);
         DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, styles.RunThemeColors, revision, cancellationToken, backingBlip);
@@ -631,7 +631,8 @@ internal sealed partial class DocxReader
             TextBoxBodyElements = headerRectangle is null ? textBoxBodyElements : [],
             UsesTextBoxShapeAutoFit = UsesTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties, inline: false),
             IsPageHeaderWrapRectangle = headerRectangle is not null,
-            IsBodyWrapRectangle = bodyRectangle is not null,
+            IsBodyWrapRectangle = bodyRectangle is not null && !fixedBodyRectangle,
+            IsFixedBodyWrapRectangle = bodyRectangle is not null && fixedBodyRectangle,
             TextBoxBackingFill = (headerRectangle ?? bodyRectangle) is { } rectangle
                 ? ReadRectangularDrawingBacking(rectangle, styles.RunThemeColors)
                 : ReadTextBoxBacking(textBoxContent, styles.RunThemeColors),
@@ -650,14 +651,22 @@ internal sealed partial class DocxReader
     // A direct, untransformed rectangle can share one physical paint path.
     // Header rectangles may carry an empty textbox; body wrapping keeps that
     // payload on its existing textbox path.
-    private static XElement? ReadPageHeaderWrapRectangle(XElement anchor) => ReadPlainWrapRectangle(anchor, body: false);
+    private enum WrapRectangleFrame { Header, BodyParagraph, FixedBody }
 
-    private static XElement? ReadBodyWrapRectangle(XElement anchor) => ReadPlainWrapRectangle(anchor, body: true);
+    private static XElement? ReadPageHeaderWrapRectangle(XElement anchor) => ReadPlainWrapRectangle(anchor, WrapRectangleFrame.Header);
 
-    private static XElement? ReadPlainWrapRectangle(XElement anchor, bool body)
+    private static XElement? ReadBodyWrapRectangle(XElement anchor, out bool fixedOffsets)
+    {
+        fixedOffsets = ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionV")) is "page" or "margin";
+        return ReadPlainWrapRectangle(anchor, fixedOffsets ? WrapRectangleFrame.FixedBody : WrapRectangleFrame.BodyParagraph);
+    }
+
+    private static XElement? ReadPlainWrapRectangle(XElement anchor, WrapRectangleFrame frame)
     {
         XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace, a = DrawingNamespace;
         XNamespace wps = WordprocessingShapeNamespace;
+        bool body = frame != WrapRectangleFrame.Header;
+        bool fixedBody = frame == WrapRectangleFrame.FixedBody;
         var owner = anchor.Parent?.Parent?.Parent;
         if (anchor.Parent?.Name != w + "drawing" || anchor.Parent.Parent?.Name != w + "r" ||
             owner?.Name != w + "p" || owner.Parent?.Name != w + (body ? "body" : "hdr") ||
@@ -666,9 +675,17 @@ internal sealed partial class DocxReader
             (string?)anchor.Element(wp + "docPr")?.Attribute("hidden") is not (null or "0" or "false")) return null;
         var horizontal = anchor.Element(wp + "positionH");
         var vertical = anchor.Element(wp + "positionV");
-        if (!IsOffset(horizontal, "page") || !IsOffset(vertical, body ? "paragraph" : "page") ||
-            !(anchor.Element(wp + "wrapTopAndBottom") is not null || !body &&
-              (string?)anchor.Element(wp + "wrapSquare")?.Attribute("wrapText") == "bothSides")) return null;
+        bool square = (string?)anchor.Element(wp + "wrapSquare")?.Attribute("wrapText") == "bothSides";
+        bool topAndBottom = anchor.Element(wp + "wrapTopAndBottom") is not null;
+        bool wrapsInFrame = frame switch
+        {
+            WrapRectangleFrame.Header => IsOffset(horizontal, "page") && IsOffset(vertical, "page") &&
+                (topAndBottom || square),
+            WrapRectangleFrame.BodyParagraph => IsOffset(horizontal, "page") && IsOffset(vertical, "paragraph") && topAndBottom,
+            _ => (IsOffset(horizontal, "page") || IsOffset(horizontal, "margin")) &&
+                (IsOffset(vertical, "page") || IsOffset(vertical, "margin")) && square
+        };
+        if (!wrapsInFrame) return null;
         if (body && (owner.ElementsAfterSelf().FirstOrDefault() is not { } following || following.Name != w + "p" ||
             owner.Element(w + "pPr")?.Element(w + "bidi") is not null ||
             following.Element(w + "pPr")?.Element(w + "bidi") is not null ||
@@ -680,7 +697,7 @@ internal sealed partial class DocxReader
             ownerShape.Name != wps + "wsp" || ownerShape.Element(wps + "spPr") is not { } shape ||
             OoxXml.ReadDrawingShapePreset(shape) != "rect" ||
             shape.Element(a + "solidFill")?.Elements().ToArray() is not [var rgb] || rgb.Name != a + "srgbClr" || rgb.HasElements ||
-            shape.Element(a + "ln")?.Elements().ToArray() is not [var noLine] || noLine.Name != a + "noFill" ||
+            !HasNoLine(shape.Element(a + "ln")) ||
             shape.Elements().Any(element => element.Name != a + "xfrm" && element.Name != a + "prstGeom" &&
                 element.Name != a + "solidFill" && element.Name != a + "ln") ||
             ownerShape.Element(wps + "style") is not null || ownerShape.Element(wps + "bodyPr") is { HasElements: true }) return null;
@@ -697,6 +714,9 @@ internal sealed partial class DocxReader
                     child.Name.LocalName.StartsWith("wrap", StringComparison.Ordinal)) != 1 ||
                     ReadRectangularDrawingBacking(shape, null) is not { Alpha: 1d })) return null;
         return shape;
+
+        bool HasNoLine(XElement? line) => fixedBody && line is null ||
+            line?.Elements().ToArray() is [var fill] && fill.Name == a + "noFill";
 
         bool IsOffset(XElement? position, string reference) => (string?)position?.Attribute("relativeFrom") == reference &&
             position!.Elements().ToArray() is [var offset] && offset.Name == wp + "posOffset" &&

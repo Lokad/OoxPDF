@@ -127,7 +127,10 @@ internal sealed record DocxPageWrapBands(
     IReadOnlyList<DocxLayoutColumnFrame> Columns,
     DocxColumnWrapBands?[] ColumnBands,
     (double? BaselineY, double SourceBaselineOffset)? BodyPrintOrigin,
-    (double X, double Y, double StaticY)? PrintOffsets);
+    (double X, double Y, double StaticY)? PrintOffsets)
+{
+    internal int? PageBreakBeforeBlock { get; init; }
+}
 
 internal sealed class DocxColumnWrapBands
 {
@@ -1756,6 +1759,9 @@ internal sealed partial class DocxLayoutEngine
         for (int elementIndex = 0; elementIndex < document.BodyElements.Count; elementIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (floatingWrapBandsByPage?.GetValueOrDefault(ProjectCurrentPageNumber() - 1)?
+                    .PageBreakBeforeBlock == elementIndex && HasCurrentColumnContent())
+                FinishPage();
             if (paragraphTextBoxes?.TryGetValue(elementIndex - 1, out var boxes) == true)
                 PlaceParagraphTextBoxBands(elementIndex - 1, boxes);
             DocxBodyElement element = document.BodyElements[elementIndex];

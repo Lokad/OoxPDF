@@ -19361,6 +19361,8 @@
   ],
   "docx-glyphless-anchors": [
     "=DocxLineRelativeSquarePictureRetainsPaintAndNavigation",
+    "=DocxFixedSquareRectangleRehomesItsOwnerAndPreservesEarlierText",
+    "=DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing",
     "=DocxGlyphlessAutofitHonorsFixedNoWrapWidthFloors",
     "=DocxCellTextSizingPreservesPicturesAndCaption",
     "=DocxGlyphlessCellPicturesUseTheCellWidthWithTextSizing",
