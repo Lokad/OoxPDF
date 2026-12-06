@@ -19998,6 +19998,7 @@
   ],
   "docx-note-placement-work": [
     "=DocxOrdinaryColumnChangeKeepsOutgoingFootnoteContinuation",
+    "=DocxTerminalExplicitColumnsShareOnlyCompleteFootnoteHeads",
     "=DocxParityStartsFollowInsertedEndnotePages",
     "=DocxParityStartsFollowInFlightFootnoteContinuations",
     "=DocxFirstBodyPageCounterFollowsFootnoteOnlyPages",

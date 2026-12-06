@@ -5,20 +5,22 @@ internal sealed partial class DocxLayoutEngine
     private sealed record DocxBalancedColumnPlan(int EndBlockIndex, int? RightStartBlockIndex, int RightStartLineIndex,
         IReadOnlyDictionary<int, DocxWrappedTextLine[]> ParagraphLines, double BreakLineAdvance = 0d);
 
-    private static bool IsPlainColumnParagraph(DocxBodyElement element) =>
+    private static bool IsPlainColumnParagraph(DocxBodyElement element, bool allowFootnotes = false) =>
         element is DocxParagraphElement
         {
             Revisions.Count: 0,
-            Paragraph: { PageBreakBefore: false, HasStyleSeparator: false, InlineReferences.Count: 0, CommentRanges.Count: 0,
+            Paragraph: { PageBreakBefore: false, HasStyleSeparator: false, CommentRanges.Count: 0,
                 KeepRules: { KeepLines: not true, KeepNext: not true }, Images.Count: 0, InlineTextBoxes.Count: 0,
                 Equations.Count: 0, FieldReferences.Count: 0, ListLabel: null, HasDeletedParagraphMark: false } paragraph
-        } && paragraph.DeletedText.Length == 0 &&
+        } && (paragraph.InlineReferences.Count == 0 ||
+            allowFootnotes && paragraph.InlineReferences.All(reference => reference.Kind == DocxRelatedStoryKind.Footnote)) &&
+        paragraph.DeletedText.Length == 0 &&
         DocxInlineContent.HasOnlyNonRenderingRevisionMetadata(paragraph, paragraph.Revisions) &&
         !DocxInlineContent.HasContentRevisionRanges(paragraph) &&
         paragraph.Runs.All(run => run.Revision is null && run.Revisions.Count == 0);
 
-    private static bool IsMeasuredColumnParagraph(DocxBodyElement element) =>
-        element is DocxParagraphElement paragraph && IsPlainColumnParagraph(paragraph) &&
+    private static bool IsMeasuredColumnParagraph(DocxBodyElement element, bool allowFootnotes = false) =>
+        element is DocxParagraphElement paragraph && IsPlainColumnParagraph(paragraph, allowFootnotes) &&
         !DocxMathParagraphPolicy.NeedsOrderedInlineLayout(paragraph.Paragraph, null);
 
     private static DocxWrappedTextLine[] WrapBodyParagraph(
@@ -38,7 +40,7 @@ internal sealed partial class DocxLayoutEngine
         int start, int end, double width, double availableDepth, IDocxTextMeasurer measurer, double defaultTabStop,
         DocxPageNumber page, bool justifySpaces, CancellationToken token, int? explicitBreakIndex,
         out bool exceedsCapacity, DocxWrappedTextLine[]? startingLines = null, int startingLineIndex = 0,
-        double consumedBefore = 0d)
+        double consumedBefore = 0d, bool terminalFootnoteBand = false)
     {
         exceedsCapacity = false;
         if (!(availableDepth > 0d)) return null;
@@ -52,17 +54,25 @@ internal sealed partial class DocxLayoutEngine
         for (int index = start; index < end; index++)
         {
             token.ThrowIfCancellationRequested();
-            if (index == explicitBreakIndex && elements[index] is DocxManualBreakElement { OutgoingEmptyLine: { } emptyLine })
+            if (index == explicitBreakIndex && elements[index] is DocxManualBreakElement columnBreak)
             {
-                var breakSpacing = ResolveParagraphSpacingProfile(previous, emptyLine, after, 1d);
-                breakAdvance = breakSpacing.AppliedBeforeSpacing + ResolveLineHeight(emptyLine, GetParagraphFontSize(emptyLine), measurer);
-                if (!double.IsFinite(breakAdvance) || breakAdvance <= 0d || depth + breakAdvance > availableDepth) return null;
+                if (terminalFootnoteBand)
+                {
+                    if (!FitsLineAdvance(depth + after, availableDepth)) return null;
+                }
+                else
+                {
+                    if (columnBreak.OutgoingEmptyLine is not { } emptyLine) return null;
+                    var breakSpacing = ResolveParagraphSpacingProfile(previous, emptyLine, after, 1d);
+                    breakAdvance = breakSpacing.AppliedBeforeSpacing + ResolveLineHeight(emptyLine, GetParagraphFontSize(emptyLine), measurer);
+                    if (!double.IsFinite(breakAdvance) || breakAdvance <= 0d || depth + breakAdvance > availableDepth) return null;
+                }
                 depth = 0d;
                 after = 0d;
                 previous = null;
                 continue;
             }
-            if (elements[index] is not DocxParagraphElement element || !IsMeasuredColumnParagraph(element)) return null;
+            if (elements[index] is not DocxParagraphElement element || !IsMeasuredColumnParagraph(element, terminalFootnoteBand)) return null;
             var paragraph = element.Paragraph;
             var spacing = ResolveParagraphSpacingProfile(previous, paragraph, after, 1d);
             var rightSpacing = ResolveParagraphSpacingProfile(null, paragraph, 0d, 1d);
@@ -92,6 +102,9 @@ internal sealed partial class DocxLayoutEngine
                     !DocxParagraphFragmentPolicy.HasOneLineHead(paragraph, remainingLines, retainedLines) &&
                     !DocxParagraphFragmentPolicy.HasOneLineTail(paragraph, remainingLines, retainedLines))
                     cuts.Add((index, line, depth, 0d, 0d));
+                if (terminalFootnoteBand && !FitsLineAdvance(MeasureDrawableTextSpansForLayout(lines[line].Spans, size,
+                        measurer, lines[line].TabStopsOverride ?? tabs, defaultTabStop, page),
+                    Math.Max(1d, width - (line == 0 ? left : continuation) - right))) return null;
                 double advance = ResolveWrappedBodyLineProfile(paragraph, profile, size, lines[line], measurer, useLineMetrics).Profile.LineHeight;
                 if (!double.IsFinite(advance) || advance <= 0d) return null;
                 depth += advance;

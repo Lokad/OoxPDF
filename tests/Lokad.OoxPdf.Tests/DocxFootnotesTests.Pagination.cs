@@ -575,6 +575,72 @@ internal static partial class DocxFootnotesTests
         }
     }
 
+    public static void DocxTerminalExplicitColumnsShareOnlyCompleteFootnoteHeads()
+    {
+        foreach (bool longRightNote in new[] { false, true })
+        {
+            DocxDocument document = ReadSectionNumberingFixture("footnote", (xml, _, parts) =>
+            {
+                XElement body = xml.Root!.Element(NoteWord + "body")!;
+                XElement opening = new(body.Element(NoteWord + "sectPr")!);
+                opening.Elements().Where(e => e.Name.LocalName is
+                    "headerReference" or "footerReference" or "type" or "footnotePr" or "cols").Remove();
+                XElement terminal = new(opening);
+                terminal.AddFirst(new XElement(NoteWord + "type", new XAttribute(NoteWord + "val", "continuous")));
+                terminal.Add(new XElement(NoteWord + "cols", new XAttribute(NoteWord + "num", "2"),
+                    new XAttribute(NoteWord + "space", "360")));
+                XElement Paragraph(string text, int id, XElement? properties = null, bool columnBreak = false) =>
+                    new(NoteWord + "p", properties, columnBreak ? new XElement(NoteWord + "r",
+                        new XElement(NoteWord + "br", new XAttribute(NoteWord + "type", "column"))) : null,
+                        new XElement(NoteWord + "r", new XElement(NoteWord + "t", text)),
+                        new XElement(NoteWord + "r", new XElement(NoteWord + "footnoteReference", new XAttribute(NoteWord + "id", id))));
+                body.ReplaceNodes(Paragraph("Opening body", 37, new XElement(NoteWord + "pPr", opening)),
+                    Paragraph("Left column", 38), Paragraph("Right column", 39, columnBreak: true), terminal);
+
+                XDocument footnotes = XDocument.Parse(parts["word/footnotes.xml"]);
+                XElement notes = footnotes.Root!;
+                notes.Elements().Where(e => e.Attribute(NoteWord + "type") is null).Remove();
+                for (int id = 37; id <= 39; id++)
+                    notes.Add(new XElement(NoteWord + "footnote", new XAttribute(NoteWord + "id", id),
+                        Enumerable.Range(1, id == 39 && longRightNote ? 60 : 1).Select(line => new XElement(NoteWord + "p",
+                            new XElement(NoteWord + "r", new XElement(NoteWord + "t", $"Note {id} line {line}."))))));
+                parts["word/footnotes.xml"] = footnotes.ToString();
+            }, OoxPdfDocxMarkupMode.Final);
+
+            DocxLayout layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, new DocxTests.FamilyWidthTextMeasurer(), default);
+            DocxLayoutPage first = layout.Pages[0];
+            TestAssert.Equal(1, first.ColumnFrames.Count);
+            DocxTextLineLayout[] bodyLines = first.Items.OfType<DocxTextLineLayout>().ToArray();
+            TestAssert.True(bodyLines.Any(line => line.Text.StartsWith("Opening body", StringComparison.Ordinal)),
+                "The opening paragraph retains its physical page.");
+            var noteLines = layout.Pages.SelectMany(page => page.PlacedRelatedStories)
+                .Where(story => story.StoryLayout.Story.Id == "39").SelectMany(story => story.TextLines).ToArray();
+            TestAssert.Equal(longRightNote ? 60 : 1, noteLines.Length);
+            if (longRightNote)
+            {
+                TestAssert.Equal(0, first.ContinuousColumnBands.Count);
+                TestAssert.True(layout.Pages.Skip(1).SelectMany(page => page.Items).OfType<DocxTextLineLayout>()
+                    .Any(line => line.Text.StartsWith("Right column", StringComparison.Ordinal)),
+                    "A split note retains fresh-page placement for its column owner.");
+            }
+            else
+            {
+                TestAssert.Equal(1, layout.Pages.Count);
+                TestAssert.Equal(2, first.ContinuousColumnBands.Single().Columns.Count);
+                var left = bodyLines.Single(line => line.Text.StartsWith("Left column", StringComparison.Ordinal));
+                var right = bodyLines.Single(line => line.Text.StartsWith("Right column", StringComparison.Ordinal));
+                TestAssert.Equal(left.BaselineY, right.BaselineY);
+                TestAssert.True(right.X > left.X, "The authored column break moves the second paragraph to the right column.");
+                var heads = first.PlacedRelatedStories.Where(story => story.StoryLayout.Story.IsNormalStoryType).ToArray();
+                TestAssert.True(heads.Select(head => head.StoryLayout.Story.Id).SequenceEqual(new[] { "37", "38", "39" }),
+                    "All three references use one complete page-bottom note batch.");
+                TestAssert.True(heads.All(head => head.TextLines.Single().X == heads[0].TextLines.Single().X &&
+                    head.TextLines.Single().BaselineY < left.BaselineY), "Both columns keep the same physical note width and origin.");
+            }
+        }
+    }
+
     public static void DocxSimpleSectionPaginationSeparatesPageBottomFootnotes()
     {
         foreach (string kind in new[] { "footnote", "endnote" })

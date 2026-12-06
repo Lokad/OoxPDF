@@ -1700,7 +1700,7 @@ internal sealed partial class DocxLayoutEngine
         bool HasCurrentColumnContent() => activeColumnHasContent;
 
         bool CanStartColumnBand(DocxPageGeometry incoming) =>
-            useSourceSectionStarts && HasPageContent() && !hasNormalNotes && paragraphSpacingScale == 1d &&
+            useSourceSectionStarts && HasPageContent() && paragraphSpacingScale == 1d &&
             page.ColumnFrames.Count == 1 && incoming.ColumnFrames.Count > 1 &&
             HasMatchingSectionPageBox(page, incoming) && !HasStaticSectionContent(page.PageSettings) &&
             !HasStaticSectionContent(incoming.PageSettings) && incoming.PageSettings.PageNumberStart is null &&
@@ -1729,6 +1729,69 @@ internal sealed partial class DocxLayoutEngine
             }
 
             return remainingBreaks == 0;
+        }
+
+        DocxBalancedColumnPlan? PlanTerminalFootnoteColumnBand(DocxPageGeometry incoming, int start, double top)
+        {
+            if (textMeasurer is null || ResolveBodyWrapBands() is not null ||
+                incoming.ColumnFrames is not [var left, var right] || left.Width != right.Width ||
+                page.PageSettings.FootnoteColumnCount is not (0 or 1) ||
+                incoming.PageSettings.FootnoteColumnCount is not (0 or 1) ||
+                !page.PageSettings.FootnoteReferenceSettings.PlacesSectionFootnotesAtPageBottom ||
+                !incoming.PageSettings.FootnoteReferenceSettings.PlacesSectionFootnotesAtPageBottom ||
+                !document.Settings.FootnoteReferenceSettings.PlacesSectionFootnotesAtPageBottom)
+                return null;
+
+            var pendingNotes = inFlightNotes.Values.Where(note => note.RemainingLineCount > 0).ToList();
+            int retainedCount = pendingNotes.Count;
+            int? breakIndex = null;
+            var (stories, separator, continuation, _) = GetFootnoteStoryLookup();
+            var newNoteKeys = new HashSet<(DocxRelatedStoryKind, string)>();
+            for (int index = start; index < document.BodyElements.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (document.BodyElements[index] is DocxManualBreakElement { SourceKind: DocxBreakSourceKind.RunBreak,
+                        Value: "column", BreakCount: 1, BreakParagraph: null, Revisions.Count: 0 } &&
+                    breakIndex is null && index > start && index + 1 < document.BodyElements.Count)
+                {
+                    breakIndex = index;
+                    continue;
+                }
+
+                if (document.BodyElements[index] is not DocxParagraphElement { Paragraph: var paragraph } element ||
+                    !IsMeasuredColumnParagraph(element, allowFootnotes: true) || !DocxPlainBodyFrame.HasPlainTextContent(paragraph))
+                    return null;
+                if (paragraph.InlineReferences.Count == 0) continue;
+                if (!locationsByBlock.TryGetValue(index, out var references) ||
+                    references.Count != paragraph.InlineReferences.Count) return null;
+                foreach (var location in references)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var reference = location.Reference;
+                    if (!ReferenceEquals(location.SourceParagraph, paragraph) || reference.SourceRunIndex < 0 ||
+                        reference.Kind != DocxRelatedStoryKind.Footnote || reference.Id is not { } id) return null;
+                    var key = (reference.Kind, id);
+                    if (placedStoryKeys.Contains(key) || inFlightNotes.ContainsKey(key) || !newNoteKeys.Add(key) ||
+                        !stories.TryGetValue(key, out var story)) return null;
+                    pendingNotes.Add(new InFlightRelatedStory(story, separator, continuation, index, location));
+                }
+            }
+
+            // The body band belongs to the incoming section. Its complete
+            // page-bottom notes still use the full width of the open sheet.
+            if (breakIndex is null || pendingNotes.Count == retainedCount ||
+                !TryCompleteFootnoteReserve(pendingNotes, out double reserve)) return null;
+            double legacyReserve = 0d;
+            foreach (var note in pendingNotes)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!HasPlainNoteFlowStory(note.StoryLayout)) return null;
+                legacyReserve += FootnoteRemainderHeight(note, GetStoryTextLineBoxHeights(note.StoryLayout), separatorMeasurerForNotes);
+            }
+            double bottom = FrameBottom(Math.Max(currentPageFootnoteReserveHeight, Math.Max(reserve, legacyReserve)));
+            return MeasureBalancedColumnPlan(document.BodyElements, start, document.BodyElements.Count, left.Width,
+                top - bottom, textMeasurer, defaultTabStopPoints, CurrentPageNumber(),
+                document.Settings.CompatibilityMode == 15, cancellationToken, breakIndex, out _, terminalFootnoteBand: true);
         }
 
         DocxBalancedColumnPlan? PlanBalancedColumnBand(DocxPageGeometry incoming, int firstSourceBlockIndex, double top,
@@ -2105,9 +2168,13 @@ internal sealed partial class DocxLayoutEngine
                             boundaryType = followingType;
                             admitBoundary = true;
                         }
-                        else if (CanStartColumnBand(nextGeometry) && (CanStartTerminalColumnBand(nextGeometry, elementIndex + 1) ||
-                            (incomingBalance = PlanBalancedColumnBand(nextGeometry, elementIndex + 1, cursorY - pendingSpacingAfter,
-                                out incomingStreamEnd)) is not null || incomingStreamEnd is not null))
+                        else if (CanStartColumnBand(nextGeometry) &&
+                            (hasNormalNotes
+                                ? (incomingBalance = PlanTerminalFootnoteColumnBand(nextGeometry, elementIndex + 1,
+                                    cursorY - pendingSpacingAfter)) is not null
+                                : CanStartTerminalColumnBand(nextGeometry, elementIndex + 1) ||
+                                  (incomingBalance = PlanBalancedColumnBand(nextGeometry, elementIndex + 1, cursorY - pendingSpacingAfter,
+                                      out incomingStreamEnd)) is not null || incomingStreamEnd is not null))
                         {
                             // The incoming continuous section owns these live
                             // column origins. The preceding section owns the sheet.
@@ -2185,7 +2252,7 @@ internal sealed partial class DocxLayoutEngine
                 bool continuous = boundaryType == DocxSectionBreakType.Continuous;
                 bool startsNewPage = boundaryType is null or DocxSectionBreakType.NextPage or DocxSectionBreakType.OddPage or DocxSectionBreakType.EvenPage ||
                     columnStartsNewPage ||
-                    (useSimpleSectionFootnoteAdmission && admitBoundary && continuous &&
+                    (useSimpleSectionFootnoteAdmission && admitBoundary && continuous && incomingColumnBand is null &&
                      sectionBreak.PageSettings.FootnoteReferenceSettings.PlacesSectionFootnotesAtPageBottom &&
                      HasCurrentSectionFootnoteMarkers(elementIndex));
                 if (confirmContinuousForWarning && !startsNewPage)
