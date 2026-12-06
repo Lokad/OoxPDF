@@ -785,7 +785,10 @@ internal sealed partial class DocxRenderer
                     source is { Image: null, TextBoxBackingFill.Alpha: 1d, UsesTextBoxShapeAutoFit: false } &&
                     OoxBoolean.IsTrue(source.BehindDocumentValue)) ||
                 !string.Equals(source.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase) ||
-                line.SourceBlockIndex != block || top >= ownerTop || !double.IsFinite(left + width + top + height) ||
+                // A picture can start at its owner's top and still clear that line.
+                // Keep the existing below-owner qualification for textbox frames.
+                line.SourceBlockIndex != block || top > ownerTop || top == ownerTop && source.Image is null ||
+                !double.IsFinite(left + width + top + height) ||
                 left > paintLeft || left + width < paintLeft + paintWidth || top < paintTop || top - height > paintTop - paintHeight)
                 continue;
             var page = layout.Pages[pageIndex];

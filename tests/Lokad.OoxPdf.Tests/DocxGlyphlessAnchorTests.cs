@@ -1106,24 +1106,27 @@ internal static class DocxGlyphlessAnchorTests
         var vertical = anchor.Element(wp + "positionV")!;
         var wrap = anchor.Element(wp + "wrapSquare")!;
         wrap.RemoveAttributes();
-        string intentionalOverlay = Write("wrapNone", "paragraph", 2.25);
-        string wrappedOwner = Write("wrapTopAndBottom", "paragraph", 2.25);
-        string fixedWrap = Write("wrapTopAndBottom", "page", 98.25);
         var resolver = new PortableRenderingTests.PinnedResolver();
-        foreach (var (mode, geometry) in Views())
+        foreach (double offset in new[] { 0d, 2.25d })
         {
-            var overlay = Render(intentionalOverlay, resolver, mode, geometry);
-            var actual = Render(wrappedOwner, resolver, mode, geometry);
-            var expected = Render(fixedWrap, resolver, mode, geometry);
-            var paintedFrame = PaintedFrame(actual.Single());
-            TestAssert.True(paintedFrame.SequenceEqual(PaintedFrame(overlay.Single())) &&
-                paintedFrame.SequenceEqual(PaintedFrame(expected.Single())), "Only the text moves out of the picture's measured exclusion.");
-            TestAssert.Equal(expected[0].Content, actual[0].Content);
-            TestAssert.Equal(FindLabel(overlay, "BEFORE LABEL"), FindLabel(actual, "BEFORE LABEL"));
-            TestAssert.True(FindLabel(overlay, "OWN WRAP LABEL").Y > paintedFrame[3] &&
-                FindLabel(actual, "OWN WRAP LABEL").Y < paintedFrame[3], "The owner clears the picture when wrapping is requested.");
-            TestAssert.True(FindLabel(actual, "AFTER LABEL").Y < FindLabel(actual, "OWN WRAP LABEL").Y,
-                "Following content advances below the cleared owner.");
+            string intentionalOverlay = Write("wrapNone", "paragraph", offset);
+            string wrappedOwner = Write("wrapTopAndBottom", "paragraph", offset);
+            string fixedWrap = Write("wrapTopAndBottom", "page", 96d + offset);
+            foreach (var (mode, geometry) in Views())
+            {
+                var overlay = Render(intentionalOverlay, resolver, mode, geometry);
+                var actual = Render(wrappedOwner, resolver, mode, geometry);
+                var expected = Render(fixedWrap, resolver, mode, geometry);
+                var paintedFrame = PaintedFrame(actual.Single());
+                TestAssert.True(paintedFrame.SequenceEqual(PaintedFrame(overlay.Single())) &&
+                    paintedFrame.SequenceEqual(PaintedFrame(expected.Single())), "Only the text moves out of the picture's measured exclusion.");
+                TestAssert.Equal(expected[0].Content, actual[0].Content);
+                TestAssert.Equal(FindLabel(overlay, "BEFORE LABEL"), FindLabel(actual, "BEFORE LABEL"));
+                TestAssert.True(FindLabel(overlay, "OWN WRAP LABEL").Y > paintedFrame[3] &&
+                    FindLabel(actual, "OWN WRAP LABEL").Y < paintedFrame[3], "The owner clears the picture when wrapping is requested.");
+                TestAssert.True(FindLabel(actual, "AFTER LABEL").Y < FindLabel(actual, "OWN WRAP LABEL").Y,
+                    "Following content advances below the cleared owner.");
+            }
         }
 
         string Write(string wrapMode, string reference, double offset)
