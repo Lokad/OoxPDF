@@ -1712,6 +1712,52 @@ internal static class DocxTablesLayoutTests
             Enumerable.Range(start, count).Select(index => prefix + index.ToString("D2", CultureInfo.InvariantCulture));
     }
 
+    public static void DocxTableRowMinimumMustFitBeforeTheFirstSplit()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            TestAssert.Equal("before|cell1|cell2|cell3 / cell4|cell5|after", Owners(null, bordered: false));
+            TestAssert.Equal("before / cell1|cell2|cell3|cell4|cell5|after", Owners(900, bordered: false));
+            TestAssert.Equal("before|cell1|cell2|cell3 / cell4|cell5|after", Owners(740, bordered: false));
+            TestAssert.Equal("before|cell1|cell2|cell3 / cell4|cell5|after", Owners(720, bordered: true));
+            TestAssert.Equal("before / cell1|cell2|cell3|cell4|cell5|after", Owners(740, bordered: true));
+            TestAssert.Equal("cell1|cell2|cell3|cell4|cell5|after", Owners(900, bordered: false, occupied: false));
+
+            string Owners(int? minimumTwips, bool bordered, bool occupied = true)
+            {
+                XNamespace w = OoxNamespaces.WordprocessingNamespace;
+                XElement WithExactLine(XElement paragraph, int heightTwips)
+                {
+                    var spacing = paragraph.Element(w + "pPr")!.Element(w + "spacing")!;
+                    spacing.SetAttributeValue(w + "line", heightTwips);
+                    spacing.SetAttributeValue(w + "lineRule", "exact");
+                    return paragraph;
+                }
+
+                // Recreate the measured first split with exactly 37.8 pt left
+                // above the bottom margin, independent of the installed font.
+                XElement[] prefix = occupied
+                    ? [WithExactLine(WordTablePaginationProbeParagraph(["before"]), 240),
+                       WithExactLine(WordTablePaginationProbeParagraph([]), 8419 - 2 * 1134 - 240 - 756)]
+                    : [];
+                var row = new XElement(w + "tr",
+                    minimumTwips is int height ? new XElement(w + "trPr",
+                        new XElement(w + "trHeight", new XAttribute(w + "val", height))) : null,
+                    WordTablePaginationProbeCell(9600, null,
+                        Enumerable.Range(1, 5).Select(i => WordTablePaginationProbeParagraph(["cell" + i]))));
+                var source = WordTablePaginationProbeDocument(prefix, 1, [row],
+                    bordered ? WordTablePaginationProbeBorders() : new XElement(w + "tblBorders"));
+                var layout = LayoutWordTablePaginationProbe(source, mode);
+                return string.Join(" / ", layout.Pages.Select(page => string.Join("|", page.Items.SelectMany(item => item switch
+                {
+                    DocxTableRowLayout placed => placed.Cells.SelectMany(cell => cell.TextLines).Select(line => line.Text),
+                    DocxTextLineLayout line when !string.IsNullOrWhiteSpace(line.Text) => [line.Text],
+                    _ => []
+                }))));
+            }
+        }
+    }
+
     public static void DocxSplitMinimumRowStartsBelowTheFirstPageHeaderOnAFreshPage()
     {
         string[] continuationLabels = Enumerable.Range(1, 60)

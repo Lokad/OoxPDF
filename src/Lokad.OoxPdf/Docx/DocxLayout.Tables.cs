@@ -757,7 +757,8 @@ internal sealed partial class DocxLayoutEngine
                     HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) &&
                     rowHeight > ResolveTableRowContinuationCapacity(row, frame, headerRows, continuationContentHeight) + .001d);
                 if (canSplit && remainingPageHeight > 0.001d &&
-                    (triedFreshPage || !frameContainsNonHeadingContent || !FirstSplitNeedsLargerStaticFrame(row, rowIndex, frame, rowHeight)) &&
+                    (triedFreshPage || !frameContainsNonHeadingContent ||
+                     !FirstSplitNeedsFreshFrame(row, rowIndex, frame, rowHeight, remainingPageHeight)) &&
                     CanSplitTableRowAtPageBoundary(row, frame, rowHeight, remainingPageHeight,
                         isTerminalSourceRow: rowIndex == table.Rows.Count - 1, out double splitPitch,
                         out IReadOnlyList<double> fragmentBoundaries, out var cellFragments))
@@ -830,22 +831,30 @@ internal sealed partial class DocxLayoutEngine
             }
         }
 
-        bool FirstSplitNeedsLargerStaticFrame(DocxTableRow row, int rowIndex, DocxTableLayoutFrame frame, double rowHeight)
+        bool FirstSplitNeedsFreshFrame(DocxTableRow row, int rowIndex, DocxTableLayoutFrame frame,
+            double rowHeight, double remainingHeight)
         {
-            if (!usePageEdges || headerRows.Count != 0 || resolveStaticContinuationCapacity is null ||
+            if (!usePageEdges || headerRows.Count != 0 ||
                 row is not { IsHeader: false, HeightValue: not null, HeightPoints: <= MaximumWordDeclaredRowHeight } ||
                 !HasMinimumTableRowHeight(row.HeightPoints, row.HeightRuleValue)) return false;
 
-            // A static story can make the first frame too short for the authored
-            // minimum even when the row's visible head could form a fragment.
-            // If that minimum fits the next frame, retry before consuming lines.
             double bottomMargin = frame.Context.AlignedMinimumRowBottomMargins.Count > rowIndex
                 ? frame.Context.AlignedMinimumRowBottomMargins[rowIndex] : 0d;
             double minimum = ResolveTableRowHeight(row, 0d, paragraphSpacingScale,
                 isLastRow: rowIndex == table.Rows.Count - 1, declaredBottomMarginAdvance: bottomMargin);
-            if (minimum <= resolveStaticContinuationCapacity(0) + .001d) return false;
-            double freshHeight = resolveStaticContinuationCapacity(1);
-            return minimum <= freshHeight + .001d && rowHeight > freshHeight + .001d;
+            // The authored floor, including the row's border advance, must
+            // fit the remaining body before any cell lines can be consumed.
+            bool needsMoreRoom = resolveNoteFragments is null && !flowThroughLegacyKeepGroup &&
+                frame.Context.CellWrapClearances is not { Count: > 0 } &&
+                minimum > remainingHeight + .001d && minimum <= continuationContentHeight + .001d;
+            // Keep the existing retry for an oversized row when a taller fresh
+            // frame can admit its minimum before planning fragments.
+            bool needsLargerStaticFrame = resolveStaticContinuationCapacity is not null &&
+                minimum > resolveStaticContinuationCapacity(0) + .001d;
+            if (!needsMoreRoom && !needsLargerStaticFrame) return false;
+
+            double freshHeight = resolveStaticContinuationCapacity?.Invoke(1) ?? continuationContentHeight;
+            return minimum <= freshHeight + .001d && (needsMoreRoom || rowHeight > freshHeight + .001d);
         }
 
         // RV06 pagination probe (edge-page-auto, Word 16.0): split fragments pack whole
