@@ -23,10 +23,50 @@ internal static class PptxAffineGeometryTests
 
     public static void PptxNodeHyperlinkBoundsComposeGroupScaleAndLeafRotation()
     {
-        // The group doubles child X/width and translates by (36,54) points.
-        // The 240x30 leaf then rotates about its own center (336,386 in PDF).
-        var annotation = RenderAffineLinkPage(90, false, grouped: true).Annotations.Single();
-        AssertFrame(new PdfRectangle(321, 266, 30, 240), annotation);
+        // The group doubles slide X and translates by (36,54)pt. The off-center
+        // 120x30pt leaf keeps its mapped center (336,386 in PDF), and doubles
+        // its local height because its local Y axis now follows slide X.
+        string sibling = AffineLinkRectangle(0, false, 140, 220, 120, 30,
+            id: 4, color: "00FF00", linked: false);
+        string flatSibling = AffineLinkRectangle(0, false, 316, 274, 240, 30,
+            id: 4, color: "00FF00", linked: false);
+        foreach (int angle in new[] { 90, 270 })
+        {
+            string leaf = AffineLinkRectangle(angle, false, 90, 85, 120, 30, body: """
+                <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:endParaRPr lang="en-US"/></a:p></p:txBody>
+                """);
+            PdfPage grouped = RenderLinkPage(ScaleAffineLinkChildren(leaf + sibling));
+            PdfPage flat = RenderLinkPage(AffineLinkRectangle(angle, false, 276, 124, 120, 60) + flatSibling);
+            TestAssert.Contains("1 0 0 rg", flat.Content);
+            TestAssert.Contains("0 1 0 rg", flat.Content);
+            TestAssert.Equal(flat.Content, grouped.Content);
+            AssertFrame(new PdfRectangle(306, 326, 60, 120), grouped.Annotations.Single());
+            AssertFrame(new PdfRectangle(306, 326, 60, 120), flat.Annotations.Single());
+        }
+
+        // A turned parent maps the leaf center around its own center, after
+        // applying the group scales in slide axes. The local size still swaps.
+        PdfPage turnedGroup = RenderLinkPage(ScaleAffineLinkChildren(
+            AffineLinkRectangle(90, false, 90, 85, 120, 30), angle: 90));
+        PdfPage flatTurned = RenderLinkPage(AffineLinkRectangle(180, false, 266, 234, 120, 60));
+        TestAssert.Equal(flatTurned.Content, turnedGroup.Content);
+        AssertFrame(new PdfRectangle(266, 246, 120, 60), turnedGroup.Annotations.Single());
+
+        // Real text retains its existing shared frame with the vector. The
+        // nested control preserves the older compound placement independently.
+        string labeled = AffineLinkRectangle(90, false, 90, 85, 120, 30, body: """
+            <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Caption</a:t></a:r></a:p></p:txBody>
+            """);
+        PdfPage labeledGroup = RenderLinkPage(ScaleAffineLinkChildren(labeled));
+        AssertFrame(new PdfRectangle(321, 266, 30, 240), labeledGroup.Annotations.Single());
+        TestAssert.True(labeledGroup.Content.Contains(" TJ", StringComparison.Ordinal) ||
+            labeledGroup.Content.Contains("> Tj", StringComparison.Ordinal), "Expected the grouped caption to paint.");
+        string nested = ScaleAffineLinkChildren(AffineLinkRectangle(90, false, 90, 85, 120, 30),
+            id: 5, inputWidth: 240, offsetX: 0, offsetY: 0, outputWidth: 240);
+        PdfPage nestedGroup = RenderLinkPage(ScaleAffineLinkChildren(nested));
+        PdfPage flatNested = RenderLinkPage(AffineLinkRectangle(90, false, 216, 139, 240, 30));
+        TestAssert.Equal(flatNested.Content, nestedGroup.Content);
+        AssertFrame(new PdfRectangle(321, 266, 30, 240), nestedGroup.Annotations.Single());
     }
 
     public static void PptxReflectedGroupPaintMatchesFlattenedTriangle()
@@ -151,16 +191,28 @@ internal static class PptxAffineGeometryTests
 
     private static PdfPage RenderAffineLinkPage(int angle, bool flip, bool grouped, int left = 90)
     {
-        string shape = $$"""
-            <p:sp><p:nvSpPr><p:cNvPr id="2" name="Linked frame"><a:hlinkClick r:id="link"/></p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-              <p:spPr><a:xfrm rot="{{angle * 60000}}" flipH="{{(flip ? "1" : "0")}}"><a:off x="{{left * 12700}}" y="1079500"/><a:ext cx="1524000" cy="381000"/></a:xfrm>
-              <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>
-            """;
-        if (grouped) shape = "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"3\" name=\"Group\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>" +
-            "<a:off x=\"457200\" y=\"685800\"/><a:ext cx=\"6096000\" cy=\"3810000\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"3048000\" cy=\"3810000\"/>" +
-            "</a:xfrm></p:grpSpPr>" + shape + "</p:grpSp>";
-        return RenderLinkPage(shape);
+        string shape = AffineLinkRectangle(angle, flip, left, 85, 120, 30);
+        return RenderLinkPage(grouped ? ScaleAffineLinkChildren(shape) : shape);
     }
+
+    private static string AffineLinkRectangle(int angle, bool flip, int x, int y, int width, int height,
+        int id = 2, string color = "FF0000", bool linked = true, string body = "")
+    {
+        string click = linked ? """<a:hlinkClick r:id="link"/>""" : "";
+        return $$"""
+            <p:sp><p:nvSpPr><p:cNvPr id="{{id}}" name="Frame">{{click}}</p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+              <p:spPr><a:xfrm rot="{{angle * 60000}}" flipH="{{(flip ? "1" : "0")}}"><a:off x="{{x * 12700}}" y="{{y * 12700}}"/><a:ext cx="{{width * 12700}}" cy="{{height * 12700}}"/></a:xfrm>
+              <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="{{color}}"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr>{{body}}</p:sp>
+            """;
+    }
+
+    private static string ScaleAffineLinkChildren(string children, int id = 3, int inputWidth = 240,
+        int offsetX = 36, int offsetY = 54, int outputWidth = 480, int angle = 0) => $$"""
+        <p:grpSp><p:nvGrpSpPr><p:cNvPr id="{{id}}" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm rot="{{angle * 60000}}">
+        <a:off x="{{offsetX * 12700}}" y="{{offsetY * 12700}}"/><a:ext cx="{{outputWidth * 12700}}" cy="3810000"/>
+        <a:chOff x="0" y="0"/><a:chExt cx="{{inputWidth * 12700}}" cy="3810000"/>
+        </a:xfrm></p:grpSpPr>{{children}}</p:grpSp>
+        """;
 
     private static PdfPage RenderGraphicFrameLinkPage(bool chart, int angle, int left)
     {

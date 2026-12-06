@@ -72,6 +72,9 @@ internal sealed partial class PptxRenderer
         graphics.RestoreState();
     }
 
+    private static bool IsStraightVectorLinePreset(string preset) =>
+        preset is "line" or "lineInv" or "straightConnector1";
+
     private static PdfRectangle? RenderShape(
         PptxSceneNode shape,
         PptxRenderContext context,
@@ -115,7 +118,7 @@ internal sealed partial class PptxRenderer
         else if (backgroundFill is null && shape.Shape.UsesGroupGradientFill && !sourceGradient.HasUnsupportedGradient &&
             groupFillBounds is { Width: > 0, Height: > 0 } owner && ToGradientFill(sourceGradient) is { } groupFill)
             independentGradient = (groupFill, owner);
-        ShapeBounds physicalBounds = groupTransform.Apply(bounds.Value);
+        ShapeBounds physicalBounds = MapShapeLeafBounds(shape, bounds.Value, groupTransform);
         PptxSceneShapePictureFill sourcePicture = shape.Shape.PictureFill;
         ShapePictureFill? pictureFill = backgroundFill is null ? ToShapePictureFill(sourcePicture) : null;
         if (pictureFill is not null && sourcePicture.UsesGroupFrame &&
@@ -196,7 +199,7 @@ internal sealed partial class PptxRenderer
         double height = OoxUnits.EmuToPoints(bounds.Height);
         double y = document.SlideHeightPoints - yTop - height;
         bool transformed = bounds.RotationDegrees != 0d || bounds.FlipHorizontal || bounds.FlipVertical;
-        bool isStraightLine = preset is "line" or "lineInv" or "straightConnector1";
+        bool isStraightLine = IsStraightVectorLinePreset(preset);
 
         RgbColor fill = fillStyle.Color;
         double fillAlpha = fillStyle.Alpha;

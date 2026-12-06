@@ -34,7 +34,7 @@ internal sealed partial class PptxRenderer
     {
         public static GroupTransform Identity { get; } = new(0, 0, 0, 0, 0, 0, 1d, 1d, 0d, FlipHorizontal: false, FlipVertical: false);
 
-        public ShapeBounds Apply(ShapeBounds bounds)
+        public ShapeBounds Apply(ShapeBounds bounds, bool swapScaleAxes = false)
         {
             // R17: one finite/range contract at the transform boundary. Hostile EMU
             // inputs and non-finite scales/rotations fail as malformed geometry (the
@@ -71,6 +71,10 @@ internal sealed partial class PptxRenderer
                     long y = FlipVertical
                         ? OffsetY + Height - localY - height
                         : OffsetY + localY;
+                    // A quarter-turned vector leaf uses the parent scales in its turned axes.
+                    // Keep the center mapped from the authored frame in the parent's original axes.
+                    long mappedWidth = swapScaleAxes ? ToEmu(bounds.Width * ScaleY, "width") : width;
+                    long mappedHeight = swapScaleAxes ? ToEmu(bounds.Height * ScaleX, "height") : height;
                     double rotationDegrees = NormalizeRotationDegrees(rotationSum);
                     if (Math.Abs(RotationDegrees) > PptxTextMetricRules.TextStateTolerance && Width > 0 && Height > 0)
                     {
@@ -85,15 +89,20 @@ internal sealed partial class PptxRenderer
                         double dy = boundsCenterY - groupCenterY;
                         double rotatedCenterX = groupCenterX + dx * cos - dy * sin;
                         double rotatedCenterY = groupCenterY + dx * sin + dy * cos;
-                        x = ToEmu(rotatedCenterX - width / 2d, "x");
-                        y = ToEmu(rotatedCenterY - height / 2d, "y");
+                        x = ToEmu(rotatedCenterX - mappedWidth / 2d, "x");
+                        y = ToEmu(rotatedCenterY - mappedHeight / 2d, "y");
+                    }
+                    else if (swapScaleAxes)
+                    {
+                        x = ToEmu(x + (width - mappedWidth) / 2d, "x");
+                        y = ToEmu(y + (height - mappedHeight) / 2d, "y");
                     }
 
                     return new ShapeBounds(
                         x,
                         y,
-                        width,
-                        height,
+                        mappedWidth,
+                        mappedHeight,
                         rotationDegrees,
                         bounds.FlipHorizontal ^ FlipHorizontal,
                         bounds.FlipVertical ^ FlipVertical);

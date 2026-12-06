@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using Lokad.OoxPdf.Ooxml;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 using Lokad.OoxPdf.Pdf;
 
@@ -25,6 +26,31 @@ internal sealed partial class PptxRenderer
             group.RotationDegrees,
             group.FlipHorizontal,
             group.FlipVertical);
+    }
+
+    private static ShapeBounds MapShapeLeafBounds(PptxSceneNode node, ShapeBounds bounds, GroupTransform transform)
+    {
+        bool swapScaleAxes = node is
+            {
+                Kind: PptxSceneNodeKind.Shape,
+                IsPlaceholder: false,
+                Bounds: not null,
+                Shape: { HasCustomGeometry: false, PictureFill.HasPicture: false } shape
+            } &&
+            !IsStraightVectorLinePreset(shape.Preset) &&
+            shape.Preset is not ("curvedConnector2" or "curvedConnector3") &&
+            bounds.RotationDegrees % 180d is 90d or -90d &&
+            bounds is { Width: > 0, Height: > 0, FlipHorizontal: false, FlipVertical: false } &&
+            transform is { ScaleX: > 0d, ScaleY: > 0d, FlipHorizontal: false, FlipVertical: false } &&
+            transform.ScaleX != transform.ScaleY &&
+            node.TextBody?.Paragraphs.Any(paragraph => paragraph.Runs.Count > 0) != true &&
+            node.Source.Parent is { } group && group.Name == PresentationNamespace + "grpSp" &&
+            group.Parent?.Name == PresentationNamespace + "spTree" &&
+            group.Element(PresentationNamespace + "grpSpPr")?.Element(DrawingNamespace + "xfrm")
+                ?.Element(DrawingNamespace + "chExt") is { } childExtents &&
+            OoxXml.ParseOptionalLong(childExtents, "cx", 0) > 0 &&
+            OoxXml.ParseOptionalLong(childExtents, "cy", 0) > 0;
+        return transform.Apply(bounds, swapScaleAxes);
     }
 
     private static void ApplyShapeTransform(PdfGraphicsBuilder graphics, double x, double y, double width, double height, ShapeBounds bounds)

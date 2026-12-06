@@ -110,6 +110,10 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 | Pictures and shapes | Supported source crops, signed stretch and outset, masked fills, solid backing, theme paint and outer shadows. Stretched group picture fills paint when the group and shape share a frame and texture orientation. | Distinct group picture frames, group tiles, mixed-alpha gradients, unsupported referenced paints and most unsupported picture recoloring use fallbacks. Supported diagonal shape patterns with two fully transparent colors leave the underlying content visible. Other diagonal shape patterns use opaque paint. PowerPoint parity for pattern opacity remains unverified. |
 | Charts | Cached bar, column, line, area, pie, doughnut, scatter, bubble and radar series, with supported axes, labels, legends and styles | Automatic scales, point colors, dense and manual charts, rich label wrapping and exact Office geometry are approximate. Stock, surface and 3D charts are unsupported. |
 
+A text-free vector shape turning a quarter turn within one nonuniform group
+uses the scale of its turned axes for both paint and its link. Placement inside
+nested nonuniform groups remains approximate.
+
 - A usable inherited placeholder frame can place a picture or shape with no local
   frame. Ordinary rectangular placeholders can inherit horizontal text-block
   centering. Local and inherited paint follow slide, layout, master and group

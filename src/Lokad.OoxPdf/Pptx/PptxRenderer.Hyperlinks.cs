@@ -44,7 +44,7 @@ internal sealed partial class PptxRenderer
     {
         ShapeBounds? mappedBounds = node.Kind == PptxSceneNodeKind.Table
             ? GetTableFrameBounds(node, transform)
-            : node.Bounds is { } bounds ? transform.Apply(ToShapeBounds(bounds))
+            : node.Bounds is { } bounds ? MapShapeLeafBounds(node, ToShapeBounds(bounds), transform)
             : node.Kind == PptxSceneNodeKind.Shape && ReadInheritedSceneShapeBounds(node, context) is { } inherited
                 ? transform.Apply(inherited) : null;
         if (mappedBounds is not { } mapped) return null;
