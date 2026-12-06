@@ -430,10 +430,24 @@ internal sealed partial class DocxLayoutEngine
                         }
                     }
                 }
-                if (TryFindPreferredTokenBreak(text, spans, token, lineWidth, fontSize, textMeasurer, tabStops,
-                        defaultTabStopPoints, dynamicFieldPageNumber, measureMemo, segmentHasHiddenBreaks,
-                        segmentHasDynamicFields, cancellationToken, spanStarts, chainAverages, breakOpportunities,
-                        out int breakLength, out double? overflowAverage) ||
+                bool hasPreferredBreak = TryFindPreferredTokenBreak(text, spans, token, lineWidth, fontSize, textMeasurer,
+                    tabStops, defaultTabStopPoints, dynamicFieldPageNumber, measureMemo, segmentHasHiddenBreaks,
+                    segmentHasDynamicFields, cancellationToken, spanStarts, chainAverages, breakOpportunities,
+                    out int breakLength, out double? overflowAverage);
+                if (!hasPreferredBreak && overflowAverage is not null && fragmentsPerRow > 1 &&
+                    lineIndex % fragmentsPerRow == fragmentsPerRow - 1 &&
+                    FitsLineAdvance(MeasureWrapSlice(measureMemo, segmentHasHiddenBreaks, segmentHasDynamicFields,
+                        spans, token.Start, token.Length, fontSize, textMeasurer, tabStops, defaultTabStopPoints,
+                        preserveTerminalSoftHyphen: false, dynamicFieldPageNumber, spanStarts), maxWidth(lineIndex + 1)))
+                {
+                    // The next row can start with the whole word. Leave the
+                    // narrower final interval empty and keep the source unconsumed.
+                    yield return new DocxWrappedTextLine(string.Empty, [], false) { SourceTextStart = lineStart };
+                    lineIndex++;
+                    tokenIndex--;
+                    continue;
+                }
+                if (hasPreferredBreak ||
                     ((lineIndex != 0 || !firstLineHasContent) && overflowAverage is double average &&
                      (allowOverwideTokenBreaks || CanEmergencyBreakWord(token)) &&
                      TryFindEmergencyTokenBreak(text, spans, token, lineWidth, average, fontSize, textMeasurer,

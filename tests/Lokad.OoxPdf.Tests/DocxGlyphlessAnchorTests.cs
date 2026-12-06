@@ -3271,6 +3271,78 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxOpeningParagraphSquarePictureWrapsWholeWords()
+    {
+        const string prefix = "MMMMMMMMMMMMMM";
+        const string longWord = "documentation";
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement owner = document.Descendants(w + "p").Single();
+        XElement anchor = owner.Descendants(wp + "anchor").Single();
+        foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
+        XElement horizontal = anchor.Element(wp + "positionH")!;
+        horizontal.SetAttributeValue("relativeFrom", "margin");
+        horizontal.ReplaceNodes(new XElement(wp + "posOffset", 138 * 12700));
+        anchor.Element(wp + "positionV")!.Element(wp + "posOffset")!.Value = "0";
+        anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 372 * 12700),
+            new XAttribute("cy", 72 * 12700));
+        foreach (string edge in new[] { "top", "right", "bottom", "left" })
+            document.Descendants(w + "pgMar").Single().SetAttributeValue(w + edge, 720);
+        XElement drawingRun = owner.Element(w + "r")!;
+        XElement text = new(w + "t");
+        XElement textRun = new(w + "r", new XElement(w + "rPr", new XElement(w + "sz", new XAttribute(w + "val", 22))), text);
+        owner.AddBeforeSelf(new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", "Preceding label"))));
+        owner.Add(textRun);
+
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage overlay = Paint("wrapNone", longWord);
+            PdfPage wrapped = Paint("wrapSquare", longWord);
+            PdfPage fitting = Paint("wrapSquare", "yes");
+            TestAssert.True(PaintedFrame(overlay).SequenceEqual(PaintedFrame(wrapped)), "The long word keeps the picture frame.");
+            TestAssert.True(PaintedFrame(overlay).SequenceEqual(PaintedFrame(fitting)), "The fitting word keeps the picture frame.");
+            var before = Shows(overlay);
+            var after = Shows(wrapped);
+            TestAssert.Equal(("Preceding label", before[0].X, before[0].Y), (after[0].Text, after[0].X, after[0].Y));
+            TestAssert.Equal(prefix + " " + longWord, before[1].Text.Trim());
+            TestAssert.Equal(prefix, after[1].Text.Trim());
+            TestAssert.Equal(longWord, after[2].Text.Trim());
+            TestAssert.Equal(3, after.Length);
+            TestAssert.Equal(before[1].Y, after[1].Y);
+            TestAssert.True(after[2].Y < after[1].Y && after[2].X == after[1].X,
+                "A word wider than the final interval must start intact on the next row beside the picture.");
+            var shortWord = Shows(fitting).Single(show => show.Text.Trim() == "yes");
+            var picture = PaintedFrame(fitting);
+            TestAssert.True(shortWord.X >= picture[2] + picture[0] && shortWord.Y == after[1].Y,
+                "A word that fits in the final interval can share the owning row.");
+
+            drawingRun.Remove();
+            textRun.AddAfterSelf(drawingRun);
+            PdfPage laterSquare = Paint("wrapSquare", longWord);
+            PdfPage laterOverlay = Paint("wrapNone", longWord);
+            TestAssert.Equal(laterOverlay.Content, laterSquare.Content);
+            drawingRun.Remove();
+            textRun.AddBeforeSelf(drawingRun);
+
+            PdfPage Paint(string wrapKind, string suffix)
+            {
+                XElement wrap = anchor.Elements().Single(element => element.Name.LocalName.StartsWith("wrap", StringComparison.Ordinal));
+                wrap.ReplaceWith(wrapKind == "wrapNone" ? new XElement(wp + wrapKind) :
+                    new XElement(wp + wrapKind, new XAttribute("wrapText", "bothSides")));
+                text.Value = prefix + " " + suffix;
+                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                return Render(TestFixtures.WriteTempPackage(".docx", parts), new PortableRenderingTests.PinnedResolver(), mode, geometry).Single();
+            }
+        }
+
+        static (string Text, double X, double Y)[] Shows(PdfPage page) =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                .Where(show => !string.IsNullOrWhiteSpace(show.Text))
+                .Select(show => (show.Text, show.X, show.Y)).ToArray();
+    }
+
     public static void DocxRectangularSideWrapResumesSourceAtBothBandEdges()
     {
         var parts = ReadParts(CreateDocument());
