@@ -561,12 +561,16 @@ internal static partial class DocxFootnotesTests
                 TestAssert.Equal(2, layout.Pages[continuationPage].ColumnFrames.Count);
                 TestAssert.Equal(1, layout.Pages[incomingPage].ColumnFrames.Count);
             }
+            else if (lineCount > 1)
+            {
+                TestAssert.True(noteLines[^1].PageIndex > 0 &&
+                    layout.Pages[noteLines[^1].PageIndex].ColumnFrames.Count == 1,
+                    "An authored single note column can continue in the incoming section's one-column frame.");
+            }
             else
             {
-                TestAssert.Equal(1, incomingPage);
-                if (lineCount > 1)
-                    TestAssert.True(noteLines[^1].PageIndex >= incomingPage,
-                        "With an authored single note column the next section can start before the old note is drained.");
+                TestAssert.True(incomingPage == 1,
+                    "A note with no remainder leaves the incoming body on physical page two.");
             }
         }
     }
