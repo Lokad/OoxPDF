@@ -14,6 +14,8 @@ internal sealed record DocxMathRunSource(DocxMathRun Run, int ScriptLevel)
 
 internal static partial class DocxMathLayout
 {
+    private const int MaxNestedBarDepth = 2;
+
     public static bool TryGetLineMetrics(DocxMathBox box, CancellationToken token, out double above, out double height,
         double lineSpacingFactor = 1d)
     {
@@ -66,7 +68,11 @@ internal static partial class DocxMathLayout
         return double.IsFinite(above) && double.IsFinite(height) && height > 0d;
     }
 
-    public static bool TryGetRuns(DocxEquation equation, CancellationToken token, out IReadOnlyList<DocxMathRunSource> runs)
+    public static bool TryGetRuns(DocxEquation equation, CancellationToken token, out IReadOnlyList<DocxMathRunSource> runs) =>
+        TryGetRuns(equation, token, out runs, MaxNestedBarDepth);
+
+    private static bool TryGetRuns(DocxEquation equation, CancellationToken token, out IReadOnlyList<DocxMathRunSource> runs,
+        int nestedBarDepth)
     {
         if (GetFunction(equation) is { } function) { return TryGetFunctionRuns(equation, function, token, out runs); }
         if (GetDelimiter(equation) is { } delimiter) { return TryGetDelimiterRuns(equation, delimiter, token, out runs); }
@@ -90,7 +96,7 @@ internal static partial class DocxMathLayout
         }
         else if (GetFraction(equation) is { } fraction)
         {
-            if (!AddFractionRows(fraction, allowScripts: true))
+            if (!AddFractionRows(fraction, allowScripts: nestedBarDepth == MaxNestedBarDepth, nestedBarDepth))
             { runs = []; return false; }
         }
         else if (GetNary(equation, token) is { } nary)
@@ -154,18 +160,30 @@ internal static partial class DocxMathLayout
             return GetScripts(child) is { } childScripts ? AddScriptRows(childScripts) : AddArgumentRows(argument);
         }
 
-        bool AddFractionRows(DocxMathFraction fraction, bool allowScripts = false)
+        bool AddFractionRows(DocxMathFraction fraction, bool allowScripts = false, int remainingDepth = 0)
         {
             int first = result.Count;
             bool skewed = fraction.TypeValue == "skw";
             int level = skewed || equation.Display ? 0 : 1;
-            if (!AddArgument(fraction.Numerator) || !AddArgument(fraction.Denominator)) return false;
+            var numeratorRow = GetContinuedFractionArgument(equation, fraction, fraction.Numerator, remainingDepth, token);
+            var denominatorRow = GetContinuedFractionArgument(equation, fraction, fraction.Denominator, remainingDepth, token);
+            if (numeratorRow is not null && denominatorRow is not null) return false;
+            allowScripts &= numeratorRow is null && denominatorRow is null;
+            if (!AddArgument(fraction.Numerator, numeratorRow) || !AddArgument(fraction.Denominator, denominatorRow)) return false;
             if (skewed && result.Count > first)
                 result[first] = result[first] with { ControlOwners = [fraction, .. result[first].ControlOwners] };
             return true;
 
-            bool AddArgument(DocxMathRow argument) => allowScripts && !skewed && GetScriptArgument(argument) is { } child
-                ? AddScriptRows(child, level, literalBase: true) : AddRow(argument, level, false);
+            bool AddArgument(DocxMathRow argument, StructuredRow? row)
+            {
+                if (allowScripts && !skewed && GetScriptArgument(argument) is { } child)
+                    return AddScriptRows(child, level, literalBase: true);
+                if (row is null) return AddRow(argument, level, false);
+                StructuredPart part = row.Parts[0];
+                return AddRow(part.Before, level, false) &&
+                    AddFractionRows((DocxMathFraction)part.Structure, remainingDepth: remainingDepth - 1) &&
+                    AddRow(row.After, level, false);
+            }
         }
 
         bool AddScriptRows(DocxMathScripts script, int startingLevel = 0, bool literalBase = false)
@@ -242,6 +260,15 @@ internal static partial class DocxMathLayout
             return TryMeasureStructuredRow(equation, compound, resolveFont, token, out box, out fallback, parentMetricsFont, resolveControlFont, resolveControlMetrics, rowControlSize, assemblyStorage);
         if (GetFraction(equation) is not { } fraction)
             return DocxMathRowLayout.TryMeasure(equation.Content, resolveFont, token, out box, out fallback);
+        return TryMeasureFraction(equation, fraction, resolveFont, token, out box, out fallback, parentMetricsFont,
+            resolveControlFont, resolveControlMetrics, assemblyStorage, MaxNestedBarDepth);
+    }
+
+    private static bool TryMeasureFraction(DocxEquation equation, DocxMathFraction fraction,
+        Func<DocxMathRun, PdfFontResource?> resolveFont, CancellationToken token, out DocxMathBox? box, out string? fallback,
+        OpenTypeFont? parentMetricsFont, Func<IDocxMathControl, PdfFontResource?>? resolveControlFont,
+        Func<IDocxMathControl, OpenTypeFont?>? resolveControlMetrics, IMemoryReservation? assemblyStorage, int remainingDepth)
+    {
         if (fraction.TypeValue == "skw")
             return TryMeasureSkewedFraction(equation, fraction, resolveFont, token, out box, out fallback, resolveControlFont);
         if (IsEmptyFraction(equation))
@@ -249,7 +276,7 @@ internal static partial class DocxMathLayout
                 token, out box, out fallback);
         box = null;
         int scriptLevel = equation.Display ? 0 : 1;
-        if (!TryGetRuns(equation, token, out IReadOnlyList<DocxMathRunSource> sources))
+        if (!TryGetRuns(equation, token, out IReadOnlyList<DocxMathRunSource> sources, remainingDepth))
         { fallback = "UnsupportedMathFractionSource"; return false; }
         var firstSource = sources.FirstOrDefault(source => source.Run.Text.Text.Length != 0);
         bool metricOnly = firstSource is null;
@@ -303,6 +330,12 @@ internal static partial class DocxMathLayout
                 return TryMeasureScripts(childEquation, childScripts, resolveFont, token, out child, out reason,
                     resolveControlMetrics, startingLevel: scriptLevel, assemblyStorage: assemblyStorage);
             }
+            if (GetContinuedFractionArgument(equation, fraction, argument, remainingDepth, token) is { } row)
+            {
+                empty = false;
+                return TryMeasureStructuredRow(childEquation, row, resolveFont, token, out child, out reason,
+                    metricOwner, resolveControlFont, resolveControlMetrics, parentSize, assemblyStorage, remainingDepth - 1);
+            }
             return TryMeasureLiteralArgument(argument, resolveFont, metricOwner, parentSize, scriptLevel, token,
                 out child, out reason, out empty, operatorSpacingFontSize: parentSize);
         }
@@ -347,11 +380,13 @@ internal static partial class DocxMathLayout
             !double.IsFinite(thickness) || width <= 0d || above < 0d || below < 0d)
         { fallback = "InvalidMathFractionExtent"; return false; }
         var glyphs = new List<DocxMathGlyphPlacement>(numerator.Glyphs.Count + denominator.Glyphs.Count);
+        List<DocxMathRulePlacement>? rules = stack ? null :
+            [new(0d, axis - thickness / 2d, width, thickness, ruleColor) { Hyperlink = fraction.Hyperlink }];
         List<DocxMathBookmarkPoint>? bookmarks = null;
         Append(numerator, numeratorShift);
         Append(denominator, -denominatorShift);
         box = new DocxMathBox(width, above, below, glyphs)
-        { BookmarkPoints = bookmarks is null ? [] : bookmarks, Rules = stack ? [] : [new DocxMathRulePlacement(0d, axis - thickness / 2d, width, thickness, ruleColor) { Hyperlink = fraction.Hyperlink }],
+        { BookmarkPoints = bookmarks is null ? [] : bookmarks, Rules = rules is null ? [] : rules,
             EnclosureHeight = above + below,
             Edges = new(DocxMathRowLayout.AtomKind.Inner, DocxMathRowLayout.AtomKind.Inner, false),
             ParentMetrics = useParentMetrics ? new(metricOwner, parentSize) : null };
@@ -367,6 +402,11 @@ internal static partial class DocxMathLayout
                 token.ThrowIfCancellationRequested();
                 glyphs.Add(glyph with { X = glyph.X + x, BaselineY = glyph.BaselineY + baseline });
             }
+            foreach (DocxMathRulePlacement rule in child.Rules)
+            {
+                token.ThrowIfCancellationRequested();
+                (rules ??= []).Add(rule with { X = rule.X + x, Y = rule.Y + baseline });
+            }
         }
     }
 
@@ -375,6 +415,16 @@ internal static partial class DocxMathLayout
     private static DocxMathFraction? GetSupportedFraction(DocxMathNode? node) =>
         node is DocxMathFraction { HasUnsupportedProperties: false } fraction && DocxMathFraction.IsIndivisibleType(fraction.TypeValue)
             ? fraction : null;
+
+    private static StructuredRow? GetContinuedFractionArgument(DocxEquation equation, DocxMathFraction fraction,
+        DocxMathRow argument, int remainingDepth, CancellationToken token)
+    {
+        // A continued display fraction joins one stacked child to an ordinary
+        // literal row. Keep the display operand sizes and bound the chain.
+        return remainingDepth > 0 && equation.Display && fraction.TypeValue is null or "bar" &&
+            argument.Children.Any(node => node is not DocxMathRun) &&
+            GetStructuredRow(equation with { Content = argument }, token, barsOnly: true) is { Parts.Count: 1 } row ? row : null;
+    }
 
     public static bool NeedsParentFractionMetrics(DocxEquation equation, IReadOnlyList<DocxMathRunSource> runs,
         CancellationToken token = default)

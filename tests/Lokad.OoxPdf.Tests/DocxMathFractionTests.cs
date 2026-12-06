@@ -9,6 +9,49 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxMathFractionTests
 {
+    public static void MathFontContinuedDisplayFractionsKeepAllOperandInkAndRules()
+    {
+        var resource = Resource(TestFontBuilder.CreateMathFont(Constants()));
+        var leaf = new DocxMathFraction(Row("B"), Row("C"), "bar");
+        DocxMathFraction Continue(DocxMathFraction child) =>
+            new(Row("B"), new([Row("B+").Children[0], child]), null);
+        var continued = Continue(Continue(leaf));
+        DocxEquation Equation(DocxMathFraction fraction) => Fraction() with { Content = new([fraction]) };
+        var equation = Equation(continued);
+        TestAssert.True(DocxMathLayout.TryGetRuns(equation, default, out var runs),
+            "The continued display fraction retains its authored operand rows.");
+        TestAssert.Equal("BB+BB+BC", string.Concat(runs.Select(source => source.Run.Text.Text)));
+        TestAssert.True(runs.All(source => source.ScriptLevel == 0), "The authored display operands keep their nominal size.");
+        TestAssert.True(DocxMathLayout.TryMeasure(equation, _ => resource, default, out var measured, out var reason),
+            reason ?? "Expected a complete continued fraction box.");
+        var box = TestAssert.NotNull(measured);
+        TestAssert.Equal(8, box.Glyphs.Count);
+        TestAssert.True(box.Glyphs.All(glyph => glyph.FontSize == 12d), "Every nested operand paints at the authored size.");
+        TestAssert.Equal(3, box.Rules.Count);
+        for (int i = 1; i < box.Rules.Count; i++)
+        {
+            var parent = box.Rules[i - 1];
+            var child = box.Rules[i];
+            TestAssert.True(child.Y + child.Thickness < parent.Y && child.X > parent.X &&
+                child.X + child.Width <= parent.X + parent.Width + 1e-9,
+                "Each translated rule stays inside its parent's width and occupies a distinct band below it.");
+        }
+        var graphics = new PdfGraphicsBuilder();
+        DocxMathBoxPainter.Paint(box, graphics, 20d, 70d, default);
+        TestAssert.Equal(3, graphics.ToString().Split(" re f", StringSplitOptions.None).Length - 1);
+
+        foreach (var unsupported in new[] { Equation(Continue(continued)), Equation(Continue(leaf with { TypeValue = "noBar" })),
+            Equation(Continue(leaf with { HasUnsupportedProperties = true })), equation with { Display = false } })
+        {
+            TestAssert.True(!DocxMathLayout.TryGetRuns(unsupported, default, out _) &&
+                !DocxMathLayout.TryMeasure(unsupported, _ => resource, default, out var rejected, out _) && rejected is null,
+                "Unqualified nested roles retain complete fallback without painting part of the expression.");
+        }
+        using var canceled = new CancellationTokenSource(); canceled.Cancel();
+        TestAssert.Throws<OperationCanceledException>(() => DocxMathLayout.TryGetRuns(equation, canceled.Token, out _));
+        TestAssert.Throws<OperationCanceledException>(() => DocxMathLayout.TryMeasure(equation, _ => resource, canceled.Token, out _, out _));
+    }
+
     public static void MathFontStructuredSequencesKeepExplicitRowSizeOwner()
     {
         var resource = RadicalResource(); var font = resource.Font.Font;
