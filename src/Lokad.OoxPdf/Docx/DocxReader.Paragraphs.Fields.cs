@@ -219,6 +219,9 @@ internal sealed partial class DocxReader
     private static bool IsCachedFieldDrawing(XElement element) =>
         element.Name == WordprocessingNamespace + "drawing" || element.Name == WordprocessingNamespace + "pict";
 
+    private static bool IsCachedFieldNoteReference(XElement element) =>
+        ResolveInlineReferenceKind(element) is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote;
+
     private static bool FieldHasCachedResultContent(XElement field) => field.Descendants().Any(element => IsFieldResultContent(element));
 
     private static bool ProcessComplexFieldRunChild(

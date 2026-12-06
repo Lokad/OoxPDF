@@ -61,6 +61,91 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxSplitComputedFieldKeepsNoteReferenceAfterHardBreak()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true), mode, CachedMathGeometry(mode));
+            foreach (string breakType in new[] { "page", "column" })
+            {
+                PdfPage[] control = Render(breakType, insideField: false);
+                PdfPage[] actual = Render(breakType, insideField: true);
+                AssertSamePaint(control, actual);
+
+                PdfPage notePage = actual.Single(page => page.Images.Any(image =>
+                    Regex.IsMatch(page.Content, @"/" + Regex.Escape(image.ResourceName) + @"\s+Do\b")));
+                string text = string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(notePage, usePageCoordinates: true)
+                    .SelectMany(show => show.Text).Where(ch => !char.IsWhiteSpace(ch)));
+                TestAssert.Contains("Publiccalculationnote.", text);
+                TestAssert.Contains("Endofsupportednote.", text);
+                if (breakType == "page")
+                {
+                    TestAssert.Equal(2, actual.Length);
+                    TestAssert.Equal(notePage, actual[1]);
+                }
+                int pageIndex = Array.IndexOf(actual, notePage);
+                TestAssert.True(actual.SelectMany(page => page.Annotations).Count(link =>
+                    link.Destination is { } destination && destination.PageIndex == pageIndex) >= 2,
+                    "Both the reference link and authored note bookmark link reach the painted note page.");
+            }
+
+            AssertSamePaint(Render("page", insideField: true, suppressedReference: true),
+                Render("page", insideField: true, suppressedReference: true, hiddenReference: true));
+
+            PdfPage[] Render(string breakType, bool insideField, bool suppressedReference = false, bool hiddenReference = false)
+            {
+                DocxDocument document = ReadMutation("CompositionProbes/footnote-image-math", mode, false, false, (xml, w, _) =>
+                {
+                    XElement body = xml.Root!.Element(w + "body")!;
+                    XElement run = body.Descendants(w + "footnoteReference").Single().Parent!;
+                    XElement paragraph = run.Parent!;
+                    var field = new XElement(w + "fldSimple", new XAttribute(w + "instr", "PAGE"),
+                        new XElement(w + "r", new XElement(w + "t", "907")));
+                    run.AddBeforeSelf(field);
+                    run.Element(w + "rPr")!.AddAfterSelf(new XElement(w + "br", new XAttribute(w + "type", breakType)));
+                    if (insideField)
+                    {
+                        run.Remove();
+                        field.Add(run);
+                    }
+                    if (suppressedReference)
+                    {
+                        XElement reference = run.Element(w + "footnoteReference")!;
+                        reference.Remove();
+                        run.Add(new XElement(w + "t", "908"));
+                        if (hiddenReference)
+                            run.AddAfterSelf(new XElement(w + "r", new XElement(w + "rPr", new XElement(w + "vanish")), reference));
+                    }
+                    if (breakType == "column")
+                        body.Element(w + "sectPr")!.Add(new XElement(w + "cols", new XAttribute(w + "num", 2)));
+                    paragraph.ElementsAfterSelf(w + "p").First().Add(new XElement(w + "hyperlink", new XAttribute(w + "anchor", "NoteCalculation"),
+                        new XElement(w + "r", new XElement(w + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), " Public note jump."))));
+                });
+                var counter = document.Paragraphs.SelectMany(paragraph => paragraph.FieldReferences).Single();
+                TestAssert.Equal(DocxFieldKind.Page, counter.Kind);
+                TestAssert.True(counter.UsesPlaceholder && counter.HasCachedResult, "A single live counter replaces the saved text.");
+                TestAssert.Equal(suppressedReference ? 0 : 1, document.Paragraphs.SelectMany(paragraph => paragraph.InlineReferences)
+                    .Count(reference => reference.Kind == DocxRelatedStoryKind.Footnote));
+                var pages = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+                var text = string.Concat(pages.SelectMany(page => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page)).Select(show => show.Text));
+                TestAssert.True(!text.Contains("907", StringComparison.Ordinal) && !text.Contains("908", StringComparison.Ordinal),
+                    "The saved counter text stays suppressed on both sides of the break.");
+                return pages;
+            }
+        }
+
+        static void AssertSamePaint(PdfPage[] control, PdfPage[] actual)
+        {
+            TestAssert.Equal(control.Length, actual.Length);
+            for (int i = 0; i < actual.Length; i++)
+            {
+                TestAssert.Equal(control[i].Content, actual[i].Content);
+                TestAssert.True(control[i].Annotations.SequenceEqual(actual[i].Annotations),
+                    "The note and body links retain their physical targets and click bounds.");
+            }
+        }
+    }
+
     internal static void CheckComposedRunPageBreaks()
     {
         foreach (bool withNote in new[] { false, true })

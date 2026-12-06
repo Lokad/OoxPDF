@@ -907,7 +907,7 @@ internal sealed partial class DocxReader
                         foreach (XElement child in resultRun.Elements())
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            if (ResolveInlineReferenceKind(child) is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote)
+                            if (IsCachedFieldNoteReference(child))
                             {
                                 NoteStoredContent();
                                 RetainCachedPayloadRevision(runRevision);

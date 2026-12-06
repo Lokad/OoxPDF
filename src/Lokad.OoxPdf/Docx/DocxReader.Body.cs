@@ -109,7 +109,7 @@ internal sealed partial class DocxReader
                 bool isColumnBreakOnly = hasVisibleBreak && !hasListMarker && !isPageBreakOnly &&
                     IsRunBreakOnlyParagraph(element, VisibleColumnBreak, HiddenBreak, markupMode, keepsBreakParagraph: true);
                 var parts = hasVisibleBreak && !isPageBreakOnly && !isColumnBreakOnly
-                    ? SplitParagraphAtRunBreaks(element, markupMode, VisibleBreak, HiddenBreak, cancellationToken,
+                    ? SplitParagraphAtRunBreaks(element, markupMode, VisibleBreak, HiddenBreak, styles, tableStyle: null, cancellationToken,
                         retainEmptyColumnTail: true, retainFirstLine: hasListMarker)
                     : null;
                 // A first fragment can consume the preceding paragraph mark
@@ -821,8 +821,8 @@ internal sealed partial class DocxReader
     }
 
     private static IReadOnlyList<ParagraphBreakPart> SplitParagraphAtRunBreaks(XElement paragraph, OoxPdfDocxMarkupMode markupMode,
-        Func<XElement, bool> isBreak, Func<XElement, bool> isHiddenBreak, CancellationToken cancellationToken,
-        bool retainEmptyColumnTail = false, bool retainFirstLine = false,
+        Func<XElement, bool> isBreak, Func<XElement, bool> isHiddenBreak, DocxStyleSet styles,
+        DocxTableCellStyle? tableStyle, CancellationToken cancellationToken, bool retainEmptyColumnTail = false, bool retainFirstLine = false,
         IReadOnlyList<XElement>? leadingCommentBoundaries = null)
     {
         var parts = new List<ParagraphBreakPart>();
@@ -834,6 +834,19 @@ internal sealed partial class DocxReader
         XElement? paragraphProperties = paragraph.Element(WordprocessingNamespace + "pPr");
         bool startsAfterBreak = false;
         bool hasParagraphPart = false;
+
+        bool HasRetainedNoteReference(IEnumerable<XElement> children)
+        {
+            foreach (var scope in EnumerateRevisionScopedChildren(children, markupMode, cancellationToken,
+                [WordprocessingNamespace + "r"], inlineContent: true, includeNestedFieldResults: true))
+            {
+                if (scope.Element.Elements().Any(IsCachedFieldNoteReference) &&
+                    !IsHiddenRun(scope.Element, paragraphProperties, styles, tableStyle))
+                    return true;
+            }
+
+            return false;
+        }
 
         void AddParagraphPart(bool endsBeforeBreak)
         {
@@ -875,7 +888,7 @@ internal sealed partial class DocxReader
             if (IsVisibleRunContainer(child, markupMode) && HasVisibleRunBreak(child, isBreak, markupMode))
             {
                 SplitRunBreakContainer(child, currentChildren, AddParagraphPart, parts, ref startsAfterBreak,
-                    markupMode, isBreak, isHiddenBreak, fieldProjections);
+                    markupMode, isBreak, isHiddenBreak, HasRetainedNoteReference, fieldProjections);
                 continue;
             }
 
@@ -982,6 +995,7 @@ internal sealed partial class DocxReader
         List<ParagraphBreakPart> parts,
         ref bool startsAfterBreak,
         OoxPdfDocxMarkupMode markupMode, Func<XElement, bool> isBreak, Func<XElement, bool> isHiddenBreak,
+        Func<IEnumerable<XElement>, bool> hasRetainedNoteReference,
         IReadOnlyDictionary<XElement, ComplexFieldProjection>? fieldProjections)
     {
         var containerChildren = new List<XElement>();
@@ -991,7 +1005,8 @@ internal sealed partial class DocxReader
         void AddContainerPart()
         {
             if (!ownsCounter && (containerChildren.Count == 0 ||
-                computedField is not null && !containerChildren.Any(child => child.DescendantsAndSelf().Any(IsCachedFieldDrawing))))
+                computedField is not null && !containerChildren.Any(child => child.DescendantsAndSelf().Any(IsCachedFieldDrawing)) &&
+                !hasRetainedNoteReference(containerChildren)))
             {
                 containerChildren.Clear();
                 return;
@@ -1001,8 +1016,8 @@ internal sealed partial class DocxReader
             fragment.Add(containerChildren);
             if (computedField is not null)
             {
-                // Continuations retain their cached drawings. The first frame owns the
-                // author's one instruction, including when the cache starts with a break.
+                // Continuations retain cached drawings and live note references. The first
+                // frame owns the instruction, even when the cache starts with a break.
                 fragment.AddAnnotation(new ComputedSimpleFieldFragment(computedField, ownsCounter));
                 ownsCounter = false;
             }
@@ -1023,7 +1038,7 @@ internal sealed partial class DocxReader
                 if (IsVisibleRunContainer(containerChild, markupMode) && HasVisibleRunBreak(containerChild, isBreak, markupMode))
                 {
                     SplitRunBreakContainer(containerChild, containerChildren, FlushThisContainerAndParagraph, parts, ref startsAfterBreak,
-                        markupMode, isBreak, isHiddenBreak, fieldProjections);
+                        markupMode, isBreak, isHiddenBreak, hasRetainedNoteReference, fieldProjections);
                 }
                 else
                 {
@@ -1129,9 +1144,14 @@ internal sealed partial class DocxReader
         XElement run = source.Parent!;
         XElement? properties = run.Ancestors(WordprocessingNamespace + "p").FirstOrDefault()?
             .Element(WordprocessingNamespace + "pPr");
-        return ResolveRunProperties(run.Element(WordprocessingNamespace + "rPr"),
-            ReadEffectiveParagraphStyleId(properties, styles), ReadCharacterStyleId(run), styles, tableStyle?.Run, out _).Hidden == true;
+        return IsHiddenRun(run, properties, styles, tableStyle);
     }
+
+    private static bool IsHiddenRun(XElement run, XElement? paragraphProperties, DocxStyleSet styles,
+        DocxTableCellStyle? tableStyle) =>
+        ResolveRunProperties(run.Element(WordprocessingNamespace + "rPr"),
+            ReadEffectiveParagraphStyleId(paragraphProperties, styles), ReadCharacterStyleId(run), styles, tableStyle?.Run,
+            out _).Hidden == true;
 
     private static bool IsRunBreakOnlyParagraph(XElement paragraph, Func<XElement, bool> isBreak, Func<XElement, bool> isHiddenBreak,
         OoxPdfDocxMarkupMode markupMode, bool keepsBreakParagraph = false)

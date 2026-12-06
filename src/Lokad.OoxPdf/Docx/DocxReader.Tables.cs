@@ -807,7 +807,8 @@ internal sealed partial class DocxReader
                     // Put a consumed boundary before the break, exactly as an
                     // authored inline marker in the fragment that merges.
                     foreach (ParagraphBreakPart part in SplitParagraphAtRunBreaks(child, markupMode, VisiblePageBreak,
-                        HiddenBreak, cancellationToken, retainFirstLine: hasListMarker, leadingCommentBoundaries: inlineCommentBoundaries))
+                        HiddenBreak, styles, tableCellStyle, cancellationToken, retainFirstLine: hasListMarker,
+                        leadingCommentBoundaries: inlineCommentBoundaries))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         if (part.BreakValue is not null)
