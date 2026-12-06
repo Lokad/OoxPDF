@@ -139,6 +139,65 @@ internal static class DocxNestedCellEndTests
         }
     }
 
+    public static void DocxRaisedNestedTablePreservesItsTerminalCellLineAfterPrecedingContent()
+    {
+        foreach (var geometry in Modes)
+        {
+            var raised = Read(-40);
+            var positive = Read(1);
+            TestAssert.Equal(positive.NestedBaseline, raised.NestedBaseline);
+            TestAssert.Equal(Read(1, terminalText: " ").FollowingBaseline, raised.FollowingBaseline);
+            TestAssert.True(raised.FollowingBaseline < positive.FollowingBaseline, "The retained line advances the following body.");
+            TestAssert.Equal(Read(1, preceding: false), Read(-40, preceding: false));
+            TestAssert.Equal(Read(1, centered: true), Read(-40, centered: true));
+            TestAssert.Equal(positive, Read(-40, alignment: """ w:tblpYSpec="top" """));
+
+            (double NestedBaseline, double FollowingBaseline) Read(int offset, bool preceding = true,
+                bool centered = false, string terminalText = "", string alignment = "")
+            {
+                const string Word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+                string position = $"""
+                    <w:tblpPr w:horzAnchor="margin" w:vertAnchor="text" w:tblpY="{offset}"{alignment}/>
+                    """;
+                string nested = Table(SourceParagraph("Nested label"), position);
+                string cell = (preceding ? SourceParagraph("") + SourceParagraph("") : "") + nested + SourceParagraph(terminalText);
+                string cellProperties = centered ? """<w:tcPr><w:vAlign w:val="center"/></w:tcPr>""" : "";
+                var parts = new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/document.xml"] = $"""
+                        <w:document xmlns:w="{Word}"><w:body>{Table(cell, "", cellProperties)}
+                        {SourceParagraph("Following body")}</w:body></w:document>
+                        """,
+                };
+
+                string input = TestFixtures.WriteTempPackage(".docx", parts);
+                try
+                {
+                    var mode = geometry == OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                        ? OoxPdfDocxMarkupMode.Final : OoxPdfDocxMarkupMode.AllMarkup;
+                    var document = DocxTests.ReadDocx(input, mode);
+                    var items = Engine(geometry).Create(document, new Measurer(naturalMetrics: true), default).Pages.Single().Items;
+                    var nestedLine = items.OfType<DocxTableRowLayout>().Single().Cells.Single()
+                        .NestedRows.Single().Cells.Single().TextLines.Single();
+                    return (nestedLine.BaselineY, items.OfType<DocxTextLineLayout>().Single().BaselineY);
+                }
+                finally { File.Delete(input); }
+            }
+        }
+
+        static string SourceParagraph(string text) => $"""
+            <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>
+            <w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>
+            """;
+
+        static string Table(string content, string position, string cellProperties = "") => $"""
+            <w:tbl><w:tblPr>{position}<w:tblLayout w:type="fixed"/></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{cellProperties}{content}</w:tc></w:tr></w:tbl>
+            """;
+    }
+
     private static readonly OoxPdfDocxMarkupGeometryMode[] Modes =
         [OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup];
     private static DocxLayoutEngine Engine(OoxPdfDocxMarkupGeometryMode mode) => new(mode, wordCompatiblePrintScale: 1d);

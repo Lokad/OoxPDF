@@ -528,9 +528,11 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static double? ReadSignedTwipsElement(XElement? element)
+    private static double? ReadSignedTwipsElement(XElement? element) =>
+        ReadSignedTwipsMeasure((string?)element?.Attribute(WordprocessingNamespace + "val"));
+
+    private static double? ReadSignedTwipsMeasure(string? value)
     {
-        string? value = (string?)element?.Attribute(WordprocessingNamespace + "val");
         if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int twips))
             return OoxUnits.TwipsToPoints(twips);
 

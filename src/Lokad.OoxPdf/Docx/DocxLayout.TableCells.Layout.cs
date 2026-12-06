@@ -243,7 +243,7 @@ internal sealed partial class DocxLayoutEngine
             DocxParagraph paragraph = paragraphElement.Paragraph;
             cancellationToken.ThrowIfCancellationRequested();
             bool fitText = DocxTableCellContent.FitTextAppliesTo(cell, paragraph);
-            if (DocxTableCellContent.IsTerminalNestedTableMark(bodyElements, elementIndex, cancellationToken))
+            if (DocxTableCellContent.IsTerminalNestedTableMark(cell, bodyElements, elementIndex, cancellationToken))
                 continue;
             DocxParagraphSpacingProfile spacingProfile = ResolveTableCellParagraphSpacingProfile(cell, previousParagraph,
                 paragraph, pendingSpacingAfter, paragraphSpacingScale, elementIndex == 0, elementIndex == bodyElements.Count - 1);
@@ -690,7 +690,7 @@ internal sealed partial class DocxLayoutEngine
             DocxParagraph paragraph = paragraphElement.Paragraph;
             context.CancellationToken.ThrowIfCancellationRequested();
             bool fitText = DocxTableCellContent.FitTextAppliesTo(cell, paragraph);
-            bool terminalMark = DocxTableCellContent.IsTerminalNestedTableMark(bodyElements, elementIndex, context.CancellationToken);
+            bool terminalMark = DocxTableCellContent.IsTerminalNestedTableMark(cell, bodyElements, elementIndex, context.CancellationToken);
             double paragraphCursorY = cursorY;
             int paragraphLineStart = lines.Count;
             DocxParagraphSpacingProfile spacingProfile = ResolveTableCellParagraphSpacingProfile(cell, previousParagraph,

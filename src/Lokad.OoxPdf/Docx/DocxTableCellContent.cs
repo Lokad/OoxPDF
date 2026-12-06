@@ -50,16 +50,46 @@ internal static class DocxTableCellContent
     public static DocxParagraph[] GetMetricParagraphs(IReadOnlyList<DocxBodyElement> elements, bool omitFinalMark) =>
         DocxBlockTraversal.EnumerateDirectParagraphs(omitFinalMark ? elements.Take(elements.Count - 1) : elements).ToArray();
 
-    // An empty terminal paragraph after a nested table is a cell-end source
-    // owner, not another occupied line. Ordinary characters, references and
+    // An empty terminal paragraph after a nested table usually owns only the
+    // cell end. Ordinary characters, references and
     // painted/revised content retain their paragraph frame. Bookmarks remain
     // attached to the source and can use its nonpainting layout carrier.
-    public static bool IsTerminalNestedTableMark(IReadOnlyList<DocxBodyElement> elements,
+    public static bool IsTerminalNestedTableMark(DocxTableCell cell, IReadOnlyList<DocxBodyElement> elements,
         int index, CancellationToken token)
     {
-        return index == elements.Count - 1 && index >= 1 && elements[index - 1] is DocxTableElement &&
+        return index == elements.Count - 1 && index >= 1 && elements[index - 1] is DocxTableElement nested &&
             elements[index] is DocxParagraphElement { Paragraph: var paragraph } &&
-            IsUnpaintedParagraphMark(paragraph, token);
+            IsUnpaintedParagraphMark(paragraph, token) && !RetainsMarkBelowRaisedTable(cell, elements, index, nested, paragraph, token);
+    }
+
+    private static bool RetainsMarkBelowRaisedTable(DocxTableCell cell, IReadOnlyList<DocxBodyElement> elements,
+        int index, DocxTableElement nested, DocxParagraph mark, CancellationToken token)
+    {
+        // Word keeps the last line when the text-relative table is raised above
+        // its anchor after occupied cell lines. A table first in the cell has
+        // no preceding line to rise over. Keep the existing fallback for
+        // independently aligned or otherwise complex child/cell frames.
+        if (index < 2 || cell.HideEndCellMark || cell.HasVerticalMerge || !cell.HasHorizontalTextDirection ||
+            cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top || cell.Revisions.Count != 0 ||
+            nested.Revisions.Count != 0 || !IsOrdinaryLine(mark) ||
+            nested.Table is not { IsRaisedTextRelativeFloat: true, Rows: [var row] } ||
+            row is not { Revisions.Count: 0, IsHeader: false, PageBreakBefore: false, HasHorizontalMerge: false,
+                Cells: [{ HasHorizontalTextDirection: true, HasVerticalMerge: false, Revisions.Count: 0 } child] } ||
+            GetBodyElements(child) is not [DocxParagraphElement { Paragraph: var text, Revisions.Count: 0 }] ||
+            !IsOrdinaryLine(text)) return false;
+
+        for (int i = 0; i < index - 1; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (elements[i] is not DocxParagraphElement { Paragraph: var preceding, Revisions.Count: 0 } ||
+                !IsOrdinaryLine(preceding)) return false;
+        }
+        return true;
+
+        static bool IsOrdinaryLine(DocxParagraph paragraph) =>
+            paragraph is { PageBreakBefore: false, HasStyleSeparator: false, PropertyRevision: null, Shading: null,
+                LineSpacingFactor: 1d, DrawingOwners.Count: 0, InlineReferences.Count: 0 } &&
+            DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) && DocxPlainBodyFrame.HasPlainTextContent(paragraph);
     }
 
     private static bool IsUnpaintedParagraphMark(DocxParagraph p, CancellationToken token)

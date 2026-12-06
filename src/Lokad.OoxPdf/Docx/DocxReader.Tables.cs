@@ -506,6 +506,7 @@ internal sealed partial class DocxReader
             columns = Enumerable.Repeat(72d, inferredGridColumns).ToArray();
         }
 
+        XElement? position = tableProperties?.Element(WordprocessingNamespace + "tblpPr");
         var preferredWidth = ReadPreferredWidth(tableWidth) ?? tableStyle.Table.PreferredWidth;
         var result = new DocxTable(
             tableLayout,
@@ -527,7 +528,13 @@ internal sealed partial class DocxReader
         {
             Revisions = tableRevisions,
             Alignment = alignment,
-            HasFloatingPosition = HasTablePosition(tableProperties)
+            HasFloatingPosition = HasTablePosition(tableProperties),
+            IsRaisedTextRelativeFloat = !hasJoinedFragments && tableRevisions.Count == 0 &&
+                position is { HasElements: false } && string.IsNullOrWhiteSpace(position.Value) &&
+                !position.ElementsAfterSelf(position.Name).Any() && ReadToken(position, "vertAnchor") == "text" &&
+                ReadToken(position, "horzAnchor") is (null or "text" or "margin" or "page") &&
+                position.Attribute(WordprocessingNamespace + "tblpYSpec") is null &&
+                ReadSignedTwipsMeasure(ReadToken(position, "tblpY")) is < 0d
         };
         // With no saved or preferred total width, agreeing cells can supply the grid.
         // The layout engine still applies the existing sizing and wrapping rules.

@@ -1553,7 +1553,7 @@ internal sealed partial class DocxLayoutEngine
                 // paint which requires more than a line window on the row path.
                 var blocks = DocxTableCellContent.GetBodyElements(outerCell);
                 if (blocks.Count == 0 || blocks[0] is not DocxTableElement ||
-                    blocks.Count != 1 && (blocks.Count != 2 || !DocxTableCellContent.IsTerminalNestedTableMark(blocks, 1, cancellationToken)) ||
+                    blocks.Count != 1 && (blocks.Count != 2 || !DocxTableCellContent.IsTerminalNestedTableMark(outerCell, blocks, 1, cancellationToken)) ||
                     child.CantSplit || child.IsHeader || child.RevisionCount != 0 || child.BookmarkAnchors is { Count: > 0 } ||
                     !HasAutomaticTableRowHeight(child.DeclaredHeightPoints, child.HeightRuleValue) ||
                     child.Cells is not [var cell] || !DocxMathParagraphPolicy.IsSupportedCellProperties(cell.Cell) ||
