@@ -1500,6 +1500,7 @@ internal static class PptxTextLayoutTests
                 <?xml version="1.0" encoding="UTF-8"?>
                 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
                   <p:cSld><p:spTree><p:sp>
+                    <p:nvSpPr><p:cNvPr id="2" name="Text Box"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
                     <p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="2743200" cy="228600"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
                     <p:txBody>
                       <a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0" vertOverflow="ellipsis"/><a:lstStyle/>
@@ -1566,6 +1567,7 @@ internal static class PptxTextLayoutTests
                 <?xml version="1.0" encoding="UTF-8"?>
                 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
                   <p:cSld><p:spTree><p:sp>
+                    <p:nvSpPr><p:cNvPr id="2" name="Text Box"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
                     <p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="2743200" cy="457200"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
                     <p:txBody>
                       <a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0" vertOverflow="ellipsis"/><a:lstStyle/>
@@ -1609,16 +1611,22 @@ internal static class PptxTextLayoutTests
 
     public static void PptxShortOrdinaryShapeOverflowUsesWholeLineBudget()
     {
-        PptxTextGlyphRunSnapshot[] overflow = Read("ctr", "overflow", 584200);
-        PptxTextGlyphRunSnapshot[] ellipsis = Read("ctr", "ellipsis", 584200, verifyVisiblePaint: true);
-        TestAssert.Equal("First|Second|Third|Fourth|Fifth", string.Join('|', overflow.Select(run => run.Text)));
-        TestAssert.Equal("First|Second|…", string.Join('|', ellipsis.Select(run => run.Text)));
-        TestAssert.True(ellipsis.Select(run => run.BaselineY).SequenceEqual(overflow.Take(3).Select(run => run.BaselineY)),
-            "The kept source prefix and the standalone marker use the centered source line positions.");
-        TestAssert.Equal(overflow[2].X, ellipsis[2].X);
+        foreach (string anchor in new[] { "t", "ctr", "b" })
+        {
+            PptxTextGlyphRunSnapshot[] overflow = Read(anchor, "overflow", 584200);
+            PptxTextGlyphRunSnapshot[] ellipsis = Read(anchor, "ellipsis", 584200, verifyVisiblePaint: anchor != "t");
+            TestAssert.Equal("First|Second|Third|Fourth|Fifth", string.Join('|', overflow.Select(run => run.Text)));
+            TestAssert.Equal("First|Second|…", string.Join('|', ellipsis.Select(run => run.Text)));
+            TestAssert.True(ellipsis.Select(run => run.BaselineY).SequenceEqual(overflow.Take(3).Select(run => run.BaselineY)),
+                "The source prefix and standalone marker keep their anchored line positions.");
+            TestAssert.Equal(overflow[2].X, ellipsis[2].X);
+        }
         TestAssert.Equal("First", string.Join('|', Read("t", "clip", 546100).Select(run => run.Text)));
         TestAssert.Equal("First", string.Join('|', Read("t", "clip", 548640).Select(run => run.Text)));
         TestAssert.Equal("First|Second", string.Join('|', Read("t", "clip", 558800).Select(run => run.Text)));
+        TestAssert.Equal("First|…", string.Join('|', Read("t", "ellipsis", 546100).Select(run => run.Text)));
+        TestAssert.Equal("First|…", string.Join('|', Read("t", "ellipsis", 548640).Select(run => run.Text)));
+        TestAssert.Equal("First|Second|…", string.Join('|', Read("t", "ellipsis", 558800).Select(run => run.Text)));
 
         static PptxTextGlyphRunSnapshot[] Read(string anchor, string overflow, int height, bool verifyVisiblePaint = false)
         {

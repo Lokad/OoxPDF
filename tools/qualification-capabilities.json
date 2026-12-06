@@ -522,6 +522,7 @@
   ],
   "pptx-source-text-clip-placement": [
     "=PptxVerticalClipRetainsExplicitHorizontalOverflowInkAndLinks",
+    "=PptxShortOrdinaryShapeOverflowUsesWholeLineBudget",
     "=PptxParagraphRightMarginCombinesWithBodyInset",
     "PptxOrthogonalTextClipsKeepAuthoredSourceInkAndLinks",
     "BreakRunsAgreeBetweenSceneAndSpans",

@@ -769,11 +769,14 @@ internal sealed partial class PptxRenderer
                     continue;
                 }
 
-                // A short centered frame lays out the full block. Its line budget
-                // retains the source prefix at its centered positions, including
-                // the lines above the shape, then replaces the first excess line.
                 PptxTextFrameModel model = layout.Frames[frameSpans.Key].Model;
-                if (model.BodyProperties.VerticalAnchor == TextVerticalAnchor.Middle && model.VerticalOffset < 0d &&
+                bool usesStandaloneMarker = (model.BodyProperties.VerticalAnchor == TextVerticalAnchor.Middle && model.VerticalOffset < 0d) ||
+                    (!IsTextBox(model.Shape) && !IsPlaceholder(model.Shape) &&
+                     !model.Shape.Ancestors(PresentationNamespace + "grpSp").Any());
+                // Fit a source prefix against the line budget before applying
+                // the anchor. Paint it at the already anchored positions and
+                // replace the first excess line with a standalone marker.
+                if (usesStandaloneMarker &&
                     UsesOrdinaryRectangularTextFlow(model) && model.Paragraphs.All(CanPlaceStandaloneEllipsis))
                 {
                     double lineBudgetBottom = ReadFlowFrameCursorTop(model, document) - model.TextHeight;

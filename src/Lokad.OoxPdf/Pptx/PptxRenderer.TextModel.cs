@@ -213,6 +213,10 @@ internal sealed partial class PptxRenderer
         return frames;
     }
 
+    private static bool IsTextBox(XElement shape) =>
+        OoxBoolean.IsTrue((string?)shape.Element(PresentationNamespace + "nvSpPr")?
+            .Element(PresentationNamespace + "cNvSpPr")?.Attribute("txBox"));
+
     private static async ValueTask<PptxTextFrameModel?> BuildTextFrameModelAsync(
         XElement shape,
         PptxDocument document,
@@ -246,8 +250,7 @@ internal sealed partial class PptxRenderer
         double width = OoxUnits.EmuToPoints(bounds.Value.Width);
         double height = OoxUnits.EmuToPoints(bounds.Value.Height);
         string? themeShapeAnchor = theme.ShapeTextAnchor is { } anchor && shape.Name == PresentationNamespace + "sp" &&
-            !OoxBoolean.IsTrue((string?)shape.Element(PresentationNamespace + "nvSpPr")?
-                .Element(PresentationNamespace + "cNvSpPr")?.Attribute("txBox")) ? anchor : null;
+            !IsTextBox(shape) ? anchor : null;
         PptxTextBodyProperties bodyProperties = ReadTextBodyProperties(textBody, inheritedTextBody, themeShapeAnchor);
         TextInsets insets = bodyProperties.Insets;
         PptxTextOrientation orientation = bodyProperties.Orientation;
