@@ -593,6 +593,7 @@ internal sealed partial class DocxLayoutEngine
         Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?>? paragraphRectangularPictures = null;
         bool hasSourceSectionStarts = document.FinalSectionBreak is not null && document.Settings.MirrorMargins != true;
         bool useSourceSectionStarts = hasSourceSectionStarts && !hasFloatingDrawings;
+        bool? hasOnlyUnwrappedPageRelativeBodyDrawings = null;
         int admittedContinuousSectionBreaks = 0;
         bool usesFloatingTableFlowFallback = false;
         bool hasNormalNotes = document.RelatedStories.Any(story =>
@@ -1880,6 +1881,20 @@ internal sealed partial class DocxLayoutEngine
                                     (retainsOpenPageStories || nextGeometry.PageSettings.TitlePage != true &&
                                         HasMatchingStaticFrames(page.PageSettings, nextGeometry.PageSettings,
                                             CurrentPageNumber(), pageSectionFirstPageNumber)));
+                            // The section that opened this page still owns its
+                            // static stories. Future pages use the incoming ones.
+                            if (!admitBoundary && !withoutStaticStories && !hasNormalNotes &&
+                                nextGeometry.ColumnFrames.Count == 1 && HasPageContent() &&
+                                currentItems is not [DocxTextLineLayout { Text: "" or " " }] &&
+                                document.BodyElements[elementIndex + 1] is not DocxPageBreakElement &&
+                                (nextGeometry.PageSettings.PageNumberStart is not { } start || start == CurrentPageNumber().Displayed) &&
+                                page.PageSettings.PageNumberFormat == nextGeometry.PageSettings.PageNumberFormat &&
+                                HasMatchingSectionBodyFrames(page, nextGeometry, document) &&
+                                (!hasFloatingDrawings || (hasOnlyUnwrappedPageRelativeBodyDrawings ??=
+                                    HasOnlyUnwrappedPageRelativeBodyDrawings(document, cancellationToken))))
+                            {
+                                admitBoundary = true;
+                            }
                             if (admitBoundary)
                             {
                                 boundaryType = followingType;

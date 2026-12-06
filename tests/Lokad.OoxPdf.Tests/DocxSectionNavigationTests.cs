@@ -133,6 +133,84 @@ internal static class DocxSectionNavigationTests
         }
     }
 
+    public static void DocxSharedContinuousPageKeepsFirstSectionStoriesWithAbsoluteCellBox()
+    {
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        string fixture = TestFixtures.PublicCasePath("TableGridOrigins/Containers/floating-table-ordered.docx");
+        using var archive = ZipFile.OpenRead(fixture);
+        using var xmlStream = archive.GetEntry("word/document.xml")!.Open();
+        XElement drawingRun = XDocument.Load(xmlStream).Descendants(wp + "anchor").Single().Ancestors(W + "r").First();
+
+        foreach (var mode in Modes)
+        foreach (var (type, start, wrap, sharesPage) in new[]
+        {
+            ("continuous", 1, "wrapNone", true),
+            ("continuous", 2, "wrapNone", false),
+            ("continuous", 1, "wrapSquare", false),
+            ("nextPage", 1, "wrapNone", false)
+        })
+        WithMutation("two-default", (parts, xml) =>
+        {
+            XElement body = xml.Root!.Element(W + "body")!;
+            XElement[] paragraphs = body.Elements(W + "p").ToArray();
+            XElement outgoing = paragraphs[0].Element(W + "pPr")!.Element(W + "sectPr")!;
+            XElement incoming = body.Element(W + "sectPr")!;
+            outgoing.Add(new XElement(W + "titlePg"));
+            outgoing.AddFirst(new XElement(W + "headerReference", new XAttribute(W + "type", "first"),
+                new XAttribute(R + "id", "physical-first")));
+            AddStoryPart(parts, "physical-first", "header", new XElement(W + "hdr", Paragraph("OUTGOING TITLE HEADER")));
+            AddFooter(parts, outgoing, "first", "OUTGOING TITLE FOOTER");
+            AddFooter(parts, incoming, "default", "INCOMING BODY FOOTER");
+            incoming.Element(W + "type")!.SetAttributeValue(W + "val", type);
+            incoming.Element(W + "pgMar")!.SetAttributeValue(W + "footer", 430);
+            incoming.Add(new XElement(W + "pgNumType", new XAttribute(W + "start", start)));
+
+            var run = new XElement(drawingRun);
+            var anchor = run.Descendants(wp + "anchor").Single();
+            anchor.SetAttributeValue("layoutInCell", "0");
+            SetAxis("positionH", 340);
+            SetAxis("positionV", 150);
+            anchor.Elements().Single(e => e.Name.Namespace == wp && e.Name.LocalName.StartsWith("wrap", StringComparison.Ordinal))
+                .ReplaceWith(new XElement(wp + wrap, wrap == "wrapSquare" ? new XAttribute("wrapText", "bothSides") : null));
+            anchor.Descendants(W + "txbxContent").Single().ReplaceNodes(Paragraph("ABSOLUTE CELL BOX"));
+            var owner = Paragraph("ABSOLUTE CELL OWNER");
+            owner.Add(run);
+            incoming.AddBeforeSelf(new XElement(W + "tbl",
+                new XElement(W + "tblPr", new XElement(W + "tblLayout", new XAttribute(W + "type", "fixed"))),
+                new XElement(W + "tblGrid", new XElement(W + "gridCol", new XAttribute(W + "w", 3000))),
+                new XElement(W + "tr", new XElement(W + "tc", owner))),
+                Break(), Paragraph("NATURAL INCOMING STORY"));
+
+            void SetAxis(string name, int points)
+            {
+                XElement axis = anchor.Element(wp + name)!;
+                axis.SetAttributeValue("relativeFrom", "page");
+                axis.ReplaceNodes(new XElement(wp + "posOffset", points * 12700));
+            }
+        }, path =>
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                    : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var pages = Render(path, mode, renderer);
+            TestAssert.Equal(sharesPage ? 2 : 3, pages.Length);
+            string first = Text(pages[0]);
+            string ownerPage = Text(pages[sharesPage ? 0 : 1]);
+            TestAssert.Contains("SECTION ONE", first);
+            TestAssert.Contains("OUTGOING TITLE HEADER", first);
+            TestAssert.Contains("OUTGOING TITLE FOOTER", first);
+            TestAssert.DoesNotContain("SECOND SECTION DEFAULT", first);
+            TestAssert.DoesNotContain("INCOMING BODY FOOTER", first);
+            TestAssert.Contains("SECTION TWO", ownerPage);
+            TestAssert.Contains("ABSOLUTE CELL OWNER", ownerPage);
+            DocxInlineCompositionTests.AssertSourceLabelsPaint(pages[sharesPage ? 0 : 1], mode,
+                ["ABSOLUTE CELL BOX"], "absolute continuous body cell");
+            TestAssert.Contains("NATURAL INCOMING STORY", Text(pages[^1]));
+            TestAssert.Contains("SECOND SECTION DEFAULT", Text(pages[^1]));
+            TestAssert.Contains("INCOMING BODY FOOTER", Text(pages[^1]));
+        });
+    }
+
     public static void DocxSectionNavigationSelectsFirstThenDefaultAndEvenStories()
     {
         foreach (var mode in Modes)

@@ -54,6 +54,32 @@ internal sealed partial class DocxLayoutEngine
         return -1;
     }
 
+    private static bool HasOnlyUnwrappedPageRelativeBodyDrawings(DocxDocument document, CancellationToken token)
+    {
+        foreach (var drawing in document.FloatingDrawings)
+        {
+            token.ThrowIfCancellationRequested();
+            // The body or its cell paragraph supplies the page. Absolute
+            // page offsets leave line and column admission to the body.
+            if (drawing.SourcePartName is { } part && part != document.MainPartName || drawing.Revisions.Count != 0 ||
+                drawing.IsLegacyParagraphFrame || drawing.HasLegacyPictureFrameMark ||
+                drawing.WrapKind != DocxFloatingWrapKind.None ||
+                drawing.EffectiveHorizontalRelativeFromValue != "page" ||
+                drawing.EffectiveVerticalRelativeFromValue != "page" ||
+                drawing.EffectiveHorizontalAlignValue is not null || drawing.EffectiveVerticalAlignValue is not null ||
+                (drawing.SimplePositionPoints?.X ?? ReadEmuPoints(drawing.HorizontalOffsetValue)) is null ||
+                (drawing.SimplePositionPoints?.Y ?? ReadEmuPoints(drawing.VerticalOffsetValue)) is null ||
+                ReadEmuPoints(drawing.ExtentCxValue) is not > 0d || ReadEmuPoints(drawing.ExtentCyValue) is not > 0d ||
+                drawing.Image is null && drawing.TextBoxBodyElements.Count == 0 ||
+                (drawing.LayoutBlockIndex ?? drawing.SourceBlockIndex) is not int block ||
+                (uint)block >= (uint)document.BodyElements.Count ||
+                !drawing.HasBodyParagraphOwner(document.BodyElements) &&
+                !(drawing.ParagraphOwner is not null && document.BodyElements[block] is DocxTableElement))
+                return false;
+        }
+        return true;
+    }
+
     private static bool HasMatchingSectionBodyFrames(DocxPageGeometry current, DocxPageGeometry next,
         DocxDocument document)
     {
