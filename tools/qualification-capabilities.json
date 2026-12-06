@@ -1329,6 +1329,7 @@
   ],
   "docx-picture-fit": [
     "=DocxRectangularSvgPictureBackingMatchesSameFramePaint",
+    "DocxPlainInlinePictureFitUsesWholeTwipHeight",
     "DocxPictureOnlyNotesShareAuthoredAspectRatioFitting",
     "DocxUnpositionedStaticPicturesShareBoundedFitAndOwners",
     "DocxFittingNarrowPicturesKeepAuthoredHeightInFixedRows",

@@ -60,8 +60,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   drawings marked hidden consume no paint or wrap space. Fitting child tables and
   text boxes can stay together. Eligible oversized objects can continue at
   measured boundaries. Unmeasured or overlapping fragments use layout fallbacks.
-  In eligible automatic-spacing lines, a directly raised or lowered inline
-  picture keeps its authored dimensions while the line reserves room for it.
+  Plain inline raster pictures use whole-twip heights for line fit and paint.
+  In eligible automatic-spacing lines, the line reserves space for the offset
+  of a directly raised or lowered picture.
   Exact-spacing lines and transformed pictures use their existing placement.
 - `PAGE`, `NUMPAGES` and supported note counters update. `PAGE` follows eligible
   section starts and restarts. `NUMPAGES` counts physical pages, including parity

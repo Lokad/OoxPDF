@@ -375,6 +375,8 @@ internal sealed partial class DocxReader
             clickTarget = clickRelationship.Target;
         double rotation = pictureTransform?.Attribute("rot") is null ? 0d :
             OoxXml.ReadOptionalDouble(pictureTransform, "rot", double.NaN) / 60000d;
+        bool flipHorizontal = OoxXml.ParseOptionalBool(pictureTransform, "flipH");
+        bool flipVertical = OoxXml.ParseOptionalBool(pictureTransform, "flipV");
         DocxPictureFrame? sourceFrame = pictureExtent is null ? null : new DocxPictureFrame(
             OoxXml.ReadOptionalDouble(pictureExtent, "cx", double.NaN) / 12700d,
             OoxXml.ReadOptionalDouble(pictureExtent, "cy", double.NaN) / 12700d);
@@ -386,6 +388,16 @@ internal sealed partial class DocxReader
             sourceFrame is { IsUsable: true } &&
             IsUniformPictureScale(pictureExtent, widthEmus, heightEmus);
         if (turnInlineExtent) (width, height) = (height, width);
+        // Word measures and paints a plain inline raster at its whole-twip
+        // height. Keep the integer unit conversion ahead of line admission.
+        const long emusPerTwip = 635;
+        if (heightEmus > emusPerTwip && heightEmus % emusPerTwip != 0 &&
+            drawing.Name == WordprocessingDrawingNamespace + "inline" && picture is not null && backingBlip is null &&
+            rotation % 360d == 0d && !flipHorizontal && !flipVertical && crop.IsEmpty && fillRect.IsEmpty &&
+            imagePart is { Bytes.Length: > 0, ContentType: var contentType } &&
+            (OoxImageDecoder.IsPngContentType(contentType) || OoxImageDecoder.IsJpegContentType(contentType) ||
+                OoxImageDecoder.IsBmpContentType(contentType)))
+            height = OoxUnits.TwipsToPoints(heightEmus / emusPerTwip);
         return Create(imagePart) with
         {
             BackingFill = ReadRectangularDrawingBacking(picture?.Element(PictureNamespace + "spPr"), themeColors),
@@ -397,8 +409,7 @@ internal sealed partial class DocxReader
             part?.Name ?? (relationships.TryGetValue(previewId, out var relationship) ? relationship.ResolvedTarget : null))
         {
             Revisions = RevisionList(revision), Crop = crop, Fill = fillRect, ClickTarget = clickTarget, Opacity = opacity,
-            FlipHorizontal = OoxXml.ParseOptionalBool(pictureTransform, "flipH"),
-            FlipVertical = OoxXml.ParseOptionalBool(pictureTransform, "flipV"),
+            FlipHorizontal = flipHorizontal, FlipVertical = flipVertical,
             RotationDegrees = double.IsFinite(rotation) ? rotation % 360d : rotation,
             PictureFrame = sourceFrame, UsesTransposedInlineExtent = turnInlineExtent
         };

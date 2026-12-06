@@ -62,6 +62,48 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxPlainInlinePictureFitUsesWholeTwipHeight()
+    {
+        foreach (var (extent, height, imagePage) in new[]
+        {
+            (5_080_000, 400d, 1),
+            (5_080_634, 400d, 1),
+            (5_080_635, 400.05d, 2)
+        })
+        {
+            var mode = OoxPdfDocxMarkupMode.Final;
+            var source = ReadMutation("docx-picture-rotated-raster", mode, false, false, (xml, w, _) =>
+            {
+                XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+                XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+                var paragraph = xml.Descendants(w + "p").Single();
+                var runs = paragraph.Elements(w + "r").ToArray();
+                var drawing = runs[1].Element(w + "drawing")!;
+                drawing.Descendants(a + "xfrm").Single().Attribute("rot")!.Remove();
+                foreach (var size in drawing.Descendants().Where(node => node.Name == a + "ext" || node.Name == wp + "extent"))
+                    size.SetAttributeValue("cy", extent);
+                // Put the label on a fixed-height line so the remaining capacity
+                // can be set independently of the resolved face.
+                paragraph.AddBeforeSelf(new XElement(w + "p", LineSpacing(320, "exact"), new XElement(runs[0])));
+                paragraph.ReplaceNodes(LineSpacing(240, "auto"), runs[1]);
+                xml.Descendants(w + "pgMar").Single().Attribute(w + "bottom")?.Remove();
+
+                XElement LineSpacing(int line, string rule) => new(w + "pPr", new XElement(w + "spacing",
+                    new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
+                    new XAttribute(w + "line", line), new XAttribute(w + "lineRule", rule)));
+            });
+            double bottom = source.PageHeightPoints - source.MarginTopPoints - 16d - 400.025d;
+            source = source with { MarginBottomPoints = bottom };
+            var pages = PictureRunBoundaryRenderer(mode, mathFont: false).RenderPagesAsync(source, null, default)
+                .ToBlockingEnumerable().ToArray();
+            var withImage = pages.Single(page => page.Images.Count != 0);
+            TestAssert.True(Array.IndexOf(pages, withImage) + 1 == imagePage,
+                $"The {extent} EMU picture belongs to page {imagePage}.");
+            TestAssert.True(Math.Abs(ReadPictureRangeFrame(withImage).Height - height) < .001d,
+                $"The {extent} EMU picture uses {height}pt for paint and page fit.");
+        }
+    }
+
     private static DocxDocument ReadTerminalPicture(string container, OoxPdfDocxMarkupMode mode,
         int width, bool trailingSpace, bool merge, int pictures = 1, int prefixLength = 100) => ReadMutation("docx-picture-rotated-raster", mode, false, false,
         (xml, w, _) =>
