@@ -87,6 +87,62 @@ internal static class DocxSectionNavigationTests
         });
     }
 
+
+    public static void DocxStackedContinuousSectionMarksStopAtPhysicalPageBottom()
+    {
+        const string firstLabel = "START BODY", finalLabel = "END BODY", visibleLabel = "VISIBLE CARRIER";
+        var section = XElement.Parse($"""
+            <w:sectPr xmlns:w="{W}"><w:type w:val="continuous"/><w:pgSz w:w="12240" w:h="15840"/>
+              <w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440" w:header="720" w:footer="720" w:gutter="0"/>
+            </w:sectPr>
+            """);
+        foreach (var mode in Modes)
+        {
+            foreach (int count in new[] { 50, 100, 200 })
+            {
+                PdfPage[] pages = RenderMarks(count, continuous: true);
+                TestAssert.Equal(2, pages.Length);
+                var start = PortableRenderingTests.ReadPaintedSourceLabel(pages[0], firstLabel);
+                var end = PortableRenderingTests.ReadPaintedSourceLabel(pages[1], finalLabel);
+                TestAssert.Equal(start[0].Origin.Y, end[0].Origin.Y);
+                TestAssert.DoesNotContain(finalLabel, Text(pages[0]));
+            }
+
+            // Ordinary empty paragraphs can fill later pages. Visible section
+            // carriers preserve each authored paragraph and its flow.
+            PdfPage[] empty = RenderMarks(200, continuous: false);
+            TestAssert.True(empty.Length > 2, "Ordinary empty paragraphs continue on later pages.");
+            PortableRenderingTests.ReadPaintedSourceLabel(empty[^1], finalLabel);
+            PdfPage[] visible = RenderMarks(100, continuous: true, visibleLabel);
+            PdfPage[] ordinary = RenderMarks(100, continuous: false, visibleLabel);
+            TestAssert.Equal(ordinary.Length, visible.Length);
+            TestAssert.Equal(100, visible.Sum(page => Text(page).Split(visibleLabel, StringSplitOptions.None).Length - 1));
+            TestAssert.True(visible.Select(page => page.Content).SequenceEqual(ordinary.Select(page => page.Content)),
+                "Visible continuous carriers preserve the same page paint as ordinary paragraphs.");
+
+            PdfPage[] RenderMarks(int count, bool continuous, string? text = null)
+            {
+                PdfPage[] pages = [];
+                WithMutation("two-default", (parts, xml) =>
+                {
+                    parts["word/styles.xml"] = Encoding.UTF8.GetBytes($"""
+                        <w:styles xmlns:w="{W}"><w:docDefaults><w:pPrDefault><w:pPr>
+                          <w:spacing w:before="0" w:after="0" w:line="260" w:lineRule="exact"/>
+                        </w:pPr></w:pPrDefault></w:docDefaults></w:styles>
+                        """);
+                    XElement body = xml.Root!.Element(W + "body")!;
+                    var mark = text is null ? new XElement(W + "p") : Paragraph(text);
+                    if (continuous) mark.AddFirst(new XElement(W + "pPr", new XElement(section)));
+                    body.ReplaceNodes(Paragraph(firstLabel), Enumerable.Range(0, count).Select(_ => new XElement(mark)),
+                        Paragraph(finalLabel), new XElement(section));
+                }, path => pages = Render(path, mode, new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                    mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                        OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)));
+                return pages;
+            }
+        }
+    }
+
     public static void DocxContinuousSectionKeepsInheritedStaticStoriesOnOnePage()
     {
         foreach (var mode in Modes)

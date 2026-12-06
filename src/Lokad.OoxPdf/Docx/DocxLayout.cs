@@ -1671,6 +1671,29 @@ internal sealed partial class DocxLayoutEngine
                     is null or DocxSectionBreakType.NextPage;
         }
 
+        bool CanSaturateStackedContinuousSectionCarrier(DocxParagraph paragraph, int paragraphIndex, double lineHeight)
+        {
+            if (!HasCurrentColumnContent() || paragraphIndex < 2 || paragraphIndex + 1 >= document.BodyElements.Count ||
+                document.BodyElements[paragraphIndex - 1] is not DocxSectionBreakElement
+                    { HasBareParagraphMark: true, TypeValue: DocxSectionBreakType.Continuous } ||
+                document.BodyElements[paragraphIndex + 1] is not DocxSectionBreakElement
+                    { HasBareParagraphMark: true, TypeValue: DocxSectionBreakType.Continuous } section ||
+                paragraph is not { ListLabel: null, Shading: null, PageBreakBefore: false, HasStyleSeparator: false,
+                    Revisions.Count: 0, PropertyRevision: null, HasDeletedParagraphMark: false, BookmarkAnchors.Count: 0,
+                    CommentRanges.Count: 0, InlineReferences.Count: 0, DrawingOwners.Count: 0 } ||
+                paragraph.EffectiveProperties.KeepRules is { KeepLines: true } or { KeepNext: true } ||
+                cursorY - lineHeight >= CurrentParagraphFrameBottom() || ResolveBodyWrapBands() is not null ||
+                ResolveFollowingSectionSettings(paragraphIndex + 1) is not { } following ||
+                DocxSectionBreakTypeExtensions.FromValue(following.SectionProperties.BreakTypeValue) != DocxSectionBreakType.Continuous)
+                return false;
+
+            DocxPageGeometry incoming = ResolveSectionGeometry(document, following, reserveMarkupMargin,
+                retuneReserveToPrintScale, reservePrintScale, pages.Count + 1);
+            return incoming.PageSettings.PageNumberStart is null &&
+                incoming.PageSettings.PageNumberFormat == page.PageSettings.PageNumberFormat &&
+                HasCompleteContinuousBodyFrame(section, following, incoming);
+        }
+
         bool HasCurrentSectionFootnoteMarkers(int sectionEndIndex)
         {
             if (inFlightNotes.Count == 0 || FootnoteRemainderTotal() + FootnoteSeparatorGapPoints > cursorY - page.MarginBottom)
@@ -2226,6 +2249,14 @@ internal sealed partial class DocxLayoutEngine
                 ResolveBodyWrapCursor(cursorY, lineHeight) - lineHeight < CurrentParagraphFrameBottom(spacingProfile.ParagraphAfterSpacing))
             {
                 cursorY = paragraphTop;
+                continue;
+            }
+            // Bare continuous-section marks use the space left on this page.
+            // Once it is full, keep processing their section events. The next
+            // real paragraph owns the turn to a fresh page.
+            if (CanSaturateStackedContinuousSectionCarrier(paragraph, elementIndex, lineHeight))
+            {
+                cursorY = CurrentParagraphFrameBottom();
                 continue;
             }
             bool startsKeepChain = elementIndex > keepChainEndIndex;

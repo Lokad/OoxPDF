@@ -1583,6 +1583,7 @@
   ],
   "docx-section-start-ownership": [
     "=DocxContinuousSectionKeepsInheritedStaticStoriesOnOnePage",
+    "=DocxStackedContinuousSectionMarksStopAtPhysicalPageBottom",
     "=DocxSharedContinuousPageKeepsFirstSectionStoriesWithAbsoluteCellBox",
     "=DocxContinuousSectionKeepsTheIncomingTitlePage",
     "=DocxLaterPagePictureKeepsEarlierNextColumnOwnership",
