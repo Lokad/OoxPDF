@@ -158,6 +158,57 @@ internal static partial class PptxTextHyperlinksTests
         }
     }
 
+    public static void PptxVerticalAnchorCenterMovesThePaintedBlockAndItsLink()
+    {
+        const string shortLabel = "I";
+        const string longLabel = "Wwwwwwwwww";
+        foreach (var (orientation, direction) in new[] { ("vert", -1d), ("vert270", 1d) })
+        {
+            PdfPage absent = Render(orientation, "");
+            PdfPage disabled = Render(orientation, "anchorCtr='0'");
+            PdfPage centered = Render(orientation, "anchorCtr='1'");
+            TestAssert.Equal(absent.Content, disabled.Content);
+            double? shift = null;
+            foreach (string label in new[] { shortLabel, longLabel })
+            {
+                var before = PortableRenderingTests.ReadPaintedSourceLabel(absent, label);
+                var after = PortableRenderingTests.ReadPaintedSourceLabel(centered, label);
+                TestAssert.Equal(label.Length, before.Count);
+                TestAssert.Equal(label.Length, after.Count);
+                shift ??= after[0].Origin.Y - before[0].Origin.Y;
+                TestAssert.True(before.Zip(after).All(pair => Math.Abs(pair.Second.Origin.Y - pair.First.Origin.Y - shift.Value) < .002d &&
+                    Math.Abs(pair.Second.Origin.X - pair.First.Origin.X) < .002d),
+                    "The visible glyphs move together along the writing axis.");
+            }
+            TestAssert.True(shift.GetValueOrDefault() * direction > 20d, "Both writing directions center the whole block.");
+            PdfLinkAnnotation original = absent.Annotations.Single();
+            PdfLinkAnnotation moved = centered.Annotations.Single();
+            TestAssert.Equal(original.Uri, moved.Uri);
+            TestAssert.True(Math.Abs(moved.X - original.X) < .002d &&
+                Math.Abs(moved.Y - original.Y - shift.GetValueOrDefault()) < .002d,
+                "The run link follows the same translation as its ink.");
+        }
+
+        static PdfPage Render(string orientation, string center)
+        {
+            var parts = RunLinkPackageParts("""
+                <a:p><a:r><a:rPr sz="1800"><a:hlinkClick r:id="rIdLink"/></a:rPr><a:t>I</a:t></a:r></a:p>
+                <a:p><a:r><a:rPr sz="1800"/><a:t>Wwwwwwwwww</a:t></a:r></a:p>
+                """,
+                """<Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/centered-vertical" TargetMode="External"/>""",
+                $"""<a:bodyPr vert="{orientation}" {center} lIns="0" rIns="0" tIns="0" bIns="0"/>""");
+            const string slidePart = "ppt/slides/slide1.xml";
+            XDocument slide = XDocument.Parse(parts[slidePart]);
+            XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+            XElement bounds = slide.Descendants(a + "ext").Single();
+            bounds.SetAttributeValue("cx", 2794000);
+            bounds.SetAttributeValue("cy", 2794000);
+            parts[slidePart] = slide.ToString();
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
+        }
+    }
+
     private static PdfPage RenderCroppedRunLink(double left, bool clips, string transformAttributes, bool missing,
         string text = "LONG-LINK", bool clipVertically = false, string? horizontalOverflow = null)
     {

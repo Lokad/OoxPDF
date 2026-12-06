@@ -658,9 +658,11 @@ internal sealed partial class PptxRenderer
         return segments.Any(static segment => segment.Draw && segment.Kind == PptxTextFlowSegmentKind.Text && segment.Text.Length != 0);
     }
 
-    private static bool UsesOrdinaryRectangularTextFlow(PptxTextFrameModel frame) =>
-        frame is { TableRowIndex: null, ColumnCount: 1, Orientation: PptxTextOrientation.Horizontal, TextRotationDegrees: 0d,
-            Bounds: { RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false } } &&
+    private static bool UsesOrdinaryRectangularTextFlow(PptxTextFrameModel frame, bool allowVertical = false) =>
+        frame is { TableRowIndex: null, ColumnCount: 1, Bounds: { RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false } } &&
+        (frame.Orientation == PptxTextOrientation.Horizontal ||
+            allowVertical && frame.Orientation is PptxTextOrientation.Vertical or PptxTextOrientation.Vertical270) &&
+        frame.TextRotationDegrees == TextOrientationRotationDegrees(frame.Orientation) &&
         (HasAbsentAutofit(frame.BodyProperties) || HasNoAutoFit(frame.BodyProperties)) &&
         (string?)frame.Shape.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst") == "rect";
 
