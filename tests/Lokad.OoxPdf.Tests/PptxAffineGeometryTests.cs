@@ -69,6 +69,29 @@ internal static class PptxAffineGeometryTests
         AssertFrame(new PdfRectangle(321, 266, 30, 240), nestedGroup.Annotations.Single());
     }
 
+    public static void PptxDirectGroupShapePaintAndLinkFollowAngleBandBoundaries()
+    {
+        foreach (var (angle, swap) in new (double, bool)[]
+        {
+            (44.999, false), (45, true), (134.999, true), (135, false),
+            (224.999, false), (225, true), (314.999, true), (315, false)
+        })
+        {
+            PdfPage grouped = RenderLinkPage(ScaleAffineLinkChildren(AffineLinkRectangle(angle, false, 90, 85, 120, 30)));
+            PdfPage flat = RenderLinkPage(swap
+                ? AffineLinkRectangle(angle, false, 276, 124, 120, 60)
+                : AffineLinkRectangle(angle, false, 216, 139, 240, 30));
+
+            // The authored group changes size in the leaf's own axes without moving the mapped center.
+            double radians = angle * Math.PI / 180d;
+            double width = (swap ? 120 : 240) * Math.Abs(Math.Cos(radians)) + (swap ? 60 : 30) * Math.Abs(Math.Sin(radians));
+            double height = (swap ? 120 : 240) * Math.Abs(Math.Sin(radians)) + (swap ? 60 : 30) * Math.Abs(Math.Cos(radians));
+            TestAssert.Contains("1 0 0 rg", flat.Content);
+            TestAssert.Equal(flat.Content, grouped.Content);
+            AssertFrame(new PdfRectangle(336 - width / 2d, 386 - height / 2d, width, height), grouped.Annotations.Single());
+        }
+    }
+
     public static void PptxReflectedGroupPaintMatchesFlattenedTriangle()
     {
         // The 90-degree outer turn takes the reflected leaf center around (216,174).
@@ -195,13 +218,13 @@ internal static class PptxAffineGeometryTests
         return RenderLinkPage(grouped ? ScaleAffineLinkChildren(shape) : shape);
     }
 
-    private static string AffineLinkRectangle(int angle, bool flip, int x, int y, int width, int height,
+    private static string AffineLinkRectangle(double angle, bool flip, int x, int y, int width, int height,
         int id = 2, string color = "FF0000", bool linked = true, string body = "")
     {
         string click = linked ? """<a:hlinkClick r:id="link"/>""" : "";
         return $$"""
             <p:sp><p:nvSpPr><p:cNvPr id="{{id}}" name="Frame">{{click}}</p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-              <p:spPr><a:xfrm rot="{{angle * 60000}}" flipH="{{(flip ? "1" : "0")}}"><a:off x="{{x * 12700}}" y="{{y * 12700}}"/><a:ext cx="{{width * 12700}}" cy="{{height * 12700}}"/></a:xfrm>
+              <p:spPr><a:xfrm rot="{{(long)Math.Round(angle * 60000d)}}" flipH="{{(flip ? "1" : "0")}}"><a:off x="{{x * 12700}}" y="{{y * 12700}}"/><a:ext cx="{{width * 12700}}" cy="{{height * 12700}}"/></a:xfrm>
               <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="{{color}}"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr>{{body}}</p:sp>
             """;
     }

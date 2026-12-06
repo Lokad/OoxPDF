@@ -39,7 +39,7 @@ internal sealed partial class PptxRenderer
             } &&
             !IsStraightVectorLinePreset(shape.Preset) &&
             shape.Preset is not ("curvedConnector2" or "curvedConnector3") &&
-            bounds.RotationDegrees % 180d is 90d or -90d &&
+            NormalizeRotationDegrees(bounds.RotationDegrees) % 180d is >= 45d and < 135d &&
             bounds is { Width: > 0, Height: > 0, FlipHorizontal: false, FlipVertical: false } &&
             transform is { ScaleX: > 0d, ScaleY: > 0d, FlipHorizontal: false, FlipVertical: false } &&
             transform.ScaleX != transform.ScaleY &&

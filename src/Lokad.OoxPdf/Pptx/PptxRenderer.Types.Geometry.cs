@@ -71,7 +71,7 @@ internal sealed partial class PptxRenderer
                     long y = FlipVertical
                         ? OffsetY + Height - localY - height
                         : OffsetY + localY;
-                    // A quarter-turned vector leaf uses the parent scales in its turned axes.
+                    // Vectors in the vertical angle bands use the parent scales in their turned axes.
                     // Keep the center mapped from the authored frame in the parent's original axes.
                     long mappedWidth = swapScaleAxes ? ToEmu(bounds.Width * ScaleY, "width") : width;
                     long mappedHeight = swapScaleAxes ? ToEmu(bounds.Height * ScaleX, "height") : height;

@@ -382,6 +382,7 @@
     "PptxInheritanceLayoutPermissionReachesGroupsLinksAndDiagnostics",
     "PptxNodeHyperlinkBoundsFollowLeafPaintTransforms",
     "PptxNodeHyperlinkBoundsComposeGroupScaleAndLeafRotation",
+    "PptxDirectGroupShapePaintAndLinkFollowAngleBandBoundaries",
     "PptxShapeExternalHyperlinkEmitsUriAnnotation",
     "PptxGroupedShapeHyperlinkUsesTransformedBounds",
     "PptxShapeHyperlinkMissingRelationshipEmitsDiagnostic",
