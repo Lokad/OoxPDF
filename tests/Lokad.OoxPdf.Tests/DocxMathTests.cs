@@ -334,9 +334,15 @@ internal static partial class DocxMathTests
             "An orphan function-name role retains its source instead of becoming an ordinary renderable row.");
         var row = Parse(XElement.Parse($"<m:oMath xmlns:m='{MathNamespace}'><m:func><m:fName><m:limLow><m:e><m:r><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>n</m:t></m:r></m:lim></m:limLow></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func></m:oMath>"));
         var function = (DocxMathFunction)row.Children.Single();
-        TestAssert.True(function.Name.Children.Single() is DocxMathUnsupported { ElementName: "limLow", Children.Count: 0 } unknown &&
-            unknown.NamespaceName == MathNamespace.NamespaceName, "Unqualified function-name structures remain unsupported leaves.");
+        var limit = (DocxMathLimit)function.Name.Children.Single();
+        TestAssert.True(!limit.Upper && !limit.HasUnsupportedProperties, "The lower limit keeps its function-name role.");
+        TestAssert.Equal("lim", RowText(limit.Base));
+        TestAssert.Equal("n", RowText(limit.Label));
         TestAssert.Equal("x", RowText(function.Argument));
+
+        var unknownName = Parse(XElement.Parse($"<m:oMath xmlns:m='{MathNamespace}'><m:func><m:fName><m:other/></m:fName><m:e/></m:func></m:oMath>"));
+        TestAssert.True(((DocxMathFunction)unknownName.Children.Single()).Name.Children.Single() is DocxMathUnsupported { ElementName: "other" },
+            "An unqualified function-name structure remains unsupported.");
     }
 
     public static void DocxMathFunctionDeepTraversalAndCancellationRemainIterative()

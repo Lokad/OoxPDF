@@ -125,6 +125,13 @@ internal static partial class DocxMathLayout
         {
             if (!AddRadicalRows(radical, nestedRadicalDepth, startingLevel)) { runs = []; return false; }
         }
+        else if (GetLimit(equation) is { } limit)
+        {
+            if (startingLevel != 0 || !DocxMathArgumentMetrics.TryGetScriptLevel(limit.Label, out int level) ||
+                !AddRow(limit.Base, 0, false) || !AddRow(limit.Label, level, true))
+            { runs = []; return false; }
+            controlOwner = limit;
+        }
         else if (GetSupportedBorderBox(GetSingleSupportedChild(equation)) is { } border)
         {
             if (startingLevel != 0 || !IsLiteralOrSimpleRightScriptRow(border.Base, token) ||
@@ -316,6 +323,9 @@ internal static partial class DocxMathLayout
         if (GetRadical(equation) is { } radical)
             return TryMeasureRadical(equation, radical, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics,
                 assemblyStorage, startingLevel: startingLevel);
+        if (GetLimit(equation) is { } limit)
+            return TryMeasureLimit(equation, limit, resolveFont, token, out box, out fallback, resolveControlFont,
+                resolveControlMetrics, startingLevel);
         if (GetSupportedBorderBox(GetSingleSupportedChild(equation)) is { } border)
             return TryMeasureBorderBox(equation, border, resolveFont, token, out box, out fallback, resolveControlFont,
                 resolveControlMetrics, assemblyStorage);

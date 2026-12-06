@@ -12691,6 +12691,7 @@
     "DocxNativeAuthoredRoot"
   ],
   "docx-explicit-math-controls": [
+    "=DocxNativeLiteralLimitsKeepCompleteFunctionRowAndOwnedTiers",
     "DocxInlineCompositionControlRevisions",
     "PortableRenderingControlRevisions",
     "DocxInlineCompositionStructuralFragments",

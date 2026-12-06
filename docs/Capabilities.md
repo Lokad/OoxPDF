@@ -35,6 +35,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   Custom border sides, strikes and zeroed phantom dimensions retain fallback.
 - Math runs with a default style support Latin letters in script, Fraktur,
   double-struck, sans-serif and monospace when the math font has the glyphs.
+  Display equations can center literal upper and lower limits, including a
+  lower limit attached to a function name. Placement uses font math metrics.
 - `DOCX_CLIPPED_BODY_TABLE_ROW` reports text placed below the page in an
   unsplit body row. It also reports fully lost embedded text glyphs and
   ordinary inline raster pictures past a horizontal page edge in complete,

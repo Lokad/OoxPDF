@@ -73,7 +73,9 @@ internal static partial class DocxMathParser
                 continue;
             }
 
-            bool mathRow = IsRow(name) && (name == "oMath" || !IsSourceContainer(element.Parent)) &&
+            bool limitArgument = element.Name == MathNamespace + "lim" && element.Parent?.Name.Namespace == MathNamespace &&
+                element.Parent.Name.LocalName is "limLow" or "limUpp";
+            bool mathRow = limitArgument || IsRow(name) && (name == "oMath" || !IsSourceContainer(element.Parent)) &&
                 (name != "deg" || element.Parent?.Name == MathNamespace + "rad") &&
                 (name != "fName" || element.Parent?.Name == MathNamespace + "func");
             if (!item.Expanded)
@@ -144,6 +146,11 @@ internal static partial class DocxMathParser
                 HasOnlyRoles(element, "fName", "e"))
             {
                 node = ReadFunction(element, functionName, argument, readRun, cancellationToken);
+            }
+            else if (name is "limLow" or "limUpp" && Role(element, "e") is { } limitBase &&
+                Role(element, "lim") is { } limitLabel && HasOnlyRoles(element, "e", "lim"))
+            {
+                node = ReadLimit(element, limitBase, limitLabel, readRun, cancellationToken);
             }
             else if (name == "nary" && Role(element, "e") is { } body && Role(element, "sub") is { } lower &&
                 Role(element, "sup") is { } upper && HasOnlyRoles(element, "sub", "sup", "e"))
@@ -376,7 +383,7 @@ internal static partial class DocxMathParser
     private static bool IsSourceContainer(XElement? element) =>
         element is not null && (IsMathStoredContentContainer(element) || element.Name == WordprocessingNamespace + "hyperlink");
     private static bool IsContainer(XName name) => IsMathRow(name) || IsMathControl(name) ||
-        name.Namespace == MathNamespace && name.LocalName is "mr" or "borderBox";
+        name.Namespace == MathNamespace && name.LocalName is "mr" or "borderBox" or "lim" or "limLow" or "limUpp";
     private static bool IsProperty(XElement element) => element.Name.Namespace == MathNamespace && element.Name.LocalName.EndsWith("Pr", StringComparison.Ordinal);
     internal static bool IsNonPrintingSourceMarker(XElement element) =>
         DocxSourceXml.IsNonPrintingMarker(element) ||

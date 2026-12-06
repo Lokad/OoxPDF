@@ -9,6 +9,61 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxNativeMathTests
 {
+    public static void DocxNativeLiteralLimitsKeepCompleteFunctionRowAndOwnedTiers()
+    {
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true),
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        foreach (string control in new[] { "literal", "structured-delimiter", "structured-label" })
+        {
+            var source = DocxInlineCompositionTests.ReadMutation("docx-omml-fraction-after", OoxPdfDocxMarkupMode.Final, false, false,
+                (xml, _, m) =>
+                {
+                    XElement Run(string text, bool upright = false) => new(m + "r",
+                        upright ? new XElement(m + "rPr", new XElement(m + "sty", new XAttribute(m + "val", "p"))) : null,
+                        new XElement(m + "t", text));
+                    XElement Limit(string tag, XElement basis, XElement label) =>
+                        new(m + tag, new XElement(m + "e", basis), new XElement(m + "lim", label));
+                    XElement Delimiter(params XElement[] content) => new(m + "d", new XElement(m + "e", content));
+                    XElement Function(XElement name, params XElement[] argument) =>
+                        new(m + "func", new XElement(m + "fName", name), new XElement(m + "e", argument));
+                    XElement Script(string role, XElement basis, XElement label) =>
+                        new(m + (role == "sup" ? "sSup" : "sSub"), new XElement(m + "e", basis), new XElement(m + role, label));
+
+                    XElement math = xml.Descendants(m + "oMath").Single();
+                    var argument = control == "structured-delimiter"
+                        ? new[] { Script("sup", Delimiter(Run("1+"), new XElement(math.Element(m + "f")!)), Run("n")) }
+                        : new[] { Run("f"), Delimiter(Run("x")) };
+                    XElement label = control == "structured-label" ? Script("sub", Run("x"), Run("i")) : Run("x∈S");
+                    math.ReplaceNodes(Function(Limit("limLow", Run("max", upright: true), label), argument), Run(" "),
+                        Limit("limUpp", Run("A"), Run("def")), Run(" "), Function(Run("log", upright: true), Script("sub", Run("b"), Run("x"))));
+                });
+            var equation = source.Paragraphs.SelectMany(p => p.Equations).Single();
+            TestAssert.Equal(control == "literal", DocxMathLayout.TryGetRuns(equation, default, out var runs));
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var page = renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single();
+            var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: true,
+                fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
+                .Where(g => !string.IsNullOrWhiteSpace(g.Text)).ToArray();
+            if (control != "literal")
+            {
+                TestAssert.Equal(0, shows.Length);
+                TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_UNSUPPORTED_EQUATION"),
+                    "Structured limit labels and superscripts over a structured delimiter retain complete fallback.");
+                continue;
+            }
+            TestAssert.Equal("0,1,0,0,0,0,1,0,0,0,1", string.Join(',', runs.Select(run => run.ScriptLevel)));
+            TestAssert.Equal("maxx∈Sf(x)Adeflogbx", string.Concat(shows.Select(g => g.Text)).Normalize(NormalizationForm.FormKC));
+            TestAssert.True(shows[3].Y < shows[0].Y && shows[11].Y > shows[10].Y &&
+                shows[3].Size < shows[0].Size && shows[11].Size < shows[10].Size,
+                "The reduced lower and upper labels paint on opposite sides of the common baseline.");
+            TestAssert.True(shows[3].X > shows[0].X && shows[5].X < shows[6].X &&
+                shows[11].X < shows[10].X && shows[13].X > shows[10].X,
+                "The lower label sits beneath its wider name and the upper label straddles its narrower base.");
+            TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_EQUATION") &&
+                diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"), "The complete authored display paints.");
+        }
+    }
+
     public static void DocxNativeAlignedStaticFramesRetainOfficeBodyAndFooterSlots()
     {
         RequireMathFont();

@@ -16,13 +16,16 @@ internal static partial class DocxMathLayout
         out IReadOnlyList<DocxMathRunSource> runs)
     {
         runs = [];
-        if (!DocxMathRowLayout.TryGetRenderCodePoints(function.Name, token, out _, out _)) { return false; }
+        DocxEquation name = equation with { Content = function.Name };
+        bool hasLowerLimit = GetLimit(name) is { Upper: false };
+        if (!hasLowerLimit &&
+            !DocxMathRowLayout.TryGetRenderCodePoints(function.Name, token, out _, out _)) return false;
         DocxEquation argument = equation with { Content = function.Argument };
         // Validate the bounded argument role before delegating discovery, so a
         // nested function cannot recursively expand arbitrary authored depth.
-        if (GetDelimiter(argument) is null && !HasStructuredBoxArgument(argument, token) &&
+        if (GetDelimiter(argument) is null && !HasStructuredBoxArgument(argument, token, allowLiteralDelimiters: hasLowerLimit) &&
             !DocxMathRowLayout.TryGetRenderCodePoints(function.Argument, token, out _, out _)) { return false; }
-        if (!TryGetRuns(equation with { Content = function.Name }, token, out var nameRuns) ||
+        if (!TryGetRuns(name, token, out var nameRuns) ||
             !TryGetRuns(argument, token, out var argumentRuns)) { return false; }
         var result = new List<DocxMathRunSource>(nameRuns.Count + argumentRuns.Count);
         result.AddRange(nameRuns); result.AddRange(argumentRuns);
@@ -50,14 +53,21 @@ internal static partial class DocxMathLayout
         double size = rowControlSize ?? function.ControlText?.FontSize ?? equation.ParentFontSize ?? sources[0].Run.Text.FontSize;
         if (!double.IsFinite(size) || size <= 0d)
         { fallback = "InvalidMathFunctionSize"; return false; }
-        if (!TryMeasureLiteralArgument(function.Name, resolveFont, font, size, 0, token,
-            out var name, out fallback, out _, exportFontSize: true) || name is null)
+        DocxEquation nameEquation = equation with { Content = function.Name };
+        bool hasLowerLimit = GetLimit(nameEquation) is { Upper: false };
+        bool nameMeasured = hasLowerLimit
+            ? TryMeasure(nameEquation, resolveFont, token, out var name, out fallback, font, resolveControlFont,
+                resolveControlMetrics, assemblyStorage: assemblyStorage)
+            : TryMeasureLiteralArgument(function.Name, resolveFont, font, size, 0, token,
+                out name, out fallback, out _, exportFontSize: true);
+        if (!nameMeasured || name is null)
         { fallback ??= "UnsupportedMathFunctionName"; return false; }
         DocxEquation argumentEquation = equation with { Content = function.Argument };
         bool measured = GetDelimiter(argumentEquation) is not null
             ? TryMeasure(argumentEquation, resolveFont, token, out var argument, out fallback, font, resolveControlFont, resolveControlMetrics, assemblyStorage: assemblyStorage)
             : TryMeasureBoxArgument(argumentEquation, resolveFont, font, size, token, out argument, out fallback,
-                resolveControlFont: resolveControlFont, resolveControlMetrics: resolveControlMetrics, assemblyStorage: assemblyStorage);
+                resolveControlFont: resolveControlFont, resolveControlMetrics: resolveControlMetrics,
+                assemblyStorage: assemblyStorage, allowLiteralDelimiters: hasLowerLimit);
         if (!measured || argument is null)
         { fallback ??= "UnsupportedMathFunctionArgument"; return false; }
         double gap = argument.Edges?.First == DocxMathRowLayout.AtomKind.Open ? 0d : size / 6d;
