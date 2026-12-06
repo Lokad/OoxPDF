@@ -469,17 +469,18 @@ internal sealed partial class DocxLayoutEngine
         paragraph.Runs.All(r => !r.Text.Contains('\n') && !r.Text.Contains('\r') && !r.Text.Contains('\t'));
 
     private static DocxParagraphSpacingProfile ResolveExplicitPageStartSpacing(
-        DocxParagraphSpacingProfile spacing, DocxBreakSourceKind breakKind, double precedingAfter)
+        DocxParagraphSpacingProfile spacing, DocxBreakSourceKind breakKind, double precedingAfter,
+        bool modernPageStartInSameSection)
     {
-        // Word consumes the whole before-gap after a run page break. A paragraph
-        // page break retains only its contribution beyond the preceding after-gap.
+        // Word 2013+ also consumes the whole before-gap at a paragraph page
+        // break inside the same section. Earlier modes retain the difference.
         // Keep authored before/after metadata; only consumed advance changes.
         return breakKind switch
         {
             DocxBreakSourceKind.RunBreak => spacing with { AppliedBeforeSpacing = 0d, PendingAfterSpacing = 0d },
             DocxBreakSourceKind.PageBreakBefore => spacing with
             {
-                AppliedBeforeSpacing = Math.Max(0d, spacing.ParagraphBeforeSpacing - precedingAfter),
+                AppliedBeforeSpacing = modernPageStartInSameSection ? 0d : Math.Max(0d, spacing.ParagraphBeforeSpacing - precedingAfter),
                 PendingAfterSpacing = 0d
             },
             _ => spacing

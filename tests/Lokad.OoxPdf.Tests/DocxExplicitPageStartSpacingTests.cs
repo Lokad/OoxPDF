@@ -7,6 +7,69 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxExplicitPageStartSpacingTests
 {
+    public static void DocxExplicitPageStartMode15SuppressesBeforeWithinItsSection()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (var test in new[]
+        {
+            (Compatibility: (int?)15, Inherited: false, NewSection: false, Before: 0d),
+            (Compatibility: (int?)15, Inherited: true, NewSection: false, Before: 0d),
+            (Compatibility: (int?)14, Inherited: true, NewSection: false, Before: 48d),
+            (Compatibility: (int?)null, Inherited: true, NewSection: false, Before: 48d),
+            (Compatibility: (int?)15, Inherited: true, NewSection: true, Before: 48d),
+        })
+        {
+            static XElement Node(string name, params (string Name, object Value)[] attributes) =>
+                new(W + name, attributes.Select(attribute => new XAttribute(W + attribute.Name, attribute.Value)));
+            static XElement Section() => new(W + "sectPr",
+                Node("pgSz", ("w", 12240), ("h", 1920)),
+                Node("pgMar", ("top", 240), ("bottom", 240), ("left", 720), ("right", 720)));
+            static XElement Paragraph(string text, params XElement?[] properties) => new(W + "p",
+                new XElement(W + "pPr", properties,
+                    Node("spacing", ("after", 0), ("line", 240), ("lineRule", "exact"))),
+                new XElement(W + "r", new XElement(W + "t", text)));
+
+            var heading = Paragraph("Results", Node("pStyle", ("val", "Heading")),
+                test.Inherited ? null : Node("pageBreakBefore"));
+            if (!test.Inherited) heading.Element(W + "pPr")!.Element(W + "spacing")!.SetAttributeValue(W + "before", 960);
+            var parts = new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/_rels/document.xml.rels"] = """
+                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                      <Relationship Id="styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+                      <Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                    </Relationships>
+                    """,
+                ["word/styles.xml"] = new XElement(W + "styles",
+                    new XElement(W + "style", new XAttribute(W + "type", "paragraph"), new XAttribute(W + "styleId", "Heading"),
+                        new XElement(W + "pPr", test.Inherited ? Node("pageBreakBefore") : null,
+                            test.Inherited ? Node("spacing", ("before", 960)) : null))).ToString(SaveOptions.DisableFormatting),
+                ["word/settings.xml"] = new XElement(W + "settings", test.Compatibility is { } compatibility ?
+                    new XElement(W + "compat", Node("compatSetting", ("name", "compatibilityMode"),
+                        ("uri", "http://schemas.microsoft.com/office/word"), ("val", compatibility))) : null)
+                    .ToString(SaveOptions.DisableFormatting),
+                ["word/document.xml"] = new XElement(W + "document", new XElement(W + "body",
+                    Paragraph("Intro", test.NewSection ? Section() : null), heading,
+                    Paragraph("Detail one"), Paragraph("Detail two"), Paragraph("Detail three"), Section()))
+                    .ToString(SaveOptions.DisableFormatting),
+            };
+
+            using var input = TestFixtures.CreateZipPackage(parts);
+            var source = DocxTests.ReadDocx(input, mode);
+            var layout = Layout(source, mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            int expectedPages = test.Before == 0d ? 2 : 3;
+            TestAssert.Equal(expectedPages, layout.Pages.Count);
+            var results = layout.Pages[1].Items.OfType<DocxTextLineLayout>().Single(line => line.Text.TrimEnd() == "Results");
+            TestAssert.Equal(48d, results.ParagraphBeforeSpacing!.Value);
+            TestAssert.Equal(test.Before, results.AppliedBeforeSpacing!.Value);
+            TestAssert.True(layout.Pages[expectedPages - 1].Items.OfType<DocxTextLineLayout>()
+                .Any(line => line.Text.TrimEnd() == "Detail three"), "The last detail follows its heading in source order.");
+        }
+    }
+
     public static void DocxExplicitPageStartConsumesOnlyTheAuthoredGap()
     {
         foreach (bool runBreak in new[] { false, true })
