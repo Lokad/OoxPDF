@@ -18,7 +18,7 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 
 | Area | Supported | Limits |
 | --- | --- | --- |
-| Text and lists | Styles, common formatting, Latin wrapping, tab positioning, numbering and section restarts | Word typography is approximate. A right-aligned, leaderless positional tab between plain text runs in an ordinary single-line header uses the printed right margin. Other positional tabs fall back to a space. Phonetic guides keep their base text. Tab leaders, bar tab decorations and general complex-script shaping are unsupported. |
+| Text and lists | Styles, common formatting, Latin wrapping, tab positioning, numbering and section restarts | Word typography is approximate. A fitting center or right positional tab without a leader between plain text runs in a single-line header follows the printed margins. Other positional tabs fall back to a space. Phonetic guides keep their base text. Tab leaders, bar tab decorations and general complex-script shaping are unsupported. |
 | Pagination | Sections, page and column breaks, supported keep and widow rules, repeated table headings and page fields | Mixed sections, overflowing content and competing page owners have restrictions. Reflow of a split row across columns of different widths is unsupported. |
 | Tables | Fixed grids, widths, merges, borders, spacing, alignment, nested tables and mixed cell content | AutoFit, right-to-left layout and some border interactions are approximate. In a later body column, an AutoFit table can narrow to keep measured cell content on the page. Other overwide tables can still clip. Cells with `lrTbV` or `tbV` use horizontal flow with an unrotated East Asian text fallback. Unmatched vertical-merge continuations render as ordinary cells. |
 | Pictures and text boxes | Inline and anchored content with supported 2D transforms, rectangular wrapping and clipping. Rectangular DrawingML text boxes support solid and picture fills. Supported anchored rectangles can use opaque, two-stop horizontal or vertical gradients with linear color interpolation. In compatibility mode 15, page-positioned solid rectangles in headers can wrap single-line text beside or below the rectangle within the header frame. Direct top-and-bottom body rectangles can reinstate the following paragraph's before-spacing when their measured anchor and following line remain on the same page. Stretched pictures honor authored fill insets. Supported legacy Word body frames use measured or exact heights with side wrapping or full-width clearance. Exact-height side-wrapped frames can use fixed page or margin offsets. Eligible page-relative frames can use measured height and top-and-bottom wrapping. A single exact-height frame can fill its full backing with solid paragraph shading. | Wrap that changes anchor ownership, nested boxes and complex fragmentation have limited support. Legacy text frames use ordinary flow if the anchor or ink cannot fit, or if a fixed frame conflicts with a positioned table. DrawingML picture camera effects and standalone geometry such as connectors and braces are unsupported. Simple inline VML shapes and rectangles can display a stored image. Plain direct VML image files share the stored PNG, JPEG and BMP path, including image-data crop. Grouping, external sources, and unsupported placement or appearance use fallback. |
@@ -48,7 +48,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   Eligible oversized body rows can continue under their declared exact or minimum
   rule. In a multicolumn body, an oversized declared kept row with overflowing
   content can start on the next physical page. Its overflow can be clipped.
-- Pictures and links follow the supported placed frame. Fitting child tables and
+- Pictures and links follow the supported placed frame. Floating DrawingML
+  drawings marked hidden consume no paint or wrap space. Fitting child tables and
   text boxes can stay together. Eligible oversized objects can continue at
   measured boundaries. Unmeasured or overlapping fragments use layout fallbacks.
 - `PAGE`, `NUMPAGES` and supported note counters update. `PAGE` follows eligible
@@ -77,7 +78,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 | Charts | Cached bar, column, line, area, pie, doughnut, scatter, bubble and radar series, with supported axes, labels, legends and styles | Automatic scales, point colors, dense and manual charts, rich label wrapping and exact Office geometry are approximate. Stock, surface and 3D charts are unsupported. |
 
 - A usable inherited placeholder frame can place a picture or shape with no local
-  frame. Local and inherited paint follow slide, layout, master and group
+  frame. Ordinary rectangular placeholders can inherit horizontal text-block
+  centering. Local and inherited paint follow slide, layout, master and group
   ownership. An explicit no-fill clears inherited solid backing. Supported
   quarter- and half-turn fills can keep their authored orientation inside a
   rotating shape mask. A shape requesting the slide background can sample
