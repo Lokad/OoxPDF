@@ -273,13 +273,29 @@ internal sealed partial class PptxRenderer
         // renders agree on tokens and centering). Tables keep Left/Right (unobserved).
         double columnInsetStart = orientation == PptxTextOrientation.Vertical ? insets.Top : insets.Left;
         double columnInsetEnd = orientation == PptxTextOrientation.Vertical ? insets.Bottom : insets.Right;
+        double horizontalRoom = flowWidth - columnInsetStart - columnInsetEnd;
+        double verticalRoom = flowHeight - insets.Top - insets.Bottom;
         double textX = flowX + columnInsetStart;
-        double textWidth = Math.Max(1d, flowWidth - columnInsetStart - columnInsetEnd);
-        double textHeight = Math.Max(1d, flowHeight - insets.Top - insets.Bottom);
+        double textWidth = Math.Max(1d, horizontalRoom);
+        double textHeight = Math.Max(1d, verticalRoom);
         int columnCount = bodyProperties.ColumnCount;
         double columnSpacing = bodyProperties.ColumnSpacing;
         bool clipsVerticalOverflow = ClipsTextVerticalOverflow(bodyProperties.VerticalOverflow);
         bool clipsTextLocally = bodyProperties.ClipsTextHorizontally;
+        bool centerVertically = bodyProperties.VerticalAnchor == TextVerticalAnchor.Middle;
+        if ((horizontalRoom < 0d || centerVertically && verticalRoom < 0d) && !clipsTextLocally && !clipsVerticalOverflow &&
+            orientation == PptxTextOrientation.Horizontal && textRotationDegrees == 0d && columnCount == 1 &&
+            bounds.Value is { RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false } &&
+            (HasAbsentAutofit(bodyProperties) || HasNoAutoFit(bodyProperties)) &&
+            customInsets is null && shape.Parent?.Name == PresentationNamespace + "spTree" &&
+            shape.Document?.Root?.Name == PresentationNamespace + "sld" &&
+            OoxXml.ReadDrawingShapePreset(shape.Element(PresentationNamespace + "spPr")) == "rect")
+        {
+            // PowerPoint collapses crossed inset edges to their midpoint. Keep the
+            // layout floor for wrapping and centered placement on a zero interval.
+            textX += Math.Min(0d, horizontalRoom) / 2d;
+            flowYTop += centerVertically ? Math.Min(0d, verticalRoom) / 2d : 0d;
+        }
         double textClipX = clipsTextLocally ? textX : 0d;
         double textClipWidth = clipsTextLocally ? textWidth : document.SlideWidthPoints;
         double textClipY = 0d;

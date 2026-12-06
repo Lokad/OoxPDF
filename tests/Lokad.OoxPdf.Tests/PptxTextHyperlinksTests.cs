@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Globalization;
+using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Pdf;
@@ -164,6 +165,82 @@ internal static partial class PptxTextHyperlinksTests
         static string Relationship(string id, string uri) => $"""
             <Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{uri}" TargetMode="External"/>
             """;
+    }
+
+    public static void PptxCrossedHorizontalInsetsKeepMidpointAndLink()
+    {
+        foreach ((int left, int right, int midpoint) in new[] { (150, 150, 110), (200, 50, 185) })
+        {
+            PdfPage crossed = RenderLinkedInsetShape(left, right);
+            PdfPage zeroWidth = RenderLinkedInsetShape(midpoint, 220 - midpoint);
+            TestAssert.Equal(zeroWidth.Content, crossed.Content);
+            TestAssert.True(zeroWidth.Annotations.SequenceEqual(crossed.Annotations),
+                "A crossed interval and its equivalent zero-width interval share visible text and navigation.");
+
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(crossed, "Ax");
+            TestAssert.Equal(2, glyphs.Count);
+            TestAssert.True(glyphs.All(glyph => Math.Abs(glyph.Origin.X - (12d + midpoint)) < .002d),
+                "Both lines begin at the independently measured midpoint.");
+            TestAssert.True(Math.Abs(glyphs[0].Origin.Y - glyphs[1].Origin.Y) > 20d,
+                "Collapsing the interval retains both wrapped lines.");
+            TestAssert.Equal(2, crossed.Annotations.Count);
+            TestAssert.True(crossed.Annotations.All(link => link.Uri == "https://example.invalid/inset" &&
+                Math.Abs(link.X - (12d + midpoint)) < .002d),
+                "The run links follow their painted lines.");
+        }
+
+        PdfPage fitting = RenderLinkedInsetShape(20, 50);
+        var fittingGlyphs = PortableRenderingTests.ReadPaintedSourceLabel(fitting, "Ax");
+        TestAssert.Equal(2, fittingGlyphs.Count);
+        TestAssert.Equal(32f, fittingGlyphs[0].Origin.X);
+        TestAssert.Equal(fittingGlyphs[0].Origin.Y, fittingGlyphs[1].Origin.Y);
+        TestAssert.Equal("https://example.invalid/inset", fitting.Annotations.Single().Uri);
+    }
+
+    public static void PptxCrossedVerticalInsetsKeepCenteredTextAndLink()
+    {
+        foreach ((int top, int bottom, int midpoint) in new[] { (90, 90, 60), (150, 30, 120) })
+        {
+            PdfPage crossed = RenderLinkedInsetShape(0, 0, top, bottom, centerVertically: true);
+            PdfPage zeroHeight = RenderLinkedInsetShape(0, 0, midpoint, 120 - midpoint, centerVertically: true);
+            TestAssert.Equal(zeroHeight.Content, crossed.Content);
+            TestAssert.Equal(zeroHeight.Annotations.Single(), crossed.Annotations.Single());
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(crossed, "Ax");
+            TestAssert.Equal(2, glyphs.Count);
+            TestAssert.Equal(12f, glyphs[0].Origin.X);
+            TestAssert.Equal(glyphs[0].Origin.Y, glyphs[1].Origin.Y);
+            TestAssert.Equal("https://example.invalid/inset", crossed.Annotations.Single().Uri);
+        }
+
+        PdfPage collapsed = RenderLinkedInsetShape(0, 0, 90, 90, centerVertically: true);
+        PdfPage fitting = RenderLinkedInsetShape(0, 0, 49.2d, 49.2d, centerVertically: true);
+        var collapsedGlyphs = PortableRenderingTests.ReadPaintedSourceLabel(collapsed, "Ax");
+        var fittingGlyphs = PortableRenderingTests.ReadPaintedSourceLabel(fitting, "Ax");
+        TestAssert.True(Math.Abs(fittingGlyphs[0].Origin.Y - collapsedGlyphs[0].Origin.Y - .5d) < .002d,
+            "The collapsed interval keeps the existing one-point layout floor and its half-point centered offset.");
+    }
+
+    private static PdfPage RenderLinkedInsetShape(int left, int right, double top = 0d, double bottom = 0d, bool centerVertically = false)
+    {
+        var parts = RunLinkPackageParts("""
+            <a:p><a:r><a:rPr sz="1800"><a:latin typeface="Arial"/><a:hlinkClick r:id="rIdLink"/></a:rPr><a:t>Ax</a:t></a:r></a:p>
+            """, """
+            <Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/inset" TargetMode="External"/>
+            """, $"""<a:bodyPr lIns="{left * 12700}" rIns="{right * 12700}" tIns="{Math.Round(top * 12700)}" bIns="{Math.Round(bottom * 12700)}" anchor="{(centerVertically ? "ctr" : "t")}"/>""");
+        const string slidePart = "ppt/slides/slide1.xml";
+        var slide = XDocument.Parse(parts[slidePart]);
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        XElement offset = slide.Descendants(a + "off").Single();
+        offset.SetAttributeValue("x", 152400);
+        offset.SetAttributeValue("y", 152400);
+        XElement extents = slide.Descendants(a + "ext").Single();
+        extents.SetAttributeValue("cx", 2794000);
+        extents.SetAttributeValue("cy", 1524000);
+        parts[slidePart] = slide.ToString();
+        string input = TestFixtures.WriteTempPackage(".pptx", parts);
+        var (pages, diagnostics) = RenderSlidePages(input, new PortableRenderingTests.PinnedResolver());
+        TestAssert.Equal(0, diagnostics.Count);
+        return pages.Single();
     }
 
     public static void PptxRunHyperlinkBoundaryKeepsAdjacentLinksSeparate()
