@@ -112,13 +112,15 @@ internal static partial class DocxMathParser
             {
                 node = ReadBorderBox(element, framedBase, readRun, cancellationToken);
             }
-            else if (name is "acc" or "bar" && Role(element, "e") is { } decoratedBase && HasOnlyRoles(element, "e"))
+            else if (name is "acc" or "bar" && Role(element, "e") is { } decoratedBase && HasOnlyRoles(element, "e") &&
+                ReadDecoration(element, decoratedBase, readRun, cancellationToken) is { HasUnsupportedProperties: false } decoration)
             {
-                node = ReadDecoration(element, decoratedBase, readRun, cancellationToken);
+                node = decoration;
             }
-            else if (name == "groupChr" && Role(element, "e") is { } groupedBase && HasOnlyRoles(element, "e"))
+            else if (name == "groupChr" && Role(element, "e") is { } groupedBase && HasOnlyRoles(element, "e") &&
+                ReadGroupCharacter(element, groupedBase, readRun, cancellationToken) is { HasUnsupportedProperties: false } group)
             {
-                node = ReadGroupCharacter(element, groupedBase, readRun, cancellationToken);
+                node = group;
             }
             else if (name == "mr" && element.Parent?.Name == MathNamespace + "m" && ContentChildren(element).Any() &&
                 ContentChildren(element).All(child => child.Name == MathNamespace + "e" && nodes[child] is DocxMathRow))
