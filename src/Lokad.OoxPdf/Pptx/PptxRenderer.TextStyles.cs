@@ -73,7 +73,8 @@ internal sealed partial class PptxRenderer
     {
         XElement? paragraphDefaults = cascade.Layers
             .FirstOrDefault(layer => layer.Kind == PptxRunStyleLayerKind.ParagraphPropertiesDefaultRunProperties)?.Source;
-        tableStyleTextStyle = BelowParagraphDefaults(tableStyleTextStyle, paragraphDefaults);
+        XElement? listDefaults = cascade.Layers
+            .FirstOrDefault(layer => layer.Kind == PptxRunStyleLayerKind.ShapeListStyleDefaultRunProperties)?.Source;
         XElement? runProperties = cascade.DirectProperties;
         XElement? defaultRunProperties = cascade.ResolvedDefaultProperties;
         XElement? hyperlinkProperties = runProperties;
@@ -88,8 +89,6 @@ internal sealed partial class PptxRenderer
         {
             // Use the selected list level from the slide shape itself. Layout and
             // master properties can carry relationship IDs owned by another part.
-            XElement? listDefaults = cascade.Layers
-                .FirstOrDefault(layer => layer.Kind == PptxRunStyleLayerKind.ShapeListStyleDefaultRunProperties)?.Source;
             if (listDefaults is not null && PptxSceneBuilder.ReadHyperlinkClick(listDefaults) is { IsDefined: true } listClick &&
                 OoxXml.IsSlideShapeListRunProperties(listDefaults, static child => child.Parent))
             {
@@ -123,10 +122,20 @@ internal sealed partial class PptxRenderer
             colorSource = PptxRunTextColorSource.RunSolidFill;
             alpha = runAlpha;
         }
-        else if (tableStyleTextStyle.Color is { } tableTextColor && !HasTextFill())
+        else if (tableStyleTextStyle.Color is { } tableTextColor &&
+            !HasRunTextFill(runProperties) && !HasRunTextFill(paragraphDefaults))
         {
-            color = tableTextColor;
-            colorSource = PptxRunTextColorSource.TableTextStyle;
+            // A cell's selected local list default outranks the table style.
+            // Merged presentation and master defaults stay below both.
+            if (ReadDefaultTextPaint(listDefaults, theme, colorMap) is { } listPaint)
+            {
+                (color, alpha, colorSource) = listPaint;
+            }
+            else
+            {
+                color = tableTextColor;
+                colorSource = PptxRunTextColorSource.TableTextStyle;
+            }
         }
         // Authored paragraph paint outranks the shape font reference. Merged
         // presentation/theme defaults remain below it; keep the source owner.
@@ -151,7 +160,8 @@ internal sealed partial class PptxRenderer
 
         PptxThemeTypefaceResolution typeface = ReadRunTypeface(runProperties, defaultRunProperties, theme);
         bool bold = OoxXml.ParseOptionalBool(runProperties, "b") ||
-            (runProperties?.Attribute("b") is null && tableStyleTextStyle.Bold) ||
+            (runProperties?.Attribute("b") is null && paragraphDefaults?.Attribute("b") is null &&
+                listDefaults?.Attribute("b") is null && tableStyleTextStyle.Bold) ||
             (runProperties?.Attribute("b") is null && OoxXml.ParseOptionalBool(defaultRunProperties, "b"));
         bool italic = OoxXml.ParseOptionalBool(runProperties, "i") ||
             (runProperties?.Attribute("i") is null && OoxXml.ParseOptionalBool(defaultRunProperties, "i"));
@@ -185,8 +195,6 @@ internal sealed partial class PptxRenderer
             IsKerningEnabled(),
             typeface.Source,
             typeface.Typeface);
-
-        bool HasTextFill() => HasRunTextFill(runProperties);
 
         bool IsKerningEnabled()
         {

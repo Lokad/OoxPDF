@@ -609,6 +609,72 @@ internal static class PptxTablesTests
         }
     }
 
+    public static void PptxTableCellListDefaultPrecedesTableStylePaintAndBold()
+    {
+        XNamespace drawing = OoxNamespaces.DrawingNamespace;
+        XNamespace presentation = OoxNamespaces.PresentationNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-10-rich-text-cell.pptx"),
+            "57D354D12421B7F546170D98194159BB118C8C89BB3CDF782EA2FD8EACE9E64B");
+
+        PdfPage direct = Render("direct");
+        PdfPage paragraph = Render("paragraph");
+        PdfPage list = Render("lvl1pPr");
+        PdfPage unstyled = Render("none");
+        PdfPage wrongLevel = Render("lvl2pPr");
+
+        TestAssert.Equal(direct.Content, paragraph.Content);
+        TestAssert.Equal(direct.Content, list.Content);
+        TestAssert.Equal(unstyled.Content, wrongLevel.Content);
+        var plain = PortableRenderingTests.ReadPaintedSourceLabel(list, "Plain");
+        var defaultPlain = PortableRenderingTests.ReadPaintedSourceLabel(unstyled, "Plain");
+        TestAssert.Equal(5, plain.Count);
+        TestAssert.True(!plain.SequenceEqual(defaultPlain), "The selected default clears bold; the wrong level keeps the table's bold.");
+        const string darkPaint = @"(?m)^0\.118 g\r?$";
+        TestAssert.Equal(Regex.Matches(unstyled.Content, darkPaint).Count + 1,
+            Regex.Matches(list.Content, darkPaint).Count);
+        var sibling = PortableRenderingTests.ReadPaintedSourceLabel(list, "Neighbor");
+        TestAssert.True(sibling.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(wrongLevel, "Neighbor")),
+            "A shape's own list style continues to place its text.");
+
+        PdfPage Render(string owner)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, "ppt/slides/slide1.xml", slide =>
+            {
+                XElement cellText = slide.Descendants(drawing + "tc").First().Element(drawing + "txBody")!;
+                XElement p = cellText.Element(drawing + "p")!;
+                XElement run = p.Element(drawing + "r")!.Element(drawing + "rPr")!;
+                XElement fill = run.Element(drawing + "solidFill")!;
+                fill.Remove();
+                if (owner == "direct")
+                {
+                    run.SetAttributeValue("b", "0");
+                    run.AddFirst(fill);
+                }
+                else if (owner != "none")
+                {
+                    var defaults = new XElement(drawing + "defRPr", new XAttribute("b", "0"), fill);
+                    if (owner == "paragraph")
+                        p.AddFirst(new XElement(drawing + "pPr", defaults));
+                    else
+                        cellText.Element(drawing + "lstStyle")!.Add(new XElement(drawing + owner, defaults));
+                }
+                slide.Descendants(presentation + "spTree").Single().Add(XElement.Parse("""
+                    <p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                      <p:spPr><a:xfrm><a:off x="914400" y="457200"/><a:ext cx="1828800" cy="457200"/></a:xfrm><a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>
+                      <p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:defRPr b="0"><a:solidFill><a:srgbClr val="21664A"/></a:solidFill></a:defRPr></a:lvl1pPr></a:lstStyle>
+                        <a:p><a:r><a:rPr sz="1600"><a:latin typeface="Arial"/></a:rPr><a:t>Neighbor</a:t></a:r></a:p></p:txBody>
+                    </p:sp>
+                    """));
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(new PptxReader().Read(package, default), package, null, default)
+                .ToBlockingEnumerable().Single();
+        }
+    }
+
     public static void PptxSyntheticUnsupportedTableStyleEmitsDiagnosticUntilCascadeExists()
     {
         string input = TestFixtures.WriteTempPackage(".pptx", new Dictionary<string, byte[]>

@@ -8,18 +8,6 @@ namespace Lokad.OoxPdf.Pptx;
 // stays provenance: callers keep the original elements for everything else.
 internal static class PptxRunTextAttributeReaders
 {
-    internal static PptxSceneTableCellTextStyle BelowParagraphDefaults(
-        PptxSceneTableCellTextStyle tableStyle, XElement? paragraphDefaults)
-    {
-        // Only authored paragraph defaults outrank the table style. Merged
-        // theme/master defaults remain below it; an explicit false clears bold.
-        return tableStyle with
-        {
-            Color = HasRunTextFill(paragraphDefaults) ? null : tableStyle.Color,
-            Bold = paragraphDefaults?.Attribute("b") is null && tableStyle.Bold
-        };
-    }
-
     internal static double ReadFontSize(XElement? runProperties, XElement? defaultRunProperties)
     {
         return (runProperties?.Attribute("sz") ?? defaultRunProperties?.Attribute("sz")) is { } size
