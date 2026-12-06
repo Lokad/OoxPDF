@@ -11,8 +11,101 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
+    private static PptxTextFrameLayout? TryBuildFittingStackedWordArtLayout(
+        PptxTextFlowFrame flowFrame, PptxDocument document, TextAdvanceEstimator advanceEstimator)
+    {
+        PptxTextFrameModel frame = flowFrame.Model;
+        if (frame.Orientation is not (PptxTextOrientation.WordArtVertical or PptxTextOrientation.WordArtVerticalRightToLeft) ||
+            !UsesOrdinaryRectangularTextFrame(frame) ||
+            frame.InheritedPlaceholderCount != 0 ||
+            frame.Shape.Name != PresentationNamespace + "sp" ||
+            frame.Shape.Parent?.Name != PresentationNamespace + "spTree" ||
+            frame.Shape.Document?.Root?.Name != PresentationNamespace + "sld" ||
+            frame.TextBody.Element(DrawingNamespace + "bodyPr")?.Element(DrawingNamespace + "prstTxWarp") is not null ||
+            frame.BodyProperties is not
+            {
+                VerticalAnchor: TextVerticalAnchor.Top, AnchorCenter: not true, RightToLeftColumns: false,
+                ClipsTextHorizontally: false, VerticalOverflow: PptxTextVerticalOverflow.Overflow
+            } ||
+            flowFrame.Paragraphs is not [var paragraph] ||
+            !UsesOrdinaryUnindentedParagraph(paragraph.Model) ||
+            paragraph.Runs.Count == 0)
+        {
+            return null;
+        }
+
+        TextInsets insets = frame.Insets;
+        double left = OoxUnits.EmuToPoints(frame.Bounds.X) + insets.Left;
+        double top = OoxUnits.EmuToPoints(frame.Bounds.Y) + insets.Top;
+        double width = OoxUnits.EmuToPoints(frame.Bounds.Width) - insets.Left - insets.Right;
+        double height = OoxUnits.EmuToPoints(frame.Bounds.Height) - insets.Top - insets.Bottom;
+        var commonStyle = paragraph.Runs[0].Style;
+        LineSpacing spacing = paragraph.Style.LineSpacing;
+        // Use the ordinary font-relative line box for the cell pitch. The native
+        // observations establish stack direction and origins at the inset edges.
+        double advance = ReadLineAdvance(spacing, commonStyle.FontSize);
+        if (advance > width)
+            return null;
+
+        int glyphCount = 0;
+        foreach (var run in paragraph.Runs)
+        {
+            advanceEstimator.CancellationToken.ThrowIfCancellationRequested();
+            if (run is not { Source.Kind: PptxTextRunKind.Text, Segments: [{ Kind: PptxTextFlowSegmentKind.Text, Draw: true, FontScale: 1d } segment] } ||
+                run.Style is not { CharacterSpacing: 0d, BaselineOffset: 0d } ||
+                run.Style.FontSize != commonStyle.FontSize || run.Style.Bold != commonStyle.Bold || run.Style.Italic != commonStyle.Italic ||
+                !string.Equals(run.Style.Typeface, commonStyle.Typeface, StringComparison.OrdinalIgnoreCase) ||
+                segment.Text.Length > height / advance - glyphCount ||
+                !segment.Text.All(char.IsAsciiLetterOrDigit))
+            {
+                return null;
+            }
+            glyphCount += segment.Text.Length;
+        }
+
+        var baseline = ReadBaselineMetric(commonStyle.FontSize, commonStyle, advanceEstimator, frame.UseOfficeBaselineFloor, spacing);
+        double stackLeft = frame.Orientation == PptxTextOrientation.WordArtVertical ? left : left + width - advance;
+        double lineTop = document.SlideHeightPoints - top;
+        var lines = new List<PptxTextLineLayout>(glyphCount);
+        foreach (var run in paragraph.Runs)
+        foreach (char character in run.Segments[0].Text)
+        {
+            advanceEstimator.CancellationToken.ThrowIfCancellationRequested();
+            var style = run.Style;
+            var glyphRun = new TextRun(character.ToString(), stackLeft, lineTop - baseline.Value, advance, height,
+                frame.TextClipX, frame.TextClipY, frame.TextClipWidth, frame.TextClipHeight,
+                style.FontSize, 0d, 0d, style.Color, style.Alpha, style.Highlight, style.Bold, style.Italic,
+                style.Underline, style.Strike, KerningEnabled: false, TextAlignment.Left, style.Typeface,
+                0d, frame.RotationCenterX, frame.RotationCenterY, FlipHorizontal: false, FlipVertical: false,
+                PreventCoalesce: true, style.Outline, StrictClip: false);
+            var glyphSpan = BuildGlyphSpan(glyphRun, advanceEstimator, 0d);
+            double glyphWidth = glyphSpan.NaturalWidth;
+            if (glyphWidth <= 0d || glyphWidth > advance)
+                return null;
+
+            glyphRun = glyphRun with { X = stackLeft + (advance - glyphWidth) / 2d, Width = glyphWidth };
+            double endX = glyphRun.X + glyphWidth;
+            var box = new PptxTextLineBoxLayout(lineTop, glyphRun.Y, advance, baseline.Value, style.FontSize, spacing, baseline);
+            var span = new PptxTextSpanLayout(run.Source, glyphRun, endX,
+                [new PptxTextAtomLayout(PptxTextAtomKind.Word, glyphRun.Text, glyphRun.X, glyphWidth, Draw: true)],
+                glyphSpan with { LayoutWidth = glyphWidth });
+            lines.Add(new PptxTextLineLayout(box, glyphRun.X, endX, endX, TextAlignment.Left, [span]));
+            lineTop -= advance;
+        }
+
+        var physicalFrame = frame with
+        {
+            TextX = left, FlowYTop = top, TextWidth = width, TextWrapWidth = width,
+            TextHeight = height, TextRotationDegrees = 0d
+        };
+        return new PptxTextFrameLayout(physicalFrame, [new PptxTextParagraphLayout(paragraph.Model, lines)], false, 0d);
+    }
+
     private static async ValueTask<PptxTextFrameLayout> BuildTextFrameLayoutAsync(PptxTextFlowFrame flowFrame, PptxDocument document, TextAdvanceEstimator advanceEstimator, bool allowWrapping)
     {
+        if (TryBuildFittingStackedWordArtLayout(flowFrame, document, advanceEstimator) is { } stacked)
+            return stacked;
+
         PptxTextFrameLayout layout = (await BuildTextFrameLayoutAsync(flowFrame, document, advanceEstimator, allowWrapping, PptxTextColumnBreakMode.StrictFit, 0, 0).ConfigureAwait(false));
         var (mode, lineBalanceTarget, lineBalanceStartColumn) = ResolveOverflowColumnBalance(layout);
         if (mode != PptxTextColumnBreakMode.StrictFit)

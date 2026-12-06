@@ -340,6 +340,91 @@ internal static class PptxTypographyTests
         }
     }
 
+    public static void PptxFittingStackedWordArtKeepsUprightGlyphsAtTheAuthoredEdge()
+    {
+        const string label = "Wxyz";
+        const string uri = "https://example.invalid/stacked";
+        var left = PortableRenderingTests.ReadPaintedSourceLabel(Render("wordArtVert"), label);
+        var right = PortableRenderingTests.ReadPaintedSourceLabel(Render("wordArtVertRtl"), label);
+        var insetLeft = PortableRenderingTests.ReadPaintedSourceLabel(Render("wordArtVert", insets: true), label);
+        var rightInsetPage = Render("wordArtVertRtl", insets: true);
+        var insetRight = PortableRenderingTests.ReadPaintedSourceLabel(rightInsetPage, label);
+        TestAssert.Equal(rightInsetPage.Content, Render("wordArtVertRtl", insets: true, split: true).Content);
+        var linked = Render("wordArtVertRtl", insets: true, split: true, link: true);
+        var linkedGlyphs = PortableRenderingTests.ReadPaintedSourceLabel(linked, label);
+        var rotated = PortableRenderingTests.ReadPaintedSourceLabel(Render("vert"), label);
+
+        for (int i = 0; i < label.Length; ++i)
+        {
+            // T6 slides 17, 29, 43 and 46 originate at physical x=12 and y=150,
+            // with native column lefts 12, 138.54, 25 and 185.54pt.
+            TestAssert.True(left[i].Origin.X is >= 12f and < 32f && right[i].Origin.X is > 136f and < 162f,
+                "Each stack starts at its native side of the frame.");
+            TestAssert.True(Math.Abs(left[i].Origin.Y - right[i].Origin.Y) < .001,
+                "Changing the stack direction preserves the flow axis.");
+            TestAssert.True(Math.Abs(insetLeft[i].Origin.X - left[i].Origin.X - 13) < .001 &&
+                Math.Abs(insetRight[i].Origin.X - right[i].Origin.X - 47) < .001,
+                "The column follows the authored inset at its owning edge.");
+            TestAssert.True(Math.Abs(insetLeft[i].Origin.Y - left[i].Origin.Y + 20) < .001 &&
+                Math.Abs(insetRight[i].Origin.Y - right[i].Origin.Y + 20) < .001,
+                "Both directions follow the physical top inset.");
+            TestAssert.True(i == 0 || left[i - 1].Origin.Y - left[i].Origin.Y > 18,
+                "The upright glyphs advance down the slide.");
+            TestAssert.Equal(insetRight[i].Origin, linkedGlyphs[i].Origin);
+        }
+        TestAssert.True(left.Max(glyph => glyph.Origin.X) - left.Min(glyph => glyph.Origin.X) > 2,
+            "The upright glyphs are individually centered in the stack.");
+        TestAssert.True(rotated.Max(glyph => glyph.Origin.X) - rotated.Min(glyph => glyph.Origin.X) < .001,
+            "Ordinary vertical text remains one rotated line.");
+        TestAssert.True(linked.Annotations.Count == 2 && linked.Annotations.All(annotation => annotation.Uri == uri),
+            "The two spans from the second source run retain that run's destination.");
+        TestAssert.True(linked.Annotations.All(annotation => annotation.X >= 184 && annotation.X + annotation.Width <= 209),
+            "The linked stack is bounded at the inset right edge.");
+        TestAssert.True(linked.Annotations.Zip(linkedGlyphs.Skip(2)).All(pair =>
+            Math.Abs(pair.First.X - pair.Second.Origin.X) < .001 &&
+            pair.First.Y <= pair.Second.Origin.Y && pair.First.Y + pair.First.Height >= pair.Second.Origin.Y),
+            "The link hit area follows each painted glyph.");
+
+        static PdfPage Render(string orientation, bool insets = false, bool split = false, bool link = false)
+        {
+            string runs = split ? Run(label[..2]) + Run(label[2..], link) : Run(label);
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
+                ["_rels/.rels"] = PptxTests.PackageRelationship(),
+                ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
+                ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
+                ["ppt/slides/_rels/slide1.xml.rels"] = $"""
+                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                      <Relationship Id="paintedLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{uri}" TargetMode="External"/>
+                    </Relationships>
+                    """,
+                ["ppt/slides/slide1.xml"] = $$"""
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                      <p:cSld><p:spTree><p:sp>
+                        <p:spPr>
+                          <a:xfrm><a:off x="152400" y="1905000"/><a:ext cx="{{(insets ? 2540000 : 1905000)}}" cy="{{(insets ? 2540000 : 3302000)}}"/></a:xfrm>
+                          <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
+                        </p:spPr>
+                        <p:txBody>
+                          <a:bodyPr vert="{{orientation}}" anchor="t" lIns="{{(insets ? 165100 : 0)}}" tIns="{{(insets ? 254000 : 0)}}" rIns="{{(insets ? 38100 : 0)}}" bIns="{{(insets ? 63500 : 0)}}"/>
+                          <a:lstStyle/><a:p><a:pPr marL="0" indent="0" algn="l"/>{{runs}}</a:p>
+                        </p:txBody>
+                      </p:sp></p:spTree></p:cSld>
+                    </p:sld>
+                    """
+            });
+            using var package = OoxPackage.Open(input, default);
+            var document = new PptxReader().Read(package, default);
+            return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+
+            static string Run(string text, bool link = false) => $$"""
+                <a:r><a:rPr sz="1800" kern="0"><a:latin typeface="Arial"/>{{(link ? """<a:hlinkClick r:id="paintedLink"/>""" : "")}}</a:rPr><a:t>{{text}}</a:t></a:r>
+                """;
+        }
+    }
+
     public static void PptxSyntheticTextOrientationVariantsProduceTransforms()
     {
         string arial = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "arial.ttf");

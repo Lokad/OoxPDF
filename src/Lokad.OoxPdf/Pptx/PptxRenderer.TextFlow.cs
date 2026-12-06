@@ -659,9 +659,12 @@ internal sealed partial class PptxRenderer
     }
 
     private static bool UsesOrdinaryRectangularTextFlow(PptxTextFrameModel frame, bool allowVertical = false) =>
-        frame is { TableRowIndex: null, ColumnCount: 1, Bounds: { RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false } } &&
+        UsesOrdinaryRectangularTextFrame(frame) &&
         (frame.Orientation == PptxTextOrientation.Horizontal ||
-            allowVertical && frame.Orientation is PptxTextOrientation.Vertical or PptxTextOrientation.Vertical270) &&
+            allowVertical && frame.Orientation is PptxTextOrientation.Vertical or PptxTextOrientation.Vertical270);
+
+    private static bool UsesOrdinaryRectangularTextFrame(PptxTextFrameModel frame) =>
+        frame is { TableRowIndex: null, ColumnCount: 1, Bounds: { RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false } } &&
         frame.TextRotationDegrees == TextOrientationRotationDegrees(frame.Orientation) &&
         (HasAbsentAutofit(frame.BodyProperties) || HasNoAutoFit(frame.BodyProperties)) &&
         (string?)frame.Shape.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst") == "rect";
@@ -672,10 +675,12 @@ internal sealed partial class PptxRenderer
     private static bool FitsStrictVerticalLineBudget(PptxTextLineBoxLayout line, double bottom) =>
         line.TopY - line.Advance > bottom + PptxTextMetricRules.TextStateTolerance;
 
-    private static bool CanPlaceStandaloneEllipsis(PptxTextParagraphModel paragraph) =>
+    private static bool UsesOrdinaryUnindentedParagraph(PptxTextParagraphModel paragraph) =>
         UsesOrdinaryLineSpacing(paragraph) && paragraph.HasVisibleContent && paragraph.Bullet.Kind == PptxParagraphBulletKind.None &&
-        paragraph.Style is { Alignment: TextAlignment.Left, Indent: { MarginLeft: 0d, MarginRight: 0d, Hanging: 0d }, TabStops.Count: 0 } &&
-        paragraph.Runs.All(run => !run.Text.Contains('\t'));
+        paragraph.Style is { Alignment: TextAlignment.Left, Indent: { MarginLeft: 0d, MarginRight: 0d, Hanging: 0d }, TabStops.Count: 0 };
+
+    private static bool CanPlaceStandaloneEllipsis(PptxTextParagraphModel paragraph) =>
+        UsesOrdinaryUnindentedParagraph(paragraph) && paragraph.Runs.All(run => !run.Text.Contains('\t'));
 
     private static async ValueTask<IReadOnlyList<PptxPositionedTextSpan>> FlattenTextLayoutToSpansAsync(PptxTextLayoutModel layout, PresentationFontResolver fontResolver, PptxDocument document)
     {
