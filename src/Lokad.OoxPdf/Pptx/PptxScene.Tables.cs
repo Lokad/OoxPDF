@@ -119,19 +119,28 @@ internal sealed partial class PptxSceneBuilder
             var cells = new List<PptxSceneTableCell>();
             int nextColumn = 0;
             int continuationColumn = 0;
+            bool completeGridRow = row.Elements(DrawingNamespace + "tc").Count() == columnCount;
+            bool canInferHorizontalContinuation = false;
             foreach (XElement cell in row.Elements(DrawingNamespace + "tc"))
             {
-                // A horizontal continuation occupies an already declared span.
-                // Missing continuation placeholders retain compact-row recovery;
-                // vertical continuations still own their declared grid footprint.
-                bool coveredContinuation = OoxXml.ReadBool(cell, "hMerge") && continuationColumn < nextColumn;
+                // A complete row still contains the physical cell covered by an
+                // authored horizontal span when its redundant hMerge flag is absent.
+                // Short rows can omit the cell itself, so their flags still decide.
+                bool inHorizontalSpan = continuationColumn < nextColumn;
+                bool inferredContinuation = inHorizontalSpan && canInferHorizontalContinuation &&
+                    cell.Attribute("hMerge") is null;
+                bool coveredContinuation = inferredContinuation || inHorizontalSpan && OoxXml.ReadBool(cell, "hMerge");
                 int columnIndex = coveredContinuation ? continuationColumn++ : nextColumn;
-                PptxSceneTableCell sceneCell = ReadTableCell(cell, theme, colorMap, tableStyle, rowIndex, columnIndex, rowCount, columnCount);
+                PptxSceneTableCell sceneCell = ReadTableCell(cell, theme, colorMap, tableStyle, rowIndex, columnIndex,
+                    rowCount, columnCount, inferredContinuation);
                 cells.Add(sceneCell);
                 if (!coveredContinuation)
                 {
                     continuationColumn = columnIndex + 1;
-                    nextColumn = columnIndex + Math.Min(sceneCell.ColumnSpan, Math.Max(0, columnCount - columnIndex));
+                    int remainingColumns = Math.Max(0, columnCount - columnIndex);
+                    nextColumn = columnIndex + Math.Min(sceneCell.ColumnSpan, remainingColumns);
+                    canInferHorizontalContinuation = completeGridRow && sceneCell is { RowSpan: 1, IsMergedContinuation: false } &&
+                        sceneCell.ColumnSpan <= remainingColumns;
                 }
             }
 
@@ -177,7 +186,7 @@ internal sealed partial class PptxSceneBuilder
         return tableProperties.Element(DrawingNamespace + name) is not null;
     }
 
-    internal static PptxSceneTableCell ReadTableCell(XElement cell, PptxTheme theme, PptxColorMap colorMap, PptxSceneTableStyle tableStyle, int rowIndex, int columnIndex, int rowCount, int columnCount)
+    internal static PptxSceneTableCell ReadTableCell(XElement cell, PptxTheme theme, PptxColorMap colorMap, PptxSceneTableStyle tableStyle, int rowIndex, int columnIndex, int rowCount, int columnCount, bool inferredContinuation = false)
     {
         (PptxSceneTextInsets textInsets, PptxSceneTableCellTextInsetSources textInsetSources, PptxSceneTextInsetValues textInsetValues) = ReadTableCellTextInsetInfo(cell);
         (PptxSceneTableCellVerticalAnchor verticalAnchor, string? verticalAnchorValue, PptxSceneTableCellVerticalAnchorSource verticalAnchorSource) = ReadTableCellVerticalAnchorInfo(cell);
@@ -187,7 +196,7 @@ internal sealed partial class PptxSceneBuilder
             columnIndex,
             ReadTableCellColumnSpan(cell),
             ReadTableCellRowSpan(cell),
-            IsMergedTableCellContinuation(cell),
+            inferredContinuation || IsMergedTableCellContinuation(cell),
             textInsets,
             textInsetSources,
             textInsetValues,

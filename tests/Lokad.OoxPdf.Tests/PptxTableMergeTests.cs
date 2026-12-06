@@ -74,19 +74,41 @@ internal static partial class PptxTableMergeTests
         Near(360, frame.FrameX, .000001, "The cell starts at its source grid column.");
         Near(144, frame.FrameWidth, .000001, "The cell keeps its source grid width.");
 
-        foreach (bool compact in new[] { false, true })
+        PdfPage? canonical = null;
+        foreach (var (compact, omitFlag) in new[] { (false, false), (false, true), (true, false) })
             WithSlide("merged", xml => {
-                XElement row = xml.Descendants(A + "tr").First();
-                if (compact) row.Elements(A + "tc").ElementAt(1).Remove();
-                TailCell(xml).Descendants(A + "rPr").First().Add(new XElement(A + "hlinkClick", new XAttribute(R + "id", "rIdMergeLink")));
+                XElement covered = xml.Descendants(A + "tr").First().Elements(A + "tc").ElementAt(1);
+                if (compact)
+                {
+                    covered.Remove();
+                }
+                else
+                {
+                    if (omitFlag)
+                        covered.Attribute("hMerge")!.Remove();
+                    covered.Descendants(A + "t").Single().Value = "Covered label";
+                    AddRunLink(covered);
+                }
+                AddRunLink(TailCell(xml));
             }, path => {
                 var source = Read(path);
-                PdfPage page = new PptxRenderer(new TestFaceFontResolver()).RenderPagesAsync(source.Document, source.Package, null, default).ToBlockingEnumerable().Single();
+                using OoxPackage input = source.Package;
+                PdfPage page = new PptxRenderer(new TestFaceFontResolver()).RenderPagesAsync(source.Document, input, null, default).ToBlockingEnumerable().Single();
                 PdfLinkAnnotation link = page.Annotations.Single();
                 TestAssert.Equal("https://example.invalid/merged-cell", link.Uri);
                 TestAssert.True(link.Width > 0 && link.X >= 360 && link.X + link.Width <= 504,
-                    "Dense and compact merge forms must retain the following cell's visible link bounds.");
-                TestAssert.Contains("Right tail", string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(page).Select(show => show.Text)));
+                    "All merge spellings keep the exposed cell's visible link bounds.");
+                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true).ToArray();
+                var tail = shows.Single(show => show.Text == "Right tail");
+                var below = shows.Single(show => show.Text == "Below right");
+                Near(below.X, tail.X, .001d, "The exposed labels use the same physical grid column.");
+                TestAssert.True(shows.All(show => show.Text != "Covered label"), "The covered link's text must not paint.");
+                if (canonical is PdfPage expected)
+                {
+                    TestAssert.Equal(expected.Content, page.Content);
+                    TestAssert.Equal(expected.Annotations.Single(), link);
+                }
+                canonical ??= page;
             }, parts => {
                 const string name = "ppt/slides/_rels/slide1.xml.rels";
                 XNamespace rel = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -95,6 +117,9 @@ internal static partial class PptxTableMergeTests
                     new XAttribute("Type", R.NamespaceName + "/hyperlink"), new XAttribute("Target", "https://example.invalid/merged-cell"), new XAttribute("TargetMode", "External")));
                 parts[name] = Encoding.UTF8.GetBytes(xml.ToString());
             });
+
+        static void AddRunLink(XElement cell) => cell.Descendants(A + "rPr").First()
+            .Add(new XElement(A + "hlinkClick", new XAttribute(R + "id", "rIdMergeLink")));
     }
 
     public static void PptxMergedTableHeightMatchesCompactRecovery()
