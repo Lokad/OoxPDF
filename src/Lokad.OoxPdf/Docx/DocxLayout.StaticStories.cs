@@ -354,10 +354,10 @@ internal sealed partial class DocxLayoutEngine
         IDocxLineMetricsProvider? unscaledLineMetrics,
         CancellationToken cancellationToken,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
-        bool measureHeaderWrap = false, bool allowHeaderMarginTab = false, bool allowCenteredFooterTopBorder = true,
+        bool measureStaticWrap = false, bool allowHeaderMarginTab = false, bool allowCenteredFooterTopBorder = true,
         double? tabbedPicturePaperRight = null)
     {
-        List<DocxOccupiedLineBox>? headerWrapLineBoxes = measureHeaderWrap ? [] : null;
+        List<DocxOccupiedLineBox>? staticWrapLineBoxes = measureStaticWrap ? [] : null;
         var lines = new List<DocxTextLineLayout>();
         var images = new List<DocxInlineImageLayout>();
         var tableRows = new List<DocxTableRowLayout>();
@@ -460,7 +460,7 @@ internal sealed partial class DocxLayoutEngine
                     sourceInset * paragraphSpacingScale, sourceHeight * factor * paragraphSpacingScale,
                     paragraphSpacingScale, cancellationToken, out var measured, defaultTabStopPoints: defaultTabStopPoints,
                     pageNumber: pageNumber, pageCount: pageCount, allowStaticFallback: true, bindDrawingPositions: true,
-                    allowInlinePicturePosition: !measureHeaderWrap, tabbedPicturePhysicalWidth: tabbedPicturePaperRight - x - nextInset) &&
+                    allowInlinePicturePosition: !measureStaticWrap, tabbedPicturePhysicalWidth: tabbedPicturePaperRight - x - nextInset) &&
                     (headerTabParagraph is null || measured is [{ EndsInAlignedTabField: true, Advance: var advance }] &&
                         (paragraph.HeaderMarginTab?.Alignment == "center" || Math.Abs(advance - width) <= LineFitRoundoff)))
                 {
@@ -536,12 +536,7 @@ internal sealed partial class DocxLayoutEngine
                     double lineAlignWidth = paragraph.EffectiveProperties.Alignment is DocxTextAlignment.Center or DocxTextAlignment.Right or DocxTextAlignment.Justified
                         ? MeasureStaticTextSpans(SliceTextSpans(line.Spans, 0, FindDrawableTextLength(line.Spans)), textMeasurer) + lineImageWidth
                         : lineWidth;
-                    double lineX = paragraph.EffectiveProperties.Alignment switch
-                    {
-                        DocxTextAlignment.Center => x + Math.Max(0d, width - lineAlignWidth) / 2d,
-                        DocxTextAlignment.Right => x + Math.Max(0d, width - lineAlignWidth),
-                        _ => x
-                    };
+                    double lineX = GetAlignedStaticLineX(x, width, lineAlignWidth, paragraph.EffectiveProperties.Alignment);
                     // RV05 calibration (Word 16.0): image top pins to the natural line top.
                     double extraAbove = IsExactLineSpacing(paragraph.EffectiveProperties) ? 0d : (staticMidLinePlan?.ShiftAboveHeights[staticLineIndex] ?? 0d);
                     cursorY -= extraAbove;
@@ -633,7 +628,7 @@ internal sealed partial class DocxLayoutEngine
 
                         emissionSegments = ShiftSegmentsPastMidLineImages(segments, line.Spans, paragraph, sourceLineIndex == 0, lineX, imageShifts);
                     }
-                    headerWrapLineBoxes?.Add(new(staticLineHeight, cursorY - staticBaselineY));
+                    staticWrapLineBoxes?.Add(new(staticLineHeight, cursorY - staticBaselineY));
                     lines.Add(new DocxTextLineLayout(
                         line.Text,
                         line.Spans[0].StyleRun,
@@ -853,7 +848,7 @@ internal sealed partial class DocxLayoutEngine
         }
 
         return new DocxStaticStoryLayoutResult(lines.ToArray(), images.ToArray(), tableRows.ToArray(), boxes.ToArray(), cursorY, pendingSpacingAfter)
-        { DrawingAnchors = drawingAnchors, HeaderWrapLineBoxes = headerWrapLineBoxes };
+        { DrawingAnchors = drawingAnchors, StaticWrapLineBoxes = staticWrapLineBoxes };
 
         // RV05: ordered inline atoms (static header/footer path). Growth uses the
         // largest per-line advance and baseline displacement, matching the scalar
@@ -923,36 +918,45 @@ internal sealed partial class DocxLayoutEngine
             return CreateMidLinePlan(planParagraph, planSpans, planLines, planWidth, planWidth, maxDisplacement);
         }
 
-        static IReadOnlyList<DocxTextSegmentLayout> CreateStaticTextSegments(IReadOnlyList<DocxTextSpan> spans, double lineX,
-            IDocxTextMeasurer textMeasurer)
-        {
-            var segments = new List<DocxTextSegmentLayout>(spans.Count);
-            double segmentX = lineX;
-            for (int i = 0; i < spans.Count; i++)
-            {
-                DocxTextSpan span = spans[i];
-                double nominalFontSize = span.StyleRun.EffectiveProperties.FontSize;
-                double layoutFontSize = DocxVerticalAlignMetrics.ResolveFontSize(nominalFontSize, span.StyleRun);
-                double baselineOffset = DocxVerticalAlignMetrics.ResolveBaselineOffset(nominalFontSize, span.StyleRun);
-                double segmentWidth = textMeasurer.MeasureText(span.StyleRun, span.Text, layoutFontSize);
-                segments.Add(new DocxTextSegmentLayout(
-                    span.Text,
-                    span.StyleRun,
-                    segmentX,
-                    segmentWidth,
-                    layoutFontSize,
-                    baselineOffset,
-                    SourceTextRunIndex: span.SourceTextRunIndex,
-                    SourceTextOffsetInRun: span.SourceTextOffsetInRun, PdfCharacterSpacing: 0d, PdfCharacterSpacingSource: DocxTextStateCharacterSpacingSource.None, CompensatePdfCharacterSpacing: true, Role: DocxTextSegmentRole.Text));
-                segmentX += segmentWidth;
-                if (i + 1 < spans.Count)
-                {
-                    segmentX += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, spans[i + 1].Text);
-                }
-            }
+    }
 
-            return segments;
+    private static double GetAlignedStaticLineX(double x, double available, double drawable, DocxTextAlignment alignment) =>
+        alignment switch
+        {
+            DocxTextAlignment.Center => x + Math.Max(0d, available - drawable) / 2d,
+            DocxTextAlignment.Right => x + Math.Max(0d, available - drawable),
+            _ => x
+        };
+
+    private static IReadOnlyList<DocxTextSegmentLayout> CreateStaticTextSegments(IReadOnlyList<DocxTextSpan> spans, double lineX,
+        IDocxTextMeasurer textMeasurer)
+    {
+        var segments = new List<DocxTextSegmentLayout>(spans.Count);
+        double segmentX = lineX;
+        for (int i = 0; i < spans.Count; i++)
+        {
+            DocxTextSpan span = spans[i];
+            double nominalFontSize = span.StyleRun.EffectiveProperties.FontSize;
+            double layoutFontSize = DocxVerticalAlignMetrics.ResolveFontSize(nominalFontSize, span.StyleRun);
+            double baselineOffset = DocxVerticalAlignMetrics.ResolveBaselineOffset(nominalFontSize, span.StyleRun);
+            double segmentWidth = textMeasurer.MeasureText(span.StyleRun, span.Text, layoutFontSize);
+            segments.Add(new DocxTextSegmentLayout(
+                span.Text,
+                span.StyleRun,
+                segmentX,
+                segmentWidth,
+                layoutFontSize,
+                baselineOffset,
+                SourceTextRunIndex: span.SourceTextRunIndex,
+                SourceTextOffsetInRun: span.SourceTextOffsetInRun, PdfCharacterSpacing: 0d, PdfCharacterSpacingSource: DocxTextStateCharacterSpacingSource.None, CompensatePdfCharacterSpacing: true, Role: DocxTextSegmentRole.Text));
+            segmentX += segmentWidth;
+            if (i + 1 < spans.Count)
+            {
+                segmentX += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, spans[i + 1].Text);
+            }
         }
+
+        return segments;
     }
 
     private static DocxParagraph? TryResolveHeaderMarginTab(DocxParagraph paragraph, double width, double scale)

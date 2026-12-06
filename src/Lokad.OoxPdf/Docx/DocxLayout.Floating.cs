@@ -1805,7 +1805,7 @@ internal sealed partial class DocxLayoutEngine
         public double? PhysicalFooterFrameTop { get; init; }
         public double? PhysicalHeaderFrameBottom { get; init; }
         public DocxFloatingDrawingLayout? WrappedHeaderRectangle { get; init; }
-        public IReadOnlyList<DocxOccupiedLineBox>? HeaderWrapLineBoxes { get; init; }
+        public IReadOnlyList<DocxOccupiedLineBox>? StaticWrapLineBoxes { get; init; }
         public IReadOnlyDictionary<DocxParagraphDrawingOwner, DocxPlacedDrawingAnchor>? DrawingAnchors { get; init; }
         public bool DrawingAnchorsUseDesignY { get; init; }
     }

@@ -19381,6 +19381,7 @@
     "=DocxFixedSquareRectangleRehomesItsOwnerAndPreservesEarlierText",
     "=DocxHeaderMarginPictureUsesDisplacedBodyEdges",
     "=DocxOpeningStaticTopBottomPictureReservesItsMeasuredFrame",
+    "=DocxOpeningSquareFooterPictureWrapsBothSidesOnOneBaseline",
     "=DocxParagraphTopBottomPictureClearsItsOwnLabel",
     "=DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing",
     "=DocxGlyphlessAutofitHonorsFixedNoWrapWidthFloors",

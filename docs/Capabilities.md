@@ -56,6 +56,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 - Supported paragraph-anchored pictures with top-and-bottom wrap clear their
   own text line. Opening pictures in plain headers and footers also reserve
   the measured height in body pagination.
+  Square-wrapped opening pictures can split plain static text across both sides
+  when it fits on the existing row.
 - Direct table properties override styles. The first row can supply preferred
   width, indent and layout to a standalone table. Supported rows and nested
   tables continue at measured boundaries. A height without a rule is a minimum.

@@ -3587,6 +3587,85 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxOpeningSquareFooterPictureWrapsBothSidesOnOneBaseline()
+    {
+        const string first = "Owner label", sequel = "First interval has words and second interval has more",
+            tail = "Right label", body = "Body label";
+        const double distance = 9d;
+        string tooWide = new('M', 42);
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace r = OoxNamespaces.RelationshipsNamespace;
+        XNamespace package = OoxNamespaces.PackageRelationshipsNamespace;
+        var donor = ReadParts(CreateDocument());
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage plain = Paint(sequel, square: false), wrapped = Paint(sequel, square: true);
+            double[] frame = PaintedFrame(wrapped);
+            TestAssert.True(frame.SequenceEqual(PaintedFrame(plain)), "Square wrapping preserves the bottom-anchored picture frame.");
+
+            var owner = PortableRenderingTests.ReadPaintedSourceLabel(wrapped, first);
+            TestAssert.True(owner.All(glyph => glyph.Ink.X + glyph.Ink.Width < frame[2] - distance), "The entire first label paints on the left.");
+            var fragments = PortableRenderingTests.ReadPaintedSourceLabel(wrapped, sequel);
+            TestAssert.True(fragments.Any(glyph => glyph.Ink.X + glyph.Ink.Width < frame[2] - distance) &&
+                fragments.Any(glyph => glyph.Ink.X > frame[2] + frame[0] + distance) &&
+                fragments.All(glyph => glyph.Ink.X + glyph.Ink.Width < frame[2] - distance ||
+                    glyph.Ink.X > frame[2] + frame[0] + distance), "Both intervals paint the full second label without covering the picture.");
+            TestAssert.Equal(PortableRenderingTests.ReadPaintedSourceLabel(plain, first)[0].Origin.Y, owner[0].Origin.Y);
+            TestAssert.Equal(PortableRenderingTests.ReadPaintedSourceLabel(plain, sequel)[0].Origin.Y,
+                fragments.Select(glyph => glyph.Origin.Y).Distinct().Single());
+            foreach (string label in new[] { body, tail })
+                TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(plain, label)
+                    .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(wrapped, label)), "Unaffected rows retain their paint.");
+            TestAssert.Equal(Paint(tooWide, square: false).Content, Paint(tooWide, square: true).Content);
+
+            PdfPage Paint(string second, bool square)
+            {
+                var parts = new Dictionary<string, byte[]>(donor);
+                XElement document = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+                XElement owner = document.Descendants(w + "p").Single();
+                owner.ReplaceWith(Line(body, "left"));
+                XElement label = Line(first, "center");
+                owner.AddFirst(label.Element(w + "pPr")!);
+                owner.Add(label.Element(w + "r")!);
+                XElement anchor = owner.Descendants(wp + "anchor").Single();
+                anchor.SetAttributeValue("distT", 0);
+                anchor.SetAttributeValue("distB", 0);
+                anchor.SetAttributeValue("distL", distance * 12700);
+                anchor.SetAttributeValue("distR", distance * 12700);
+                anchor.Element(wp + "extent")!.SetAttributeValue("cy", 29 * 12700);
+                anchor.Element(wp + "positionH")!.ReplaceWith(new XElement(wp + "positionH",
+                    new XAttribute("relativeFrom", "margin"), new XElement(wp + "posOffset", 162 * 12700)));
+                if (!square) anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapNone"));
+
+                document.Descendants(w + "sectPr").Single().AddFirst(new XElement(w + "footerReference",
+                    new XAttribute(w + "type", "default"), new XAttribute(r + "id", "rIdFooter")));
+                parts["word/_rels/footer.xml.rels"] = parts["word/_rels/document.xml.rels"];
+                Write("word/_rels/document.xml.rels", new XElement(package + "Relationships",
+                    new XElement(package + "Relationship", new XAttribute("Id", "rIdFooter"),
+                        new XAttribute("Type", r.NamespaceName + "/footer"), new XAttribute("Target", "footer.xml"))));
+                XElement types = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["[Content_Types].xml"]));
+                types.Add(new XElement(types.Name.Namespace + "Override", new XAttribute("PartName", "/word/footer.xml"),
+                    new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml")));
+                Write("[Content_Types].xml", types);
+                Write("word/document.xml", document);
+                Write("word/footer.xml", new XElement(w + "ftr", document.Attributes(), owner, Line(second, "center"), Line(tail, "right")));
+                return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry).Single();
+
+                void Write(string name, XElement xml) => parts[name] = TestFixtures.Utf8(xml.ToString(SaveOptions.DisableFormatting));
+            }
+        }
+
+        XElement Line(string text, string alignment) => new(w + "p",
+            new XElement(w + "pPr", new XElement(w + "jc", new XAttribute(w + "val", alignment)),
+                new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 240),
+                    new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", "auto"))),
+            new XElement(w + "r", new XElement(w + "rPr",
+                new XElement(w + "rFonts", new XAttribute(w + "ascii", "DejaVu Sans"), new XAttribute(w + "hAnsi", "DejaVu Sans")),
+                new XElement(w + "sz", new XAttribute(w + "val", 20))), new XElement(w + "t", text)));
+    }
+
     public static void DocxOpeningStaticTopBottomPictureReservesItsMeasuredFrame()
     {
         const double reserve = 5d + 36d + 4d; // paragraph offset, image height, distance below

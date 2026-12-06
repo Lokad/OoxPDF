@@ -6,7 +6,7 @@ internal sealed partial class DocxLayoutEngine
         DocxSelectedStaticDrawings selected, DocxSelectedStaticStory story, DocxStaticStoryLayoutResult layout, double width, int pageIndex,
         int pageCount, IDocxTextMeasurer? textMeasurer, double defaultTabStopPoints, CancellationToken token)
     {
-        if (selected.Drawings is not [var drawing] || layout.HeaderWrapLineBoxes is not { } boxes || boxes.Count != layout.TextLines.Count ||
+        if (selected.Drawings is not [var drawing] || layout.StaticWrapLineBoxes is not { } boxes || boxes.Count != layout.TextLines.Count ||
             drawing.TextBoxBackingFill is not { Alpha: 1d } || layout.TextLines.Count == 0 ||
             layout.TextLines.Count != story.BodyElements.Count || layout.InlineImages.Count != 0 ||
             layout.TableRows.Count != 0 || layout.InlineTextBoxes.Count != 0 || layout.DrawingAnchors is { Count: > 0 })
@@ -69,43 +69,57 @@ internal sealed partial class DocxLayoutEngine
         return wrapped;
     }
 
-    private static DocxStaticStoryLayoutResult WrapOpeningStaticPicture(DocxLayoutPage page,
-        DocxSelectedStaticDrawings selected, DocxSelectedStaticStory story, DocxStaticStoryLayoutResult layout,
-        bool isHeader, int pageIndex, int pageCount, IDocxTextMeasurer? textMeasurer, double defaultTabStopPoints,
-        CancellationToken token)
+    private static DocxFloatingDrawing? GetOpeningStaticWrapPicture(DocxSelectedStaticDrawings selected,
+        DocxSelectedStaticStory story, CancellationToken token)
     {
         if (selected.Drawings is not [{
-                ParagraphOwner: { } owner, WrapKind: DocxFloatingWrapKind.TopAndBottom,
+                ParagraphOwner: { } owner,
                 EffectiveHorizontalRelativeFromValue: "margin", EffectiveVerticalRelativeFromValue: "paragraph",
                 IsLegacyParagraphFrame: false, Image.ContentType: "image/png" or "image/jpeg"
-            } drawing] || !IsPlainParagraphWrapPicture(drawing) ||
+            } drawing] || drawing.WrapKind != DocxFloatingWrapKind.TopAndBottom && drawing.SquareWrapSide != "bothsides" ||
+            !IsPlainParagraphWrapPicture(drawing) ||
             story.BodyElements.FirstOrDefault() is not DocxParagraphElement { Paragraph: { } opening } ||
-            !opening.DrawingOwners.Contains(owner) ||
-            layout is not { TextLines.Count: > 0, InlineImages.Count: 0, InlineTextBoxes.Count: 0, TableRows.Count: 0,
-                DrawingAnchors: { Count: 1 } anchors } || !anchors.TryGetValue(owner, out var anchor))
-            return layout;
+            !opening.DrawingOwners.Contains(owner))
+            return null;
 
         foreach (var block in story.BodyElements)
         {
             token.ThrowIfCancellationRequested();
             if (block is not DocxParagraphElement { Paragraph: { } paragraph } ||
-                !DocxPlainBodyFrame.HasPlainTextContent(paragraph)) return layout;
+                !DocxPlainBodyFrame.HasPlainTextContent(paragraph)) return null;
         }
+        return drawing;
+    }
 
+    private static DocxStaticStoryLayoutResult WrapOpeningStaticPicture(DocxLayoutPage page,
+        DocxFloatingDrawing drawing, DocxSelectedStaticStory story, DocxStaticStoryLayoutResult layout,
+        double x, double width, bool isHeader, DocxPageNumber pageNumber, int pageCount, IDocxTextMeasurer? textMeasurer,
+        double defaultTabStopPoints, CancellationToken token)
+    {
+        if (layout is not { TextLines.Count: > 0, InlineImages.Count: 0, InlineTextBoxes.Count: 0, TableRows.Count: 0,
+                DrawingAnchors: { Count: 1 } anchors } ||
+            drawing.ParagraphOwner is not { } owner || !anchors.TryGetValue(owner, out var anchor))
+            return layout;
+
+        int pageIndex = pageNumber.Physical - 1;
         var source = new DocxLayoutSourceBlockBounds(pageIndex, pageIndex, null, anchor.Top, anchor.Bottom);
         var placed = CreateFloatingDrawingLayout(drawing, page, pageIndex, pageIndex, pageIndex, null, source,
-            DocxStoryId.HeaderOrFooter(isHeader, selected.VariantType), pageCount, textMeasurer, defaultTabStopPoints, 1d, token);
-        if (placed is not { PlacedX: >= 0d and double x, ExtentWidthPoints: > 0d and double w,
+            DocxStoryId.HeaderOrFooter(isHeader, story.VariantType), pageCount, textMeasurer, defaultTabStopPoints, 1d, token);
+        if (placed is not { PlacedX: >= 0d and double pictureX, ExtentWidthPoints: > 0d and double w,
                 PlacedTop: double top, ExtentHeightPoints: > 0d and double h,
                 HorizontalPlacementSource: DocxAnchorPlacementSource.Offset, VerticalPlacementSource: DocxAnchorPlacementSource.Offset,
                 WrapExclusionTop: double bandTop, WrapExclusionHeight: > 0d and double bandHeight } ||
-            x + w > page.Width || bandTop < top || bandTop > anchor.Top)
+            pictureX + w > page.Width || bandTop < top || bandTop > anchor.Top)
             return layout;
 
         double bandBottom = bandTop - bandHeight;
-        double clearance = anchor.Top - bandBottom;
-        if (!(clearance > 0d) || bandBottom > top - h) return layout;
+        if (bandBottom > top - h) return layout;
+        if (drawing.WrapKind == DocxFloatingWrapKind.Square)
+            return textMeasurer is null || top > page.Height ? layout : WrapStaticPictureSideIntervals(layout, story, placed, x, width,
+                pageNumber, pageCount, textMeasurer, defaultTabStopPoints, token);
 
+        double clearance = anchor.Top - bandBottom;
+        if (!(clearance > 0d)) return layout;
         if (isHeader)
         {
             double end = layout.EndCursorY - clearance;
@@ -143,6 +157,75 @@ internal sealed partial class DocxLayoutEngine
 
         Dictionary<DocxParagraphDrawingOwner, DocxPlacedDrawingAnchor> ExpandedAnchor(DocxPlacedDrawingAnchor expanded) =>
             new() { [owner] = expanded };
+    }
+
+    private static DocxStaticStoryLayoutResult WrapStaticPictureSideIntervals(DocxStaticStoryLayoutResult layout,
+        DocxSelectedStaticStory story, DocxFloatingDrawingLayout picture, double x, double width, DocxPageNumber pageNumber,
+        int pageCount, IDocxTextMeasurer textMeasurer, double defaultTabStopPoints, CancellationToken token)
+    {
+        if (layout.StaticWrapLineBoxes is not { } boxes || boxes.Count != layout.TextLines.Count ||
+            boxes.Count != story.BodyElements.Count ||
+            picture is not { PlacedTop: double top, PlacedX: double pictureX, ExtentHeightPoints: double pictureHeight,
+                ExtentWidthPoints: double pictureWidth, WrapExclusionX: double bandLeft,
+                WrapExclusionWidth: > 0d and double bandWidth, WrapExclusionTop: double bandTop,
+                WrapExclusionHeight: double bandHeight } ||
+            bandLeft > pictureX || bandLeft + bandWidth < pictureX + pictureWidth ||
+            bandLeft <= x || bandLeft + bandWidth >= x + width || top - pictureHeight < 0d)
+            return layout;
+        var band = new DocxSideWrapBand(bandTop, bandTop - bandHeight, bandLeft, bandLeft + bandWidth, DocxSideWrapSide.Both);
+        IReadOnlyList<DocxSideWrapBand> bands = [band];
+        DocxTextLineLayout[]? wrapped = null;
+        for (int i = 0; i < boxes.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var old = layout.TextLines[i];
+            var box = boxes[i];
+            double rowTop = old.BaselineY + box.BaselineInset;
+            if (!band.AppliesToLine(rowTop, box.Height, i)) continue;
+            if (old.SourceParagraphIndex != i || old.SourceParagraph is not { } paragraph ||
+                old.InlineFrame is not null || old.ParagraphShadingFrame is not null || old.DrawingTextPositions.Count != 0 ||
+                paragraph.Alignment is not (DocxTextAlignment.Left or DocxTextAlignment.Center or DocxTextAlignment.Right) ||
+                !(box.Height > 0d && box.BaselineInset >= 0d && box.BaselineInset <= box.Height))
+                return layout;
+
+            var frame = DocxColumnWrapBands.ResolveSideFrame(bands, null, x, width, rowTop, box.Height,
+                1d, i, token, continuationMinimumWidth: 1d);
+            if (frame.Top != rowTop || frame.FollowingIntervals is not [{ Width: var rightWidth }]) return layout;
+            var spans = CreateTextSpans(paragraph.Runs, pageNumber, pageCount);
+            var rows = WrapTextLines(spans, frame.Width, frame.Width, GetParagraphFontSize(paragraph), textMeasurer,
+                paragraph.EffectiveProperties.TabStops, defaultTabStopPoints, ShouldAllowCharacterLevelWordWrap(paragraph),
+                pageNumber, token, sourceParagraph: paragraph, followingIntervalWidths: [rightWidth]);
+            using var enumerator = rows.GetEnumerator();
+            if (!enumerator.MoveNext()) return layout;
+            var row = enumerator.Current;
+            // Keep the measured static pitch, owner and footer reserve when
+            // both intervals together still take exactly one original row.
+            if (enumerator.MoveNext()) return layout;
+
+            var segments = new List<DocxTextSegmentLayout>();
+            double start = 0d, end = 0d;
+            for (int j = 0; j <= row.FollowingFragments.Count; j++)
+            {
+                var fragment = j == 0 ? row : row.FollowingFragments[j - 1];
+                var (left, available) = frame.GetInterval(j);
+                double fragmentWidth = MeasureStaticTextSpans(fragment.Spans, textMeasurer);
+                double alignWidth = MeasureStaticTextSpans(SliceTextSpans(fragment.Spans, 0,
+                    FindDrawableTextLength(fragment.Spans)), textMeasurer);
+                if (alignWidth > available) return layout;
+                double fragmentX = GetAlignedStaticLineX(left, available, alignWidth, paragraph.Alignment);
+                segments.AddRange(CreateStaticTextSegments(fragment.Spans, fragmentX, textMeasurer));
+                if (j == 0) start = fragmentX;
+                end = fragmentX + fragmentWidth;
+            }
+            if (string.Concat(segments.Select(segment => segment.Text)) != old.Text) return layout;
+            wrapped ??= layout.TextLines.ToArray();
+            wrapped[i] = old with
+            {
+                X = start, Width = end - start, Segments = segments,
+                WrapGapOffsetsX = row.FollowingFragments.Count == 0 ? [] : frame.MeasureGapOffsets(start)
+            };
+        }
+        return wrapped is null ? layout : layout with { TextLines = wrapped };
     }
 
     private static bool HasCompleteStaticContent(DocxStaticStoryLayoutResult? story,
@@ -244,8 +327,11 @@ internal sealed partial class DocxLayoutEngine
         {
             bool measureWrap = isHeader && scale == 1d && staticMetrics is not null &&
                 selected?.Drawings is [{ IsPageHeaderWrapRectangle: true }];
+            var picture = scale == 1d && staticMetrics is not null && selected is not null
+                ? GetOpeningStaticWrapPicture(selected, story, token) : null;
             var layout = CreateStaticStoryLayout(story, x, width, startY, isHeader, pageNumber, pageCount,
-                textMeasurer, staticMetrics, defaultTabStopPoints, scale, unscaledLineMetrics, token, mathEquations, measureWrap,
+                textMeasurer, staticMetrics, defaultTabStopPoints, scale, unscaledLineMetrics, token, mathEquations,
+                measureWrap || picture?.WrapKind == DocxFloatingWrapKind.Square,
                 unobstructedHeader, tabbedPicturePaperRight: scale == 1d && unobstructedHeader && x >= 0d ? page.Width : null);
             if (measureWrap)
                 return WrapPageHeaderRectangle(page, selected!, story, layout, width, pageNumber.Physical - 1, pageCount,
@@ -260,10 +346,8 @@ internal sealed partial class DocxLayoutEngine
                 };
                 layout = PlaceFooterTableDrawingFrames(layout, page.MarginBottom, token);
             }
-            return scale == 1d && staticMetrics is not null && selected is not null
-                ? WrapOpeningStaticPicture(page, selected, story, layout, isHeader, pageNumber.Physical - 1,
-                    pageCount, textMeasurer, defaultTabStopPoints, token)
-                : layout;
+            return picture is null ? layout : WrapOpeningStaticPicture(page, picture, story, layout, x, width,
+                isHeader, pageNumber, pageCount, textMeasurer, defaultTabStopPoints, token);
         }
 
         // Lay out one source block using the existing natural metrics. Mapping
