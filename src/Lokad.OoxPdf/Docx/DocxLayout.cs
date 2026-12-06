@@ -1888,6 +1888,8 @@ internal sealed partial class DocxLayoutEngine
                                 // static stories. Future pages use the incoming ones.
                                 admitBoundary = admitBoundary ||
                                     matchingStaticBodyFrames &&
+                                    HasMatchingStaticDistance(page.PageSettings.HeaderDistancePoints,
+                                        nextGeometry.PageSettings.HeaderDistancePoints) &&
                                     document.BodyElements[elementIndex + 1] is not DocxPageBreakElement &&
                                     (nextGeometry.PageSettings.PageNumberStart is not { } start || start == CurrentPageNumber().Displayed) &&
                                     currentItems.Any(item => item is not DocxTextLineLayout line || DocxInlineLineGeometry.HasTextOrMath(line)) &&
