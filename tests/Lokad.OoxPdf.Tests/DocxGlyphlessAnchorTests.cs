@@ -3592,7 +3592,7 @@ internal static class DocxGlyphlessAnchorTests
         const string first = "Owner label", sequel = "First interval has words and second interval has more",
             tail = "Right label", body = "Body label";
         const double distance = 9d;
-        string tooWide = new('M', 42);
+        const string tooWide = sequel + " with more words now";
         XNamespace w = OoxNamespaces.WordprocessingNamespace;
         XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
         XNamespace r = OoxNamespaces.RelationshipsNamespace;
@@ -3618,7 +3618,14 @@ internal static class DocxGlyphlessAnchorTests
             foreach (string label in new[] { body, tail })
                 TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(plain, label)
                     .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(wrapped, label)), "Unaffected rows retain their paint.");
-            TestAssert.Equal(Paint(tooWide, square: false).Content, Paint(tooWide, square: true).Content);
+            PdfPage widePlain = Paint(tooWide, square: false), wideWrapped = Paint(tooWide, square: true);
+            TestAssert.True(PaintedFrame(widePlain).SequenceEqual(PaintedFrame(wideWrapped)), "A skipped row cannot shift the shared picture frame.");
+            TestAssert.True(owner.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(wideWrapped, first)),
+                "The independently fitting owner retains its wrapped placement.");
+            foreach (string label in new[] { tooWide, body, tail })
+                TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(widePlain, label)
+                    .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(wideWrapped, label)),
+                    "A row needing additional lines retains its prior paint, and its neighbors retain their geometry.");
 
             PdfPage Paint(string second, bool square)
             {

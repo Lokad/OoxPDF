@@ -198,9 +198,10 @@ internal sealed partial class DocxLayoutEngine
             using var enumerator = rows.GetEnumerator();
             if (!enumerator.MoveNext()) return layout;
             var row = enumerator.Current;
-            // Keep the measured static pitch, owner and footer reserve when
-            // both intervals together still take exactly one original row.
-            if (enumerator.MoveNext()) return layout;
+            // Each measured row owns its baseline and does not change the
+            // picture or story height. A paragraph needing additional rows
+            // keeps its original paint independently of the rows that fit.
+            if (enumerator.MoveNext()) continue;
 
             var segments = new List<DocxTextSegmentLayout>();
             double start = 0d, end = 0d;
