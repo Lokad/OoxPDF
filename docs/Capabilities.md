@@ -49,6 +49,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   Eligible oversized body rows can continue under their declared exact or minimum
   rule. In a multicolumn body, an oversized declared kept row with overflowing
   content can start on the next physical page. Its overflow can be clipped.
+  In eligible body tables, keep-with-next on the first paragraph of the first
+  cell can move declared-height rows together. A fitting group of these rows
+  can also start fresh before an oversized terminal minimum-height row.
 - Pictures and links follow the supported placed frame. Floating DrawingML
   drawings marked hidden consume no paint or wrap space. Fitting child tables and
   text boxes can stay together. Eligible oversized objects can continue at

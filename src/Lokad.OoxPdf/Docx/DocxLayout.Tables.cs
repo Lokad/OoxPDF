@@ -544,6 +544,48 @@ internal sealed partial class DocxLayoutEngine
         return group > 0d && group <= pageContentHeight ? group : first;
     }
 
+    // Word takes a row's keep-next from its first cell's opening paragraph.
+    // Automatic and content-expanded rows keep their existing fragmentation.
+    private static bool DeclaredTableKeepGroupNeedsFreshFrame(
+        IReadOnlyList<DocxTableRow> rows, IReadOnlyList<double> rowHeights, int startRow,
+        double remainingHeight, double continuationHeight, double maximumPageHeight,
+        CancellationToken token, out int endRow)
+    {
+        endRow = startRow;
+        double height = rowHeights[startRow];
+        while (endRow + 1 < rows.Count && rows[endRow].FirstCellParagraph?.EffectiveProperties.KeepRules.KeepNext == true)
+        {
+            token.ThrowIfCancellationRequested();
+            endRow++;
+            height += rowHeights[endRow];
+        }
+
+        if (endRow == startRow || !(height > remainingHeight)) return false;
+        // Word starts a complete keep prefix on a fresh page when its
+        // terminal follower's declared minimum exceeds the physical body.
+        // The ordinary row planner still owns that follower's fragmentation.
+        DocxTableRow terminalRow = rows[endRow];
+        bool fittingGroup = height <= continuationHeight;
+        bool oversizedFollower = endRow == rows.Count - 1 && terminalRow.HeightPoints > maximumPageHeight + .001d &&
+            HasMinimumTableRowHeight(terminalRow.HeightPoints, terminalRow.HeightRuleValue) &&
+            height - rowHeights[endRow] <= continuationHeight;
+        if (!fittingGroup && !oversizedFollower) return false;
+
+        for (int index = startRow; index <= endRow; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            DocxTableRow row = rows[index];
+            if (row.IsHeader || !HasPositiveDeclaredRowHeight(row) ||
+                row.HeightPoints is not { } declaredHeight || declaredHeight > MaximumWordDeclaredRowHeight ||
+                (HasMinimumTableRowHeight(declaredHeight, row.HeightRuleValue) && rowHeights[index] > declaredHeight + .001d) ||
+                (index != startRow && row.PageBreakBefore) || row.Cells.Any(cell => cell.ParticipatesInVerticalMerge ||
+                    cell.BodyElements.Any(element => element is not DocxParagraphElement)))
+                return false;
+        }
+
+        return true;
+    }
+
     private static void LayoutTable(
         DocxTable table,
         Func<double> getFrameBottom,
@@ -578,6 +620,8 @@ internal sealed partial class DocxLayoutEngine
         // owns the table frame. The opening edge changes the measured cell.
         bool usePageEdges = sourceColumnCount == 1 && paragraphSpacingScale == 1d &&
             resolveWrapCursor is null && !table.HasFloatingPosition;
+        bool useDeclaredKeepGroups = usePageEdges && headerRows.Count == 0 && resolveNoteFragments is null;
+        int declaredKeepThroughRow = -1;
         int? previousRowPage = null;
         DocxTableFirstPageRows? firstPageRows = null;
         Action advanceFrame = () => AdvanceTableFrame(physicalPage: false);
@@ -609,14 +653,24 @@ internal sealed partial class DocxLayoutEngine
                 ? ResolveInitialTableRowGroupHeight(table, rowHeights, continuationContentHeight, cancellationToken) : rowHeight;
             if (resolveWrapCursor is not null) cursorY = resolveWrapCursor(frame, cursorY, initialGroupHeight);
             double remainingPageHeight = Math.Max(0d, cursorY - getFrameBottom());
-            // Only the additional header extent needs group admission. Ordinary
-            // rows keep their admission below.
-            if (initialGroupHeight > rowHeight && initialGroupHeight > remainingPageHeight)
+            bool keepGroupNeedsFreshFrame = false;
+            if (useDeclaredKeepGroups && rowIndex > declaredKeepThroughRow && firstPageRows is null &&
+                frame.Context.CellWrapClearances is not { Count: > 0 } &&
+                row.FirstCellParagraph?.EffectiveProperties.KeepRules.KeepNext == true)
+            {
+                double freshHeight = resolveStaticContinuationCapacity is null ? continuationContentHeight
+                    : Math.Min(continuationContentHeight, resolveStaticContinuationCapacity(1));
+                keepGroupNeedsFreshFrame = DeclaredTableKeepGroupNeedsFreshFrame(table.Rows, rowHeights, rowIndex,
+                    remainingPageHeight, freshHeight, maximumPageContentHeight, cancellationToken, out declaredKeepThroughRow) &&
+                    hasFrameContent();
+            }
+            // Ordinary rows keep their admission below.
+            if (keepGroupNeedsFreshFrame || (initialGroupHeight > rowHeight && initialGroupHeight > remainingPageHeight))
             {
                 advanceFrame();
                 frame = resolveFrame();
                 rowHeights = frame.RowHeights;
-                rowHeight = rowHeights[0];
+                rowHeight = rowHeights[rowIndex];
                 if (resolveWrapCursor is not null) cursorY = resolveWrapCursor(frame, cursorY, rowHeight);
                 remainingPageHeight = Math.Max(0d, cursorY - getFrameBottom());
             }

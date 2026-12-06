@@ -155,16 +155,17 @@ internal sealed record DocxTableRow(
     public IReadOnlyList<DocxBookmarkAnchor>? BookmarkAnchors { get; init; }
     public double? CellSpacingOverridePoints { get; init; }
 
-    public bool PageBreakBefore
+    public bool PageBreakBefore => FirstCellParagraph?.PageBreakBefore == true;
+
+    public DocxParagraph? FirstCellParagraph
     {
         get
         {
-            if (Cells.Count == 0 || Cells[0].IsVerticalMergeContinuation) return false;
+            if (Cells.Count == 0 || Cells[0].IsVerticalMergeContinuation) return null;
             DocxTableCell first = Cells[0];
-            DocxParagraph? paragraph = first.BodyElements.Count == 0
+            return first.BodyElements.Count == 0
                 ? first.Paragraphs.FirstOrDefault()
                 : (first.BodyElements[0] as DocxParagraphElement)?.Paragraph;
-            return paragraph?.PageBreakBefore == true;
         }
     }
 

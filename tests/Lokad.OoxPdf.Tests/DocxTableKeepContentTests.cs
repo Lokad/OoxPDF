@@ -84,6 +84,101 @@ internal static class DocxTableKeepContentTests
             """;
     }
 
+    public static void DocxDeclaredBodyRowsHonorFirstCellKeepNext()
+    {
+        const string word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        const string relations = "http://schemas.openxmlformats.org/package/2006/relationships";
+        const string relationType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (string owner in new[] { "inherited", "direct", "chain", "right", "later", "disabled", "oversized", "oversized-chain", "oversized-off" })
+        {
+            string first = owner switch
+            {
+                "inherited" => """<w:pStyle w:val="KeptRow"/>""",
+                "direct" or "chain" or "oversized" or "oversized-chain" => "<w:keepNext/>",
+                _ => """<w:pStyle w:val="KeptRow"/><w:keepNext w:val="0"/>"""
+            };
+            bool chain = owner is "chain" or "oversized-chain";
+            bool oversized = owner.StartsWith("oversized", StringComparison.Ordinal);
+            string middleRow = chain
+                ? Row(oversized ? 1600 : 400, "atLeast", Paragraph("MIDDLE ROW", "<w:keepNext/>"), Paragraph("MIDDLE PEER")) : "";
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = """
+                    <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+                      <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+                      <Default Extension="xml" ContentType="application/xml"/>
+                      <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+                      <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+                    </Types>
+                    """,
+                ["_rels/.rels"] = $"""<Relationships xmlns="{relations}"><Relationship Id="doc" Type="{relationType}/officeDocument" Target="word/document.xml"/></Relationships>""",
+                ["word/_rels/document.xml.rels"] = $"""<Relationships xmlns="{relations}"><Relationship Id="styles" Type="{relationType}/styles" Target="styles.xml"/></Relationships>""",
+                ["word/styles.xml"] = $"""
+                    <w:styles xmlns:w="{word}"><w:style w:type="paragraph" w:styleId="KeptRow">
+                      <w:name w:val="Kept row"/><w:pPr><w:keepNext/></w:pPr>
+                    </w:style></w:styles>
+                    """,
+                ["word/document.xml"] = $$"""
+                    <w:document xmlns:w="{{word}}"><w:body>
+                      {{Paragraph("BODY PREFIX", line: 3320)}}
+                      <w:tbl><w:tblPr><w:tblW w:w="6560" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+                        <w:tblGrid><w:gridCol w:w="3280"/><w:gridCol w:w="3280"/></w:tblGrid>
+                        {{Row(480, "exact", Paragraph("PRIOR ROW"), Paragraph("PRIOR PEER"))}}
+                        {{Row(480, "exact", Paragraph("HEADING", first) +
+                            Paragraph("SECOND LABEL", owner == "later" ? "<w:keepNext/>" : ""),
+                            Paragraph("RIGHT LABEL", owner == "right" ? "<w:keepNext/>" : ""))}}
+                        {{middleRow}}{{Row(oversized ? 8000 : 3600, "atLeast", Paragraph("FOLLOWING ROW"), Paragraph("COMPANION"))}}
+                      </w:tbl>
+                      <w:sectPr><w:pgSz w:w="8000" w:h="7200"/>
+                        <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720" w:header="0" w:footer="0" w:gutter="0"/>
+                      </w:sectPr>
+                    </w:body></w:document>
+                    """
+            });
+            using var package = OoxPackage.Open(input, default);
+            var document = new DocxReader().Read(package, null, default, markupMode: mode);
+            var geometry = mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var pages = new DocxRenderer(resolver, mode, geometry)
+                .RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+
+            var pageText = pages.Select(DocxPageFootnoteNumberingTests.DecodeText).ToArray();
+            int headingPage = owner is "inherited" or "direct" or "chain" or "oversized" or "oversized-chain" ? 1 : 0;
+            int followerPage = oversized && headingPage == 1 ? 2 : 1;
+            if (!oversized) TestAssert.Equal(2, pages.Length);
+            if (chain)
+            {
+                AssertPaintedOnly("MIDDLE ROW", headingPage);
+                AssertPaintedOnly("MIDDLE PEER", headingPage);
+            }
+            foreach (var (label, page) in new[] { ("PRIOR ROW", 0), ("PRIOR PEER", 0), ("HEADING", headingPage),
+                         ("SECOND LABEL", headingPage), ("RIGHT LABEL", headingPage),
+                         ("FOLLOWING ROW", followerPage), ("COMPANION", followerPage) })
+                AssertPaintedOnly(label, page);
+
+            void AssertPaintedOnly(string label, int ownerPage)
+            {
+                PortableRenderingTests.ReadPaintedSourceLabel(pages[ownerPage], label);
+                for (int i = 0; i < pages.Length; i++)
+                    if (i != ownerPage) TestAssert.DoesNotContain(label, pageText[i]);
+            }
+        }
+
+        static string Paragraph(string text, string properties = "", int line = 240) => $"""
+            <w:p><w:pPr>{properties}<w:spacing w:before="0" w:after="0" w:line="{line}" w:lineRule="exact"/></w:pPr>
+              <w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>{text}</w:t></w:r>
+            </w:p>
+            """;
+        static string Row(int height, string rule, string left, string right) => $"""
+            <w:tr><w:trPr><w:trHeight w:val="{height}" w:hRule="{rule}"/></w:trPr>
+              <w:tc>{left}</w:tc><w:tc>{right}</w:tc>
+            </w:tr>
+            """;
+    }
+
     public static void DocxOversizedCellKeepLinesPreservesSourceFrames()
     {
         foreach (var mode in Modes)
