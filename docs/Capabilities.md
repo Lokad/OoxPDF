@@ -101,7 +101,10 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   when the source omits it. Fitting plain no-wrap footer frames with an authored
   page position paint independently of the ordinary footer reserve. Within the
   footer band, a plain wrapped frame can retain a fitting side slot or move the
-  ordinary line below a blocked slot with the same top. Other footer frames use
+  ordinary line below a blocked slot with the same top. A supported frame
+  entering the ordinary slot from above can move that line to an earlier
+  complete slot. An opening square-wrapped header paragraph can paint in its
+  authored page frame beside clear header content. Other placements use
   ordinary flow.
 - At unit print scale in compatibility mode 15, eligible flow tables in
   footers center their top border on the row edge. The body reserves room

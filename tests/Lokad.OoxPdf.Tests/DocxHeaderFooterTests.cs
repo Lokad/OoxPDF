@@ -1347,6 +1347,75 @@ internal static partial class DocxHeaderFooterTests
             """;
     }
 
+    public static void DocxOpeningHeaderPageFrameUsesClearMeasuredSlots()
+    {
+        const string frameLabel = "Floating side label", tableLabel = "Table label";
+        const string ordinaryLabel = "Ordinary header", bodyLabel = "Body flow";
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(),
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var clear = Render(2400);
+        var noFrame = Render(null);
+        foreach (string label in new[] { tableLabel, ordinaryLabel, bodyLabel })
+            TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(clear, label)
+                .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(noFrame, label)),
+                "The detached header frame leaves the ordinary header and body positions intact.");
+
+        var placed = PortableRenderingTests.ReadPaintedSourceLabel(clear, frameLabel);
+        var colliding = Render(0);
+        var unpositioned = Render(-1);
+        var fallback = PortableRenderingTests.ReadPaintedSourceLabel(unpositioned, frameLabel);
+        TestAssert.Equal(fallback.Count, placed.Count);
+        for (int i = 0; i < placed.Count; i++)
+            TestAssert.True(Math.Abs(placed[i].Ink.X - fallback[i].Ink.X - 120d) < .02d,
+                "The clear frame uses its authored margin-relative origin.");
+        TestAssert.Equal(unpositioned.Content, colliding.Content);
+
+        PdfPage Render(int? offset)
+        {
+            var w = OoxNamespaces.WordprocessingNamespace;
+            var r = OoxNamespaces.RelationshipsNamespace;
+            string frame = offset is >= 0 ? $"""
+                <w:framePr w:w="1700" w:hAnchor="margin" w:vAnchor="page" w:x="{offset}" w:y="240" w:wrap="around"/>
+                """ : "";
+            const string headerType = """<Override PartName="/word/header.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>""";
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>", headerType + "</Types>", StringComparison.Ordinal),
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/_rels/document.xml.rels"] = $$"""
+                    <Relationships xmlns="{{OoxNamespaces.PackageRelationshipsNamespace}}">
+                      <Relationship Id="header" Type="{{r}}/header" Target="header.xml"/>
+                    </Relationships>
+                    """,
+                ["word/document.xml"] = $$"""
+                    <w:document xmlns:w="{{w}}" xmlns:r="{{r}}"><w:body>{{Paragraph(bodyLabel)}}
+                      <w:sectPr><w:headerReference w:type="default" r:id="header"/>
+                        <w:pgSz w:w="6000" w:h="6000"/>
+                        <w:pgMar w:top="720" w:bottom="600" w:left="600" w:right="600" w:header="240"/>
+                      </w:sectPr>
+                    </w:body></w:document>
+                    """,
+                ["word/header.xml"] = $$"""
+                    <w:hdr xmlns:w="{{w}}">{{(offset is null ? "" : Paragraph(frameLabel, frame))}}
+                      <w:tbl><w:tblPr><w:tblW w:w="1800" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+                        <w:tblGrid><w:gridCol w:w="1800"/></w:tblGrid>
+                        <w:tr><w:tc><w:tcPr><w:tcW w:w="1800" w:type="dxa"/></w:tcPr>{{Paragraph(tableLabel)}}</w:tc></w:tr>
+                      </w:tbl>
+                      {{Paragraph(ordinaryLabel)}}
+                    </w:hdr>
+                    """
+            });
+            return renderer.RenderPagesAsync(DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final), null, default)
+                .ToBlockingEnumerable().Single();
+        }
+
+        static string Paragraph(string label, string frame = "") => $"""
+            <w:p><w:pPr>{frame}<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr>
+              <w:r><w:rPr><w:rFonts w:ascii="DejaVu Sans" w:hAnsi="DejaVu Sans"/><w:sz w:val="18"/></w:rPr><w:t>{label}</w:t></w:r>
+            </w:p>
+            """;
+    }
+
     public static void DocxTerminalAutoLeadingDoesNotDisplaceTextClearOfThePageMargin()
     {
         const string preceding = "Preceding body", target = "Target gyp", following = "Following body";

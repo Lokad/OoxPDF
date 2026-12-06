@@ -8836,6 +8836,7 @@
   ],
   "docx-static-frame": [
     "DocxFooterPageFramesUseAuthoredPositionsAndMeasuredWrapSlots",
+    "DocxOpeningHeaderPageFrameUsesClearMeasuredSlots",
     "PortableRenderingStaticDrawingSelectionKeepsPaintAndFooterInk",
     "DocxSectionNavigationKeepsIndependentWordControlContent",
     "DocxSectionNavigationSelectsFirstThenDefaultAndEvenStories",

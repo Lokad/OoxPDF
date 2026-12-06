@@ -355,16 +355,17 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         bool measureStaticWrap = false, bool allowHeaderMarginTab = false, bool allowCenteredFooterTopBorder = true,
-        double? tabbedPicturePaperRight = null, DocxLayoutPage? unscaledFooterPage = null,
+        double? tabbedPicturePaperRight = null, DocxLayoutPage? unscaledStaticPage = null,
         bool anchorFooterToBottom = true)
     {
-        if (unscaledFooterPage is { } measuredFooterPage && story.BodyElements is
-            [DocxParagraphElement { Paragraph.FooterPageFrame: { WrapKind: not DocxFloatingWrapKind.None } frame } floating,
-             DocxParagraphElement { Paragraph.FooterPageFrame: null } ordinary] &&
+        if (!isHeader && unscaledStaticPage is { } measuredFooterPage && story.BodyElements is
+            [DocxParagraphElement { Paragraph.StaticPageFrame: { WrapKind: not DocxFloatingWrapKind.None } frame } floating,
+             DocxParagraphElement { Paragraph.StaticPageFrame: null } ordinary] &&
             PlaceWrappedFooterPageFrame(measuredFooterPage, frame, floating, ordinary) is { } wrappedFooter)
             return wrappedFooter;
 
         List<DocxTextLineLayout>? footerFrameLines = null;
+        (DocxTextLineLayout Line, PdfRectangle Viewport)? detachedHeaderFrame = null;
         List<DocxOccupiedLineBox>? staticWrapLineBoxes = measureStaticWrap ? [] : null;
         var lines = new List<DocxTextLineLayout>();
         var images = new List<DocxInlineImageLayout>();
@@ -403,11 +404,16 @@ internal sealed partial class DocxLayoutEngine
             }
 
             DocxParagraph paragraph = paragraphElement.Paragraph;
-            if (unscaledFooterPage is { } footerPage &&
-                paragraph.FooterPageFrame is { WrapKind: DocxFloatingWrapKind.None } footerFrame &&
-                PlaceFooterPageFrame(footerPage, footerFrame, paragraphElement) is { } placedFrame)
+            if (unscaledStaticPage is { } staticPage && paragraph.StaticPageFrame is { } pageFrame &&
+                (isHeader ? elementIndex == 0 && pageFrame.WrapKind == DocxFloatingWrapKind.Square :
+                    pageFrame.WrapKind == DocxFloatingWrapKind.None) &&
+                MeasureStaticPageFrame(staticPage, pageFrame, paragraphElement) is { } placedFrame)
             {
-                (footerFrameLines ??= []).Add(placedFrame.Line with { SourceParagraphIndex = paragraphIndex++ });
+                var line = placedFrame.Line with { SourceParagraphIndex = paragraphIndex++ };
+                if (isHeader)
+                    detachedHeaderFrame = (line, placedFrame.Viewport);
+                else
+                    (footerFrameLines ??= []).Add(line);
                 continue;
             }
 
@@ -867,7 +873,10 @@ internal sealed partial class DocxLayoutEngine
         }
 
         var result = new DocxStaticStoryLayoutResult(lines.ToArray(), images.ToArray(), tableRows.ToArray(), boxes.ToArray(), cursorY, pendingSpacingAfter)
-        { DrawingAnchors = drawingAnchors, StaticWrapLineBoxes = staticWrapLineBoxes };
+        {
+            DrawingAnchors = drawingAnchors, StaticWrapLineBoxes = staticWrapLineBoxes,
+            DetachedHeaderFrame = detachedHeaderFrame
+        };
         if (footerFrameLines is not null)
         {
             // The authored no-wrap lines paint on the physical page. Only the
@@ -880,12 +889,12 @@ internal sealed partial class DocxLayoutEngine
         }
         return result;
 
-        DocxStaticStoryLayoutResult? PlaceWrappedFooterPageFrame(DocxLayoutPage page, DocxFooterPageFrame frame,
+        DocxStaticStoryLayoutResult? PlaceWrappedFooterPageFrame(DocxLayoutPage page, DocxStaticPageFrame frame,
             DocxParagraphElement floating, DocxParagraphElement ordinary)
         {
             // Frames that enter body space or a complex story keep ordinary flow.
             if (page.Height - frame.PageOffsetY > page.MarginBottom ||
-                PlaceFooterPageFrame(page, frame, floating) is not { } placed)
+                MeasureStaticPageFrame(page, frame, floating) is not { } placed)
                 return null;
 
             var flow = CreateStaticStoryLayout(story with { BodyElements = [ordinary] }, x, width, startY,
@@ -932,8 +941,8 @@ internal sealed partial class DocxLayoutEngine
             return flow with { BodyFooterContentTop = top, TextLines = [line with { SourceParagraphIndex = 1 }, placed.Line] };
         }
 
-        (DocxTextLineLayout Line, PdfRectangle Viewport)? PlaceFooterPageFrame(DocxLayoutPage page,
-            DocxFooterPageFrame frame, DocxParagraphElement element)
+        (DocxTextLineLayout Line, PdfRectangle Viewport)? MeasureStaticPageFrame(DocxLayoutPage page,
+            DocxStaticPageFrame frame, DocxParagraphElement element)
         {
             double left = page.MarginLeft + frame.MarginOffsetX;
             double top = page.Height - frame.PageOffsetY;
@@ -943,7 +952,7 @@ internal sealed partial class DocxLayoutEngine
                 return null;
 
             var isolated = CreateStaticStoryLayout(story with { BodyElements = [element] }, left, frame.Width,
-                top, false, pageNumber, pageCount, textMeasurer, staticMetrics, defaultTabStopPoints, 1d,
+                top, isHeader, pageNumber, pageCount, textMeasurer, staticMetrics, defaultTabStopPoints, 1d,
                 unscaledLineMetrics, cancellationToken, anchorFooterToBottom: false);
             if (isolated.TextLines is not [{ } line] || isolated.EndCursorY < 0d ||
                 top <= isolated.EndCursorY || string.IsNullOrWhiteSpace(line.Text) ||

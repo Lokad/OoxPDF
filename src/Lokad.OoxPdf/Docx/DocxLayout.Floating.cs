@@ -1883,6 +1883,7 @@ internal sealed partial class DocxLayoutEngine
         public double? BodyFooterContentTop { get; init; }
         public double? PhysicalFooterFrameTop { get; init; }
         public double? PhysicalHeaderFrameBottom { get; init; }
+        public (DocxTextLineLayout Line, PdfRectangle Viewport)? DetachedHeaderFrame { get; init; }
         public DocxFloatingDrawingLayout? WrappedHeaderRectangle { get; init; }
         public IReadOnlyList<DocxOccupiedLineBox>? StaticWrapLineBoxes { get; init; }
         public IReadOnlyDictionary<DocxParagraphDrawingOwner, DocxPlacedDrawingAnchor>? DrawingAnchors { get; init; }

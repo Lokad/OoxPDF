@@ -1,7 +1,58 @@
+using Lokad.OoxPdf.Pdf;
+
 namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxLayoutEngine
 {
+    private static bool CanPlaceHeaderPageFrame(DocxStaticStoryLayoutResult flow, PdfRectangle frame,
+        DocxSelectedStaticDrawings? selected, DocxLayoutPage page, DocxPageNumber pageNumber, int pageCount,
+        IDocxTextMeasurer? textMeasurer, double defaultTabStopPoints, IDocxTextMeasurer? unscaledTextMeasurer,
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations, CancellationToken token)
+    {
+        if (frame.Y < page.Height - page.MarginTop || flow.InlineImages.Count != 0 || flow.InlineTextBoxes.Count != 0)
+            return false;
+        // The remaining story keeps its normal widths. Admission only uses a
+        // clear side slot, so a collision never asks this path to rewrap it.
+        foreach (var line in flow.TextLines)
+        {
+            token.ThrowIfCancellationRequested();
+            if (line.ParagraphShadingFrame is not null || line.SourceParagraph is not { } paragraph ||
+                !DocxPlainBodyFrame.HasPlainTextContent(paragraph) || !SideClear(line.X, line.Width))
+                return false;
+        }
+        foreach (var row in flow.TableRows)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!SideClear(row.Table.TableX, row.Table.ResolvedTableWidth) ||
+                row.Cells.Any(cell => cell.VisualCell.Borders.Count != 0))
+                return false;
+        }
+        if (selected is not { Drawings.Count: > 0 }) return true;
+        if (selected.Drawings.Any(drawing => drawing is not
+            {
+                HasEffectFreeTextBoxFrame: true, Image: null, NeedsSourcePosition: false, Revisions.Count: 0,
+                EffectiveHorizontalRelativeFromValue: "margin", EffectiveVerticalRelativeFromValue: "page"
+            }))
+            return false;
+        int placedDrawings = 0;
+        foreach (var drawing in CreateStaticFloatingDrawingLayouts(selected,
+            DocxStoryId.HeaderOrFooter(true, selected.VariantType), page, pageNumber.Physical - 1, pageCount,
+            textMeasurer, defaultTabStopPoints, 1d, token, flow, unscaledTextMeasurer, mathEquations, headerMarginFrame: null))
+        {
+            if (drawing is not { HorizontalPlacementSource: DocxAnchorPlacementSource.Offset,
+                    VerticalPlacementSource: DocxAnchorPlacementSource.Offset, PlacedX: double left, PlacedTop: double top,
+                    ExtentWidthPoints: > 0d and double width, ExtentHeightPoints: > 0d and double height,
+                    TextBoxLayout: not null } ||
+                !SideClear(left, width) && top > frame.Y && top - height < frame.Y + frame.Height)
+                return false;
+            placedDrawings++;
+        }
+        return placedDrawings == selected.Drawings.Count;
+
+        bool SideClear(double left, double width) =>
+            left + width <= frame.X || left >= frame.X + frame.Width;
+    }
+
     private static DocxStaticStoryLayoutResult WrapPageHeaderRectangle(DocxLayoutPage page,
         DocxSelectedStaticDrawings selected, DocxSelectedStaticStory story, DocxStaticStoryLayoutResult layout, double width, int pageIndex,
         int pageCount, IDocxTextMeasurer? textMeasurer, double defaultTabStopPoints, CancellationToken token)
@@ -330,11 +381,20 @@ internal sealed partial class DocxLayoutEngine
                 selected?.Drawings is [{ IsPageHeaderWrapRectangle: true }];
             var picture = scale == 1d && staticMetrics is not null && selected is not null
                 ? GetOpeningStaticWrapPicture(selected, story, token) : null;
-            var layout = CreateStaticStoryLayout(story, x, width, startY, isHeader, pageNumber, pageCount,
-                textMeasurer, staticMetrics, defaultTabStopPoints, scale, unscaledLineMetrics, token, mathEquations,
-                measureWrap || picture?.WrapKind == DocxFloatingWrapKind.Square,
-                unobstructedHeader, tabbedPicturePaperRight: scale == 1d && unobstructedHeader && x >= 0d ? page.Width : null,
-                unscaledFooterPage: !isHeader && scale == 1d ? page : null);
+            bool measureHeaderFrame = isHeader && scale == 1d && staticMetrics is not null &&
+                !measureWrap && picture is null &&
+                story.BodyElements.FirstOrDefault() is DocxParagraphElement { Paragraph: { } opening } &&
+                opening is { StaticPageFrame.WrapKind: DocxFloatingWrapKind.Square, Shading: null,
+                    DrawingOwners.Count: 0, Hyperlinks.Count: 0, BookmarkAnchors.Count: 0, CommentRanges.Count: 0 } &&
+                DocxPlainBodyFrame.HasPlainTextContent(opening);
+            var layout = Measure(measureHeaderFrame);
+            if (layout.DetachedHeaderFrame is { } detached)
+            {
+                layout = CanPlaceHeaderPageFrame(layout, detached.Viewport, selected, page, pageNumber, pageCount,
+                    textMeasurer, defaultTabStopPoints, unscaledTextMeasurer, mathEquations, token)
+                    ? layout with { TextLines = [detached.Line, .. layout.TextLines], DetachedHeaderFrame = null }
+                    : Measure(false);
+            }
             if (measureWrap)
                 return WrapPageHeaderRectangle(page, selected!, story, layout, width, pageNumber.Physical - 1, pageCount,
                     textMeasurer, defaultTabStopPoints, token);
@@ -350,6 +410,13 @@ internal sealed partial class DocxLayoutEngine
             }
             return picture is null ? layout : WrapOpeningStaticPicture(page, picture, story, layout, x, width,
                 isHeader, pageNumber, pageCount, textMeasurer, defaultTabStopPoints, token);
+
+            DocxStaticStoryLayoutResult Measure(bool detachHeaderFrame) =>
+                CreateStaticStoryLayout(story, x, width, startY, isHeader, pageNumber, pageCount,
+                    textMeasurer, staticMetrics, defaultTabStopPoints, scale, unscaledLineMetrics, token, mathEquations,
+                    measureWrap || picture?.WrapKind == DocxFloatingWrapKind.Square,
+                    unobstructedHeader, tabbedPicturePaperRight: scale == 1d && unobstructedHeader && x >= 0d ? page.Width : null,
+                    unscaledStaticPage: scale == 1d && (!isHeader || detachHeaderFrame) ? page : null);
         }
 
         // Lay out one source block using the existing natural metrics. Mapping

@@ -109,8 +109,8 @@ internal sealed partial class DocxReader
                 {
                     if (headerPartName is not null && ReadHeaderMarginTabSource(element, cancellationToken) is { } tab)
                         paragraph = paragraph with { HeaderMarginTab = new(headerPartName, tab.RunIndex, tab.Alignment) };
-                    if (ReadFooterPageFrame(element, cancellationToken) is { } frame)
-                        paragraph = paragraph with { FooterPageFrame = frame };
+                    if (ReadStaticPageFrame(element, cancellationToken) is { } frame)
+                        paragraph = paragraph with { StaticPageFrame = frame };
                     bool VisibleBreak(XElement source) => IsPageOrColumnBreak(source) && !IsHiddenHardRunBreak(source, styles, null);
                     bool allowStyleSeparator = !retainBalloonParagraphMark && (paragraph.HasStyleSeparator || canConsumeStyleSeparator) &&
                         CanUseStyleSeparatorBoundary(element.Element(WordprocessingNamespace + "pPr"), inheritedRevision,

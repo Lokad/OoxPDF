@@ -616,6 +616,8 @@ internal sealed partial class DocxReader
             markupMode,
             cancellationToken);
 
+        bool hasFixedTextBoxFlowClip = wrapKind == DocxFloatingWrapKind.None &&
+            HasFixedTextBoxFlowClip(textBoxContent, textBoxBodyProperties);
         return new DocxFloatingDrawing(
             ReadWrapDistance("distT", overridesVerticalDistance),
             ReadWrapDistance("distB", overridesVerticalDistance),
@@ -660,8 +662,10 @@ internal sealed partial class DocxReader
             Revisions = RevisionList(revision),
             TextBoxBodyElements = headerRectangle is null ? textBoxBodyElements : [],
             UsesTextBoxShapeAutoFit = UsesTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties, inline: false),
-            HasFixedTextBoxFlowClip = wrapKind == DocxFloatingWrapKind.None &&
-                HasFixedTextBoxFlowClip(textBoxContent, textBoxBodyProperties),
+            HasFixedTextBoxFlowClip = hasFixedTextBoxFlowClip,
+            HasEffectFreeTextBoxFrame = hasFixedTextBoxFlowClip &&
+                anchor.Document?.Root?.Name == WordprocessingNamespace + "hdr" &&
+                HasEffectFreeTextBoxFrame(anchor, textBoxContent),
             IsPageHeaderWrapRectangle = headerRectangle is not null,
             IsBodyWrapRectangle = bodyRectangle is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraph,
             IsBodyOwnerWrapRectangle = bodyRectangle is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraphOwner,
@@ -832,6 +836,21 @@ internal sealed partial class DocxReader
             bodyProperties.Element(DrawingNamespace + "spAutoFit") is null &&
             bodyProperties.Element(DrawingNamespace + "normAutofit") is null &&
             HasPlainTextBoxFlow(shape, bodyProperties);
+    }
+
+    private static bool HasEffectFreeTextBoxFrame(XElement anchor, XElement? content)
+    {
+        XNamespace a = DrawingNamespace;
+        XNamespace wps = WordprocessingShapeNamespace;
+        XElement? shape = ReadTextBoxShapeProperties(content);
+        if (shape?.Parent?.Name != wps + "wsp" || shape.Parent.Element(wps + "style") is not null ||
+            shape.Element(a + "effectDag") is not null || shape.Element(a + "effectLst") is { HasElements: true } ||
+            shape.Element(a + "extLst") is not null ||
+            anchor.Element(WordprocessingDrawingNamespace + "effectExtent") is { } effect &&
+            ReadEffectExtent(effect) != (0d, 0d, 0d, 0d))
+            return false;
+        return shape.Element(a + "ln") is not { } line ||
+            line.Element(a + "noFill") is not null;
     }
 
     private static bool HasPlainTextBoxFlow(XElement shape, XElement bodyProperties)

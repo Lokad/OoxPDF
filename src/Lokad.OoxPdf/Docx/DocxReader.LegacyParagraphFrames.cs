@@ -232,10 +232,11 @@ internal sealed partial class DocxReader
             attribute.Name != w + "hAnchor" && attribute.Name != w + "hSpace";
     }
 
-    private static DocxFooterPageFrame? ReadFooterPageFrame(XElement paragraph, CancellationToken token)
+    private static DocxStaticPageFrame? ReadStaticPageFrame(XElement paragraph, CancellationToken token)
     {
         XNamespace w = WordprocessingNamespace;
-        if (paragraph.Parent?.Name != w + "ftr") return null;
+        bool header = paragraph.Parent?.Name == w + "hdr";
+        if (!header && paragraph.Parent?.Name != w + "ftr") return null;
         var properties = paragraph.Element(w + "pPr");
         if (properties?.Element(w + "framePr") is not { } frame ||
             properties.Element(w + "pBdr") is not null || properties.Element(w + "pPrChange") is not null ||
@@ -252,9 +253,9 @@ internal sealed partial class DocxReader
 
         return ReadToken(frame, "wrap") switch
         {
-            "none" => new(x / 20d, y / 20d, width / 20d, DocxFloatingWrapKind.None),
+            "none" when !header => new(x / 20d, y / 20d, width / 20d, DocxFloatingWrapKind.None),
             "around" => new(x / 20d, y / 20d, width / 20d, DocxFloatingWrapKind.Square),
-            "notBeside" => new(x / 20d, y / 20d, width / 20d, DocxFloatingWrapKind.TopAndBottom),
+            "notBeside" when !header => new(x / 20d, y / 20d, width / 20d, DocxFloatingWrapKind.TopAndBottom),
             _ => null
         };
     }
