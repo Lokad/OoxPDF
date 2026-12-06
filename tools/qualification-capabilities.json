@@ -3596,6 +3596,7 @@
       "DocxOversizedCellKeepNext",
       "DocxFittingCellKeepNextPreservesTargetAndPageAdmission",
       "=DocxDeclaredBodyRowsHonorFirstCellKeepNext",
+      "=DocxLegacyOversizedBodyKeepChainContinuesThroughLinkedTable",
       "DocxOversizedCellKeepLines",
       "=DocxOversizedDeclaredRowsIgnoreCellKeepLinesAcrossPages",
       "=DocxUnsplitBodyRowsReportEmittedTextBelowThePage",

@@ -548,11 +548,13 @@ internal sealed partial class DocxLayoutEngine
         double availableHeight,
         double pageContentHeight,
         bool allowAutomaticMinimumGridPlacement,
-        CancellationToken cancellationToken,
+        CancellationToken cancellationToken, bool allowLegacyTableKeepFlow, out bool flowsThroughLegacyTable,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null, int? pageCount = null,
         bool scaleMinimumBodyAdvances = false, bool fitStandaloneBodyPictures = false, bool allowJustifiedSpaceCompression = false,
         bool unobstructedBodyFlow = false)
     {
+        flowsThroughLegacyTable = false;
+        bool canFlowThroughTable = allowLegacyTableKeepFlow && IsPlainKeepChainParagraph(paragraph);
         double height = ParagraphHeight(paragraph);
         for (int index = 1; index < keepBlocks.Count; index++)
         {
@@ -560,6 +562,7 @@ internal sealed partial class DocxLayoutEngine
             DocxBodyElement next = elements[keepBlocks[index]];
             if (next is DocxParagraphElement nextParagraph)
             {
+                canFlowThroughTable = canFlowThroughTable && IsPlainKeepChainParagraph(nextParagraph.Paragraph);
                 DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(
                     paragraph,
                     nextParagraph.Paragraph,
@@ -574,7 +577,8 @@ internal sealed partial class DocxLayoutEngine
             if (next is DocxTableElement nextTable && nextTable.Table.Rows.FirstOrDefault()?.PageBreakBefore != true)
             {
                 height += paragraph.EffectiveProperties.SpacingAfterPoints * paragraphSpacingScale;
-                height += EstimateFirstTableRowHeight(nextTable.Table, availableHeight - height, pageContentHeight - height);
+                height += EstimateFirstTableRowHeight(nextTable.Table, availableHeight - height, pageContentHeight - height,
+                    out flowsThroughLegacyTable);
             }
 
             break;
@@ -625,8 +629,9 @@ internal sealed partial class DocxLayoutEngine
             return regular + (lines.Length - proseLineCount) * lineHeight + expansion.Above + expansion.Below;
         }
 
-        double EstimateFirstTableRowHeight(DocxTable table, double remainingHeight, double freshHeight)
+        double EstimateFirstTableRowHeight(DocxTable table, double remainingHeight, double freshHeight, out bool continues)
         {
+            continues = false;
             DocxTableRow? row = table.Rows.FirstOrDefault();
             if (row is null)
             {
@@ -642,9 +647,20 @@ internal sealed partial class DocxLayoutEngine
                 adjustAlignedMinimumMargins: true, alignedMinimumAvailableHeight: Math.Max(0d, remainingHeight),
                 allowAutomaticMinimumGridPlacement: allowAutomaticMinimumGridPlacement,
                 mathEquations: mathEquations);
+            if (canFlowThroughTable && frame.RowHeights[0] <= remainingHeight &&
+                TryMeasureFullyLinkedExactTable(table, frame.RowHeights, cancellationToken, out double tableHeight))
+            {
+                // In legacy Word modes, an earlier paragraph chain that is
+                // longer than a fresh page can flow through fully linked rows.
+                // There must be a real split available at the current edge.
+                continues = tableHeight <= pageContentHeight && tableHeight > freshHeight && tableHeight > remainingHeight;
+            }
             return ResolveInitialTableRowGroupHeight(table, frame.RowHeights, freshHeight, cancellationToken);
         }
     }
+
+    private static bool IsPlainKeepChainParagraph(DocxParagraph paragraph) =>
+        !paragraph.PageBreakBefore && !paragraph.HasStyleSeparator && DocxPlainBodyFrame.IsPlainParagraph(paragraph);
 
     private static bool FitsMathDisplayWidth(DocxParagraph paragraph, DocxPreparedMathParagraph math, double width, double scale) =>
         math.Box.Width * scale <= width - GetParagraphTextStartOffset(paragraph, scale) - GetParagraphRightInset(paragraph, scale);

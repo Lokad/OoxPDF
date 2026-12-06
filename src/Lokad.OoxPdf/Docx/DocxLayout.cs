@@ -1866,6 +1866,8 @@ internal sealed partial class DocxLayoutEngine
         // empty page. An oversized group may flow across pages; its suffixes must
         // not each request another fresh page. Keep-lines remains paragraph-owned.
         int keepChainEndIndex = -1;
+        (int TableBlockIndex, int OpeningPageIndex)? legacyTableKeepFlow = null;
+        int legacyKeepContinuationIndex = -1;
 
         bool CanResolveBodyTableContextualSpacing(DocxParagraph paragraph, int sourceIndex) =>
             sourceIndex > keepChainEndIndex && paragraphSpacingScale == 1d && page.ColumnFrames.Count == 1 &&
@@ -2362,6 +2364,9 @@ internal sealed partial class DocxLayoutEngine
 
                 bool hasTableWrap = floatingWrapBandsByPage is not null ||
                     ResolveParagraphWrapBands()?.Vertical is { Count: > 0 } paragraphBands && paragraphBands[^1].Bottom < cursorY;
+                bool flowsThroughLegacyKeepGroup = legacyTableKeepFlow is { } keepFlow &&
+                    keepFlow == (elementIndex, completedPagesBeforeTable) &&
+                    !hasTableWrap && noteAdmission is null;
                 LayoutTable(bodyTable, CurrentTableFrameBottom, continuationTableHeight, page.Height - page.MarginTop - page.MarginBottom,
                     page.ColumnFrames.Count,
                     textMeasurer, defaultTabStopPoints, CurrentPageNumber, ref currentItems, ref cursorY, ResolveCurrentTableFrame, AdvanceTableBoundary, hasTableBoundaryContent, HasPageContent, MarkTableBoundaryContent, cancellationToken, paragraphSpacingScale, headerSourcePages, new DocxTableCellTextLinesMemo(),
@@ -2370,7 +2375,12 @@ internal sealed partial class DocxLayoutEngine
                             tableFrame.Context.ResolvedTableWidth, elementIndex, cancellationToken) ?? top,
                     resolveNoteFragments: noteAdmission is null ? null : (row, fragments) => noteAdmission.TryPlan(row, fragments,
                         NoteFrameBottom, cursorY, page.Height - page.MarginTop, cancellationToken),
-                    resolveStaticContinuationCapacity: ResolveTableContinuationStaticCapacity(elementIndex, continuationNoteReserve));
+                    resolveStaticContinuationCapacity: ResolveTableContinuationStaticCapacity(elementIndex, continuationNoteReserve),
+                    flowThroughLegacyKeepGroup: flowsThroughLegacyKeepGroup);
+                if (flowsThroughLegacyKeepGroup && completedPagesBeforeTable < pages.Count &&
+                    pages[completedPagesBeforeTable].Items.Skip(itemCountBeforeTable).FirstOrDefault() is
+                        DocxTableRowLayout { RowIndex: 0 } firstRow && firstRow.Table.SourceBlockIndex == elementIndex)
+                    legacyKeepContinuationIndex = elementIndex + 1;
                 pendingContinuousTableStart = false;
                 if (scaleBaselineOffsetTransitions &&
                     (completedPagesBeforeTable == pages.Count || projectsReviewTableFrames) && textMeasurer is not null)
@@ -2494,7 +2504,25 @@ internal sealed partial class DocxLayoutEngine
                 IReadOnlyList<int> keepBlocks = startsKeepChain
                     ? KeepChainBlockIndexes(document.BodyElements, elementIndex, cancellationToken) : [elementIndex];
                 if (keepRules.KeepNext == true && startsKeepChain) keepChainEndIndex = keepBlocks[^1];
-                if (textMeasurer is not null && HasPageContent())
+                // A proven split belongs to the same oversized legacy chain.
+                // Only its following prose loses a new keep admission; its
+                // paragraph-local keepLines and widow rules still apply.
+                if (elementIndex == legacyKeepContinuationIndex && keepRules.KeepNext == true &&
+                    keepBlocks[^1] - elementIndex + 1 == keepBlocks.Count &&
+                    keepBlocks.All(index => document.BodyElements[index] is DocxParagraphElement next &&
+                        IsPlainKeepChainParagraph(next.Paragraph)))
+                    keepBlocks = keepRules.KeepLines == true ? [elementIndex] : [];
+
+                bool allowLegacyTableKeepFlow = startsKeepChain && keepRules.KeepNext == true &&
+                    keepBlocks.Count > 1 &&
+                    document.Settings.CompatibilityMode == 11 &&
+                    keepBlocks[^1] - elementIndex + 1 == keepBlocks.Count &&
+                    document.BodyElements[keepBlocks[^1]] is DocxTableElement &&
+                    paragraphSpacingScale == 1d && page.ColumnFrames.Count == 1 && continuousColumnBand is null &&
+                    !hasNormalNotes && !hasFloatingDrawings && document.Settings.MirrorMargins != true &&
+                    !HasStaticSectionContent(page.PageSettings);
+                bool hasKeepAdmissionContent = HasPageContent();
+                if (textMeasurer is not null && keepBlocks.Count != 0 && (hasKeepAdmissionContent || allowLegacyTableKeepFlow))
                 {
                     double keepBottom = Math.Max(CurrentParagraphFrameBottom(), page.MarginBottom + KeepChainFootnoteReserve(elementIndex, keepBlocks));
                     double keepHeight = EstimateKeepChainHeight(document.BodyElements, keepBlocks, paragraph,
@@ -2502,13 +2530,16 @@ internal sealed partial class DocxLayoutEngine
                         scaleBaselineOffsetTransitions && page.ColumnFrames.Count <= 1,
                         availableHeight: cursorY - keepBottom, pageContentHeight: page.Height - page.MarginTop - keepBottom,
                         allowAutomaticMinimumGridPlacement: page.ColumnFrames.Count <= 1,
-                        cancellationToken, mathEquations, knownPageCount,
+                        cancellationToken, allowLegacyTableKeepFlow, out bool flowsThroughLegacyTable,
+                        mathEquations, knownPageCount,
                         scaleMinimumBodyAdvances: UsesPrintedBodyFrame() && unscaledTextMeasurer is IDocxLineMetricsProvider,
                         fitStandaloneBodyPictures: page.ColumnFrames.Count == 1,
                         allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15,
                         unobstructedBodyFlow: ResolveBodyWrapBands() is null);
                     double keptTop = ResolveBodyWrapCursor(cursorY, keepHeight);
-                    if (keptTop - keepHeight < keepBottom)
+                    if (flowsThroughLegacyTable)
+                        legacyTableKeepFlow = (keepBlocks[^1], pages.Count);
+                    if (keptTop - keepHeight < keepBottom && hasKeepAdmissionContent)
                     {
                         AdvanceColumnOrPage();
                         RegisterInFlightFootnotesForSourceBlock(elementIndex);

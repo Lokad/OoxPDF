@@ -179,6 +179,84 @@ internal static class DocxTableKeepContentTests
             """;
     }
 
+    public static void DocxLegacyOversizedBodyKeepChainContinuesThroughLinkedTable()
+    {
+        const string word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        const string relations = "http://schemas.openxmlformats.org/package/2006/relationships";
+        const string relationType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (var (compatibility, prefixLinkStart, linksToTable, linkedTailCount, splitsTable, keepsTail) in new[]
+        {
+            (11, 1, true, 6, true, false), (11, 1, true, 3, true, false),
+            (15, 1, true, 6, false, true), (11, 1, false, 6, false, true),
+            (11, 4, true, 6, false, true)
+        })
+        {
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = """
+                    <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+                      <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+                      <Default Extension="xml" ContentType="application/xml"/>
+                      <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+                      <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
+                    </Types>
+                    """,
+                ["_rels/.rels"] = $"""<Relationships xmlns="{relations}"><Relationship Id="doc" Type="{relationType}/officeDocument" Target="word/document.xml"/></Relationships>""",
+                ["word/_rels/document.xml.rels"] = $"""<Relationships xmlns="{relations}"><Relationship Id="settings" Type="{relationType}/settings" Target="settings.xml"/></Relationships>""",
+                ["word/settings.xml"] = $"""
+                    <w:settings xmlns:w="{word}"><w:compat><w:compatSetting w:name="compatibilityMode"
+                      w:uri="http://schemas.microsoft.com/office/word" w:val="{compatibility}"/></w:compat></w:settings>
+                    """,
+                ["word/document.xml"] = $$"""
+                    <w:document xmlns:w="{{word}}"><w:body>
+                      {{string.Concat(Enumerable.Range(1, 5).Select(i => Paragraph("PREFIX", i, i >= prefixLinkStart && (i < 5 || linksToTable))))}}
+                      <w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+                        <w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>
+                        {{string.Concat(Enumerable.Range(1, 3).Select(i => $"""
+                          <w:tr><w:trPr><w:trHeight w:val="240" w:hRule="exact"/></w:trPr>
+                            <w:tc>{Paragraph("ROW", i, true, 240)}</w:tc>
+                          </w:tr>
+                          """))}}
+                      </w:tbl>
+                      {{string.Concat(Enumerable.Range(1, 8).Select(i => Paragraph("FOLLOWING", i, i <= linkedTailCount)))}}
+                      <w:sectPr><w:pgSz w:w="4800" w:h="2720"/>
+                        <w:pgMar w:top="360" w:bottom="360" w:left="360" w:right="360" w:header="0" w:footer="0" w:gutter="0"/>
+                      </w:sectPr>
+                    </w:body></w:document>
+                    """
+            });
+            using var package = OoxPackage.Open(input, default);
+            var document = new DocxReader().Read(package, null, default, markupMode: mode);
+            var geometry = mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var pages = new DocxRenderer(resolver, mode, geometry)
+                .RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+            var pageText = pages.Select(DocxPageFootnoteNumberingTests.DecodeText).ToArray();
+            TestAssert.Equal(keepsTail ? 4 : 3, pages.Length);
+            for (int i = 1; i <= 5; i++) AssertOnlyPage("PREFIX", i, 0);
+            for (int i = 1; i <= 3; i++) AssertOnlyPage("ROW", i, splitsTable && i <= 2 ? 0 : 1);
+            for (int i = 1; i <= 8; i++) AssertOnlyPage("FOLLOWING", i,
+                keepsTail ? i <= 7 ? 2 : 3 : i <= 6 ? 1 : 2);
+
+            void AssertOnlyPage(string label, int index, int owner)
+            {
+                string text = $"{label} {index:00}";
+                PortableRenderingTests.ReadPaintedSourceLabel(pages[owner], text);
+                for (int page = 0; page < pageText.Length; page++)
+                    if (page != owner) TestAssert.DoesNotContain(text, pageText[page]);
+            }
+        }
+
+        static string Paragraph(string label, int index, bool keepNext, int line = 280) => $"""
+            <w:p><w:pPr>{(keepNext ? "<w:keepNext/>" : "")}
+              <w:spacing w:before="0" w:after="0" w:line="{line}" w:lineRule="exact"/>
+            </w:pPr><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>{label} {index:00}</w:t></w:r></w:p>
+            """;
+    }
+
     public static void DocxOversizedCellKeepLinesPreservesSourceFrames()
     {
         foreach (var mode in Modes)

@@ -587,14 +587,37 @@ internal sealed partial class DocxLayoutEngine
         {
             token.ThrowIfCancellationRequested();
             DocxTableRow row = rows[index];
-            if (row.IsHeader || !HasPositiveDeclaredRowHeight(row) ||
+            if (!SupportsDeclaredTableKeepRow(row) ||
                 row.HeightPoints is not { } declaredHeight || declaredHeight > MaximumWordDeclaredRowHeight ||
                 (HasMinimumTableRowHeight(declaredHeight, row.HeightRuleValue) && rowHeights[index] > declaredHeight + .001d) ||
-                (index != startRow && row.PageBreakBefore) || row.Cells.Any(cell => cell.ParticipatesInVerticalMerge ||
-                    cell.BodyElements.Any(element => element is not DocxParagraphElement)))
+                (index != startRow && row.PageBreakBefore))
                 return false;
         }
 
+        return true;
+    }
+
+    private static bool SupportsDeclaredTableKeepRow(DocxTableRow row) =>
+        !row.IsHeader && HasPositiveDeclaredRowHeight(row) &&
+        !row.Cells.Any(cell => cell.ParticipatesInVerticalMerge ||
+            cell.BodyElements.Any(element => element is not DocxParagraphElement));
+
+    private static bool TryMeasureFullyLinkedExactTable(DocxTable table, IReadOnlyList<double> rowHeights,
+        CancellationToken token, out double height)
+    {
+        height = 0d;
+        if (table.HasFloatingPosition || table.Rows.Count < 2) return false;
+        for (int index = 0; index < table.Rows.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            DocxTableRow row = table.Rows[index];
+            if (!SupportsDeclaredTableKeepRow(row) || row.PageBreakBefore ||
+                row.FirstCellParagraph?.EffectiveProperties.KeepRules.KeepNext != true ||
+                !HasExactTableRowHeight(row.HeightPoints, row.HeightRuleValue) ||
+                row.HeightPoints > MaximumWordDeclaredRowHeight)
+                return false;
+            height += rowHeights[index];
+        }
         return true;
     }
 
@@ -620,7 +643,8 @@ internal sealed partial class DocxLayoutEngine
         DocxTableCellTextLinesMemo? cellMemo = null,
         Func<DocxTableLayoutFrame, double, double, double>? resolveWrapCursor = null,
         Func<DocxTableRow, IReadOnlyList<IReadOnlyList<DocxTextLineLayout>>, DocxTableNoteFragmentPlan?>? resolveNoteFragments = null,
-        Func<int, double>? resolveStaticContinuationCapacity = null)
+        Func<int, double>? resolveStaticContinuationCapacity = null,
+        bool flowThroughLegacyKeepGroup = false)
     {
         IReadOnlyList<(DocxTableRow Row, int RowIndex)> headerRows = table.Rows
             .Select((row, rowIndex) => (row, rowIndex))
@@ -632,7 +656,8 @@ internal sealed partial class DocxLayoutEngine
         // owns the table frame. The opening edge changes the measured cell.
         bool usePageEdges = sourceColumnCount == 1 && paragraphSpacingScale == 1d &&
             resolveWrapCursor is null && !table.HasFloatingPosition;
-        bool useDeclaredKeepGroups = usePageEdges && headerRows.Count == 0 && resolveNoteFragments is null;
+        bool useDeclaredKeepGroups = usePageEdges && headerRows.Count == 0 && resolveNoteFragments is null &&
+            !flowThroughLegacyKeepGroup;
         int declaredKeepThroughRow = -1;
         int? previousRowPage = null;
         DocxTableFirstPageRows? firstPageRows = null;
