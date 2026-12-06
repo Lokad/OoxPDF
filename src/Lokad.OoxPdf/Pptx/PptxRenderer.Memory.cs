@@ -10,8 +10,8 @@ internal sealed partial class PptxRenderer
         svgSourceBytes = 0;
         IMemoryScope? owner = OoxConversionBudget.Current?.Memory;
         if (owner is null) return null;
-        // Background painting is one solid rectangle. Unused master/layout style
-        // definitions do not increase construction; select nodes as painting does.
+        // Background paint has a bounded command stream. Raster decoding uses its
+        // own admission. Select visible nodes as painting does.
         long capacity = 64L * 1024;
         long chartExpansion = 0;
         long axisSites = 0;

@@ -52,12 +52,14 @@ internal readonly record struct PptxSceneBackground(
     public static PptxSceneBackground NoFill => new() { HasExplicitNoFill = true };
 
     private bool HasExplicitNoFill { get; init; }
-    public bool OverridesInheritedBackground => HasFill || HasExplicitNoFill;
+    public bool OverridesInheritedBackground => HasFill || HasExplicitNoFill || HasStretchPicture;
+    public PptxSceneShapePictureFill PictureFill { get; init; }
+    public bool HasStretchPicture => PictureFill is { HasPicture: true, HasTile: false };
     public bool HasUnsupportedGradient { get; init; }
     public bool HasUnsupportedStyleReference { get; init; }
     public RgbColor SolidOrWhiteColor => HasFill ? Color : new(255, 255, 255);
     public PptxSceneFillStyle? OpaqueShapeFill =>
-        GradientFill is null && !HasUnsupportedGradient && !HasUnsupportedStyleReference && (!HasFill || Alpha == 1d)
+        !HasStretchPicture && GradientFill is null && !HasUnsupportedGradient && !HasUnsupportedStyleReference && (!HasFill || Alpha == 1d)
             ? new PptxSceneFillStyle(true, SolidOrWhiteColor, 1d)
             : null;
     public PptxSceneGradientFill? OpaqueShapeGradient =>

@@ -46,16 +46,37 @@ internal sealed partial class PptxRenderer
     private const int OfficeShapeEffectRasterMaxPixelsPerSide = 2048;
     private const double OfficeOuterShadowRasterExtentFactor = 1.25d;
 
-    private static void RenderBackground(PptxRenderContext context, PdfGraphicsBuilder graphics)
+    private static void RenderBackground(PptxRenderContext context, OoxPackage package, PdfGraphicsBuilder graphics,
+        List<PdfImageResource> images, ref int imageIndex)
     {
         // Backgrounds are inherited alternatives, not composited source layers.
         // A transparent override must not reveal the overridden master/layout.
-        PptxSceneBackground background = context.Background;
+        var (background, owner) = context.BackgroundSelection;
+        ShapePictureFill? picture = background.HasStretchPicture ? ToShapePictureFill(background.PictureFill) : null;
+        PdfImageResource? image = null;
+        if (picture is { } fill)
+        {
+            if (fill.TargetPartName is null)
+                context.DiagnosticSink?.Invoke(new OoxPdfDiagnostic("IMAGE_MISSING_RELATIONSHIP", OoxPdfSeverity.Error,
+                    "Slide background image relationship could not be resolved.", owner ?? context.SceneSlide.PartName,
+                    SlideIndex: context.SlideNumber, Feature: "background image", Fallback: "White"));
+            else
+            {
+                fill = fill with { Resource = PptxSceneBuilder.ReadImageResource(package, fill.TargetPartName) };
+                image = PrepareShapePictureFill(fill, context.DiagnosticSink, context.SlideNumber, context.ImageCache,
+                    ref imageIndex, context.CancellationToken);
+            }
+        }
         graphics.SaveState();
         ClipSlideBoundsEvenOdd(context.Document, graphics);
         double width = context.Document.SlideWidthPoints;
         double height = context.Document.SlideHeightPoints;
-        if (background.GradientFill is { } sourceGradient && ToGradientFill(sourceGradient) is { } gradient)
+        if (image is not null && picture is { } pictureFill)
+        {
+            RenderShapePictureFill(graphics, images, image, pictureFill, "rect", 0d, 0d, width, height,
+                adjustments: null, sourceBounds: default);
+        }
+        else if (background.GradientFill is { } sourceGradient && ToGradientFill(sourceGradient) is { } gradient)
         {
             DrawLinearGradientFill(graphics, gradient, 0d, 0d, width, height);
         }

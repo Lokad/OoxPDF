@@ -9,7 +9,8 @@ namespace Lokad.OoxPdf.Pptx;
 internal sealed partial class PptxRenderer
 {
     private static void EmitUnsupportedFeatureDiagnostics(PptxSceneSlide sceneSlide, XDocument slideXml, string partName, int slideIndex, Action<OoxPdfDiagnostic>? diagnosticSink, HashSet<string> warnedParts,
-        IReadOnlyDictionary<PptxTextSpanMemoKey, IReadOnlyList<PptxPositionedTextSpan>>? textSpanMemo)
+        IReadOnlyDictionary<PptxTextSpanMemoKey, IReadOnlyList<PptxPositionedTextSpan>>? textSpanMemo,
+        PptxSceneBackground selectedBackground)
     {
         if (diagnosticSink is null)
         {
@@ -120,6 +121,8 @@ internal sealed partial class PptxRenderer
                 Emit("PPTX_UNSUPPORTED_GRADIENT_FILL", "gradient fill", owner);
             if (background.HasUnsupportedStyleReference)
                 Emit("PPTX_UNSUPPORTED_BACKGROUND_STYLE", "background style reference", owner);
+            if (background.PictureFill.HasTile)
+                Emit("PPTX_UNSUPPORTED_IMAGE_TILE", "tiled background image fill", owner);
         }
         if (VisibleSlideElements(DrawingNamespace + "pattFill").Any(IsUnsupportedNonShapePatternFill))
             Emit("PPTX_UNSUPPORTED_PATTERN_FILL", "pattern fill");
@@ -152,7 +155,8 @@ internal sealed partial class PptxRenderer
                 pattern = pattern || shape is { PatternFill.HasUnsupportedPattern: true };
                 orientation = orientation || HasUnsupportedSceneTextOrientation(node);
                 overflow = overflow || HasUnsupportedSceneTextVerticalOverflow(node, colorMap, renderPlaceholders, textSpanMemo);
-                pictureFill = pictureFill || HasUnsupportedShapePictureFill(shape);
+                pictureFill = pictureFill || HasUnsupportedShapePictureFill(shape) ||
+                    shape is { UsesSlideBackgroundFill: true } && selectedBackground.HasStretchPicture;
                 if ((!gradient || !pictureFill) && node.Chart is { } chart)
                 {
                     foreach (PptxSceneChartShapeStyle style in EnumerateChartShapeStyles(chart))

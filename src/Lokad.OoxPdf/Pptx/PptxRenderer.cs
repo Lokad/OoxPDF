@@ -64,7 +64,8 @@ internal sealed partial class PptxRenderer
             var context = new PptxRenderContext(document, slide, sceneSlide, fontResolver, imageCache, diagnosticSink,
                 cancellationToken, chartWorkbookCache, textSpanMemo, tableFrameMemo);
             IReadOnlyList<PptxPositionedTextSpan> shapeTextSpans = await ReadSceneShapeTextSpansAsync(context).ConfigureAwait(false);
-            EmitUnsupportedFeatureDiagnostics(sceneSlide, slideXml, slide.PartName, slideIndex + 1, diagnosticSink, warnedMustUnderstandParts, textSpanMemo);
+            EmitUnsupportedFeatureDiagnostics(sceneSlide, slideXml, slide.PartName, slideIndex + 1, diagnosticSink,
+                warnedMustUnderstandParts, textSpanMemo, context.Background);
             cancellationToken.ThrowIfCancellationRequested();
             context = context with
             {
@@ -75,13 +76,13 @@ internal sealed partial class PptxRenderer
                     fontResolver.GetOrLoadOpenTypeFontAsync, diagnosticSink, cancellationToken).ConfigureAwait(false)
             };
 
-            RenderBackground(context, graphics);
-            cancellationToken.ThrowIfCancellationRequested();
             var orderedImages = new List<PdfImageResource>();
+            int imageIndex = 1;
+            RenderBackground(context, package, graphics, orderedImages, ref imageIndex);
+            cancellationToken.ThrowIfCancellationRequested();
             var linkAnnotations = new List<PdfLinkAnnotation>();
             var reportedHyperlinkIds = new HashSet<string>(StringComparer.Ordinal);
             var orderedChartFonts = new List<PdfFontResource>();
-            int imageIndex = 1;
             var tableTextSpans = new List<PptxPositionedTextSpan>();
             await foreach (TableFrameLayout table in ReadSceneTableLayoutsAsync(context).ConfigureAwait(false))
                 tableTextSpans.AddRange(table.TextSpans);

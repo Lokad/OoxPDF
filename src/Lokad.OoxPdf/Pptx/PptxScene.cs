@@ -104,9 +104,9 @@ internal sealed partial class PptxSceneBuilder
                     masterColorMap,
                     layoutColorMap,
                     slideColorMap,
-                    ReadBackground(masterXml, theme, masterColorMap),
-                    ReadBackground(layoutXml, theme, layoutColorMap),
-                    ReadBackground(slideXml, theme, slideColorMap),
+                    ReadBackground(masterXml, theme, masterColorMap, masterRelationships),
+                    ReadBackground(layoutXml, theme, layoutColorMap, layoutRelationships),
+                    ReadBackground(slideXml, theme, slideColorMap, slideRelationships),
                     HasSlideTransition(slideXml),
                     HasSlideTiming(slideXml),
                     HasSlideOleObject(slideXml),
@@ -224,7 +224,8 @@ internal sealed partial class PptxSceneBuilder
     internal static XElement? GetShapeTree(XDocument source) =>
         source.Root?.Element(PresentationNamespace + "cSld")?.Element(PresentationNamespace + "spTree");
 
-    private static PptxSceneBackground ReadBackground(XDocument? xml, PptxTheme theme, PptxColorMap colorMap)
+    private static PptxSceneBackground ReadBackground(XDocument? xml, PptxTheme theme, PptxColorMap colorMap,
+        IReadOnlyDictionary<string, OoxRelationship> relationships)
     {
         XElement? background = xml?.Root?
             .Element(PresentationNamespace + "cSld")?
@@ -232,6 +233,17 @@ internal sealed partial class PptxSceneBuilder
         XElement? properties = background?.Element(PresentationNamespace + "bgPr");
         if (properties?.Element(DrawingNamespace + "noFill") is not null)
             return PptxSceneBackground.NoFill;
+
+        var (picture, relationshipId, samplingBlip, _) = ReadDrawingPictureFill(properties);
+        if (picture.HasPicture)
+            return new PptxSceneBackground
+            {
+                PictureFill = picture with
+                {
+                    TargetPartName = ResolveRelationshipTarget(relationshipId, relationships),
+                    Recolor = ReadImageRecolor(samplingBlip, theme, colorMap)
+                }
+            };
 
         XElement? reference = properties is null ? background?.Element(PresentationNamespace + "bgRef") : null;
         XElement? gradientSource = properties?.Element(DrawingNamespace + "gradFill");

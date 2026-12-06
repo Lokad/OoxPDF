@@ -50,7 +50,7 @@ internal sealed partial class PptxSceneBuilder
         return (style, relationshipId, samplingBlip, blipFill);
     }
 
-    private static PptxSceneImageResource? ReadImageResource(OoxPackage package, string? targetPartName)
+    internal static PptxSceneImageResource? ReadImageResource(OoxPackage package, string? targetPartName)
     {
         if (targetPartName is null)
         {

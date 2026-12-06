@@ -62,6 +62,74 @@ internal static partial class PptxInheritanceTests
         }
     }
 
+    public static void PptxEmbeddedPictureBackgroundUsesItsOwningPartAndPaintsBehindContent()
+    {
+        foreach (int owner in new[] { 0, 1, 2 })
+        {
+            var parts = Parts("background-inheritance");
+            var (ownerPart, _, _) = BackgroundLayers[owner];
+            parts["ppt/media/background-regression.png"] = TestFixtures.CreateRgbPng(2, 1, [255, 0, 0, 0, 0, 255]);
+            Edit(parts, "[Content_Types].xml", xml =>
+            {
+                var name = xml.Root!.Name.Namespace + "Default";
+                if (!xml.Root.Elements(name).Any(element => (string?)element.Attribute("Extension") == "png"))
+                    xml.Root.Add(new XElement(name, new XAttribute("Extension", "png"), new XAttribute("ContentType", "image/png")));
+            });
+            int partSeparator = ownerPart.LastIndexOf('/');
+            string rels = ownerPart[..partSeparator] + "/_rels" + ownerPart[partSeparator..] + ".rels";
+            Edit(parts, rels, xml => xml.Root!.Add(new XElement(xml.Root.Name.Namespace + "Relationship",
+                new XAttribute("Id", "backgroundImage"), new XAttribute("Type", R.NamespaceName + "/image"),
+                new XAttribute("Target", "../media/background-regression.png"))));
+
+            foreach (var layer in BackgroundLayers) SetBackground(parts, layer.Part, null);
+            if (owner > 0) SetBackground(parts, BackgroundLayers[0].Part, SolidBackground(0));
+            SetBackground(parts, ownerPart, new XElement(P + "bgPr", new XElement(A + "blipFill",
+                new XElement(A + "blip", new XAttribute(R + "embed", "backgroundImage"),
+                    new XElement(A + "alphaModFix", new XAttribute("amt", "50000"))),
+                new XElement(A + "srcRect"), new XElement(A + "stretch", new XElement(A + "fillRect")))));
+
+            WithDeck(parts, (document, package) =>
+            {
+                PdfPage page = Render(document, package)[0];
+                var background = page.Images.Single();
+                TestAssert.Equal(2, background.Image.Width);
+                TestAssert.Equal(1, background.Image.Height);
+                string matrix = $"{PdfDocumentWriter.FormatNumber(page.Width)} 0 0 {PdfDocumentWriter.FormatNumber(page.Height)} 0 0 cm";
+                string paint = "/" + background.ResourceName + " Do";
+                int imagePaint = page.Content.IndexOf(paint, StringComparison.Ordinal);
+                TestAssert.True(page.Content.Contains(matrix, StringComparison.Ordinal) && imagePaint >= 0,
+                    "Paint the referenced image on the full slide.");
+                TestAssert.True(page.ExtGStates.Any(state => state.FillAlpha == 0.5d), "Retain the image opacity.");
+                string backgroundPaint = page.Content[..imagePaint];
+                TestAssert.True(!backgroundPaint.Contains("1 0 0 rg", StringComparison.Ordinal), "The selected picture replaces the master fill.");
+            });
+
+            if (owner < 2)
+            {
+                SetBackground(parts, BackgroundLayers[2].Part, SolidBackground(2));
+                WithDeck(parts, (document, package) =>
+                {
+                    var page = Render(document, package)[0];
+                    CheckBackground(page, BackgroundLayers[2].Paint);
+                    TestAssert.Equal(0, page.Images.Count);
+                });
+            }
+            else
+            {
+                Edit(parts, ownerPart, xml => xml.Descendants(A + "stretch").Single().ReplaceWith(new XElement(A + "tile")));
+                WithDeck(parts, (document, package) =>
+                {
+                    var diagnostics = new List<OoxPdfDiagnostic>();
+                    var page = Render(document, package, diagnostics)[0];
+                    CheckBackground(page, BackgroundLayers[0].Paint);
+                    TestAssert.Equal(0, page.Images.Count);
+                    TestAssert.True(diagnostics.Any(diagnostic => diagnostic.Id == "PPTX_UNSUPPORTED_IMAGE_TILE" &&
+                        diagnostic.PartName == "/" + ownerPart), "Report the unsupported tile on its owning part.");
+                });
+            }
+        }
+    }
+
     public static void PptxExplicitMasterColorMapRestoresVisibleSlideTitle()
     {
         const string title = "Dashboard: Monthly KPIs";
