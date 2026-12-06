@@ -44,13 +44,57 @@ internal sealed partial class PptxRenderer
             transform is { ScaleX: > 0d, ScaleY: > 0d, FlipHorizontal: false, FlipVertical: false } &&
             transform.ScaleX != transform.ScaleY &&
             node.TextBody?.Paragraphs.Any(paragraph => paragraph.Runs.Count > 0) != true &&
-            node.Source.Parent is { } group && group.Name == PresentationNamespace + "grpSp" &&
-            group.Parent?.Name == PresentationNamespace + "spTree" &&
-            group.Element(PresentationNamespace + "grpSpPr")?.Element(DrawingNamespace + "xfrm")
-                ?.Element(DrawingNamespace + "chExt") is { } childExtents &&
+            HasSingleEffectiveShapeGroup(node.Source);
+        return transform.Apply(bounds, swapScaleAxes);
+    }
+
+    private static bool HasSingleEffectiveShapeGroup(XElement shape)
+    {
+        XName groupName = PresentationNamespace + "grpSp";
+        XName propertiesName = PresentationNamespace + "grpSpPr";
+        XName transformName = DrawingNamespace + "xfrm";
+        XName childOffsetName = DrawingNamespace + "chOff";
+        XName childExtentName = DrawingNamespace + "chExt";
+        if (shape.Parent is not { } group || group.Name != groupName) return false;
+
+        XElement? properties = group.Element(propertiesName);
+        XElement? transform = properties?.Element(transformName);
+        while (group.Parent is { } parent && parent.Name == groupName)
+        {
+            XElement? parentProperties = parent.Element(propertiesName);
+            XElement? parentTransform = parentProperties?.Element(transformName);
+            XElement? offset = parentTransform?.Element(childOffsetName);
+            XElement? extent = parentTransform?.Element(childExtentName);
+            // A plain wrapper that repeats its parent's child frame adds no
+            // mapping. The outer group's measured leaf rule still applies.
+            if (transform is null || properties is null || properties.Elements().Any(child => child != transform) ||
+                properties.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
+                OoxXml.ReadOptionalLong(transform, "rot", transform.Attribute("rot") is null ? 0L : -1L) != 0L ||
+                OoxXml.ReadBool(transform, "flipH") || OoxXml.ReadBool(transform, "flipV") ||
+                !SameCoordinates(transform.Element(DrawingNamespace + "off"), offset, "x", "y") ||
+                !SameCoordinates(transform.Element(childOffsetName), offset, "x", "y") ||
+                !SameCoordinates(transform.Element(DrawingNamespace + "ext"), extent, "cx", "cy") ||
+                !SameCoordinates(transform.Element(childExtentName), extent, "cx", "cy"))
+                return false;
+
+            group = parent;
+            properties = parentProperties;
+            transform = parentTransform;
+        }
+
+        return group.Parent?.Name == PresentationNamespace + "spTree" &&
+            transform?.Element(childExtentName) is { } childExtents &&
             OoxXml.ParseOptionalLong(childExtents, "cx", 0) > 0 &&
             OoxXml.ParseOptionalLong(childExtents, "cy", 0) > 0;
-        return transform.Apply(bounds, swapScaleAxes);
+
+        static bool SameCoordinates(XElement? first, XElement? second, string x, string y)
+        {
+            long left = OoxXml.ReadOptionalLong(first, x, long.MinValue);
+            long top = OoxXml.ReadOptionalLong(first, y, long.MinValue);
+            return left != long.MinValue && top != long.MinValue &&
+                left == OoxXml.ReadOptionalLong(second, x, long.MinValue) &&
+                top == OoxXml.ReadOptionalLong(second, y, long.MinValue);
+        }
     }
 
     private static void ApplyShapeTransform(PdfGraphicsBuilder graphics, double x, double y, double width, double height, ShapeBounds bounds)

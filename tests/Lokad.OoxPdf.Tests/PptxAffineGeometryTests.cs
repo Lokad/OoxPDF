@@ -52,8 +52,7 @@ internal static class PptxAffineGeometryTests
         TestAssert.Equal(flatTurned.Content, turnedGroup.Content);
         AssertFrame(new PdfRectangle(266, 246, 120, 60), turnedGroup.Annotations.Single());
 
-        // Real text retains its existing shared frame with the vector. The
-        // nested control preserves the older compound placement independently.
+        // Real text retains its existing shared frame with the vector.
         string labeled = AffineLinkRectangle(90, false, 90, 85, 120, 30, body: """
             <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Caption</a:t></a:r></a:p></p:txBody>
             """);
@@ -61,12 +60,22 @@ internal static class PptxAffineGeometryTests
         AssertFrame(new PdfRectangle(321, 266, 30, 240), labeledGroup.Annotations.Single());
         TestAssert.True(labeledGroup.Content.Contains(" TJ", StringComparison.Ordinal) ||
             labeledGroup.Content.Contains("> Tj", StringComparison.Ordinal), "Expected the grouped caption to paint.");
-        string nested = ScaleAffineLinkChildren(AffineLinkRectangle(90, false, 90, 85, 120, 30),
-            id: 5, inputWidth: 240, offsetX: 0, offsetY: 0, outputWidth: 240);
-        PdfPage nestedGroup = RenderLinkPage(ScaleAffineLinkChildren(nested));
-        PdfPage flatNested = RenderLinkPage(AffineLinkRectangle(90, false, 216, 139, 240, 30));
-        TestAssert.Equal(flatNested.Content, nestedGroup.Content);
-        AssertFrame(new PdfRectangle(321, 266, 30, 240), nestedGroup.Annotations.Single());
+        string plainLeaf = AffineLinkRectangle(90, false, 90, 85, 120, 30);
+        string wrapped = ScaleAffineLinkChildren(plainLeaf + sibling,
+            id: 5, offsetX: 0, offsetY: 0, outputWidth: 240);
+        foreach (int turn in new[] { 0, 90 })
+        {
+            PdfPage direct = RenderLinkPage(ScaleAffineLinkChildren(plainLeaf + sibling, angle: turn));
+            PdfPage nested = RenderLinkPage(ScaleAffineLinkChildren(wrapped, angle: turn));
+            TestAssert.Equal(direct.Content, nested.Content);
+            TestAssert.Equal(direct.Annotations.Single(), nested.Annotations.Single());
+        }
+
+        string scaled = ScaleAffineLinkChildren(plainLeaf, id: 5, offsetX: 0, offsetY: 0);
+        PdfPage compound = RenderLinkPage(ScaleAffineLinkChildren(scaled));
+        PdfPage flatCompound = RenderLinkPage(AffineLinkRectangle(90, false, 396, 139, 480, 30));
+        TestAssert.Equal(flatCompound.Content, compound.Content);
+        AssertFrame(new PdfRectangle(621, 146, 30, 394), compound.Annotations.Single());
     }
 
     public static void PptxDirectGroupShapePaintAndLinkFollowAngleBandBoundaries()
