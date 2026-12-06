@@ -19146,6 +19146,7 @@
     "=PptxRightTabFitsSplitFieldAndLinkAtTheFrameEdge",
     "=PptxCenterTabFitsAllSplitFieldGlyphsInsideTheClip",
     "=PptxRightToLeftTextColumnsKeepEachLabelVisible",
+    "=PptxOverflowTextColumnsBalanceInReadingOrder",
     "PptxWrappedNoBreakClusterKeepsInkAndLinkInNextColumn",
     "PptxWrappedNoBreakPhrasePreservesMeasuredAdvances",
     "PptxSyntheticTextBoxNoBreakSpaceKeepsWrappedClusterTogether",
