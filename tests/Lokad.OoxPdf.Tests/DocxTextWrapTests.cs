@@ -1064,6 +1064,26 @@ internal static class DocxTextWrapTests
         }
     }
 
+    public static void DocxHangulWrapUsesTheFittingSyllablesAcrossRuns()
+    {
+        const string prefix = "제목 ";
+        const string word = "보관한다";
+        const string text = prefix + word;
+        var measurer = new ProfilingMeasurer((_, value) => value.Length * 5d);
+        var run = SingleSpan(text)[0];
+        foreach (DocxTextSpan[] spans in new[]
+        {
+            SingleSpan(text),
+            new[] { run with { Text = prefix + "보" }, run with { Text = "관한다", SourceTextOffsetInRun = prefix.Length + 1 } }
+        })
+        {
+            var lines = WrapSpans(text, spans, 25d, false, measurer, CancellationToken.None);
+            TestAssert.Equal(2, lines.Count);
+            TestAssert.Equal(prefix + "보관", lines[0].Text);
+            TestAssert.Equal("한다", lines[1].Text);
+        }
+    }
+
     public static void DocxOrdinaryHangingTabUsesContinuationOriginUnlessSuppressed()
     {
         const string text = "甲乙丙丁戊己庚辛壬";

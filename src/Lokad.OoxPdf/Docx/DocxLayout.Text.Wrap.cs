@@ -153,7 +153,7 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken = default,
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null,
         int sourceStartOffset = 0, DocxParagraph? sourceParagraph = null, bool firstLineHasContent = false,
-        IReadOnlyList<double>? followingIntervalWidths = null, bool allowHanBreaks = true,
+        IReadOnlyList<double>? followingIntervalWidths = null, bool allowEastAsianBreaks = true,
         IReadOnlyList<DocxTabStop>? firstLineTabStops = null, bool allowJustifiedSpaceCompression = false,
         bool wrapDefaultTabsAtEdge = false)
     {
@@ -177,7 +177,7 @@ internal sealed partial class DocxLayoutEngine
             foreach (DocxWrappedTextLine line in WrapWords(text, spans, segmentStart, segmentLength, Width,
                 fontSize, textMeasurer, tabStops, defaultTabStopPoints, allowOverwideTokenBreaks,
                 dynamicFieldPageNumber, cancellationToken, inlineImageWidths, sourceParagraph,
-                firstLineHasContent && firstSegment, fragmentsPerRow, allowHanBreaks,
+                firstLineHasContent && firstSegment, fragmentsPerRow, allowEastAsianBreaks,
                 firstSegment && sourceStartOffset == 0 ? firstLineTabStops : null,
                 allowJustifiedSpaceCompression && sourceParagraph is { Images.Count: 0, InlineTextBoxes.Count: 0, Equations.Count: 0 } &&
                 sourceParagraph.EffectiveProperties.Alignment == DocxTextAlignment.Justified,
@@ -238,7 +238,7 @@ internal sealed partial class DocxLayoutEngine
         DocxPageNumber? dynamicFieldPageNumber,
         CancellationToken cancellationToken,
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null, DocxParagraph? sourceParagraph = null,
-        bool firstLineHasContent = false, int fragmentsPerRow = 1, bool allowHanBreaks = true,
+        bool firstLineHasContent = false, int fragmentsPerRow = 1, bool allowEastAsianBreaks = true,
         IReadOnlyList<DocxTabStop>? firstLineTabStops = null, bool allowJustifiedSpaceCompression = false,
         bool wrapDefaultTabsAtEdge = false)
     {
@@ -299,9 +299,9 @@ internal sealed partial class DocxLayoutEngine
         // searches binary-search instead of walking the remainder per line.
         // A non-left tab needs its entire field when choosing the anchor.
         // Keep the existing break opportunities for segments using such tabs.
-        bool useHanBreaks = allowHanBreaks && (!text.AsSpan(segmentStart, segmentLength).Contains('\t') ||
+        bool useEastAsianBreaks = allowEastAsianBreaks && (!text.AsSpan(segmentStart, segmentLength).Contains('\t') ||
             !tabStops.Any(tab => tab.Kind is DocxTabStopKind.Center or DocxTabStopKind.Right or DocxTabStopKind.Decimal));
-        int[] breakOpportunities = FindBreakOpportunities(text, segmentStart, segmentLength, useHanBreaks, cancellationToken);
+        int[] breakOpportunities = FindBreakOpportunities(text, segmentStart, segmentLength, useEastAsianBreaks, cancellationToken);
 
         int lineStart = tokens[0].Start;
         int lineLength = 0;
@@ -716,7 +716,7 @@ internal sealed partial class DocxLayoutEngine
             not UnicodeCategory.EnclosingMark;
     }
 
-    private static int[] FindBreakOpportunities(string text, int segmentStart, int segmentLength, bool useHanBreaks,
+    private static int[] FindBreakOpportunities(string text, int segmentStart, int segmentLength, bool useEastAsianBreaks,
         CancellationToken cancellationToken)
     {
         var positions = new List<int>();
@@ -725,7 +725,7 @@ internal sealed partial class DocxLayoutEngine
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (DocxLineBreakOpportunities.IsOpportunityAt(text, i + 1) ||
-                useHanBreaks && i + 1 < end && DocxLineBreakOpportunities.IsHanBoundary(text, i + 1))
+                useEastAsianBreaks && i + 1 < end && DocxLineBreakOpportunities.IsEastAsianBoundary(text, i + 1))
             {
                 positions.Add(i);
             }
@@ -1267,12 +1267,13 @@ internal sealed partial class DocxLayoutEngine
 
         public static bool ContainsOpportunity(string text) => text.AsSpan().ContainsAny(Characters);
 
-        public static bool IsHanBoundary(string text, int boundary)
+        public static bool IsEastAsianBoundary(string text, int boundary)
         {
             char before = text[boundary - 1];
             char after = text[boundary];
             if (char.IsAscii(before) && char.IsAscii(after)) return false;
             if (char.IsHighSurrogate(before) || char.IsLowSurrogate(after)) return false;
+            if (IsHangulSyllable(before) && IsHangulSyllable(after)) return true;
 
             bool beforeHan = IsHan(before) || char.IsLowSurrogate(before) && boundary >= 2 &&
                 Rune.TryCreate(text[boundary - 2], before, out var previousRune) && IsHan(previousRune.Value);
@@ -1290,10 +1291,10 @@ internal sealed partial class DocxLayoutEngine
 
         // The ordered path checks spans individually only to decide whether it
         // needs to join them. WrapWords checks the resulting source boundaries.
-        public static bool MayHaveHanBoundary(string text)
+        public static bool MayHaveEastAsianBoundary(string text)
         {
             foreach (char character in text)
-                if (IsHan(character) || char.IsSurrogate(character) ||
+                if (IsHan(character) || IsHangulSyllable(character) || char.IsSurrogate(character) ||
                     IsWideOpeningPunctuation(character) || IsWideClosingPunctuation(character)) return true;
             return false;
         }
@@ -1301,6 +1302,8 @@ internal sealed partial class DocxLayoutEngine
         private static bool IsHan(int value) => value is >= 0x3400 and <= 0x4DBF or
             >= 0x4E00 and <= 0x9FFF or >= 0xF900 and <= 0xFAFF or
             >= 0x20000 and <= 0x2FA1F or >= 0x30000 and <= 0x323AF;
+
+        private static bool IsHangulSyllable(char value) => value is >= '\uAC00' and <= '\uD7A3';
 
         private static bool IsWideOpeningPunctuation(char character) =>
             DocxScriptClassifier.IsEastAsianRune(character) && char.GetUnicodeCategory(character) == UnicodeCategory.OpenPunctuation;

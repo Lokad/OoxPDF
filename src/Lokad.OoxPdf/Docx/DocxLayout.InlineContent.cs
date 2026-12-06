@@ -1036,13 +1036,13 @@ internal sealed partial class DocxLayoutEngine
             DocxWrappedTextLine[]? wrapped = null;
             DocxTextSpan[]? spans = null;
             if (wraps && !space && remainingWidth > 0d && text &&
-                HasPreferredBreak(index, end, allowHanBreaks: !alignedTabField))
+                HasPreferredBreak(index, end, allowEastAsianBreaks: !alignedTabField))
             {
                 // Fill the rest of an occupied line only at a preferred break.
                 // Emergency splitting still starts on an empty line.
                 spans = ReadTextGroup(index, end);
                 var preferred = WrapGroup(spans, remainingWidth, firstLineHasContent: true,
-                    allowHanBreaks: !alignedTabField);
+                    allowEastAsianBreaks: !alignedTabField);
                 if (preferred.Length > 1 && preferred[0].EndsWithIntraTokenBreak) wrapped = preferred;
             }
             if (wrapped is not null || overwide)
@@ -1195,13 +1195,13 @@ internal sealed partial class DocxLayoutEngine
             return TryFitAlignedTabField(stop, field.Advance, anchor, lineAdvance, available, out start);
         }
 
-        bool HasPreferredBreak(int begin, int end, bool allowHanBreaks)
+        bool HasPreferredBreak(int begin, int end, bool allowEastAsianBreaks)
         {
             for (int i = begin; i < end; i++)
             {
                 token.ThrowIfCancellationRequested();
                 if (Atom(i).Text.Any(span => DocxLineBreakOpportunities.ContainsOpportunity(span.Text) ||
-                    allowHanBreaks && DocxLineBreakOpportunities.MayHaveHanBoundary(span.Text))) return true;
+                    allowEastAsianBreaks && DocxLineBreakOpportunities.MayHaveEastAsianBoundary(span.Text))) return true;
             }
             return false;
         }
@@ -1210,11 +1210,11 @@ internal sealed partial class DocxLayoutEngine
             Enumerable.Range(begin, end - begin).SelectMany(index => Atom(index).Text).ToArray();
 
         DocxWrappedTextLine[] WrapGroup(DocxTextSpan[] spans, double width, bool firstLineHasContent = false,
-            bool allowHanBreaks = true)
+            bool allowEastAsianBreaks = true)
         {
             var wrapped = WrapTextLines(spans, width, nextWidth, fontSize, RequireTextMeasurer(), [], 36d,
                 ShouldAllowCharacterLevelWordWrap(paragraph), dynamicFieldPageNumber: null,
-                cancellationToken: token, firstLineHasContent: firstLineHasContent, allowHanBreaks: allowHanBreaks);
+                cancellationToken: token, firstLineHasContent: firstLineHasContent, allowEastAsianBreaks: allowEastAsianBreaks);
             // Cursor mode needs the next source offset, not every later line.
             return (stopAfterFirstLine ? wrapped.Take(2) : wrapped).ToArray();
         }
