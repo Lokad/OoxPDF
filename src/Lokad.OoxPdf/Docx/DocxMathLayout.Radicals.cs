@@ -30,10 +30,10 @@ internal static partial class DocxMathLayout
         Func<DocxMathRun, PdfFontResource?> resolveFont, CancellationToken token,
         out DocxMathBox? box, out string? fallback, Func<IDocxMathControl, PdfFontResource?>? resolveControlFont,
         Func<IDocxMathControl, OpenTypeFont?>? resolveControlMetrics,
-        IMemoryReservation? assemblyStorage = null, int remainingDepth = MaxNestedRadicalDepth)
+        IMemoryReservation? assemblyStorage = null, int remainingDepth = MaxNestedRadicalDepth, int startingLevel = 0)
     {
         box = null;
-        if (!TryGetRuns(equation, token, out var sources, MaxNestedBarDepth, remainingDepth))
+        if (!TryGetRuns(equation, token, out var sources, MaxNestedBarDepth, remainingDepth, startingLevel))
         { fallback = "UnsupportedMathRadicalSource"; return false; }
         PdfFontResource? resource = ResolveControlResource(radical, sources, resolveFont, resolveControlFont);
         if (resource is null || !resource.Font.Font.TryGetMathConstants(out var constants))
@@ -43,10 +43,22 @@ internal static partial class DocxMathLayout
         if (!double.IsFinite(size) || size <= 0d)
         { fallback = "MixedMathRadicalMetrics"; return false; }
         DocxEquation radicandEquation = equation with { Content = RadicandForLayout(radical), ParentFontSize = size, Cramped = true };
-        bool measuredChild = GetNestedRadicalArgument(equation, radicandEquation.Content, remainingDepth, token) is { } row
-            ? TryMeasureStructuredRow(radicandEquation, row, resolveFont, token, out var child, out fallback,
-                null, resolveControlFont, resolveControlMetrics, size, assemblyStorage, remainingDepth - 1)
-            : TryMeasureBoxArgument(radicandEquation, resolveFont, font, size, token, out child, out fallback,
+        // The control shrinks at the inherited script level, but authored
+        // child sizes remain nominal until their own roles are measured.
+        bool measuredChild;
+        DocxMathBox? child;
+        if (startingLevel != 0)
+        {
+            if (!DocxMathArgumentMetrics.TryGetNominalScriptFontSize(font, size, startingLevel, out size))
+            { fallback = "MissingMathScriptScale"; return false; }
+            measuredChild = TryMeasureAtLevel(radicandEquation, resolveFont, token, out child, out fallback,
+                font, resolveControlFont, resolveControlMetrics, rowControlSize: null, assemblyStorage, startingLevel);
+        }
+        else if (GetNestedRadicalArgument(equation, radicandEquation.Content, remainingDepth, token) is { } row)
+            measuredChild = TryMeasureStructuredRow(radicandEquation, row, resolveFont, token, out child, out fallback,
+                null, resolveControlFont, resolveControlMetrics, size, assemblyStorage, remainingDepth - 1);
+        else
+            measuredChild = TryMeasureBoxArgument(radicandEquation, resolveFont, font, size, token, out child, out fallback,
                 resolveControlFont: resolveControlFont, resolveControlMetrics: resolveControlMetrics, assemblyStorage: assemblyStorage);
         if (!measuredChild || child is null)
         { fallback ??= "EmptyMathRadical"; return false; }

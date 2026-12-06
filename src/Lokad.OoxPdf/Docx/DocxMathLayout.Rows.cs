@@ -54,7 +54,7 @@ internal static partial class DocxMathLayout
         out DocxMathBox? box, out string? fallback, OpenTypeFont? parentMetricsFont,
         Func<IDocxMathControl, PdfFontResource?>? resolveControlFont,
         Func<IDocxMathControl, OpenTypeFont?>? resolveControlMetrics, double? rowControlSize,
-        IMemoryReservation? assemblyStorage, int? nestedDepth = null)
+        IMemoryReservation? assemblyStorage, int? nestedDepth = null, int startingLevel = 0)
     {
         box = null;
         var glyphs = new List<DocxMathGlyphPlacement>();
@@ -74,7 +74,8 @@ internal static partial class DocxMathLayout
             bool nestedRadical = nestedDepth.HasValue && part.Structure is DocxMathRadical;
             if (!TryGetRuns(childEquation, token, out var childRuns,
                 nestedBarDepth: nestedRadical ? MaxNestedBarDepth : nestedDepth ?? MaxNestedBarDepth,
-                nestedRadicalDepth: nestedRadical ? nestedDepth.GetValueOrDefault() : MaxNestedRadicalDepth))
+                nestedRadicalDepth: nestedRadical ? nestedDepth.GetValueOrDefault() : MaxNestedRadicalDepth,
+                startingLevel: startingLevel))
             { fallback = "UnsupportedMathStructuredRow"; return false; }
             var metricControl = childRuns.Count == 0 ? GetStandaloneControl(childEquation, token) : null;
             if (childRuns.Count == 0 && (metricControl is null || resolveControlMetrics?.Invoke(metricControl) is null))
@@ -90,28 +91,30 @@ internal static partial class DocxMathLayout
                     parentMetricsFont, resolveControlFont, resolveControlMetrics, assemblyStorage, depth),
                 (int depth, DocxMathRadical radical) => TryMeasureRadical(childEquation, radical, resolveFont, token, out structure, out fallback,
                     resolveControlFont, resolveControlMetrics, assemblyStorage, depth),
-                _ => TryMeasure(childEquation, resolveFont, token, out structure, out fallback,
-                    parentMetricsFont, resolveControlFont, resolveControlMetrics, rowControlSize: parentSize, assemblyStorage: assemblyStorage)
+                _ => TryMeasureAtLevel(childEquation, resolveFont, token, out structure, out fallback,
+                    parentMetricsFont, resolveControlFont, resolveControlMetrics, parentSize, assemblyStorage, startingLevel)
             };
             if (!measured || structure is null)
             { fallback ??= "UnsupportedMathStructuredRow"; return false; }
             var first = structure.Edges?.First ?? DocxMathRowLayout.AtomKind.Ordinary;
             if (!DocxMathRowLayout.TryMeasure(part.Before, resolveFont, token, out var before, out fallback,
+                    scriptLevel: startingLevel, scriptMetricsFont: parentMetricsFont,
                     neighbors: new(Before: afterStructure ? previousEnd : null, After: first)) || before is null)
             { fallback ??= "UnsupportedMathStructuredRow"; return false; }
             AppendLiteral(before);
             // Equation metrics own the gap before each structured atom;
             // child glyph size continues to own its internal geometry.
-            if (before.Edges is { } left)
+            if (startingLevel == 0 && before.Edges is { } left)
                 advance += DocxMathRowLayout.Glue(left.Last, first) * parentSize / 18d;
-            else if (afterStructure)
+            else if (startingLevel == 0 && afterStructure)
                 advance += DocxMathRowLayout.Glue(previousEnd, first) * parentSize / 18d;
             Append(structure, advance); advance += structure.AdvanceWidth;
             afterStructure = true;
             previousEnd = structure.Edges?.Last ?? DocxMathRowLayout.AtomKind.Ordinary;
         }
         if (!DocxMathRowLayout.TryMeasure(row.After, resolveFont, token, out var after, out fallback,
-            neighbors: new(Before: previousEnd)) || after is null) { return false; }
+            scriptLevel: startingLevel, scriptMetricsFont: parentMetricsFont, neighbors: new(Before: previousEnd)) ||
+            after is null) { return false; }
         AppendLiteral(after);
         width = Math.Max(width, advance);
         if (rowBookmarks is not null)
@@ -147,7 +150,7 @@ internal static partial class DocxMathLayout
 
         void AppendLiteral(DocxMathBox literal)
         {
-            if (afterStructure && literal.Edges is { FirstNormalText: false } right)
+            if (startingLevel == 0 && afterStructure && literal.Edges is { FirstNormalText: false } right)
                 advance += DocxMathRowLayout.Glue(previousEnd, right.First) * literal.Glyphs[0].FontSize / 18d;
             // Flattened source rows share the final row top, not the height of
             // the synthetic literal prefix used for operator spacing.

@@ -42,11 +42,34 @@ internal static partial class DocxMathFractionTests
             vinculum.X + vinculum.Width <= fractionRule.X + fractionRule.Width + 1e-9,
             "The radical and fraction rules occupy independent translated bands.");
 
+        var inline = equation with { Display = false };
+        TestAssert.True(DocxMathLayout.TryGetRuns(inline, default, out var inlineRuns),
+            "The same bounded numerator is supported in reduced inline math.");
+        TestAssert.Equal("0,1,1,2,1,1", string.Join(',', inlineRuns.Select(r => r.ScriptLevel)));
+        TestAssert.True(DocxMathLayout.TryMeasure(inline, _ => resource, default, out var inlineOutput, out reason),
+            reason ?? "The original font sizes must be available to each script tier.");
+        var inlineBox = TestAssert.NotNull(inlineOutput);
+        TestAssert.Equal("B+C+√BC+BC", string.Concat(inlineBox.Glyphs.Select(g => char.ConvertFromUtf32(g.SourceCodePoint))));
+        var font = resource.Font.Font;
+        TestAssert.True(DocxMathArgumentMetrics.TryGetScriptFontSize(font, 12d, 1, out double operandSize),
+            "The synthetic face supplies script metrics.");
+        TestAssert.True(DocxMathArgumentMetrics.TryGetScriptFontSize(font, 12d, 2, out double exponentSize),
+            "The synthetic face supplies script-script metrics.");
+        TestAssert.True(inlineBox.Glyphs.Take(2).All(g => g.FontSize == 12d) &&
+            inlineBox.Glyphs.Skip(2).Where((_, i) => i != 4).All(g => g.FontSize == operandSize) &&
+            inlineBox.Glyphs[6].FontSize == exponentSize, "The outer row, operands and exponent retain distinct font tiers.");
+        TestAssert.Equal(2, inlineBox.Rules.Count);
+        TestAssert.Equal(fractionRule.Thickness, inlineBox.Rules[0].Thickness);
+        TestAssert.True(inlineBox.Rules[1].Thickness < vinculum.Thickness,
+            "The radical rule shrinks with its own geometry while the outer fraction rule keeps the nominal size.");
+
         var unsupportedRoot = root with { Radicand = new([new DocxMathFraction(Row("B"), Row("C"), null)]) };
-        foreach (var unsupported in new[] { EquationWith(unsupportedRoot), equation with { Display = false } })
+        var indexedRoot = root with { DegreeHidden = false, Degree = Row("C") };
+        foreach (var unsupported in new[] { EquationWith(unsupportedRoot), EquationWith(unsupportedRoot) with { Display = false },
+            EquationWith(indexedRoot) with { Display = false } })
             TestAssert.True(!DocxMathLayout.TryGetRuns(unsupported, default, out _) &&
                 !DocxMathLayout.TryMeasure(unsupported, _ => resource, default, out var absent, out _) && absent is null,
-                "Unqualified nesting and the inline composition must retain whole-equation fallback.");
+                "Unqualified nesting and an indexed radical in an inline numerator retain whole-equation fallback.");
     }
 
     public static void MathFontDisplayPrescriptsAndNestedSuperscriptsRetainCompleteOrderAndRoles()

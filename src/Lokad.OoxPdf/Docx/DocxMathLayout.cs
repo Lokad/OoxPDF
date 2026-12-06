@@ -73,7 +73,7 @@ internal static partial class DocxMathLayout
         TryGetRuns(equation, token, out runs, MaxNestedBarDepth);
 
     private static bool TryGetRuns(DocxEquation equation, CancellationToken token, out IReadOnlyList<DocxMathRunSource> runs,
-        int nestedBarDepth, int nestedRadicalDepth = MaxNestedRadicalDepth)
+        int nestedBarDepth, int nestedRadicalDepth = MaxNestedRadicalDepth, int startingLevel = 0)
     {
         if (GetFunction(equation) is { } function) { return TryGetFunctionRuns(equation, function, token, out runs); }
         if (GetDelimiter(equation) is { } delimiter) { return TryGetDelimiterRuns(equation, delimiter, token, out runs); }
@@ -102,7 +102,7 @@ internal static partial class DocxMathLayout
         }
         else if (GetScripts(equation) is { } scripts)
         {
-            if (!AddScriptRows(scripts)) { runs = []; return false; }
+            if (!AddScriptRows(scripts, startingLevel)) { runs = []; return false; }
         }
         else if (GetFraction(equation) is { } fraction)
         {
@@ -123,7 +123,7 @@ internal static partial class DocxMathLayout
         }
         else if (GetRadical(equation) is { } radical)
         {
-            if (!AddRadicalRows(radical, nestedRadicalDepth)) { runs = []; return false; }
+            if (!AddRadicalRows(radical, nestedRadicalDepth, startingLevel)) { runs = []; return false; }
         }
         else if (GetStructuredRow(equation, token) is { } compound)
         {
@@ -131,27 +131,35 @@ internal static partial class DocxMathLayout
             foreach (StructuredPart part in compound.Parts)
             {
                 token.ThrowIfCancellationRequested();
-                if (!TryGetRuns(equation with { Content = part.Before }, token, out var before) ||
-                    !TryGetRuns(equation with { Content = new([part.Structure]) }, token, out var child))
+                if (!TryGetRowRuns(part.Before, startingLevel, out var before) ||
+                    !TryGetRowRuns(new([part.Structure]), startingLevel, out var child))
                 { runs = []; return false; }
                 sources.AddRange(before); sources.AddRange(child);
             }
-            if (!TryGetRuns(equation with { Content = compound.After }, token, out var after)) { runs = []; return false; }
+            if (!TryGetRowRuns(compound.After, startingLevel, out var after)) { runs = []; return false; }
             sources.AddRange(after); runs = sources;
             return true;
         }
-        else if (!AddRow(equation.Content, 0, false)) { runs = []; return false; }
+        else if (!AddRow(equation.Content, startingLevel, false)) { runs = []; return false; }
         if (controlOwner is not null && result.Count > 0) { result[0] = result[0] with { ControlOwners = [controlOwner, .. result[0].ControlOwners] }; }
         runs = result;
         return true;
 
-        bool AddRadicalRows(DocxMathRadical radical, int remainingDepth)
+        bool TryGetRowRuns(DocxMathRow row, int level, out IReadOnlyList<DocxMathRunSource> rowRuns) =>
+            TryGetRuns(equation with { Content = row }, token, out rowRuns, MaxNestedBarDepth, startingLevel: level);
+
+        bool AddRadicalRows(DocxMathRadical radical, int remainingDepth, int level = 0)
         {
             if (radical.DegreeHidden == true && radical.Degree.Children.Count != 0 &&
                 !DocxMathRowLayout.TryGetRenderCodePoints(radical.Degree, token, out _, out _)) return false;
             int first = result.Count;
             var radicand = RadicandForLayout(radical);
-            if (GetNestedRadicalArgument(equation, radicand, remainingDepth, token) is { } row)
+            if (level != 0)
+            {
+                if (!TryGetRowRuns(radicand, level, out var radicandRuns)) return false;
+                result.AddRange(radicandRuns);
+            }
+            else if (GetNestedRadicalArgument(equation, radicand, remainingDepth, token) is { } row)
             {
                 var part = row.Parts[0];
                 if (!AddRow(part.Before, 0, false) || !AddRadicalRows((DocxMathRadical)part.Structure, remainingDepth - 1) ||
@@ -160,8 +168,8 @@ internal static partial class DocxMathLayout
             else if (!(remainingDepth == MaxNestedRadicalDepth ? AddBoxArgumentRows(radicand, allowMatrix: true) :
                 AddRow(radicand, 0, false))) return false;
             if (radical.DegreeHidden != true &&
-                (!DocxMathArgumentMetrics.TryGetScriptLevel(radical.Degree, out int level, startingLevel: 2) ||
-                !AddRow(radical.Degree, level, true))) return false;
+                (!DocxMathArgumentMetrics.TryGetScriptLevel(radical.Degree, out int degreeLevel, startingLevel: 2) ||
+                !AddRow(radical.Degree, degreeLevel, true))) return false;
             if (result.Count > first)
                 result[first] = result[first] with { ControlOwners = [radical, .. result[first].ControlOwners] };
             return true;
@@ -205,7 +213,7 @@ internal static partial class DocxMathLayout
                 return AddRow(part.Before, level, false) && (part.Structure switch
                 {
                     DocxMathFraction childFraction => AddFractionRows(childFraction, remainingDepth: remainingDepth - 1),
-                    DocxMathRadical radical => AddRadicalRows(radical, MaxNestedRadicalDepth),
+                    DocxMathRadical radical => AddRadicalRows(radical, MaxNestedRadicalDepth, level),
                     _ => false
                 }) && AddRow(row.After, level, false);
             }
@@ -258,10 +266,18 @@ internal static partial class DocxMathLayout
         CancellationToken token, out DocxMathBox? box, out string? fallback, OpenTypeFont? parentMetricsFont = null,
         Func<IDocxMathControl, PdfFontResource?>? resolveControlFont = null,
         Func<IDocxMathControl, OpenTypeFont?>? resolveControlMetrics = null, double? rowControlSize = null,
-        IMemoryReservation? assemblyStorage = null)
+        IMemoryReservation? assemblyStorage = null) =>
+        TryMeasureAtLevel(equation, resolveFont, token, out box, out fallback, parentMetricsFont, resolveControlFont,
+            resolveControlMetrics, rowControlSize, assemblyStorage, startingLevel: 0);
+
+    private static bool TryMeasureAtLevel(DocxEquation equation, Func<DocxMathRun, PdfFontResource?> resolveFont,
+        CancellationToken token, out DocxMathBox? box, out string? fallback, OpenTypeFont? parentMetricsFont,
+        Func<IDocxMathControl, PdfFontResource?>? resolveControlFont,
+        Func<IDocxMathControl, OpenTypeFont?>? resolveControlMetrics, double? rowControlSize,
+        IMemoryReservation? assemblyStorage, int startingLevel)
     {
         bool measured = TryMeasureCore(equation, resolveFont, token, out box, out fallback, parentMetricsFont,
-            resolveControlFont, resolveControlMetrics, rowControlSize, assemblyStorage);
+            resolveControlFont, resolveControlMetrics, rowControlSize, assemblyStorage, startingLevel);
         if (measured && box is not null) box = WithStandaloneBookmarks(equation, box, token);
         return measured;
     }
@@ -270,7 +286,7 @@ internal static partial class DocxMathLayout
         CancellationToken token, out DocxMathBox? box, out string? fallback, OpenTypeFont? parentMetricsFont,
         Func<IDocxMathControl, PdfFontResource?>? resolveControlFont,
         Func<IDocxMathControl, OpenTypeFont?>? resolveControlMetrics, double? rowControlSize,
-        IMemoryReservation? assemblyStorage)
+        IMemoryReservation? assemblyStorage, int startingLevel)
     {
         if (GetMatrix(equation, token) is { } matrix)
             return TryMeasureMatrix(equation, matrix, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics, rowControlSize, assemblyStorage);
@@ -279,18 +295,22 @@ internal static partial class DocxMathLayout
         if (GetFunction(equation) is { } function)
             return TryMeasureFunction(equation, function, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics, rowControlSize, assemblyStorage);
         if (GetScripts(equation) is { } scripts)
-            return TryMeasureScripts(equation, scripts, resolveFont, token, out box, out fallback, resolveControlMetrics, assemblyStorage: assemblyStorage);
+            return TryMeasureScripts(equation, scripts, resolveFont, token, out box, out fallback, resolveControlMetrics,
+                startingLevel, assemblyStorage);
         if (GetNary(equation, token) is { } nary)
             return TryMeasureNary(equation, nary, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics, assemblyStorage: assemblyStorage);
         if (GetDelimiter(equation) is { } delimiter)
             return TryMeasureDelimiter(equation, delimiter, resolveFont, token, out box, out fallback,
                 resolveControlFont, resolveControlMetrics, parentMetricsFont, rowControlSize, assemblyStorage);
         if (GetRadical(equation) is { } radical)
-            return TryMeasureRadical(equation, radical, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics, assemblyStorage: assemblyStorage);
+            return TryMeasureRadical(equation, radical, resolveFont, token, out box, out fallback, resolveControlFont, resolveControlMetrics,
+                assemblyStorage, startingLevel: startingLevel);
         if (GetStructuredRow(equation, token) is { } compound)
-            return TryMeasureStructuredRow(equation, compound, resolveFont, token, out box, out fallback, parentMetricsFont, resolveControlFont, resolveControlMetrics, rowControlSize, assemblyStorage);
+            return TryMeasureStructuredRow(equation, compound, resolveFont, token, out box, out fallback, parentMetricsFont,
+                resolveControlFont, resolveControlMetrics, rowControlSize, assemblyStorage, startingLevel: startingLevel);
         if (GetFraction(equation) is not { } fraction)
-            return DocxMathRowLayout.TryMeasure(equation.Content, resolveFont, token, out box, out fallback);
+            return DocxMathRowLayout.TryMeasure(equation.Content, resolveFont, token, out box, out fallback,
+                scriptLevel: startingLevel, scriptMetricsFont: parentMetricsFont);
         return TryMeasureFraction(equation, fraction, resolveFont, token, out box, out fallback, parentMetricsFont,
             resolveControlFont, resolveControlMetrics, assemblyStorage, MaxNestedBarDepth);
     }
@@ -366,7 +386,7 @@ internal static partial class DocxMathLayout
                 empty = false;
                 int? depth = row.Parts[0].Structure is DocxMathFraction ? remainingDepth - 1 : null;
                 return TryMeasureStructuredRow(childEquation, row, resolveFont, token, out child, out reason,
-                    metricOwner, resolveControlFont, resolveControlMetrics, parentSize, assemblyStorage, depth);
+                    metricOwner, resolveControlFont, resolveControlMetrics, parentSize, assemblyStorage, depth, scriptLevel);
             }
             return TryMeasureLiteralArgument(argument, resolveFont, metricOwner, parentSize, scriptLevel, token,
                 out child, out reason, out empty, operatorSpacingFontSize: parentSize);
@@ -451,13 +471,15 @@ internal static partial class DocxMathLayout
     private static StructuredRow? GetStructuredFractionArgument(DocxEquation equation, DocxMathFraction fraction,
         DocxMathRow argument, int remainingDepth, CancellationToken token, bool numerator)
     {
-        if (remainingDepth == 0 || !equation.Display || fraction.TypeValue is not (null or "bar") ||
+        if (remainingDepth == 0 || fraction.TypeValue is not (null or "bar") ||
             !argument.Children.Any(node => node is not DocxMathRun)) return null;
         var child = equation with { Content = argument };
-        if (GetStructuredRow(child, token, StructuredArgumentKind.BarFraction) is { Parts.Count: 1 } continued) return continued;
+        if (equation.Display &&
+            GetStructuredRow(child, token, StructuredArgumentKind.BarFraction) is { Parts.Count: 1 } continued) return continued;
         if (!numerator || remainingDepth != MaxNestedBarDepth ||
             GetStructuredRow(child, token, StructuredArgumentKind.Radical) is not { Parts.Count: 1 } radicalRow ||
-            radicalRow.Parts[0].Structure is not DocxMathRadical radical) return null;
+            radicalRow.Parts[0].Structure is not DocxMathRadical radical ||
+            !equation.Display && radical.DegreeHidden != true) return null;
 
         // A radical in the outer numerator can carry literal math and simple
         // right scripts. An additional box could restart a nested fraction or
