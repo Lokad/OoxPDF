@@ -109,17 +109,73 @@ internal static partial class PptxTableMergeTests
                     TestAssert.Equal(expected.Annotations.Single(), link);
                 }
                 canonical ??= page;
-            }, parts => {
-                const string name = "ppt/slides/_rels/slide1.xml.rels";
-                XNamespace rel = "http://schemas.openxmlformats.org/package/2006/relationships";
-                XDocument xml = parts.TryGetValue(name, out byte[]? bytes) ? XDocument.Parse(Encoding.UTF8.GetString(bytes)) : new(new XElement(rel + "Relationships"));
-                xml.Root!.Add(new XElement(rel + "Relationship", new XAttribute("Id", "rIdMergeLink"),
-                    new XAttribute("Type", R.NamespaceName + "/hyperlink"), new XAttribute("Target", "https://example.invalid/merged-cell"), new XAttribute("TargetMode", "External")));
-                parts[name] = Encoding.UTF8.GetBytes(xml.ToString());
-            });
+            }, AddMergeTestLinkRelationship);
+    }
 
-        static void AddRunLink(XElement cell) => cell.Descendants(A + "rPr").First()
-            .Add(new XElement(A + "hlinkClick", new XAttribute(R + "id", "rIdMergeLink")));
+    public static void PptxCompleteGridOrphanMergeFlagsKeepCellInkAndLinks()
+    {
+        string[] labels = ["r1c1", "r1c2", "r1c3", "r2c1", "r2c2", "r2c3"];
+        var linkCells = new[] { (Row: 0, Column: 1), (Row: 1, Column: 0), (Row: 1, Column: 1) };
+        PdfPage canonical = Render();
+        TestAssert.Equal(linkCells.Length, canonical.Annotations.Count);
+        foreach (var (row, column) in linkCells)
+        {
+            string label = labels[row * 3 + column];
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(canonical, label);
+            TestAssert.True(canonical.Annotations.Any(link => link.Uri == "https://example.invalid/merged-cell" &&
+                glyphs.All(glyph => glyph.Origin.X >= link.X - .02 && glyph.Origin.X <= link.X + link.Width + .02 &&
+                    glyph.Origin.Y >= link.Y - .02 && glyph.Origin.Y <= link.Y + link.Height + .02)),
+                $"The exposed cell {label} supplies its own visible link.");
+        }
+
+        foreach (var (row, column, horizontal, vertical) in new[] { (0, 1, true, false), (1, 0, false, true), (1, 1, true, true) })
+        {
+            PdfPage orphan = Render((row, column, horizontal, vertical));
+            TestAssert.Equal(canonical.Content, orphan.Content);
+            TestAssert.True(canonical.Annotations.SequenceEqual(orphan.Annotations),
+                "The orphan flags leave the canonical grid and all run links intact.");
+            TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabels(orphan, labels).All(glyphs => glyphs.Count == 4),
+                "The full six-label grid still paints.");
+        }
+
+        PdfPage realMerge = Render(keepMerge: true);
+        TestAssert.Equal(0, realMerge.Annotations.Count);
+        TestAssert.Equal("r1c1|r1c3|r2c3",
+            string.Join('|', DocxCommentsTests.ReadEmbeddedGlyphTextShows(realMerge).Select(show => show.Text)));
+
+        PdfPage Render((int Row, int Column, bool Horizontal, bool Vertical)? orphan = null, bool keepMerge = false)
+        {
+            PdfPage page = default;
+            WithSlide("rectangle", xml =>
+            {
+                XElement[][] cells = xml.Descendants(A + "tr").Select(row => row.Elements(A + "tc").ToArray()).ToArray();
+                foreach (var (cell, label) in cells.SelectMany(row => row).Zip(labels))
+                {
+                    if (!keepMerge)
+                    {
+                        cell.Attribute("gridSpan")?.Remove();
+                        cell.Attribute("rowSpan")?.Remove();
+                        cell.Attribute("hMerge")?.Remove();
+                        cell.Attribute("vMerge")?.Remove();
+                    }
+                    cell.Descendants(A + "t").Single().Value = label;
+                }
+                foreach (var (row, column) in linkCells)
+                    AddRunLink(cells[row][column]);
+                if (orphan is { } flag)
+                {
+                    XElement cell = cells[flag.Row][flag.Column];
+                    if (flag.Horizontal) cell.SetAttributeValue("hMerge", "1");
+                    if (flag.Vertical) cell.SetAttributeValue("vMerge", "1");
+                }
+            }, path =>
+            {
+                var (document, package) = Read(path);
+                using (package)
+                    page = new PptxRenderer(new TestFaceFontResolver()).RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+            }, AddMergeTestLinkRelationship);
+            return page;
+        }
     }
 
     public static void PptxCompleteGridKeepsVerticalAndCornerMergeOwners()
@@ -250,6 +306,19 @@ internal static partial class PptxTableMergeTests
     private static void Near(double expected, double actual, double tolerance, string message) =>
         TestAssert.True(double.IsFinite(actual) && Math.Abs(actual - expected) <= tolerance,
             $"{message} Expected {expected}, actual {actual}, tolerance {tolerance}.");
+
+    private static void AddRunLink(XElement cell) => cell.Descendants(A + "rPr").First()
+        .Add(new XElement(A + "hlinkClick", new XAttribute(R + "id", "rIdMergeLink")));
+
+    private static void AddMergeTestLinkRelationship(Dictionary<string, byte[]> parts)
+    {
+        const string name = "ppt/slides/_rels/slide1.xml.rels";
+        XNamespace rel = "http://schemas.openxmlformats.org/package/2006/relationships";
+        XDocument xml = parts.TryGetValue(name, out byte[]? bytes) ? XDocument.Parse(Encoding.UTF8.GetString(bytes)) : new(new XElement(rel + "Relationships"));
+        xml.Root!.Add(new XElement(rel + "Relationship", new XAttribute("Id", "rIdMergeLink"),
+            new XAttribute("Type", R.NamespaceName + "/hyperlink"), new XAttribute("Target", "https://example.invalid/merged-cell"), new XAttribute("TargetMode", "External")));
+        parts[name] = Encoding.UTF8.GetBytes(xml.ToString());
+    }
 
     private static string Case(string file) => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "TableMerges", file));
 }

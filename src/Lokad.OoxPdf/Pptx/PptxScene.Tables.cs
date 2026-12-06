@@ -147,7 +147,7 @@ internal sealed partial class PptxSceneBuilder
                 bool coveredContinuation = inferredContinuation || inHorizontalSpan && OoxXml.ReadBool(cell, "hMerge");
                 int columnIndex = coveredContinuation ? continuationColumn++ : nextColumn;
                 PptxSceneTableCell sceneCell = ReadTableCell(cell, theme, colorMap, tableStyle, rowIndex, columnIndex,
-                    rowCount, columnCount, inferredContinuation);
+                    rowCount, columnCount, inferredContinuation ? true : null);
                 cells.Add(sceneCell);
                 if (!coveredContinuation)
                 {
@@ -169,8 +169,8 @@ internal sealed partial class PptxSceneBuilder
     }
 
     // A compact row has no physical slot for one or more continuations. Keep
-    // the legacy interpretation unless every physical slot and authored flag
-    // agrees with the declared rectangle spans.
+    // the legacy interpretation unless every physical slot can be resolved
+    // from the declared rectangle spans and compatible flags.
     private static TableSpanExtent[]? ValidateCompleteTableGrid(XElement table, int rowCount, int columnCount,
         CancellationToken cancellationToken)
     {
@@ -208,10 +208,15 @@ internal sealed partial class PptxSceneBuilder
         TableSpanExtent owner = extents[column];
         bool covered = owner.RowEnd > row;
         bool vertical = covered && column >= currentRowColumnEnd;
-        if (!AgreesWithCoverage(cell, "hMerge", covered && owner.ColumnStart < column) ||
-            !AgreesWithCoverage(cell, "vMerge", vertical) ||
-            !TryReadCompleteGridSpan(cell, "gridSpan", (covered ? owner.ColumnEnd : extents.Length) - column, out int columns) ||
+        if (!TryReadCompleteGridSpan(cell, "gridSpan", (covered ? owner.ColumnEnd : extents.Length) - column, out int columns) ||
             !TryReadCompleteGridSpan(cell, "rowSpan", (covered ? owner.RowEnd : rowCount) - row, out int rows))
+            return false;
+
+        // PowerPoint clears orphan continuation flags on ordinary physical cells.
+        // Owned slots and cells declaring their own span must still agree.
+        bool allowsOrphan = !covered && columns == 1 && rows == 1;
+        if (!AgreesWithCoverage(cell, "hMerge", covered && owner.ColumnStart < column, allowsOrphan) ||
+            !AgreesWithCoverage(cell, "vMerge", vertical, allowsOrphan))
             return false;
 
         if (covered)
@@ -229,8 +234,9 @@ internal sealed partial class PptxSceneBuilder
         return true;
     }
 
-    private static bool AgreesWithCoverage(XElement cell, string name, bool covered) =>
-        (string?)cell.Attribute(name) is not { } value || (covered ? OoxBoolean.IsTrue(value) : OoxBoolean.IsOff(value));
+    private static bool AgreesWithCoverage(XElement cell, string name, bool covered, bool allowsOrphan) =>
+        (string?)cell.Attribute(name) is not { } value ||
+        (covered ? OoxBoolean.IsTrue(value) : OoxBoolean.IsOff(value) || allowsOrphan && OoxBoolean.IsXmlTrue(value));
 
     private static bool TryReadCompleteGridSpan(XElement cell, string name, int maximum, out int span)
     {
@@ -272,7 +278,7 @@ internal sealed partial class PptxSceneBuilder
         return tableProperties.Element(DrawingNamespace + name) is not null;
     }
 
-    internal static PptxSceneTableCell ReadTableCell(XElement cell, PptxTheme theme, PptxColorMap colorMap, PptxSceneTableStyle tableStyle, int rowIndex, int columnIndex, int rowCount, int columnCount, bool inferredContinuation = false)
+    internal static PptxSceneTableCell ReadTableCell(XElement cell, PptxTheme theme, PptxColorMap colorMap, PptxSceneTableStyle tableStyle, int rowIndex, int columnIndex, int rowCount, int columnCount, bool? isMergedContinuation = null)
     {
         (PptxSceneTextInsets textInsets, PptxSceneTableCellTextInsetSources textInsetSources, PptxSceneTextInsetValues textInsetValues) = ReadTableCellTextInsetInfo(cell);
         (PptxSceneTableCellVerticalAnchor verticalAnchor, string? verticalAnchorValue, PptxSceneTableCellVerticalAnchorSource verticalAnchorSource) = ReadTableCellVerticalAnchorInfo(cell);
@@ -282,7 +288,7 @@ internal sealed partial class PptxSceneBuilder
             columnIndex,
             ReadTableCellColumnSpan(cell),
             ReadTableCellRowSpan(cell),
-            inferredContinuation || IsMergedTableCellContinuation(cell),
+            isMergedContinuation ?? IsMergedTableCellContinuation(cell),
             textInsets,
             textInsetSources,
             textInsetValues,
