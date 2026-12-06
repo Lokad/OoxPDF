@@ -9,14 +9,9 @@ internal sealed partial class PptxSceneBuilder
     private static PptxSceneGradientFill? ReadShapeOutlineGradient(XElement shape, string? preset, bool hasCustomGeometry,
         PptxSceneBounds? bounds, XElement? line, XElement? themeLine, PptxTheme theme, PptxColorMap colorMap)
     {
-        XElement? tree = shape.Parent;
         if (line?.Element(DrawingNamespace + "gradFill") is not { } gradient ||
             preset is not ("rect" or "roundRect" or "ellipse") || hasCustomGeometry ||
-            shape.Name != PresentationNamespace + "sp" || IsPlaceholder(shape) ||
-            tree?.Name != PresentationNamespace + "spTree" ||
-            tree.Parent?.Name != PresentationNamespace + "cSld" ||
-            tree.Parent.Parent?.Name != PresentationNamespace + "sld" ||
-            bounds is not { Width: >= 1d, Height: >= 1d, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false } ||
+            bounds is not { Width: >= 1d, Height: >= 1d } || !IsUntransformedSlideShape(shape, bounds) ||
             (string?)(line.Attribute("algn") ?? themeLine?.Attribute("algn")) is not (null or "ctr") ||
             (string?)(line.Attribute("cmpd") ?? themeLine?.Attribute("cmpd")) is not (null or "sng") ||
             PptxLineStyleReader.ReadWidth(line) is not > 0d ||

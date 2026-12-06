@@ -137,11 +137,9 @@ internal sealed partial class PptxSceneBuilder
 
         string? preset = (string?)patternFill.Attribute("prst");
         if (preset == "cross" && shapePreset == "rect" && !hasCustomGeometry &&
-            bounds is { WidthEmu: > 0L, HeightEmu: > 0L, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false } &&
-            shapeProperties?.Parent is { } shape && shape.Name == PresentationNamespace + "sp" &&
-            shape.Parent is { } tree && tree.Name == PresentationNamespace + "spTree" &&
-            tree.Parent?.Name == PresentationNamespace + "cSld" && tree.Parent.Parent?.Name == PresentationNamespace + "sld" &&
-            !IsPlaceholder(shape) && !OoxBoolean.IsXmlTrue((string?)shape.Attribute("useBgFill")) &&
+            bounds is { WidthEmu: > 0L, HeightEmu: > 0L } &&
+            shapeProperties?.Parent is { } shape && IsUntransformedSlideShape(shape, bounds) &&
+            !OoxBoolean.IsXmlTrue((string?)shape.Attribute("useBgFill")) &&
             shapeProperties.Elements().Count(IsLocalFill) == 1)
         {
             return ReadPatternFill(patternFill, preset, theme, colorMap, requireOpaqueColors: true);

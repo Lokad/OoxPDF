@@ -107,6 +107,17 @@ internal sealed partial class PptxSceneBuilder
         };
     }
 
+    private static bool IsUntransformedSlideShape(XElement shape, PptxSceneBounds? bounds)
+    {
+        XElement? tree = shape.Parent;
+        return shape.Name == PresentationNamespace + "sp" &&
+            !IsPlaceholder(shape) &&
+            tree?.Name == PresentationNamespace + "spTree" &&
+            tree.Parent?.Name == PresentationNamespace + "cSld" &&
+            tree.Parent.Parent?.Name == PresentationNamespace + "sld" &&
+            bounds is { RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false };
+    }
+
     internal static bool HasUnsupportedAlpha(XContainer? container, Func<XElement, bool>? includeColor = null,
         bool useDefaultGradientShade = false)
     {
