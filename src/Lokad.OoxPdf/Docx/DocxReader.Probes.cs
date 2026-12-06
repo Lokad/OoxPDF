@@ -171,7 +171,7 @@ internal sealed partial class DocxReader
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (HasUnsupportedVml(probeDocument, probeRelationships, cancellationToken))
+            if (HasUnsupportedVml(probeDocument, package, probeRelationships, cancellationToken))
             {
                 Emit("DOCX_UNSUPPORTED_VML", "VML drawing payload", probePartName, "Ignored");
             }
@@ -446,13 +446,13 @@ internal sealed partial class DocxReader
         return false;
     }
 
-    private static bool HasUnsupportedVml(XDocument document, IReadOnlyDictionary<string, OoxRelationship> relationships,
+    private static bool HasUnsupportedVml(XDocument document, OoxPackage package, IReadOnlyDictionary<string, OoxRelationship> relationships,
         CancellationToken token)
     {
         foreach (XElement element in document.Descendants().Where(element => element.Name.Namespace == VmlNamespace))
         {
             token.ThrowIfCancellationRequested();
-            if (!IsInDrawingExtension(element) && !IsSupportedVmlElement(element, relationships))
+            if (!IsInDrawingExtension(element) && !IsSupportedVmlElement(element, package, relationships))
             {
                 return true;
             }
@@ -461,23 +461,23 @@ internal sealed partial class DocxReader
         return false;
     }
 
-    private static bool IsSupportedVmlElement(XElement element, IReadOnlyDictionary<string, OoxRelationship> relationships)
+    private static bool IsSupportedVmlElement(XElement element, OoxPackage package, IReadOnlyDictionary<string, OoxRelationship> relationships)
     {
-        return IsSupportedVmlImageElement(element, relationships) ||
+        return IsSupportedVmlImageElement(element, package, relationships) ||
             IsSupportedVmlTextBoxElement(element) ||
             IsInertVmlDefinitionElement(element);
     }
 
-    private static bool IsSupportedVmlImageElement(XElement element, IReadOnlyDictionary<string, OoxRelationship> relationships)
+    private static bool IsSupportedVmlImageElement(XElement element, OoxPackage package, IReadOnlyDictionary<string, OoxRelationship> relationships)
     {
         if (IsVmlImageOwner(element))
         {
-            return IsSupportedVmlImageShape(element, relationships);
+            return IsSupportedVmlImageShape(element, package, relationships);
         }
 
         if (element.Name == VmlNamespace + "imagedata")
         {
-            return element.Ancestors().Any(shape => IsVmlImageOwner(shape) && IsSupportedVmlImageShape(shape, relationships));
+            return element.Ancestors().Any(shape => IsVmlImageOwner(shape) && IsSupportedVmlImageShape(shape, package, relationships));
         }
 
         return false;
@@ -515,10 +515,11 @@ internal sealed partial class DocxReader
             element.Name == VmlNamespace + "path";
     }
 
-    private static bool IsSupportedVmlImageShape(XElement shape, IReadOnlyDictionary<string, OoxRelationship> relationships)
+    private static bool IsSupportedVmlImageShape(XElement shape, OoxPackage package, IReadOnlyDictionary<string, OoxRelationship> relationships)
     {
         return TryReadVmlImageShape(
                 shape,
+                package,
                 relationships,
                 out _,
                 out _,

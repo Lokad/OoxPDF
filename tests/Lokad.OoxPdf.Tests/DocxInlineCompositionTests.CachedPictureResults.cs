@@ -111,6 +111,81 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxInlineVmlImageFilesPreserveStoredPictures()
+    {
+        const string fixture = "CompositionProbes/cached-picture-result-vml-baseline";
+        const string warning = "DOCX_UNSUPPORTED_VML";
+        var resolver = new PortableRenderingTests.PinnedResolver(mathFont: true);
+        XNamespace v = "urn:schemas-microsoft-com:vml";
+        XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        XNamespace o = "urn:schemas-microsoft-com:office:office";
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(resolver, mode, CachedMathGeometry(mode));
+            var (control, baselineDiagnostics) = Render(null);
+            var (image, imageDiagnostics) = Render(shape => shape.Name = v + "image");
+            TestAssert.Equal(1, control.Images.Count);
+            TestAssert.Equal(1, image.Images.Count);
+            TestAssert.Equal(ReadPictureBounds(control).Single(), ReadPictureBounds(image).Single());
+            TestAssert.Equal(control.Content, image.Content);
+            TestAssert.True(baselineDiagnostics.SequenceEqual(imageDiagnostics),
+                "A direct VML image file with the same stored raster uses the same paint and diagnostics as the shape.");
+
+            var (croppedShape, croppedShapeDiagnostics) = Render(AddStoredCrop);
+            var (croppedImage, croppedImageDiagnostics) = Render(shape =>
+            {
+                shape.Name = v + "image";
+                shape.SetAttributeValue(o + "spid", "_x0000_s1025");
+                shape.SetAttributeValue(o + "spt", "75");
+                shape.SetAttributeValue(o + "title", "Public owner");
+                AddStoredCrop(shape);
+            });
+            TestAssert.Equal(1, croppedImage.Images.Count);
+            TestAssert.True(croppedShape.Content != control.Content, "The child crop must change how the raster image is sampled.");
+            TestAssert.Equal(croppedShape.Content, croppedImage.Content);
+            TestAssert.True(croppedShapeDiagnostics.SequenceEqual(croppedImageDiagnostics),
+                "The crop and image titles belong to the same stored picture path.");
+
+            foreach (Action<XElement> exclude in new Action<XElement>[]
+            {
+                owner => owner.SetAttributeValue("src", "https://example.invalid/replacement.png"),
+                owner => owner.SetAttributeValue("gamma", "0.5"),
+                owner => owner.SetAttributeValue("cropright", "32768f"),
+                owner => owner.SetAttributeValue(o + "spt", "76"),
+                owner => owner.SetAttributeValue("style", owner.Attribute("style")!.Value + ";rotation:15"),
+                owner => owner.Elements().Single().SetAttributeValue(r + "id", "rStyles"),
+                owner => owner.ReplaceWith(new XElement(v + "group", new XElement(owner))),
+            })
+            {
+                var (fallback, diagnostics) = Render(shape =>
+                {
+                    shape.Name = v + "image";
+                    exclude(shape);
+                });
+                TestAssert.Equal(0, fallback.Images.Count);
+                TestAssert.Equal(1, diagnostics.Count(diagnostic => diagnostic.Id == warning));
+                TestAssert.Contains("Following prose.", DocxPageFootnoteNumberingTests.DecodeText(fallback));
+            }
+
+            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(Action<XElement>? edit)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var source = ReadMutation(fixture, mode, false, false, (xml, _, _) =>
+                    edit?.Invoke(xml.Descendants(v + "shape").Single()), diagnosticSink: diagnostics.Add);
+                var page = renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single();
+                return (page, diagnostics);
+            }
+        }
+
+        void AddStoredCrop(XElement owner)
+        {
+            var data = owner.Elements().Single();
+            data.SetAttributeValue("cropright", "16384f");
+            data.SetAttributeValue(o + "title", "Public cropped raster");
+        }
+    }
+
     public static void DocxHiddenEndCellMarkKeepsFollowingProseOnTheSamePage()
     {
         const string following = "Following prose.";
