@@ -226,6 +226,7 @@
     "DocxParagraphLayoutDoesNotBreakAtNoBreakHyphen",
     "DocxEmergencyWrappingBreaksOrdinaryWordsWithoutChangingProtectedSpans",
     "DocxParagraphLayoutWordWrapOffBreaksOverwideLatinTokens",
+    "DocxHangulWrapUsesTheFittingSyllablesAcrossRuns",
     "DocxLayoutStageResolvesStaticHeaderFloatingTextBoxNumPagesFieldFromPageCount",
     "DocxLayoutStageOwnsStaticHeaderInlineImages",
     "DocxInlineCompositionWordWrappingSharesBreakRulesAcrossRunSplits",
@@ -1272,6 +1273,7 @@
     "PptxNumberingContinuesEqualSettingsAndRestartsChangedSettings"
   ],
   "docx-list-number-formats-portable": [
+    "DocxPortableProseFallbackKeepsHollowListBullets",
     "DocxListFormatsResolveReferencedLevelsAndConcreteOverrides",
     "DocxListFormatTransitionsKeepStartsAndCounterRestarts",
     "DocxListLegalNumberingOwnsAllReferencedFormats",
