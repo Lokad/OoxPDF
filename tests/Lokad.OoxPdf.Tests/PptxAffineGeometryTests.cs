@@ -86,6 +86,48 @@ internal static class PptxAffineGeometryTests
         AssertFrame(new PdfRectangle(621, 146, 30, 394), compound.Annotations.Single());
     }
 
+    public static void PptxHalfTurnGroupWrapperPreservesLeafPaintAndLink()
+    {
+        const int frameWidth = 240;
+        const int frameHeight = 300;
+        string leaf = AffineLinkRectangle(90, false, 90, 85, 120, 30);
+        string sibling = AffineLinkRectangle(0, false, 60, 220, 80, 30,
+            id: 4, color: "00FF00", linked: false);
+
+        // Reflect the authored leaf boxes and add a local half-turn. The inner
+        // group reverses that edit in the same child frame, before outer scaling.
+        string reversedLeaf = AffineLinkRectangle(270, false, frameWidth - 90 - 120, frameHeight - 85 - 30, 120, 30);
+        string reversedSibling = AffineLinkRectangle(180, false, frameWidth - 60 - 80, frameHeight - 220 - 30, 80, 30,
+            id: 4, color: "00FF00", linked: false);
+
+        foreach (int outerTurn in new[] { 0, 90 })
+        {
+            PdfPage direct = RenderLinkPage(ScaleAffineLinkChildren(leaf + sibling, angle: outerTurn));
+            TestAssert.Contains("1 0 0 rg", direct.Content);
+            TestAssert.Contains("0 1 0 rg", direct.Content);
+            if (outerTurn == 0)
+                AssertFrame(new PdfRectangle(306, 326, 60, 120), direct.Annotations.Single());
+
+            foreach (int halfTurn in new[] { 180, -180 })
+            {
+                string wrapper = ScaleAffineLinkChildren(reversedLeaf + reversedSibling, id: 5,
+                    offsetX: 0, offsetY: 0, outputWidth: frameWidth, angle: halfTurn);
+                PdfPage nested = RenderLinkPage(ScaleAffineLinkChildren(wrapper, angle: outerTurn));
+                TestAssert.Equal(direct.Content, nested.Content);
+                TestAssert.Equal(direct.Annotations.Single(), nested.Annotations.Single());
+            }
+        }
+
+        // A quarter-turn of the same inner frame retains the legacy mapped
+        // geometry until its separate leaf-axis rule is established.
+        string quarterWrapper = ScaleAffineLinkChildren(leaf, id: 5, offsetX: 0, offsetY: 0,
+            outputWidth: frameWidth, angle: 90);
+        PdfPage quarter = RenderLinkPage(ScaleAffineLinkChildren(quarterWrapper));
+        PdfPage existingQuarter = RenderLinkPage(AffineLinkRectangle(180, false, 206, 249, 240, 30));
+        TestAssert.Equal(existingQuarter.Content, quarter.Content);
+        TestAssert.Equal(existingQuarter.Annotations.Single(), quarter.Annotations.Single());
+    }
+
     public static void PptxDirectGroupShapePaintAndLinkFollowAngleBandBoundaries()
     {
         foreach (var (angle, swap) in new (double, bool)[]
