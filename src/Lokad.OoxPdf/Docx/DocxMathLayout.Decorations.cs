@@ -7,16 +7,15 @@ namespace Lokad.OoxPdf.Docx;
 
 internal static partial class DocxMathLayout
 {
-    private static DocxMathDecoration? GetDecoration(DocxEquation equation) =>
-        GetSupportedDecoration(GetSingleSupportedChild(equation), equation.Display);
+    private static DocxMathDecoration? GetDecoration(DocxEquation equation, CancellationToken token) =>
+        GetSupportedDecoration(GetSingleSupportedChild(equation), equation.Display, token);
 
-    private static DocxMathDecoration? GetSupportedDecoration(DocxMathNode? node, bool display)
+    private static DocxMathDecoration? GetSupportedDecoration(DocxMathNode? node, bool display, CancellationToken token)
     {
         if (!display || node is not DocxMathDecoration { HasUnsupportedProperties: false } decoration ||
             decoration.ControlText is { } control && !DocxMathRowLayout.HasSupportedTextFormatting(control, allowBold: false)) return null;
         if (decoration.Kind != DocxMathDecorationKind.Accent) return decoration;
-        // These are supported combining marks above a single authored atom.
-        // A wide accent needs its own horizontal variant or assembly.
+        if (UsesWideMathAccent(decoration, token)) return decoration;
         return decoration.Mark is (0x0307 or 0x0308 or 0x20DB or 0x0302 or 0x030C or 0x0303 or
             0x0306 or 0x0301 or 0x0300 or 0x0305 or 0x033F or 0x20D7) &&
             GetSingleSupportedChild(decoration.Base) is DocxMathRun run &&
@@ -24,10 +23,27 @@ internal static partial class DocxMathLayout
             Rune.IsLetterOrDigit(basis) ? decoration : null;
     }
 
+    internal static bool UsesWideMathAccent(DocxMathDecoration decoration, CancellationToken token)
+    {
+        if (decoration.Mark is not (0x0302 or 0x20D7)) return false;
+        int visible = 0;
+        foreach (var (node, bookmark) in DocxMathRowLayout.EnumerateItems(decoration.Base, token))
+        {
+            if (bookmark is not null) continue;
+            if (node is not DocxMathRun run) return false;
+            foreach (Rune rune in run.Text.Text.EnumerateRunes())
+            {
+                token.ThrowIfCancellationRequested();
+                if (!Rune.IsWhiteSpace(rune) && ++visible == 2) return true;
+            }
+        }
+        return false;
+    }
+
     private static bool TryMeasureDecoration(DocxEquation equation, DocxMathDecoration decoration,
         Func<DocxMathRun, PdfFontResource?> resolveFont, CancellationToken token,
         out DocxMathBox? box, out string? fallback, Func<IDocxMathControl, PdfFontResource?>? resolveControlFont,
-        Func<IDocxMathControl, OpenTypeFont?>? resolveControlMetrics, int startingLevel)
+        Func<IDocxMathControl, OpenTypeFont?>? resolveControlMetrics, int startingLevel, IMemoryReservation? assemblyStorage)
     {
         box = null;
         fallback = "UnsupportedMathDecorationSource";
@@ -64,6 +80,10 @@ internal static partial class DocxMathLayout
             fallback = null;
             return true;
         }
+
+        if (UsesWideMathAccent(decoration, token))
+            return resource is not null && TryMeasureHorizontalMark(decoration, basis, resource, mark, size, aboveOperand: true,
+                token, out box, out fallback, assemblyStorage, allowLargestFixed: mark == 0x0302);
 
         ushort glyph = font.MapCodePoint(mark);
         if (resource is null || basis.Glyphs is not [var baseGlyph] ||

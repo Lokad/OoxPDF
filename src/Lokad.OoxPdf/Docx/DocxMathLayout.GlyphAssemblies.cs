@@ -16,7 +16,7 @@ internal static partial class DocxMathLayout
 
     private static bool TryMeasureMathGlyphShape(PdfFontResource resource, int point, double target, double glyphScale,
         bool horizontal, bool nearest, CancellationToken token, [NotNullWhen(true)] out MathGlyphShape? shape,
-        IMemoryReservation? assemblyStorage)
+        IMemoryReservation? assemblyStorage, bool allowLargestFixed = false)
     {
         shape = null;
         var font = resource.Font.Font;
@@ -36,8 +36,10 @@ internal static partial class DocxMathLayout
         {
             bool assembled = horizontal ? font.TryGetMathHorizontalAssembly(canonical, token, out var assembly) :
                 font.TryGetMathVerticalAssembly(canonical, token, out assembly);
-            if (!assembled || assembly is null ||
-                !DocxMathGlyphAssembly.TryArrange(assembly, target, token, out var arranged, out double constructionAdvance,
+            if (!assembled || assembly is null)
+                return allowLargestFixed && font.TryGetLargestMathHorizontalVariant(canonical, token, out var largest) &&
+                    TryMeasureFixedGlyphShape(resource, largest.Glyph, largest.Advance, point, out shape);
+            if (!DocxMathGlyphAssembly.TryArrange(assembly, target, token, out var arranged, out double constructionAdvance,
                     assemblyStorage) || arranged is null) return false;
             var parts = new DocxMathGlyphPartPlacement[arranged.Count];
             double xMin = double.PositiveInfinity, yMin = double.PositiveInfinity,

@@ -9,6 +9,63 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxNativeMathTests
 {
+    public static void DocxNativeWideArrowsHatAndVectorKeepOneLogicalMarkAndOwnedBar()
+    {
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true),
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        foreach (bool unknownWideMark in new[] { false, true })
+        {
+            var source = DocxInlineCompositionTests.ReadMutation("docx-omml-fraction-after", OoxPdfDocxMarkupMode.Final, false, false,
+                (xml, w, m) =>
+                {
+                    XElement Run(string text) => new(m + "r", new XElement(w + "rPr",
+                        new XElement(w + "sz", new XAttribute(w + "val", "24"))), new XElement(m + "t", text));
+                    XElement Value(string property, string value) => new(m + property, new XAttribute(m + "val", value));
+                    XElement Mark(string type, string operand, params XElement[] properties) =>
+                        new(m + type, new XElement(m + (type + "Pr"), properties), new XElement(m + "e", Run(operand)));
+                    var row = new[]
+                    {
+                        Mark("groupChr", "x+y+z+w", Value("chr", "→"), Value("pos", "top"), Value("vertJc", "bot")),
+                        Mark("groupChr", "x+y+z+w", Value("chr", "←"), Value("pos", "bot"), Value("vertJc", "top")),
+                        Mark("acc", "x+y+z", Value("chr", unknownWideMark ? "\u0303" : "\u0302")),
+                        Mark("bar", "x+y+z", Value("pos", "top")),
+                        Mark("acc", "AB+BC", Value("chr", "\u20D7")),
+                    };
+                    xml.Descendants(m + "oMath").Single().ReplaceNodes(row.SelectMany(g => new[] { g, Run(" ") }));
+                });
+            var equation = source.Paragraphs.SelectMany(p => p.Equations).Single();
+            TestAssert.Equal(!unknownWideMark, DocxMathLayout.TryGetRuns(equation, default, out _));
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var page = renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single();
+            if (unknownWideMark)
+            {
+                TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_UNSUPPORTED_EQUATION") &&
+                    page.Fonts.All(f => !f.ResourceName.StartsWith("Eq", StringComparison.Ordinal)),
+                    "The unqualified wide tilde keeps the complete equation fallback.");
+                continue;
+            }
+            TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_APPROXIMATED_EQUATION") &&
+                diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_EQUATION"), "The complete mixed row paints.");
+            var paintedHat = new List<ushort>();
+            var logical = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false, honorActualText: true,
+                fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal), glyphPaint: glyph =>
+                {
+                    if (glyph.Unicode == 0x0302) paintedHat.Add(glyph.Cid);
+                    return 0d;
+                }).ToArray();
+            TestAssert.Equal("x+y+z+w→x+y+z+w←x+y+z\u0302x+y+zAB+BC\u20D7",
+                string.Concat(logical.Select(g => g.Text).Where(text => !string.IsNullOrWhiteSpace(text)))
+                    .Normalize(NormalizationForm.FormKD));
+            foreach (char mark in "→←\u20D7")
+                TestAssert.Equal(1, System.Text.RegularExpressions.Regex.Matches(page.Content, $"/ActualText <FEFF{(int)mark:X4}>").Count);
+            var font = page.Fonts.Single(f => f.ResourceName.StartsWith("Eq", StringComparison.Ordinal)).Font;
+            TestAssert.True(font.Font.TryGetLargestMathHorizontalVariant(font.Font.MapCodePoint(0x0302), default, out var largest) &&
+                font.TryGetEncodedCid(largest.Glyph, 0x0302, out ushort cid) && paintedHat.SequenceEqual([cid]),
+                "The widest validated fixed hat owns its own emitted Unicode and only one painted glyph.");
+            TestAssert.Equal(1, System.Text.RegularExpressions.Regex.Matches(page.Content, @" re f").Count);
+        }
+    }
+
     public static void DocxNativeHorizontalGroupCharactersKeepLiteralInkAndOneLogicalMark()
     {
         var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true),

@@ -257,8 +257,8 @@ internal static partial class DocxMathParser
             rune.Utf16SequenceLength == value.Length ? rune.Value : null;
         string? position = PropertyValue(owner, "pos"), alignment = PropertyValue(owner, "vertJc");
         bool above = position == "top";
-        valid &= above ? alignment == "bot" && mark is 0x23DC or 0x23DE :
-            position == "bot" && alignment == "top" && mark is 0x23DD or 0x23DF;
+        valid &= above ? alignment == "bot" && mark is 0x23DC or 0x23DE or 0x2192 :
+            position == "bot" && alignment == "top" && mark is 0x23DD or 0x23DF or 0x2190;
         var control = owner?.Element(MathNamespace + "ctrlPr");
         DocxTextRun? text = control is null ? null : readRun(control, string.Empty);
         return new(basis, mark, above)

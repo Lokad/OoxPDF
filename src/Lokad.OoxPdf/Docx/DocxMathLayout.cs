@@ -132,7 +132,7 @@ internal static partial class DocxMathLayout
             { runs = []; return false; }
             controlOwner = limit;
         }
-        else if (GetDecoration(equation) is { } decoration)
+        else if (GetDecoration(equation, token) is { } decoration)
         {
             if (startingLevel != 0 || !AddRow(decoration.Base, 0, false)) { runs = []; return false; }
             controlOwner = decoration;
@@ -341,9 +341,9 @@ internal static partial class DocxMathLayout
         if (GetLimit(equation) is { } limit)
             return TryMeasureLimit(equation, limit, resolveFont, token, out box, out fallback, resolveControlFont,
                 resolveControlMetrics, startingLevel);
-        if (GetDecoration(equation) is { } decoration)
+        if (GetDecoration(equation, token) is { } decoration)
             return TryMeasureDecoration(equation, decoration, resolveFont, token, out box, out fallback,
-                resolveControlFont, resolveControlMetrics, startingLevel);
+                resolveControlFont, resolveControlMetrics, startingLevel, assemblyStorage);
         if (GetGroupCharacter(equation) is { } groupCharacter)
             return TryMeasureGroupCharacter(equation, groupCharacter, resolveFont, token, out box, out fallback,
                 resolveControlFont, assemblyStorage, startingLevel);

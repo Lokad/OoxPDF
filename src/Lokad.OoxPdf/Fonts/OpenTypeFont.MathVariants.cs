@@ -20,8 +20,11 @@ internal sealed partial class OpenTypeFont
     public bool TryGetMathHorizontalVariant(ushort glyph, double minimumWidth, CancellationToken token,
         out OpenTypeMathGlyphVariant variant) => TrySelectMathVariant(glyph, minimumWidth, token, horizontal: true, nearest: false, out variant);
 
+    public bool TryGetLargestMathHorizontalVariant(ushort glyph, CancellationToken token, out OpenTypeMathGlyphVariant variant) =>
+        TrySelectMathVariant(glyph, ushort.MaxValue, token, horizontal: true, nearest: true, out variant, allowInadequate: true);
+
     private bool TrySelectMathVariant(ushort glyph, double target, CancellationToken token,
-        bool horizontal, bool nearest, out OpenTypeMathGlyphVariant variant)
+        bool horizontal, bool nearest, out OpenTypeMathGlyphVariant variant, bool allowInadequate = false)
     {
         variant = default;
         token.ThrowIfCancellationRequested();
@@ -45,7 +48,7 @@ internal sealed partial class OpenTypeFont
         }
         // A nearer smaller shape is useful for delimiter fitting, but a target
         // beyond every ready-made variant still needs an assembly.
-        if (found && adequate) { variant = selected; return true; }
+        if (found && (adequate || allowInadequate)) { variant = selected; return true; }
         return false;
     }
 

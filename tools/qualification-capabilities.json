@@ -12691,6 +12691,7 @@
     "DocxNativeAuthoredRoot"
   ],
   "docx-explicit-math-controls": [
+    "=DocxNativeWideArrowsHatAndVectorKeepOneLogicalMarkAndOwnedBar",
     "=DocxNativeHorizontalGroupCharactersKeepLiteralInkAndOneLogicalMark",
     "=DocxNativeDirectAccentsAndBarsKeepBaseStyleAndMarkMeaning",
     "=DocxNativeLiteralLimitsKeepCompleteFunctionRowAndOwnedTiers",

@@ -432,9 +432,11 @@ internal sealed partial class DocxRenderer
                                 face = (controlGroup.Glyphs, new Dictionary<ushort, int>(), new Dictionary<ushort, int>(), []);
                                 controlFaces.Add(controlFont, face);
                             }
+                            bool horizontal = control is DocxMathGroupCharacter ||
+                                control is DocxMathDecoration decoration && DocxMathLayout.UsesWideMathAccent(decoration, token);
                             foreach (int point in controlPoints)
                             {
-                                if (control is DocxMathDecoration or DocxMathDelimiter { GrowValue: false })
+                                if (!horizontal && control is (DocxMathDecoration or DocxMathDelimiter { GrowValue: false }))
                                 {
                                     ushort canonical = controlFont.MapCodePoint(point);
                                     if (canonical == 0) return false;
@@ -444,7 +446,6 @@ internal sealed partial class DocxRenderer
                                     // A later growing control adds its own variants.
                                     continue;
                                 }
-                                bool horizontal = control is DocxMathGroupCharacter;
                                 if (face.Characters.Contains((point, horizontal))) continue;
                                 ushort glyph = controlFont.MapCodePoint(point);
                                 double extent = 0d;
