@@ -20,7 +20,7 @@ internal static class DocxSectionNavigationTests
         {
             DocxLayout shared = Layout(mode, height: 8000);
             DocxLayoutPage page = shared.Pages.Single();
-            var band = TestAssert.NotNull(page.ContinuousColumnBand);
+            var band = page.ContinuousColumnBands.Single();
             TestAssert.Equal(1, page.ColumnFrames.Count);
             TestAssert.Equal(2, band.Columns.Count);
             TestAssert.Equal("oddPage", page.SectionProperties.BreakTypeValue);
@@ -35,12 +35,12 @@ internal static class DocxSectionNavigationTests
             // Neither empty column may consume a new 12pt line below the margin.
             DocxLayout shallow = Layout(mode, height: 1300);
             TestAssert.Equal(2, shallow.Pages.Count);
-            TestAssert.True(shallow.Pages[0].ContinuousColumnBand is null, "An empty provisional band must not replace the physical page's source geometry.");
+            TestAssert.Equal(0, shallow.Pages[0].ContinuousColumnBands.Count);
             TestAssert.True(!shallow.Pages[0].Items.OfType<DocxTextLineLayout>().Any(line =>
                 line.Text.Contains("Left line", StringComparison.Ordinal) || line.Text.Contains("Right line", StringComparison.Ordinal)),
                 "The empty shallow band advances to a full-height physical page.");
             var fresh = shallow.Pages[1];
-            TestAssert.True(fresh.ContinuousColumnBand is null, "A new page only uses the current section's full-height columns.");
+            TestAssert.Equal(0, fresh.ContinuousColumnBands.Count);
             TestAssert.Equal(Find(fresh, "Left line").BaselineY, Find(fresh, "Right line").BaselineY);
 
             DocxLayout parity = Layout(mode, height: 8000, incomingType: "oddPage");
@@ -49,12 +49,12 @@ internal static class DocxSectionNavigationTests
             Find(parity.Pages[2], "Right line");
             DocxLayout formatted = Layout(mode, height: 8000, format: "upperRoman");
             TestAssert.Equal(2, formatted.Pages.Count);
-            TestAssert.True(formatted.Pages[0].ContinuousColumnBand is null, "Distinct display formats retain the separate-page fallback.");
+            TestAssert.Equal(0, formatted.Pages[0].ContinuousColumnBands.Count);
             Find(formatted.Pages[1], "Left line");
 
             DocxLayout automatic = Layout(mode, height: 8000, columnCount: 3);
             TestAssert.Equal(2, automatic.Pages.Count);
-            TestAssert.True(automatic.Pages[0].ContinuousColumnBand is null, "One break does not assign all three columns.");
+            TestAssert.Equal(0, automatic.Pages[0].ContinuousColumnBands.Count);
             Find(automatic.Pages[1], "Right line");
         }
 
@@ -87,6 +87,92 @@ internal static class DocxSectionNavigationTests
                     Line("Left line"), Line("Right line", breakBefore: true), Section(incomingType, columns: true)))
                     .ToString(SaveOptions.DisableFormatting),
             });
+            return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(DocxTests.ReadDocx(input, mode), new DocxTests.FamilyWidthTextMeasurer(), default);
+        }
+    }
+
+    public static void DocxBalancedContinuousColumnsResumeAfterBothOwners()
+    {
+        foreach (var mode in Modes)
+        {
+            var balanced = Layout(mode, 8000);
+            DocxLayoutPage page = balanced.Pages.Single();
+            var band = page.ContinuousColumnBands.Single();
+            TestAssert.Equal(1, page.ColumnFrames.Count);
+            var lines = page.Items.OfType<DocxTextLineLayout>().ToDictionary(line => line.Text.TrimEnd());
+            double left = page.ColumnFrames[0].X;
+            double right = band.Columns[1].X;
+            TestAssert.Equal(left, lines["Earlier"].X);
+            TestAssert.Equal(left, lines["Left one"].X);
+            TestAssert.Equal(left, lines["Left two"].X);
+            TestAssert.Equal(right, lines["Right one"].X);
+            TestAssert.Equal(right, lines["Right two"].X);
+            TestAssert.Equal(right, lines["Right three"].X);
+            TestAssert.Equal(left, lines["Later"].X);
+            TestAssert.Equal(48d, lines["Earlier"].BaselineY - lines["Left one"].BaselineY);
+            TestAssert.Equal(12d, lines["Right one"].BaselineY - lines["Left one"].BaselineY);
+            TestAssert.Equal(lines["Left two"].BaselineY, lines["Right three"].BaselineY);
+            TestAssert.Equal(24d, lines["Left two"].BaselineY - lines["Later"].BaselineY);
+            TestAssert.True(band.Contains(lines["Right three"].SourceBlockIndex), "The last column line keeps its source band.");
+            TestAssert.True(!band.Contains(lines["Later"].SourceBlockIndex), "The resumed body is outside the column band's source range.");
+            var pageSnapshot = DocxLayoutSnapshot.FromLayout(balanced).Pages.Single();
+            TestAssert.Equal(1, pageSnapshot.Items.Single(item => item.SourceBlockIndex == lines["Right three"].SourceBlockIndex).ColumnIndex);
+            TestAssert.Equal(0, pageSnapshot.Items.Single(item => item.SourceBlockIndex == lines["Later"].SourceBlockIndex).ColumnIndex);
+
+            var trailingSpace = Layout(mode, 8000, closingAfter: 120).Pages.Single().Items
+                .OfType<DocxTextLineLayout>().ToDictionary(line => line.Text.TrimEnd());
+            TestAssert.Equal(right, trailingSpace["Right three"].X);
+            TestAssert.Equal(30d, trailingSpace["Right three"].BaselineY - trailingSpace["Later"].BaselineY);
+
+            var deeperLeft = Layout(mode, 8000, openingBefore: 360).Pages.Single().Items
+                .OfType<DocxTextLineLayout>().ToDictionary(line => line.Text.TrimEnd());
+            TestAssert.Equal(6d, deeperLeft["Right three"].BaselineY - deeperLeft["Left two"].BaselineY);
+            TestAssert.Equal(24d, deeperLeft["Left two"].BaselineY - deeperLeft["Later"].BaselineY);
+
+            var noBalance = Layout(mode, 8000, noColumnBalance: true);
+            TestAssert.Equal(2, noBalance.Pages.Count);
+            TestAssert.True(noBalance.Pages.All(p => p.ContinuousColumnBands.Count == 0), "The compatibility setting disables balancing.");
+
+            var shortPage = Layout(mode, 1350);
+            TestAssert.True(shortPage.Pages.Count > 1, "A band that cannot fit uses page overflow.");
+            TestAssert.Equal(0, shortPage.Pages[0].ContinuousColumnBands.Count);
+            TestAssert.True(shortPage.Pages.SelectMany(p => p.Items).OfType<DocxTextLineLayout>().Any(line =>
+                line.Text.TrimEnd() == "Later"), "The following section retains its text after overflow.");
+        }
+
+        static DocxLayout Layout(OoxPdfDocxMarkupMode mode, int height, bool noColumnBalance = false,
+            int closingAfter = 0, int openingBefore = 240)
+        {
+            static XElement Node(string name, params (string Name, object Value)[] attributes) =>
+                new(W + name, attributes.Select(attribute => new XAttribute(W + attribute.Name, attribute.Value)));
+
+            XElement Section(bool continuous, bool twoColumns = false) => new(W + "sectPr",
+                continuous ? Node("type", ("val", "continuous")) : null,
+                Node("pgSz", ("w", 12240), ("h", height)),
+                Node("pgMar", ("top", 240), ("bottom", 240), ("left", 720), ("right", 720)),
+                twoColumns ? Node("cols", ("num", 2), ("space", 360)) : null);
+            XElement Paragraph(string text, int before = 0, int after = 0, XElement? section = null) => new(W + "p",
+                new XElement(W + "pPr", Node("spacing", ("before", before), ("after", after), ("line", 240), ("lineRule", "exact")), section),
+                new XElement(W + "r", new XElement(W + "t", text)));
+            var parts = new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/_rels/document.xml.rels"] = """
+                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                      <Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                    </Relationships>
+                    """,
+                ["word/settings.xml"] = new XElement(W + "settings", new XElement(W + "compat",
+                    Node("noColumnBalance", ("val", noColumnBalance ? 1 : 0)))).ToString(SaveOptions.DisableFormatting),
+                ["word/document.xml"] = new XElement(W + "document", new XElement(W + "body",
+                    Paragraph("Earlier", after: 480, section: Section(false)), Paragraph("Left one", before: openingBefore),
+                    Paragraph("Left two"), Paragraph("Right one"), Paragraph("Right two"),
+                    Paragraph("Right three", after: closingAfter, section: Section(true, twoColumns: true)), Paragraph("Later", before: 240),
+                    Section(true))).ToString(SaveOptions.DisableFormatting),
+            };
+            using var input = TestFixtures.CreateZipPackage(parts);
             return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
                 .Create(DocxTests.ReadDocx(input, mode), new DocxTests.FamilyWidthTextMeasurer(), default);
         }

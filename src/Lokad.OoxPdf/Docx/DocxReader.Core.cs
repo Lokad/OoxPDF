@@ -280,6 +280,7 @@ internal sealed partial class DocxReader
             CompatibilityMode = ReadNonNegativeIntAttribute(compatibilityMode, WordprocessingNamespace + "val"),
             AllowSameStyleTableSpacing = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "allowSpaceOfSameStyleInTable")) == true,
             SuppressHangingIndentTab = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "noTabHangInd")) == true,
+            NoColumnBalance = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "noColumnBalance")) == true,
             GutterAtTop = ReadOnOff(root.Element(WordprocessingNamespace + "gutterAtTop")) == true &&
                 hasMirroredMargins != true &&
                 ReadOnOff(root.Element(WordprocessingNamespace + "bookFoldPrinting")) != true &&

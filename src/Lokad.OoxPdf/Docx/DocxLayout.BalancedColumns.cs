@@ -1,0 +1,99 @@
+namespace Lokad.OoxPdf.Docx;
+
+internal sealed partial class DocxLayoutEngine
+{
+    private sealed record DocxBalancedColumnPlan(int EndBlockIndex, int RightStartBlockIndex, int RightStartLineIndex,
+        IReadOnlyDictionary<int, DocxWrappedTextLine[]> ParagraphLines);
+
+    private static bool IsPlainColumnParagraph(DocxBodyElement element) =>
+        element is DocxParagraphElement
+        {
+            Revisions.Count: 0,
+            Paragraph: { PageBreakBefore: false, HasStyleSeparator: false, InlineReferences.Count: 0, CommentRanges.Count: 0,
+                KeepRules: { KeepLines: not true, KeepNext: not true }, Images.Count: 0, InlineTextBoxes.Count: 0,
+                Equations.Count: 0, FieldReferences.Count: 0, ListLabel: null, HasDeletedParagraphMark: false } paragraph
+        } && paragraph.DeletedText.Length == 0 &&
+        DocxInlineContent.HasOnlyNonRenderingRevisionMetadata(paragraph, paragraph.Revisions) &&
+        !DocxInlineContent.HasContentRevisionRanges(paragraph) &&
+        paragraph.Runs.All(run => run.Revision is null && run.Revisions.Count == 0);
+
+    private static DocxWrappedTextLine[] WrapBodyParagraph(
+        DocxParagraph paragraph, IReadOnlyList<DocxTextSpan> spans, double firstWidth, double continuationWidth,
+        double fontSize, IDocxTextMeasurer textMeasurer, IReadOnlyList<DocxTabStop> tabs, double defaultTab,
+        DocxPageNumber pageNumber, CancellationToken token, IReadOnlyList<DocxTabStop>? firstLineTabs,
+        double scale, int sourceStartOffset, bool justifySpaces, bool unobstructed)
+    {
+        return WrapTextLines(spans, firstWidth, continuationWidth, fontSize, textMeasurer, tabs, defaultTab,
+            ShouldAllowCharacterLevelWordWrap(paragraph), pageNumber, token,
+            inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, spans, scale),
+            sourceStartOffset: sourceStartOffset, sourceParagraph: paragraph, firstLineTabStops: firstLineTabs,
+            allowJustifiedSpaceCompression: justifySpaces, wrapDefaultTabsAtEdge: unobstructed).ToArray();
+    }
+
+    private static DocxBalancedColumnPlan? MeasureBalancedColumnPlan(IReadOnlyList<DocxBodyElement> elements,
+        int start, int end, double width, double availableDepth, IDocxTextMeasurer measurer, double defaultTabStop,
+        DocxPageNumber page, bool justifySpaces, CancellationToken token)
+    {
+        if (!(availableDepth > 0d)) return null;
+        var paragraphs = new Dictionary<int, DocxWrappedTextLine[]>();
+        var cuts = new List<(int Block, int Line, double LeftDepth, double RightSpacingAdjustment, double LeftAfter)>();
+        double depth = 0d;
+        double lineDepth = 0d;
+        double after = 0d;
+        DocxParagraph? previous = null;
+        for (int index = start; index < end; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!IsPlainColumnParagraph(elements[index]) || elements[index] is not DocxParagraphElement element)
+                return null;
+            var paragraph = element.Paragraph;
+            if (DocxMathParagraphPolicy.NeedsOrderedInlineLayout(paragraph, null)) return null;
+            var spacing = ResolveParagraphSpacingProfile(previous, paragraph, after, 1d);
+            var rightSpacing = ResolveParagraphSpacingProfile(null, paragraph, 0d, 1d);
+            double size = GetParagraphFontSize(paragraph);
+            double left = GetParagraphFirstLineTextStartOffset(paragraph, size, measurer, 1d, defaultTabStop);
+            double continuation = GetParagraphTextStartOffset(paragraph, 1d);
+            double right = GetParagraphRightInset(paragraph, 1d);
+            var tabs = paragraph.EffectiveProperties.TabStops;
+            var lines = WrapBodyParagraph(paragraph, CreateTextSpans(paragraph.Runs, page, null),
+                Math.Max(1d, width - left - right), Math.Max(1d, width - continuation - right),
+                size, measurer, tabs, defaultTabStop, page, token, ResolveFirstLineHangingTabStops(paragraph, tabs, 1d),
+                1d, 0, justifySpaces, unobstructed: true);
+            if (lines.Length == 0) return null;
+            paragraphs.Add(index, lines);
+            if (index != start) cuts.Add((index, 0, depth, rightSpacing.AppliedBeforeSpacing - spacing.AppliedBeforeSpacing, after));
+            depth += spacing.AppliedBeforeSpacing;
+            var profile = ResolveLineHeightProfile(paragraph, size, measurer);
+            bool useLineMetrics = UsesBodyTextLineMetrics(paragraph, profile, measurer);
+            for (int line = 0; line < lines.Length; line++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (line != 0 && !DocxParagraphFragmentPolicy.HasOneLineHead(paragraph, lines.Length, line) &&
+                    !DocxParagraphFragmentPolicy.HasOneLineTail(paragraph, lines.Length, line))
+                    cuts.Add((index, line, depth, 0d, 0d));
+                double advance = ResolveWrappedBodyLineProfile(paragraph, profile, size, lines[line], measurer, useLineMetrics).Profile.LineHeight;
+                if (!double.IsFinite(advance) || advance <= 0d) return null;
+                depth += advance;
+                lineDepth += advance;
+                // Regardless of a column owner's leading/trailing spacing,
+                // the line boxes alone must fit the two available frames.
+                if (lineDepth > 2d * availableDepth) return null;
+            }
+            previous = paragraph;
+            after = spacing.ParagraphAfterSpacing;
+        }
+
+        (int Block, int Line)? chosen = null;
+        double lowestDepth = availableDepth;
+        foreach (var cut in cuts)
+        {
+            token.ThrowIfCancellationRequested();
+            double occupied = Math.Max(cut.LeftDepth + cut.LeftAfter, depth - cut.LeftDepth + cut.RightSpacingAdjustment + after);
+            if (!double.IsFinite(occupied) || occupied > lowestDepth) continue;
+            // Fill the earlier column when two legal cuts need equal capacity.
+            lowestDepth = occupied;
+            chosen = (cut.Block, cut.Line);
+        }
+        return chosen is { } split ? new(end, split.Block, split.Line, paragraphs) : null;
+    }
+}

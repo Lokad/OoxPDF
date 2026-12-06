@@ -319,15 +319,12 @@ internal sealed partial record DocxLayoutSnapshot(
 
     private static DocxLayoutPageSnapshot ToSnapshot(DocxLayoutPage page)
     {
-        IReadOnlyList<DocxLayoutColumnFrameSnapshot> columnFrames = page.ColumnFrames.Select(frame => new DocxLayoutColumnFrameSnapshot(
-            frame.Index,
-            frame.X,
-            frame.Width,
-            frame.GutterAfterPoints)).ToArray();
-        var band = page.ContinuousColumnBand;
-        IReadOnlyList<DocxLayoutItemSnapshot> items = page.Items.Select(item => ToSnapshot(item,
-            band is not null && item.GetSourceBlockIndex() >= band.FirstSourceBlockIndex
-                ? band.Columns : page.ColumnFrames)).ToArray();
+        var columnFrames = ToColumnFrames(page.ColumnFrames);
+        var bands = page.ContinuousColumnBands;
+        IReadOnlyList<DocxLayoutItemSnapshot> items = bands.Count == 0
+            ? page.Items.Select(item => ToSnapshot(item, page.ColumnFrames)).ToArray()
+            : page.Items.Select(item => ToSnapshot(item,
+                bands.FirstOrDefault(band => band.Contains(item.GetSourceBlockIndex()))?.Columns ?? page.ColumnFrames)).ToArray();
         IReadOnlyList<DocxLayoutItemSnapshot> placedRelatedItems = page.PlacedRelatedStories
             .SelectMany(story => story.TextLines
                 .Cast<DocxLayoutItem>()
@@ -434,10 +431,13 @@ internal sealed partial record DocxLayoutSnapshot(
             items,
             tableRows)
         {
-            ContinuousColumnBand = band is null ? null : new(band.FirstSourceBlockIndex, band.Top,
-                band.Columns.Select(frame => new DocxLayoutColumnFrameSnapshot(
-                    frame.Index, frame.X, frame.Width, frame.GutterAfterPoints)).ToArray()),
+            ContinuousColumnBands = bands.Count == 0 ? null : bands.Select(band =>
+                new DocxBodyColumnBandSnapshot(band.FirstSourceBlockIndex, band.EndSourceBlockIndex, band.Top,
+                    ToColumnFrames(band.Columns))).ToArray(),
         };
+
+        static DocxLayoutColumnFrameSnapshot[] ToColumnFrames(IReadOnlyList<DocxLayoutColumnFrame> frames) =>
+            frames.Select(frame => new DocxLayoutColumnFrameSnapshot(frame.Index, frame.X, frame.Width, frame.GutterAfterPoints)).ToArray();
     }
 
     private static IReadOnlyList<DocxStaticStoryLayoutSnapshot> ToStaticStorySnapshots(

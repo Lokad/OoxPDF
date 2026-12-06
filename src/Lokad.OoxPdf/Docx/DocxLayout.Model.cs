@@ -25,7 +25,7 @@ internal sealed record DocxLayoutPage(
     IReadOnlyList<DocxPlacedRelatedStoryLayout> PlacedRelatedStories,
     IReadOnlyList<DocxLayoutItem> Items)
 {
-    internal DocxBodyColumnBand? ContinuousColumnBand { get; init; }
+    internal IReadOnlyList<DocxBodyColumnBand> ContinuousColumnBands { get; init; } = [];
     public bool HasFixedTopMargin { get; init; }
     public bool HasFixedBottomMargin { get; init; }
     // A physical wrap band consumes space after this source origin is measured.
@@ -56,7 +56,12 @@ internal sealed record DocxLayoutPage(
     public double? StaticFooterFrameTop { get; init; }
 }
 
-internal sealed record DocxBodyColumnBand(int FirstSourceBlockIndex, double Top, IReadOnlyList<DocxLayoutColumnFrame> Columns);
+internal sealed record DocxBodyColumnBand(int FirstSourceBlockIndex, double Top, IReadOnlyList<DocxLayoutColumnFrame> Columns,
+    int? EndSourceBlockIndex = null)
+{
+    public bool Contains(int? sourceBlockIndex) => sourceBlockIndex >= FirstSourceBlockIndex &&
+        (EndSourceBlockIndex is null || sourceBlockIndex < EndSourceBlockIndex);
+}
 
 // One positioned content item on a laid-out page, emitted in the order the
 // renderer draws it. Implementors (text line, inline image, table row fragment)

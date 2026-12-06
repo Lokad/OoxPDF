@@ -15,6 +15,7 @@ internal sealed record DocxDocumentSettings(
     internal bool PreservesSameStyleTableSpacing => AllowSameStyleTableSpacing && CompatibilityMode is 11 or 12 or 14;
     public int? CompatibilityMode { get; init; }
     public bool SuppressHangingIndentTab { get; init; }
+    public bool NoColumnBalance { get; init; }
     public bool GutterAtTop { get; init; }
     public string? MathFontFamily { get; init; }
     public string? MathParagraphAlignmentValue { get; init; }
