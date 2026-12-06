@@ -594,6 +594,13 @@ internal sealed partial class DocxLayoutEngine
             if (sourceBlock is not null && paragraphWraps?.TryGetValue(drawing, out var boxWrap) == true &&
                 boxWrap.Page == anchorPageIndex && boxWrap.AnchorTop is { } anchorTop)
                 paragraphReference = sourceBlock with { VerticalTop = anchorTop };
+            if (paragraphReference is null && cellAnchor is null &&
+                sourceBlock is { AnchorTextLine: {
+                    AppliedBeforeSpacing: > 0d and double before, PendingAfterSpacing: 0d,
+                    ParagraphBeforeSpacing: double paragraphBefore, SourceParagraph: { } sourceParagraph } } bounds &&
+                bounds.FirstPageIndex == bounds.LastPageIndex && before == paragraphBefore &&
+                drawing.HasBodyParagraphOwner(document.BodyElements) && DocxPlainBodyFrame.HasPlainTextContent(sourceParagraph))
+                paragraphReference = ResolveBeforeSpacingDrawingReference(drawing, bounds, before, paragraphSpacingScale);
             DocxLayoutPage? anchorPage = anchorPageIndex is int index ? pages[index] : pages.FirstOrDefault();
             layouts[i] = CreateFloatingDrawingLayout(
                 drawing,
@@ -1023,6 +1030,7 @@ internal sealed partial class DocxLayoutEngine
                 continue;
             }
             DocxLayoutSourceBlockBounds? sourceBlock = null;
+            DocxLayoutSourceBlockBounds? paragraphReference = null;
             DocxStaticAnchorY? anchorY = null;
             PdfRectangle? cellClip = null;
             DocxTableCellLayout? directStaticCell = null;
@@ -1031,6 +1039,8 @@ internal sealed partial class DocxLayoutEngine
                 if (placedStory.DrawingAnchors is { } anchors && anchors.TryGetValue(owner, out var anchor))
                 {
                     sourceBlock = new(pageIndex, pageIndex, null, anchor.Top, anchor.Bottom);
+                    paragraphReference = ResolveBeforeSpacingDrawingReference(drawing, sourceBlock,
+                        anchor.OpeningBeforeSpacing, paragraphSpacingScale);
                     anchorY = placedStory.DrawingAnchorsUseDesignY ? DocxStaticAnchorY.Design : DocxStaticAnchorY.Text;
                 }
                 else if (placedStory.TableRows.Count > 0)
@@ -1087,10 +1097,26 @@ internal sealed partial class DocxLayoutEngine
                 cancellationToken: cancellationToken,
                 unscaledTextMeasurer: unscaledTextMeasurer,
                 mathEquations: mathEquations,
-                textFrame: textFrame, headerMarginFrame: headerMarginFrame,
+                textFrame: textFrame, paragraphReferenceBounds: paragraphReference, headerMarginFrame: headerMarginFrame,
                 directStaticCell: directStaticCell) with { StaticAnchorY = anchorY, StaticCellClip = cellClip };
             yield return drawing.IsPageHeaderWrapRectangle ? placement with { PlacedX = null, PlacedTop = null } : placement;
         }
+    }
+
+    private static DocxLayoutSourceBlockBounds? ResolveBeforeSpacingDrawingReference(DocxFloatingDrawing drawing,
+        DocxLayoutSourceBlockBounds source, double before, double paragraphSpacingScale)
+    {
+        if (!(before > 0d) || paragraphSpacingScale != 1d ||
+            drawing is not { WrapKind: DocxFloatingWrapKind.None, EffectiveVerticalRelativeFromValue: "paragraph",
+                VerticalOffsetFraction: null, IsLegacyParagraphFrame: false, Image: null, UsesTextBoxShapeAutoFit: false,
+                TextBoxBodyElements: [DocxParagraphElement { Paragraph: { } text }] } ||
+            !string.IsNullOrEmpty(drawing.EffectiveVerticalAlignValue) || ReadEmuPoints(drawing.VerticalOffsetValue) is null ||
+            !DocxPlainBodyFrame.HasPlainTextContent(text))
+            return null;
+
+        // Only the drawing reference includes the opening spacing. Text,
+        // wraps and reserves still consume the original measured paragraph.
+        return source with { VerticalTop = source.VerticalTop + before };
     }
 
     private static DocxPlacedDrawingAnchor AlignStaticCellPicture(DocxFloatingDrawing drawing, DocxPlacedDrawingAnchor anchor,

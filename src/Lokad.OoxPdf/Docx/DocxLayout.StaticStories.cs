@@ -799,8 +799,11 @@ internal sealed partial class DocxLayoutEngine
 
             void RecordDrawingAnchor()
             {
+                if (paragraph.DrawingOwners.Count == 0) return;
+                double before = isHeader && elementIndex == 0 && DocxPlainBodyFrame.HasPlainTextContent(paragraph)
+                    ? spacingProfile.AppliedBeforeSpacing : 0d;
                 foreach (var owner in paragraph.DrawingOwners)
-                    (drawingAnchors ??= new()).Add(owner, new(owner, paragraphTop, cursorY));
+                    (drawingAnchors ??= new()).Add(owner, new(owner, paragraphTop, cursorY) { OpeningBeforeSpacing = before });
             }
         }
 

@@ -433,6 +433,8 @@ internal sealed record DocxPlacedCellBookmarks(
 internal readonly record struct DocxPlacedDrawingAnchor(DocxParagraphDrawingOwner Owner, double Top, double Bottom,
     double? DrawingOnlyAlignmentOffset = null)
 {
+    public double OpeningBeforeSpacing { get; init; }
+
     public DocxPlacedDrawingAnchor TranslateY(double delta) => this with { Top = Top + delta, Bottom = Bottom + delta };
 
     public static IReadOnlyList<DocxPlacedDrawingAnchor> TranslateY(IReadOnlyList<DocxPlacedDrawingAnchor> anchors, double delta) =>

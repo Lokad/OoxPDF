@@ -7,6 +7,100 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxHeaderFooterTests
 {
+    public static void DocxParagraphRelativeNoWrapTextBoxUsesMeasuredBeforeSpacing()
+    {
+        const string owner = "Owner label", box = "Box label", body = "Body label";
+        const int before = 25, offset = 100;
+        foreach (bool header in new[] { false, true })
+        foreach (var (mode, geometry) in new[]
+        {
+            (OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout),
+            (OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
+        })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
+            PdfPage zero = Paint(0, "paragraph", offset);
+            PdfPage spaced = Paint(before, "paragraph", offset);
+            PdfPage pageReference = Paint(before, "page", (header ? 36 : 90) + offset);
+            AssertSamePaint(zero, spaced, box);
+            AssertSamePaint(pageReference, spaced, box);
+            AssertSamePaint(pageReference, spaced, owner);
+            AssertSamePaint(pageReference, spaced, body);
+            TestAssert.Equal((double)before, Math.Round(Y(zero, owner) - Y(spaced, owner), 3));
+            TestAssert.Equal(header ? 0d : before, Math.Round(Y(zero, body) - Y(spaced, body), 3));
+
+            // A line-relative ruler continues to use the line after spacing.
+            PdfPage lineZero = Paint(0, "line", offset);
+            PdfPage lineBefore = Paint(before, "line", offset);
+            TestAssert.Equal((double)before, Math.Round(Y(lineZero, box) - Y(lineBefore, box), 3));
+
+            PdfPage Paint(int openingSpace, string verticalReference, int y)
+            {
+                string anchor = $$"""
+                    <w:r><w:drawing>
+                      <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1"
+                          behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
+                        <wp:simplePos x="0" y="0"/>
+                        <wp:positionH relativeFrom="margin"><wp:posOffset>1905000</wp:posOffset></wp:positionH>
+                        <wp:positionV relativeFrom="{{verticalReference}}"><wp:posOffset>{{y * 12700}}</wp:posOffset></wp:positionV>
+                        <wp:extent cx="1270000" cy="381000"/><wp:wrapNone/><wp:docPr id="1" name="Text box"/>
+                        <a:graphic><a:graphicData uri="{{WordprocessingShapeNamespace}}"><wps:wsp>
+                          <wps:cNvSpPr txBox="1"/><wps:spPr>
+                            <a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="381000"/></a:xfrm>
+                            <a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>
+                          </wps:spPr>
+                          <wps:txbx><w:txbxContent>{{Paragraph(box)}}</w:txbxContent></wps:txbx>
+                          <wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"><a:noAutofit/></wps:bodyPr>
+                        </wps:wsp></a:graphicData></a:graphic>
+                      </wp:anchor>
+                    </w:drawing></w:r>
+                    """;
+                string owningParagraph = Paragraph(owner, openingSpace * 20, anchor);
+                string namespaces = $"""xmlns:w="{WordprocessingNamespace}" xmlns:r="{RelationshipsNamespace}" xmlns:wp="{WordprocessingDrawingNamespace}" xmlns:a="{DrawingNamespace}" xmlns:wps="{WordprocessingShapeNamespace}" """;
+                string headerReference = header ? """<w:headerReference w:type="default" r:id="header"/>""" : "";
+                var parts = new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/document.xml"] = $$"""
+                        <w:document {{namespaces}}><w:body>{{(header ? "" : owningParagraph)}}{{Paragraph(body)}}
+                          <w:sectPr>{{headerReference}}
+                            <w:pgSz w:w="12240" w:h="15840"/>
+                            <w:pgMar w:top="1800" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/>
+                          </w:sectPr>
+                        </w:body></w:document>
+                        """
+                };
+                if (header)
+                {
+                    const string headerType = """<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>""";
+                    parts["[Content_Types].xml"] = parts["[Content_Types].xml"].Replace("</Types>", headerType + "</Types>", StringComparison.Ordinal);
+                    parts["word/_rels/document.xml.rels"] = $"""
+                        <Relationships xmlns="{PackageRelationshipsNamespace}">
+                          <Relationship Id="header" Type="{RelationshipsNamespace}/header" Target="header1.xml"/>
+                        </Relationships>
+                        """;
+                    parts["word/header1.xml"] = $"<w:hdr {namespaces}>{owningParagraph}</w:hdr>";
+                }
+                using var input = TestFixtures.CreateZipPackage(parts);
+                return renderer.RenderPagesAsync(DocxTests.ReadDocx(input, mode), null, default).ToBlockingEnumerable().Single();
+            }
+        }
+
+        static string Paragraph(string label, int beforeTwips = 0, string anchor = "") => $"""
+            <w:p><w:pPr><w:spacing w:before="{beforeTwips}" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>
+              {anchor}<w:r><w:rPr><w:rFonts w:ascii="DejaVu Sans" w:hAnsi="DejaVu Sans"/>
+                <w:sz w:val="20"/></w:rPr><w:t>{label}</w:t></w:r>
+            </w:p>
+            """;
+
+        static double Y(PdfPage page, string label) => PortableRenderingTests.ReadPaintedSourceLabel(page, label)[0].Origin.Y;
+        static void AssertSamePaint(PdfPage expected, PdfPage actual, string label) =>
+            TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(expected, label)
+                .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(actual, label)),
+                "The ruler control retains all glyph origins and ink for " + label);
+    }
+
     public static void DocxFloatingHeaderTextBoxShapeAutoFitGrowsMeasuredClip()
     {
         const string noFit = "noAutofit", shapeFit = "spAutoFit";
