@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Pdf;
 
@@ -130,6 +131,70 @@ internal static partial class DocxInlineCompositionTests
                     table.Element(w + "tblPr")!.AddFirst(new XElement(w + "tblpPr", content(w)));
                 });
         }
+    }
+
+    public static void DocxEffectiveBodyFloatingTablePositionsReportFlowFallbackOnce()
+    {
+        const string fixture = "AdjacentTables/boundary-frame-both-fixed";
+        const string warning = "DOCX_FLOATING_TABLE_FLOW_FALLBACK";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var live = Read((w, tables) =>
+            {
+                AddPosition(w, tables[0], ("horzAnchor", "margin"), ("vertAnchor", "text"), ("tblpX", "0"), ("tblpY", "0"));
+                AddPosition(w, tables[1], ("tblpY", "1"));
+            });
+            var diagnostic = live.Single();
+            TestAssert.Equal(OoxPdfSeverity.Warning, diagnostic.Severity);
+            TestAssert.Equal("/word/document.xml", diagnostic.PartName);
+            TestAssert.Equal("Document flow", diagnostic.Fallback);
+            TestAssert.True(diagnostic.PageIndex is null, "A body source warning has no resolved physical page.");
+
+            foreach ((string, string)[] ignored in new (string, string)[][]
+            {
+                [],
+                [("horzAnchor", "text"), ("vertAnchor", "margin")],
+                [("tblpX", "+0"), ("tblpY", "0"), ("vertAnchor", "page")],
+                [("tblpXSpec", "left"), ("tblpYSpec", "top")],
+                [("tblpY", "250"), ("tblpYSpec", "inline")],
+                [("tblpY", "bad")],
+            })
+                TestAssert.Equal(0, Read((w, tables) => AddPosition(w, tables[0], ignored)).Length);
+
+            TestAssert.Equal(1, Read((w, tables) => AddPosition(w, tables[0],
+                ("tblpY", "1"), ("vertAnchor", "text"), ("tblpYSpec", "top"))).Length);
+            TestAssert.Equal(1, Read((w, tables) => AddPosition(w, tables[0],
+                ("tblpX", "1"), ("tblpY", "1"), ("tblpXSpec", "left"), ("tblpYSpec", "top"))).Length);
+            TestAssert.Equal(0, Read((w, tables) => tables[0].Element(w + "tblPr")!.Add(
+                new XElement(w + "tblPrChange", new XAttribute(w + "id", "31"), new XAttribute(w + "author", "Reviewer"),
+                    new XElement(w + "tblPr", new XElement(w + "tblpPr", new XAttribute(w + "tblpY", "1")))))).Length);
+            TestAssert.Equal(0, Read((w, tables) => AddPosition(w,
+                tables[1].Descendants(w + "tbl").Single(), ("tblpY", "1"))).Length);
+            TestAssert.Equal(0, Read((w, tables) => AddPosition(w, tables.Single(), ("tblpY", "1")),
+                "TableGridOrigins/Containers/floating-table-ordered", includeNestedTables: true).Length);
+            TestAssert.Equal(mode == OoxPdfDocxMarkupMode.Final ? 0 : 1, Read((w, tables) =>
+            {
+                var table = tables[0];
+                AddPosition(w, table, ("tblpY", "1"));
+                table.ReplaceWith(new XElement(w + "del", new XAttribute(w + "id", "31"),
+                    new XAttribute(w + "author", "Reviewer"), new XElement(table)));
+            }).Length);
+
+            OoxPdfDiagnostic[] Read(Action<XNamespace, XElement[]> change, string path = fixture, bool includeNestedTables = false)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                ReadMutation(path, mode, false, false, (source, w, _) =>
+                {
+                    var body = source.Root!.Element(w + "body")!;
+                    change(w, (includeNestedTables ? body.Descendants(w + "tbl") : body.Elements(w + "tbl")).ToArray());
+                }, diagnosticSink: diagnostics.Add);
+                return diagnostics.Where(diagnostic => diagnostic.Id == warning).ToArray();
+            }
+        }
+
+        static void AddPosition(XNamespace w, XElement table, params (string Name, string Value)[] attributes) =>
+            table.Element(w + "tblPr")!.AddFirst(new XElement(w + "tblpPr",
+                attributes.Select(attribute => new XAttribute(w + attribute.Name, attribute.Value))));
     }
 
     public static void DocxInlineCompositionTableFrameChainMatchesIndependentWordGapsAndFollowingFlow()

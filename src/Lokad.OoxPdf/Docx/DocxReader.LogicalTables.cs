@@ -174,6 +174,36 @@ internal sealed partial class DocxReader
         (position.HasElements || position.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
             !string.IsNullOrWhiteSpace(position.Value));
 
+    private static bool HasEffectiveTablePositionForFlowWarning(XElement? properties)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (properties?.Element(w + "tblpPr") is not { HasElements: false } position ||
+            position.ElementsAfterSelf(w + "tblpPr").Any() || !string.IsNullOrWhiteSpace(position.Value))
+            return false;
+
+        // MS-OI29500 §17.4.57 uses text/margin as the respective defaults.
+        // Match the raw zero rule before interpreting a saved 1 as zero placement.
+        string? horizontal = ReadValue("horzAnchor");
+        string? vertical = ReadValue("vertAnchor");
+        if (horizontal is not (null or "text" or "margin" or "page") ||
+            vertical is not (null or "text" or "margin" or "page") ||
+            ReadOffset("tblpX") is not int x || ReadOffset("tblpY") is not int y ||
+            x == 0 && y == 0 && (horizontal is null or "text") && vertical != "text")
+            return false;
+
+        // A relative position owns its axis in place of the absolute offset.
+        // Vertical relative alignment is ignored for a text anchor (ISO 29500-1 tblpPr).
+        string? horizontalSpec = ReadValue("tblpXSpec");
+        string? verticalSpec = vertical == "text" ? null : ReadValue("tblpYSpec");
+        return horizontalSpec is null or "left" or "right" or "center" or "inside" or "outside" &&
+            verticalSpec is null or "top" or "bottom" or "center" or "inside" or "outside";
+
+        string? ReadValue(string name) => OoxXml.TrimXmlToken((string?)position.Attribute(w + name));
+        int? ReadOffset(string name) => ReadValue(name) is not { } raw ? 0 :
+            int.TryParse(raw, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int value) &&
+            value is >= 0 and <= 32767 ? value : null;
+    }
+
     private static (double[] Columns, bool HasCompletePositiveGrid, bool HasOnlyUnsizedColumns, int? SingleUnsizedColumn)
         ReadTableGrid(XElement table, CancellationToken token)
     {

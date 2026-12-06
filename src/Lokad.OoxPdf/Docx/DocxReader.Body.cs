@@ -24,6 +24,8 @@ internal sealed partial class DocxReader
         CancellationToken cancellationToken,
         RelatedStoryPartCache storyCache,
         Dictionary<XElement, int>? floatingBlocks,
+        string partName,
+        Action<OoxPdfDiagnostic>? diagnosticSink,
         bool projectCommentSelections)
     {
             void AddImplicitTerminalTableParagraph(List<DocxBodyElement> elements)
@@ -45,6 +47,7 @@ internal sealed partial class DocxReader
             }
 
         var elements = new List<DocxBodyElement>();
+        bool reportedFloatingTableFlow = false;
         Dictionary<XElement, DocxFloatingDrawing>? framedPictures = null;
         List<DocxLegacyParagraphFrame>? legacyParagraphFrames = null;
         PendingLegacyParagraphFrame? pendingLegacyFrame = null;
@@ -299,6 +302,15 @@ internal sealed partial class DocxReader
                             scopedElement.LeadingBookmarks is not { Count: > 0 })
                             pendingLegacyTableFrame = ReadLegacyTableFrame(element, table, elements.Count, cancellationToken);
                         elements.Add(DocxBodyElementFactory.CreateTable(table));
+                        if (!reportedFloatingTableFlow && diagnosticSink is not null && table.HasFloatingPosition &&
+                            HasEffectiveTablePositionForFlowWarning(element.Element(WordprocessingNamespace + "tblPr")))
+                        {
+                            reportedFloatingTableFlow = true;
+                            diagnosticSink(new OoxPdfDiagnostic("DOCX_FLOATING_TABLE_FLOW_FALLBACK", OoxPdfSeverity.Warning,
+                                "A positioned body table was laid out in document flow. Its floating placement and text wrapping were ignored.",
+                                partName, SlideIndex: null, PageIndex: null, Feature: "floating table positioning",
+                                Fallback: "Document flow"));
+                        }
                     }
                 }
                 if (pendingLegacyTableFrame is null || pendingLegacyFrame is not { Drawing.IsAutomaticPageLegacyFrame: true } frame ||
