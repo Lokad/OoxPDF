@@ -130,6 +130,73 @@ internal sealed partial class DocxLayoutEngine
         return footerContentTop;
     }
 
+    private static DocxStaticStoryLayoutResult BindStaticSectionPageTotal(DocxStaticStoryLayoutResult layout,
+        DocxLayoutPage page, IReadOnlyList<DocxLayoutPage> pages, IDocxTextMeasurer measurer, CancellationToken token,
+        ref Dictionary<DocxSectionLayoutProperties, (int First, int Last)>? sectionPageSpans)
+    {
+        if (layout is not { TextLines: [var line], InlineImages.Count: 0, InlineTextBoxes.Count: 0, TableRows.Count: 0 } ||
+            line.SourceParagraph is not { FieldReferences.Count: > 0, Shading: null, Hyperlinks.Count: 0, Revisions.Count: 0,
+                BookmarkAnchors.Count: 0, CommentRanges.Count: 0, ListLabel: null, InlineReferences.Count: 0 } paragraph ||
+            line.Segments.Count == 0)
+            return layout;
+
+        var field = paragraph.FieldReferences.FirstOrDefault(reference => reference.CanUpdateStaticSectionPages);
+        if (field is null || (uint)field.TextRunIndex >= (uint)paragraph.Runs.Count)
+            return layout;
+
+        var segment = line.Segments[^1];
+        var run = paragraph.Runs[field.TextRunIndex];
+        string saved = run.Text;
+        if (!ReferenceEquals(segment.StyleRun, run) || segment.Text != saved || saved.Length == 0 ||
+            saved.AsSpan().IndexOfAnyExceptInRange('0', '9') >= 0 || !line.Text.EndsWith(saved, StringComparison.Ordinal))
+            return layout;
+
+        sectionPageSpans ??= MeasureStaticSectionPageSpans(pages, token);
+        if (!sectionPageSpans.TryGetValue(page.SectionProperties, out var span))
+            return layout;
+
+        string total = (span.Last - span.First + 1).ToString(CultureInfo.InvariantCulture);
+        double size = segment.FontSize ?? line.FontSize;
+        if (total == saved || total.Length != saved.Length ||
+            !measurer.HasPrimaryGlyphCoverage(run, saved) || !measurer.HasPrimaryGlyphCoverage(run, total) ||
+            measurer.MeasureText(run, saved, size) != measurer.MeasureText(run, total, size))
+            return layout;
+
+        // Only a complete, equal-advance number can take the measured slot.
+        // Leave the original run intact for source formatting and references.
+        var segments = line.Segments.ToArray();
+        segments[^1] = segment with { Text = total };
+        return layout with { TextLines = [line with { Segments = segments, Text = line.Text[..^saved.Length] + total }] };
+    }
+
+    private static Dictionary<DocxSectionLayoutProperties, (int First, int Last)> MeasureStaticSectionPageSpans(
+        IReadOnlyList<DocxLayoutPage> pages, CancellationToken token)
+    {
+        var spans = new Dictionary<DocxSectionLayoutProperties, (int First, int Last)>(ReferenceEqualityComparer.Instance);
+        for (int index = 0; index < pages.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var page = pages[index];
+            int physical = index + 1;
+            int first = page.SectionFirstPageNumber;
+            if (page.IsSectionParityFiller || page.PlacedRelatedStories.Count != 0 || page.ColumnFrames.Count != 1 ||
+                first <= 0 || first > physical)
+                return [];
+
+            if (spans.TryGetValue(page.SectionProperties, out var span))
+            {
+                if (span.First != first || span.Last != physical - 1) return [];
+            }
+            // A continuous section can begin on the same physical page as
+            // the outgoing section. That page still contributes to its total.
+            else if (first < physical && (first != physical - 1 || page.SectionProperties.BreakTypeValue != "continuous"))
+                return [];
+
+            spans[page.SectionProperties] = (first, physical);
+        }
+        return spans;
+    }
+
     private static (IReadOnlyList<DocxLayoutPage> Pages, IReadOnlyList<DocxFloatingDrawingLayout> Drawings,
         IReadOnlyDictionary<int, double> HeaderContentBottomByPage, IReadOnlyDictionary<int, double> FooterContentTopByPage) AddStaticContent(
         IReadOnlyList<DocxLayoutPage> pages, int pageCount,
@@ -150,6 +217,7 @@ internal sealed partial class DocxLayoutEngine
         var pagesWithStaticText = new DocxLayoutPage[pages.Count];
         var headerBottomCursors = new double[pages.Count];
         var footerTopEdges = new double[pages.Count];
+        Dictionary<DocxSectionLayoutProperties, (int First, int Last)>? sectionPageSpans = null;
         for (int pageIndex = 0; pageIndex < pages.Count; pageIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -196,6 +264,13 @@ internal sealed partial class DocxLayoutEngine
                     paragraphSpacingScale,
                     unscaledLineMetrics,
                     cancellationToken, mathEquations, unscaledTextMeasurer);
+            if (storyMeasurer is not null && paragraphSpacingScale == 1d)
+            {
+                if (headerDrawings.Drawings.Count == 0)
+                    headerLayout = BindStaticSectionPageTotal(headerLayout, page, pages, storyMeasurer, cancellationToken, ref sectionPageSpans);
+                if (footerDrawings.Drawings.Count == 0)
+                    footerLayout = BindStaticSectionPageTotal(footerLayout, page, pages, storyMeasurer, cancellationToken, ref sectionPageSpans);
+            }
             // Stories that laid out no visible content (absent headers, empty selections)
             // displace nothing: their untouched start cursor sits inside the header zone,
             // which would otherwise read as overflow whenever the header distance is

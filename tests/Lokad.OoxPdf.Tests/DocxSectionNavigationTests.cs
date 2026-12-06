@@ -3,6 +3,7 @@ using System.Text;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
 
@@ -290,6 +291,7 @@ internal static class DocxSectionNavigationTests
     {
         foreach (var mode in Modes)
         foreach (var (firstRowStays, hasLongRow) in new[] { (false, true), (true, false), (true, true) })
+        foreach (bool lockSectionCount in new[] { false, true })
         WithMutation("two-title", (parts, xml) =>
         {
             XElement body = xml.Root!.Element(W + "body")!;
@@ -298,8 +300,8 @@ internal static class DocxSectionNavigationTests
             XElement incoming = body.Element(W + "sectPr")!;
             incoming.Element(W + "type")!.SetAttributeValue(W + "val", "continuous");
             incoming.Element(W + "pgMar")!.AddAfterSelf(new XElement(W + "pgNumType", new XAttribute(W + "start", 1)));
-            AddFooter(parts, incoming, "default", "CONTINUOUS DEFAULT ", appendPage: true);
-            AddFooter(parts, incoming, "first", "CONTINUOUS FIRST ", appendPage: true);
+            AddFooter(parts, incoming, "default", "CONTINUOUS DEFAULT ", appendPage: true, lockSectionCount: lockSectionCount);
+            AddFooter(parts, incoming, "first", "CONTINUOUS FIRST ", appendPage: true, lockSectionCount: lockSectionCount);
 
             for (int i = 1; i <= 51; i++)
                 paragraphs[0].AddBeforeSelf(ExactParagraph($"OUTGOING {i:00}"));
@@ -326,8 +328,25 @@ internal static class DocxSectionNavigationTests
             if (hasLongRow) TestAssert.Contains("TALL INCOMING ROW", second);
             TestAssert.Contains("AFTER TABLE", second);
             TestAssert.Contains("INCOMING CONTINUATION", third);
-            TestAssert.Contains(firstRowStays ? "CONTINUOUS DEFAULT 2" : "CONTINUOUS FIRST 1", second);
-            TestAssert.Contains(firstRowStays ? "CONTINUOUS DEFAULT 3" : "CONTINUOUS DEFAULT 2", third);
+            int sectionCount = lockSectionCount ? 7 : firstRowStays ? 3 : 2;
+            TestAssert.Contains(firstRowStays ? $"CONTINUOUS DEFAULT 2 OF {sectionCount}" : $"CONTINUOUS FIRST 1 OF {sectionCount}", second);
+            TestAssert.Contains(firstRowStays ? $"CONTINUOUS DEFAULT 3 OF {sectionCount}" : $"CONTINUOUS DEFAULT 2 OF {sectionCount}", third);
+
+            if (firstRowStays && !hasLongRow && !lockSectionCount)
+            {
+                var sparseFace = PdfEmbeddedFont.Create(TestFontBuilder.LoadTestFont(),
+                    TestFontBuilder.AllCodePoints().Where(codePoint => codePoint != '3').ToArray(), CancellationToken.None);
+                byte[] sparseBytes = sparseFace.FontProgramBytes.ToArray();
+                var sparseFont = OpenTypeFont.Load(sparseBytes);
+                TestAssert.Equal((ushort)0, sparseFont.MapCodePoint('3'));
+                TestAssert.Equal(sparseFont.GetAdvanceWidth(0), sparseFont.GetAdvanceWidth(sparseFont.MapCodePoint('7')));
+                var resolver = new FontTests.FamilyFontResolver(new Dictionary<string, byte[]> { ["Sparse"] = sparseBytes }, "Sparse");
+                var renderer = new DocxRenderer(resolver, mode, mode == OoxPdfDocxMarkupMode.Final
+                    ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+                var sparsePages = Render(path, mode, renderer);
+                TestAssert.Equal(3, sparsePages.Length);
+                TestAssert.Contains("CONTINUOUS DEFAULT 2 OF 7", Text(sparsePages[1]));
+            }
         });
 
         static XElement Spacing() => new(W + "spacing",
@@ -2669,7 +2688,8 @@ internal static class DocxSectionNavigationTests
     private static XElement Paragraph(string text) => new(W+"p", new XElement(W+"r", new XElement(W+"t", text)));
     private static XElement Break() => new(W+"p", new XElement(W+"r", new XElement(W+"br", new XAttribute(W+"type", "page"))));
 
-    private static void AddFooter(Dictionary<string,byte[]> parts, XElement section, string type, string text, bool appendPage = false)
+    private static void AddFooter(Dictionary<string,byte[]> parts, XElement section, string type, string text,
+        bool appendPage = false, bool? lockSectionCount = null)
     {
         string name = "footer-"+type;
         section.AddFirst(new XElement(W+"footerReference", new XAttribute(W+"type", type), new XAttribute(R+"id", name)));
@@ -2680,7 +2700,20 @@ internal static class DocxSectionNavigationTests
             paragraph.Add(new XElement(W + "fldSimple", new XAttribute(W + "instr", "PAGE"),
                 new XElement(W + "r", new XElement(W + "t", "99"))));
         }
+        if (lockSectionCount is bool locked)
+        {
+            paragraph.Add(
+                new XElement(W + "r", new XElement(W + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), " OF ")),
+                FieldCharacter("begin", locked ? new XAttribute(W + "fldLock", "true") : null),
+                new XElement(W + "r", new XElement(W + "instrText", new XAttribute(XNamespace.Xml + "space", "preserve"), " SECTIONPAGES ")),
+                FieldCharacter("separate"),
+                new XElement(W + "r", new XElement(W + "t", "7")),
+                FieldCharacter("end"));
+        }
         AddStoryPart(parts, name, "footer", new XElement(W+"ftr", paragraph));
+
+        static XElement FieldCharacter(string type, XAttribute? locked = null) =>
+            new(W + "r", new XElement(W + "fldChar", new XAttribute(W + "fldCharType", type), locked));
     }
 
     private static void AddStoryPart(Dictionary<string, byte[]> parts, string name, string kind, XElement story)

@@ -133,6 +133,8 @@ internal sealed partial class DocxRenderer
 
     internal sealed class ScaledDocxTextMeasurer(IDocxTextMeasurer inner, double textScale, double lineMetricScale) : IDocxTextMeasurer, IDocxLineMetricsProvider, IDocxStaticTextMetricsProvider, IDocxTypographicMetricsProvider
     {
+        public bool HasPrimaryGlyphCoverage(DocxTextRun run, string text) => inner.HasPrimaryGlyphCoverage(run, text);
+
         public double MeasureText(DocxTextRun? run, string text, double fontSize)
         {
             return inner.MeasureText(run, text, fontSize) * textScale;

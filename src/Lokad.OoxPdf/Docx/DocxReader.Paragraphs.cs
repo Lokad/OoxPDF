@@ -992,7 +992,9 @@ internal sealed partial class DocxReader
                 fieldReferences: fieldReferences,
                 runs: runs,
                 // A dynamic simple field reaches the stored-result branch only when locked.
-                hasClosedLockedResult: true);
+                hasClosedLockedResult: true,
+                canUpdateStaticSectionPages: complexFieldStack.Count == 0 &&
+                    !OoxBoolean.IsTrue((string?)field.Attribute(WordprocessingNamespace + "fldLock")));
             // Stored results own their parsed children. Empty/annotation-only
             // results keep field metadata without claiming neighboring ink.
             return hasSource;
@@ -1623,7 +1625,9 @@ internal sealed partial class DocxReader
                 AddComplexLinkResult(field, fieldChar, currentSourceRunIndex);
                 AddComplexFieldReference(field, null, null, hasClosedLockedResult:
                     field.HasLockedResult && field.HasSeparate && field.NestingDepth == 0 &&
-                    !field.BeganInPreviousFragment && field.ResultRunCount == 0);
+                    !field.BeganInPreviousFragment && field.ResultRunCount == 0,
+                    canUpdateStaticSectionPages: !field.PreserveStoredResult && field.HasSeparate &&
+                        field.NestingDepth == 0 && !field.BeganInPreviousFragment && field.ResultRunCount == 1);
             }
         }
 
@@ -1692,7 +1696,7 @@ internal sealed partial class DocxReader
         }
 
         void AddComplexFieldReference(DocxComplexFieldState field, string? instruction, string? placeholder,
-            bool hasClosedLockedResult = false)
+            bool hasClosedLockedResult = false, bool canUpdateStaticSectionPages = false)
         {
             instruction ??= field.Instruction.ToString();
             if (field.PublishedReference is { } owner)
@@ -1736,7 +1740,7 @@ internal sealed partial class DocxReader
                 fieldReferences: fieldReferences,
                 runs: runs,
                 counterReplacedByOuterField: field.CounterReplacedByOuterField,
-                hasClosedLockedResult: hasClosedLockedResult);
+                hasClosedLockedResult: hasClosedLockedResult, canUpdateStaticSectionPages: canUpdateStaticSectionPages);
         }
 
         void AddComplexFieldInstruction(
@@ -2111,7 +2115,8 @@ internal sealed partial class DocxReader
         List<DocxFieldReference> fieldReferences,
         List<DocxTextRun> runs,
         bool counterReplacedByOuterField = false,
-        bool hasClosedLockedResult = false)
+        bool hasClosedLockedResult = false,
+        bool canUpdateStaticSectionPages = false)
     {
         fieldReferences.Add(new DocxFieldReference(
             kind,
@@ -2125,6 +2130,8 @@ internal sealed partial class DocxReader
         {
             HasSeparate = hasSeparate,
             HasCachedResult = hasCachedResult,
+            CanUpdateStaticSectionPages = canUpdateStaticSectionPages && rendersCachedResult &&
+                runs.Count - fieldTextRunIndex == 1 && instruction.AsSpan().Trim().Equals("SECTIONPAGES", StringComparison.OrdinalIgnoreCase),
             HasEmptyLockedCounterResult = hasClosedLockedResult && kind.IsDynamic() &&
                 placeholder is null && !hasCachedResult && runs.Count == fieldTextRunIndex,
             RendersCachedResult = rendersCachedResult,

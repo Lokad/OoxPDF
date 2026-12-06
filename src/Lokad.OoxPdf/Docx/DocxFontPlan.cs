@@ -291,6 +291,10 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
         return singleLineEm > 0d;
     }
 
+    public bool HasPrimaryGlyphCoverage(DocxTextRun run, string text) =>
+        ResolveFont(run) is { HasTrueTypeOutlines: true, UnitsPerEm: > 0 } font &&
+        FontCoverageFallback.IsFullyCovered(text, font, cancellationToken);
+
     public double MeasureText(DocxTextRun? run, string text, double fontSize)
     {
         cancellationToken.ThrowIfCancellationRequested();

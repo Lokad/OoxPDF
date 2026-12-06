@@ -15,6 +15,10 @@ internal interface IDocxTextMeasurer
 {
     double MeasureText(DocxTextRun? run, string text, double fontSize);
 
+    // Measurement can include missing glyphs. Reusing an existing painted slot
+    // also requires proving that its primary face covers the replacement.
+    bool HasPrimaryGlyphCoverage(DocxTextRun run, string text) => false;
+
     // Single-face measurers may measure the edge pair together. Measurers
     // that select multiple faces must use the prepared owner of each glyph.
     double MeasureTextBoundary(DocxTextRun left, Rune last, DocxTextRun right, Rune first, double fontSize)
@@ -578,6 +582,9 @@ internal sealed class MissingFontRoutingMeasurer(IDocxTextMeasurer? inner, DocxF
         return inner is not null && (run is null || !fallbackFaces.ContainsKey(run)) &&
             inner.TryGetUnderlineRuleMetrics(run, out positionEm, out thicknessEm);
     }
+
+    public bool HasPrimaryGlyphCoverage(DocxTextRun run, string text) =>
+        inner is not null && !fallbackFaces.ContainsKey(run) && inner.HasPrimaryGlyphCoverage(run, text);
 
     public double MeasureText(DocxTextRun? run, string text, double fontSize)
     {
