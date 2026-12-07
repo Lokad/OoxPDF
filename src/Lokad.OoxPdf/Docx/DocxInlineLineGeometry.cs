@@ -2,6 +2,11 @@ namespace Lokad.OoxPdf.Docx;
 
 internal static class DocxInlineLineGeometry
 {
+    internal static bool HasOnlyUnpaintedSpaces(DocxParagraph paragraph) =>
+        paragraph.Runs.All(run => !run.Text.AsSpan().ContainsAnyExcept(' ') &&
+            !run.Underline && !run.Strike && !run.DoubleStrike &&
+            run.HasNoTextHighlight && run.ShadingFillHex is null && run.ShadingValue is null);
+
     internal static bool HasTextOrMath(DocxTextLineLayout line) =>
         line.Math is not null || line.InlineMath.Count != 0 || !string.IsNullOrWhiteSpace(line.Text) ||
         line.Segments.Any(segment => !string.IsNullOrWhiteSpace(segment.Text));

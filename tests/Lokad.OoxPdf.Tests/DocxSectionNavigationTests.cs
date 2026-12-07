@@ -883,12 +883,9 @@ internal static class DocxSectionNavigationTests
                         mark.Add(new XElement(W + "bookmarkStart", new XAttribute(W + "id", 9),
                             new XAttribute(W + "name", "GridMark")), new XElement(W + "bookmarkEnd", new XAttribute(W + "id", 9)));
                     XElement firstFiller = GridBodyParagraph("FIRST FILLER");
-                    if (markText is null)
-                    {
-                        XElement sourceRun = firstFiller.Element(W + "r")!;
-                        sourceRun.ReplaceWith(new XElement(W + "hyperlink", new XAttribute(W + "anchor", "GridMark"),
-                            new XElement(sourceRun)));
-                    }
+                    XElement sourceRun = firstFiller.Element(W + "r")!;
+                    sourceRun.ReplaceWith(new XElement(W + "hyperlink", new XAttribute(W + "anchor", "GridMark"),
+                        new XElement(sourceRun)));
                     body.ReplaceNodes(firstFiller, GridBodyParagraph("SECOND FILLER"),
                         mark, GridBodyParagraph("GRID SUCCESSOR"), terminal);
                 }, path =>
@@ -926,7 +923,7 @@ internal static class DocxSectionNavigationTests
                     TestAssert.Equal(2, pages.Length);
                     TestAssert.DoesNotContain("GRID SUCCESSOR", Text(pages[0]));
                     var successor = PortableRenderingTests.ReadPaintedSourceLabel(pages[1], "GRID SUCCESSOR")[0];
-                    if (bookmarked && markText is null)
+                    if (bookmarked)
                     {
                         TestAssert.True(pages[0].Annotations.Count == 1,
                             $"{mode}/{markText?.Length ?? 0}/{pageHeightTwips}: annotations per page {string.Join(',', pages.Select(page => page.Annotations.Count))}.");
@@ -938,7 +935,7 @@ internal static class DocxSectionNavigationTests
                     else
                     {
                         TestAssert.True(pages.All(page => page.Annotations.Count == 0),
-                            "The controls without a resolved source link emit no annotation.");
+                            "A missing bookmark target emits no annotation.");
                     }
                     result = (markInset, pages[1].Height - successor.Origin.Y, pages.Select(page => page.Content).ToArray());
                 });

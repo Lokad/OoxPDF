@@ -2004,6 +2004,18 @@ internal sealed partial class DocxRenderer
                             afterItem ? targetItem as DocxInlineText : null, cancellationToken,
                             out DocxTextEmissionSegment? target, out double targetX))
                         {
+                            // Discarded spaces still belong to a placed body paragraph slot.
+                            if (targetItem is null && bookmark.MathSource is null &&
+                                source.Owner.Kind == DocxStoryKind.Body && line is
+                                { IsFirstParagraphLine: true, FrameOriginOffsetX: double markLeft, FirstLineInsetPoints: double markInset } &&
+                                paragraph is { InlineReferences.Count: 0, DrawingOwners.Count: 0, HasClearTextWrappingBreak: false } &&
+                                DocxPlainBodyFrame.HasPlainTextContent(paragraph, requireSimpleScript: false) &&
+                                DocxInlineLineGeometry.HasOnlyUnpaintedSpaces(paragraph))
+                            {
+                                SetBookmarkDestination(bookmark, new PdfLinkDestination(pageIndex,
+                                    line.X + markLeft + pageTextEmissionXOffset - viewportContextPoints * textEmissionFontScale,
+                                    line.BaselineY + markInset - pageTextEmissionBaselineOffset, Zoom: null));
+                            }
                             continue;
                         }
 

@@ -3983,9 +3983,7 @@ internal sealed partial class DocxLayoutEngine
                         if (bodyGridPitch is null || !firstLine || !lastLine || paragraph is not
                             { DrawingOwners.Count: 0, CommentRanges.Count: 0, RevisionRanges.Count: 0,
                                 Hyperlinks.Count: 0, Shading: null, HasParagraphBorders: false, HasClearTextWrappingBreak: false } ||
-                            paragraph.Runs.Any(run => run.Text.AsSpan().ContainsAnyExcept(' ') ||
-                                run.Underline || run.Strike || run.DoubleStrike || !run.HasNoTextHighlight ||
-                                run.ShadingFillHex is not null || run.ShadingValue is not null)) return false;
+                            !DocxInlineLineGeometry.HasOnlyUnpaintedSpaces(paragraph)) return false;
 
                         // Leave the full grid advance in flow after admitting the inkless mark.
                         double offset = ResolveRawBaselineOffset();
