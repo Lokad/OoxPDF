@@ -92,6 +92,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   page before an explicit paragraph page break. It can also follow an
   immediately adjacent kept paragraph that needs a fresh matching page
   when that paragraph's measured text clears the rectangle.
+  An eligible no-wrap rectangle in a direct body table cell follows the
+  visible line into its row fragment and can paint below that fragment.
   Square-wrapped opening pictures can split plain static text across both sides
   when it fits on the existing row.
   Eligible column-relative square pictures and fixed textboxes wrap an opening
