@@ -684,8 +684,20 @@ internal static class PptxTypographyTests
         TestAssert.Equal("Alpha |Bravo |Charlie |Delta Echo |Foxtrot Golf |Hotel India |Juliet Kilo |Lima",
             string.Join('|', DocxCommentsTests.ReadEmbeddedGlyphTextShows(narrow).Select(show => show.Text)));
 
-        PdfPage linked = RenderVerticalTextProbe("mongolianVert", flowWidth, fontBoundHeight, noInsets,
-            VerticalProbeRun(string.Concat(columns[..^1])) + VerticalProbeRun(columns[^1], link: true));
+        const string inactiveBody = """
+            <p:extLst><p:ext uri="{4B9D36D6-8C04-467B-89C8-C746190D11AC}">
+              <probe:metadata xmlns:probe="urn:ooxpdf:qualification:inert"><a:bodyPr vert="mongolianVert"/></probe:metadata>
+            </p:ext></p:extLst>
+            """;
+        string linkedRuns = VerticalProbeRun(string.Concat(columns[..^1])) + VerticalProbeRun(columns[^1], link: true);
+        PdfPage upward = RenderVerticalTextProbe("vert270", flowWidth, fontBoundHeight, noInsets, linkedRuns);
+        PdfPage upwardWithMetadata = RenderVerticalTextProbe("vert270", flowWidth, fontBoundHeight, noInsets,
+            linkedRuns, shapeExtensions: inactiveBody);
+        TestAssert.Equal(upward.Content, upwardWithMetadata.Content);
+        TestAssert.Equal(VerticalProbeUri, upward.Annotations.Single().Uri);
+        TestAssert.Equal(upward.Annotations.Single(), upwardWithMetadata.Annotations.Single());
+
+        PdfPage linked = RenderVerticalTextProbe("mongolianVert", flowWidth, fontBoundHeight, noInsets, linkedRuns);
         TestAssert.Equal(string.Join('|', columns), string.Join('|', DocxCommentsTests.ReadEmbeddedGlyphTextShows(linked).Select(show => show.Text)));
         var link = linked.Annotations.Single();
         TestAssert.Equal(VerticalProbeUri, link.Uri);
@@ -708,7 +720,7 @@ internal static class PptxTypographyTests
     }
 
     private static PdfPage RenderVerticalTextProbe(string orientation, int width, int height, string bodyAttributes,
-        string runs, int x = 152400, string? additionalParagraphs = null)
+        string runs, int x = 152400, string? additionalParagraphs = null, string? shapeExtensions = null)
     {
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
         {
@@ -731,7 +743,7 @@ internal static class PptxTypographyTests
                     <p:txBody>
                       <a:bodyPr vert="{{orientation}}" anchor="t" {{bodyAttributes}}/>
                       <a:lstStyle/>{{VerticalProbeParagraph(runs)}}{{additionalParagraphs}}
-                    </p:txBody>
+                    </p:txBody>{{shapeExtensions}}
                   </p:sp></p:spTree></p:cSld>
                 </p:sld>
                 """

@@ -276,18 +276,9 @@ internal sealed partial class PptxRenderer
     // 6.15pt with a self-calibrating pitch (median nonzero run-Y step, 28.8pt on the fixture).
     private const double MongolianVerticalRowStartInset = 6.15d;
 
-    private static bool IsMongolianVerticalShape(XElement shape)
-    {
-        foreach (XElement bodyPr in shape.Descendants(DrawingNamespace + "bodyPr"))
-        {
-            if (ParseTextOrientation((string?)bodyPr.Attribute("vert")) == PptxTextOrientation.MongolianVertical)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    private static bool IsMongolianVerticalShape(XElement shape) =>
+        ParseTextOrientation((string?)shape.Element(PresentationNamespace + "txBody")?
+            .Element(DrawingNamespace + "bodyPr")?.Attribute("vert")) == PptxTextOrientation.MongolianVertical;
 
     private static IReadOnlyList<PptxPositionedTextSpan> RemapMongolianVerticalSpans(IReadOnlyList<PptxPositionedTextSpan> spans, XElement shape)
     {
