@@ -2749,12 +2749,18 @@ internal static class DocxGlyphlessAnchorTests
             foreach (string result in new[] { Shape(10), complex, simple })
                 TestAssert.Equal(page.Content, Render(bookmark + result + Text("Between") + Shape(-30)).Single().Content);
 
+            string rectangles = Shape(10) + Text("Between") + Shape(-30);
+            foreach (string bidiOff in new[] { """<w:bidi w:val="0"/>""", """<w:bidi w:val="false"/>""" })
+                TestAssert.Equal(page.Content, Render(rectangles, bidiOff).Single().Content);
+            foreach (string bidiFallback in new[] { "<w:bidi/>", """<w:bidi w:val="unknown"/>""" })
+                TestAssert.DoesNotContain("24 24 re f", Render(rectangles, bidiFallback).Single().Content);
+
             var rejected = Render(Shape(10, "5400000") + Text("Between") + Shape(-30, "5400000"));
             TestAssert.DoesNotContain("24 24 re f", rejected.Single().Content);
             TestAssert.Equal(FindLabel(rejected, "Following"), FindLabel(pages, "Following"));
 
-            PdfPage[] Render(string inline) => RenderFrameBody(
-                $"<w:p><w:pPr>{RectangleOwnerSpacing(24)}</w:pPr>" + Text("BeforeBoth") + inline + Text("AfterBoth") +
+            PdfPage[] Render(string inline, string direction = "") => RenderFrameBody(
+                $"<w:p><w:pPr>{direction}{RectangleOwnerSpacing(24)}</w:pPr>" + Text("BeforeBoth") + inline + Text("AfterBoth") +
                 "</w:p>" + Paragraph("Following", RectangleOwnerSpacing(12)), 15840, resolver, mode, geometry,
                 runStyles: styles);
         }
