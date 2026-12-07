@@ -211,12 +211,14 @@ internal static class DocxSourceXml
         }
     }
 
-    public static XElement? FindInlineSourceOwner(XElement element, CancellationToken token, bool includeHyperlinks = false)
+    public static XElement? FindInlineSourceOwner(XElement element, CancellationToken token,
+        bool includeHyperlinks = false, bool includeFieldResults = false)
     {
         // Only stored content shares the surrounding owner.
         XElement? scope = element.Parent;
         while (scope is not null && (IsTransparentInlineContainer(scope) ||
-            includeHyperlinks && scope.Name == WordprocessingNamespace + "hyperlink"))
+            includeHyperlinks && scope.Name == WordprocessingNamespace + "hyperlink" ||
+            includeFieldResults && scope.Name == WordprocessingNamespace + "fldSimple"))
         {
             token.ThrowIfCancellationRequested();
             if (!IsStoredChild(scope, element)) return null;

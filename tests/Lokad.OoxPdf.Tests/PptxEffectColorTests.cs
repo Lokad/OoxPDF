@@ -176,6 +176,18 @@ internal static class PptxEffectColorTests
         // The vector diagonal sibling still emits its existing stroke operators.
         const string diagonalPaint = "1 0 0 RG";
         TestAssert.Contains(diagonalPaint, page.Content);
+        foreach (long fullTurn in new[] { 21_600_000L, -21_600_000L })
+        {
+            (PdfPage turned, var turnDiagnostics) = Render("cross", rotation: fullTurn);
+            TestAssert.Equal(0, turnDiagnostics.Count);
+            TestAssert.Equal(page.Content, turned.Content);
+            byte[] turnedRgb = TestFixtures.InflateZlib(turned.Patterns.Single().Pattern.Images.Single().Image.Bytes);
+            TestAssert.True(rgb.SequenceEqual(turnedRgb), "The hatch tile is identical after a full turn.");
+        }
+        (PdfPage rotated, var rotationDiagnostics) = Render("cross", rotation: 60_000L);
+        TestAssert.Equal(0, rotated.Patterns.Count);
+        TestAssert.Equal("PPTX_UNSUPPORTED_PATTERN_FILL", rotationDiagnostics.Single().Id);
+
         (PdfPage unsupported, var unsupportedDiagnostics) = Render("pct40");
         (PdfPage translucent, var translucentDiagnostics) = Render("cross", """<a:alpha val="50000"/>""");
         TestAssert.Equal(0, unsupported.Patterns.Count);
@@ -186,7 +198,7 @@ internal static class PptxEffectColorTests
         TestAssert.Equal(unsupported.Content[unsupported.Content.IndexOf(diagonalPaint, StringComparison.Ordinal)..],
             page.Content[page.Content.IndexOf(diagonalPaint, StringComparison.Ordinal)..]);
 
-        static (PdfPage Page, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(string pattern, string alpha = "")
+        static (PdfPage Page, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(string pattern, string alpha = "", long rotation = 0L)
         {
             using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
             {
@@ -199,7 +211,7 @@ internal static class PptxEffectColorTests
                       <p:cSld><p:spTree>
                         <p:sp><p:nvSpPr><p:cNvPr id="2" name="Cross pattern"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
                           <p:spPr>
-                            <a:xfrm><a:off x="1778000" y="698500"/><a:ext cx="2540000" cy="1778000"/></a:xfrm>
+                            <a:xfrm rot="{{rotation}}"><a:off x="1778000" y="698500"/><a:ext cx="2540000" cy="1778000"/></a:xfrm>
                             <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
                             <a:pattFill prst="{{pattern}}">
                               <a:fgClr><a:srgbClr val="0000FF">{{alpha}}</a:srgbClr></a:fgClr>

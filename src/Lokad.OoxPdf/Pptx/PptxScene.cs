@@ -471,9 +471,19 @@ internal sealed partial class PptxSceneBuilder
             OoxXml.ParseOptionalLong(offset, "y", 0L, allowPhysicalCoordinate: true),
             OoxXml.ParseOptionalLong(extents, "cx", 0L),
             OoxXml.ParseOptionalLong(extents, "cy", 0L),
-            transform.Attribute("rot") is { } rotation ? long.Parse(rotation.Value, CultureInfo.InvariantCulture) / 60000d : 0d,
+            ReadTransformRotationDegrees(transform),
             OoxXml.ReadBool(transform, "flipH"),
             OoxXml.ReadBool(transform, "flipV"));
+    }
+
+    private static double ReadTransformRotationDegrees(XElement transform)
+    {
+        const long unitsPerDegree = 60_000L;
+        const long unitsPerTurn = 360L * unitsPerDegree;
+        long rotation = transform.Attribute("rot") is { } attribute
+            ? long.Parse(attribute.Value, CultureInfo.InvariantCulture)
+            : 0L;
+        return (rotation % unitsPerTurn) / (double)unitsPerDegree;
     }
 
     internal static bool IsAbsentOrEmptyTransform(XElement? value) =>

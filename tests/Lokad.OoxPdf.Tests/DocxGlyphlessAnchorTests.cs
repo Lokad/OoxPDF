@@ -2661,6 +2661,22 @@ internal static class DocxGlyphlessAnchorTests
                 Shape(-30, format: loweredStyle + neutral));
             TestAssert.Equal(zero.Single().Content, overridden.Single().Content);
 
+            const string bookmark = """
+                <w:bookmarkStart w:id="1" w:name="StoredRectangle"/><w:bookmarkEnd w:id="1"/>
+                """;
+            string simple = $"""
+                <w:fldSimple w:instr="REF StoredRectangle" w:fldLock="true">{Shape(10)}</w:fldSimple>
+                """;
+            string complex = $"""
+                <w:r><w:fldChar w:fldCharType="begin" w:fldLock="true"/></w:r>
+                <w:r><w:instrText> REF StoredRectangle </w:instrText></w:r>
+                <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+                {Shape(10)}
+                <w:r><w:fldChar w:fldCharType="end"/></w:r>
+                """;
+            foreach (string result in new[] { Shape(10), complex, simple })
+                TestAssert.Equal(page.Content, Render(bookmark + result + Text("Between") + Shape(-30)).Single().Content);
+
             var rejected = Render(Shape(10, "5400000") + Text("Between") + Shape(-30, "5400000"));
             TestAssert.DoesNotContain("24 24 re f", rejected.Single().Content);
             TestAssert.Equal(FindLabel(rejected, "Following"), FindLabel(pages, "Following"));

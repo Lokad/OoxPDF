@@ -132,12 +132,15 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   Anchored VML shapes inside text boxes and footnotes can be omitted.
   Plain DrawingML inline picture frames use whole-twip heights for line fit and
   paint. Pictures with missing media keep their layout space.
-  Eligible automatic-spacing lines and minimum-height body lines reserve
-  space for directly raised or lowered pictures.
+  Eligible automatic-spacing and minimum-height body lines reserve space for
+  raised or lowered pictures. Signed offsets follow the drawing run's
+  resolved formatting, including inherited character styles.
   Eligible pictures in exact-spaced body lines and complete body table rows
-  retain the offset and clip to the measured line slot. A supported fixed inline
-  body textbox uses its own viewport. Direct inline VML PNGs in exact body
-  lines retain the offset and full paint, as in Word on Windows.
+  retain the offset and clip to the line slot. Fixed inline body textboxes
+  use their own viewport. Direct inline VML PNGs in exact body lines retain
+  the offset and full paint, as in Word on Windows. Plain opaque,
+  unstroked DrawingML rectangles in ordinary body paragraphs paint in the
+  foreground. Drawings in exact body lines with math can keep baseline placement.
   Plain wrapped foreground pictures with page-relative offsets can fit within
   the physical page at unit print scale.
 - `PAGE`, `NUMPAGES` and supported note counters update. `PAGE` follows eligible
@@ -272,7 +275,7 @@ or shrink. Shape paint can clip at the slide edge.
 
 - Managed rendering handles PNG, supported JPEG and BMP, and a bounded SVG
   subset. An EMF that contains a single opaque, full-frame RGB bitmap copy
-  can use the raster path. General vector EMF remains unsupported.
+  can use the raster path. TIFF and general vector EMF remain unsupported.
   TrueType outlines embed. CFF faces need an embeddable fallback.
   Missing glyphs use diagnosed replacement. See [font resolution](Fonts.md).
 - SVG supports common shapes and Bézier paths, transforms, solid paint, supported

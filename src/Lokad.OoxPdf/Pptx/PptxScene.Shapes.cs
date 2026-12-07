@@ -36,7 +36,7 @@ internal sealed partial class PptxSceneBuilder
             OoxXml.ParseOptionalLong(childOffset, "y", 0L, allowPhysicalCoordinate: true),
             unscaledChildSize ? 1d : width / (double)Math.Max(1L, childWidth),
             unscaledChildSize ? 1d : height / (double)Math.Max(1L, childHeight),
-            transform.Attribute("rot") is { } rotation ? long.Parse(rotation.Value, CultureInfo.InvariantCulture) / 60000d : 0d,
+            ReadTransformRotationDegrees(transform),
             OoxXml.ReadBool(transform, "flipH"),
             OoxXml.ReadBool(transform, "flipV"));
     }
