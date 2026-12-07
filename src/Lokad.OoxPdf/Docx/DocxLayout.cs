@@ -3050,6 +3050,14 @@ internal sealed partial class DocxLayoutEngine
             cursorY -= spacingProfile.AppliedBeforeSpacing;
             pendingSpacingAfter = 0d;
             double paragraphFontSize = GetParagraphFontSize(paragraph);
+            DocxParagraphKeepRules keepRules = paragraph.EffectiveProperties.KeepRules;
+            double? bodyGridPitch = paragraphSpacingScale == 1d && page.ColumnFrames.Count == 1 &&
+                continuousColumnBand is null && textMeasurer is IDocxLineMetricsProvider &&
+                activeSectionSettings.PageSettings.BodyLineGridPitch is > 0d and var pitch &&
+                paragraph.EffectiveProperties.SnapToGrid != false && paragraph.EffectiveProperties.LineSpacingFactor == 1d &&
+                DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) && DocxPlainBodyFrame.HasPlainTextContent(paragraph) &&
+                paragraph.InlineReferences.Count == 0 && !paragraph.HasStyleSeparator && keepRules.KeepLines != true &&
+                keepRules.KeepNext != true && elementIndex > keepChainEndIndex ? pitch : null;
             bool scalesMinimumBodyAdvance = UsesPrintedBodyFrame() && unscaledTextMeasurer is IDocxLineMetricsProvider &&
                 DocxMinimumBodyLineLeading.HasSupportedPrintedSource(paragraph, cancellationToken);
             DocxLineHeightProfile lineHeightProfile = ResolveLineHeightProfile(paragraph, paragraphFontSize, textMeasurer,
@@ -3060,7 +3068,8 @@ internal sealed partial class DocxLayoutEngine
             // The authored exact box already receives its baseline-offset scale below.
             // Consume its printed height independently; scaling that baseline box again
             // would displace the exact paragraph while fixing its following text.
-            double lineHeight = scalesExactBodyAdvance ? baselineLineHeight * paragraphSpacingScale : baselineLineHeight;
+            double lineHeight = scalesExactBodyAdvance ? baselineLineHeight * paragraphSpacingScale :
+                ResolveBodyGridAdvance(baselineLineHeight, bodyGridPitch);
             // Word retains an inkless closing mark on the occupied page
             // without moving its footnotes or creating a page for the mark.
             if (CanKeepOverflowingSectionCarrier(paragraph, elementIndex) &&
@@ -3078,7 +3087,6 @@ internal sealed partial class DocxLayoutEngine
                 continue;
             }
             bool startsKeepChain = elementIndex > keepChainEndIndex;
-            DocxParagraphKeepRules keepRules = paragraph.EffectiveProperties.KeepRules;
             if (keepRules.KeepLines == true || startsKeepChain && keepRules.KeepNext == true)
             {
                 IReadOnlyList<int> keepBlocks = startsKeepChain
@@ -3635,7 +3643,7 @@ internal sealed partial class DocxLayoutEngine
                 if (ShouldMoveLeadingPictureOwner() ||
                     ShouldMoveParagraphForWidowControl(paragraph, lines, cursorY, useLineMetrics, lineHeightProfile,
                         paragraphFontSize, lineHeight, textMeasurer, CurrentParagraphFrameBottom(),
-                        HasCurrentColumnContent(), cancellationToken, canSplitTail: canResumeText))
+                        HasCurrentColumnContent(), cancellationToken, canSplitTail: canResumeText, bodyGridPitch: bodyGridPitch))
                 {
                     AdvanceColumnOrPage();
                     RegisterInFlightFootnotesForSourceBlock(elementIndex);
@@ -3656,9 +3664,7 @@ internal sealed partial class DocxLayoutEngine
                     foreach (var line in lines)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        height += scalesExactBodyAdvance ? lineHeight :
-                            ResolveWrappedBodyLineProfile(paragraph, lineHeightProfile, paragraphFontSize,
-                                line, textMeasurer, useLineMetrics).Profile.LineHeight;
+                        height += ResolveWrappedAdvance(line);
                     }
                     return CanDeferParagraphPicture(drawing, cursorY, height, CurrentParagraphFrameBottom(), wholeOwner: true);
                 }
@@ -3710,6 +3716,9 @@ internal sealed partial class DocxLayoutEngine
                 midLinePlan = CreateMidLinePlan(paragraph, textSpans, lines, paragraphWidth, continuationParagraphWidth, DocxLineMetrics.ResolveBodyBaselineOffset(paragraphFontSize, baselineLineHeight, IsExactLineSpacing(effective)), paragraphSpacingScale, textMeasurer);
                 double? typographicBaselineInset = lineHeightProfile.Source == DocxLineHeightSource.BodySingleLineAuto
                     ? DocxLineMetrics.ResolveUniformBodyTypographicBaselineInset(paragraph, paragraphFontSize, textMeasurer) : null;
+                double ResolveWrappedAdvance(DocxWrappedTextLine line) => scalesExactBodyAdvance ? lineHeight :
+                    ResolveBodyGridAdvance(ResolveWrappedBodyLineProfile(paragraph, lineHeightProfile, paragraphFontSize,
+                        line, textMeasurer, useLineMetrics).Profile.LineHeight, bodyGridPitch);
                 double sideSlotHeight = 0d;
                 double sideRetryTop = double.PositiveInfinity;
                 for (int lineIndex = 0; lineIndex < lines.Length; lineIndex++)
@@ -3726,7 +3735,7 @@ internal sealed partial class DocxLayoutEngine
                     var (metricParagraph, lineProfile, lineFontSize) = ResolveWrappedBodyLineProfile(
                         paragraph, lineHeightProfile, paragraphFontSize, line, textMeasurer, useLineMetrics);
                     double lineBaselineHeight = lineProfile.LineHeight;
-                    double lineAdvance = scalesExactBodyAdvance ? lineHeight : lineBaselineHeight;
+                    double lineAdvance = scalesExactBodyAdvance ? lineHeight : ResolveBodyGridAdvance(lineBaselineHeight, bodyGridPitch);
                     double sourceMinimumLeading = scalesMinimumBodyAdvance && lineHeightProfile.SingleLineHeight is { } naturalHeight
                         ? Math.Max(0d, baselineLineHeight - naturalHeight) / paragraphSpacingScale : 0d;
                     double? lineTypographicInset = ReferenceEquals(metricParagraph, paragraph) ? typographicBaselineInset :
@@ -3748,13 +3757,7 @@ internal sealed partial class DocxLayoutEngine
                     double firstLeading = firstLine ? ResolveListLabelFirstLineExtraLeading(paragraph, paragraphFontSize, textMeasurer) : 0d;
                     bool reserveTail = canResumeText && lineIndex > 0 &&
                         DocxParagraphFragmentPolicy.HasOneLineTail(paragraph, lines.Length, lineIndex + 1);
-                    double tailAdvance = 0d;
-                    if (reserveTail)
-                    {
-                        double nextHeight = ResolveWrappedBodyLineProfile(paragraph, lineHeightProfile, paragraphFontSize,
-                            lines[lineIndex + 1], textMeasurer, useLineMetrics).Profile.LineHeight;
-                        tailAdvance = scalesExactBodyAdvance ? lineHeight : nextHeight;
-                    }
+                    double tailAdvance = reserveTail ? ResolveWrappedAdvance(lines[lineIndex + 1]) : 0d;
                     double admissionAdvance = lineAdvance + tailAdvance;
                     if (groupedBorder is not null)
                         extraAbove += groupedBorder.SpacePoints + (startsBorderGroup
@@ -4016,6 +4019,7 @@ internal sealed partial class DocxLayoutEngine
                         double offset = lineTypographicInset ?? DocxLineMetrics.ResolveBodyBaselineOffset(
                             lineFontSize, lineBaselineHeight, IsExactLineSpacing(effective), bodyHheaAscender, bodyTierAMax);
                         offset += sourceMinimumLeading;
+                        if (bodyGridPitch is not null) offset += (lineAdvance - lineBaselineHeight) / 2d;
                         if (HasNoSpacingElement(effective) && Math.Abs(paragraphFontSize - 11d) < 0.000000001d)
                         {
                             // Office A/B (w18/w20/w21/w26/w29/w32 untokened probes, Word-COM
@@ -4444,6 +4448,12 @@ internal sealed partial class DocxLayoutEngine
                 // can be measured. Floating drawings and other source anchors
                 // must still find its page and bounds without acquiring a font.
                 double baselineOffset = DocxLineMetrics.ResolveBodyBaselineOffset(paragraphFontSize, baselineLineHeight, IsExactLineSpacing(effective));
+                if (bodyGridPitch is not null)
+                {
+                    baselineOffset = DocxLineMetrics.ResolveBodyBaselineOffset(paragraphFontSize, baselineLineHeight, false,
+                        DocxLineMetrics.ResolveHheaAscenderPoints(paragraph, textMeasurer as IDocxLineMetricsProvider),
+                        DocxLineMetrics.ResolveBodyTierAMaxPoints(paragraph, textMeasurer)) + (lineHeight - baselineLineHeight) / 2d;
+                }
                 DocxTextRun styleRun = paragraph.Runs.FirstOrDefault() ?? DocxImplicitParagraphElement.CreateParagraphMarkRun(paragraphFontSize);
                 currentItems.Add(new DocxTextLineLayout(
                     string.Empty, styleRun, paragraphFontSize, x, cursorY - baselineOffset, 0d, [],

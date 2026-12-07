@@ -794,6 +794,59 @@ internal static class DocxSectionNavigationTests
         });
     }
 
+    public static void DocxBodyLineGridUsesTheSourceSectionAndPreservesExactAndOptedOutLines()
+    {
+        foreach (var mode in Modes)
+        WithMutation("two-default", (_, xml) =>
+        {
+            XElement body = xml.Root!.Element(W + "body")!;
+            XElement terminal = body.Element(W + "sectPr")!;
+            terminal.Element(W + "type")!.SetAttributeValue(W + "val", "continuous");
+            terminal.Elements(W + "headerReference").Remove();
+            XElement opening = new(terminal);
+            opening.Add(new XElement(W + "docGrid", new XAttribute(W + "type", "lines"),
+                new XAttribute(W + "linePitch", 400)));
+            XElement carrier = BodyParagraph("LAST IN GRID");
+            carrier.Element(W + "pPr")!.Add(opening);
+            XElement exact = BodyParagraph("EXACT", lineRule: "exact");
+            XElement optedOut = BodyParagraph("OPTED OUT");
+            optedOut.Element(W + "pPr")!.Add(new XElement(W + "snapToGrid", new XAttribute(W + "val", 0)));
+            body.ReplaceNodes(BodyParagraph("FIRST IN GRID"), BodyParagraph("SECOND IN GRID"),
+                BodyParagraph(null), BodyParagraph(null, halfPoints: 60),
+                exact, optedOut, carrier, BodyParagraph("OUTSIDE GRID"), terminal);
+        }, path =>
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(new TestFaceFontResolver(), mode, geometry);
+            var document = DocxTests.ReadDocx(path, mode);
+            var page = renderer.InspectLayout(document).Pages.Single();
+            var lines = page.Items.Where(item => item.SourceLineIndex == 0).OrderBy(item => item.SourceBlockIndex).ToArray();
+            TestAssert.Equal(8, lines.Length);
+            TestAssert.Equal(20d, lines[0].LineHeightPoints);
+            TestAssert.Equal(20d, lines[1].LineHeightPoints);
+            TestAssert.Equal(20d, lines[2].LineHeightPoints);
+            TestAssert.Equal(40d, lines[3].LineHeightPoints);
+            TestAssert.Equal(12d, lines[4].LineHeightPoints);
+            TestAssert.Equal(lines[7].LineHeightPoints, lines[5].LineHeightPoints);
+            TestAssert.True(lines[5].LineHeightPoints < 20d, "Opted-out and ungridded automatic lines use natural advance.");
+            TestAssert.Equal(20d, lines[6].LineHeightPoints);
+            var painted = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+            PortableRenderingTests.ReadPaintedSourceLabel(painted, "LAST IN GRID");
+            PortableRenderingTests.ReadPaintedSourceLabel(painted, "OUTSIDE GRID");
+        });
+
+        static XElement BodyParagraph(string? text, int halfPoints = 24, string lineRule = "auto")
+        {
+            var runProperties = new XElement(W + "rPr", new XElement(W + "sz", new XAttribute(W + "val", halfPoints)));
+            var properties = new XElement(W + "pPr",
+                new XElement(W + "spacing", new XAttribute(W + "line", 240), new XAttribute(W + "lineRule", lineRule),
+                    new XAttribute(W + "before", 0), new XAttribute(W + "after", 0)), runProperties);
+            return new XElement(W + "p", properties, text is null ? null :
+                new XElement(W + "r", new XElement(runProperties), new XElement(W + "t", text)));
+        }
+    }
+
     public static void DocxContinuousSectionKeepsInheritedStaticStoriesOnOnePage()
     {
         foreach (var mode in Modes)

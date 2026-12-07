@@ -371,6 +371,10 @@ internal sealed partial class DocxLayoutEngine
                 reference.DisplayRun is { } marker && runs.Any(run => ReferenceEquals(run, marker))).ToArray() };
     }
 
+    private static double ResolveBodyGridAdvance(double naturalHeight, double? bodyGridPitch) =>
+        bodyGridPitch is > 0d and var pitch && naturalHeight > 0d && double.IsFinite(naturalHeight)
+            ? Math.Max(1d, Math.Ceiling(naturalHeight / pitch - 1e-9)) * pitch : naturalHeight;
+
     private static bool ShouldMoveParagraphForWidowControl(
         DocxParagraph paragraph,
         IReadOnlyList<DocxWrappedTextLine> lines,
@@ -383,7 +387,8 @@ internal sealed partial class DocxLayoutEngine
         double marginBottom,
         bool hasPageContent,
         CancellationToken cancellationToken,
-        bool canSplitTail = false)
+        bool canSplitTail = false,
+        double? bodyGridPitch = null)
     {
         if (!DocxParagraphFragmentPolicy.HasWidowControl(paragraph) ||
             lines.Count <= 1 ||
@@ -398,7 +403,8 @@ internal sealed partial class DocxLayoutEngine
         {
             cancellationToken.ThrowIfCancellationRequested();
             double height = paragraphProfile.Source == DocxLineHeightSource.BodySingleLineAuto
-                ? ResolveWrappedBodyLineProfile(paragraph, paragraphProfile, paragraphFontSize, line, textMeasurer, useLineMetrics).Profile.LineHeight
+                ? ResolveBodyGridAdvance(ResolveWrappedBodyLineProfile(paragraph, paragraphProfile, paragraphFontSize,
+                    line, textMeasurer, useLineMetrics).Profile.LineHeight, bodyGridPitch)
                 : fallbackLineHeight;
             if (!FitsLineAdvance(height, remaining)) break;
             remaining -= height;
