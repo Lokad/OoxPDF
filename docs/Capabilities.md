@@ -134,8 +134,10 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   paint. Pictures with missing media keep their layout space.
   Eligible automatic-spacing lines and minimum-height body lines reserve
   space for directly raised or lowered pictures.
-  Eligible untransformed pictures in exact-spaced body lines use the offset
-  and clip to the measured line slot while preserving the line advance.
+  Eligible pictures in exact-spaced body lines and complete body table rows
+  retain the offset and clip to the measured line slot. A supported fixed inline
+  body textbox uses its own viewport. Direct inline VML PNGs in exact body
+  lines retain the offset and full paint, as in Word on Windows.
   Plain wrapped foreground pictures with page-relative offsets can fit within
   the physical page at unit print scale.
 - `PAGE`, `NUMPAGES` and supported note counters update. `PAGE` follows eligible

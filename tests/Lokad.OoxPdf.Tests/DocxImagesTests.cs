@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
@@ -1745,6 +1746,8 @@ internal static class DocxImagesTests
 
     public static void DocxPositionedInlinePictureUsesMeasuredInkAndLineReserve()
     {
+        const string FollowingRun = """<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>After</w:t></w:r>""";
+        const string boxedPictureUri = "https://example.invalid/signed-box-picture";
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var (mode, geometry) in new[]
         {
@@ -1818,6 +1821,106 @@ internal static class DocxImagesTests
             }
             TestAssert.Equal(zero.Content, Place("malformed").Content);
 
+            var cell = PlaceInCell("0");
+            var raisedCell = PlaceInCell("10");
+            var loweredCell = PlaceInCell("-30");
+            TestAssert.Equal(cell.TextMatrices, raisedCell.TextMatrices);
+            TestAssert.Equal(cell.TextMatrices, loweredCell.TextMatrices);
+            TestAssert.True(Math.Abs(raisedCell.Picture.Y - cell.Baseline - 5d) < .001d &&
+                Math.Abs(loweredCell.Picture.Y - cell.Baseline + 15d) < .001d,
+                "The ordered exact cell line shares the signed picture offsets.");
+            CheckClip(raisedCell.Clip, raisedCell.Picture.Y, 14.2d);
+            CheckClip(loweredCell.Clip, cell.Baseline - 4.8d, 13.8d);
+            TestAssert.Equal(PlaceInCell("0", fitText: true).Content, PlaceInCell("10", fitText: true).Content);
+
+            var box = PlaceInBox("0");
+            var raisedBox = PlaceInBox("10");
+            var loweredBox = PlaceInBox("-30");
+            TestAssert.Equal(box.TextMatrices, raisedBox.TextMatrices);
+            TestAssert.Equal(box.TextMatrices, loweredBox.TextMatrices);
+            TestAssert.True(Math.Abs(raisedBox.Picture.Y - box.Baseline - 5d) < .001d &&
+                Math.Abs(loweredBox.Picture.Y - box.Baseline + 15d) < .001d,
+                "The fixed inline textbox must retain the child picture's signed offset.");
+            TestAssert.Equal(box.Clip, raisedBox.Clip);
+            TestAssert.Equal(box.Clip, loweredBox.Clip);
+            CheckClip(box.Clip, box.Baseline - 28.8d, 48d);
+            TestAssert.True(box.Clip is { } viewport && loweredBox.Picture.Y > viewport.Y,
+                "The lowered picture remains inside the textbox, below the child's exact line.");
+
+            TestAssert.Equal(0, raisedBox.UriLinks.Length);
+            var loweredLink = loweredBox.UriLinks.Single();
+            TestAssert.True(Math.Abs(loweredLink.X - loweredBox.Picture.X) < .001d &&
+                Math.Abs(loweredLink.Y - loweredBox.Picture.Y) < .001d &&
+                Math.Abs(loweredLink.Width - loweredBox.Picture.Width) < .001d &&
+                Math.Abs(loweredLink.Height - loweredBox.Picture.Height) < .001d,
+                "The full lowered picture retains its emitted URI rectangle inside the textbox viewport.");
+
+            (double Baseline, string TextMatrices, PdfRectangle Picture, PdfRectangle? Clip, PdfLinkAnnotation[] UriLinks)
+                PlaceInBox(string signedHalfPoints)
+            {
+                string paragraph = PositionedParagraph(signedHalfPoints, height: 24, rule: "exact", caption: true, slot: 24)
+                    .Replace("<a:graphic>", """<wp:docPr id="9" name="Public picture"><a:hlinkClick r:id="rIdBoxPicture"/></wp:docPr><a:graphic>""",
+                        StringComparison.Ordinal);
+                string path = TestFixtures.WriteDocxInlinePng($"""
+                    <w:p><w:r><w:drawing><wp:inline><wp:extent cx="2540000" cy="609600"/>
+                      <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+                        <wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+                          <wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:ln><a:noFill/></a:ln></wps:spPr>
+                          <wps:txbx><w:txbxContent>{paragraph}</w:txbxContent></wps:txbx>
+                          <wps:bodyPr anchor="t" lIns="0" tIns="0" rIns="0" bIns="0"><a:noAutofit/></wps:bodyPr>
+                        </wps:wsp>
+                      </a:graphicData></a:graphic>
+                    </wp:inline></w:drawing></w:r></w:p>
+                    <w:p><w:r><w:t>Tail</w:t></w:r></w:p>
+                    """, TestFixtures.CreateRgbPng(2, 1, [255, 0, 0, 0, 0, 255]));
+                using (var package = ZipFile.Open(path, ZipArchiveMode.Update))
+                {
+                    const string part = "word/_rels/document.xml.rels";
+                    var relationshipPart = package.GetEntry(part)!;
+                    XDocument relationships;
+                    using (var input = relationshipPart.Open())
+                        relationships = XDocument.Load(input);
+                    var root = relationships.Root!;
+                    root.Add(new XElement(root.Name.Namespace + "Relationship",
+                        new XAttribute("Id", "rIdBoxPicture"),
+                        new XAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"),
+                        new XAttribute("Target", boxedPictureUri),
+                        new XAttribute("TargetMode", "External")));
+                    relationshipPart.Delete();
+                    using var output = package.CreateEntry(part).Open();
+                    relationships.Save(output);
+                }
+                var pdf = renderer.RenderPagesAsync(DocxTests.ReadDocx(path, mode), null, CancellationToken.None)
+                    .ToBlockingEnumerable().Single();
+                var (picture, clip) = ReadPicturePaint(pdf.Content, pdf.Images.Single().ResourceName, allowContainerClip: true);
+                var textMatrices = Regex.Matches(pdf.Content, @"1 0 0 1 [-\d.]+ ([-\d.]+) Tm");
+                TestAssert.True(textMatrices.Count >= 3, "The textbox's prefix, suffix and body tail must remain visible.");
+                return (double.Parse(textMatrices[0].Groups[1].Value, CultureInfo.InvariantCulture),
+                    string.Join("\n", textMatrices.Select(match => match.Value)), picture, clip,
+                    pdf.Annotations.Where(annotation => annotation.Uri == boxedPictureUri).ToArray());
+            }
+
+            (double Baseline, string TextMatrices, PdfRectangle Picture, PdfRectangle? Clip, string Content)
+                PlaceInCell(string signedHalfPoints, bool fitText = false)
+            {
+                string paragraph = PositionedParagraph(signedHalfPoints, height: 24, rule: "exact", caption: true, slot: 24);
+                string path = TestFixtures.WriteDocxInlinePng($"""
+                    <w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+                      <w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>
+                      <w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/>{(fitText ? "<w:tcFitText/>" : "")}</w:tcPr>
+                        {paragraph}
+                      </w:tc></w:tr>
+                    </w:tbl><w:p><w:r><w:t>Tail</w:t></w:r></w:p>
+                    """, TestFixtures.CreateRgbPng(2, 1, [255, 0, 0, 0, 0, 255]));
+                var pdf = renderer.RenderPagesAsync(DocxTests.ReadDocx(path, mode), null, CancellationToken.None)
+                    .ToBlockingEnumerable().Single();
+                var (picture, clip) = ReadPicturePaint(pdf.Content, pdf.Images.Single().ResourceName);
+                var textMatrices = Regex.Matches(pdf.Content, @"1 0 0 1 [-\d.]+ ([-\d.]+) Tm");
+                TestAssert.True(textMatrices.Count >= 3, "The cell's prefix, suffix and body tail must remain visible.");
+                return (double.Parse(textMatrices[0].Groups[1].Value, CultureInfo.InvariantCulture),
+                    string.Join("\n", textMatrices.Select(match => match.Value)), picture, clip, pdf.Content);
+            }
+
             static void CheckClip(PdfRectangle? clip, double bottom, double height)
             {
                 TestAssert.True(clip is { } viewport && Math.Abs(viewport.Y - bottom) < .001d &&
@@ -1828,43 +1931,57 @@ internal static class DocxImagesTests
                 DocxLayoutItemSnapshot Tail, string Content, PdfRectangle? Clip) Place(string signedHalfPoints,
                 int height = 30, string rule = "auto", bool caption = true, int slot = 40)
             {
-                string run = TestFixtures.DocxInlinePngRun
-                    .Replace("<w:r>", $"""<w:r><w:rPr><w:sz w:val="20"/><w:position w:val="{signedHalfPoints}"/></w:rPr>""",
-                        StringComparison.Ordinal)
-                    .Replace("cx=\"914400\" cy=\"914400\"", $"cx=\"{40 * 12700}\" cy=\"{height * 12700}\"",
-                        StringComparison.Ordinal);
-                const string before = """<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>Before</w:t></w:r>""";
-                const string after = """<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>After</w:t></w:r>""";
-                int spacing = rule == "auto" ? 240 : slot * 20;
                 string path = TestFixtures.WriteDocxInlinePng($"""
-                    <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="{spacing}" w:lineRule="{rule}"/></w:pPr>
-                      {(caption ? before : "")}{run}{(caption ? after : "")}
-                    </w:p>
-                    <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>{after}</w:p>
+                    {PositionedParagraph(signedHalfPoints, height, rule, caption, slot)}
+                    <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>{FollowingRun}</w:p>
                     """, TestFixtures.CreateRgbPng(2, 1, [255, 0, 0, 0, 0, 255]));
                 var document = DocxTests.ReadDocx(path, mode);
                 var items = renderer.InspectLayout(document).Pages.Single().Items;
                 var picture = items.Single(item => item.Kind == "InlineImage");
                 var text = items.Where(item => item.Kind == "TextLine").ToArray();
                 var pdf = renderer.RenderPagesAsync(document, null, CancellationToken.None).ToBlockingEnumerable().Single();
-                var paint = Regex.Match(pdf.Content,
-                    @"([\d.]+) 0 0 ([\d.]+) ([-\d.]+) ([-\d.]+) cm\s*/" +
-                    Regex.Escape(pdf.Images.Single().ResourceName) + " Do");
-                TestAssert.True(paint.Success, "The image's native PDF resource must paint.");
-                double Read(int group) => double.Parse(paint.Groups[group].Value, CultureInfo.InvariantCulture);
-                TestAssert.Equal(40d, Read(1));
-                TestAssert.Equal((double)height, Read(2));
-                TestAssert.True(Math.Abs(picture.Y - Read(4)) < .001d && Math.Abs(picture.X - Read(3)) < .001d,
+                var (paint, clip) = ReadPicturePaint(pdf.Content, pdf.Images.Single().ResourceName);
+                TestAssert.Equal(40d, paint.Width);
+                TestAssert.Equal((double)height, paint.Height);
+                TestAssert.True(Math.Abs(picture.Y - paint.Y) < .001d && Math.Abs(picture.X - paint.X) < .001d,
                     "The rendered image must use the measured position without changing its extent.");
-                var aperture = Regex.Match(pdf.Content[..paint.Index],
-                    @"([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+) re W n\s+q\s*$");
-                double ReadClip(int group) => double.Parse(aperture.Groups[group].Value, CultureInfo.InvariantCulture);
-                PdfRectangle? clip = aperture.Success ? new(ReadClip(1), ReadClip(2), ReadClip(3), ReadClip(4)) : null;
-                if (clip is { } visible)
-                    TestAssert.True(Math.Abs(picture.X - visible.X) < .001d && visible.Width == picture.Width,
-                        "The exact line clips only the vertical picture edges.");
                 return (picture, text[0], text[1], pdf.Content, clip);
             }
+        }
+
+        static string PositionedParagraph(string signedHalfPoints, int height, string rule, bool caption, int slot)
+        {
+            string run = TestFixtures.DocxInlinePngRun
+                .Replace("<w:r>", $"""<w:r><w:rPr><w:sz w:val="20"/><w:position w:val="{signedHalfPoints}"/></w:rPr>""",
+                    StringComparison.Ordinal)
+                .Replace("cx=\"914400\" cy=\"914400\"", $"cx=\"{40 * 12700}\" cy=\"{height * 12700}\"",
+                    StringComparison.Ordinal);
+            const string before = """<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>Before</w:t></w:r>""";
+            int spacing = rule == "auto" ? 240 : slot * 20;
+            return $"""
+                <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="{spacing}" w:lineRule="{rule}"/></w:pPr>
+                  {(caption ? before : "")}{run}{(caption ? FollowingRun : "")}
+                </w:p>
+                """;
+        }
+
+        static (PdfRectangle Picture, PdfRectangle? Clip) ReadPicturePaint(string content, string resourceName,
+            bool allowContainerClip = false)
+        {
+            var paint = Regex.Match(content,
+                @"([\d.]+) 0 0 ([\d.]+) ([-\d.]+) ([-\d.]+) cm\s*/" +
+                Regex.Escape(resourceName) + " Do");
+            TestAssert.True(paint.Success, "The image's native PDF resource must paint.");
+            double Read(int group) => double.Parse(paint.Groups[group].Value, CultureInfo.InvariantCulture);
+            var picture = new PdfRectangle(Read(3), Read(4), Read(1), Read(2));
+            var aperture = Regex.Match(content[..paint.Index],
+                @"([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+) re W n\s+q\s*$");
+            double ReadClip(int group) => double.Parse(aperture.Groups[group].Value, CultureInfo.InvariantCulture);
+            PdfRectangle? clip = aperture.Success ? new(ReadClip(1), ReadClip(2), ReadClip(3), ReadClip(4)) : null;
+            if (!allowContainerClip && clip is { } visible)
+                TestAssert.True(Math.Abs(picture.X - visible.X) < .001d && visible.Width == picture.Width,
+                    "The exact line clips only the vertical picture edges.");
+            return (picture, clip);
         }
     }
 

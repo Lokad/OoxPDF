@@ -916,6 +916,8 @@ internal sealed record DocxInlineImage(double WidthPoints, double HeightPoints, 
     // Owning w:r properties for review decoration; an image-only run has no text.
     public DocxTextRun? SourceRunStyle { get; init; }
     public double InlineBaselineOffsetPoints { get; init; }
+    // The usual VML raster paints in full in an exact body line.
+    public double VmlExactBaselineOffsetPoints { get; init; }
     public DocxInlineArrow? InlineArrow { get; init; }
     public DocxPictureRectangle Crop { get; init; }
     public DocxPictureRectangle Fill { get; init; }

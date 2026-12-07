@@ -292,27 +292,18 @@ internal sealed partial class DocxLayoutEngine
             {
                 double height = fragment.PositionedPicture?.Height ?? fragment.BaselineInset;
                 double bottomOffset = fragment.PositionedPicture?.BottomOffset ?? 0d;
-                // The exact body slot already owns its baseline and advance.
-                // Apply the source rise only to the painted picture.
-                bool positionInExactFrame = allowExactPicturePosition && picture.Image.InlineBaselineOffsetPoints != 0d &&
-                    height > 0d && IsUntransformedEmbeddedPicture(picture.Image);
-                if (positionInExactFrame)
-                    bottomOffset = ResolveInlinePictureBottomOffset(picture.Image, height);
-                var lineFrame = new DocxPictureLineFrame(top - measured.OccupiedHeight, measured.OccupiedHeight);
-                double pictureX = x + offset;
-                double pictureY = top - measured.BaselineInset + bottomOffset;
-                double pictureTop = pictureY + height;
-                images.Add(new(picture.Image, pictureX, pictureY, fragment.Advance, height,
-                    pageIndex, sourceBlock, sourceParagraph, story)
+                var placed = new DocxInlineImageLayout(picture.Image, x + offset, top - measured.BaselineInset + bottomOffset,
+                    fragment.Advance, height, pageIndex, sourceBlock, sourceParagraph, story)
                 {
                     SourceLineIndex = sourceLine,
-                    // Rotation also consumes this physical slot.
-                    LineFrame = lineFrame,
-                    ClipBounds = positionInExactFrame && (pictureY < lineFrame.Bottom || pictureTop > top)
-                        ? new(pictureX, Math.Max(pictureY, lineFrame.Bottom), fragment.Advance,
-                            Math.Max(0d, Math.Min(pictureTop, top) - Math.Max(pictureY, lineFrame.Bottom)))
-                        : null
-                });
+                    // This is the ordered line's slot. Cell paint may also impose its outer viewport.
+                    LineFrame = new(top - measured.OccupiedHeight, measured.OccupiedHeight),
+                    SourceParagraph = story.Kind is (DocxStoryKind.TableCell or DocxStoryKind.TextBox) &&
+                        picture.Image.InlineBaselineOffsetPoints != 0d && paragraph.ListLabel is null &&
+                        DocxPlainBodyFrame.HasFixedLineFlow(paragraph) && HasCapturedOrdinaryInlineContent(paragraph)
+                        ? paragraph : null
+                };
+                images.Add(allowExactPicturePosition ? PositionOrderedPictureInExactLine(placed) : placed);
             }
             else if (fragment.TextBox is { } frame)
                 boxes.Add(ShiftInlineTextBox(frame, top - measured.BaselineInset + fragment.BaselineInset,
@@ -655,7 +646,7 @@ internal sealed partial class DocxLayoutEngine
                         // requested lowering exceeds the painted picture height.
                         measured.Add(new(item, imageWidth, ascent, ascent + descent, [])
                         {
-                            PositionedPicture = (imageHeight, ResolveInlinePictureBottomOffset(picture.Image, imageHeight))
+                            PositionedPicture = (imageHeight, ResolveInlinePictureBottomOffset(position, imageHeight))
                         });
                         break;
                     }
@@ -850,8 +841,34 @@ internal sealed partial class DocxLayoutEngine
         return atoms with { KeepsTabbedPictureExtent = true };
     }
 
-    private static double ResolveInlinePictureBottomOffset(DocxInlineImage picture, double height) =>
-        Math.Max(-height, picture.InlineBaselineOffsetPoints);
+    internal static DocxInlineImageLayout PositionOrderedPictureInExactLine(DocxInlineImageLayout image,
+        bool clipToLine = true)
+    {
+        double vmlOffset = image.Story?.Kind == DocxStoryKind.Body ? image.Image.VmlExactBaselineOffsetPoints : 0d;
+        double offset = vmlOffset != 0d ? vmlOffset : image.Image.InlineBaselineOffsetPoints;
+        if (offset == 0d || image.Height <= 0d ||
+            image.LineFrame is not { IsUsable: true } line || !IsUntransformedEmbeddedPicture(image.Image))
+            return image;
+
+        // The exact slot owns its baseline and advance. Shift only the paint.
+        double y = image.Y + ResolveInlinePictureBottomOffset(offset, image.Height);
+        bool usesLineViewport = clipToLine && vmlOffset == 0d;
+        double pictureTop = y + image.Height;
+        double lineTop = line.Bottom + line.Height;
+        double clipBottom = Math.Max(y, line.Bottom);
+        return image with
+        {
+            Y = y,
+            // Whole-frame paint uses the enclosing viewport for navigation too.
+            LineFrame = usesLineViewport ? line : null,
+            ClipBounds = usesLineViewport && (y < line.Bottom || pictureTop > lineTop)
+                ? new(image.X, clipBottom, image.Width, Math.Max(0d, Math.Min(pictureTop, lineTop) - clipBottom))
+                : null
+        };
+    }
+
+    private static double ResolveInlinePictureBottomOffset(double offset, double height) =>
+        Math.Max(-height, offset);
 
     private static bool IsUntransformedEmbeddedPicture(DocxInlineImage picture) =>
         picture is { Bytes.Length: > 0, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false,

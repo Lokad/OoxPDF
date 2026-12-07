@@ -187,11 +187,55 @@ internal static partial class DocxInlineCompositionTests
                 TestAssert.True(control.Annotations.SequenceEqual(unlinked.Annotations), "Non-owner targets preserve the baseline annotations.");
             }
 
+            var (zero, zeroLines) = RenderExactLine("0");
+            var (baselinePicture, _) = ReadPictureBounds(zero).Single();
+            foreach (var (position, offset) in new[] { ("+10", 5d), ("-30", -15d) })
+            {
+                var (positioned, lines) = RenderExactLine(position);
+                var (picture, clip) = ReadPictureBounds(positioned).Single();
+                TestAssert.True(zeroLines.SequenceEqual(lines), "Signed image placement preserves both fixed prose baselines.");
+                TestAssert.Equal(baselinePicture with { Y = baselinePicture.Y + offset }, picture);
+                TestAssert.True(clip.Y <= picture.Y && clip.Y + clip.Height >= picture.Y + picture.Height,
+                    "The stored VML raster paints in full even when its signed offset overhangs its exact body line.");
+                var annotation = positioned.Annotations.Single(link => link.Uri == uri);
+                TestAssert.True(Math.Abs(annotation.X - picture.X) < .001d && Math.Abs(annotation.Y - picture.Y) < .001d &&
+                    Math.Abs(annotation.Width - picture.Width) < .001d && Math.Abs(annotation.Height - picture.Height) < .001d,
+                    "The stored picture's URI follows the full positioned raster.");
+            }
+            TestAssert.Equal(RenderExactLine("0", isAbsolute: true).Page.Content,
+                RenderExactLine("-30", isAbsolute: true).Page.Content);
+
             PdfPage Render(Action<XElement>? edit)
             {
                 var source = ReadMutation(fixture, mode, false, false, (xml, _, _) =>
                     edit?.Invoke(xml.Descendants(VmlNamespace + "shape").Single()));
                 return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+            }
+
+            (PdfPage Page, double[] Lines) RenderExactLine(string position, bool isAbsolute = false)
+            {
+                XNamespace w = WordprocessingNamespace;
+                var source = ReadMutation(fixture, mode, false, false, (xml, _, _) =>
+                {
+                    var body = xml.Root!.Element(w + "body")!;
+                    var picture = body.Descendants(w + "pict").Single();
+                    var shape = picture.Element(VmlNamespace + "shape")!;
+                    shape.SetAttributeValue("style", isAbsolute ? "position:absolute;width:24pt;height:24pt" : "width:24pt;height:24pt");
+                    shape.SetAttributeValue("href", uri);
+                    var spacing = new XElement(w + "spacing", new XAttribute(w + "before", "0"),
+                        new XAttribute(w + "after", "0"), new XAttribute(w + "line", "960"),
+                        new XAttribute(w + "lineRule", "exact"));
+                    XElement Text(string value) => new(w + "r", new XElement(w + "t", value));
+                    var line = new XElement(w + "p", new XElement(w + "pPr", spacing), Text("Before"),
+                        new XElement(w + "r", new XElement(w + "rPr",
+                            new XElement(w + "position", new XAttribute(w + "val", position))), picture),
+                        Text("After"));
+                    body.ReplaceNodes(line, new XElement(w + "p", Text("Following line")), body.Element(w + "sectPr")!);
+                });
+                var lines = renderer.InspectLayout(source).Pages.Single().Items
+                    .Where(item => item.Kind == "TextLine").Select(item => item.Y).ToArray();
+                TestAssert.Equal(2, lines.Length);
+                return (renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single(), lines);
             }
         }
     }

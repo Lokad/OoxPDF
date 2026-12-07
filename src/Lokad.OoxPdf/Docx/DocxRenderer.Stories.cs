@@ -599,11 +599,19 @@ internal sealed partial class DocxRenderer
         graphics.RestoreState();
     }
 
-    private static IReadOnlyList<DocxLayoutItem> GetInlineTextBoxPaintItems(DocxInlineTextBoxLayout box, DocxMarkupContext context) =>
-        box.TextLines.Cast<DocxLayoutItem>().Concat(box.InlineImages).Concat(box.TableRows)
+    private static IReadOnlyList<DocxLayoutItem> GetInlineTextBoxPaintItems(DocxInlineTextBoxLayout box, DocxMarkupContext context)
+    {
+        // Keep measured child frames for admission. The complete body's box
+        // viewport owns clipping and navigation when these pictures paint.
+        IEnumerable<DocxInlineImageLayout> pictures = box.InlineImages;
+        if (box is { PositionsExactPicturesInViewport: true, Story: { Kind: DocxStoryKind.Body }, FragmentSlice: null })
+            pictures = pictures.Select(image => image.SourceParagraph is not null
+                ? DocxLayoutEngine.PositionOrderedPictureInExactLine(image, clipToLine: false) : image);
+        return box.TextLines.Cast<DocxLayoutItem>().Concat(pictures).Concat(box.TableRows)
             .OrderByDescending(ResolveLayoutItemTop)
             .Select(item => item.StaticStoryUsesPhysicalY ? AdjustStaticLayoutItem(item, context) : item)
             .ToArray();
+    }
 
     private static double ResolveLayoutItemTop(DocxLayoutItem item)
     {

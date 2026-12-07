@@ -1308,6 +1308,10 @@ internal sealed partial class DocxLayoutEngine
         // Measure the full story so glyphs crossing the edge still clip in place.
         double boxHeight = textBox.HasFixedTextBoxFlowClip ? savedHeight :
             useFittedHeight ? fittedHeight : Math.Max(savedHeight, fittedHeight);
+        bool positionExactPictures = paragraphSpacingScale == 1d && boxWidth == savedWidth &&
+            textBox is { HasFixedTextBoxFlowClip: true, Revisions.Count: 0, BackingPicture: null } &&
+            textBox.BodyElements is [DocxParagraphElement] && storyLayout.TextLines.Count == 1 &&
+            storyLayout.InlineImages.Any(image => image.SourceParagraph is not null);
         return new DocxInlineTextBoxLayout(
             textBox,
             boxX,
@@ -1321,7 +1325,11 @@ internal sealed partial class DocxLayoutEngine
             ShiftTableRows(storyLayout.TableRows, contentTop, contentX),
             sourceBlockIndex,
             SourceParagraphIndex: sourceParagraphIndex,
-            Story: null) { PrintScale = paragraphSpacingScale };
+            Story: null)
+        {
+            PrintScale = paragraphSpacingScale,
+            PositionsExactPicturesInViewport = positionExactPictures
+        };
 
         bool IsProseParagraph(DocxBodyElement element)
         {

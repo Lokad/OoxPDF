@@ -236,11 +236,6 @@ internal sealed partial class DocxReader
             if (textBoxContent is null && ReadDrawingImage(inline, package, relationships, styles.RunThemeColors,
                 revision, cancellationToken, useRotatedInlineExtents: documentSettings?.CompatibilityMode == 15) is { } image)
             {
-                string? baselinePosition = (string?)run.Element(WordprocessingNamespace + "rPr")?
-                    .Element(WordprocessingNamespace + "position")?.Attribute(WordprocessingNamespace + "val");
-                if (int.TryParse(OoxXml.TrimXmlToken(baselinePosition), NumberStyles.AllowLeadingSign,
-                    CultureInfo.InvariantCulture, out int halfPoints) && halfPoints != 0)
-                    image = image with { InlineBaselineOffsetPoints = halfPoints / 2d };
                 AddImage(inline, image);
                 continue;
             }
@@ -303,6 +298,22 @@ internal sealed partial class DocxReader
 
         void AddImage(XElement source, DocxInlineImage image)
         {
+            XNamespace w = WordprocessingNamespace;
+            string? baselinePosition = (string?)run.Element(w + "rPr")?.Element(w + "position")?.Attribute(w + "val");
+            if (int.TryParse(OoxXml.TrimXmlToken(baselinePosition), NumberStyles.AllowLeadingSign,
+                CultureInfo.InvariantCulture, out int halfPoints) && halfPoints != 0)
+            {
+                if (source.Name == WordprocessingDrawingNamespace + "inline")
+                    image = image with { InlineBaselineOffsetPoints = halfPoints / 2d };
+                else if (image is { InlineArrow: null, Bytes.Length: > 0, Crop.IsEmpty: true } &&
+                    OoxImageDecoder.IsPngContentType(image.ContentType) &&
+                    source.Parent is { } pict && pict.Name == w + "pict" && ReferenceEquals(pict.Parent, run) &&
+                    source.Element(VmlNamespace + "imagedata") is not null &&
+                    ReadVmlTextBoxStyle(source) is { } style &&
+                    (!style.TryGetValue("position", out var placement) || placement.Equals("static", StringComparison.OrdinalIgnoreCase)) &&
+                    !style.ContainsKey("rotation") && !style.ContainsKey("flip"))
+                    image = image with { VmlExactBaselineOffsetPoints = halfPoints / 2d };
+            }
             var position = (positions ??= ReadRunInlinePositions(run, cancellationToken))[source];
             (images ??= []).Add(image with { SourceRunIndex = sourceRunIndex,
                 SourceTextOffsetInRun = position.Offset, SourceOrderInRun = position.Order });

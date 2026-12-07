@@ -3850,8 +3850,16 @@ internal sealed partial class DocxLayoutEngine
                     return placed with { Bottom = Math.Max(fragmentContentY, placed.Bottom) };
                 }).ToArray();
             }
+            // Keep the original frame for row fragmentation and source membership.
+            bool positionExactCellPictures = Story is null && tableContext.SourceBlockIndex >= 0 &&
+                !table.HasFloatingPosition && !row.IsHeader && FragmentCount == 1 && paragraphSpacingScale == 1d &&
+                visualOwnership == DocxTableCellVisualOwnership.OwnCell && cell.HasHorizontalTextDirection &&
+                !cell.ParticipatesInVerticalMerge && appliedWrap is null;
             IReadOnlyList<DocxInlineImageLayout> inlineImages = cellPlacedImages
                 .Where(image => VerticalOverlap(image.Y, image.Height, fragmentContentY, fragmentContentHeight) > 0.001d)
+                .Select(image => positionExactCellPictures && image.Story?.Kind == DocxStoryKind.TableCell &&
+                    image.SourceParagraph is { } owner && !DocxTableCellContent.FitTextAppliesTo(cell, owner)
+                    ? PositionOrderedPictureInExactLine(image) : image)
                 .ToArray();
             // The leading inset preserves the frame's printed padding. A box
             // from the preceding source window may intersect that padding.
