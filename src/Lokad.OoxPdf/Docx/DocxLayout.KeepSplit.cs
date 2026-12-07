@@ -741,7 +741,7 @@ internal sealed partial class DocxLayoutEngine
         bool scaleMinimumBodyAdvances = false, CancellationToken cancellationToken = default,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null, int? pageCount = null,
         bool allowJustifiedSpaceCompression = false, bool wrapDefaultTabsAtEdge = false,
-        bool requireCompleteTextWidth = false)
+        bool requireCompleteTextWidth = false, double? rightInkLimit = null)
     {
         double height = 0d;
         double fontSize = GetParagraphFontSize(paragraph);
@@ -778,10 +778,31 @@ internal sealed partial class DocxLayoutEngine
             for (int index = 0; index < lines.Length; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (requireCompleteTextWidth && !FitsLineAdvance(MeasureDrawableTextSpansForLayout(lines[index].Spans,
-                    fontSize, textMeasurer, lines[index].TabStopsOverride ?? tabStops, defaultTabStopPoints * fixedScale, pageNumber),
-                    index == 0 ? firstParagraphWidth : continuationParagraphWidth))
-                    return double.PositiveInfinity;
+                if (requireCompleteTextWidth || rightInkLimit.HasValue)
+                {
+                    var spans = lines[index].Spans;
+                    double drawableWidth = MeasureDrawableTextSpansForLayout(spans, fontSize, textMeasurer,
+                        lines[index].TabStopsOverride ?? tabStops, defaultTabStopPoints * fixedScale, pageNumber);
+                    if (!FitsLineAdvance(drawableWidth, index == 0 ? firstParagraphWidth : continuationParagraphWidth))
+                        return double.PositiveInfinity;
+                    if (rightInkLimit is double limit)
+                    {
+                        if (textMeasurer is not DocxFontPlanTextMeasurer fontPlan) return double.PositiveInfinity;
+                        double reach = 0d;
+                        foreach (var span in spans)
+                        {
+                            if (string.IsNullOrWhiteSpace(span.Text)) continue;
+                            if (!fontPlan.TryMeasurePlainTextInkRightReach(span, out double ink))
+                                return double.PositiveInfinity;
+                            reach = Math.Max(reach, ink);
+                        }
+                        // Every glyph origin is within this left-aligned line's occupied
+                        // advance. Include the largest measured reach from a glyph origin
+                        // so trailing ink cannot extend into foreground rectangle paint.
+                        double lineStart = index == 0 ? textStartOffset : GetParagraphTextStartOffset(paragraph, fixedScale);
+                        if (lineStart + drawableWidth + reach > limit) return double.PositiveInfinity;
+                    }
+                }
                 height += profile.Source == DocxLineHeightSource.BodySingleLineAuto
                     ? ResolveWrappedBodyLineProfile(paragraph, profile, fontSize, lines[index], textMeasurer, useLineMetrics).Profile.LineHeight
                     : lineHeight;

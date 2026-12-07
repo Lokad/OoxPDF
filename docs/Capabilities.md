@@ -89,7 +89,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   admitting its paragraphs together. A fitting no-wrap rectangle can paint
   from an otherwise empty body paragraph with a hidden paragraph mark. The
   rectangle shares a fitting successor's line top or stays on the outgoing
-  page before an explicit paragraph page break.
+  page before an explicit paragraph page break. It can also follow an
+  immediately adjacent kept paragraph that needs a fresh matching page
+  when that paragraph's measured text clears the rectangle.
   Square-wrapped opening pictures can split plain static text across both sides
   when it fits on the existing row.
   Eligible column-relative square pictures and fixed textboxes wrap an opening

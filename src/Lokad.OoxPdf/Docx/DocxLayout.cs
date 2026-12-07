@@ -4351,7 +4351,8 @@ internal sealed partial class DocxLayoutEngine
             }
             else if (paragraph.Images.Count == 0 && paragraph.InlineTextBoxes.Count == 0)
             {
-                bool ownsRectangle = CanPlaceHiddenBodyAnchor();
+                bool ownsRectangle = CanPlaceHiddenBodyAnchor(out bool moveWithKeptSuccessor);
+                if (moveWithKeptSuccessor) AdvanceColumnOrPage();
                 double advance = ownsRectangle ? 0d : lineHeight;
                 cursorY = ResolveBodyWrapCursor(cursorY, advance);
                 if (paragraphWraps is not null && paragraph is { ListLabel: null, InlineReferences.Count: 0, FieldReferences.Count: 0 })
@@ -4383,8 +4384,9 @@ internal sealed partial class DocxLayoutEngine
                 cursorY -= advance;
                 activeColumnHasContent = true;
 
-                bool CanPlaceHiddenBodyAnchor()
+                bool CanPlaceHiddenBodyAnchor(out bool moveWithKeptSuccessor)
                 {
+                    moveWithKeptSuccessor = false;
                     if (hiddenBodyAnchorRectangles?.GetValueOrDefault(elementIndex) is not { Revisions.Count: 0 } rectangle ||
                         paragraphSpacingScale != 1d || page.ColumnFrames.Count != 1 || continuousColumnBand is not null ||
                         !HasCurrentColumnContent() || hasNormalNotes || ResolveBodyWrapBands() is not null ||
@@ -4393,37 +4395,52 @@ internal sealed partial class DocxLayoutEngine
                         ReadEmuPoints(rectangle.ExtentCyValue) is not (> 0d and double height) ||
                         ReadEmuPoints(rectangle.ExtentCxValue) is not (> 0d and double extentWidth) ||
                         ReadEmuPoints(rectangle.HorizontalOffsetValue) is not (>= 0d and double offset) ||
-                        cursorY > page.Height || cursorY - height < CurrentParagraphFrameBottom())
+                        cursorY > page.Height)
                         return false;
 
                     var reference = new DocxAnchorReferenceFrame(page.MarginLeft, page.Width - page.MarginRight);
                     if (ResolveHorizontalPlacement(reference, extentWidth, null, offset).Position is not double left ||
-                        left < 0d || left + extentWidth > page.Width || currentItems.LastOrDefault() is not DocxTextLineLayout previous ||
-                        previous.X + previous.Width > left && !PlainLineInkClearsRectangle(previous, cursorY, above: true))
-                        return false;
+                        left < 0d || left + extentWidth > page.Width) return false;
+
+                    DocxBodyElement following = document.BodyElements[elementIndex + 1];
+                    double frameBottom = CurrentParagraphFrameBottom();
+                    bool fitsHere = cursorY - height >= frameBottom &&
+                        currentItems.LastOrDefault() is DocxTextLineLayout previous &&
+                        (previous.X + previous.Width <= left || PlainLineInkClearsRectangle(previous, cursorY, above: true));
 
                     // An explicit following break belongs to the next text
                     // paragraph; the glyphless owner stays on its current sheet.
-                    DocxBodyElement following = document.BodyElements[elementIndex + 1];
-                    if (following is DocxPageBreakElement { SourceKind: DocxBreakSourceKind.PageBreakBefore }) return true;
-
-                    // A normal successor can share this top if all of its lines
-                    // fit here and its authored text area clears the rectangle.
-                    // Kept or otherwise moving successors retain their old slot.
+                    if (following is DocxPageBreakElement { SourceKind: DocxBreakSourceKind.PageBreakBefore }) return fitsHere;
                     if (following is not DocxParagraphElement { Revisions.Count: 0, Paragraph: { } next } ||
                         textMeasurer is null || !IsPlainKeepChainParagraph(next) ||
                         next is not { SpacingBeforePoints: 0d, SpacingAfterPoints: 0d, DrawingOwners.Count: 0,
                             InlineReferences.Count: 0, Shading: null, HasParagraphBorders: false, FieldReferences.Count: 0,
-                            KeepRules: { KeepLines: not true, KeepNext: not true } } ||
-                        !HasDistanceBasedParagraphSpacing(next) || !IsExactLineSpacing(next.EffectiveProperties) ||
-                        left < x + width - GetParagraphRightInset(next, 1d))
+                            KeepRules.KeepNext: not true } ||
+                        !HasDistanceBasedParagraphSpacing(next) || !IsExactLineSpacing(next.EffectiveProperties))
+                        return false;
+
+                    bool kept = next.KeepRules.KeepLines == true;
+                    if (kept
+                        ? !CanRehomeOwnWrapRectangle(height, frameBottom) ||
+                            floatingWrapBandsByPage?.GetValueOrDefault(ProjectCurrentPageNumber())?.ColumnBands is [not null, ..] ||
+                            next.Runs.Any(run => run.Text.Contains('\t')) ||
+                            !next.Runs.Any(run => !run.EffectiveProperties.Hidden && !string.IsNullOrWhiteSpace(run.Text))
+                        : !fitsHere || left < x + width - GetParagraphRightInset(next, 1d))
                         return false;
 
                     double required = EstimateParagraphContentHeight(next, width, textMeasurer, defaultTabStopPoints,
                         CurrentPageNumber(), 1d, scaleExactBodyAdvances: false, cancellationToken: cancellationToken,
                         allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15, wrapDefaultTabsAtEdge: true,
-                        requireCompleteTextWidth: true);
-                    return FitsLineAdvance(required, cursorY - CurrentParagraphFrameBottom());
+                        requireCompleteTextWidth: true, rightInkLimit: kept ? left - x : null);
+                    bool successorFitsHere = FitsLineAdvance(required, cursorY - frameBottom);
+                    if (!kept) return successorFitsHere;
+
+                    // Ignore the hidden mark when testing the need to move.
+                    // If the complete kept paragraph fits here, or cannot fit
+                    // the matching fresh frame, retain the earlier fallback.
+                    moveWithKeptSuccessor = !successorFitsHere &&
+                        FitsLineAdvance(required, page.Height - page.MarginTop - frameBottom);
+                    return moveWithKeptSuccessor;
                 }
             }
 

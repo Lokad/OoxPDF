@@ -2363,6 +2363,18 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(FindLabel(Paint(carrier: false, pageBreak: true).Pages, "Beside first"),
                 FindLabel(outgoing.Pages, "Beside first"));
 
+            const string freshPaint = "396 732 100 24 re f";
+            var moved = Paint(keep: true, prefixHeight: 708, rightIndent: 0);
+            var unadornedMove = Paint(carrier: false, keep: true, prefixHeight: 708, rightIndent: 0);
+            TestAssert.Equal(2, moved.Pages.Length);
+            TestAssert.True(!moved.Pages[0].Content.Contains("100 24 re f", StringComparison.Ordinal),
+                "The hidden mark has no rectangle on the page the kept text leaves.");
+            TestAssert.Contains(freshPaint, moved.Pages[1].Content);
+            TestAssert.True(moved.Diagnostics.All(diagnostic => diagnostic.Id != "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
+                "The rectangle has the kept paragraph's committed fresh-page owner.");
+            foreach (string text in new[] { "Earlier line", "Beside first", "Beside last" })
+                TestAssert.Equal(FindLabel(unadornedMove.Pages, text), FindLabel(moved.Pages, text));
+
             var visibleMark = Paint(hiddenMark: false);
             var hiddenRun = Paint(hiddenRun: true);
             TestAssert.True(!visibleMark.Pages[0].Content.Contains(shapePaint, StringComparison.Ordinal) &&
@@ -2373,23 +2385,25 @@ internal static class DocxGlyphlessAnchorTests
                 "The ordinary carrier still consumes its paragraph slot.");
             TestAssert.Equal(FindLabel(visibleMark.Pages, "Beside first"), FindLabel(hiddenRun.Pages, "Beside first"));
 
-            foreach (var (keep, prefixHeight, rightIndent, markHeight) in new[]
-                { (true, 12, 240, 0), (true, 12, 240, 12), (false, 700, 240, 12), (false, 12, 0, 12) })
+            foreach (var (keep, prefixHeight, rightIndent, markHeight, wideFollower) in new[]
+                { (true, 12, 240, 0, false), (true, 696, 0, 12, false), (true, 708, 0, 12, true),
+                    (false, 700, 240, 12, false), (false, 12, 0, 12, false) })
             {
-                var rejected = Paint(keep: keep, prefixHeight: prefixHeight, rightIndent: rightIndent, markHeight: markHeight);
+                var rejected = Paint(keep: keep, prefixHeight: prefixHeight, rightIndent: rightIndent, markHeight: markHeight,
+                    wideFollower: wideFollower);
                 var retained = Paint(keep: keep, prefixHeight: prefixHeight, rightIndent: rightIndent,
-                    hiddenMark: false, markHeight: markHeight);
+                    hiddenMark: false, markHeight: markHeight, wideFollower: wideFollower);
                 TestAssert.Equal(retained.Pages.Length, rejected.Pages.Length);
                 foreach (string text in new[] { "Earlier line", "Beside first", "Beside last" })
                     TestAssert.Equal(FindLabel(retained.Pages, text), FindLabel(rejected.Pages, text));
                 TestAssert.True(rejected.Pages.All(page => !page.Content.Contains("100 24 re f", StringComparison.Ordinal)) &&
                     rejected.Diagnostics.Any(diagnostic => diagnostic.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
-                    "A kept successor, physical overflow or intersecting text frame rejects the rectangle even with an authored zero slot.");
+                    "A kept successor that fits, physical overflow or text in the paint frame retains the ordinary fallback.");
             }
 
             (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Paint(bool carrier = true, bool hiddenMark = true,
                 bool hiddenRun = false, bool pageBreak = false, bool keep = false, int prefixHeight = 12, int rightIndent = 240,
-                int markHeight = 12)
+                int markHeight = 12, bool wideFollower = false)
             {
                 var diagnostics = new List<OoxPdfDiagnostic>();
                 string anchor = OwnerRectangle(24, hiddenRun, "<wp:wrapNone/>", width: 100).Replace(
@@ -2401,7 +2415,7 @@ internal static class DocxGlyphlessAnchorTests
                 string following = $"""
                     <w:p><w:pPr>{(pageBreak ? "<w:pageBreakBefore/>" : string.Empty)}{(keep ? "<w:keepLines/>" : string.Empty)}
                       {RectangleOwnerSpacing(12)}<w:ind w:right="{rightIndent * 20}"/></w:pPr>
-                      <w:r><w:t>Beside first</w:t><w:br/><w:t>Beside last</w:t></w:r>
+                      <w:r><w:t>Beside first{(wideFollower ? new string('M', 42) : string.Empty)}</w:t><w:br/><w:t>Beside last</w:t></w:r>
                     </w:p>
                     """;
                 return (RenderFrameBody(Paragraph("Earlier line", RectangleOwnerSpacing(prefixHeight)) + owner + following,
