@@ -2309,6 +2309,7 @@ internal sealed partial class DocxLayoutEngine
         // empty page. An oversized group may flow across pages; its suffixes must
         // not each request another fresh page. Keep-lines remains paragraph-owned.
         int keepChainEndIndex = -1;
+        int groupedParagraphBorderEnd = -1;
         (DocxFloatingDrawing Drawing, int Follower, int Page)? keptFollowingWrap = null;
 
         DocxFloatingDrawingLayout? FindKeptFollowingRectangle(IReadOnlyList<int> chain)
@@ -3481,6 +3482,18 @@ internal sealed partial class DocxLayoutEngine
                     ? WrapInlineMath(paragraph, preparedMath, textSpans, ref lines, paragraphWidth, continuationParagraphWidth,
                         paragraphFontSize, textMeasurer, paragraphSpacingScale, defaultTabStopPoints, CurrentPageNumber(), cancellationToken)
                     : null;
+                bool startsBorderGroup = false;
+                if (elementIndex > groupedParagraphBorderEnd && elementIndex > keepChainEndIndex &&
+                    paragraph.UniformHorizontalBorders is not null && textMeasurer is DocxFontPlanTextMeasurer borderFontPlan &&
+                    paragraphSpacingScale == 1d && page.ColumnFrames.Count == 1 && continuousColumnBand is null &&
+                    !hasNormalNotes && ResolveBodyWrapBands() is null)
+                {
+                    groupedParagraphBorderEnd = ResolveFittingParagraphBorderGroup(document.BodyElements, elementIndex,
+                        lines, width, cursorY - CurrentParagraphFrameBottom(), borderFontPlan,
+                        defaultTabStopPoints, CurrentPageNumber(), document.Settings.CompatibilityMode == 15, cancellationToken);
+                    startsBorderGroup = groupedParagraphBorderEnd >= elementIndex;
+                }
+                var groupedBorder = elementIndex <= groupedParagraphBorderEnd ? paragraph.UniformHorizontalBorders : null;
                 bool canResumeText = paragraph.Equations.Count == 0 && paragraph.Images.Count == 0 && paragraph.InlineTextBoxes.Count == 0;
                 var drawingPositions = ProjectDrawingTextPositions(paragraph, textSpans, cancellationToken);
                 int nextDrawingPosition = 0;
@@ -3682,7 +3695,10 @@ internal sealed partial class DocxLayoutEngine
                         tailAdvance = scalesExactBodyAdvance ? lineHeight : nextHeight;
                     }
                     double admissionAdvance = lineAdvance + tailAdvance;
-                    var bottomBorder = ResolveBodyParagraphBottomBorder();
+                    if (groupedBorder is not null)
+                        extraAbove += groupedBorder.SpacePoints + (startsBorderGroup
+                            ? DocxTableBorderGeometry.ResolveNominalWidth(groupedBorder.Edge) : 0d);
+                    var bottomBorder = groupedBorder ?? ResolveBodyParagraphBottomBorder();
                     double borderAdvance = bottomBorder is null ? 0d :
                         bottomBorder.SpacePoints + DocxTableBorderGeometry.ResolveNominalWidth(bottomBorder.Edge);
                     if (bottomBorder is not null && !FitsLineAdvance(extraAbove + lineAdvance + extraBelow + borderAdvance,
@@ -4042,6 +4058,8 @@ internal sealed partial class DocxLayoutEngine
                     {
                         FrameOriginOffsetX = lineFrame.X - lineShape.X,
                         WrapGapOffsetsX = followingFragments.Count == 0 ? [] : lineFrame.MeasureGapOffsets(lineShape.X),
+                        ParagraphTopBorderFrame = !startsBorderGroup || groupedBorder is null ? null :
+                            CreateParagraphTopBorderFrame(paragraph, groupedBorder, lineFrame.X, lineFrame.Width, lineShape.X, baselineOffset),
                         ParagraphBottomBorderFrame = bottomBorder is null ? null : CreateParagraphBottomBorderFrame(
                             paragraph, bottomBorder, lineFrame.X, lineFrame.Width, lineShape.X,
                             baselineOffset - lineAdvance - extraBelow),

@@ -27,13 +27,11 @@ internal sealed partial class DocxRenderer
         foreach (DocxLayoutItem item in items)
         {
             token.ThrowIfCancellationRequested();
-            if (item is DocxTextLineLayout { ParagraphBottomBorderFrame: { } edge, SourceParagraph.BottomBorder: { } border } text)
+            if (item is DocxTextLineLayout { SourceParagraph: { } source } text &&
+                (source.BottomBorder ?? source.UniformHorizontalBorders) is { } border)
             {
-                var color = ReadColor(border.Edge.Color);
-                graphics.SetFillRgb(color.Red, color.Green, color.Blue);
-                RenderTableBorderStrip(graphics, border.Edge, text.X + edge.OffsetX + ResolveTextEmissionXOffset(markupContext),
-                    text.BaselineY + edge.BaselineInset - edge.Height - ResolveTextEmissionBaselineOffset(markupContext),
-                    edge.Width, edge.Height, DocxTableBorderOrientation.Horizontal);
+                RenderBorder(text.ParagraphTopBorderFrame, text, border);
+                RenderBorder(text.ParagraphBottomBorderFrame, text, border);
             }
             if (item.ParagraphShadingFrame is not { } frame || ParagraphPaintSource(item)?.Shading is not { } shading)
                 continue;
@@ -50,6 +48,16 @@ internal sealed partial class DocxRenderer
                 x + frame.OffsetX + ResolveTextEmissionXOffset(markupContext),
                 baseline + frame.BaselineInset - frame.Height - yOffset,
                 frame.Width, frame.Height);
+        }
+
+        void RenderBorder(DocxParagraphPaintFrame? frame, DocxTextLineLayout text, DocxParagraphBottomBorder border)
+        {
+            if (frame is not { } edge) return;
+            var color = ReadColor(border.Edge.Color);
+            graphics.SetFillRgb(color.Red, color.Green, color.Blue);
+            RenderTableBorderStrip(graphics, border.Edge, text.X + edge.OffsetX + ResolveTextEmissionXOffset(markupContext),
+                text.BaselineY + edge.BaselineInset - edge.Height - ResolveTextEmissionBaselineOffset(markupContext),
+                edge.Width, edge.Height, DocxTableBorderOrientation.Horizontal);
         }
     }
 }

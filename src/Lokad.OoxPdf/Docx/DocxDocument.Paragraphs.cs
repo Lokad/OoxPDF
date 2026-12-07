@@ -26,6 +26,7 @@ internal sealed record DocxParagraph(
     public DocxParagraphShading? Shading { get; init; }
     public bool HasParagraphBorders { get; init; }
     public DocxParagraphBottomBorder? BottomBorder { get; init; }
+    public DocxParagraphBottomBorder? UniformHorizontalBorders { get; init; }
     public DocxParagraphIndent Indent { get; init; } = DocxParagraphIndent.Empty;
     public DocxParagraphIndent DirectIndent { get; init; } = DocxParagraphIndent.Empty;
     public IReadOnlyList<DocxTabStop> TabStops { get; init; } = [];

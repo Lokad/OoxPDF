@@ -71,10 +71,83 @@ internal sealed partial class DocxLayoutEngine
             baselineInset + beforeSpacing, lineHeight + beforeSpacing + (continuesShading ? afterSpacing : 0d), scale);
     }
 
+    private static DocxParagraphPaintFrame CreateParagraphTopBorderFrame(DocxParagraph paragraph,
+        DocxParagraphBottomBorder border, double frameX, double frameWidth, double lineX, double lineTopFromBaseline)
+    {
+        double height = DocxTableBorderGeometry.ResolveVisibleWidth(border.Edge);
+        return CreateParagraphPaintFrame(paragraph, frameX, frameWidth, lineX,
+            lineTopFromBaseline + border.SpacePoints + height, height, 1d);
+    }
+
     private static DocxParagraphPaintFrame CreateParagraphBottomBorderFrame(DocxParagraph paragraph,
         DocxParagraphBottomBorder border, double frameX, double frameWidth, double lineX, double lineBottomFromBaseline) =>
         CreateParagraphPaintFrame(paragraph, frameX, frameWidth, lineX,
             lineBottomFromBaseline - border.SpacePoints, DocxTableBorderGeometry.ResolveVisibleWidth(border.Edge), 1d);
+
+    private static int ResolveFittingParagraphBorderGroup(IReadOnlyList<DocxBodyElement> elements, int start,
+        DocxWrappedTextLine[] firstLines, double width, double availableHeight, DocxFontPlanTextMeasurer measurer,
+        double defaultTab, DocxPageNumber pageNumber, bool compressSpaces, CancellationToken token)
+    {
+        if (start > 0 && elements[start - 1] is DocxParagraphElement { Paragraph.HasParagraphBorders: true } ||
+            elements[start] is not DocxParagraphElement { Paragraph.UniformHorizontalBorders: { } border } first ||
+            start + 1 >= elements.Count ||
+            elements[start + 1] is not DocxParagraphElement { Paragraph.UniformHorizontalBorders: { } nextBorder } ||
+            nextBorder != border)
+            return -1;
+
+        var owner = first.Paragraph;
+        double left = ParagraphShadingLeftInset(owner, 1d);
+        double right = GetParagraphRightInset(owner, 1d);
+        double band = DocxTableBorderGeometry.ResolveNominalWidth(border.Edge);
+        double required = band;
+        int index = start;
+        // Preflight the complete same-frame group through the ordinary wrapper
+        // before consuming any border spacing, so rejected groups retain flow.
+        for (; index < elements.Count && elements[index] is DocxParagraphElement { Paragraph.HasParagraphBorders: true } member; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var paragraph = member.Paragraph;
+            if (paragraph.UniformHorizontalBorders != border || member.Revisions.Count != 0 ||
+                !IsExactLineSpacing(paragraph.EffectiveProperties) || !HasDistanceBasedParagraphSpacing(paragraph) ||
+                paragraph is not { SpacingBeforePoints: 0d, SpacingAfterPoints: 0d, PageBreakBefore: false, HasStyleSeparator: false,
+                    DrawingOwners.Count: 0, InlineReferences.Count: 0, Shading: null, PropertyRevision: null } ||
+                paragraph.KeepRules.KeepLines == true || paragraph.KeepRules.KeepNext == true ||
+                !DocxPlainBodyFrame.IsPlainParagraph(paragraph) ||
+                paragraph.Runs.Any(run => run.Text.AsSpan().ContainsAny('\t', '\n', '\r')) ||
+                left != ParagraphShadingLeftInset(paragraph, 1d) || right != GetParagraphRightInset(paragraph, 1d))
+                return -1;
+
+            double fontSize = GetParagraphFontSize(paragraph);
+            var profile = ResolveLineHeightProfile(paragraph, fontSize, measurer);
+            var lines = firstLines;
+            if (index != start)
+            {
+                double firstWidth = Math.Max(1d, width - GetParagraphFirstLineIndentOffset(paragraph, 1d) - right);
+                double continuingWidth = Math.Max(1d, width - GetParagraphTextStartOffset(paragraph, 1d) - right);
+                lines = WrapBodyParagraph(paragraph, CreateTextSpans(paragraph.Runs, pageNumber, null), firstWidth,
+                    continuingWidth, fontSize, measurer, paragraph.TabStops, defaultTab, pageNumber, token,
+                    firstLineTabs: null, scale: 1d, sourceStartOffset: 0,
+                    justifySpaces: compressSpaces, unobstructed: true);
+            }
+            if (lines is not [var line] || string.IsNullOrWhiteSpace(line.Text)) return -1;
+            var (metricParagraph, measured, measuredSize) = ResolveWrappedBodyLineProfile(
+                paragraph, profile, fontSize, line, measurer, UsesBodyTextLineMetrics(paragraph, profile, measurer));
+            if (measured.Source != DocxLineHeightSource.ExactLineSpacing) return -1;
+            double offset = (!ReferenceEquals(metricParagraph, paragraph)
+                    ? DocxLineMetrics.ResolveUniformBodyTypographicBaselineInset(metricParagraph, measuredSize, measurer) : null)
+                ?? ResolveOrderedBodyBaselineInset(metricParagraph, measuredSize, measured.LineHeight, measurer);
+            foreach (var span in line.Spans)
+            {
+                if (string.IsNullOrWhiteSpace(span.Text)) continue;
+                if (!measurer.TryMeasurePlainTextInkVerticalBounds(span, out double ascent, out double descent) ||
+                    ascent >= offset + border.SpacePoints || descent >= measured.LineHeight - offset + border.SpacePoints)
+                    return -1;
+            }
+            required += measured.LineHeight + 2d * border.SpacePoints + band;
+            if (!FitsLineAdvance(required, availableHeight)) return -1;
+        }
+        return index - 1;
+    }
 
     private static DocxParagraphPaintFrame CreateParagraphPaintFrame(DocxParagraph paragraph,
         double frameX, double frameWidth, double itemX, double baselineInset, double height, double scale)

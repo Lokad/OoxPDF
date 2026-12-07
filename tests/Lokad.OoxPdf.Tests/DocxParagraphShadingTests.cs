@@ -85,6 +85,90 @@ internal static partial class DocxParagraphShadingTests
         }
     }
 
+    public static void DocxEquivalentExactParagraphBordersShareAFittingGroup()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var ordinary = Render(mode, "omitted").Single();
+            var page = Render(mode, "group").Single();
+            const double stripe = 1.44d;
+            const double nominalBand = 4.5d;
+            const double edgeSpace = 4d;
+            const double line = 12d;
+            var baselines = Baselines(page);
+            var baseline = Baselines(ordinary);
+            double separation = line + 2d * edgeSpace + nominalBand;
+            TestAssert.Equal(baseline["Before"], baselines["Before"]);
+            TestAssert.True(Math.Abs(baseline["Group one"] - baselines["Group one"] - edgeSpace - nominalBand) < .001d &&
+                Math.Abs(baselines["Group one"] - baselines["Group two"] - separation) < .001d &&
+                Math.Abs(baselines["Group two"] - baselines["Group three"] - separation) < .001d &&
+                Math.Abs(baseline["After"] - baselines["After"] - 6d * edgeSpace - 4d * nominalBand) < .001d,
+                "The exterior and intervening border slots reserve their height while the ordinary exact line pitch stays intact.");
+
+            var spans = Regex.Matches(page.Content, @"(?m)^([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) re f\r?$")
+                .Select(match => (X: Read(match, 1), Y: Read(match, 2), Width: Read(match, 3), Height: Read(match, 4)))
+                .OrderByDescending(band => band.Y).ToArray();
+            TestAssert.Equal(8, spans.Length);
+            TestAssert.True(spans.All(band => Math.Abs(band.Height - stripe) < .001d &&
+                band.X == spans[0].X && band.Width == spans[0].Width && band.Width > 400d),
+                "All four double-rule slots paint both equal-width strips.");
+            for (int i = 0; i < spans.Length; i += 2)
+                TestAssert.True(Math.Abs(spans[i].Y - spans[i + 1].Y - 2d * stripe) < .001d, "The rule leaves one strip of clear gap.");
+            TestAssert.True(spans[1].Y > baselines["Group one"] &&
+                spans[2].Y < baselines["Group one"] && spans[3].Y > baselines["Group two"] &&
+                spans[4].Y < baselines["Group two"] && spans[5].Y > baselines["Group three"] &&
+                spans[6].Y < baselines["Group three"] && spans[7].Y > baselines["After"],
+                "Exterior and between strips stay in their individual text-free slots.");
+
+            foreach (var (variant, height, auto) in new[] { ("group", 84, false), ("different", 792, false),
+                ("group", 792, true), ("overlong", 792, false) })
+                TestAssert.True(Render(mode, variant, height, auto).Select(p => p.Content)
+                    .SequenceEqual(Render(mode, variant == "overlong" ? "omitted-long" : "omitted", height, auto).Select(p => p.Content)),
+                    "A pressured, nonmatching, automatic or multiline group retains its unbordered source layout.");
+        }
+
+        static double Read(Match match, int index) => double.Parse(match.Groups[index].Value, CultureInfo.InvariantCulture);
+
+        static Dictionary<string, double> Baselines(PdfPage page) =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false)
+                .Where(show => show.Text.Length != 0).GroupBy(show => show.Y).ToDictionary(
+                    group => string.Concat(group.Select(show => show.Text)).TrimEnd(), group => group.Key);
+
+        static PdfPage[] Render(OoxPdfDocxMarkupMode mode, string variant, int height = 792, bool auto = false)
+        {
+            var document = DocxInlineCompositionTests.ReadMutation("ParagraphShading/flow", mode, false, false, (xml, w, _) =>
+            {
+                XElement body = xml.Root!.Element(w + "body")!;
+                XElement section = body.Element(w + "sectPr")!;
+                foreach (var child in body.Elements().Where(child => child != section).ToArray()) child.Remove();
+                section.Element(w + "pgSz")!.SetAttributeValue(w + "h", height * 20);
+                var margins = section.Element(w + "pgMar")!;
+                margins.SetAttributeValue(w + "top", 360);
+                margins.SetAttributeValue(w + "bottom", 360);
+                for (int i = 0; i < 5; i++)
+                {
+                    bool member = i is >= 1 and <= 3;
+                    int size = variant == "different" && i == 2 ? 24 : 12;
+                    string label = new[] { "Before", "Group one", "Group two", "Group three", "After" }[i];
+                    if (i == 2 && variant is "overlong" or "omitted-long") label = string.Concat(Enumerable.Repeat(label + " ", 35));
+                    XElement? borders = member && !variant.StartsWith("omitted", StringComparison.Ordinal) ?
+                        new XElement(w + "pBdr", new[] { "top", "bottom", "between" }.Select(edge => new XElement(w + edge,
+                            new XAttribute(w + "val", "double"), new XAttribute(w + "sz", size),
+                            new XAttribute(w + "space", 4), new XAttribute(w + "color", "1E2761")))) : null;
+                    section.AddBeforeSelf(new XElement(w + "p", new XElement(w + "pPr", borders,
+                        new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
+                            new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", auto ? "auto" : "exact"))),
+                        new XElement(w + "r", new XElement(w + "rPr", new XElement(w + "sz", new XAttribute(w + "val", 18))),
+                            new XElement(w + "t", label))));
+                }
+            });
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+        }
+    }
+
     public static void DocxIsolatedParagraphBottomBorderPaintsAndReservesSpace()
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })

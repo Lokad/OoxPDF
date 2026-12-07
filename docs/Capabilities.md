@@ -64,7 +64,10 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   paragraphs paint across the paragraph frame. The border and its authored
   gap stay with the text line during page admission. A single bottom rule on
   a plain one-line header paints when its full band fits above the body margin.
-  Adjoining or inherited borders and other placements retain the existing fallback.
+  Inherited borders and other placements retain the existing fallback.
+  A complete same-sheet group of exact single-line body paragraphs can also
+  paint matching direct top, between, and bottom double borders. Automatic
+  lines, groups crossing a page, and more complex border sets retain fallback.
 - Supported paragraph-anchored pictures with top-and-bottom wrap clear their
   own text line. A zero-offset picture in a plain body paragraph can keep its
   anchor above the paragraph's before-spacing. Opening pictures in plain

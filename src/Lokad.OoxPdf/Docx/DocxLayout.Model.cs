@@ -154,6 +154,7 @@ internal sealed record DocxTextLineLayout(
     // heights are authored distances; automatic heights already contain metric scaling.
     public double? BodyLineBoxBaselineInsetPoints { get; init; }
     public double? BodyLineBoxHeightPoints { get; init; }
+    public DocxParagraphPaintFrame? ParagraphTopBorderFrame { get; init; }
     public DocxParagraphPaintFrame? ParagraphBottomBorderFrame { get; init; }
     // Measurement alone does not opt a cell into body hyperlink painting or a
     // qualified minimum-leading correction. Translations preserve this slot.

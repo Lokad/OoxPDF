@@ -480,6 +480,9 @@ internal sealed partial class DocxReader
                 (paragraph.Parent?.Name == WordprocessingNamespace + "body" ||
                  paragraph.Parent?.Name == WordprocessingNamespace + "hdr" && HasOnlyParagraphText(paragraph, cancellationToken, allowTabs: false))
                 ? ReadIsolatedParagraphBottomBorder(paragraphProperties, styles.RunThemeColors) : null,
+            UniformHorizontalBorders = !isContinuationFragment && !continuesAfterBreak &&
+                resolvedParagraph.BorderDeclarations == 1 && paragraph.Parent?.Name == WordprocessingNamespace + "body"
+                ? ReadUniformHorizontalParagraphBorders(paragraphProperties, styles.RunThemeColors) : null,
             Indent = resolvedParagraph.Indent,
             DirectIndent = directParagraph.Indent,
             TabStops = resolvedParagraph.TabStops,
@@ -2736,8 +2739,34 @@ internal sealed partial class DocxReader
         XNamespace w = WordprocessingNamespace;
         if (properties?.Element(w + "framePr") is not null ||
             properties?.Element(w + "pBdr") is not { } borders ||
-            borders.Element(w + "bottom") is not { } bottom || borders.Elements().Any(child => child != bottom) ||
-            bottom.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
+            borders.Element(w + "bottom") is not { } bottom || borders.Elements().Any(child => child != bottom))
+            return null;
+        return ReadParagraphBorder(bottom, themeColors);
+    }
+
+    private static DocxParagraphBottomBorder? ReadUniformHorizontalParagraphBorders(XElement? properties,
+        IReadOnlyDictionary<string, string>? themeColors)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (properties?.Element(w + "framePr") is not null ||
+            properties?.Element(w + "pBdr") is not { } borders ||
+            borders.Elements().Take(4).ToArray() is not [var top, var bottom, var between] ||
+            top.Name != w + "top" || bottom.Name != w + "bottom" || between.Name != w + "between" ||
+            ReadParagraphBorder(bottom, themeColors) is not { Edge.Value: "double" } border ||
+            !HasMatchingAttributes(top, bottom) || !HasMatchingAttributes(between, bottom))
+            return null;
+        return border;
+
+        static bool HasMatchingAttributes(XElement left, XElement right) =>
+            left.Attributes().Count() == right.Attributes().Count() &&
+            left.Attributes().All(attribute => (string?)right.Attribute(attribute.Name) == attribute.Value);
+    }
+
+    private static DocxParagraphBottomBorder? ReadParagraphBorder(XElement bottom,
+        IReadOnlyDictionary<string, string>? themeColors)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (bottom.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
                 (attribute.Name.Namespace != w || attribute.Name.LocalName is not ("val" or "color" or "sz" or "space" or "themeColor"))))
             return null;
 
