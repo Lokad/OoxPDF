@@ -257,17 +257,17 @@ internal sealed partial class PptxRenderer
     private static PptxTextFrameLayout CenterTextBlock(PptxTextFrameLayout layout, CancellationToken cancellationToken)
     {
         PptxTextFrameModel frame = layout.Model;
-        if (frame.BodyProperties.AnchorCenter != true || frame.Shape.Ancestors(PresentationNamespace + "grpSp").Any())
+        if (frame.BodyProperties.AnchorCenter != true || !frame.GroupPreservesTextAxes)
             return layout;
 
-        bool canCenterVerticalText = frame.BodyProperties is
+        bool canCenterVerticalText = frame.Orientation != PptxTextOrientation.Horizontal && frame.BodyProperties is
         {
             AnchorCenterSource: PptxTextBodyPropertySource.DirectBodyPr,
             Upright: false,
             RightToLeftColumns: false,
             ClipsTextHorizontally: false,
             VerticalOverflow: PptxTextVerticalOverflow.Overflow
-        };
+        } && !frame.Shape.Ancestors(PresentationNamespace + "grpSp").Any();
         if (!UsesOrdinaryRectangularTextFlow(frame, allowVertical: canCenterVerticalText))
             return layout;
 

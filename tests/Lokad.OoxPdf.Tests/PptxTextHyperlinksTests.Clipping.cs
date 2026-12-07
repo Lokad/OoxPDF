@@ -138,9 +138,24 @@ internal static partial class PptxTextHyperlinksTests
             var glyph = PortableRenderingTests.ReadPaintedSourceLabel(centered, "I").Single().Ink;
             TestAssert.True(glyph.X >= movedLink.X - .002d &&
                 glyph.X + glyph.Width <= movedLink.X + movedLink.Width + .002d, "The link covers the visible glyph.");
+            if (alignment != "l") continue;
+
+            foreach (var groupOffset in new[] { (0, 0), (76200, 127000) })
+            {
+                PdfPage grouped = Render(alignment, wrap, "anchorCtr=\"1\"", groupOffset).Page;
+                foreach (string label in new[] { "I", "Wwwwwwwwww", "Mmm" })
+                {
+                    TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(centered, label)
+                        .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(grouped, label)),
+                        $"A translation-only group preserves the complete painted geometry of {label}.");
+                }
+                TestAssert.Contains("72 0 432 540 re W* n", grouped.Content);
+                TestAssert.Equal(movedLink, grouped.Annotations.Single());
+            }
         }
 
-        static (PdfPage Page, PptxTextLayoutSnapshot Layout) Render(string alignment, string wrap, string center)
+        static (PdfPage Page, PptxTextLayoutSnapshot Layout) Render(string alignment, string wrap, string center,
+            (int X, int Y)? groupOffset = null)
         {
             var parts = RunLinkPackageParts($$"""
                 <a:p><a:pPr algn="{{alignment}}"/><a:r><a:rPr sz="1800"><a:hlinkClick r:id="rIdLink"/></a:rPr><a:t>I</a:t></a:r></a:p>
@@ -149,6 +164,31 @@ internal static partial class PptxTextHyperlinksTests
                 """,
                 """<Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/centered-block" TargetMode="External"/>""",
                 $"""<a:bodyPr {center} wrap="{wrap}" horzOverflow="clip" lIns="0" rIns="0" tIns="0" bIns="0"/>""");
+            if (groupOffset is { } translation)
+            {
+                const string slidePart = "ppt/slides/slide1.xml";
+                XNamespace p = "http://schemas.openxmlformats.org/presentationml/2006/main";
+                XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+                var slide = XDocument.Parse(parts[slidePart]);
+                XElement shape = slide.Descendants(p + "sp").Single();
+                XElement transform = shape.Element(p + "spPr")!.Element(a + "xfrm")!;
+                XElement offset = transform.Element(a + "off")!;
+                XElement extent = transform.Element(a + "ext")!;
+                var parentOffset = new XElement(offset);
+                offset.SetAttributeValue("x", (int)parentOffset.Attribute("x")! - translation.X);
+                offset.SetAttributeValue("y", (int)parentOffset.Attribute("y")! - translation.Y);
+                var group = new XElement(p + "grpSp",
+                    new XElement(p + "nvGrpSpPr",
+                        new XElement(p + "cNvPr", new XAttribute("id", 3), new XAttribute("name", "Centered text group")),
+                        new XElement(p + "cNvGrpSpPr"), new XElement(p + "nvPr")),
+                    new XElement(p + "grpSpPr", new XElement(a + "xfrm",
+                        parentOffset, new XElement(extent),
+                        new XElement(a + "chOff", offset.Attributes()), new XElement(a + "chExt", extent.Attributes()))));
+                shape.ReplaceWith(group);
+                group.Add(shape);
+                parts[slidePart] = slide.ToString();
+            }
+
             using var input = TestFixtures.CreateZipPackage(parts);
             using var package = OoxPackage.Open(input, default);
             var document = new PptxReader().Read(package, default);
