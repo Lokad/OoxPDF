@@ -610,9 +610,10 @@ internal sealed partial class DocxReader
             .FirstOrDefault();
         XElement? textBoxContent = EnumerateDrawingOwnedElements(anchor, WordprocessingNamespace + "txbxContent", cancellationToken)
             .FirstOrDefault();
-        XElement? headerRectangle = documentSettings?.CompatibilityMode == 15 ? ReadPageHeaderWrapRectangle(anchor) : null;
-        XElement? bodyRectangle = ReadBodyWrapRectangle(anchor, out var bodyRectangleFrame);
-        XElement? cellRectangle = ReadCellSquareWrapRectangle(anchor);
+        var themeColors = styles.RunThemeColors;
+        RgbColor? headerFill = documentSettings?.CompatibilityMode == 15 ? ReadPageHeaderWrapFill(anchor, themeColors) : null;
+        RgbColor? bodyFill = ReadBodyWrapFill(anchor, themeColors, out var bodyRectangleFrame);
+        RgbColor? cellFill = ReadCellSquareWrapFill(anchor, themeColors);
         XElement? backingBlip = ReadTextBoxBackingBlip(textBoxContent);
         string? relationshipId = ReadDrawingImageRelationshipId(anchor, cancellationToken, backingBlip);
         DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, styles.RunThemeColors, revision, cancellationToken, backingBlip);
@@ -671,21 +672,20 @@ internal sealed partial class DocxReader
             TextSource = anchor.Annotation<DocxDrawingTextSource>(),
             SourcePartName = sourcePartName,
             Revisions = RevisionList(revision),
-            TextBoxBodyElements = headerRectangle is null ? textBoxBodyElements : [],
+            TextBoxBodyElements = headerFill is null ? textBoxBodyElements : [],
             UsesTextBoxShapeAutoFit = UsesTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties, inline: false),
             HasFixedTextBoxFlowClip = hasFixedTextBoxFlowClip,
             HasEffectFreeTextBoxFrame = hasFixedTextBoxFlowClip &&
                 anchor.Document?.Root?.Name == WordprocessingNamespace + "hdr" &&
                 HasEffectFreeTextBoxFrame(anchor, textBoxContent),
-            IsPageHeaderWrapRectangle = headerRectangle is not null,
-            IsBodyWrapRectangle = bodyRectangle is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraph,
-            IsBodyOwnerWrapRectangle = bodyRectangle is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraphOwner,
-            IsFixedBodyWrapRectangle = bodyRectangle is not null && bodyRectangleFrame == WrapRectangleFrame.FixedBody,
-            IsCellSquareWrapRectangle = cellRectangle is not null,
-            TextBoxBackingFill = (headerRectangle ?? bodyRectangle ?? cellRectangle) is { } rectangle
-                ? ReadRectangularDrawingBacking(rectangle, styles.RunThemeColors)
-                : ReadTextBoxBacking(textBoxContent, styles.RunThemeColors),
-            TextBoxGradientBacking = ReadTextBoxGradientBacking(textBoxContent, styles.RunThemeColors)
+            IsPageHeaderWrapRectangle = headerFill is not null,
+            IsBodyWrapRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraph,
+            IsBodyOwnerWrapRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraphOwner,
+            IsFixedBodyWrapRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.FixedBody,
+            IsCellSquareWrapRectangle = cellFill is not null,
+            TextBoxBackingFill = (headerFill ?? bodyFill ?? cellFill) is { } wrapColor
+                ? (wrapColor, 1d) : ReadTextBoxBacking(textBoxContent, themeColors),
+            TextBoxGradientBacking = ReadTextBoxGradientBacking(textBoxContent, themeColors)
         };
 
         // ECMA-376 Part 1 §20.4.2.3 gives the wrapping element precedence
@@ -702,11 +702,14 @@ internal sealed partial class DocxReader
     // payload on its existing textbox path.
     private enum WrapRectangleFrame { Header, BodyParagraph, BodyParagraphOwner, FixedBody, Cell }
 
-    private static XElement? ReadPageHeaderWrapRectangle(XElement anchor) => ReadPlainWrapRectangle(anchor, WrapRectangleFrame.Header);
+    private static RgbColor? ReadPageHeaderWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors) =>
+        ReadPlainWrapFill(anchor, WrapRectangleFrame.Header, themeColors);
 
-    private static XElement? ReadCellSquareWrapRectangle(XElement anchor) => ReadPlainWrapRectangle(anchor, WrapRectangleFrame.Cell);
+    private static RgbColor? ReadCellSquareWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors) =>
+        ReadPlainWrapFill(anchor, WrapRectangleFrame.Cell, themeColors);
 
-    private static XElement? ReadBodyWrapRectangle(XElement anchor, out WrapRectangleFrame frame)
+    private static RgbColor? ReadBodyWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors,
+        out WrapRectangleFrame frame)
     {
         XNamespace wp = WordprocessingDrawingNamespace;
         frame = ReadAnchorReferenceToken(anchor.Element(wp + "positionV")) switch
@@ -716,10 +719,11 @@ internal sealed partial class DocxReader
                 WrapRectangleFrame.BodyParagraphOwner,
             _ => WrapRectangleFrame.BodyParagraph
         };
-        return ReadPlainWrapRectangle(anchor, frame);
+        return ReadPlainWrapFill(anchor, frame, themeColors);
     }
 
-    private static XElement? ReadPlainWrapRectangle(XElement anchor, WrapRectangleFrame frame)
+    private static RgbColor? ReadPlainWrapFill(XElement anchor, WrapRectangleFrame frame,
+        IReadOnlyDictionary<string, string>? themeColors)
     {
         XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace, a = DrawingNamespace;
         XNamespace wps = WordprocessingShapeNamespace;
@@ -768,7 +772,10 @@ internal sealed partial class DocxReader
         if ((string?)data?.Attribute("uri") != wps.NamespaceName || data!.Elements().ToArray() is not [var ownerShape] ||
             ownerShape.Name != wps + "wsp" || ownerShape.Element(wps + "spPr") is not { } shape ||
             OoxXml.ReadDrawingShapePreset(shape) != "rect" ||
-            shape.Element(a + "solidFill")?.Elements().ToArray() is not [var rgb] || rgb.Name != a + "srgbClr" || rgb.HasElements ||
+            shape.Element(a + "solidFill")?.Elements().ToArray() is not [var color] ||
+            color.Name.Namespace != a || color.Name.LocalName is not ("srgbClr" or "schemeClr") ||
+            color.Elements().Any(transform => !IsValidOpacityTransform(transform)) ||
+            ReadDrawingBackingColor(color, themeColors) is not { Alpha: 1d, Color: var opaqueFill } ||
             !HasNoLine(shape.Element(a + "ln")) ||
             shape.Elements().Any(element => element.Name != a + "xfrm" && element.Name != a + "prstGeom" &&
                 element.Name != a + "solidFill" && element.Name != a + "ln") ||
@@ -787,9 +794,8 @@ internal sealed partial class DocxReader
             (body || textBox.Element(w + "txbxContent")?.Elements().ToArray() is not [var mark] || mark.Name != w + "p" || mark.HasElements)) return null;
         if (body && (ownerShape.Elements().Any(child => child.Name != wps + "spPr" && child.Name != wps + "bodyPr" &&
                     child.Name != wps + "cNvSpPr") || anchor.Elements().Count(child => child.Name.Namespace == wp &&
-                    child.Name.LocalName.StartsWith("wrap", StringComparison.Ordinal)) != 1 ||
-                    ReadRectangularDrawingBacking(shape, null) is not { Alpha: 1d })) return null;
-        return shape;
+                    child.Name.LocalName.StartsWith("wrap", StringComparison.Ordinal)) != 1)) return null;
+        return opaqueFill;
 
         // Markup compatibility has already selected and projected the active
         // run payload. Admit only the opening drawing in a direct body cell.
@@ -808,6 +814,18 @@ internal sealed partial class DocxReader
 
         bool HasNoLine(XElement? line) => fixedBody && line is null ||
             line?.Elements().ToArray() is [var fill] && fill.Name == a + "noFill";
+
+        bool IsValidOpacityTransform(XElement transform) =>
+            transform.Name.Namespace == a && !transform.HasElements && string.IsNullOrWhiteSpace(transform.Value) &&
+            transform.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name == "val") &&
+            OoxXml.TryParsePercentage((string?)transform.Attribute("val"), out double value) &&
+            (transform.Name.LocalName switch
+            {
+                "alpha" => value is >= 0d and <= 1d,
+                "alphaMod" => value >= 0d,
+                "alphaOff" => value is >= -1d and <= 1d,
+                _ => false
+            });
 
         static bool IsIdentityTransformAttribute(XAttribute attribute) =>
             attribute.IsNamespaceDeclaration || attribute.Name.Namespace == XNamespace.None &&

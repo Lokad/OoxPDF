@@ -2197,6 +2197,23 @@ internal static class DocxGlyphlessAnchorTests
             var quarterTurn = Render(prefixHeight: 696, rectangleHeight: 30, transformAttributes: """ rot="5400000" """);
             TestAssert.Equal(ordinary.Single().Content, quarterTurn.Single().Content);
 
+            foreach (string opacity in new[]
+            {
+                """<a:alpha val="100000"/>""",
+                """<a:alpha val="50000"/><a:alphaMod val="200000"/>""",
+            })
+            {
+                var opaque = Render(prefixHeight: 696, rectangleHeight: 30, opacity: opacity);
+                AssertRectangle(opaque, expectedPage: 2, expectedTop: 756);
+                TestAssert.True(moved.Select(page => page.Content).SequenceEqual(opaque.Select(page => page.Content)),
+                    "Effective full opacity must preserve the rectangle and the text on both pages.");
+            }
+
+            var partial = Render(prefixHeight: 696, rectangleHeight: 30, opacity: """<a:alpha val="50000"/>""");
+            TestAssert.Equal(ordinary.Single().Content, partial.Single().Content);
+            var malformed = Render(prefixHeight: 696, rectangleHeight: 30, opacity: """<a:alpha val="invalid"/>""");
+            TestAssert.Equal(ordinary.Single().Content, malformed.Single().Content);
+
             var oversized = Render(prefixHeight: 696, rectangleHeight: 714);
             TestAssert.Equal(ordinary.Single().Content, oversized.Single().Content);
             var hidden = Render(prefixHeight: 696, rectangleHeight: 30, hiddenDrawing: true);
@@ -2206,7 +2223,7 @@ internal static class DocxGlyphlessAnchorTests
                 field.Single().Content);
 
             PdfPage[] Render(int prefixHeight, int? rectangleHeight, bool hiddenDrawing = false, bool fieldOwned = false,
-                string? transformAttributes = null)
+                string? transformAttributes = null, string? opacity = null)
             {
                 string anchor = rectangleHeight is int height ? OwnerRectangle(height, hiddenDrawing) : string.Empty;
                 if (rectangleHeight is int transformHeight && transformAttributes is not null)
@@ -2216,6 +2233,9 @@ internal static class DocxGlyphlessAnchorTests
                         """;
                     anchor = anchor.Replace("<wps:spPr>", "<wps:spPr>" + transform, StringComparison.Ordinal);
                 }
+                if (opacity is not null)
+                    anchor = anchor.Replace("""<a:srgbClr val="12BFD8"/>""",
+                        $"""<a:srgbClr val="12BFD8">{opacity}</a:srgbClr>""", StringComparison.Ordinal);
                 if (fieldOwned)
                     anchor = $"""
                         <w:r><w:fldChar w:fldCharType="begin"/></w:r>

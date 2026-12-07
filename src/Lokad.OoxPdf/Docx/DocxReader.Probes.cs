@@ -177,7 +177,7 @@ internal sealed partial class DocxReader
             cancellationToken.ThrowIfCancellationRequested();
             if (EnumerateFloatingAnchors(probeDocument, cancellationToken)
                 .Any(anchor => IsUnsupportedFloatingDrawingAnchor(anchor, probeRelationships,
-                    HasDrawingPageOwner(anchor), cancellationToken, supportsPageHeaderWrap)))
+                    HasDrawingPageOwner(anchor), cancellationToken, supportsPageHeaderWrap, resolvedStyles.RunThemeColors)))
             {
                 Emit("DOCX_UNSUPPORTED_FLOATING_DRAWING", "floating drawing", probePartName, "Ignored");
             }
@@ -401,7 +401,7 @@ internal sealed partial class DocxReader
     }
 
     private static bool IsUnsupportedFloatingDrawingAnchor(XElement anchor, IReadOnlyDictionary<string, OoxRelationship> relationships,
-        bool hasPageOwner, CancellationToken token, bool supportsPageHeaderWrap)
+        bool hasPageOwner, CancellationToken token, bool supportsPageHeaderWrap, IReadOnlyDictionary<string, string>? themeColors)
     {
         XElement? extent = anchor.Element(WordprocessingDrawingNamespace + "extent");
         if (!HasPositiveEmuAttribute(extent, "cx") || !HasPositiveEmuAttribute(extent, "cy"))
@@ -409,8 +409,9 @@ internal sealed partial class DocxReader
             return true;
         }
 
-        if (supportsPageHeaderWrap && ReadPageHeaderWrapRectangle(anchor) is not null ||
-            hasPageOwner && (ReadBodyWrapRectangle(anchor, out _) is not null || ReadCellSquareWrapRectangle(anchor) is not null)) return false;
+        if (supportsPageHeaderWrap && ReadPageHeaderWrapFill(anchor, themeColors) is not null ||
+            hasPageOwner && (ReadBodyWrapFill(anchor, themeColors, out _) is not null ||
+                ReadCellSquareWrapFill(anchor, themeColors) is not null)) return false;
         bool hasImage = HasSupportedFloatingDrawingImage(anchor, relationships, token);
         if (!hasImage &&
             !EnumerateDrawingPayload(anchor, WordprocessingNamespace + "txbxContent", token).Any(content => content.HasElements))
