@@ -220,8 +220,7 @@ internal static partial class PptxTextHyperlinksTests
                 """,
                 """<Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/first-line" TargetMode="External"/>""",
                 """<a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0"/>""");
-            using var input = TestFixtures.CreateZipPackage(parts);
-            PdfPage page = PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
+            PdfPage page = Render(parts);
             var markers = PortableRenderingTests.ReadPaintedSourceLabel(page, "*");
             TestAssert.Equal(1, markers.Count);
             var marker = markers[0];
@@ -239,6 +238,47 @@ internal static partial class PptxTextHyperlinksTests
                     "The first line's glyphs clear the marker.");
             TestAssert.True(page.Annotations.Any(link => link.Uri == "https://example.invalid/first-line" &&
                 Math.Abs(link.X - first[0].Origin.X) < .002d), "The first-line link follows its text.");
+            if (indent < 0) continue;
+
+            const string slidePart = "ppt/slides/slide1.xml";
+            string directSlide = parts[slidePart];
+            XNamespace p = "http://schemas.openxmlformats.org/presentationml/2006/main";
+            XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+            foreach (var (groupX, groupY) in new[] { (0, 0), (76200, 127000) })
+            {
+                var document = XDocument.Parse(directSlide);
+                XElement shape = document.Descendants(p + "sp").Single();
+                XElement transform = shape.Element(p + "spPr")!.Element(a + "xfrm")!;
+                XElement offset = transform.Element(a + "off")!;
+                XElement extent = transform.Element(a + "ext")!;
+                var parentOffset = new XElement(offset);
+                offset.SetAttributeValue("x", (int)parentOffset.Attribute("x")! - groupX);
+                offset.SetAttributeValue("y", (int)parentOffset.Attribute("y")! - groupY);
+                var group = new XElement(p + "grpSp",
+                    new XElement(p + "nvGrpSpPr",
+                        new XElement(p + "cNvPr", new XAttribute("id", 3), new XAttribute("name", "Bullet group")),
+                        new XElement(p + "cNvGrpSpPr"), new XElement(p + "nvPr")),
+                    new XElement(p + "grpSpPr", new XElement(a + "xfrm",
+                        parentOffset, new XElement(extent),
+                        new XElement(a + "chOff", offset.Attributes()), new XElement(a + "chExt", extent.Attributes()))));
+                shape.ReplaceWith(group);
+                group.Add(shape);
+                parts[slidePart] = document.ToString();
+
+                PdfPage grouped = Render(parts);
+                TestAssert.Equal(marker, PortableRenderingTests.ReadPaintedSourceLabel(grouped, "*").Single());
+                TestAssert.True(first.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(grouped, "AaL1")) &&
+                    second.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(grouped, "AaL2")),
+                    "A translation-only group preserves the complete first and continuation lines and their painted geometry.");
+                TestAssert.True(page.Annotations.SequenceEqual(grouped.Annotations),
+                    "The first-line URI and hit box are preserved in page coordinates.");
+            }
+        }
+
+        static PdfPage Render(Dictionary<string, string> parts)
+        {
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
         }
     }
 

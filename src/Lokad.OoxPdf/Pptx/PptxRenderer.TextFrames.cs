@@ -513,7 +513,7 @@ internal sealed partial class PptxRenderer
                 : columnWrapWidth;
             bool useCharacterBulletFirstLine = bulletText is not null && paragraph.Bullet.Kind == PptxParagraphBulletKind.Character &&
                 paragraphStyle.Indent.Hanging >= 0d && paragraphStyle.Alignment == TextAlignment.Left &&
-                UsesOrdinaryRectangularTextFlow(frame) && !frame.Shape.Ancestors(PresentationNamespace + "grpSp").Any();
+                UsesOrdinaryRectangularTextFlow(frame) && frame.GroupPreservesTextAxes;
             // The positive first-line indent belongs to the text after a fixed
             // character, while the marker and later lines use the paragraph margin.
             double bulletInset = PptxTextMetricRules.ClampNonNegative(paragraphStyle.Indent.MarginLeft +
