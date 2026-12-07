@@ -635,8 +635,9 @@ internal sealed partial class DocxLayoutEngine
     private static bool TryFitAlignedTabField(DocxResolvedTabStop stop, double fieldWidth, double? decimalAnchor,
         double previousAdvance, double availableWidth, out double start)
     {
-        start = GetAlignedTabFieldBounds(stop, fieldWidth, decimalAnchor).Start;
-        return double.IsFinite(start) && start >= previousAdvance && start + fieldWidth <= availableWidth;
+        var bounds = GetAlignedTabFieldBounds(stop, fieldWidth, decimalAnchor);
+        start = bounds.Start;
+        return double.IsFinite(start) && start >= previousAdvance && FitsLineAdvance(bounds.End, availableWidth);
     }
 
     private static double? ResolveImplicitCellDecimalStop(DocxParagraph paragraph, bool fitText,

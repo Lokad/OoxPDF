@@ -8856,6 +8856,7 @@
     "DocxFootnoteContinuationTakeChargesRuleOverhead"
   ],
   "docx-static-frame": [
+    "DocxStaticRightTabsFitTheExactAuthoredFrameEdge",
     "DocxFooterPageFramesUseAuthoredPositionsAndMeasuredWrapSlots",
     "DocxOpeningHeaderPageFrameUsesClearMeasuredSlots",
     "PortableRenderingStaticDrawingSelectionKeepsPaintAndFooterInk",

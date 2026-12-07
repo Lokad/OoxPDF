@@ -1259,6 +1259,96 @@ internal static partial class DocxHeaderFooterTests
             """;
     }
 
+    public static void DocxStaticRightTabsFitTheExactAuthoredFrameEdge()
+    {
+        const string headerSuffix = "Right heading";
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(),
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var inside = Render(9353);
+        var edge = Render(9354);
+        var outside = Render(9355);
+        for (int page = 0; page < 2; page++)
+        {
+            foreach (string label in new[] { headerSuffix, $"Page {page + 1} of 2" })
+            {
+                var before = PortableRenderingTests.ReadPaintedSourceLabel(inside[page], label);
+                var exact = PortableRenderingTests.ReadPaintedSourceLabel(edge[page], label);
+                var beyond = PortableRenderingTests.ReadPaintedSourceLabel(outside[page], label);
+                TestAssert.Equal(before.Count, exact.Count);
+                TestAssert.Equal(exact.Count, beyond.Count);
+                for (int glyph = 0; glyph < exact.Count; glyph++)
+                {
+                    TestAssert.True(Math.Abs(exact[glyph].Ink.X - before[glyph].Ink.X - 0.05d) < .02d &&
+                        Math.Abs(exact[glyph].Ink.Y - before[glyph].Ink.Y) < .02d,
+                        "The complete field follows the right tab by one twip on the same baseline.");
+                    TestAssert.True(beyond[glyph].Ink.X < 200d,
+                        "A tab one twip beyond the frame stays on its continuation.");
+                }
+            }
+
+            string body = page == 0 ? "First body page" : "Second body page";
+            TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(inside[page], body)
+                .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(edge[page], body)),
+                "Admitting the exact tab edge preserves the body label and its page.");
+        }
+
+        PdfPage[] Render(int stop)
+        {
+            const string types = """
+                <Override PartName="/word/header.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>
+                <Override PartName="/word/footer.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
+                """;
+            string w = OoxNamespaces.WordprocessingNamespace.NamespaceName;
+            string r = OoxNamespaces.RelationshipsNamespace.NamespaceName;
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>", types + "</Types>", StringComparison.Ordinal),
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/_rels/document.xml.rels"] = $"""
+                    <Relationships xmlns="{OoxNamespaces.PackageRelationshipsNamespace}">
+                      <Relationship Id="header" Type="{r}/header" Target="header.xml"/>
+                      <Relationship Id="footer" Type="{r}/footer" Target="footer.xml"/>
+                    </Relationships>
+                    """,
+                ["word/document.xml"] = $"""
+                    <w:document xmlns:w="{w}" xmlns:r="{r}"><w:body>
+                      <w:p>{Run("First body page")}</w:p>
+                      <w:p><w:pPr><w:pageBreakBefore/></w:pPr>{Run("Second body page")}</w:p>
+                      <w:sectPr><w:headerReference w:type="default" r:id="header"/>
+                        <w:footerReference w:type="default" r:id="footer"/>
+                        <w:pgSz w:w="11906" w:h="16838"/>
+                        <w:pgMar w:top="1134" w:bottom="1304" w:left="1417" w:right="1135" w:header="654" w:footer="824"/>
+                      </w:sectPr>
+                    </w:body></w:document>
+                    """,
+                ["word/header.xml"] = $"""
+                    <w:hdr xmlns:w="{w}">{Story("Left heading", Run(headerSuffix))}</w:hdr>
+                    """,
+                ["word/footer.xml"] = $"""
+                    <w:ftr xmlns:w="{w}">{Story("Left footer", $"""
+                        {Run("Page ")}<w:fldSimple w:instr=" PAGE ">{Run("1")}</w:fldSimple>
+                        {Run(" of ")}<w:fldSimple w:instr=" NUMPAGES ">{Run("2")}</w:fldSimple>
+                        """)}</w:ftr>
+                    """
+            });
+            var pages = renderer.RenderPagesAsync(DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final), null, default)
+                .ToBlockingEnumerable().ToArray();
+            TestAssert.Equal(2, pages.Length);
+            return pages;
+
+            string Story(string prefix, string suffix) => $"""
+                <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>
+                  <w:tabs><w:tab w:val="right" w:pos="{stop}"/></w:tabs></w:pPr>{Run(prefix)}
+                  <w:r><w:tab/></w:r>{suffix}</w:p>
+                """;
+        }
+
+        static string Run(string text) => $"""
+            <w:r><w:rPr><w:rFonts w:ascii="DejaVu Sans" w:hAnsi="DejaVu Sans"/>
+              <w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>
+            """;
+    }
+
     public static void DocxFooterPageFramesUseAuthoredPositionsAndMeasuredWrapSlots()
     {
         const string frameLabel = "Floating label", footerLabel = "Anchor line", bodyLabel = "Body flow";
