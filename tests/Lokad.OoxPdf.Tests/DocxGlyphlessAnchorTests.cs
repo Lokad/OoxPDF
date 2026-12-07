@@ -2634,6 +2634,41 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxSquareRectangleBelowItsOwnerWrapsOnlyFollowingLines()
+    {
+        const string square = """<wp:wrapSquare wrapText="bothSides"/>""";
+        const string followingPaint = "36 732 144 12 re f";
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var baseline = Render(null);
+            var wrapped = Render(12);
+            TestAssert.Equal(2, wrapped.Length);
+            TestAssert.Equal(baseline[0].Content, wrapped[0].Content);
+            TestAssert.Contains(followingPaint, wrapped[1].Content);
+            TestAssert.Equal(FindLabel(baseline, "Owner label"), FindLabel(wrapped, "Owner label"));
+            TestAssert.Equal(FindLabel(baseline, "Below label"), FindLabel(wrapped, "Below label"));
+            var side = FindLabel(wrapped, "Side label");
+            TestAssert.Equal(2, side.Page);
+            TestAssert.True(Math.Abs(side.X - 180d) < .001d &&
+                side.Y == FindLabel(baseline, "Side label").Y, "The following line moves beside the rectangle on its original baseline.");
+            foreach (int rejectedOffset in new[] { 8, 720 })
+                TestAssert.True(baseline.Select(page => page.Content).SequenceEqual(Render(rejectedOffset).Select(page => page.Content)),
+                    "An overlapping or out-of-frame rectangle leaves the independent wrap and surrounding text intact.");
+
+            PdfPage[] Render(int? offset)
+            {
+                string text = RectangleOwnerSpacing(12);
+                string firstAnchor = OwnerRectangle(12, false, square);
+                string laterAnchor = offset is { } value ? OwnerRectangle(12, false, square, verticalOffset: value) : "";
+                string first = $"<w:p><w:pPr>{text}</w:pPr>{firstAnchor}<w:r><w:t>Prior label</w:t></w:r></w:p>";
+                string later = $"<w:p><w:pPr><w:pageBreakBefore/>{text}</w:pPr>{laterAnchor}<w:r><w:t>Owner label</w:t></w:r></w:p>";
+                return RenderFrameBody(first + later + Paragraph("Side label", text) + Paragraph("Below label", text),
+                    15840, fonts, mode, geometry);
+            }
+        }
+    }
+
     private static string RectangleOwnerSpacing(int height) =>
         $"""<w:spacing w:before="0" w:after="0" w:line="{height * 20}" w:lineRule="exact"/>""";
 

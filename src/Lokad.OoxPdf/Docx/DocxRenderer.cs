@@ -833,11 +833,16 @@ internal sealed partial class DocxRenderer
         return byBlock;
     }
 
-    private static bool HasBodyOwnerWrapTop(DocxFloatingDrawing drawing, DocxTextLineLayout line, double ownerTop, double bandTop) =>
-        drawing.IsBodyFollowingWrapRectangle
-            ? line is { LineHeightSource: DocxLineHeightSource.ExactLineSpacing, LineHeight: > 0d and double height } &&
-                Math.Abs(ownerTop - height - bandTop) <= .000001d
+    private static bool HasBodyOwnerWrapTop(DocxFloatingDrawing drawing, DocxTextLineLayout line, double ownerTop, double bandTop)
+    {
+        if (drawing.IsBelowOwnerSquareWrapRectangle)
+            return line is { IsFirstParagraphLine: true, LineHeight: > 0d and double height } &&
+                bandTop <= ownerTop - height + .000001d;
+        return drawing.IsBodyFollowingWrapRectangle
+            ? line is { LineHeightSource: DocxLineHeightSource.ExactLineSpacing, LineHeight: > 0d and double exactHeight } &&
+              Math.Abs(ownerTop - exactHeight - bandTop) <= .000001d
             : bandTop == ownerTop;
+    }
 
     private static bool IncludesOriginalBodyBands(IReadOnlyList<(int Index, bool WrapsOwnLine)> original,
         IReadOnlyList<(int Index, bool WrapsOwnLine)> revised, CancellationToken token)

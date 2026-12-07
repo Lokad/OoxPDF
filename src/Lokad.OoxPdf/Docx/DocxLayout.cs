@@ -963,24 +963,32 @@ internal sealed partial class DocxLayoutEngine
             foreach (var box in boxes)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                bool followsOwner = box.Drawing.IsBodyFollowingWrapRectangle;
+                bool followsWithSideWrap = box.Drawing.IsBelowOwnerSquareWrapRectangle;
+                bool followsOwner = box.Drawing.IsBodyFollowingWrapRectangle || followsWithSideWrap;
                 if (box.Drawing.Image is not null || box.Drawing.IsBodyOwnerWrapRectangle && !followsOwner ||
                     appliedParagraphBands?.ContainsKey(box.Drawing) == true ||
                     ResolveParagraphWrapBand(box, owner.BaselineY + inset, allowBeyondFrame: followsOwner) is not { } band ||
                     band.Top > cursorY + .000001d)
                     continue;
                 if (followsOwner && (!canPlaceAfterOwner || boxes.Count != 1 ||
-                    !CanPlaceRectangleAfterOwner(owner, band)))
+                    !CanPlaceRectangleAfterOwner(owner, band, followsWithSideWrap)))
                     continue;
-                AddParagraphWrapBand(box, band);
+                if (followsWithSideWrap)
+                {
+                    double left = box.WrapExclusionX!.Value;
+                    AddParagraphWrapBand(box, band, side: new(band.Top, band.Bottom,
+                        left, left + box.WrapExclusionWidth!.Value, DocxSideWrapSide.Both, ownerIndex + 1));
+                }
+                else AddParagraphWrapBand(box, band);
             }
         }
 
-        bool CanPlaceRectangleAfterOwner(DocxTextLineLayout owner, DocxVerticalWrapBand band)
+        bool CanPlaceRectangleAfterOwner(DocxTextLineLayout owner, DocxVerticalWrapBand band, bool sideWrap)
         {
-            if (owner is not { LineHeightSource: DocxLineHeightSource.ExactLineSpacing, Segments.Count: > 0,
+            if (owner is not { Segments.Count: > 0,
                     SourceParagraph: { Shading: null, InlineReferences.Count: 0, KeepRules.KeepLines: not true } paragraph } ||
-                !DocxPlainBodyFrame.IsPlainParagraph(paragraph) || Math.Abs(band.Top - cursorY) > .000001d ||
+                !DocxPlainBodyFrame.IsPlainParagraph(paragraph) || !sideWrap &&
+                    (owner.LineHeightSource != DocxLineHeightSource.ExactLineSpacing || Math.Abs(band.Top - cursorY) > .000001d) ||
                 !FitsLineAdvance(band.Top - band.Bottom, band.Top - CurrentParagraphFrameBottom()) ||
                 ResolveBodyWrapBands()?.Side is not null ||
                 ResolveBodyWrapCursor(band.Top, band.Top - band.Bottom) != band.Top) return false;
@@ -3846,7 +3854,8 @@ internal sealed partial class DocxLayoutEngine
                     bool canRehomeRectangle = sideBands is null && keepRules.KeepLines != true && elementIndex > keepChainEndIndex &&
                         spacingProfile.AppliedBeforeSpacing == 0d && admissionAfter == 0d;
                     if (ownWrapLine && sideBands is null && paragraphWraps?.GetValueOrDefault(elementIndex) is
-                            [{ Drawing: { IsBodyOwnerWrapRectangle: true, WrapKind: DocxFloatingWrapKind.Square or DocxFloatingWrapKind.Tight } } sideRectangle] &&
+                            [{ Drawing: { IsBodyOwnerWrapRectangle: true, IsBelowOwnerSquareWrapRectangle: false,
+                                WrapKind: DocxFloatingWrapKind.Square or DocxFloatingWrapKind.Tight } } sideRectangle] &&
                         !string.IsNullOrWhiteSpace(line.Text) && DocxPlainBodyFrame.HasPlainTextContent(paragraph))
                     {
                         PlaceOwnSideWrap(sideRectangle, elementIndex, admissionAdvance, CurrentParagraphFrameBottom(admissionAfter),
@@ -4821,8 +4830,12 @@ internal sealed partial class DocxLayoutEngine
                     (!ownerRectangle || drawing.Drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom ||
                      drawing.PageStartIndex == band.Page && drawing.PageEndIndex == band.Page &&
                      drawing.AnchorTextLine is { Segments.Count: > 0 } ownerLine &&
-                        ownerLine.Segments.All(segment => segment.Role == DocxTextSegmentRole.JustificationSpace ||
-                            segment.X >= band.Left + band.Width - .000001d || segment.X + segment.Width <= band.Left + .000001d)) &&
+                        (drawing.Drawing.IsBelowOwnerSquareWrapRectangle
+                            ? ownerLine.FirstLineInsetPoints is double inset && ownerLine.LineHeight is double height &&
+                                top <= ownerLine.BaselineY + inset - height + .000001d &&
+                                PlainLineInkClearsRectangle(ownerLine, top, above: true)
+                            : ownerLine.Segments.All(segment => segment.Role == DocxTextSegmentRole.JustificationSpace ||
+                                segment.X >= band.Left + band.Width - .000001d || segment.X + segment.Width <= band.Left + .000001d))) &&
                     (ownerRectangle || drawing.TextBoxLayout is { TextLines.Count: > 0 } ||
                      drawing is { Drawing.Image: not null, PlacedX: not null, PlacedTop: not null, ExtentHeightPoints: > 0d, ExtentWidthPoints: > 0d }))
                 {

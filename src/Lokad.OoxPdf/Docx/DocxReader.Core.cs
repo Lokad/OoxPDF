@@ -759,16 +759,17 @@ internal sealed partial class DocxReader
         var vertical = anchor.Element(wp + "positionV");
         bool square = (string?)anchor.Element(wp + "wrapSquare")?.Attribute("wrapText") == "bothSides";
         bool topAndBottom = anchor.Element(wp + "wrapTopAndBottom") is not null;
+        long? ownerOffset = wrapsOwner ? OoxUnits.ReadCoordinateEmus((string?)vertical?.Element(wp + "posOffset")) : null;
         bool wrapsInFrame = frame switch
         {
             WrapRectangleFrame.Header => IsOffset(horizontal, "page") && IsOffset(vertical, "page") &&
                 (topAndBottom || square),
             WrapRectangleFrame.BodyParagraph => IsOffset(horizontal, "page") && IsOffset(vertical, "paragraph") && topAndBottom,
             WrapRectangleFrame.BodyParagraphOwner => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
-                OoxUnits.ReadCoordinateEmus((string?)vertical?.Element(wp + "posOffset")) == 0 &&
-                (topAndBottom || IsOpeningSideRectangle()) ||
+                (ownerOffset == 0 && topAndBottom ||
+                 (ownerOffset == 0 || ownerOffset > 0 && square) && IsOpeningSideRectangle()) ||
                 IsOffset(horizontal, "column") && OoxUnits.ReadCoordinateEmus(horizontal!.Element(wp + "posOffset")!.Value) == 0 &&
-                IsOffset(vertical, "paragraph") && OoxUnits.ReadCoordinateEmus(vertical!.Element(wp + "posOffset")!.Value) > 0 &&
+                IsOffset(vertical, "paragraph") && ownerOffset > 0 &&
                 topAndBottom,
             WrapRectangleFrame.HiddenBodyParagraph => (IsOffset(horizontal, "margin") || IsOffset(horizontal, "column")) &&
                 IsOffset(vertical, "paragraph") &&
