@@ -3,7 +3,12 @@ namespace Lokad.OoxPdf.Docx;
 internal sealed partial class DocxLayoutEngine
 {
     private sealed record DocxTableNoteFragmentPlan(double FirstHeight, IReadOnlyList<double> PageHeights,
-        IReadOnlyList<double> SeparatorHeights, IReadOnlyDictionary<DocxInlineReference, int> Owners);
+        IReadOnlyList<double> SeparatorHeights, IReadOnlyDictionary<DocxInlineReference, int> Owners)
+    {
+        public DocxFootnoteHeadReservation[] GetReservations(int fragment) =>
+            Owners.Where(pair => pair.Value == fragment)
+                .Select(pair => new DocxFootnoteHeadReservation(pair.Key, SeparatorHeights[fragment])).ToArray();
+    }
 
     // Index complete, placement-independent heads once. A bounded refinement
     // consumes measured source lines; unknown or continued owners keep the

@@ -753,6 +753,7 @@ internal sealed partial class DocxLayoutEngine
 
             bool fragmented = false, triedFreshPage = startedPage;
             (DocxTableRow Row, double Height)? placedRow = null;
+            DocxTableRowLayout? completeNoteRow = null;
             bool closesFirstPage = firstPageRows?.LastRowIndex == rowIndex;
             if (firstPageRows is { } first)
             {
@@ -766,6 +767,23 @@ internal sealed partial class DocxLayoutEngine
                     previousRowPage is int previousPage && previousPage < getPageNumber().Physical && !hasPageContent())
                     placedRow = TryResolveTablePageOpeningRow(table, row, rowHeight, remainingPageHeight, paragraphSpacingScale);
                 if (placedRow is not null || !(rowHeight > remainingPageHeight)) break;
+
+                if (!row.IsHeader && resolveNoteFragments is not null && hasFrameContent() &&
+                    !table.HasFloatingPosition && HasExactTableRowHeight(row.HeightPoints, row.HeightRuleValue) &&
+                    row.Cells.All(cell => cell.HasHorizontalTextDirection && !cell.ParticipatesInVerticalMerge))
+                {
+                    var measured = CreateCompleteTableRowLayout(table, frame.Context, row, rowIndex, rowHeights,
+                        frame.EffectiveColumns, frame.Scale, textMeasurer, defaultTabStopPoints, getPageNumber,
+                        cursorY, rowHeight, paragraphSpacingScale, cellMemo, previousRow: currentItems.LastOrDefault() as DocxTableRowLayout);
+                    var lines = measured.Cells.SelectMany(cell => cell.TextLines).ToArray();
+                    if (resolveNoteFragments(row, [lines]) is { Owners.Count: > 0 } plan &&
+                        rowHeight <= plan.FirstHeight + .001d)
+                    {
+                        // Carry the measured head into page finishing as well as admission.
+                        completeNoteRow = measured with { FootnoteReservations = plan.GetReservations(0) };
+                        break;
+                    }
+                }
 
                 // A kept row first tries an empty frame. If its automatic content
                 // exceeds even that capacity, the normal fragment planner owns it.
@@ -838,9 +856,15 @@ internal sealed partial class DocxLayoutEngine
             rowHeights = frame.RowHeights;
             DocxPageNumber placementPage = getPageNumber();
             if (rowIndex < headerSourcePages.Length) headerSourcePages[rowIndex] = placementPage;
-            AddTableRowLayout(table, frame.Context, placedRow?.Row ?? row, rowIndex, rowHeights, frame.EffectiveColumns, frame.Scale, textMeasurer,
-                defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, paragraphSpacingScale, cellMemo,
-                placedRowHeight: placedRow?.Height);
+            if (completeNoteRow is not null)
+            {
+                currentItems.Add(completeNoteRow);
+                cursorY -= completeNoteRow.Height;
+            }
+            else
+                AddTableRowLayout(table, frame.Context, placedRow?.Row ?? row, rowIndex, rowHeights, frame.EffectiveColumns, frame.Scale, textMeasurer,
+                    defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, paragraphSpacingScale, cellMemo,
+                    placedRowHeight: placedRow?.Height);
             markBoundaryContent();
             previousRowPage = placementPage.Physical;
             frameContainsNonHeadingContent |= !row.IsHeader;
@@ -1094,8 +1118,7 @@ internal sealed partial class DocxLayoutEngine
                         if (confirmation is not null && plan.Owners.Count == confirmation.Owners.Count &&
                             plan.Owners.All(pair => confirmation.Owners.TryGetValue(pair.Key, out int owner) && owner == pair.Value))
                             owned = refined.Select((fragment, index) => fragment with {
-                                FootnoteReservations = plan.Owners.Where(pair => pair.Value == index)
-                                    .Select(pair => new DocxFootnoteHeadReservation(pair.Key, plan.SeparatorHeights[index])).ToArray()
+                                FootnoteReservations = plan.GetReservations(index)
                             }).ToArray();
                     }
                 }
@@ -3346,7 +3369,32 @@ internal sealed partial class DocxLayoutEngine
         double? placedRowHeight = null)
     {
         double rowHeight = admittedHeight ?? placedRowHeight ?? rowHeights[rowIndex];
-        var placed = CreateTableRowLayout(
+        var placed = CreateCompleteTableRowLayout(table, tableContext, row, rowIndex, rowHeights, effectiveColumns, scale,
+            textMeasurer, defaultTabStopPoints, getPageNumber, cursorY, rowHeight, paragraphSpacingScale, cellMemo,
+            fieldPageNumber, currentItems.LastOrDefault() as DocxTableRowLayout, placedRowHeight);
+        currentItems.Add(isRepeatedHeader ? placed with { IsRepeatedHeader = true } : placed);
+        cursorY -= rowHeight;
+    }
+
+    private static DocxTableRowLayout CreateCompleteTableRowLayout(
+        DocxTable table,
+        DocxTableLayoutContext tableContext,
+        DocxTableRow row,
+        int rowIndex,
+        IReadOnlyList<double> rowHeights,
+        IReadOnlyList<double> effectiveColumns,
+        double scale,
+        IDocxTextMeasurer? textMeasurer,
+        double defaultTabStopPoints,
+        Func<DocxPageNumber> getPageNumber,
+        double cursorY,
+        double rowHeight,
+        double paragraphSpacingScale,
+        DocxTableCellTextLinesMemo? cellMemo,
+        DocxPageNumber? fieldPageNumber = null,
+        DocxTableRowLayout? previousRow = null,
+        double? fullSourceRowHeight = null) =>
+        CreateTableRowLayout(
             table,
             tableContext,
             row,
@@ -3369,11 +3417,8 @@ internal sealed partial class DocxLayoutEngine
             cellMemo: cellMemo,
             adjustAtLeastBodySpacing: true,
             fieldPageNumber: fieldPageNumber,
-            previousRow: currentItems.LastOrDefault() as DocxTableRowLayout,
-            fullSourceRowHeight: placedRowHeight);
-        currentItems.Add(isRepeatedHeader ? placed with { IsRepeatedHeader = true } : placed);
-        cursorY -= rowHeight;
-    }
+            previousRow: previousRow,
+            fullSourceRowHeight: fullSourceRowHeight);
 
     private static double ResolveTableRowContinuationCapacity(DocxTableRow row, DocxTableLayoutFrame frame,
         IReadOnlyList<(DocxTableRow Row, int RowIndex)> headerRows, double continuationPageHeight)
