@@ -426,6 +426,24 @@ internal static class PptxEffectColorTests
         }
     }
 
+    public static void PptxRectangularShapeAndPictureShadowFadeAcrossTheAuthoredContour()
+    {
+        const string black = "<a:srgbClr val=\"000000\"/>";
+        PdfImageXObject shape = Render("shape-shadow", black, blurRadius: 50800).Images.Single().Image;
+        PdfImageXObject picture = Render("picture-shadow", black, blurRadius: 50800).Images.First().Image;
+        TestAssert.True(shape.HasIdenticalContent(picture), "Pictures and shapes share the rectangular shadow mask.");
+        TestAssert.Equal((82, 46), (shape.Width, shape.Height));
+
+        byte[] mask = TestFixtures.InflateZlib(TestAssert.NotNull(shape.Alpha));
+        int middleRow = shape.Height / 2 * shape.Width;
+        int outside = mask[middleRow + 4];
+        int inside = mask[middleRow + 5];
+        TestAssert.True(outside is > 0 and < 128 && inside is > 128 and < 255 &&
+            outside + inside is 255 or 256, "The penumbra fades on both sides of the straight edge.");
+        TestAssert.Equal((byte)0, mask[middleRow]);
+        TestAssert.Equal((byte)255, mask[middleRow + shape.Width / 2]);
+    }
+
     public static void PptxRoundRectangleShadowBlursItsAuthoredContour()
     {
         const string black = "<a:srgbClr val=\"000000\"/>";

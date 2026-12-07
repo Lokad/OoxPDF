@@ -284,7 +284,7 @@ internal sealed partial class PptxRenderer
                 (preset is "rect" or "roundRect" || HasPresetPolygonContour(preset)))
             {
                 DrawRasterOuterShadow(graphics, x, y, width, height, outerShadow, images, ref imageIndex,
-                    preset, presetAdjustments, cancellationToken);
+                    preset, presetAdjustments, cancellationToken, supportsRectangularContour: true);
             }
             else
             {

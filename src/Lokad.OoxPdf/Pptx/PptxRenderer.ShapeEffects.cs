@@ -50,7 +50,8 @@ internal sealed partial class PptxRenderer
         ref int imageIndex,
         string preset,
         IReadOnlyDictionary<string, double>? presetAdjustments,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool supportsRectangularContour)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (shadow.BlurRadius <= 0d ||
@@ -69,7 +70,8 @@ internal sealed partial class PptxRenderer
         // run downward, so samples map back into that same geometry.
         TryCreatePresetPolygonPoints(preset, 0d, 0d, width, height, presetAdjustments, out var polygon);
         double cornerRadius = preset == "roundRect" ? ReadRoundRectangleRadius(presetAdjustments, width, height) : 0d;
-        bool fadeAcrossContour = cornerRadius > 0d || polygon.Length != 0;
+        bool isRectangle = supportsRectangularContour && preset == "rect";
+        bool fadeAcrossContour = isRectangle || cornerRadius > 0d || polygon.Length != 0;
 
         DrawRasterShapeEffect(graphics, bounds, shadow.Color, shadow.Alpha, images, ref imageIndex, SampleShadow, cancellationToken);
 
@@ -106,6 +108,8 @@ internal sealed partial class PptxRenderer
                     }
                     else if (polygon.Length != 0)
                         distance = SignedDistanceToShadowPolygon(localX, height - localY, polygon);
+                    else if (isRectangle && dx == 0d && dy == 0d)
+                        distance = -Math.Min(Math.Min(localX, width - localX), Math.Min(localY, height - localY));
                     else distance = Math.Sqrt(dx * dx + dy * dy);
                     double blurDistance = fadeAcrossContour ? Math.Abs(distance) : Math.Max(0d, distance);
                     double t = Math.Clamp(blurDistance / shadow.BlurRadius, 0d, 1d);

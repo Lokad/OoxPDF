@@ -110,7 +110,8 @@ internal sealed partial class PptxRenderer
         double height = OoxUnits.EmuToPoints(transformedBounds.Height);
         double y = document.SlideHeightPoints - yTop - height;
         bool hasTransform = HasPictureTransform(transformedBounds);
-        RenderPictureOuterShadow(document, graphics, transformedBounds, x, y, width, height, hasTransform, outerShadow, images, ref index, preset, geometry.PresetAdjustments, cancellationToken);
+        RenderPictureOuterShadow(document, graphics, transformedBounds, x, y, width, height, hasTransform, outerShadow,
+            images, ref index, preset, geometry.PresetAdjustments, cancellationToken, supportedGeometry);
         PptxSceneFillStyle backing = geometry.BackingFill;
         bool hasBacking = backing is { HasFill: true, Alpha: > 0d };
         if (hasBacking)
@@ -255,7 +256,8 @@ internal sealed partial class PptxRenderer
         ref int imageIndex,
         string preset,
         IReadOnlyDictionary<string, double> adjustments,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool supportsRectangularContour)
     {
         if (outerShadow is not { } shadow)
         {
@@ -272,7 +274,7 @@ internal sealed partial class PptxRenderer
         if (shadow.BlurRadius > 0d)
         {
             DrawRasterOuterShadow(graphics, x, y, width, height, shadow, images, ref imageIndex,
-                preset, adjustments, cancellationToken);
+                preset, adjustments, cancellationToken, supportsRectangularContour);
         }
         else
         {
