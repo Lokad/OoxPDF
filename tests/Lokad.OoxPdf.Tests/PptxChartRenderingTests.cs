@@ -4025,11 +4025,8 @@ internal static class PptxChartRenderingTests
               <p:cSld><p:spTree/></p:cSld>
             </p:sld>
             """);
-        System.Reflection.MethodInfo emitDiagnostics = typeof(PptxRenderer).GetMethod(
-            "EmitUnsupportedFeatureDiagnostics",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static) ?? throw new InvalidOperationException("Expected unsupported feature diagnostic emitter.");
-        Action<OoxPdfDiagnostic> sink = diagnostics.Add;
-        emitDiagnostics.Invoke(null, [sceneSlide, slideXmlWithoutEffects, "/ppt/slides/slide1.xml", 1, sink, new HashSet<string>(StringComparer.Ordinal), null]);
+        PptxRenderer.EmitUnsupportedFeatureDiagnostics(sceneSlide, slideXmlWithoutEffects, "/ppt/slides/slide1.xml",
+            1, diagnostics.Add, new HashSet<string>(StringComparer.Ordinal), null, CancellationToken.None);
 
         TestAssert.True(diagnostics.Any(d => d.Id == "PPTX_UNSUPPORTED_EFFECT"), "Unsupported chart style effect references should be diagnostic-covered from scene-owned effect-reference provenance.");
     }
@@ -4204,11 +4201,8 @@ internal static class PptxChartRenderingTests
               <p:cSld><p:spTree/></p:cSld>
             </p:sld>
             """);
-        System.Reflection.MethodInfo emitDiagnostics = typeof(PptxRenderer).GetMethod(
-            "EmitUnsupportedFeatureDiagnostics",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static) ?? throw new InvalidOperationException("Expected unsupported feature diagnostic emitter.");
-        Action<OoxPdfDiagnostic> sink = diagnostics.Add;
-        emitDiagnostics.Invoke(null, [sceneSlide, slideXmlWithoutBodyProperties, "/ppt/slides/slide1.xml", 1, sink, new HashSet<string>(StringComparer.Ordinal), null]);
+        PptxRenderer.EmitUnsupportedFeatureDiagnostics(sceneSlide, slideXmlWithoutBodyProperties, "/ppt/slides/slide1.xml",
+            1, diagnostics.Add, new HashSet<string>(StringComparer.Ordinal), null, CancellationToken.None);
 
         TestAssert.True(diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_TEXT_OVERFLOW"), "Chart legend/data-label ellipsis defaults should not warn unless an overflowing chart text-frame surface is unsupported.");
     }
