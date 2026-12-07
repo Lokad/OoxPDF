@@ -30,11 +30,11 @@ internal sealed partial class PptxSceneBuilder
             (double? explosion, string explosionValue) = ReadChartElementDoubleWithValue(seriesElement, "explosion");
             XElement? shapeProperties = seriesElement.Element(ChartNamespace + "spPr");
             XElement? xValues = seriesElement.Element(ChartNamespace + "xVal");
-            XElement? valueCache = ReadChartSeriesCache(seriesElement.Element(ChartNamespace + "val"));
-            XElement? categoryCache = ReadChartSeriesCache(seriesElement.Element(ChartNamespace + "cat"));
-            XElement? xCache = ReadChartSeriesCache(xValues);
-            XElement? yCache = ReadChartSeriesCache(seriesElement.Element(ChartNamespace + "yVal"));
-            XElement? bubbleCache = ReadChartSeriesCache(seriesElement.Element(ChartNamespace + "bubbleSize"));
+            XElement? valueCache = ReadChartDataCache(seriesElement.Element(ChartNamespace + "val"));
+            XElement? categoryCache = ReadChartDataCache(seriesElement.Element(ChartNamespace + "cat"));
+            XElement? xCache = ReadChartDataCache(xValues);
+            XElement? yCache = ReadChartDataCache(seriesElement.Element(ChartNamespace + "yVal"));
+            XElement? bubbleCache = ReadChartDataCache(seriesElement.Element(ChartNamespace + "bubbleSize"));
             int? xPointCount = ReadChartCachePointCount(xCache);
             int? yPointCount = ReadChartCachePointCount(yCache);
             int scatterPointCount = Math.Max(xPointCount ?? 0, yPointCount ?? 0);
@@ -269,10 +269,7 @@ internal sealed partial class PptxSceneBuilder
             return literal;
         }
 
-        // Only points directly owned by the reference cache can supply its text.
-        XElement? cache = text?.Element(ChartNamespace + "strRef")?.Element(ChartNamespace + "strCache")
-            ?? text?.Element(ChartNamespace + "numRef")?.Element(ChartNamespace + "numCache");
-        return cache?.Elements(ChartNamespace + "pt")
+        return EnumerateChartCachePoints(ReadChartDataCache(text))
             .Select(point => ReadChartValue(point.Element(valueName)))
             .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
     }
@@ -336,7 +333,7 @@ internal sealed partial class PptxSceneBuilder
         return runs;
     }
 
-    private static XElement? ReadChartSeriesCache(XElement? source)
+    private static XElement? ReadChartDataCache(XElement? source)
     {
         foreach (XElement child in source?.Elements() ?? [])
         {
@@ -345,7 +342,7 @@ internal sealed partial class PptxSceneBuilder
                 continue;
             }
 
-            // Metadata inside a chart extension has no ownership of series data.
+            // Metadata inside a chart extension has no ownership of chart data.
             XElement? cache = child.Name.LocalName switch
             {
                 "numLit" or "strLit" => child,
