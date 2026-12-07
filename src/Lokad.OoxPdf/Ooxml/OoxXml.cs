@@ -9,6 +9,20 @@ namespace Lokad.OoxPdf.Ooxml;
 // the caller's default. Boolean readers delegate to the shared OOXML vocabulary.
 internal static class OoxXml
 {
+    // Extension payloads may contain additional schemes. Resolve only the
+    // schemes defined by the theme or override itself.
+    public static XElement? ReadDrawingThemeElements(XDocument? document)
+    {
+        XElement? root = document?.Root;
+        if (root?.Name == DrawingNamespace + "themeOverride") return root;
+        return root?.Name == DrawingNamespace + "theme" ? root.Element(DrawingNamespace + "themeElements") : null;
+    }
+
+    public static (string? Latin, string? EastAsian, string? ComplexScript) ReadDrawingThemeTypefaces(XElement? collection) =>
+        ((string?)collection?.Element(DrawingNamespace + "latin")?.Attribute("typeface"),
+         (string?)collection?.Element(DrawingNamespace + "ea")?.Attribute("typeface"),
+         (string?)collection?.Element(DrawingNamespace + "cs")?.Attribute("typeface"));
+
     public static string? ReadDrawingShapePreset(XElement? shapeProperties) =>
         TrimXmlToken((string?)shapeProperties?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst"));
 

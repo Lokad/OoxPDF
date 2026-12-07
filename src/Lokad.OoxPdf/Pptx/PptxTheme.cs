@@ -63,34 +63,12 @@ internal sealed class PptxTheme
     public static PptxTheme Parse(XDocument document, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        XElement? schemes = ReadSchemeOwner(document);
+        XElement? schemes = OoxXml.ReadDrawingThemeElements(document);
         var colors = ReadColors(schemes?.Element(DrawingNamespace + "clrScheme"), cancellationToken);
 
         XElement? fontScheme = schemes?.Element(DrawingNamespace + "fontScheme");
-        string? majorLatin = (string?)fontScheme?
-            .Element(DrawingNamespace + "majorFont")?
-            .Element(DrawingNamespace + "latin")?
-            .Attribute("typeface");
-        string? majorEastAsian = (string?)fontScheme?
-            .Element(DrawingNamespace + "majorFont")?
-            .Element(DrawingNamespace + "ea")?
-            .Attribute("typeface");
-        string? majorComplexScript = (string?)fontScheme?
-            .Element(DrawingNamespace + "majorFont")?
-            .Element(DrawingNamespace + "cs")?
-            .Attribute("typeface");
-        string? minorLatin = (string?)fontScheme?
-            .Element(DrawingNamespace + "minorFont")?
-            .Element(DrawingNamespace + "latin")?
-            .Attribute("typeface");
-        string? minorEastAsian = (string?)fontScheme?
-            .Element(DrawingNamespace + "minorFont")?
-            .Element(DrawingNamespace + "ea")?
-            .Attribute("typeface");
-        string? minorComplexScript = (string?)fontScheme?
-            .Element(DrawingNamespace + "minorFont")?
-            .Element(DrawingNamespace + "cs")?
-            .Attribute("typeface");
+        var major = OoxXml.ReadDrawingThemeTypefaces(fontScheme?.Element(DrawingNamespace + "majorFont"));
+        var minor = OoxXml.ReadDrawingThemeTypefaces(fontScheme?.Element(DrawingNamespace + "minorFont"));
 
         XElement? formatScheme = schemes?.Element(DrawingNamespace + "fmtScheme");
         IReadOnlyList<XElement> fillStyles = formatScheme?
@@ -116,21 +94,12 @@ internal sealed class PptxTheme
 
         string? shapeTextAnchor = (string?)document.Root?.Element(DrawingNamespace + "objectDefaults")?
             .Element(DrawingNamespace + "spDef")?.Element(DrawingNamespace + "bodyPr")?.Attribute("anchor");
-        return new PptxTheme(colors, majorLatin, majorEastAsian, majorComplexScript, minorLatin, minorEastAsian, minorComplexScript,
+        return new PptxTheme(colors, major.Latin, major.EastAsian, major.ComplexScript, minor.Latin, minor.EastAsian, minor.ComplexScript,
             fillStyles, backgroundFillStyles, lineStyles, effectStyles, shapeTextAnchor);
     }
 
-    private static XElement? ReadSchemeOwner(XDocument document)
-    {
-        // Extension payloads may contain additional schemes. Resolve only the
-        // schemes defined by the theme or override itself.
-        XElement? root = document.Root;
-        if (root?.Name == DrawingNamespace + "themeOverride") return root;
-        return root?.Name == DrawingNamespace + "theme" ? root.Element(DrawingNamespace + "themeElements") : null;
-    }
-
     internal static IReadOnlyDictionary<string, RgbColor> ReadColors(XDocument document, CancellationToken cancellationToken) =>
-        ReadColors(ReadSchemeOwner(document)?.Element(DrawingNamespace + "clrScheme"), cancellationToken);
+        ReadColors(OoxXml.ReadDrawingThemeElements(document)?.Element(DrawingNamespace + "clrScheme"), cancellationToken);
 
     private static IReadOnlyDictionary<string, RgbColor> ReadColors(XElement? colorScheme, CancellationToken cancellationToken)
     {

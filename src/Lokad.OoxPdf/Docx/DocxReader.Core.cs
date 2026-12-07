@@ -1186,38 +1186,17 @@ internal sealed partial class DocxReader
 
     private static DocxThemeFonts ReadThemeFonts(XDocument? theme)
     {
-        if (theme is null)
-        {
-            return DocxThemeFonts.Empty;
-        }
+        XElement? fontScheme = OoxXml.ReadDrawingThemeElements(theme)?.Element(DrawingNamespace + "fontScheme");
+        if (fontScheme is null) return DocxThemeFonts.Empty;
 
-        XElement? fontScheme = theme
-            .Descendants(DrawingNamespace + "fontScheme")
-            .FirstOrDefault();
+        var major = OoxXml.ReadDrawingThemeTypefaces(fontScheme.Element(DrawingNamespace + "majorFont"));
+        var minor = OoxXml.ReadDrawingThemeTypefaces(fontScheme.Element(DrawingNamespace + "minorFont"));
         return new DocxThemeFonts(
-            MajorLatinTypeface: (string?)fontScheme
-                ?.Element(DrawingNamespace + "majorFont")
-                ?.Element(DrawingNamespace + "latin")
-                ?.Attribute("typeface"),
-            MinorLatinTypeface: (string?)fontScheme
-                ?.Element(DrawingNamespace + "minorFont")
-                ?.Element(DrawingNamespace + "latin")
-                ?.Attribute("typeface"),
-            MajorComplexScriptTypeface: (string?)fontScheme
-                ?.Element(DrawingNamespace + "majorFont")
-                ?.Element(DrawingNamespace + "cs")
-                ?.Attribute("typeface"),
-            MinorComplexScriptTypeface: (string?)fontScheme
-                ?.Element(DrawingNamespace + "minorFont")
-                ?.Element(DrawingNamespace + "cs")
-                ?.Attribute("typeface"),
-            MajorEastAsiaTypeface: (string?)fontScheme
-                ?.Element(DrawingNamespace + "majorFont")
-                ?.Element(DrawingNamespace + "ea")
-                ?.Attribute("typeface"),
-            MinorEastAsiaTypeface: (string?)fontScheme
-                ?.Element(DrawingNamespace + "minorFont")
-                ?.Element(DrawingNamespace + "ea")
-                ?.Attribute("typeface"));
+            MajorLatinTypeface: major.Latin,
+            MinorLatinTypeface: minor.Latin,
+            MajorComplexScriptTypeface: major.ComplexScript,
+            MinorComplexScriptTypeface: minor.ComplexScript,
+            MajorEastAsiaTypeface: major.EastAsian,
+            MinorEastAsiaTypeface: minor.EastAsian);
     }
 }

@@ -270,26 +270,40 @@ internal static class DocxFontRenderingTests
 
     public static void DocxRendererUsesThemeTypefaceForThemeOnlyDefaultRun()
     {
-        AssertSelectedFontPaint("<w:r><w:t>Theme default</w:t></w:r>", "Theme default",
-            ("styles", "styles.xml", "wordprocessingml.styles",
-                """
-                <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                  <w:docDefaults>
-                    <w:rPrDefault><w:rPr><w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/></w:rPr></w:rPrDefault>
-                  </w:docDefaults>
-                </w:styles>
-                """),
-            ("theme", "theme/theme1.xml", "theme",
-                $$"""
-                <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Theme">
-                  <a:themeElements>
-                    <a:fontScheme name="Theme Fonts">
-                      <a:majorFont><a:latin typeface="{{FallbackFace}}"/></a:majorFont>
-                      <a:minorFont><a:latin typeface="{{SelectedFace}}"/></a:minorFont>
-                    </a:fontScheme>
-                  </a:themeElements>
-                </a:theme>
-                """));
+        string opaqueFontScheme = $$"""
+            <a:extLst><a:ext uri="urn:vendor:theme-options">
+              <v:themeOptions xmlns:v="urn:vendor:theme-options">
+                <a:fontScheme name="Saved Theme Fonts">
+                  <a:majorFont><a:latin typeface="{{FallbackFace}}"/></a:majorFont>
+                  <a:minorFont><a:latin typeface="{{FallbackFace}}"/></a:minorFont>
+                </a:fontScheme>
+              </v:themeOptions>
+            </a:ext></a:extLst>
+            """;
+        foreach (string extension in new[] { string.Empty, opaqueFontScheme })
+        {
+            AssertSelectedFontPaint("<w:r><w:t>Theme default</w:t></w:r>", "Theme default",
+                ("styles", "styles.xml", "wordprocessingml.styles",
+                    """
+                    <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                      <w:docDefaults>
+                        <w:rPrDefault><w:rPr><w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/></w:rPr></w:rPrDefault>
+                      </w:docDefaults>
+                    </w:styles>
+                    """),
+                ("theme", "theme/theme1.xml", "theme",
+                    $$"""
+                    <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Theme">
+                      <a:themeElements>
+                        <a:clrScheme name="Theme Colors">{{extension}}</a:clrScheme>
+                        <a:fontScheme name="Theme Fonts">
+                          <a:majorFont><a:latin typeface="{{FallbackFace}}"/></a:majorFont>
+                          <a:minorFont><a:latin typeface="{{SelectedFace}}"/></a:minorFont>
+                        </a:fontScheme>
+                      </a:themeElements>
+                    </a:theme>
+                    """));
+        }
     }
 
     public static void DocxRendererUsesFontCatalogAlternateBeforeResolverFallback()
