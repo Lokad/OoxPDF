@@ -494,20 +494,22 @@ internal sealed partial class PptxRenderer
         return limited;
     }
 
-    private static PptxTextLineLayout ExtendCompactCellPaintClip(PptxTextLineLayout line, double slideHeight, TextAdvanceEstimator advanceEstimator)
+    private static PptxTextLineLayout IncludeAdmittedTableCellInk(PptxTextLineLayout line, bool compactLine,
+        double slideHeight, TextAdvanceEstimator advanceEstimator)
     {
-        // Only admitted lines reach this point. Let their ink extend past the
-        // implicit cell clip without affecting row height or the slide viewport.
-        var spans = line.Spans.ToArray();
-        for (int i = 0; i < spans.Length; i++)
+        // The row admits the line. Its implicit paint clip can also include
+        // ink displaced by a compact grid or an authored downward shift.
+        PptxTextSpanLayout[]? adjusted = null;
+        for (int i = 0; i < line.Spans.Count; i++)
         {
-            PptxTextSpanLayout span = spans[i];
+            PptxTextSpanLayout span = line.Spans[i];
             TextRun run = span.Run;
-            if (run.Alpha <= 0d || run.GlyphRotationQuarterTurns != 0)
+            if ((!compactLine && run.BaselineOffset >= 0d) || run.Alpha <= 0d || run.GlyphRotationQuarterTurns != 0)
                 continue;
 
             double bottom = run.ClipY;
-            double top = bottom + run.ClipHeight;
+            double originalTop = bottom + run.ClipHeight;
+            double top = originalTop;
             double pdfFontSize = OfficePdfTextEmissionProfile.FontSize(run.FontSize);
             foreach (PptxTextGlyphLayout glyph in span.GlyphSpan.Glyphs)
             {
@@ -515,14 +517,19 @@ internal sealed partial class PptxRenderer
                     continue;
 
                 bottom = Math.Min(bottom, inkBottom);
-                top = Math.Max(top, inkTop);
+                if (compactLine)
+                    top = Math.Max(top, inkTop);
             }
 
             double y = Math.Max(0d, bottom);
-            double height = Math.Max(0d, Math.Min(slideHeight, top) - y);
-            spans[i] = span with { Run = run with { ClipY = y, ClipHeight = height } };
+            top = Math.Min(slideHeight, top);
+            if (y >= run.ClipY && top <= originalTop)
+                continue;
+
+            adjusted ??= line.Spans.ToArray();
+            adjusted[i] = span with { Run = run with { ClipY = y, ClipHeight = top - y } };
         }
-        return line with { Spans = spans };
+        return adjusted is null ? line : line with { Spans = adjusted };
     }
 
     private static bool TryReadVerticalGlyphInk(TextRun run, PptxTextGlyphLayout glyph, double fontSize,

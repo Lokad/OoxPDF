@@ -71,6 +71,30 @@ internal static class PptxBreakCompositionTests
         TestAssert.Equal("AVAg", string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(clipped).Select(show => show.Text)));
     }
 
+    public static void PptxImplicitTableClipKeepsInkOfTheAdmittedDownwardShift()
+    {
+        PdfPage shifted = Render(table: true, "t", autofit: false, "shifted", literal: false, height: 24, clip: false);
+        PdfPage clipped = Render(table: true, "t", autofit: false, "shifted", literal: false, height: 24);
+        PdfPage unshifted = Render(table: true, "t", autofit: false, "unshifted", literal: false, height: 24, clip: false);
+        PdfRectangle row = ReadLetterClip(unshifted);
+        TestAssert.Equal(row, ReadLetterClip(shifted));
+        PdfRectangle authoredRow = ReadLetterClip(clipped);
+        TestAssert.True(Math.Abs(authoredRow.Y - 444d) < .002d && Math.Abs(authoredRow.Height - 24d) < .002d,
+            "The explicit clip keeps the declared 24 pt row.");
+
+        var letter = PortableRenderingTests.ReadPaintedSourceLabel(shifted, "H", requiredClip: row).Single();
+        var original = PortableRenderingTests.ReadPaintedSourceLabel(unshifted, "H", requiredClip: row).Single();
+        TestAssert.Equal(original, letter);
+        var glyph = PortableRenderingTests.ReadPaintedSourceLabel(shifted, "g").Single();
+        TestAssert.True(glyph.Ink.Y < row.Y, "The lowered descender paints beyond the unchanged cell clip.");
+        TestAssert.Throws<InvalidOperationException>(() => PortableRenderingTests.ReadPaintedSourceLabel(clipped, "g"));
+        PortableRenderingTests.ReadPaintedSourceLabel(unshifted, "Hg", requiredClip: row);
+
+        static PdfRectangle ReadLetterClip(PdfPage page) => DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+            .Single(frame => DocxCommentsTests.ReadEmbeddedGlyphTextShows(new PdfPage(page.Width, page.Height, frame.Block, page.Fonts))
+                .Any(show => show.Text.Contains('H'))).Clip;
+    }
+
     public static void PptxTableTabStopsKeepWordsAndReservedLines()
     {
         foreach (var (stop, expectedAdvance) in new (int?, double)[] { (null, 48d), (58, 24d), (30, 0d) })
@@ -132,13 +156,15 @@ internal static class PptxBreakCompositionTests
             "mixed-size" => Run("Alpha", 12) + Break(12) + Run("Beta", 18) + Break(18) + Run("Gamma"),
             "compact" => Run("AVAg", 20) + Break(20) + Run("AVAq", 20),
             "tab" => Run("AA&#x9;BBB", 20),
+            "shifted" => Run("H", 20) + Run("g", 20, baseline: -30000),
+            "unshifted" => Run("H", 20) + Run("g", 20),
             "fixed-prose" or "natural-prose" => Run("Alpha Beta Gamma"),
             _ when literal => Run("Alpha&#xA;Beta&#xA;Gamma"),
             _ => Run("Alpha") + Break() + Run("Beta") + Break() + Run("Gamma")
         };
         string spacing = variant switch
         {
-            "natural-prose" => "",
+            "natural-prose" or "shifted" or "unshifted" => "",
             "compact" => """<a:lnSpc><a:spcPts val="1600"/></a:lnSpc>""",
             _ => """<a:lnSpc><a:spcPts val="2400"/></a:lnSpc>"""
         };
@@ -182,8 +208,11 @@ internal static class PptxBreakCompositionTests
         return page;
     }
 
-    private static string Run(string text, int size = 24) =>
-        $"<a:r><a:rPr sz=\"{size * 100}\"><a:latin typeface=\"DejaVu Sans\"/></a:rPr><a:t>{text}</a:t></a:r>";
+    private static string Run(string text, int size = 24, int? baseline = null)
+    {
+        string shift = baseline is { } value ? FormattableString.Invariant($""" baseline="{value}" """) : "";
+        return $"""<a:r><a:rPr sz="{size * 100}"{shift}><a:latin typeface="DejaVu Sans"/></a:rPr><a:t>{text}</a:t></a:r>""";
+    }
 
     private static string Break(int size = 24) =>
         $"<a:br><a:rPr sz=\"{size * 100}\"><a:latin typeface=\"DejaVu Sans\"/></a:rPr></a:br>";

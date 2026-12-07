@@ -452,7 +452,7 @@ internal sealed partial class PptxRenderer
             UsesOrdinaryTopAnchoredSlideTextFrame(frame);
         bool clipFullLines = cullOutOfFrameLines && frame.BodyProperties.VerticalAnchor == TextVerticalAnchor.Top &&
             UsesOrdinaryRectangularTextFlow(frame) && frame.Paragraphs.All(UsesOrdinaryLineSpacing);
-        bool usesCompactTableCellLines = frame.TableRowIndex.HasValue &&
+        bool usesImplicitTableCellClip = frame.TableRowIndex.HasValue &&
             frame.Orientation == PptxTextOrientation.Horizontal && frame.TextRotationDegrees == 0d &&
             frame.BodyProperties.VerticalAnchor == TextVerticalAnchor.Top &&
             !ClipsTextVerticalOverflow(ParseTextVerticalOverflow((string?)frame.TextBody
@@ -1078,11 +1078,12 @@ internal sealed partial class PptxRenderer
                 int count = lineLayouts.Count;
                 AddAlignedParagraphLine(lineLayouts, line, box, paragraphStyle.Alignment, textX, textWidth,
                     justify, distribute && !suppressNoWrapDistribution, advanceEstimator);
-                if (lineLayouts.Count > count && IsCompactCellLine(fontSize))
-                    lineLayouts[^1] = ExtendCompactCellPaintClip(lineLayouts[^1], document.SlideHeightPoints, advanceEstimator);
+                if (lineLayouts.Count > count && usesImplicitTableCellClip)
+                    lineLayouts[^1] = IncludeAdmittedTableCellInk(lineLayouts[^1], IsCompactCellLine(fontSize),
+                        document.SlideHeightPoints, advanceEstimator);
             }
 
-            bool IsCompactCellLine(double fontSize) => usesCompactTableCellLines &&
+            bool IsCompactCellLine(double fontSize) => usesImplicitTableCellClip &&
                 paragraphStyle.LineSpacing.IsAbsolute && paragraphStyle.LineSpacing.Value < fontSize;
 
             double ReadBaseline(double fontSize, ResolvedRunTextStyle? style, bool manualBreak = false)
