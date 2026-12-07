@@ -66,9 +66,11 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   a plain one-line header paints when its full band fits above the body margin.
   Inherited borders and other placements retain the existing fallback.
   A complete same-sheet group of exact single-line body paragraphs can also
-  paint matching direct top, between, and bottom borders in double, triple,
-  and thin-thick-thin small-gap or large-gap styles. Automatic lines, groups
-  crossing a page, and other border sets retain fallback.
+  paint matching direct top, between, and bottom borders in double and triple
+  styles. Supported compound styles are thin-thick small-gap and medium-gap,
+  thick-thin medium-gap and large-gap, and thin-thick-thin small-gap and
+  large-gap. Automatic lines, groups crossing a page, and other border sets
+  retain fallback.
 - Supported paragraph-anchored pictures with top-and-bottom wrap clear their
   own text line. A zero-offset picture in a plain body paragraph can keep its
   anchor above the paragraph's before-spacing. Opening pictures in plain

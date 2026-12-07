@@ -94,7 +94,11 @@ internal static partial class DocxParagraphShadingTests
             {
                 ("double", 12, new[] { 1.5d, 1.5d }, 1.5d),
                 ("triple", 12, new[] { 1.5d, 1.5d, 1.5d }, 1.5d),
+                ("thinThickSmallGap", 4, new[] { .5d, .75d }, .75d),
                 ("thinThickThinSmallGap", 4, new[] { .75d, .5d, .75d }, .75d),
+                ("thinThickMediumGap", 12, new[] { 1.5d, .75d }, .75d),
+                ("thickThinMediumGap", 12, new[] { .75d, 1.5d }, .75d),
+                ("thickThinLargeGap", 4, new[] { .75d, 1.5d }, .5d),
                 ("thinThickThinLargeGap", 4, new[] { .75d, 1.5d, .75d }, .5d)
             })
             {
@@ -104,7 +108,7 @@ internal static partial class DocxParagraphShadingTests
 
             foreach (var (variant, height, auto, kind) in new[] { ("group", 84, false, "triple"),
                 ("different", 792, false, "double"), ("group", 792, true, "thinThickThinLargeGap"),
-                ("overlong", 792, false, "double"), ("group", 792, false, "thinThickMediumGap") })
+                ("overlong", 792, false, "double"), ("group", 792, false, "thinThickLargeGap") })
                 TestAssert.True(Render(mode, variant, height, auto, kind).Select(p => p.Content)
                     .SequenceEqual(Render(mode, variant == "overlong" ? "omitted-long" : "omitted", height, auto).Select(p => p.Content)),
                     "A pressured, nonmatching, automatic, multiline or unsupported group retains its unbordered source layout.");

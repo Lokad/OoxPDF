@@ -97,17 +97,28 @@ internal static class DocxTableBorderGeometry
     public static double ResolveParagraphVisibleWidth(DocxTableCellBorder border) =>
         ResolveParagraphNominalWidth(border) * WordPdfBorderWidthScale;
 
-    public static double ResolveParagraphNominalWidth(DocxTableCellBorder border) =>
-        ResolveParagraphCompoundBands(border) is { } bands ? 2d * (bands.Outer + bands.Gap) + bands.Center :
-        border.Value == "triple" ? 5d * ResolveNominalWidth(border) : ResolveNominalWidth(border);
+    public static double ResolveParagraphNominalWidth(DocxTableCellBorder border)
+    {
+        double width = ResolveNominalWidth(border);
+        if (ResolveParagraphCompoundBands(border.Value, width) is { } bands)
+            return bands.Top + bands.Bottom + (bands.Center ?? 0d) + (bands.Center is null ? 1d : 2d) * bands.Gap;
+        return border.Value == "triple" ? 5d * width : width;
+    }
 
-    public static (double Outer, double Center, double Gap)? ResolveParagraphCompoundBands(DocxTableCellBorder border) =>
-        border.Value switch
+    public static (double Top, double? Center, double Bottom, double Gap)? ResolveParagraphCompoundBands(DocxTableCellBorder border) =>
+        ResolveParagraphCompoundBands(border.Value, ResolveNominalWidth(border));
+
+    private static (double Top, double? Center, double Bottom, double Gap)? ResolveParagraphCompoundBands(string? style, double width) =>
+        style switch
         {
             // Exact horizontal Word paragraph controls at .5, 1.5 and 3 pt.
-            // Small-gap varies the center, while large-gap varies both gaps.
-            "thinThickThinSmallGap" => (0.75d, ResolveNominalWidth(border), 0.75d),
-            "thinThickThinLargeGap" => (0.75d, 1.5d, ResolveNominalWidth(border)),
+            // These are ordered from the top of the printed strip.
+            "thinThickSmallGap" => (width, null, 0.75d, 0.75d),
+            "thinThickThinSmallGap" => (0.75d, width, 0.75d, 0.75d),
+            "thinThickMediumGap" => (width, null, width / 2d, width / 2d),
+            "thickThinMediumGap" => (width / 2d, null, width, width / 2d),
+            "thickThinLargeGap" => (0.75d, null, 1.5d, width),
+            "thinThickThinLargeGap" => (0.75d, 1.5d, 0.75d, width),
             _ => null
         };
 

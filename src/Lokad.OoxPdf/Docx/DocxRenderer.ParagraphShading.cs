@@ -59,7 +59,8 @@ internal sealed partial class DocxRenderer
             double y = text.BaselineY + edge.BaselineInset - edge.Height - ResolveTextEmissionBaselineOffset(markupContext);
             if (DocxTableBorderGeometry.ResolveParagraphCompoundBands(border.Edge) is { } bands)
                 RenderCompoundTableBorderStrip(graphics, x, y, edge.Width, edge.Height,
-                    DocxTableBorderOrientation.Horizontal, [bands.Outer, bands.Center, bands.Outer], bands.Gap);
+                    DocxTableBorderOrientation.Horizontal, bands.Center is double center
+                        ? [bands.Bottom, center, bands.Top] : [bands.Bottom, bands.Top], bands.Gap);
             else
                 RenderTableBorderStrip(graphics, border.Edge, x, y, edge.Width, edge.Height,
                     DocxTableBorderOrientation.Horizontal);
