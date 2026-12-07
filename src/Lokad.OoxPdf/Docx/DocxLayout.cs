@@ -3725,7 +3725,7 @@ internal sealed partial class DocxLayoutEngine
 
                     DocxParagraphBottomBorder? ResolveBodyParagraphBoxBorder()
                     {
-                        if (paragraph.UniformBoxBorder is not { } border ||
+                        if (paragraph.IsolatedBoxBorder is not { } border ||
                             lineProfile.Source != DocxLineHeightSource.ExactLineSpacing ||
                             !HasDistanceBasedParagraphSpacing(paragraph) || !CanUseIsolatedBorder() ||
                             textMeasurer is not DocxFontPlanTextMeasurer borderFontPlan)

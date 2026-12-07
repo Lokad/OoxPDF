@@ -64,8 +64,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   paragraphs paint across the paragraph frame. The border and its authored
   gap stay with the text line during page admission. A single bottom rule on
   a plain one-line header paints when its full band fits above the body margin.
-  An isolated exact single-line body paragraph can paint a uniform double
-  box, keeping both border bands and authored distances with the line.
+  An isolated exact single-line body paragraph can paint a double box with
+  matching double or single side rails. The authored distances stay with the line.
   Inherited borders, nonmatching sides and boxes that cannot fit a fresh
   body frame retain the existing fallback.
   A complete same-sheet group of exact single-line body paragraphs can also

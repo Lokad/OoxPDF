@@ -483,9 +483,9 @@ internal sealed partial class DocxReader
             UniformHorizontalBorders = !isContinuationFragment && !continuesAfterBreak &&
                 resolvedParagraph.BorderDeclarations == 1 && paragraph.Parent?.Name == WordprocessingNamespace + "body"
                 ? ReadUniformHorizontalParagraphBorders(paragraphProperties, styles.RunThemeColors) : null,
-            UniformBoxBorder = !isContinuationFragment && !continuesAfterBreak &&
+            IsolatedBoxBorder = !isContinuationFragment && !continuesAfterBreak &&
                 resolvedParagraph.BorderDeclarations == 1 && paragraph.Parent?.Name == WordprocessingNamespace + "body"
-                ? ReadUniformDoubleParagraphBox(paragraphProperties, styles.RunThemeColors) : null,
+                ? ReadDoubleParagraphBox(paragraphProperties, styles.RunThemeColors) : null,
             Indent = resolvedParagraph.Indent,
             DirectIndent = directParagraph.Indent,
             TabStops = resolvedParagraph.TabStops,
@@ -2755,7 +2755,7 @@ internal sealed partial class DocxReader
             properties?.Element(w + "pBdr") is not { } borders)
             return null;
         if (borders.Element(w + "left") is not null && borders.Element(w + "right") is not null)
-            return ReadUniformDoubleParagraphBox(properties, themeColors, enclosesGroup: true);
+            return ReadDoubleParagraphBox(properties, themeColors, enclosesGroup: true);
         if (borders.Elements().Take(4).ToArray() is not [var top, var bottom, var between] ||
             top.Name != w + "top" || bottom.Name != w + "bottom" || between.Name != w + "between" ||
             ReadParagraphBorder(bottom, themeColors, grouped: true) is not { } border ||
@@ -2764,7 +2764,7 @@ internal sealed partial class DocxReader
         return border;
     }
 
-    private static DocxParagraphBottomBorder? ReadUniformDoubleParagraphBox(XElement? properties,
+    private static DocxParagraphBottomBorder? ReadDoubleParagraphBox(XElement? properties,
         IReadOnlyDictionary<string, string>? themeColors, bool enclosesGroup = false)
     {
         XNamespace w = WordprocessingNamespace;
@@ -2775,16 +2775,19 @@ internal sealed partial class DocxReader
             borders.Element(w + "top") is not { } top || borders.Element(w + "left") is not { } left ||
             borders.Element(w + "bottom") is not { } bottom || borders.Element(w + "right") is not { } right ||
             ReadParagraphBorder(bottom, themeColors) is not { Edge.Value: "double" } border ||
-            !HasMatchingAttributes(top, bottom) || !HasMatchingAttributes(left, bottom) ||
-            !HasMatchingAttributes(right, bottom) ||
+            !HasMatchingAttributes(top, bottom) || !HasMatchingAttributes(left, right) ||
             enclosesGroup && !HasMatchingAttributes(borders.Element(w + "between")!, bottom))
             return null;
-        return enclosesGroup ? border with { EnclosesGroup = true } : border;
+        if (HasMatchingAttributes(left, bottom))
+            return enclosesGroup ? border with { EnclosesGroup = true } : border;
+        XName style = w + "val";
+        return !enclosesGroup && (string?)left.Attribute(style) == "single" &&
+            HasMatchingAttributes(left, bottom, except: style) ? border with { HasSingleSides = true } : null;
     }
 
-    private static bool HasMatchingAttributes(XElement left, XElement right) =>
+    private static bool HasMatchingAttributes(XElement left, XElement right, XName? except = null) =>
         left.Attributes().Count() == right.Attributes().Count() &&
-        left.Attributes().All(attribute => (string?)right.Attribute(attribute.Name) == attribute.Value);
+        left.Attributes().All(attribute => attribute.Name == except || (string?)right.Attribute(attribute.Name) == attribute.Value);
 
     private static DocxParagraphBottomBorder? ReadParagraphBorder(XElement bottom,
         IReadOnlyDictionary<string, string>? themeColors, bool grouped = false)

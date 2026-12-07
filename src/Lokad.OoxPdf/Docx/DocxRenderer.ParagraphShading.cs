@@ -41,7 +41,7 @@ internal sealed partial class DocxRenderer
                         RenderBorder(text.ParagraphBottomBorderFrame, text, border);
                     }
                 }
-                if (text.ParagraphBoxBorderFrame is { } box && source.UniformBoxBorder is { } boxBorder)
+                if (text.ParagraphBoxBorderFrame is { } box && source.IsolatedBoxBorder is { } boxBorder)
                     RenderIsolatedBoxBorder(box, text, boxBorder);
             }
             if (item.ParagraphShadingFrame is not { } frame || ParagraphPaintSource(item)?.Shading is not { } shading)
@@ -65,6 +65,22 @@ internal sealed partial class DocxRenderer
         {
             var outline = BoxOpening(inner, text);
             double stripe = SetBoxPaint(border);
+            if (border.HasSingleSides)
+            {
+                double left = outline.X - stripe;
+                double width = outline.Width + 2d * stripe;
+                double bottom = outline.Y;
+                double top = bottom + outline.Height;
+                // The horizontal stripes span both rails. The rails stop at
+                // the inner stripes, leaving the double gaps clear at the corners.
+                graphics.FillRectangle(left, bottom - 3d * stripe, width, stripe);
+                graphics.FillRectangle(left, bottom - stripe, width, stripe);
+                graphics.FillRectangle(left, top, width, stripe);
+                graphics.FillRectangle(left, top + 2d * stripe, width, stripe);
+                graphics.FillRectangle(left, bottom, stripe, outline.Height);
+                graphics.FillRectangle(outline.X + outline.Width, bottom, stripe, outline.Height);
+                return;
+            }
             for (int band = 0; band <= 3; band++) AppendBoxContour(outline, stripe * band);
             graphics.FillCurrentPathEvenOdd();
         }

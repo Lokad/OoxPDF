@@ -298,8 +298,33 @@ internal static partial class DocxParagraphShadingTests
                 ["Marker 0", "Box 1", "Marker 1", "Box 2", "Marker 2", "Box 3", "Marker 3", "Box 4", "Marker 4"],
                 "isolated double paragraph boxes");
 
+            PdfPage singleSides = Render([12], "single-sides").Single();
+            var mixedBaselines = Baselines(singleSides);
+            TestAssert.True(Math.Abs(mixedBaselines["Marker 0"] - mixedBaselines["Box 1"] - 20.5d) < .001d &&
+                Math.Abs(mixedBaselines["Box 1"] - mixedBaselines["Marker 1"] - 20.5d) < .001d,
+                "The horizontal double edges reserve the same space with single side rails.");
+            var mixedPaint = ReadBorderRectangles(singleSides);
+            TestAssert.Equal(6, mixedPaint.Length);
+            var bands = mixedPaint.Where(rectangle => rectangle.Width > 1.44d).ToArray();
+            var rails = mixedPaint.Where(rectangle => rectangle.Width <= 1.44d).OrderBy(rectangle => rectangle.X).ToArray();
+            TestAssert.Equal(4, bands.Length);
+            TestAssert.Equal(2, rails.Length);
+            TestAssert.True(bands.All(band => band.X == rails[0].X && Math.Abs(band.Height - 1.44d) < .001d &&
+                Math.Abs(band.X + band.Width - rails[1].X - rails[1].Width) < .001d) &&
+                Math.Abs(bands[1].Y - bands[0].Y - 2.88d) < .001d &&
+                Math.Abs(bands[3].Y - bands[2].Y - 2.88d) < .001d &&
+                rails.All(rail => Math.Abs(rail.Width - 1.44d) < .001d &&
+                    Math.Abs(rail.Y - bands[1].Y - bands[1].Height) < .001d &&
+                    Math.Abs(rail.Y + rail.Height - bands[2].Y) < .001d),
+                "The rails join the inner horizontal stripes and leave both double gaps open across the full width.");
+            TestAssert.True(singleSides.Annotations.Single().Destination is { PageIndex: 0 },
+                "The single side rails preserve the link destination.");
+            DocxInlineCompositionTests.AssertSourceLabelsPaint(singleSides, mode,
+                ["Marker 0", "Box 1", "Marker 1"], "double horizontal edges with single side rails");
+
             AssertFallback(Render([24], "mixed"), Render([24], "omitted"));
             AssertFallback(Render([24], "double", height: 56), Render([24], "omitted", height: 56));
+            AssertFallback(Render([24], "single-sides", height: 56), Render([24], "omitted", height: 56));
 
             PdfPage[] Render(int[] widths, string kind, int height = 792)
             {
@@ -321,11 +346,18 @@ internal static partial class DocxParagraphShadingTests
                         if (i == widths.Length) break;
                         XElement? borders = kind == "omitted" ? null : new XElement(w + "pBdr",
                             new[] { "top", "left", "bottom", "right" }.Select(edge => new XElement(w + edge,
-                                new XAttribute(w + "val", kind == "mixed" && edge == "right" ? "single" : "double"),
+                                new XAttribute(w + "val", IsSingleSide(edge) ? "single" : "double"),
                                 new XAttribute(w + "sz", widths[i]), new XAttribute(w + "space", 4),
                                 new XAttribute(w + "color", "1E2761"))));
                         section.AddBeforeSelf(Paragraph(borders, $"Box {i + 1}", linked: i == 0));
                     }
+
+                    bool IsSingleSide(string edge) => kind switch
+                    {
+                        "mixed" => edge == "right",
+                        "single-sides" => edge is "left" or "right",
+                        _ => false,
+                    };
 
                     XElement Paragraph(XElement? borders, string text, XElement? start = null,
                         XElement? end = null, bool linked = false)
@@ -381,7 +413,7 @@ internal static partial class DocxParagraphShadingTests
                 { ("single", 6, 6, .72d, 1, 6.75d), ("thick", 12, 6, 1.44d, 1, 7.5d), ("double", 8, 8, .96d, 2, 11d) })
             {
                 PdfPage page = Render(mode, kind, size, space).Single();
-                var bands = ReadRuleBands(page);
+                var bands = ReadBorderRectangles(page);
                 TestAssert.Equal(stripeCount, bands.Length);
                 TestAssert.True(bands.All(band => Math.Abs(band.Height - stripe) < .001d && band.Width > 400d &&
                     band.X == bands[0].X && band.Width == bands[0].Width),
@@ -413,8 +445,8 @@ internal static partial class DocxParagraphShadingTests
                 TestAssert.True(Lines(fitting[0]).ContainsKey("Owner · line") &&
                     !Lines(bordered[0]).ContainsKey("Owner · line") && Lines(bordered[1]).ContainsKey("Owner · line"),
                     "When the complete band does not fit, the border and its owner advance together.");
-                var bands = ReadRuleBands(bordered[1]);
-                TestAssert.Equal(0, ReadRuleBands(bordered[0]).Length);
+                var bands = ReadBorderRectangles(bordered[1]);
+                TestAssert.Equal(0, ReadBorderRectangles(bordered[0]).Length);
                 TestAssert.Equal(stripeCount, bands.Length);
                 TestAssert.True(bands.All(band => band.Y >= 18d), "Every admitted stripe paints inside the next body frame.");
             }
@@ -425,20 +457,6 @@ internal static partial class DocxParagraphShadingTests
                 .Where(show => show.Text.Length != 0).GroupBy(show => show.Y)
                 .ToDictionary(group => string.Concat(group.Select(show => show.Text)).TrimEnd(),
                     group => (group.First().X, group.Key));
-
-        static PaintRectangle[] ReadRuleBands(PdfPage page)
-        {
-            var first = ReadRectangles(page.Content).SingleOrDefault(rect => rect.Color == "1E2761");
-            if (first is null) return [];
-
-            // The strip painter sets the fill color once for the complete band.
-            int start = page.Content.IndexOf('\n', first.Position) + 1;
-            return Regex.Matches(page.Content[start..], @"\G([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) re f\r?\n")
-                .Select(match => new PaintRectangle(first.Color, Number(1, match), Number(2, match), Number(3, match), Number(4, match), start + match.Index))
-                .OrderBy(band => band.Y).ToArray();
-
-            double Number(int index, Match match) => double.Parse(match.Groups[index].Value, CultureInfo.InvariantCulture);
-        }
 
         static PdfPage[] Render(OoxPdfDocxMarkupMode mode, string? kind = null, int size = 6, int space = 6,
             bool adjacent = false, bool between = false, int? shortPageHeight = null)
@@ -881,6 +899,21 @@ internal static partial class DocxParagraphShadingTests
         .Count(match => page.Images.Any(image => image.ResourceName == match.Groups["name"].Value));
 
     internal sealed record PaintRectangle(string Color, double X, double Y, double Width, double Height, int Position);
+
+    private static PaintRectangle[] ReadBorderRectangles(PdfPage page)
+    {
+        var first = ReadRectangles(page.Content).SingleOrDefault(rect => rect.Color == "1E2761");
+        if (first is null) return [];
+
+        // The painter sets the fill color once for the complete border.
+        int start = page.Content.IndexOf('\n', first.Position) + 1;
+        return Regex.Matches(page.Content[start..], @"\G([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) re f\r?\n")
+            .Select(match => new PaintRectangle(first.Color, Number(1, match), Number(2, match), Number(3, match), Number(4, match), start + match.Index))
+            .OrderBy(band => band.Y).ToArray();
+
+        static double Number(int index, Match match) => double.Parse(match.Groups[index].Value, CultureInfo.InvariantCulture);
+    }
+
     internal static IEnumerable<PaintRectangle> ReadRectangles(string content)
     {
         foreach (Match match in Regex.Matches(content,
