@@ -2842,6 +2842,63 @@ internal static partial class PptxShapesTests
             new XElement(a + "srgbClr", new XAttribute("val", "FF0000")));
     }
 
+    public static void PptxDirectRectangleGradientHonorsScaledAngle()
+    {
+        const string slidePart = "ppt/slides/slide1.xml";
+        XNamespace p = OoxNamespaces.PresentationNamespace;
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-12-gradient-diagnostic.pptx"),
+            "97E1D189E87DB1CA22050F581413C7E0CA503CF00D74F35EF20D2D941CCE5B3E");
+        var resolver = new PortableRenderingTests.PinnedResolver();
+
+        PdfPage wideScaled = Render(72, "1");
+        PdfPage tallScaled = Render(216, "true");
+        PdfPage wideUnscaled = Render(72, "0");
+        PdfPage tallUnscaled = Render(216, "false");
+        Check(wideScaled, (127.058823529, -31.764705882, 160.941176471, 103.764705882));
+        Check(tallScaled, (40.32, -30.24, 247.68, 246.24));
+        Check(wideUnscaled, (54d, -54d, 234d, 126d));
+        Check(tallUnscaled, (18d, -18d, 270d, 234d));
+
+        TestAssert.Equal(wideUnscaled.Shadings.Single().Shading.ResourceKey, Render(72, null).Shadings.Single().Shading.ResourceKey);
+        TestAssert.Equal(Render(72, "0", rotation: 1800000).Shadings.Single().Shading.ResourceKey,
+            Render(72, "1", rotation: 1800000).Shadings.Single().Shading.ResourceKey);
+
+        PdfPage Render(int shapeHeight, string? scaled, int? rotation = null)
+        {
+            var parts = new Dictionary<string, byte[]>(source);
+            PptxInheritanceFixture.Edit(parts, slidePart, xml =>
+            {
+                XElement properties = xml.Descendants(p + "spPr").Single();
+                XElement transform = properties.Element(a + "xfrm")!;
+                transform.SetAttributeValue("rot", rotation);
+                transform.Element(a + "off")!.ReplaceAttributes(new XAttribute("x", 36 * 12700), new XAttribute("y", 156 * 12700));
+                transform.Element(a + "ext")!.ReplaceAttributes(new XAttribute("cx", 288 * 12700), new XAttribute("cy", shapeHeight * 12700));
+                XElement gradient = properties.Element(a + "gradFill")!;
+                gradient.Element(a + "tileRect")?.Remove();
+                gradient.Element(a + "lin")!.ReplaceAttributes(new XAttribute("ang", 2700000));
+                gradient.Element(a + "lin")!.SetAttributeValue("scaled", scaled);
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, resolver);
+        }
+
+        static void Check(PdfPage page, (double X0, double Y0, double X1, double Y1) local)
+        {
+            PdfShadingResource resource = page.Shadings.Single();
+            var shading = TestAssert.NotNull(resource.Shading as PdfAxialShading);
+            TestAssert.True(Math.Abs(shading.X0 - (36 + local.X0)) < .00001 &&
+                Math.Abs(shading.X1 - (36 + local.X1)) < .00001 &&
+                Math.Abs(shading.Y0 - (page.Height - 156 - local.Y0)) < .00001 &&
+                Math.Abs(shading.Y1 - (page.Height - 156 - local.Y1)) < .00001,
+                "The local color-change axis follows the PowerPoint reference's gradient geometry.");
+            TestAssert.Contains("/" + resource.ResourceName + " sh", page.Content);
+            TestAssert.Equal(new PdfShadingStop(0d, 47, 128, 237), shading.Stops[0]);
+            TestAssert.Equal(new PdfShadingStop(1d, 39, 174, 96), shading.Stops[^1]);
+            PdfContentValidator.ValidatePage(page, 0, default);
+        }
+    }
+
     public static void PptxShapeThemeLinearGradientKeepsAuthoredPaint()
     {
         const string slidePart = "ppt/slides/slide1.xml";

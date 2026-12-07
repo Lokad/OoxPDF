@@ -280,6 +280,7 @@
   "pptx-resolved-shape-style": [
     "=PptxShapeNoFillReferencesKeepUnderlyingLabelVisible",
     "=PptxShapeThemeLinearGradientKeepsAuthoredPaint",
+    "=PptxDirectRectangleGradientHonorsScaledAngle",
     "=PptxRightArrowAdjustmentsSharePaintOutline",
     "=PptxChevronAdjustmentsSharePaintOutline",
     "=PptxAuthoredShapeAdjustmentsKeepPaintContours",

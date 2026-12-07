@@ -79,9 +79,10 @@ internal sealed partial class PptxSceneBuilder
         var (effectOwner, effectReference) = ResolveDrawingEffectSource(shape, shapeProperties, theme);
         bool inheritsGradient = inheritedGroupFill?.Name == DrawingNamespace + "gradFill" &&
             shapeProperties?.Elements().Any(element => IsLocalFill(element) && element.Name != DrawingNamespace + "grpFill") != true;
+        bool useScaledGradientShade = preset == "rect" && !hasCustomGeometry && IsUntransformedSlideShape(shape, bounds);
         PptxSceneGradientFill gradient = inheritsGradient
             ? ReadLinearGradient(inheritedGroupFill, theme, colorMap)
-            : ReadLinearGradientFill(shapeProperties, theme, colorMap, fillReference, useDefaultGradientShade);
+            : ReadLinearGradientFill(shapeProperties, theme, colorMap, fillReference, useDefaultGradientShade, useScaledGradientShade);
         return new PptxSceneShape(
             preset ?? "rect",
             ReadPresetAdjustments(shapeProperties),

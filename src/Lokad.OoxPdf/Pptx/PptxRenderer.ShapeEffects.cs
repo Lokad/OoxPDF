@@ -312,6 +312,16 @@ internal sealed partial class PptxRenderer
         // Office places the first gradient stop at the top for a 90-degree linear gradient;
         // emission space is y-up PDF, so the sine component is negated to keep stop 0 at the Office end.
         double dy = -Math.Sin(radians);
+        if (gradient.ScaleWithBounds && width > 0d && height > 0d && width != height && gradient.AngleDegrees % 90d != 0d)
+        {
+            // Expanding a unit-box shade scales the color-change normal inversely.
+            double scaledX = dx * height;
+            double scaledY = dy * width;
+            double length = Math.Sqrt(scaledX * scaledX + scaledY * scaledY);
+            dx = scaledX / length;
+            dy = scaledY / length;
+        }
+
         double half = Math.Abs(dx) * width / 2d + Math.Abs(dy) * height / 2d;
         double centerX = x + width / 2d;
         double centerY = y + height / 2d;

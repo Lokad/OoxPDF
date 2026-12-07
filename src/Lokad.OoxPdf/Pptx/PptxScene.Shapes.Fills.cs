@@ -7,7 +7,7 @@ namespace Lokad.OoxPdf.Pptx;
 internal sealed partial class PptxSceneBuilder
 {
     internal static PptxSceneGradientFill ReadLinearGradientFill(XElement? properties, PptxTheme theme,
-        PptxColorMap colorMap, PptxFormatSchemeReference fillReference = default, bool useDefaultShade = false)
+        PptxColorMap colorMap, PptxFormatSchemeReference fillReference = default, bool useDefaultShade = false, bool useScaledShade = false)
     {
         XElement? localGradient = properties?.Element(DrawingNamespace + "gradFill");
         if (localGradient is null && fillReference.Style is { } referencedGradient &&
@@ -19,7 +19,7 @@ internal sealed partial class PptxSceneBuilder
                 return gradient;
         }
 
-        return ReadLinearGradient(localGradient, theme, colorMap, useDefaultShade: useDefaultShade);
+        return ReadLinearGradient(localGradient, theme, colorMap, useDefaultShade: useDefaultShade, useScaledShade: useScaledShade);
     }
 
     private static bool IsLocalFill(XElement element) => element.Name.Namespace == DrawingNamespace &&
@@ -44,7 +44,7 @@ internal sealed partial class PptxSceneBuilder
     }
 
     private static PptxSceneGradientFill ReadLinearGradient(XElement? gradientFill, PptxTheme theme, PptxColorMap colorMap,
-        XElement? placeholderColor = null, bool useDefaultShade = false)
+        XElement? placeholderColor = null, bool useDefaultShade = false, bool useScaledShade = false)
     {
         XElement? gradientStopList = gradientFill?.Element(DrawingNamespace + "gsLst");
         if (gradientFill is null)
@@ -74,7 +74,11 @@ internal sealed partial class PptxSceneBuilder
         bool hasUnsupportedGradient =
             stops.Length != rawStops.Length ||
             !PptxColorResolver.TryGetUniformGradientAlpha(stops, static stop => stop.Alpha, out _);
-        return new PptxSceneGradientFill(true, hasUnsupportedGradient, angleDegrees, stops);
+        bool scaleWithBounds = useScaledShade && !hasUnsupportedGradient &&
+            OoxBoolean.IsXmlTrue((string?)linear?.Attribute("scaled")) &&
+            gradientFill.Element(DrawingNamespace + "path") is null &&
+            gradientFill.Element(DrawingNamespace + "tileRect") is null;
+        return new PptxSceneGradientFill(true, hasUnsupportedGradient, angleDegrees, stops, scaleWithBounds);
     }
 
     private static bool TryReadLinearShade(XElement gradientFill, bool useDefaultShade, out XElement? linear)

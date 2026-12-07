@@ -283,7 +283,8 @@ internal sealed record PptxSceneGradientFill(
     bool HasGradient,
     bool HasUnsupportedGradient,
     double AngleDegrees,
-    IReadOnlyList<PptxSceneGradientStop> Stops);
+    IReadOnlyList<PptxSceneGradientStop> Stops,
+    bool ScaleWithBounds = false);
 
 internal readonly record struct PptxSceneGradientStop(
     double Offset,

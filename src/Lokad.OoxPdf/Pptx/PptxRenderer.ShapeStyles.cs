@@ -13,7 +13,8 @@ internal sealed partial class PptxRenderer
     private static GradientFill? ToGradientFill(PptxSceneGradientFill fill)
     {
         return fill.HasGradient
-            ? new GradientFill(fill.AngleDegrees, fill.Stops.Select(stop => new GradientStop(stop.Offset, stop.Color, stop.Alpha)).ToArray())
+            ? new GradientFill(fill.AngleDegrees,
+                fill.Stops.Select(stop => new GradientStop(stop.Offset, stop.Color, stop.Alpha)).ToArray(), fill.ScaleWithBounds)
             : null;
     }
 
@@ -567,7 +568,7 @@ internal sealed partial class PptxRenderer
         public GradientFill? OutlineGradient { get; init; }
     }
 
-    private sealed record GradientFill(double AngleDegrees, IReadOnlyList<GradientStop> Stops);
+    private sealed record GradientFill(double AngleDegrees, IReadOnlyList<GradientStop> Stops, bool ScaleWithBounds);
 
     private readonly record struct GradientStop(double Offset, RgbColor Color, double Alpha);
 
