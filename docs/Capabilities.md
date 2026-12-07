@@ -66,6 +66,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   admitting its paragraphs together.
   Square-wrapped opening pictures can split plain static text across both sides
   when it fits on the existing row.
+  Eligible column-relative square pictures and fixed textboxes wrap an opening
+  body paragraph through both measured side intervals. Ordinary line breaks
+  can resume in the second interval when space remains.
   Eligible fixed text-relative frames reserve their authored height when text
   wraps above and below them. Side-wrapped frames can move with a plain
   following paragraph to the next column on the same page.
@@ -107,9 +110,11 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 - `PAGE`, `NUMPAGES` and supported note counters update. `PAGE` follows eligible
   section starts and restarts. `NUMPAGES` counts physical pages, including parity
   fillers. Decimal, dashed decimal and supported Roman and repeated-letter kinds
-  render. Roman covers 1–3999 and repeated letters cover 1–832. Continuous
-  section restarts, conflicting parity and the zero-numbered title-page
-  adjustment remain unsupported.
+  render. Roman covers 1–3999 and repeated letters cover 1–832. An eligible
+  continuous section can restart numbering when its title story opens a new
+  sheet and its body frame and numbering format match. Other continuous
+  restarts, conflicting parity and the zero-numbered title-page adjustment
+  remain unsupported.
 - At a supported change from two columns to one, a plain page-bottom footnote
   can continue on two tracks with its authored notice and continuation rule.
   Table rows and their attached footnotes can move together to a different
