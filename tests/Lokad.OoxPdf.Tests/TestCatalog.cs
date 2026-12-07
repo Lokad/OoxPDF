@@ -297,6 +297,7 @@ internal static class TestCatalog
         nameof(PortableRenderingTests.PortableRenderingSharedAxisFramesMatchIndependentOfficePairs) or
         nameof(PortableRenderingTests.PortableRenderingSharedAxisPlacesEveryPlotOnItsResolvedScale) or
         nameof(PortableRenderingTests.PortableRenderingComposedPlotsShareOnePrimaryAxisLabelStrip) or
+        nameof(PortableRenderingTests.PortableRenderingComposedColumnLinesCurveAndHonorExplicitStraight) or
         nameof(PortableRenderingTests.PortableRenderingComposedAxisLabelsRetainSourceVisibility) or
         nameof(PortableRenderingTests.PortableRenderingComposedSameSideAxesFitAutomaticContainer) or
         nameof(PortableRenderingTests.PortableRenderingComposedAutoAxesUseTheirOwningScale) or

@@ -399,6 +399,12 @@ internal sealed partial class PptxRenderer
                         lineAppearance, barStyleId, themeWidth: null, context.CancellationToken);
                     // Composed line points and their labels share the column centers.
                     const bool linePointsOnTickMarks = false;
+                    // PowerPoint curves the default line in this built-in combination.
+                    // Resolve the curve separately so it keeps the composed stroke and markers.
+                    bool smoothByDefault = barStyleId is 2 or 102 &&
+                        !horizontalBars && barOptions.Grouping == PptxSceneChartGrouping.Clustered &&
+                        lineOptions.Grouping == PptxSceneChartGrouping.Standard && sceneChart.Plots.Count == 2 &&
+                        PptxSceneBuilder.ReadOptionalChartBoolean(linePlot.Source, "smooth") is null;
                     RenderLineChart(
                         graphics,
                         chartLayout.PlotAreaBox,
@@ -412,7 +418,8 @@ internal sealed partial class PptxRenderer
                         lineValueExtents,
                         linePointsOnTickMarks,
                         ReadSceneChartTextStyle(theme, sceneChart, categoryAxis.SceneAxis, fallbackFontSize: PptxChartMetricRules.CategoryAxisFallbackFontSize, chartStyleRole: "categoryAxis").FontSize, barStyleId,
-                        pointAppearance: linePointAppearance, categoryAxisReversed: sharedCategoryAxisReversed, context: context);
+                        pointAppearance: linePointAppearance, categoryAxisReversed: sharedCategoryAxisReversed,
+                        smoothByDefault: smoothByDefault, context: context);
                     await RenderCategoryPointDataLabelsAsync(
                         theme,
                         colorMap,

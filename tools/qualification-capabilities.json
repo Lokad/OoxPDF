@@ -6038,6 +6038,7 @@
   ],
   "pptx-line-defaults": [
     "=PptxSyntheticChartSeriesLineUsesRoundCapsAndJoins",
+    "PortableRenderingComposedColumnLinesCurveAndHonorExplicitStraight",
     "LineStyle18UsesRawFivePointSeriesStroke",
     "LineStyle18KeepsExplicitSeriesStrokeWidth",
     "LineStyle18DrawsGradientGalleryMarkers",

@@ -66,6 +66,54 @@ internal static partial class PortableRenderingTests
     public static void PortableRenderingComposedPlotsShareOnePrimaryAxisLabelStrip() =>
         PptxComposedAxisTests.CheckLabels(hidePrimary: false);
 
+    public static void PortableRenderingComposedColumnLinesCurveAndHonorExplicitStraight()
+    {
+        var lineColor = new RgbColor(190, 75, 72);
+        foreach (string chart in new[] { "distinct-secondary", "shared-column-line", "shared-line-column" })
+        {
+            string path = TestFixtures.PublicCasePath($"ComposedAxes/{chart}.pptx");
+            var curved = ReadLine(path);
+            TestAssert.Equal(7, curved.Length);
+            TestAssert.True(curved.All(segment => segment.Operator == "c" && segment.Width == 2.25d),
+                $"The line in the retained PowerPoint reference for {chart} uses seven cubic segments at 2.25 pt.");
+            if (chart == "distinct-secondary")
+            {
+                var straight = curved.Select(segment => segment with { Operator = "l" });
+                TestAssert.True(straight.SequenceEqual(ReadLine(path, "lineChart")) &&
+                    straight.SequenceEqual(ReadLine(path, "ser")),
+                    "Explicit plot or series smoothing disable must preserve the vertices, clip and stroke.");
+            }
+        }
+
+        PptxLinePointStyleTests.StrokeSegment[] ReadLine(string path, string? disableOn = null)
+        {
+            using var stream = new MemoryStream();
+            stream.Write(File.ReadAllBytes(path));
+            stream.Position = 0;
+            if (disableOn is not null)
+            {
+                using var archive = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true);
+                var entry = archive.GetEntry("ppt/charts/chart1.xml")!;
+                XDocument xml;
+                using (var input = entry.Open()) xml = XDocument.Load(input);
+                XNamespace c = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+                var line = xml.Descendants(c + "lineChart").Single();
+                var next = disableOn == "lineChart" ? line.Element(c + "axId") : line.Element(c + "ser")?.Element(c + "extLst");
+                next!.AddBeforeSelf(new XElement(c + "smooth", new XAttribute("val", "0")));
+                entry.Delete();
+                using var output = archive.CreateEntry("ppt/charts/chart1.xml").Open();
+                xml.Save(output);
+            }
+            stream.Position = 0;
+            using var package = OoxPackage.Open(stream, default);
+            PdfPage page = new PptxRenderer(new PinnedResolver()).RenderPagesAsync(
+                new PptxReader().Read(package, default), package, null, default).ToBlockingEnumerable().Single();
+            return PptxLinePointStyleTests.ReadStrokeSegments(page)
+                .Where(segment => segment.Color == lineColor && Math.Abs(segment.End.X - segment.Start.X) > 40d)
+                .ToArray();
+        }
+    }
+
     public static void PortableRenderingComposedAxisLabelsRetainSourceVisibility() =>
         PptxComposedAxisTests.CheckLabels(hidePrimary: true);
 

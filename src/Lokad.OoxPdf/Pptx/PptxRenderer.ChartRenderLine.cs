@@ -11,7 +11,7 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
-    private static void RenderLineChart(PdfGraphicsBuilder graphics, ChartLayoutBox plotAreaBox, ChartPlotBox plotBox, IReadOnlyList<ChartIndexedNumberVector> series, ChartLinePlotOptions lineOptions, IReadOnlyList<ChartLineAppearance> seriesAppearance, ChartValueAxisRenderOptions valueAxisOptions, ChartAxesStyle axesStyle, ChartShapeStyle plotAreaStyle, ChartValueExtents valueExtents, bool categoryPointsOnTickMarks, double categoryTickFontSize, int? chartStyleId, bool categoryTicksTopSide = false, Func<int, int, ChartLineAppearance>? pointAppearance = null, bool categoryAxisReversed = false, bool varyPointColors = false, PptxRenderContext? context = null)
+    private static void RenderLineChart(PdfGraphicsBuilder graphics, ChartLayoutBox plotAreaBox, ChartPlotBox plotBox, IReadOnlyList<ChartIndexedNumberVector> series, ChartLinePlotOptions lineOptions, IReadOnlyList<ChartLineAppearance> seriesAppearance, ChartValueAxisRenderOptions valueAxisOptions, ChartAxesStyle axesStyle, ChartShapeStyle plotAreaStyle, ChartValueExtents valueExtents, bool categoryPointsOnTickMarks, double categoryTickFontSize, int? chartStyleId, bool categoryTicksTopSide = false, Func<int, int, ChartLineAppearance>? pointAppearance = null, bool categoryAxisReversed = false, bool varyPointColors = false, bool smoothByDefault = false, PptxRenderContext? context = null)
     {
         bool stacked = lineOptions.Stacked;
         bool percentStacked = lineOptions.PercentStacked;
@@ -28,9 +28,8 @@ internal sealed partial class PptxRenderer
         double plotWidth = plotBox.Width;
         double plotHeight = plotBox.Height;
         IReadOnlyList<IReadOnlyList<double?>> denseSeries = DensifyChartValueSeries(series);
-        // Preserve the gallery's plot-level smoothing fallback independently of paint.
-        bool gallerySmooth = IsGalleryLineChartStyle(chartStyleId);
-        bool plotSmoothed = smoothSeries.Any(static option => option.Value);
+        bool plotSmoothed = smoothByDefault || IsGalleryLineChartStyle(chartStyleId) ||
+            smoothSeries.Any(static option => option.Value);
         RenderChartShapeStyle(graphics, plotAreaBox.X, plotAreaBox.Y, plotAreaBox.Width, plotAreaBox.Height, plotAreaStyle);
         int pointCount = Math.Max(1, denseSeries.Max(values => values.Count));
         double valueAxisCrossingY = ChartValueToPlotCoordinate(valueExtents, valueAxisCrossingValue, plotY, plotHeight, valueAxisReversed);
@@ -64,7 +63,7 @@ internal sealed partial class PptxRenderer
                 }
 
                 bool explicitStraight = seriesIndex < smoothSeries.Count && smoothSeries[seriesIndex].IsDefined && !smoothSeries[seriesIndex].Value;
-                bool smoothCurve = !explicitStraight && (plotSmoothed || gallerySmooth);
+                bool smoothCurve = !explicitStraight && plotSmoothed;
                 ChartLineAppearance seriesStyle = seriesAppearance[seriesIndex];
                 ChartSeriesStroke stroke = seriesStyle.Stroke;
                 if (stroke.Alpha > .001d && stroke.Alpha < 1d)
