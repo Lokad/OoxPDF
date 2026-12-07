@@ -2145,8 +2145,11 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(FindLabel(expected, "BodyAfter"), FindLabel(locked, "BodyAfter"));
             TestAssert.Equal(page.Content, Render(Group(null) + body).Single().Content);
             TestAssert.Equal(page.Content, Render(Group("0") + body).Single().Content);
+            TestAssert.Equal(page.Content, Render(Group("1", secondAnchorLock: "true") + body).Single().Content);
+            TestAssert.Equal(page.Content, Render(Group("0", secondAnchorLock: "false") + body).Single().Content);
 
             PdfPage plain = Render(Paragraph("TelephoneFirst") + Paragraph("FrameLast") + body).Single();
+            TestAssert.Equal(plain.Content, Render(Group("1", secondAnchorLock: "0") + body).Single().Content);
             TestAssert.Equal(plain.Content, Render(Group("malformed") + body).Single().Content);
             TestAssert.Equal(plain.Content, Render(Group("1", height: 40) + body).Single().Content);
             TestAssert.Equal(plain.Content, Render(Group("1", rule: "auto") + body).Single().Content);
@@ -2161,14 +2164,20 @@ internal static class DocxGlyphlessAnchorTests
             PdfPage[] Render(string source) => RenderFrameBody(source, 15840, resolver, mode, geometry);
         }
 
-        static string Group(string? anchorLock, int height = 1600, string rule = "exact", string first = "TelephoneFirst")
+        static string Group(string? anchorLock, int height = 1600, string rule = "exact", string first = "TelephoneFirst",
+            string? secondAnchorLock = null)
         {
-            string lockAttribute = anchorLock is null ? "" : $" w:anchorLock=\"{anchorLock}\"";
-            string properties = $"""
-                <w:framePr w:w="2660" w:h="{height}" w:hRule="{rule}" w:wrap="around"
-                           w:vAnchor="page" w:hAnchor="page" w:x="7000" w:y="240"{lockAttribute}/>
-                """;
-            return Paragraph(first, properties) + Paragraph("FrameLast", properties);
+            return Paragraph(first, FrameProperties(anchorLock)) +
+                Paragraph("FrameLast", FrameProperties(secondAnchorLock ?? anchorLock));
+
+            string FrameProperties(string? value)
+            {
+                string lockAttribute = value is null ? "" : $" w:anchorLock=\"{value}\"";
+                return $"""
+                    <w:framePr w:w="2660" w:h="{height}" w:hRule="{rule}" w:wrap="around"
+                               w:vAnchor="page" w:hAnchor="page" w:x="7000" w:y="240"{lockAttribute}/>
+                    """;
+            }
         }
     }
 

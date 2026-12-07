@@ -222,11 +222,20 @@ internal sealed partial class DocxReader
     private static bool SameFrameProperty(XElement left, XElement right, XAttribute property)
     {
         string? value = (string?)right.Attribute(property.Name);
-        return value == property.Value ||
-            value is not null && property.Name.Namespace == WordprocessingNamespace &&
-            property.Name.LocalName is ("w" or "h" or "x" or "y" or "hSpace" or "vSpace") &&
-            ReadFrameTwips(left, property.Name.LocalName) is int twips &&
-            ReadFrameTwips(right, property.Name.LocalName) == twips;
+        if (value == property.Value)
+            return true;
+        if (value is null || property.Name.Namespace != WordprocessingNamespace)
+            return false;
+
+        string name = property.Name.LocalName;
+        return name switch
+        {
+            "anchorLock" => (OoxBoolean.IsTrue(property.Value) && OoxBoolean.IsTrue(value)) ||
+                (OoxBoolean.IsOff(property.Value) && OoxBoolean.IsOff(value)),
+            "w" or "h" or "x" or "y" or "hSpace" or "vSpace" =>
+                ReadFrameTwips(left, name) is int twips && ReadFrameTwips(right, name) == twips,
+            _ => false
+        };
     }
 
     // Word defaults an omitted vAnchor to text (MS-OI29500, Part 1, 17.3.1.11(g)).
