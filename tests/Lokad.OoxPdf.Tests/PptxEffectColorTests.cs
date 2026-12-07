@@ -101,6 +101,26 @@ internal static class PptxEffectColorTests
         TestAssert.Contains("0.667 G", page.Content);
         TestAssert.Contains("[3 2.25 ] 0 d", page.Content);
 
+        foreach (var group in new[] { (0, 0, 0), (76200, 127000, 0) })
+        {
+            (PdfPage grouped, var groupedDiagnostics) = Render(stops + linear, gradient: true, group: group);
+            TestAssert.Equal(0, groupedDiagnostics.Count);
+            TestAssert.Equal(page.Content, grouped.Content);
+            var groupedAxial = (PdfAxialShading)grouped.ShadingPatterns.Single().Pattern.Shading;
+            TestAssert.Equal((axial.X0, axial.Y0, axial.X1, axial.Y1),
+                (groupedAxial.X0, groupedAxial.Y0, groupedAxial.X1, groupedAxial.Y1));
+            TestAssert.True(axial.Stops.SequenceEqual(groupedAxial.Stops),
+                "Translation-only groups preserve the stroke shading in page coordinates.");
+        }
+
+        var scaledGroup = (0, 0, 254000);
+        (PdfPage scaled, var scaledDiagnostics) = Render(stops + linear, gradient: true, group: scaledGroup);
+        (PdfPage scaledNoOutline, var scaledNone) = Render("<a:noFill/>", gradient: false, group: scaledGroup);
+        TestAssert.Equal(0, scaled.ShadingPatterns.Count);
+        TestAssert.Equal(scaledNoOutline.Content, scaled.Content);
+        TestAssert.Equal(0, scaledNone.Count);
+        TestAssert.Equal("PPTX_UNSUPPORTED_GRADIENT_FILL", scaledDiagnostics.Single().Id);
+
         (PdfPage fallback, var unsupported) = Render(stops + "<a:path/>", gradient: true);
         (PdfPage noOutline, var none) = Render("<a:noFill/>", gradient: false);
         TestAssert.Equal(0, fallback.ShadingPatterns.Count);
@@ -108,9 +128,40 @@ internal static class PptxEffectColorTests
         TestAssert.Equal(0, none.Count);
         TestAssert.Equal("PPTX_UNSUPPORTED_GRADIENT_FILL", unsupported.Single().Id);
 
-        static (PdfPage Page, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(string linePaint, bool gradient)
+        static (PdfPage Page, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(string linePaint, bool gradient,
+            (int X, int Y, int WidthDelta)? group = null)
         {
             if (gradient) linePaint = "<a:gradFill>" + linePaint + "</a:gradFill>";
+            const int shapeX = 4572000;
+            const int shapeY = 457200;
+            const int shapeWidth = 3000000;
+            const int shapeHeight = 2400000;
+            int localX = shapeX - (group?.X ?? 0);
+            int localY = shapeY - (group?.Y ?? 0);
+            string outlinedShape = $$"""
+                <p:sp><p:nvSpPr><p:cNvPr id="2" name="GradOutline"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                  <p:spPr>
+                    <a:xfrm><a:off x="{{localX}}" y="{{localY}}"/><a:ext cx="{{shapeWidth}}" cy="{{shapeHeight}}"/></a:xfrm>
+                    <a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom>
+                    <a:solidFill><a:srgbClr val="E8F4FD"/></a:solidFill>
+                    <a:ln w="76200">{{linePaint}}</a:ln>
+                  </p:spPr>
+                </p:sp>
+                """;
+            if (group is { } transform)
+            {
+                outlinedShape = $$"""
+                    <p:grpSp>
+                      <p:nvGrpSpPr><p:cNvPr id="4" name="Outline group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+                      <p:grpSpPr><a:xfrm>
+                        <a:off x="{{shapeX}}" y="{{shapeY}}"/><a:ext cx="{{shapeWidth + transform.WidthDelta}}" cy="{{shapeHeight}}"/>
+                        <a:chOff x="{{localX}}" y="{{localY}}"/><a:chExt cx="{{shapeWidth}}" cy="{{shapeHeight}}"/>
+                      </a:xfrm></p:grpSpPr>
+                      {{outlinedShape}}
+                    </p:grpSp>
+                    """;
+            }
+
             using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
             {
                 ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
@@ -120,14 +171,7 @@ internal static class PptxEffectColorTests
                 ["ppt/slides/slide1.xml"] = $$"""
                     <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
                       <p:cSld><p:spTree>
-                        <p:sp><p:nvSpPr><p:cNvPr id="2" name="GradOutline"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-                          <p:spPr>
-                            <a:xfrm><a:off x="4572000" y="457200"/><a:ext cx="3000000" cy="2400000"/></a:xfrm>
-                            <a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom>
-                            <a:solidFill><a:srgbClr val="E8F4FD"/></a:solidFill>
-                            <a:ln w="76200">{{linePaint}}</a:ln>
-                          </p:spPr>
-                        </p:sp>
+                        {{outlinedShape}}
                         <p:sp><p:nvSpPr><p:cNvPr id="3" name="Ordinary outline"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
                           <p:spPr>
                             <a:xfrm><a:off x="457200" y="457200"/><a:ext cx="3429000" cy="2400000"/></a:xfrm>

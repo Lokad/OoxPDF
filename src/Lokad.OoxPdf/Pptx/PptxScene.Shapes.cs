@@ -108,9 +108,14 @@ internal sealed partial class PptxSceneBuilder
         };
     }
 
-    private static bool IsUntransformedSlideShape(XElement shape, PptxSceneBounds? bounds)
+    private static bool IsUntransformedSlideShape(XElement shape, PptxSceneBounds? bounds, bool allowTranslationGroups = false)
     {
         XElement? tree = shape.Parent;
+        while (allowTranslationGroups && tree?.Name == PresentationNamespace + "grpSp" &&
+            ReadGroupTransform(tree) is
+                { ScaleX: 1d, ScaleY: 1d, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false })
+            tree = tree.Parent;
+
         return shape.Name == PresentationNamespace + "sp" &&
             !IsPlaceholder(shape) &&
             tree?.Name == PresentationNamespace + "spTree" &&

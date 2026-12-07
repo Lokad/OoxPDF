@@ -11,7 +11,8 @@ internal sealed partial class PptxSceneBuilder
     {
         if (line?.Element(DrawingNamespace + "gradFill") is not { } gradient ||
             preset is not ("rect" or "roundRect" or "ellipse") || hasCustomGeometry ||
-            bounds is not { Width: >= 1d, Height: >= 1d } || !IsUntransformedSlideShape(shape, bounds) ||
+            bounds is not { Width: >= 1d, Height: >= 1d } ||
+            !IsUntransformedSlideShape(shape, bounds, allowTranslationGroups: true) ||
             (string?)(line.Attribute("algn") ?? themeLine?.Attribute("algn")) is not (null or "ctr") ||
             (string?)(line.Attribute("cmpd") ?? themeLine?.Attribute("cmpd")) is not (null or "sng") ||
             PptxLineStyleReader.ReadWidth(line) is not > 0d ||
