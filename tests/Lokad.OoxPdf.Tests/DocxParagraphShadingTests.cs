@@ -14,6 +14,77 @@ internal static partial class DocxParagraphShadingTests
     private static string Cases => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
         "..", "..", "..", "Cases", "ParagraphShading"));
 
+    public static void DocxEnabledSolidPageBackgroundPaintsEverySheetBeforeContent()
+    {
+        const string themed = "w:color=\"FFFFFF\" w:themeColor=\"accent1\" w:themeTint=\"80\"";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var baseline = Render(mode, null, null);
+            foreach (var (attributes, expected) in new[]
+                { (themed, "7FE5F4"), (themed + " w:themeShade=\"40\"", "7FE5F4"),
+                    ("w:color=\"A4C8DC\"", "A4C8DC"),
+                    ("w:color=\"A4C8DC\" w:themeColor=\"accent6\" w:themeTint=\"80\"", "A4C8DC"),
+                    ("w:themeColor=\"accent1\" w:themeTint=\"FF\"", "12BFD8") })
+            {
+                var pages = Render(mode, "<w:displayBackgroundShape/>", attributes);
+                TestAssert.Equal(2, pages.Length);
+                for (int i = 0; i < pages.Length; i++)
+                {
+                    var page = pages[i];
+                    var fill = ReadRectangles(page.Content).Single();
+                    TestAssert.Equal((expected, 0d, 0d, page.Width, page.Height),
+                        (fill.Color, fill.X, fill.Y, fill.Width, fill.Height));
+                    TestAssert.True(page.Content.EndsWith(baseline[i].Content, StringComparison.Ordinal),
+                        "The full-page fill comes before the unchanged content of each physical page.");
+                }
+            }
+            foreach (var (setting, attrs, child) in new[]
+                { ((string?)null, themed, ""), ("<w:displayBackgroundShape w:val=\"0\"/>", themed, ""),
+                    ("<w:displayBackgroundShape/>", themed, "<v:background xmlns:v=\"urn:schemas-microsoft-com:vml\"/>") })
+                TestAssert.True(Render(mode, setting, attrs, child).Select(page => page.Content)
+                    .SequenceEqual(baseline.Select(page => page.Content)),
+                    "Absent, disabled and complex backgrounds preserve the original page streams.");
+        }
+
+        static PdfPage[] Render(OoxPdfDocxMarkupMode mode, string? setting, string? attrs, string child = "")
+        {
+            var document = DocxInlineCompositionTests.ReadMutation("docx-tables", mode, false, false, (xml, w, _) =>
+            {
+                XElement root = xml.Root!;
+                XElement body = root.Element(w + "body")!;
+                body.ReplaceNodes(
+                    new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", "First body label"))),
+                    new XElement(w + "p", new XElement(w + "pPr", new XElement(w + "pageBreakBefore")),
+                        new XElement(w + "r", new XElement(w + "t", "Second body label"))),
+                    new XElement(w + "sectPr", new XElement(w + "pgSz", new XAttribute(w + "w", 12240), new XAttribute(w + "h", 15840))));
+                root.Element(w + "background")?.Remove();
+                if (attrs is not null)
+                    body.AddBeforeSelf(XElement.Parse($"<w:background xmlns:w=\"{w}\" {attrs}>{child}</w:background>"));
+            }, packageChange: zip =>
+            {
+                Replace("word/settings.xml", $"""
+                    <w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{setting}</w:settings>
+                    """);
+                Replace("word/theme/theme1.xml", """
+                    <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                      <a:themeElements><a:clrScheme><a:accent1><a:srgbClr val="12BFD8"/></a:accent1></a:clrScheme></a:themeElements>
+                    </a:theme>
+                    """);
+
+                void Replace(string name, string text)
+                {
+                    zip.GetEntry(name)!.Delete();
+                    using var writer = new StreamWriter(zip.CreateEntry(name).Open());
+                    writer.Write(text);
+                }
+            });
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+        }
+    }
+
     public static void DocxIsolatedParagraphBottomBorderPaintsAndReservesSpace()
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })

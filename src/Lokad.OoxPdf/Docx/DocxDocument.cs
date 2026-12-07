@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Lokad.OoxPdf.Pptx;
 
 namespace Lokad.OoxPdf.Docx;
 
@@ -16,6 +17,7 @@ internal sealed record DocxDocument(
     IReadOnlyList<DocxBodyElement> BodyElements)
 {
     public string MainPartName { get; init; } = "/word/document.xml";
+    public RgbColor? PageBackgroundColor { get; init; }
     public bool ReportedUnsupportedFloatingDrawing { get; init; }
     public IReadOnlyList<DocxEquationPartSource> EquationParts { get; init; } = [];
     public IReadOnlyDictionary<string, int>? DeferredHeaderMarginTabs { get; init; }

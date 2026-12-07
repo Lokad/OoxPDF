@@ -263,7 +263,7 @@ internal static class PptxColorResolver
             255d * LinearLightColor.ToSrgb(LinearLightColor.ToLinear(channel) * scale + offset);
     }
 
-    private static (double Red, double Green, double Blue) SetLuminance(double red, double green, double blue, double luminance)
+    internal static (double Red, double Green, double Blue) SetLuminance(double red, double green, double blue, double luminance)
     {
         red = Math.Clamp(red, 0d, 255d);
         green = Math.Clamp(green, 0d, 255d);

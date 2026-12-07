@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Pptx;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
@@ -57,6 +58,36 @@ internal sealed partial class DocxReader
                 return color;
         }
         return null;
+    }
+
+    private static RgbColor? ReadSolidPageBackground(XElement? document, XElement? settings,
+        IReadOnlyDictionary<string, string>? themeColors)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (ReadOnOff(settings?.Element(w + "displayBackgroundShape")) != true ||
+            document?.Element(w + "background") is not { HasElements: false } background)
+            return null;
+
+        string? tint = (string?)background.Attribute(w + "themeTint");
+        if ((tint is not null || background.Attribute(w + "themeShade") is null) && themeColors is not null &&
+            (string?)background.Attribute(w + "themeColor") is { } role &&
+            themeColors.TryGetValue(role, out string? hex) && RgbColor.TryParse(hex, out var themeColor))
+        {
+            if (tint is null) return themeColor;
+            if (tint.Length == 2 && byte.TryParse(tint, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out byte retained))
+            {
+                if (retained == byte.MaxValue) return themeColor;
+                // Word's background tint blends the HSL lightness with white.
+                // The native PDF keeps the truncated sRGB byte components.
+                double lightness = (Math.Max(themeColor.Red, Math.Max(themeColor.Green, themeColor.Blue)) +
+                    Math.Min(themeColor.Red, Math.Min(themeColor.Green, themeColor.Blue))) / 510d;
+                double tinted = 1d - (1d - lightness) * (retained / 255d);
+                var (red, green, blue) = PptxColorResolver.SetLuminance(themeColor.Red, themeColor.Green, themeColor.Blue, tinted);
+                return new RgbColor((byte)Math.Clamp(red, 0d, 255d), (byte)Math.Clamp(green, 0d, 255d), (byte)Math.Clamp(blue, 0d, 255d));
+            }
+        }
+
+        return RgbColor.TryParse((string?)background.Attribute(w + "color"), out var literal) ? literal : null;
     }
 
     private static string? ReadRunColor(XElement? element, IReadOnlyDictionary<string, string>? themeColors) =>

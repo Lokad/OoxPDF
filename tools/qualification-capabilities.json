@@ -19190,6 +19190,7 @@
     "PortableRenderingPptxPreservesCompositeChartAndText"
   ],
   "docx-minimum-background": [
+    "DocxEnabledSolidPageBackgroundPaintsEverySheetBeforeContent",
     "DocxFittingHeaderBottomBorderKeepsBodyAndRepeatsPaint",
     "DocxIsolatedParagraphBottomBorderPaintsAndReservesSpace",
     "DocxMinimumBodyLineLeading",

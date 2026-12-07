@@ -205,6 +205,7 @@ internal sealed partial class DocxReader
                 LegacyParagraphFrames = legacyParagraphFrames,
                 FontCatalog = fontCatalog,
                 MainPartName = documentPart.Name,
+                PageBackgroundColor = ReadSolidPageBackground(document.Root, settings?.Root, runThemeColors),
                 ReportedUnsupportedFloatingDrawing = reportedUnsupportedFloatingDrawing,
                 EquationParts = ReadEquationParts(),
                 EquationDiagnostics = equationDiagnostics,

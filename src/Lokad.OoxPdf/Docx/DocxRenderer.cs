@@ -1685,7 +1685,18 @@ internal sealed partial class DocxRenderer
             DocxLayoutPage layoutPage = layout.Pages[pageIndex];
             if (layoutPage.IsBlankParityPage)
             {
-                yield return new PdfPage(layoutPage.Width, layoutPage.Height);
+                if (document.PageBackgroundColor is null)
+                {
+                    yield return new PdfPage(layoutPage.Width, layoutPage.Height);
+                }
+                else
+                {
+                    var backgroundGraphics = new PdfGraphicsBuilder();
+                    PaintPageBackground(layoutPage, backgroundGraphics);
+                    string backgroundContent = backgroundGraphics.ToString();
+                    OoxConversionBudget.Current?.ChargePdfContentBytes(backgroundContent.Length);
+                    yield return new PdfPage(layoutPage.Width, layoutPage.Height, backgroundContent);
+                }
                 continue;
             }
             markupContext = WithPageTextEmissionOffsets(markupContext, layout, pageIndex, separatePlainHeaderOrigins);
@@ -1702,6 +1713,7 @@ internal sealed partial class DocxRenderer
             var navigation = new PictureNavigation(new PdfRectangle(0d, 0d, layoutPage.Width, layoutPage.Height),
                 new HashSet<DocxInlineImage>(ReferenceEqualityComparer.Instance), []);
             var pageNumber = layoutPage.GetPageNumber(pageIndex + 1);
+            PaintPageBackground(layoutPage, graphics);
             RenderWordCompatibleMarkupLaneBackground(layoutPage, graphics, markupContext);
             RenderFloatingDrawings(
                 drawingPages.Floating.Get(pageIndex).Behind,
@@ -1814,6 +1826,15 @@ internal sealed partial class DocxRenderer
                 fontResources.FallbackFontResources,
                 graphics.Groups,
                 graphics.ShadingPatterns);
+        }
+
+        void PaintPageBackground(DocxLayoutPage page, PdfGraphicsBuilder graphics)
+        {
+            if (document.PageBackgroundColor is not { } color) return;
+            graphics.SaveState();
+            graphics.SetFillRgb(color.Red, color.Green, color.Blue);
+            graphics.FillRectangle(0d, 0d, page.Width, page.Height);
+            graphics.RestoreState();
         }
 
         bool TryResolveBookmarkDestination(string? anchor, out PdfLinkDestination destination)
