@@ -70,9 +70,13 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   width, indent and layout to a standalone table. Supported rows and nested
   tables continue at measured boundaries. A height without a rule is a minimum.
   Complete body tables with explicit page offsets can sit beside the body or
-  clear its leading blank lines. Other positioned tables render in document
-  flow. This fallback reports `DOCX_FLOATING_TABLE_FLOW_FALLBACK` for effective
-  direct positions. Wrapping paragraphs beside an intersecting table is unsupported.
+  clear its leading blank lines. Eligible direct header tables with explicit
+  page offsets paint at their own positions and clear the full width of each
+  covered body column. A clear neighboring column remains available. When all
+  columns are exhausted, the sheet can still admit its first visible body line.
+  Positioned footers, partial-column wraps and overlapping static tables use
+  flow fallback. Effective direct body positions that fall back report
+  `DOCX_FLOATING_TABLE_FLOW_FALLBACK`.
   Eligible oversized body rows can continue under their declared exact or minimum
   rule. In a multicolumn body, an oversized declared kept row with overflowing
   content can start on the next physical page. Its overflow can be clipped.

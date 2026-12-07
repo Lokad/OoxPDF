@@ -20172,6 +20172,7 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "docx-fixed-static-frames": [
+    "DocxPositionedHeaderTablesClearColumnsAndKeepBodyInkOnTheSheet",
     "=DocxStaticInlineEquationKeepsDrawingCompanions",
     "DocxBuiltInFallbackKeepsPageLocalNotePaintsAndWarnings",
     "DocxActiveMarginStoriesKeepPageLocalNotePaints",
@@ -20232,6 +20233,7 @@
     "DocxInactiveNoteTemplatesKeepEnabledStoryAndSectionFallbacks"
   ],
   "docx-column-admission": [
+    "DocxPositionedHeaderTablesClearColumnsAndKeepBodyInkOnTheSheet",
     "DocxColumnAdmission",
     "DocxColumnWidthsRetainHardBreaksTabsAndPageCounters",
     "DocxSectionBreakCustomColumnsCreatePageOwnedFrames",
@@ -20263,6 +20265,7 @@
     "EmergencyWrapCancellationDuringLongGrowThrows"
   ],
   "docx-mixed-column-flow": [
+    "DocxPositionedHeaderTablesClearColumnsAndKeepBodyInkOnTheSheet",
     "DocxColumnAdmission",
     "DocxColumnWidthsRetainHardBreaksTabsAndPageCounters",
     "DocxInlineCompositionBodyCursor",
