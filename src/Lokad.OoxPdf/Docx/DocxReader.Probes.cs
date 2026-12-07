@@ -409,9 +409,9 @@ internal sealed partial class DocxReader
             return true;
         }
 
-        if (supportsPageHeaderWrap && ReadPageHeaderWrapFill(anchor, themeColors) is not null ||
-            hasPageOwner && (ReadBodyWrapFill(anchor, themeColors, out _) is not null ||
-                ReadCellSquareWrapFill(anchor, themeColors) is not null)) return false;
+        if (supportsPageHeaderWrap && ReadPageHeaderWrapFill(anchor, themeColors, token) is not null ||
+            hasPageOwner && (ReadBodyWrapFill(anchor, themeColors, token, out _) is not null ||
+                ReadCellSquareWrapFill(anchor, themeColors, token) is not null)) return false;
         bool hasImage = HasSupportedFloatingDrawingImage(anchor, relationships, token);
         if (!hasImage &&
             !EnumerateDrawingPayload(anchor, WordprocessingNamespace + "txbxContent", token).Any(content => content.HasElements))

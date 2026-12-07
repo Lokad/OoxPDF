@@ -611,9 +611,10 @@ internal sealed partial class DocxReader
         XElement? textBoxContent = EnumerateDrawingOwnedElements(anchor, WordprocessingNamespace + "txbxContent", cancellationToken)
             .FirstOrDefault();
         var themeColors = styles.RunThemeColors;
-        RgbColor? headerFill = documentSettings?.CompatibilityMode == 15 ? ReadPageHeaderWrapFill(anchor, themeColors) : null;
-        RgbColor? bodyFill = ReadBodyWrapFill(anchor, themeColors, out var bodyRectangleFrame);
-        RgbColor? cellFill = ReadCellSquareWrapFill(anchor, themeColors);
+        RgbColor? headerFill = documentSettings?.CompatibilityMode == 15
+            ? ReadPageHeaderWrapFill(anchor, themeColors, cancellationToken) : null;
+        RgbColor? bodyFill = ReadBodyWrapFill(anchor, themeColors, cancellationToken, out var bodyRectangleFrame);
+        RgbColor? cellFill = ReadCellSquareWrapFill(anchor, themeColors, cancellationToken);
         XElement? backingBlip = ReadTextBoxBackingBlip(textBoxContent);
         string? relationshipId = ReadDrawingImageRelationshipId(anchor, cancellationToken, backingBlip);
         DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, styles.RunThemeColors, revision, cancellationToken, backingBlip);
@@ -702,14 +703,14 @@ internal sealed partial class DocxReader
     // payload on its existing textbox path.
     private enum WrapRectangleFrame { Header, BodyParagraph, BodyParagraphOwner, FixedBody, Cell }
 
-    private static RgbColor? ReadPageHeaderWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors) =>
-        ReadPlainWrapFill(anchor, WrapRectangleFrame.Header, themeColors);
+    private static RgbColor? ReadPageHeaderWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors,
+        CancellationToken token) => ReadPlainWrapFill(anchor, WrapRectangleFrame.Header, themeColors, token);
 
-    private static RgbColor? ReadCellSquareWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors) =>
-        ReadPlainWrapFill(anchor, WrapRectangleFrame.Cell, themeColors);
+    private static RgbColor? ReadCellSquareWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors,
+        CancellationToken token) => ReadPlainWrapFill(anchor, WrapRectangleFrame.Cell, themeColors, token);
 
     private static RgbColor? ReadBodyWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors,
-        out WrapRectangleFrame frame)
+        CancellationToken token, out WrapRectangleFrame frame)
     {
         XNamespace wp = WordprocessingDrawingNamespace;
         frame = ReadAnchorReferenceToken(anchor.Element(wp + "positionV")) switch
@@ -719,11 +720,11 @@ internal sealed partial class DocxReader
                 WrapRectangleFrame.BodyParagraphOwner,
             _ => WrapRectangleFrame.BodyParagraph
         };
-        return ReadPlainWrapFill(anchor, frame, themeColors);
+        return ReadPlainWrapFill(anchor, frame, themeColors, token);
     }
 
     private static RgbColor? ReadPlainWrapFill(XElement anchor, WrapRectangleFrame frame,
-        IReadOnlyDictionary<string, string>? themeColors)
+        IReadOnlyDictionary<string, string>? themeColors, CancellationToken token)
     {
         XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace, a = DrawingNamespace;
         XNamespace wps = WordprocessingShapeNamespace;
@@ -731,9 +732,10 @@ internal sealed partial class DocxReader
         bool wrapsOwner = frame == WrapRectangleFrame.BodyParagraphOwner;
         bool fixedBody = frame == WrapRectangleFrame.FixedBody;
         bool cell = frame == WrapRectangleFrame.Cell;
-        var owner = anchor.Parent?.Parent?.Parent;
-        if (anchor.Parent?.Name != w + "drawing" || anchor.Parent.Parent?.Name != w + "r" ||
-            owner?.Name != w + "p" || owner.Parent?.Name != w + (cell ? "tc" : body ? "body" : "hdr") ||
+        if (anchor.Parent is not { } drawing || drawing.Name != w + "drawing" ||
+            drawing.Parent is not { } run || run.Name != w + "r") return null;
+        var owner = DocxSourceXml.FindInlineSourceOwner(run, token);
+        if (owner?.Name != w + "p" || owner.Parent?.Name != w + (cell ? "tc" : body ? "body" : "hdr") ||
             (string?)anchor.Attribute("behindDoc") is not (null or "0" or "false") ||
             (string?)anchor.Attribute("simplePos") is not (null or "0" or "false") ||
             (string?)anchor.Element(wp + "docPr")?.Attribute("hidden") is not (null or "0" or "false")) return null;
@@ -803,14 +805,26 @@ internal sealed partial class DocxReader
             owner!.Parent?.Parent?.Parent?.Parent?.Name == w + "body" &&
             owner.Parent.Elements().Where(child => child.Name != w + "tcPr").Take(2).ToArray() is [var paragraph] &&
             ReferenceEquals(paragraph, owner) && owner.Descendants(wp + "anchor").Take(2).Count() == 1 &&
-            owner.Elements().FirstOrDefault(child => child.Name != w + "pPr") == anchor.Parent!.Parent &&
-            anchor.Parent!.Parent!.Elements().Where(child => child.Name != w + "rPr").Take(2).ToArray() is [var payload] &&
-            ReferenceEquals(payload, anchor.Parent);
+            IsOpeningOwnerRun() &&
+            run.Elements().Where(child => child.Name != w + "rPr").Take(2).ToArray() is [var payload] &&
+            ReferenceEquals(payload, drawing);
 
         bool IsOpeningSideRectangle() =>
-            owner!.Elements().FirstOrDefault(element => element.Name != w + "pPr") == anchor.Parent!.Parent &&
-            anchor.Parent!.Parent!.Elements().FirstOrDefault(element => element.Name != w + "rPr") == anchor.Parent &&
+            IsOpeningOwnerRun() && run.Elements().FirstOrDefault(element => element.Name != w + "rPr") == drawing &&
             (square || HasFullRectangularContour(anchor, anchor.Element(wp + "wrapTight")));
+
+        bool IsOpeningOwnerRun()
+        {
+            for (XElement child = run; child != owner; child = child.Parent!)
+            {
+                token.ThrowIfCancellationRequested();
+                XElement parent = child.Parent!;
+                if (DocxSourceXml.StoredChildren(parent).FirstOrDefault(element => parent != owner || element.Name != w + "pPr") != child)
+                    return false;
+            }
+
+            return true;
+        }
 
         bool HasNoLine(XElement? line) => fixedBody && line is null ||
             line?.Elements().ToArray() is [var fill] && fill.Name == a + "noFill";

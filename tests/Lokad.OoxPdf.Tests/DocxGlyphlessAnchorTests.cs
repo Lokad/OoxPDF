@@ -2187,6 +2187,19 @@ internal static class DocxGlyphlessAnchorTests
             AssertRectangle(moved, expectedPage: 2, expectedTop: 756);
             TestAssert.Equal(FindLabel(ordinary, "Prior label"), FindLabel(moved, "Prior label"));
 
+            foreach (var wrapper in new (string Name, string Start, string End)[]
+            {
+                ("customXml", """<w:customXml w:uri="urn:public-probe" w:element="rectangle">""", "</w:customXml>"),
+                ("smartTag", """<w:smartTag w:uri="urn:public-probe" w:element="rectangle">""", "</w:smartTag>"),
+                ("sdt", "<w:sdt><w:sdtPr/><w:sdtContent>", "</w:sdtContent></w:sdt>"),
+            })
+            {
+                var wrapped = Render(prefixHeight: 696, rectangleHeight: 30, drawingRunWrapper: (wrapper.Start, wrapper.End));
+                AssertRectangle(wrapped, expectedPage: 2, expectedTop: 756);
+                TestAssert.True(moved.Select(page => page.Content).SequenceEqual(wrapped.Select(page => page.Content)),
+                    $"The {wrapper.Name} wrapper must preserve the rectangle and the text on both pages.");
+            }
+
             const string neutral = """ rot="0" flipH="false" flipV="0" """;
             var omittedDefaults = Render(prefixHeight: 696, rectangleHeight: 30, transformAttributes: "");
             var explicitDefaults = Render(prefixHeight: 696, rectangleHeight: 30, transformAttributes: neutral);
@@ -2223,7 +2236,7 @@ internal static class DocxGlyphlessAnchorTests
                 field.Single().Content);
 
             PdfPage[] Render(int prefixHeight, int? rectangleHeight, bool hiddenDrawing = false, bool fieldOwned = false,
-                string? transformAttributes = null, string? opacity = null)
+                string? transformAttributes = null, string? opacity = null, (string Start, string End)? drawingRunWrapper = null)
             {
                 string anchor = rectangleHeight is int height ? OwnerRectangle(height, hiddenDrawing) : string.Empty;
                 if (rectangleHeight is int transformHeight && transformAttributes is not null)
@@ -2236,6 +2249,8 @@ internal static class DocxGlyphlessAnchorTests
                 if (opacity is not null)
                     anchor = anchor.Replace("""<a:srgbClr val="12BFD8"/>""",
                         $"""<a:srgbClr val="12BFD8">{opacity}</a:srgbClr>""", StringComparison.Ordinal);
+                if (drawingRunWrapper is { } wrapper)
+                    anchor = wrapper.Start + anchor + wrapper.End;
                 if (fieldOwned)
                     anchor = $"""
                         <w:r><w:fldChar w:fldCharType="begin"/></w:r>
@@ -4621,6 +4636,10 @@ internal static class DocxGlyphlessAnchorTests
                 Math.Abs(owner.Y - tail.Y - 12) < .001,
                 "The full owner wraps beside the rectangle on its two original-pitch baselines.");
             TestAssert.True(FindLabel(wrapped, "After table").Y < bottom, "The rectangle contributes its height to the row.");
+            TestAssert.Equal(wrapped.Single().Content, Render(120, storedControl: true).Single().Content);
+            TestAssert.Equal(Render(null, storedControl: true, precedingRun: true).Single().Content,
+                Render(120, storedControl: true, precedingRun: true).Single().Content);
+
             var titleControl = Render(null, title: true);
             var oversized = Render(792, title: true);
             TestAssert.Equal(3, oversized.Length);
@@ -4660,9 +4679,10 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(ordinary.Single().Content, Render(120, competing: true).Single().Content);
 
             PdfPage[] Render(int? height, int width = 106, bool competing = false, bool title = false,
-                int?[]? following = null, bool bottomAlignLeft = false)
+                int?[]? following = null, bool bottomAlignLeft = false, bool storedControl = false, bool precedingRun = false)
             {
-                var body = RenderTable(height, "Left label", "Anchor paragraph with tail label", width, competing, bottomAlignLeft);
+                var body = RenderTable(height, "Left label", "Anchor paragraph with tail label", width, competing, bottomAlignLeft,
+                    storedControl, precedingRun);
                 if (title) body = Paragraph("Before table", RectangleOwnerSpacing(12)) + body;
                 if (following is not null)
                 {
@@ -4676,7 +4696,7 @@ internal static class DocxGlyphlessAnchorTests
             }
 
             string RenderTable(int? height, string leftLabel, string anchorLabel, int width = 106,
-                bool competing = false, bool bottomAlignLeft = false)
+                bool competing = false, bool bottomAlignLeft = false, bool storedControl = false, bool precedingRun = false)
             {
                 const string square = """<wp:wrapSquare wrapText="bothSides"/>""";
                 string leftAlignment = bottomAlignLeft ? """<w:vAlign w:val="bottom"/>""" : string.Empty;
@@ -4689,6 +4709,8 @@ internal static class DocxGlyphlessAnchorTests
                         """ + " ", StringComparison.Ordinal)
                     .Replace("</w:drawing>", "</w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent>", StringComparison.Ordinal);
                 if (competing) rectangle += rectangle;
+                if (precedingRun) rectangle = "<w:r><w:t>Opening text</w:t></w:r>" + rectangle;
+                if (storedControl) rectangle = "<w:sdt><w:sdtContent>" + rectangle + "</w:sdtContent></w:sdt>";
                 return $"""
                     <w:tbl><w:tblPr><w:tblW w:w="9070" w:type="dxa"/><w:tblLayout w:type="fixed"/>
                       <w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
