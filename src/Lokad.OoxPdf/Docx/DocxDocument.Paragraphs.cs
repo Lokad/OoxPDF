@@ -171,7 +171,7 @@ internal sealed record DocxEffectiveParagraphProperties(
     DocxParagraphStyleResolution StyleResolution,
     DocxParagraphShading? Shading = null);
 
-internal sealed record DocxParagraphBottomBorder(DocxTableCellBorder Edge, double SpacePoints);
+internal sealed record DocxParagraphBottomBorder(DocxTableCellBorder Edge, double SpacePoints, bool EnclosesGroup = false);
 
 internal readonly record struct DocxParagraphShading(string? FillHex, string? Value, string? ColorHex)
 {

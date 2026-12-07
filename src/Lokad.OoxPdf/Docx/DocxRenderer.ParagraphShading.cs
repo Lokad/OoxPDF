@@ -24,6 +24,8 @@ internal sealed partial class DocxRenderer
     {
         // Paint behind the complete container's text before any glyphs. Exact or
         // overlapping line boxes cannot erase a preceding line's visible ink.
+        double? boxGroupTop = null;
+        double? betweenBottom = null;
         foreach (DocxLayoutItem item in items)
         {
             token.ThrowIfCancellationRequested();
@@ -31,11 +33,16 @@ internal sealed partial class DocxRenderer
             {
                 if ((source.BottomBorder ?? source.UniformHorizontalBorders) is { } border)
                 {
-                    RenderBorder(text.ParagraphTopBorderFrame, text, border);
-                    RenderBorder(text.ParagraphBottomBorderFrame, text, border);
+                    if (border.EnclosesGroup && text.ParagraphBoxBorderFrame is { } member)
+                        RenderBoxGroupMember(member, text, border);
+                    else
+                    {
+                        RenderBorder(text.ParagraphTopBorderFrame, text, border);
+                        RenderBorder(text.ParagraphBottomBorderFrame, text, border);
+                    }
                 }
                 if (text.ParagraphBoxBorderFrame is { } box && source.UniformBoxBorder is { } boxBorder)
-                    RenderBoxBorder(box, text, boxBorder);
+                    RenderIsolatedBoxBorder(box, text, boxBorder);
             }
             if (item.ParagraphShadingFrame is not { } frame || ParagraphPaintSource(item)?.Shading is not { } shading)
                 continue;
@@ -54,28 +61,63 @@ internal sealed partial class DocxRenderer
                 frame.Width, frame.Height);
         }
 
-        void RenderBoxBorder(DocxParagraphPaintFrame inner, DocxTextLineLayout text, DocxParagraphBottomBorder border)
+        void RenderIsolatedBoxBorder(DocxParagraphPaintFrame inner, DocxTextLineLayout text, DocxParagraphBottomBorder border)
+        {
+            var outline = BoxOpening(inner, text);
+            double stripe = SetBoxPaint(border);
+            for (int band = 0; band <= 3; band++) AppendBoxContour(outline, stripe * band);
+            graphics.FillCurrentPathEvenOdd();
+        }
+
+        void RenderBoxGroupMember(DocxParagraphPaintFrame member, DocxTextLineLayout text, DocxParagraphBottomBorder border)
+        {
+            var opening = BoxOpening(member, text);
+            double top = opening.Y + opening.Height;
+            if (text.ParagraphTopBorderFrame is not null)
+                boxGroupTop = top;
+            else if (betweenBottom is double sharedEdge)
+                opening = opening with { Height = sharedEdge - opening.Y };
+
+            double stripe = SetBoxPaint(border);
+            // Each inner ring joins its rails to the horizontal stripes.
+            // Between consecutive rings the inner rails leave the same gap
+            // as those stripes, while the enclosing outer ring stays joined.
+            AppendBoxContour(opening, 0d);
+            AppendBoxContour(opening, stripe);
+            graphics.FillCurrentPathEvenOdd();
+            if (text.ClosesParagraphBoxBorderGroup && boxGroupTop is double groupTop)
+            {
+                var group = opening with { Height = groupTop - opening.Y };
+                AppendBoxContour(group, 2d * stripe);
+                AppendBoxContour(group, 3d * stripe);
+                graphics.FillCurrentPathEvenOdd();
+                boxGroupTop = betweenBottom = null;
+            }
+            else if (text.ParagraphBottomBorderFrame is { } shared)
+                betweenBottom = BoxOpening(shared, text).Y;
+        }
+
+        PdfRectangle BoxOpening(DocxParagraphPaintFrame frame, DocxTextLineLayout text) => new(
+            text.X + frame.OffsetX + ResolveTextEmissionXOffset(markupContext),
+            text.BaselineY + frame.BaselineInset - frame.Height - ResolveTextEmissionBaselineOffset(markupContext),
+            frame.Width, frame.Height);
+
+        double SetBoxPaint(DocxParagraphBottomBorder border)
         {
             var color = ReadColor(border.Edge.Color);
             graphics.SetFillRgb(color.Red, color.Green, color.Blue);
-            double x = text.X + inner.OffsetX + ResolveTextEmissionXOffset(markupContext);
-            double y = text.BaselineY + inner.BaselineInset - inner.Height -
-                ResolveTextEmissionBaselineOffset(markupContext);
-            double stripe = DocxTableBorderGeometry.ResolveParagraphVisibleWidth(border.Edge) / 3d;
-            // Each pair of contours is a ring. The gap stays transparent at
-            // the corners as well as along the four straight edges.
-            for (int band = 0; band <= 3; band++)
-            {
-                double offset = stripe * band;
-                double left = x - offset, bottom = y - offset;
-                double right = x + inner.Width + offset, top = y + inner.Height + offset;
-                graphics.MoveTo(left, bottom);
-                graphics.LineTo(right, bottom);
-                graphics.LineTo(right, top);
-                graphics.LineTo(left, top);
-                graphics.ClosePath();
-            }
-            graphics.FillCurrentPathEvenOdd();
+            return DocxTableBorderGeometry.ResolveParagraphVisibleWidth(border.Edge) / 3d;
+        }
+
+        void AppendBoxContour(PdfRectangle rectangle, double offset)
+        {
+            double left = rectangle.X - offset, bottom = rectangle.Y - offset;
+            double right = rectangle.X + rectangle.Width + offset, top = rectangle.Y + rectangle.Height + offset;
+            graphics.MoveTo(left, bottom);
+            graphics.LineTo(right, bottom);
+            graphics.LineTo(right, top);
+            graphics.LineTo(left, top);
+            graphics.ClosePath();
         }
 
         void RenderBorder(DocxParagraphPaintFrame? frame, DocxTextLineLayout text, DocxParagraphBottomBorder border)

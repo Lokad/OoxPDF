@@ -3699,6 +3699,7 @@ internal sealed partial class DocxLayoutEngine
                         extraAbove += groupedBorder.SpacePoints + (startsBorderGroup
                             ? DocxTableBorderGeometry.ResolveParagraphNominalWidth(groupedBorder.Edge) : 0d);
                     var boxBorder = ResolveBodyParagraphBoxBorder();
+                    var paintedBoxBorder = groupedBorder is { EnclosesGroup: true } ? groupedBorder : boxBorder;
                     double boxAdvance = boxBorder is null ? 0d :
                         boxBorder.SpacePoints + DocxTableBorderGeometry.ResolveParagraphNominalWidth(boxBorder.Edge);
                     var bottomBorder = groupedBorder ?? ResolveBodyParagraphBottomBorder();
@@ -4096,8 +4097,10 @@ internal sealed partial class DocxLayoutEngine
                         ParagraphBottomBorderFrame = bottomBorder is null ? null : CreateParagraphBottomBorderFrame(
                             paragraph, bottomBorder, lineFrame.X, lineFrame.Width, lineShape.X,
                             baselineOffset - lineAdvance - extraBelow),
-                        ParagraphBoxBorderFrame = boxBorder is null ? null : CreateParagraphBoxBorderFrame(
-                            paragraph, boxBorder, lineFrame.X, lineFrame.Width, lineShape.X, baselineOffset, lineAdvance),
+                        ParagraphBoxBorderFrame = paintedBoxBorder is null ? null : CreateParagraphBoxBorderFrame(
+                            paragraph, paintedBoxBorder, lineFrame.X, lineFrame.Width, lineShape.X, baselineOffset, lineAdvance),
+                        ClosesParagraphBoxBorderGroup = groupedBorder is { EnclosesGroup: true } &&
+                            elementIndex == groupedParagraphBorderEnd,
                         DrawingTextPositions = PlaceDrawingTextPositions(drawingPositions, ref nextDrawingPosition,
                             lineIndex + 1 < lines.Length ? lines[lineIndex + 1].SourceTextStart : int.MaxValue,
                             lineShape.X, lineShape.Width, baselineOffset, emissionSegments, cancellationToken),

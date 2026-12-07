@@ -157,6 +157,7 @@ internal sealed record DocxTextLineLayout(
     public DocxParagraphPaintFrame? ParagraphTopBorderFrame { get; init; }
     public DocxParagraphPaintFrame? ParagraphBottomBorderFrame { get; init; }
     public DocxParagraphPaintFrame? ParagraphBoxBorderFrame { get; init; }
+    public bool ClosesParagraphBoxBorderGroup { get; init; }
     // Measurement alone does not opt a cell into body hyperlink painting or a
     // qualified minimum-leading correction. Translations preserve this slot.
     public DocxOccupiedLineBox? OccupiedLineBox { get; init; }

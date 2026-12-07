@@ -2752,8 +2752,11 @@ internal sealed partial class DocxReader
     {
         XNamespace w = WordprocessingNamespace;
         if (properties?.Element(w + "framePr") is not null ||
-            properties?.Element(w + "pBdr") is not { } borders ||
-            borders.Elements().Take(4).ToArray() is not [var top, var bottom, var between] ||
+            properties?.Element(w + "pBdr") is not { } borders)
+            return null;
+        if (borders.Element(w + "left") is not null && borders.Element(w + "right") is not null)
+            return ReadUniformDoubleParagraphBox(properties, themeColors, enclosesGroup: true);
+        if (borders.Elements().Take(4).ToArray() is not [var top, var bottom, var between] ||
             top.Name != w + "top" || bottom.Name != w + "bottom" || between.Name != w + "between" ||
             ReadParagraphBorder(bottom, themeColors, grouped: true) is not { } border ||
             !HasMatchingAttributes(top, bottom) || !HasMatchingAttributes(between, bottom))
@@ -2762,19 +2765,21 @@ internal sealed partial class DocxReader
     }
 
     private static DocxParagraphBottomBorder? ReadUniformDoubleParagraphBox(XElement? properties,
-        IReadOnlyDictionary<string, string>? themeColors)
+        IReadOnlyDictionary<string, string>? themeColors, bool enclosesGroup = false)
     {
         XNamespace w = WordprocessingNamespace;
         if (properties?.Element(w + "framePr") is not null ||
             properties?.Element(w + "pBdr") is not { } borders ||
-            borders.Elements().Take(5).ToArray() is not [_, _, _, _] ||
+            borders.Elements().Take(6).Count() != (enclosesGroup ? 5 : 4) ||
+            enclosesGroup && borders.Element(w + "between") is null ||
             borders.Element(w + "top") is not { } top || borders.Element(w + "left") is not { } left ||
             borders.Element(w + "bottom") is not { } bottom || borders.Element(w + "right") is not { } right ||
             ReadParagraphBorder(bottom, themeColors) is not { Edge.Value: "double" } border ||
             !HasMatchingAttributes(top, bottom) || !HasMatchingAttributes(left, bottom) ||
-            !HasMatchingAttributes(right, bottom))
+            !HasMatchingAttributes(right, bottom) ||
+            enclosesGroup && !HasMatchingAttributes(borders.Element(w + "between")!, bottom))
             return null;
-        return border;
+        return enclosesGroup ? border with { EnclosesGroup = true } : border;
     }
 
     private static bool HasMatchingAttributes(XElement left, XElement right) =>

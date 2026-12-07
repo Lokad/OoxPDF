@@ -89,7 +89,7 @@ internal static partial class DocxParagraphShadingTests
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
-            var ordinary = Render(mode, "omitted").Single();
+            var ordinary = RenderExactParagraphBorderGroup(mode, "omitted").Single();
             foreach (var (kind, size, stripes, gap) in new[]
             {
                 ("double", 12, new[] { 1.5d, 1.5d }, 1.5d),
@@ -102,15 +102,15 @@ internal static partial class DocxParagraphShadingTests
                 ("thinThickThinLargeGap", 4, new[] { .75d, 1.5d, .75d }, .5d)
             })
             {
-                var page = Render(mode, "group", kind: kind, authoredSize: size).Single();
+                var page = RenderExactParagraphBorderGroup(mode, "group", kind: kind, authoredSize: size).Single();
                 AssertGroup(ordinary, page, stripes, gap);
             }
 
             foreach (var (variant, height, auto, kind) in new[] { ("group", 84, false, "triple"),
                 ("different", 792, false, "double"), ("group", 792, true, "thinThickThinLargeGap"),
                 ("overlong", 792, false, "double"), ("group", 792, false, "thinThickLargeGap") })
-                TestAssert.True(Render(mode, variant, height, auto, kind).Select(p => p.Content)
-                    .SequenceEqual(Render(mode, variant == "overlong" ? "omitted-long" : "omitted", height, auto).Select(p => p.Content)),
+                TestAssert.True(RenderExactParagraphBorderGroup(mode, variant, height, auto, kind).Select(p => p.Content)
+                    .SequenceEqual(RenderExactParagraphBorderGroup(mode, variant == "overlong" ? "omitted-long" : "omitted", height, auto).Select(p => p.Content)),
                     "A pressured, nonmatching, automatic, multiline or unsupported group retains its unbordered source layout.");
         }
 
@@ -157,41 +157,94 @@ internal static partial class DocxParagraphShadingTests
             DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false)
                 .Where(show => show.Text.Length != 0).GroupBy(show => show.Y).ToDictionary(
                     group => string.Concat(group.Select(show => show.Text)).TrimEnd(), group => group.Key);
+    }
 
-        static PdfPage[] Render(OoxPdfDocxMarkupMode mode, string variant, int height = 792, bool auto = false,
-            string kind = "double", int authoredSize = 12)
+    public static void DocxUniformDoubleParagraphBoxGroupJoinsOuterAndBreaksInnerRails()
+    {
+        const double stripe = 1.44d;
+        string[] labels = ["Before", "Group one", "Group two", "Group three", "After"];
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
-            var document = DocxInlineCompositionTests.ReadMutation("ParagraphShading/flow", mode, false, false, (xml, w, _) =>
+            var page = RenderExactParagraphBorderGroup(mode, "group", boxed: true).Single();
+            var rings = ReadBoxBorderContours(page, 2);
+            TestAssert.Equal(4, rings.Length);
+            var (innerOuter, outer) = (rings[3][0], rings[3][1]);
+            for (int line = 0; line < 3; line++)
             {
-                XElement body = xml.Root!.Element(w + "body")!;
-                XElement section = body.Element(w + "sectPr")!;
-                foreach (var child in body.Elements().Where(child => child != section).ToArray()) child.Remove();
-                section.Element(w + "pgSz")!.SetAttributeValue(w + "h", height * 20);
-                var margins = section.Element(w + "pgMar")!;
-                margins.SetAttributeValue(w + "top", 360);
-                margins.SetAttributeValue(w + "bottom", 360);
-                for (int i = 0; i < 5; i++)
-                {
-                    bool member = i is >= 1 and <= 3;
-                    int size = variant == "different" && i == 2 ? 24 : authoredSize;
-                    string label = new[] { "Before", "Group one", "Group two", "Group three", "After" }[i];
-                    if (i == 2 && variant is "overlong" or "omitted-long") label = string.Concat(Enumerable.Repeat(label + " ", 35));
-                    XElement? borders = member && !variant.StartsWith("omitted", StringComparison.Ordinal) ?
-                        new XElement(w + "pBdr", new[] { "top", "bottom", "between" }.Select(edge => new XElement(w + edge,
-                            new XAttribute(w + "val", kind), new XAttribute(w + "sz", size),
-                            new XAttribute(w + "space", 4), new XAttribute(w + "color", "1E2761")))) : null;
-                    section.AddBeforeSelf(new XElement(w + "p", new XElement(w + "pPr", borders,
-                        new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
-                            new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", auto ? "auto" : "exact"))),
-                        new XElement(w + "r", new XElement(w + "rPr", new XElement(w + "sz", new XAttribute(w + "val", 18))),
-                            new XElement(w + "t", label))));
-                }
-            });
-            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
-                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
-                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
-            return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+                var (opening, inner) = (rings[line][0], rings[line][1]);
+                TestAssert.True(Math.Abs(opening.Left - inner.Left - stripe) < .001d &&
+                    Math.Abs(inner.Right - opening.Right - stripe) < .001d &&
+                    Math.Abs(opening.Bottom - inner.Bottom - stripe) < .001d &&
+                    Math.Abs(inner.Top - opening.Top - stripe) < .001d,
+                    "Each paragraph owns one closed inner ring.");
+                TestAssert.True(Math.Abs(inner.Left - innerOuter.Left - stripe) < .001d &&
+                    Math.Abs(innerOuter.Right - inner.Right - stripe) < .001d,
+                    "The interior gap between the side rails remains open.");
+                if (line > 0)
+                    TestAssert.True(Math.Abs(rings[line - 1][1].Bottom - inner.Top - stripe) < .001d,
+                        "The between stripes join the inner rails and break those rails across the clear gap.");
+            }
+            TestAssert.True(Math.Abs(outer.Top - rings[0][0].Top - 3d * stripe) < .001d &&
+                Math.Abs(rings[2][0].Bottom - outer.Bottom - 3d * stripe) < .001d &&
+                Math.Abs(innerOuter.Left - outer.Left - stripe) < .001d &&
+                Math.Abs(outer.Right - innerOuter.Right - stripe) < .001d,
+                "The outer ring must enclose the complete group, including each between slot.");
+
+            var actual = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true).ToArray();
+            var horizontal = DocxCommentsTests.ReadEmbeddedGlyphTextShows(
+                RenderExactParagraphBorderGroup(mode, "group").Single(), usePageCoordinates: true).ToArray();
+            foreach (string label in labels)
+            {
+                var current = actual.Single(show => show.Text.Trim() == label);
+                var former = horizontal.Single(show => show.Text.Trim() == label);
+                TestAssert.Equal((former.X, former.Y), (current.X, current.Y));
+            }
+            DocxInlineCompositionTests.AssertSourceLabelsPaint(page, mode, labels, "uniform double paragraph group");
+            AssertOmitted(RenderExactParagraphBorderGroup(mode, "different", boxed: true),
+                RenderExactParagraphBorderGroup(mode, "omitted"));
+            AssertOmitted(RenderExactParagraphBorderGroup(mode, "group", 84, boxed: true),
+                RenderExactParagraphBorderGroup(mode, "omitted", 84));
         }
+
+        static void AssertOmitted(PdfPage[] fallback, PdfPage[] omitted) =>
+            TestAssert.True(fallback.Select(page => page.Content).SequenceEqual(omitted.Select(page => page.Content)),
+                "Nonmatching or nonfitting boxed groups leave the original page streams unchanged.");
+    }
+
+    private static PdfPage[] RenderExactParagraphBorderGroup(OoxPdfDocxMarkupMode mode, string variant, int height = 792, bool auto = false,
+        string kind = "double", int authoredSize = 12, bool boxed = false)
+    {
+        var document = DocxInlineCompositionTests.ReadMutation("ParagraphShading/flow", mode, false, false, (xml, w, _) =>
+        {
+            XElement body = xml.Root!.Element(w + "body")!;
+            XElement section = body.Element(w + "sectPr")!;
+            foreach (var child in body.Elements().Where(child => child != section).ToArray()) child.Remove();
+            section.Element(w + "pgSz")!.SetAttributeValue(w + "h", height * 20);
+            var margins = section.Element(w + "pgMar")!;
+            margins.SetAttributeValue(w + "top", 360);
+            margins.SetAttributeValue(w + "bottom", 360);
+            string[] sides = boxed ? ["top", "left", "bottom", "right", "between"] : ["top", "bottom", "between"];
+            for (int i = 0; i < 5; i++)
+            {
+                bool member = i is >= 1 and <= 3;
+                int size = variant == "different" && i == 2 ? 24 : authoredSize;
+                string label = new[] { "Before", "Group one", "Group two", "Group three", "After" }[i];
+                if (i == 2 && variant is "overlong" or "omitted-long") label = string.Concat(Enumerable.Repeat(label + " ", 35));
+                XElement? borders = member && !variant.StartsWith("omitted", StringComparison.Ordinal) ?
+                    new XElement(w + "pBdr", sides.Select(edge => new XElement(w + edge,
+                        new XAttribute(w + "val", kind), new XAttribute(w + "sz", size),
+                        new XAttribute(w + "space", 4), new XAttribute(w + "color", "1E2761")))) : null;
+                section.AddBeforeSelf(new XElement(w + "p", new XElement(w + "pPr", borders,
+                    new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
+                        new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", auto ? "auto" : "exact"))),
+                    new XElement(w + "r", new XElement(w + "rPr", new XElement(w + "sz", new XAttribute(w + "val", 18))),
+                        new XElement(w + "t", label))));
+            }
+        });
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+            mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+        return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
     }
 
     public static void DocxIsolatedDoubleParagraphBoxesPaintTwoRingsAndReserveBothEdges()
@@ -207,9 +260,9 @@ internal static partial class DocxParagraphShadingTests
             var baselines = Baselines(page);
             var unbordered = Baselines(ordinary);
             TestAssert.Equal(unbordered["Marker 0"], baselines["Marker 0"]);
-            var outlines = ReadOutlines(page);
+            var outlines = ReadBoxBorderContours(page, 4);
             TestAssert.Equal(sizes.Length, outlines.Length);
-            TestAssert.Equal(0, ReadOutlines(ordinary).Length);
+            TestAssert.Equal(0, ReadBoxBorderContours(ordinary, 4).Length);
             for (int i = 0; i < sizes.Length; i++)
             {
                 double stripe = sizes[i] / 8d * .96d;
@@ -302,21 +355,21 @@ internal static partial class DocxParagraphShadingTests
             DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
                 .Where(show => show.Text.Length != 0).GroupBy(show => show.Y).ToDictionary(
                     group => string.Concat(group.Select(show => show.Text)).Trim(), group => group.Key);
+    }
 
-        static (double Left, double Bottom, double Right, double Top)[][] ReadOutlines(PdfPage page)
-        {
-            const string number = @"[-0-9.]+";
-            const string point = @"[-0-9.]+ [-0-9.]+";
-            string contour = $@"(?<left>{number}) (?<bottom>{number}) m\r?\n{point} l\r?\n" +
-                $@"(?<right>{number}) (?<top>{number}) l\r?\n{point} l\r?\nh\r?\n";
-            return Regex.Matches(page.Content, $@"(?m)^(?:{contour}){{4}}f\*")
-                .Select(match => Enumerable.Range(0, 4).Select(i =>
-                    (Read(match, "left", i), Read(match, "bottom", i), Read(match, "right", i), Read(match, "top", i))).ToArray())
-                .ToArray();
+    private static (double Left, double Bottom, double Right, double Top)[][] ReadBoxBorderContours(PdfPage page, int count)
+    {
+        const string number = @"[-0-9.]+";
+        const string point = @"[-0-9.]+ [-0-9.]+";
+        string contour = $@"(?<left>{number}) (?<bottom>{number}) m\r?\n{point} l\r?\n" +
+            $@"(?<right>{number}) (?<top>{number}) l\r?\n{point} l\r?\nh\r?\n";
+        return Regex.Matches(page.Content, $@"(?m)^(?:{contour}){{{count}}}f\*")
+            .Select(match => Enumerable.Range(0, count).Select(i =>
+                (Read(match, "left", i), Read(match, "bottom", i), Read(match, "right", i), Read(match, "top", i))).ToArray())
+            .ToArray();
 
-            static double Read(Match match, string group, int index) =>
-                double.Parse(match.Groups[group].Captures[index].Value, CultureInfo.InvariantCulture);
-        }
+        static double Read(Match match, string group, int index) =>
+            double.Parse(match.Groups[group].Captures[index].Value, CultureInfo.InvariantCulture);
     }
 
     public static void DocxIsolatedParagraphBottomBorderPaintsAndReservesSpace()

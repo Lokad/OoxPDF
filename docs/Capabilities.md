@@ -70,7 +70,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   body frame retain the existing fallback.
   A complete same-sheet group of exact single-line body paragraphs can also
   paint matching direct top, between, and bottom borders in double and triple
-  styles. Supported compound styles are thin-thick small-gap and medium-gap,
+  styles. Matching five-side double borders also paint a complete box, with
+  the inner rails interrupted at the gaps in the between borders.
+  Supported compound styles are thin-thick small-gap and medium-gap,
   thick-thin medium-gap and large-gap, and thin-thick-thin small-gap and
   large-gap. Automatic lines, groups crossing a page, and other border sets
   retain fallback.
