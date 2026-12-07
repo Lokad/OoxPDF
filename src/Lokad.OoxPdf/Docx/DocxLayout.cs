@@ -624,6 +624,8 @@ internal sealed partial class DocxLayoutEngine
         bool usesFloatingTableFlowFallback = false;
         bool hasNormalNotes = document.RelatedStories.Any(story =>
             story.IsNormalStoryType && story.Kind is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote);
+        int separateLaterContentBoundary = hasSourceSectionStarts && hasFloatingDrawings && hasNormalNotes
+            ? FindPageBoundaryBeforeContentOwners(document, locationsByBlock, cancellationToken) : -1;
         int nextColumnPictureBoundary = hasSourceSectionStarts && hasFloatingDrawings
             ? FirstSeparatePagePictureBoundary(document, cancellationToken) : -1;
         bool useSimpleSectionFootnoteAdmission = useSourceSectionStarts &&
@@ -2650,7 +2652,8 @@ internal sealed partial class DocxLayoutEngine
                                 !HasStaticSectionContent(following.PageSettings);
                             // Floating drawings do not by themselves require a physical break.
                             bool supportsContinuousBoundary = useSourceSectionStarts ||
-                                withoutStaticStories && !hasNormalNotes && !HasStaticSectionContent(page.PageSettings);
+                                withoutStaticStories && !HasStaticSectionContent(page.PageSettings) &&
+                                (!hasNormalNotes || elementIndex < separateLaterContentBoundary);
                             // An occupied page keeps its static stories. An incoming title
                             // story cannot take over that page or replay on a later page.
                             bool retainsOpenPageStories = HasPageContent() &&

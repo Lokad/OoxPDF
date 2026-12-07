@@ -734,6 +734,66 @@ internal static class DocxSectionNavigationTests
         }
     }
 
+    public static void DocxContinuousSectionKeepsItsPageBeforeLaterDrawingAndNoteOwners()
+    {
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        string fixture = TestFixtures.PublicCasePath("TableGridOrigins/Containers/floating-table-ordered.docx");
+        using var archive = ZipFile.OpenRead(fixture);
+        using var xmlStream = archive.GetEntry("word/document.xml")!.Open();
+        XElement drawingRun = XDocument.Load(xmlStream).Descendants(wp + "anchor").Single().Ancestors(W + "r").First();
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in Modes)
+        foreach (bool hasPageStart in new[] { true, false })
+        WithMutation("two-default", (parts, xml) =>
+        {
+            XElement body = xml.Root!.Element(W + "body")!;
+            XElement terminal = body.Element(W + "sectPr")!;
+            terminal.Elements(W + "headerReference").Remove();
+            terminal.Element(W + "type")!.SetAttributeValue(W + "val", hasPageStart ? "nextPage" : "continuous");
+            XElement opening = new(terminal);
+            opening.Element(W + "type")!.Remove();
+            XElement continuing = new(terminal);
+            continuing.Element(W + "type")!.SetAttributeValue(W + "val", "continuous");
+            XElement first = SectionRestartParagraph("EARLY FIRST SECTION");
+            first.Element(W + "pPr")!.Add(opening);
+            XElement second = SectionRestartParagraph("EARLY CONTINUOUS SECTION");
+            second.Element(W + "pPr")!.Add(continuing);
+            XElement later = SectionRestartParagraph("LATE DRAWING AND NOTE OWNER");
+            var run = new XElement(drawingRun);
+            var anchor = run.Descendants(wp + "anchor").Single();
+            anchor.SetAttributeValue("layoutInCell", "0");
+            anchor.Element(wp + "positionH")!.Element(wp + "posOffset")!.SetValue(250 * 12700);
+            anchor.Descendants(W + "txbxContent").Single().ReplaceNodes(SectionRestartParagraph("LATE BOX"));
+            later.Add(run, new XElement(W + "r", new XElement(W + "footnoteReference", new XAttribute(W + "id", 1))));
+            AddStoryPart(parts, "separated-note", "footnotes", new XElement(W + "footnotes",
+                new XElement(W + "footnote", new XAttribute(W + "id", 1), SectionRestartParagraph("LATE NOTE BODY"))));
+            body.ReplaceNodes(first, second, later, terminal);
+        }, path =>
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var pages = Render(path, mode, new DocxRenderer(fonts, mode, geometry));
+            TestAssert.Contains("EARLY FIRST SECTION", Text(pages[0]));
+            if (hasPageStart)
+            {
+                TestAssert.Equal(2, pages.Length);
+                TestAssert.Contains("EARLY CONTINUOUS SECTION", Text(pages[0]));
+                TestAssert.DoesNotContain("LATE DRAWING AND NOTE OWNER", Text(pages[0]));
+            }
+            else
+            {
+                TestAssert.DoesNotContain("EARLY CONTINUOUS SECTION", Text(pages[0]));
+                TestAssert.Contains("EARLY CONTINUOUS SECTION", Text(pages[1]));
+            }
+            TestAssert.DoesNotContain("LATE BOX", Text(pages[0]));
+            TestAssert.Contains("LATE BOX", Text(pages[^1]));
+            TestAssert.Contains("LATE DRAWING AND NOTE OWNER", Text(pages[^1]));
+            TestAssert.Contains("LATE NOTE BODY", Text(pages[^1]));
+            TestAssert.True(pages[^1].Annotations.Any(annotation => annotation.Destination?.PageIndex == pages.Length - 1),
+                "The late footnote still has a destination on its own page.");
+        });
+    }
+
     public static void DocxContinuousSectionKeepsInheritedStaticStoriesOnOnePage()
     {
         foreach (var mode in Modes)

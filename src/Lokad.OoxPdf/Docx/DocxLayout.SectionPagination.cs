@@ -54,6 +54,49 @@ internal sealed partial class DocxLayoutEngine
         return -1;
     }
 
+    private static int FindPageBoundaryBeforeContentOwners(DocxDocument document,
+        IReadOnlyDictionary<int, List<DocxInlineReferenceLocation>> locationsByBlock, CancellationToken token)
+    {
+        var body = document.BodyElements;
+        int firstDrawing = body.Count;
+        foreach (var drawing in document.FloatingDrawings)
+        {
+            token.ThrowIfCancellationRequested();
+            if (drawing.Revisions.Count != 0 || !drawing.HasBodyParagraphOwner(body) ||
+                (drawing.LayoutBlockIndex ?? drawing.SourceBlockIndex) is not int block)
+                return -1;
+            firstDrawing = Math.Min(firstDrawing, block);
+        }
+
+        int firstNote = body.Count;
+        foreach (var (block, locations) in locationsByBlock)
+        {
+            token.ThrowIfCancellationRequested();
+            if (block < firstNote && locations.Any(location =>
+                location.Reference.Kind is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote))
+                firstNote = block;
+        }
+        if (firstNote == body.Count) return -1;
+
+        int firstOwner = Math.Min(firstDrawing, firstNote);
+        int previousCarrier = -1;
+        int boundary = -1;
+        for (int index = 0; index < body.Count && previousCarrier < firstOwner; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (body[index] is not DocxSectionBreakElement section) continue;
+            // The ending carrier declares how its section starts. A next-page
+            // start separates the earlier page from later owned notes and drawings.
+            if (section is { TypeValue: DocxSectionBreakType.NextPage, Revisions.Count: 0 })
+                boundary = previousCarrier;
+            previousCarrier = index;
+        }
+        if (previousCarrier < firstOwner && document.FinalSectionBreak is
+            { TypeValue: DocxSectionBreakType.NextPage, Revisions.Count: 0 })
+            boundary = previousCarrier;
+        return boundary;
+    }
+
     private static bool HasOnlyUnwrappedPageRelativeBodyDrawings(DocxDocument document, CancellationToken token)
     {
         foreach (var drawing in document.FloatingDrawings)
