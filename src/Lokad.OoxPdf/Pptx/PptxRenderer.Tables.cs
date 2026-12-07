@@ -94,8 +94,24 @@ internal sealed partial class PptxRenderer
 
     private static ShapeBounds? GetTableFrameBounds(PptxSceneNode node, GroupTransform transform)
     {
-        if (node.Bounds is not { } rawBounds) return null;
-        ShapeBounds source = ToShapeBounds(rawBounds);
+        ShapeBounds source;
+        if (node.Bounds is { } rawBounds)
+        {
+            source = ToShapeBounds(rawBounds);
+        }
+        else
+        {
+            XElement? tree = node.Source.Parent;
+            if (transform != GroupTransform.Identity || node.IsPlaceholder || node.Table?.GridWidth is null ||
+                node.Source.Element(PresentationNamespace + "xfrm") is not null ||
+                tree?.Name != PresentationNamespace + "spTree" ||
+                tree.Parent?.Name != PresentationNamespace + "cSld" ||
+                tree.Parent.Parent?.Name != PresentationNamespace + "sld")
+                return null;
+
+            // PowerPoint recovers this table at the slide origin with zero frame extents.
+            source = default;
+        }
         // A standalone table's grid owns its physical width. Grouped tables
         // retain their established frame-relative scaling path.
         if (transform == GroupTransform.Identity && node.Table?.GridWidth is long gridWidth &&

@@ -115,6 +115,63 @@ internal static class PptxFrameHyperlinksTests
         }
     }
 
+    public static void PptxStandaloneTableWithoutTransformUsesNativeZeroFrame()
+    {
+        XNamespace p = "http://schemas.openxmlformats.org/presentationml/2006/main";
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+
+        PdfPage zero = Render(frame =>
+        {
+            XElement transform = frame.Element(p + "xfrm")!;
+            transform.ReplaceNodes(
+                new XElement(a + "off", new XAttribute("x", 0), new XAttribute("y", 0)),
+                new XElement(a + "ext", new XAttribute("cx", 0), new XAttribute("cy", 0)));
+        });
+        PdfPage missing = Render(frame => frame.Element(p + "xfrm")!.Remove());
+        TestAssert.Equal(zero.Content, missing.Content);
+        TestAssert.True(zero.Annotations.SequenceEqual(missing.Annotations), "Frame recovery preserves the zero-frame annotations.");
+        var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(missing, "Cell");
+        TestAssert.Equal(4, glyphs.Count);
+        var link = missing.Annotations.Single();
+        TestAssert.Equal("https://example.invalid/cell", link.Uri);
+        TestAssert.True(glyphs.All(glyph => glyph.Ink.X >= link.X - .01d &&
+            glyph.Ink.X + glyph.Ink.Width <= link.X + link.Width + .01d), "The recovered cell link covers the visible glyphs.");
+        TestAssert.True(link.X >= 0d && link.X < 72d, "The recovered table starts at the slide origin.");
+
+        PdfPage partial = Render(frame => frame.Element(p + "xfrm")!.Element(a + "ext")!.Remove());
+        PdfPage grouped = Render(frame =>
+        {
+            frame.Element(p + "xfrm")!.Remove();
+            var group = new XElement(p + "grpSp");
+            frame.ReplaceWith(group);
+            group.Add(frame);
+        });
+        PdfPage placeholder = Render(frame =>
+        {
+            frame.Element(p + "xfrm")!.Remove();
+            frame.Descendants(p + "nvPr").Single().Add(new XElement(p + "ph"));
+        });
+        foreach (PdfPage unsupported in new[] { partial, grouped, placeholder })
+        {
+            TestAssert.Equal(0, DocxCommentsTests.ReadEmbeddedGlyphTextShows(unsupported).Count());
+            TestAssert.Equal(0, unsupported.Annotations.Count);
+        }
+
+        PdfPage Render(Action<XElement> edit)
+        {
+            var parts = LinkedCellTableParts(linkFrame: true);
+            const string slidePart = "ppt/slides/slide1.xml";
+            var xml = XDocument.Parse(parts[slidePart]);
+            edit(xml.Descendants(p + "graphicFrame").Single());
+            parts[slidePart] = xml.ToString();
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = Ooxml.OoxPackage.Open(input, default);
+            var document = new Pptx.PptxReader().Read(package, default);
+            return new Pptx.PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+        }
+    }
+
     public static void PptxNarrowStandaloneTableColumnsShareWrapHeightAndPaint()
     {
         const int minimumWithDefaultMargins = 208280;

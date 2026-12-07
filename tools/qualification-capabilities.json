@@ -871,6 +871,7 @@
     "PptxMergedTableColumnsKeepStyleAndLinkOwnership",
     "PptxMergedTableHeightMatchesFlaglessRecovery",
     "=PptxShortTableRowsKeepPhysicalMergeOwnership",
+    "=PptxStandaloneTableWithoutTransformUsesNativeZeroFrame",
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "font-source-unicode-identity": [
@@ -7314,6 +7315,7 @@
     "PptxMergedTableColumnsKeepStyleAndLinkOwnership",
     "PptxMergedTableHeightMatchesFlaglessRecovery",
     "=PptxShortTableRowsKeepPhysicalMergeOwnership",
+    "=PptxStandaloneTableWithoutTransformUsesNativeZeroFrame",
     "PptxTableParagraphDefaults",
     "TableCellSpansPreserveSourceContentAndDeclaredFrame",
     "TableStyleTextAgreesBetweenSceneAndSpans",
