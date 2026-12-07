@@ -140,10 +140,10 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 
 Within one nonuniform group, supported text-free vector shapes and their links
 use the turned scale axes for local angles in [45°, 135°) and [225°, 315°).
-Uniform, unturned wrappers that share the parent's child frame preserve this
-placement.
-In nested nonuniform groups, combined scale and rotation can displace the
-painted shape and its link bounds.
+Uniform wrappers with zero or half-turn rotation preserve this placement
+when they share the parent's child frame.
+Other inner rotations combined with nonuniform group scaling can displace
+shape paint and link bounds.
 
 - A usable inherited placeholder frame can place a picture or shape with no local
   frame. Ordinary rectangular placeholders can inherit horizontal text-block
