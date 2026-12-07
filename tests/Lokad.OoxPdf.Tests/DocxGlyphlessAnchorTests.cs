@@ -1804,7 +1804,22 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(1, FindLabel(unequal, ink).Page);
             TestAssert.Equal(1, FindLabel(unequal, tail).Page);
 
-            string Mark(string runProperties) => $"<w:p><w:pPr>{frame}<w:rPr>{runProperties}</w:rPr></w:pPr></w:p>";
+            const string suppressedBorder = """<w:pBdr><w:bottom w:val="nil"/></w:pBdr>""";
+            TestAssert.Equal(hidden.Single().Content, Render(Mark(vanish, suppressedBorder)).Single().Content);
+            TestAssert.Equal(hidden.Single().Content, Render(Mark(vanish), TextWithBorder(suppressedBorder)).Single().Content);
+
+            foreach (string value in new[] { "single", "futureBorder" })
+            {
+                string border = $"""<w:pBdr><w:bottom w:val="{value}" w:sz="8" w:color="000000"/></w:pBdr>""";
+                var fallback = Render(Mark(vanish), TextWithBorder(border));
+                TestAssert.Equal(FindLabel(ordinary, following).X, FindLabel(fallback, following).X);
+                TestAssert.Equal(1, FindLabel(fallback, ink).Page);
+                TestAssert.Equal(1, FindLabel(fallback, tail).Page);
+            }
+
+            string TextWithBorder(string border) => text.Replace(frame, frame + border, StringComparison.Ordinal);
+            string Mark(string runProperties, string border = "") =>
+                $"<w:p><w:pPr>{frame}{border}<w:rPr>{runProperties}</w:rPr></w:pPr></w:p>";
             PdfPage[] Render(string first, string? content = null) =>
                 RenderFrameBody(Paragraph(before) + first + (content ?? text) + Paragraph(following),
                     15840, resolver, mode, geometry);

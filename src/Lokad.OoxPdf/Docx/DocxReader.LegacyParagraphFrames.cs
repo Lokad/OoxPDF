@@ -51,7 +51,8 @@ internal sealed partial class DocxReader
             properties!.Element(WordprocessingNamespace + "sectPr") is not null)
             return;
 
-        XElement? border = properties.Element(WordprocessingNamespace + "pBdr");
+        XElement? authoredBorder = properties.Element(WordprocessingNamespace + "pBdr");
+        XElement? border = HasPaintedOrUnknownFrameBorder(authoredBorder) ? authoredBorder : null;
         if (current is not null && block == current.FirstBlock + current.Count &&
             (SameFrameAttributes(current.Properties, frame, matchOmittedVerticalAnchor: true) ||
              current.Drawing.IsAutomaticPageLegacyFrame &&
@@ -76,7 +77,8 @@ internal sealed partial class DocxReader
             XNamespace w = WordprocessingNamespace;
             bool vanishedMark = drawing.IsAutomaticMarginLegacySideFrame && paragraph.Shading is null &&
                 source.Elements().All(child => child == properties) &&
-                properties.Elements().All(child => child == frame || child.Name == w + "rPr") &&
+                properties.Elements().All(child => child == frame || child.Name == w + "rPr" ||
+                    child == authoredBorder && border is null) &&
                 ReadOnOff(properties.Element(w + "rPr")?.Element(w + "vanish")) == true;
             pending = new(frame, border, source, block, 1, drawing, vanishedMark);
         }
@@ -112,7 +114,8 @@ internal sealed partial class DocxReader
             token.ThrowIfCancellationRequested();
             var properties = paragraph.Element(w + "pPr");
             if (properties?.Element(w + "framePr") is not { } frame ||
-                BlocksLegacyFrameForParagraphBorder(properties) || !HasOnlyParagraphText(paragraph, token, allowTabs: false) ||
+                HasPaintedOrUnknownFrameBorder(properties.Element(w + "pBdr")) ||
+                !HasOnlyParagraphText(paragraph, token, allowTabs: false) ||
                 frame.HasElements || frame.Value.Length != 0 ||
                 frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
                     (attribute.Name.Namespace != w || attribute.Name.LocalName is not ("vAnchor" or "hAnchor" or "x" or "y" or "wrap" or "hSpace"))) ||
@@ -250,10 +253,9 @@ internal sealed partial class DocxReader
             attribute.Name != w + "hAnchor" && attribute.Name != w + "hSpace";
     }
 
-    private static bool BlocksLegacyFrameForParagraphBorder(XElement properties)
+    private static bool HasPaintedOrUnknownFrameBorder(XElement? borders)
     {
         XNamespace w = WordprocessingNamespace;
-        var borders = properties.Element(w + "pBdr");
         return borders is not null &&
             (!borders.HasElements || borders.Elements().Any(edge => edge.Name.Namespace != w ||
                 edge.Name.LocalName is not ("top" or "bottom" or "left" or "right" or "between" or "bar") ||
@@ -267,7 +269,8 @@ internal sealed partial class DocxReader
         if (!header && paragraph.Parent?.Name != w + "ftr") return null;
         var properties = paragraph.Element(w + "pPr");
         if (properties?.Element(w + "framePr") is not { } frame ||
-            BlocksLegacyFrameForParagraphBorder(properties) || properties.Element(w + "pPrChange") is not null ||
+            HasPaintedOrUnknownFrameBorder(properties.Element(w + "pBdr")) ||
+            properties.Element(w + "pPrChange") is not null ||
             frame.HasElements || frame.Value.Length != 0 ||
             frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
                 (attribute.Name.Namespace != w || attribute.Name.LocalName is not
