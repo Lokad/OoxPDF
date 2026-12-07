@@ -417,6 +417,7 @@
     "PptxOutlineAndOpaqueTextPublishOnlyTheUsedFont"
   ],
   "pptx-indexed-cache-ownership": [
+    "=PptxChartCacheExtensionsDoNotReplacePlottedData",
     "PptxSceneBuilderBuildsResolvedNodeLists",
     "PptxScenePreservesChartNumericPointIndicesAndBlanks",
     "PptxSceneMarksFallbackChartPointIndices",

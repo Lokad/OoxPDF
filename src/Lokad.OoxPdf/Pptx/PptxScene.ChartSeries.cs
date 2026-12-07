@@ -30,7 +30,15 @@ internal sealed partial class PptxSceneBuilder
             (double? explosion, string explosionValue) = ReadChartElementDoubleWithValue(seriesElement, "explosion");
             XElement? shapeProperties = seriesElement.Element(ChartNamespace + "spPr");
             XElement? xValues = seriesElement.Element(ChartNamespace + "xVal");
-            PptxSceneChartMarker seriesMarker = ReadChartMarker(seriesElement, theme, colorMap, plotKind, seriesIndex);
+            XElement? valueCache = ReadChartSeriesCache(seriesElement.Element(ChartNamespace + "val"));
+            XElement? categoryCache = ReadChartSeriesCache(seriesElement.Element(ChartNamespace + "cat"));
+            XElement? xCache = ReadChartSeriesCache(xValues);
+            XElement? yCache = ReadChartSeriesCache(seriesElement.Element(ChartNamespace + "yVal"));
+            XElement? bubbleCache = ReadChartSeriesCache(seriesElement.Element(ChartNamespace + "bubbleSize"));
+            int? xPointCount = ReadChartCachePointCount(xCache);
+            int? yPointCount = ReadChartCachePointCount(yCache);
+            int scatterPointCount = Math.Max(xPointCount ?? 0, yPointCount ?? 0);
+            PptxSceneChartMarker seriesMarker = ReadChartMarker(seriesElement, theme, colorMap, plotKind, seriesIndex, scatterPointCount);
             series.Add(new PptxSceneChartSeries(
                 index,
                 indexValue,
@@ -38,21 +46,21 @@ internal sealed partial class PptxSceneBuilder
                 source.OrderValue,
                 ReadChartSeriesName(seriesElement),
                 ReadChartSeriesFormulas(seriesElement),
-                ReadChartSeriesNumberPoints(seriesElement, "val"),
-                ReadChartSeriesPointCount(seriesElement, "val"),
-                ReadChartSeriesNumberFormatCode(seriesElement, "val"),
-                ReadChartSeriesStringPoints(seriesElement, "cat"),
-                ReadChartSeriesPointCount(seriesElement, "cat"),
-                ReadChartSeriesStringLevels(seriesElement, "cat"),
-                ReadChartSeriesNumberPoints(seriesElement, "xVal"),
-                ReadChartSeriesPointCount(seriesElement, "xVal"),
-                ReadChartSeriesNumberFormatCode(seriesElement, "xVal"),
-                ReadChartSeriesNumberPoints(seriesElement, "yVal"),
-                ReadChartSeriesPointCount(seriesElement, "yVal"),
-                ReadChartSeriesNumberFormatCode(seriesElement, "yVal"),
-                ReadChartSeriesNumberPoints(seriesElement, "bubbleSize"),
-                ReadChartSeriesPointCount(seriesElement, "bubbleSize"),
-                ReadChartSeriesNumberFormatCode(seriesElement, "bubbleSize"),
+                ReadChartNumberPoints(EnumerateChartCachePoints(valueCache), false),
+                ReadChartCachePointCount(valueCache),
+                ReadChartCacheFormatCode(valueCache),
+                ReadChartStringPoints(EnumerateChartCachePoints(categoryCache), false),
+                ReadChartCachePointCount(categoryCache),
+                ReadChartSeriesStringLevels(categoryCache),
+                ReadChartNumberPoints(EnumerateChartCachePoints(xCache), false),
+                xPointCount,
+                ReadChartCacheFormatCode(xCache),
+                ReadChartNumberPoints(EnumerateChartCachePoints(yCache), false),
+                yPointCount,
+                ReadChartCacheFormatCode(yCache),
+                ReadChartNumberPoints(EnumerateChartCachePoints(bubbleCache), false),
+                ReadChartCachePointCount(bubbleCache),
+                ReadChartCacheFormatCode(bubbleCache),
                 ReadChartFill(shapeProperties, theme, colorMap),
                 ReadChartPatternFill(shapeProperties, theme, colorMap),
                 ReadChartLine(shapeProperties, theme, colorMap),
@@ -107,17 +115,15 @@ internal sealed partial class PptxSceneBuilder
         return ReadPatternFill(patternFill, preset, theme, colorMap);
     }
 
-    private static PptxSceneChartMarker ReadChartMarker(XElement series, PptxTheme theme, PptxColorMap colorMap, PptxSceneChartPlotKind plotKind, int seriesIndex)
+    private static PptxSceneChartMarker ReadChartMarker(XElement owner, PptxTheme theme, PptxColorMap colorMap,
+        PptxSceneChartPlotKind plotKind, int seriesIndex, int scatterPointCount = 0)
     {
-        XElement? marker = series.Element(ChartNamespace + "marker");
+        XElement? marker = owner.Element(ChartNamespace + "marker");
         XElement? symbolElement = marker?.Element(ChartNamespace + "symbol");
         XElement? shapeProperties = marker?.Element(ChartNamespace + "spPr");
         string symbol = ReadOptionalChartValueAttribute(symbolElement) ??
             PptxChartMarkerMetricRules.ResolveDefaultSymbol(plotKind, seriesIndex);
         string? sizeValue = ReadOptionalChartValueAttribute(marker?.Element(ChartNamespace + "size"));
-        int scatterPointCount = plotKind == PptxSceneChartPlotKind.Scatter
-            ? Math.Max(ReadChartSeriesPointCount(series, "xVal") ?? 0, ReadChartSeriesPointCount(series, "yVal") ?? 0)
-            : 0;
         double size = PptxChartMarkerMetricRules.ResolveSize(
             sizeValue,
             plotKind,
@@ -330,11 +336,44 @@ internal sealed partial class PptxSceneBuilder
         return runs;
     }
 
-    private static IReadOnlyList<PptxSceneChartNumberPoint> ReadChartSeriesNumberPoints(XElement series, string elementName)
+    private static XElement? ReadChartSeriesCache(XElement? source)
     {
-        return ReadChartNumberPoints(series
-            .Elements(ChartNamespace + elementName)
-            .Descendants(ChartNamespace + "pt"), false);
+        foreach (XElement child in source?.Elements() ?? [])
+        {
+            if (child.Name.Namespace != ChartNamespace)
+            {
+                continue;
+            }
+
+            // Metadata inside a chart extension has no ownership of series data.
+            XElement? cache = child.Name.LocalName switch
+            {
+                "numLit" or "strLit" => child,
+                "numRef" => child.Element(ChartNamespace + "numCache"),
+                "strRef" => child.Element(ChartNamespace + "strCache"),
+                "multiLvlStrRef" => child.Element(ChartNamespace + "multiLvlStrCache"),
+                _ => null
+            };
+            if (cache is not null)
+            {
+                return cache;
+            }
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<XElement> EnumerateChartCachePoints(XElement? cache)
+    {
+        if (cache is null)
+        {
+            return [];
+        }
+
+        XName point = ChartNamespace + "pt";
+        return cache.Name == ChartNamespace + "multiLvlStrCache"
+            ? cache.Elements(ChartNamespace + "lvl").Elements(point)
+            : cache.Elements(point);
     }
 
     internal static IReadOnlyList<PptxSceneChartNumberPoint> ReadChartNumberPoints(IEnumerable<XElement> sourcePoints, bool requireNonNegativeIndex)
@@ -357,46 +396,15 @@ internal sealed partial class PptxSceneBuilder
         return points;
     }
 
-    private static int? ReadChartSeriesPointCount(XElement series, string elementName)
-    {
-        XElement? cache = series
-            .Elements(ChartNamespace + elementName)
-            .Descendants()
-            .FirstOrDefault(child => child.Name.Namespace == ChartNamespace &&
-                (child.Name.LocalName == "numLit" ||
-                 child.Name.LocalName == "numCache" ||
-                 child.Name.LocalName == "strLit" ||
-                 child.Name.LocalName == "strCache" ||
-                 child.Name.LocalName == "multiLvlStrCache"));
-        return ReadChartCachePointCount(cache);
-    }
+    private static string? ReadChartCacheFormatCode(XElement? cache) =>
+        (string?)cache?.Element(ChartNamespace + "formatCode");
 
-    private static string? ReadChartSeriesNumberFormatCode(XElement series, string elementName)
+    private static IReadOnlyList<IReadOnlyList<PptxSceneChartStringPoint>> ReadChartSeriesStringLevels(XElement? cache)
     {
-        XElement? cache = series
-            .Elements(ChartNamespace + elementName)
-            .Descendants()
-            .FirstOrDefault(child => child.Name.Namespace == ChartNamespace &&
-                (child.Name.LocalName == "numLit" ||
-                 child.Name.LocalName == "numCache"));
-        return (string?)cache?.Element(ChartNamespace + "formatCode");
-    }
-
-    private static IReadOnlyList<PptxSceneChartStringPoint> ReadChartSeriesStringPoints(XElement series, string elementName)
-    {
-        return ReadChartStringPoints(series
-            .Elements(ChartNamespace + elementName)
-            .Descendants(ChartNamespace + "pt"), false);
-    }
-
-    private static IReadOnlyList<IReadOnlyList<PptxSceneChartStringPoint>> ReadChartSeriesStringLevels(XElement series, string elementName)
-    {
-        return series
-            .Elements(ChartNamespace + elementName)
-            .Descendants(ChartNamespace + "lvl")
+        return cache?.Elements(ChartNamespace + "lvl")
             .Select(level => ReadChartStringPoints(level.Elements(ChartNamespace + "pt"), false))
             .Where(points => points.Count != 0)
-            .ToArray();
+            .ToArray() ?? [];
     }
 
     internal static IReadOnlyList<PptxSceneChartStringPoint> ReadChartStringPoints(IEnumerable<XElement> sourcePoints, bool requireNonNegativeIndex)

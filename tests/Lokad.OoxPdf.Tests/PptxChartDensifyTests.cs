@@ -182,6 +182,54 @@ internal static class PptxChartDensifyTests
         }
     }
 
+    public static void PptxChartCacheExtensionsDoNotReplacePlottedData()
+    {
+        const string chartPart = "ppt/charts/chart1.xml";
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        XNamespace foreign = "urn:ooxpdf:test:chart-cache-metadata";
+        var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("ComposedAxes/solo-column.pptx"),
+            "80F4F775538D8FDC18BFCCAF61E29359BA35A94F376C15662B3D2E7575DEE17D");
+        var fontResolver = new PortableRenderingTests.PinnedResolver();
+        PdfPage control = Render((_, _) => { });
+        var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(control, usePageCoordinates: false,
+            fontResourceFilter: name => name.StartsWith("CCA", StringComparison.Ordinal));
+        TestAssert.Equal("W1W2W3W4W5W6W7W8", string.Concat(shows.Select(show => show.Text)));
+
+        PdfPage numericExtension = Render((numbers, _) => AppendExtension(numbers, "900"));
+        PdfPage categoryExtension = Render((_, categories) => AppendExtension(categories, "Copied category"));
+        TestAssert.True(control.Content == numericExtension.Content, "Only the owned numeric cache point may change a bar.");
+        TestAssert.True(control.Content == categoryExtension.Content, "Only the owned category cache point may change a label.");
+
+        PdfPage authoredNumber = Render((numbers, _) => numbers.Elements(c + "pt").First().Element(c + "v")!.Value = "900");
+        PdfPage authoredCategory = Render((_, categories) =>
+            categories.Elements(c + "pt").First().Element(c + "v")!.Value = "Copied category");
+        TestAssert.True(control.Content != authoredNumber.Content, "A genuine numeric cache change must alter the plotted values.");
+        TestAssert.True(control.Content != authoredCategory.Content, "A genuine category cache change must alter label paint.");
+
+        void AppendExtension(XElement cache, string text)
+        {
+            var point = new XElement(cache.Elements(c + "pt").First());
+            point.Element(c + "v")!.Value = text;
+            cache.Add(new XElement(c + "extLst", new XElement(c + "ext",
+                new XAttribute("uri", foreign.NamespaceName),
+                new XElement(foreign + "metadata", point))));
+        }
+
+        PdfPage Render(Action<XElement, XElement> edit)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            PptxInheritanceFixture.Edit(parts, chartPart, chart =>
+            {
+                XElement series = chart.Descendants(c + "ser").Single();
+                XElement numbers = series.Element(c + "val")!.Element(c + "numRef")!.Element(c + "numCache")!;
+                XElement categories = series.Element(c + "cat")!.Element(c + "strRef")!.Element(c + "strCache")!;
+                edit(numbers, categories);
+            });
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, fontResolver);
+        }
+    }
+
     public static void RadarBuildKeepsEmptySeriesPositionsWithoutDensifying()
     {
         Type vectorType = NumberVectorType();

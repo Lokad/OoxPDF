@@ -1155,6 +1155,11 @@ internal static partial class PptxChartLegendsTests
                     <c:pt idx="1"><c:v></c:v></c:pt>
                     <c:pt idx="2"><c:v>Q3</c:v></c:pt>
                   </c:lvl>
+                  <c:extLst><c:ext uri="urn:ooxpdf:test:chart-cache-metadata">
+                    <e:metadata xmlns:e="urn:ooxpdf:test:chart-cache-metadata">
+                      <c:lvl><c:pt idx="1"><c:v>Extra category</c:v></c:pt></c:lvl>
+                    </e:metadata>
+                  </c:ext></c:extLst>
                 </c:multiLvlStrCache></c:multiLvlStrRef></c:cat>
                 <c:val><c:numLit><c:pt idx="0"><c:v>2</c:v></c:pt></c:numLit></c:val>
               </c:ser></c:lineChart></c:plotArea></c:chart>
