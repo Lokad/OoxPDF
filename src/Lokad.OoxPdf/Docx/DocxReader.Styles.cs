@@ -338,6 +338,7 @@ internal sealed partial class DocxReader
             (string?)wordWrap?.Attribute(WordprocessingNamespace + "val"))
         {
             RightToLeft = ReadOnOff(properties?.Element(WordprocessingNamespace + "bidi")),
+            BorderDeclarations = properties?.Element(WordprocessingNamespace + "pBdr") is null ? 0 : 1,
             NumberingId = OoxXml.NormalizeDecimalId((string?)numbering?.Element(WordprocessingNamespace + "numId")?.Attribute(WordprocessingNamespace + "val")),
             // Paragraph styles select their associated abstract level through
             // pStyle. A style's own ilvl is not a direct paragraph override.
@@ -692,6 +693,7 @@ internal sealed partial class DocxReader
         public string? NumberingId { get; init; }
         public int? NumberingLevel { get; init; }
         public DocxParagraphShading? Shading { get; init; }
+        public int BorderDeclarations { get; init; }
         public static DocxResolvedParagraphProperties Empty { get; } = new(null, null, null, null, null, DocxParagraphSpacing.Empty, DocxParagraphKeepRules.Empty, DocxParagraphIndent.Empty, [], null, null, null, null, null, null);
 
         public DocxResolvedParagraphProperties Merge(DocxResolvedParagraphProperties other)
@@ -715,6 +717,7 @@ internal sealed partial class DocxReader
                 other.WordWrapValue ?? WordWrapValue)
             {
                 Shading = other.Shading ?? Shading,
+                BorderDeclarations = BorderDeclarations + other.BorderDeclarations,
                 RightToLeft = other.RightToLeft ?? RightToLeft,
                 NumberingId = other.NumberingId ?? NumberingId,
                 NumberingLevel = other.NumberingLevel ?? NumberingLevel

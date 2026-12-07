@@ -24,6 +24,8 @@ internal sealed record DocxParagraph(
     DocxListLabel? ListLabel)
 {
     public DocxParagraphShading? Shading { get; init; }
+    public bool HasParagraphBorders { get; init; }
+    public DocxParagraphBottomBorder? BottomBorder { get; init; }
     public DocxParagraphIndent Indent { get; init; } = DocxParagraphIndent.Empty;
     public DocxParagraphIndent DirectIndent { get; init; } = DocxParagraphIndent.Empty;
     public IReadOnlyList<DocxTabStop> TabStops { get; init; } = [];
@@ -166,6 +168,8 @@ internal sealed record DocxEffectiveParagraphProperties(
     string? WordWrapValue,
     DocxParagraphStyleResolution StyleResolution,
     DocxParagraphShading? Shading = null);
+
+internal sealed record DocxParagraphBottomBorder(DocxTableCellBorder Edge, double SpacePoints);
 
 internal readonly record struct DocxParagraphShading(string? FillHex, string? Value, string? ColorHex)
 {

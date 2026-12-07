@@ -1174,14 +1174,15 @@ internal sealed partial class DocxReader
             .Where(border => border.Name.Namespace == WordprocessingNamespace &&
                 (!hasStart || border.Name.LocalName != "left") &&
                 (!hasEnd || border.Name.LocalName != "right"))
-            .Select(border => new DocxTableCellBorder(
-                border.Name.LocalName,
-                (string?)border.Attribute(WordprocessingNamespace + "val"),
-                ReadUnadjustedThemeColor(border, themeColors, "themeColor", "themeTint", "themeShade") ??
-                    (string?)border.Attribute(WordprocessingNamespace + "color"),
-                (string?)border.Attribute(WordprocessingNamespace + "sz")))
+            .Select(border => ReadBorderElement(border, themeColors))
             .ToArray();
     }
+
+    private static DocxTableCellBorder ReadBorderElement(XElement border, IReadOnlyDictionary<string, string>? themeColors) =>
+        new(border.Name.LocalName, (string?)border.Attribute(WordprocessingNamespace + "val"),
+            ReadUnadjustedThemeColor(border, themeColors, "themeColor", "themeTint", "themeShade") ??
+                (string?)border.Attribute(WordprocessingNamespace + "color"),
+            (string?)border.Attribute(WordprocessingNamespace + "sz"));
 
     private static IReadOnlyList<DocxTableCellBorder> ResolveTableCellBorders(
         IReadOnlyList<DocxTableCellBorder> directBorders,

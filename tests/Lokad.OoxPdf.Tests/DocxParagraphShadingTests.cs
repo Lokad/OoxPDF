@@ -14,6 +14,87 @@ internal static partial class DocxParagraphShadingTests
     private static string Cases => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
         "..", "..", "..", "Cases", "ParagraphShading"));
 
+    public static void DocxIsolatedParagraphBottomBorderPaintsAndReservesSpace()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            PdfPage baseline = Render(mode).Single();
+            foreach (var (kind, size, visibleWidth) in new[] { ("single", 6, .72d), ("thick", 12, 1.44d) })
+            {
+                PdfPage page = Render(mode, kind, size).Single();
+                var border = ReadRectangles(page.Content).Single(rect => rect.Color == "1E2761");
+                TestAssert.True(Math.Abs(border.Height - visibleWidth) < .001d && border.Width > 400d,
+                    "A centered line still owns a full paragraph-width rule at the authored thickness.");
+
+                var source = Lines(baseline);
+                var painted = Lines(page);
+                TestAssert.Equal(source["Owner · line"], painted["Owner · line"]);
+                double moved = source["Following line"].Y - painted["Following line"].Y;
+                TestAssert.True(Math.Abs(moved - 6d - size / 8d) < .001d,
+                    "The border and its gap add to the slot independently of collapsed 8pt after and 14pt before spacing.");
+                TestAssert.True(border.Y + border.Height <= painted["Owner · line"].Y - 6d &&
+                    border.Y > painted["Following line"].Y, "The complete rule fits between owner and successor paint.");
+            }
+
+            foreach (var (kind, adjacent, between) in new[]
+                { ("nil", false, false), ("single", true, false), ("single", false, true), ("wave", false, false) })
+                TestAssert.Equal(baseline.Content, Render(mode, kind, adjacent: adjacent, between: between).Single().Content);
+
+            var plainShort = Render(mode, shortPage: true);
+            var borderedShort = Render(mode, "single", shortPage: true);
+            TestAssert.True(Lines(plainShort[0]).ContainsKey("Owner · line") &&
+                !Lines(borderedShort[0]).ContainsKey("Owner · line") &&
+                Lines(borderedShort[1]).ContainsKey("Owner · line"),
+                $"When only the unbordered line fits, the border and its owner advance together. Plain page one: {string.Join(", ", Lines(plainShort[0]))}. Bordered page one: {string.Join(", ", Lines(borderedShort[0]))}.");
+            TestAssert.True(!ReadRectangles(borderedShort[0].Content).Any(rect => rect.Color == "1E2761") &&
+                ReadRectangles(borderedShort[1].Content).Single(rect => rect.Color == "1E2761").Y >= 18d,
+                "The admitted rule paints inside the next body frame.");
+        }
+
+        static Dictionary<string, (double X, double Y)> Lines(PdfPage page) =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false)
+                .Where(show => show.Text.Length != 0).GroupBy(show => show.Y)
+                .ToDictionary(group => string.Concat(group.Select(show => show.Text)).TrimEnd(),
+                    group => (group.First().X, group.Key));
+
+        static PdfPage[] Render(OoxPdfDocxMarkupMode mode, string? kind = null, int size = 6,
+            bool adjacent = false, bool between = false, bool shortPage = false)
+        {
+            var document = DocxInlineCompositionTests.ReadMutation("ParagraphShading/flow", mode, false, false, (xml, w, _) =>
+            {
+                XElement body = xml.Root!.Element(w + "body")!;
+                XElement section = body.Element(w + "sectPr")!;
+                foreach (var child in body.Elements().Where(child => child != section).ToArray()) child.Remove();
+                if (shortPage)
+                {
+                    section.Element(w + "pgSz")!.SetAttributeValue(w + "h", 1700);
+                    var margins = section.Element(w + "pgMar")!;
+                    margins.SetAttributeValue(w + "top", 360);
+                    margins.SetAttributeValue(w + "bottom", 360);
+                    foreach (string text in new[] { "Earlier line one", "Earlier line two" })
+                        section.AddBeforeSelf(new XElement(w + "p", new XElement(w + "pPr",
+                            new XElement(w + "spacing", new XAttribute(w + "after", 0))),
+                            new XElement(w + "r", new XElement(w + "t", text))));
+                }
+                XElement Edge(string name) => new(w + name, new XAttribute(w + "val", kind!),
+                    new XAttribute(w + "color", "1E2761"), new XAttribute(w + "sz", size), new XAttribute(w + "space", 6));
+                XElement? Border(bool admit) => kind is null || !admit ? null :
+                    new XElement(w + "pBdr", Edge("bottom"), between ? Edge("between") : null);
+                section.AddBeforeSelf(new XElement(w + "p",
+                    new XElement(w + "pPr", Border(true), new XElement(w + "spacing", new XAttribute(w + "after", 160)),
+                        new XElement(w + "jc", new XAttribute(w + "val", "center"))),
+                    new XElement(w + "r", new XElement(w + "t", "Owner · line"))));
+                section.AddBeforeSelf(new XElement(w + "p",
+                    new XElement(w + "pPr", Border(adjacent), new XElement(w + "spacing", new XAttribute(w + "before", 280))),
+                    new XElement(w + "r", new XElement(w + "t", "Following line"))));
+            });
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+        }
+    }
+
     public static void DocxParagraphShadingRetainsDirectAndInheritedStyleValues()
     {
         var document = DocxTests.ReadDocx(Path.Combine(Cases, "flow.docx"), OoxPdfDocxMarkupMode.Final);

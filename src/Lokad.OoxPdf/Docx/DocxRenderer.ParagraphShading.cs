@@ -27,6 +27,14 @@ internal sealed partial class DocxRenderer
         foreach (DocxLayoutItem item in items)
         {
             token.ThrowIfCancellationRequested();
+            if (item is DocxTextLineLayout { ParagraphBottomBorderFrame: { } edge, SourceParagraph.BottomBorder: { } border } text)
+            {
+                var color = ReadColor(border.Edge.Color);
+                graphics.SetFillRgb(color.Red, color.Green, color.Blue);
+                RenderTableBorderStrip(graphics, border.Edge, text.X + edge.OffsetX + ResolveTextEmissionXOffset(markupContext),
+                    text.BaselineY + edge.BaselineInset - edge.Height - ResolveTextEmissionBaselineOffset(markupContext),
+                    edge.Width, edge.Height, DocxTableBorderOrientation.Horizontal);
+            }
             if (item.ParagraphShadingFrame is not { } frame || ParagraphPaintSource(item)?.Shading is not { } shading)
                 continue;
             var (x, baseline) = item switch

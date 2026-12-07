@@ -3682,7 +3682,34 @@ internal sealed partial class DocxLayoutEngine
                         tailAdvance = scalesExactBodyAdvance ? lineHeight : nextHeight;
                     }
                     double admissionAdvance = lineAdvance + tailAdvance;
+                    var bottomBorder = ResolveBodyParagraphBottomBorder();
+                    double borderAdvance = bottomBorder is null ? 0d :
+                        bottomBorder.SpacePoints + DocxTableBorderGeometry.ResolveNominalWidth(bottomBorder.Edge);
+                    if (bottomBorder is not null && !FitsLineAdvance(extraAbove + lineAdvance + extraBelow + borderAdvance,
+                        page.Height - page.MarginTop - ResolveCurrentStaticClearances().Header - CurrentParagraphFrameBottom()))
+                    {
+                        bottomBorder = null;
+                        borderAdvance = 0d;
+                    }
                     double admissionAfter = lineIndex == lines.Length - 1 || reserveTail ? spacingProfile.ParagraphAfterSpacing : 0d;
+
+                    DocxParagraphBottomBorder? ResolveBodyParagraphBottomBorder()
+                    {
+                        // Adjoining declarations can form a shared border, including
+                        // declarations supplied by paragraph styles. This path owns
+                        // only an isolated terminal edge in an ordinary body slot.
+                        if (paragraph.BottomBorder is not { } border || lines.Length != 1 ||
+                            paragraphSpacingScale != 1d || page.ColumnFrames.Count != 1 ||
+                            ResolveBodyWrapBands() is not null || paragraph.DrawingOwners.Count != 0 || drawingPositions.Count != 0 ||
+                            keepRules.KeepLines == true || elementIndex <= keepChainEndIndex || hasNormalNotes ||
+                            !DocxPlainBodyFrame.HasPlainTextContent(paragraph, requireSimpleScript: false) ||
+                            paragraph.InlineReferences.Count != 0 || paragraph.Shading is not null || paragraph.PropertyRevision is not null ||
+                            string.IsNullOrWhiteSpace(line.Text) || lineProfile.Source != DocxLineHeightSource.BodySingleLineAuto ||
+                            elementIndex > 0 && document.BodyElements[elementIndex - 1] is DocxParagraphElement { Paragraph.HasParagraphBorders: true } ||
+                            elementIndex + 1 < document.BodyElements.Count &&
+                            document.BodyElements[elementIndex + 1] is DocxParagraphElement { Paragraph.HasParagraphBorders: true }) return null;
+                        return border;
+                    }
                     bool ownWrapLine = lineIndex == 0 && lines.Length == 1 && canResumeText &&
                         paragraph is { ListLabel: null, InlineReferences.Count: 0, FieldReferences.Count: 0 } &&
                         paragraphWraps?.ContainsKey(elementIndex) == true;
@@ -3700,8 +3727,8 @@ internal sealed partial class DocxLayoutEngine
                     // Reserve the widow tail for physical admission, and let each
                     // line clear the band using its own measured slot.
                     var widowWrapBands = reserveTail ? ResolveBodyWrapBands()?.Vertical : null;
-                    double occupiedLineHeight = extraAbove + extraBelow + lineAdvance;
-                    double admissionHeight = extraAbove + extraBelow + admissionAdvance;
+                    double occupiedLineHeight = extraAbove + extraBelow + lineAdvance + borderAdvance;
+                    double admissionHeight = extraAbove + extraBelow + admissionAdvance + borderAdvance;
                     double wrapStart = Math.Min(cursorY - firstLeading, sideRetryTop);
                     double candidateTop = ResolveBodyWrapCursor(wrapStart,
                         widowWrapBands is null ? admissionHeight : occupiedLineHeight);
@@ -3787,7 +3814,7 @@ internal sealed partial class DocxLayoutEngine
                     {
                         AdvanceForOverflowingItem(admissionHeight, elementIndex, () => CurrentParagraphFrameBottom(admissionAfter));
                         TryBalanceStreamedColumnSuffix(elementIndex, lineIndex, lines);
-                        if (sideBands is not null || canResumeText && ResolveBodyWrapBands()?.Side is not null ||
+                        if (bottomBorder is not null || sideBands is not null || canResumeText && ResolveBodyWrapBands()?.Side is not null ||
                             NeedsRewrap(lineIndex, FullFrame()))
                         {
                             // The rejected line consumed no source. Measure it in
@@ -3819,7 +3846,7 @@ internal sealed partial class DocxLayoutEngine
 
                     bool CanFitWithoutTrailingAutoLeading()
                     {
-                        if (!lastLine || line.Spans.Count == 0 || reserveTail || midLinePlan is not null || inlineMath is not null ||
+                        if (bottomBorder is not null || !lastLine || line.Spans.Count == 0 || reserveTail || midLinePlan is not null || inlineMath is not null ||
                             paragraphSpacingScale != 1d || ResolveBodyWrapBands() is not null || drawingPositions.Count != 0 ||
                             currentPageFootnoteReserveHeight != 0d ||
                             lineProfile is not { Source: DocxLineHeightSource.BodySingleLineAuto, EffectiveLineSpacingFactor: double factor } ||
@@ -4015,6 +4042,10 @@ internal sealed partial class DocxLayoutEngine
                     {
                         FrameOriginOffsetX = lineFrame.X - lineShape.X,
                         WrapGapOffsetsX = followingFragments.Count == 0 ? [] : lineFrame.MeasureGapOffsets(lineShape.X),
+                        ParagraphBottomBorderFrame = bottomBorder is null ? null : CreateParagraphPaintFrame(
+                            paragraph, lineFrame.X, lineFrame.Width, lineShape.X,
+                            baselineOffset - lineAdvance - extraBelow - bottomBorder.SpacePoints,
+                            DocxTableBorderGeometry.ResolveVisibleWidth(bottomBorder.Edge), 1d),
                         DrawingTextPositions = PlaceDrawingTextPositions(drawingPositions, ref nextDrawingPosition,
                             lineIndex + 1 < lines.Length ? lines[lineIndex + 1].SourceTextStart : int.MaxValue,
                             lineShape.X, lineShape.Width, baselineOffset, emissionSegments, cancellationToken),
@@ -4105,7 +4136,7 @@ internal sealed partial class DocxLayoutEngine
                     firstLine = false;
                     sideSlotHeight = 0d;
                     sideRetryTop = double.PositiveInfinity;
-                    cursorY -= lineAdvance + extraBelow;
+                    cursorY -= lineAdvance + extraBelow + borderAdvance;
                 }
 
                 // RV06: break-adjacent spacing rows (Word 16.0 spill-matrix and

@@ -19189,6 +19189,7 @@
     "PortableRenderingPptxPreservesCompositeChartAndText"
   ],
   "docx-minimum-background": [
+    "DocxIsolatedParagraphBottomBorderPaintsAndReservesSpace",
     "DocxMinimumBodyLineLeading",
     "DocxMinimumBodyFlowCancellationStopsMinimumPlacement",
     "DocxParagraphShadingSpacingFollowsPlacedContainerBoundaries",

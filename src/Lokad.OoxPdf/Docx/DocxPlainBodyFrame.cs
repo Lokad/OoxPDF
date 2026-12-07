@@ -190,14 +190,16 @@ internal static class DocxPlainBodyFrame
 
     // Navigation and comment ranges do not change the text frame. Their run
     // formatting is checked below; annotation painting owns its actual geometry.
-    internal static bool HasPlainTextContent(DocxParagraph p) =>
-        p.FieldReferences.Count == 0 && HasPlainTextProperties(p);
+    internal static bool HasPlainTextContent(DocxParagraph p) => HasPlainTextContent(p, requireSimpleScript: true);
 
-    private static bool HasPlainTextProperties(DocxParagraph p, bool allowImages = false) =>
+    internal static bool HasPlainTextContent(DocxParagraph p, bool requireSimpleScript) =>
+        p.FieldReferences.Count == 0 && HasPlainTextProperties(p, requireSimpleScript: requireSimpleScript);
+
+    private static bool HasPlainTextProperties(DocxParagraph p, bool allowImages = false, bool requireSimpleScript = true) =>
         (allowImages || p.Images.Count == 0) && p.InlineTextBoxes.Count == 0 && p.Equations.Count == 0 &&
         DocxInlineContent.HasOnlyNonRenderingRevisionMetadata(p, p.Revisions) &&
         !DocxInlineContent.HasContentRevisionRanges(p) && !p.HasDeletedParagraphMark && p.DeletedText.Length == 0 &&
         p.ListLabel is null &&
         p.Runs.All(r => r.Revision is null && r.Revisions.Count == 0 &&
-            DocxScriptClassifier.IsSimpleLineText(r.Text));
+            (!requireSimpleScript || DocxScriptClassifier.IsSimpleLineText(r.Text)));
 }

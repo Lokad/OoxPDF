@@ -475,6 +475,10 @@ internal sealed partial class DocxReader
             listLabel)
         {
             Shading = resolvedParagraph.Shading,
+            HasParagraphBorders = resolvedParagraph.BorderDeclarations != 0,
+            BottomBorder = !isContinuationFragment && !continuesAfterBreak &&
+                resolvedParagraph.BorderDeclarations == 1 && paragraph.Parent?.Name == WordprocessingNamespace + "body"
+                ? ReadIsolatedParagraphBottomBorder(paragraphProperties, styles.RunThemeColors) : null,
             Indent = resolvedParagraph.Indent,
             DirectIndent = directParagraph.Indent,
             TabStops = resolvedParagraph.TabStops,
@@ -2723,6 +2727,30 @@ internal sealed partial class DocxReader
     private static string? FirstNonEmpty(params string?[] values)
     {
         return values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+    }
+
+    private static DocxParagraphBottomBorder? ReadIsolatedParagraphBottomBorder(XElement? properties,
+        IReadOnlyDictionary<string, string>? themeColors)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (properties?.Element(w + "framePr") is not null ||
+            properties?.Element(w + "pBdr") is not { } borders ||
+            borders.Element(w + "bottom") is not { } bottom || borders.Elements().Any(child => child != bottom) ||
+            bottom.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
+                (attribute.Name.Namespace != w || attribute.Name.LocalName is not ("val" or "color" or "sz" or "space" or "themeColor"))))
+            return null;
+
+        var edge = ReadBorderElement(bottom, themeColors);
+        if (edge.Value is not ("single" or "thick") ||
+            edge.Color is not (null or "auto") && !RgbColor.TryParse(edge.Color, out _) ||
+            !int.TryParse(edge.SizeValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int eighths) || eighths is < 2 or > 96)
+            return null;
+        string? rawSpace = (string?)bottom.Attribute(w + "space");
+        int space = 0;
+        if (rawSpace is not null &&
+            (!int.TryParse(rawSpace, NumberStyles.Integer, CultureInfo.InvariantCulture, out space) || space is < 0 or > 31))
+            return null;
+        return new(edge, space);
     }
 
     private static string ReadRunText(XElement run)
