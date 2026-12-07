@@ -364,6 +364,11 @@ internal static class DocxSourceXml
         (element.Parent?.Name == WordprocessingNamespace + "r" || element.Parent?.Name == MathNamespace + "r") &&
         IsEmptyRunControl(element);
 
+    public static bool IsLastRenderedPageBreakHintRun(XElement element) =>
+        element.Name == WordprocessingNamespace + "r" && element.HasElements &&
+        element.Attributes().All(attribute => attribute.IsNamespaceDeclaration) &&
+        element.Elements().All(IsLastRenderedPageBreakHint) && string.IsNullOrWhiteSpace(element.Value);
+
     public static bool IsBookmarkMarker(XElement element) =>
         element.Name.Namespace == WordprocessingNamespace &&
         element.Name.LocalName is "bookmarkStart" or "bookmarkEnd" &&

@@ -174,14 +174,15 @@ internal sealed partial class DocxReader
                             if (string.Equals(part.BreakValue, "column", StringComparison.OrdinalIgnoreCase))
                             {
                                 var columnBreak = DocxBodyElementFactory.CreateManualBreak(DocxBreakSourceKind.RunBreak, "column", null);
-                                // An ordinary unformatted marker at the very start of the source paragraph
-                                // leaves an empty line behind. Preserve its style without changing the
-                                // legacy placement of breaks outside a measured continuous band.
+                                // The opening unformatted break leaves an empty line in the outgoing
+                                // column. Saved page-break hints have no payload, as in the splitter.
                                 if (i == 0 && inheritedRevision is null && sourceNumbering is null &&
-                                    element.Elements().FirstOrDefault(child => child != paragraphProperties) is { } firstRun &&
+                                    element.Elements().FirstOrDefault(child => child != paragraphProperties &&
+                                        !DocxSourceXml.IsLastRenderedPageBreakHintRun(child)) is { } firstRun &&
                                     firstRun.Name == WordprocessingNamespace + "r" &&
                                     firstRun.Element(WordprocessingNamespace + "br") is { } marker &&
-                                    firstRun.Elements().Take(2).Count() == 1 && VisibleColumnBreak(marker))
+                                    firstRun.Elements().Where(child => !DocxSourceXml.IsLastRenderedPageBreakHint(child))
+                                        .Take(2).Count() == 1 && VisibleColumnBreak(marker))
                                 {
                                     var empty = new XElement(WordprocessingNamespace + "p", paragraphProperties is null ? null : new XElement(paragraphProperties));
                                     columnBreak = columnBreak with { OutgoingEmptyLine = ReadParagraph(empty, styles, numbering,
