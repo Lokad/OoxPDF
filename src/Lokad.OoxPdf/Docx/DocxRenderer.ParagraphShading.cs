@@ -27,11 +27,15 @@ internal sealed partial class DocxRenderer
         foreach (DocxLayoutItem item in items)
         {
             token.ThrowIfCancellationRequested();
-            if (item is DocxTextLineLayout { SourceParagraph: { } source } text &&
-                (source.BottomBorder ?? source.UniformHorizontalBorders) is { } border)
+            if (item is DocxTextLineLayout { SourceParagraph: { } source } text)
             {
-                RenderBorder(text.ParagraphTopBorderFrame, text, border);
-                RenderBorder(text.ParagraphBottomBorderFrame, text, border);
+                if ((source.BottomBorder ?? source.UniformHorizontalBorders) is { } border)
+                {
+                    RenderBorder(text.ParagraphTopBorderFrame, text, border);
+                    RenderBorder(text.ParagraphBottomBorderFrame, text, border);
+                }
+                if (text.ParagraphBoxBorderFrame is { } box && source.UniformBoxBorder is { } boxBorder)
+                    RenderBoxBorder(box, text, boxBorder);
             }
             if (item.ParagraphShadingFrame is not { } frame || ParagraphPaintSource(item)?.Shading is not { } shading)
                 continue;
@@ -48,6 +52,30 @@ internal sealed partial class DocxRenderer
                 x + frame.OffsetX + ResolveTextEmissionXOffset(markupContext),
                 baseline + frame.BaselineInset - frame.Height - yOffset,
                 frame.Width, frame.Height);
+        }
+
+        void RenderBoxBorder(DocxParagraphPaintFrame inner, DocxTextLineLayout text, DocxParagraphBottomBorder border)
+        {
+            var color = ReadColor(border.Edge.Color);
+            graphics.SetFillRgb(color.Red, color.Green, color.Blue);
+            double x = text.X + inner.OffsetX + ResolveTextEmissionXOffset(markupContext);
+            double y = text.BaselineY + inner.BaselineInset - inner.Height -
+                ResolveTextEmissionBaselineOffset(markupContext);
+            double stripe = DocxTableBorderGeometry.ResolveParagraphVisibleWidth(border.Edge) / 3d;
+            // Each pair of contours is a ring. The gap stays transparent at
+            // the corners as well as along the four straight edges.
+            for (int band = 0; band <= 3; band++)
+            {
+                double offset = stripe * band;
+                double left = x - offset, bottom = y - offset;
+                double right = x + inner.Width + offset, top = y + inner.Height + offset;
+                graphics.MoveTo(left, bottom);
+                graphics.LineTo(right, bottom);
+                graphics.LineTo(right, top);
+                graphics.LineTo(left, top);
+                graphics.ClosePath();
+            }
+            graphics.FillCurrentPathEvenOdd();
         }
 
         void RenderBorder(DocxParagraphPaintFrame? frame, DocxTextLineLayout text, DocxParagraphBottomBorder border)

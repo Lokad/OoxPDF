@@ -194,6 +194,131 @@ internal static partial class DocxParagraphShadingTests
         }
     }
 
+    public static void DocxIsolatedDoubleParagraphBoxesPaintTwoRingsAndReserveBothEdges()
+    {
+        int[] sizes = [4, 6, 12, 24];
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            PdfPage page = Render(sizes, "double").Single();
+            PdfPage ordinary = Render(sizes, "omitted").Single();
+            var baselines = Baselines(page);
+            var unbordered = Baselines(ordinary);
+            TestAssert.Equal(unbordered["Marker 0"], baselines["Marker 0"]);
+            var outlines = ReadOutlines(page);
+            TestAssert.Equal(sizes.Length, outlines.Length);
+            TestAssert.Equal(0, ReadOutlines(ordinary).Length);
+            for (int i = 0; i < sizes.Length; i++)
+            {
+                double stripe = sizes[i] / 8d * .96d;
+                double pitch = 12d + 4d + 3d * sizes[i] / 8d;
+                double label = baselines[$"Box {i + 1}"];
+                TestAssert.True(Math.Abs(baselines[$"Marker {i}"] - label - pitch) < .001d &&
+                    Math.Abs(label - baselines[$"Marker {i + 1}"] - pitch) < .001d,
+                    "Each source line and its following marker reserve the authored border and space.");
+                var inner = outlines[i][0];
+                TestAssert.Equal(outlines[0][0].Left, inner.Left);
+                TestAssert.Equal(outlines[0][0].Right, inner.Right);
+                TestAssert.True(inner.Bottom < label && label < inner.Top &&
+                    Math.Abs(inner.Top - inner.Bottom - 20d) < .001d,
+                    "The untorn exact 12pt slot and its two 4pt distances own the inner box.");
+                for (int contour = 1; contour <= 3; contour++)
+                {
+                    var next = outlines[i][contour];
+                    double delta = stripe * contour;
+                    TestAssert.True(Math.Abs(inner.Left - next.Left - delta) < .001d &&
+                        Math.Abs(next.Right - inner.Right - delta) < .001d &&
+                        Math.Abs(inner.Bottom - next.Bottom - delta) < .001d &&
+                        Math.Abs(next.Top - inner.Top - delta) < .001d,
+                        "Two ink rings leave the same-width clear gap along every edge and corner.");
+                }
+            }
+
+            var link = page.Annotations.Single();
+            var originalLink = ordinary.Annotations.Single();
+            TestAssert.True(link.Destination is { PageIndex: 0 } && originalLink.Destination is { PageIndex: 0 } &&
+                link.X == originalLink.X && link.Width == originalLink.Width,
+                "The boxed paragraph keeps the complete link and the following bookmark.");
+            DocxInlineCompositionTests.AssertSourceLabelsPaint(page, mode,
+                ["Marker 0", "Box 1", "Marker 1", "Box 2", "Marker 2", "Box 3", "Marker 3", "Box 4", "Marker 4"],
+                "isolated double paragraph boxes");
+
+            AssertFallback(Render([24], "mixed"), Render([24], "omitted"));
+            AssertFallback(Render([24], "double", height: 56), Render([24], "omitted", height: 56));
+
+            PdfPage[] Render(int[] widths, string kind, int height = 792)
+            {
+                var document = DocxInlineCompositionTests.ReadMutation("ParagraphShading/flow", mode, false, false, (xml, w, _) =>
+                {
+                    XElement body = xml.Root!.Element(w + "body")!;
+                    XElement section = body.Element(w + "sectPr")!;
+                    body.ReplaceNodes(section);
+                    section.Element(w + "pgSz")!.SetAttributeValue(w + "h", height * 20);
+                    XElement margins = section.Element(w + "pgMar")!;
+                    margins.SetAttributeValue(w + "top", 360);
+                    margins.SetAttributeValue(w + "bottom", 360);
+                    for (int i = 0; i <= widths.Length; i++)
+                    {
+                        XElement? bookmark = i == widths.Length ? new XElement(w + "bookmarkStart",
+                            new XAttribute(w + "id", 1), new XAttribute(w + "name", "BoxTarget")) : null;
+                        section.AddBeforeSelf(Paragraph(null, $"Marker {i}", bookmark,
+                            bookmark is null ? null : new XElement(w + "bookmarkEnd", new XAttribute(w + "id", 1))));
+                        if (i == widths.Length) break;
+                        XElement? borders = kind == "omitted" ? null : new XElement(w + "pBdr",
+                            new[] { "top", "left", "bottom", "right" }.Select(edge => new XElement(w + edge,
+                                new XAttribute(w + "val", kind == "mixed" && edge == "right" ? "single" : "double"),
+                                new XAttribute(w + "sz", widths[i]), new XAttribute(w + "space", 4),
+                                new XAttribute(w + "color", "1E2761"))));
+                        section.AddBeforeSelf(Paragraph(borders, $"Box {i + 1}", linked: i == 0));
+                    }
+
+                    XElement Paragraph(XElement? borders, string text, XElement? start = null,
+                        XElement? end = null, bool linked = false)
+                    {
+                        var run = new XElement(w + "r", new XElement(w + "rPr",
+                            new XElement(w + "sz", new XAttribute(w + "val", 18))), new XElement(w + "t", text));
+                        return new(w + "p", new XElement(w + "pPr", borders,
+                            new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
+                                new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", "exact"))),
+                            start, linked ? new XElement(w + "hyperlink", new XAttribute(w + "anchor", "BoxTarget"), run) : run, end);
+                    }
+                });
+                return new DocxRenderer(resolver, mode, geometry).RenderPagesAsync(document, null, default)
+                    .ToBlockingEnumerable().ToArray();
+            }
+        }
+
+        static void AssertFallback(PdfPage[] actual, PdfPage[] omitted)
+        {
+            TestAssert.True(actual.Select(page => page.Content).SequenceEqual(omitted.Select(page => page.Content)),
+                "A nonmatching or nonfitting box leaves ordinary prose and pagination untouched.");
+            TestAssert.True(actual.SelectMany(page => page.Annotations).SequenceEqual(omitted.SelectMany(page => page.Annotations)),
+                "Ordinary fallback keeps the same link geometry and destination.");
+        }
+
+        static Dictionary<string, double> Baselines(PdfPage page) =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                .Where(show => show.Text.Length != 0).GroupBy(show => show.Y).ToDictionary(
+                    group => string.Concat(group.Select(show => show.Text)).Trim(), group => group.Key);
+
+        static (double Left, double Bottom, double Right, double Top)[][] ReadOutlines(PdfPage page)
+        {
+            const string number = @"[-0-9.]+";
+            const string point = @"[-0-9.]+ [-0-9.]+";
+            string contour = $@"(?<left>{number}) (?<bottom>{number}) m\r?\n{point} l\r?\n" +
+                $@"(?<right>{number}) (?<top>{number}) l\r?\n{point} l\r?\nh\r?\n";
+            return Regex.Matches(page.Content, $@"(?m)^(?:{contour}){{4}}f\*")
+                .Select(match => Enumerable.Range(0, 4).Select(i =>
+                    (Read(match, "left", i), Read(match, "bottom", i), Read(match, "right", i), Read(match, "top", i))).ToArray())
+                .ToArray();
+
+            static double Read(Match match, string group, int index) =>
+                double.Parse(match.Groups[group].Captures[index].Value, CultureInfo.InvariantCulture);
+        }
+    }
+
     public static void DocxIsolatedParagraphBottomBorderPaintsAndReservesSpace()
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })

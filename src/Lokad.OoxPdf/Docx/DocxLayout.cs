@@ -3698,9 +3698,13 @@ internal sealed partial class DocxLayoutEngine
                     if (groupedBorder is not null)
                         extraAbove += groupedBorder.SpacePoints + (startsBorderGroup
                             ? DocxTableBorderGeometry.ResolveParagraphNominalWidth(groupedBorder.Edge) : 0d);
+                    var boxBorder = ResolveBodyParagraphBoxBorder();
+                    double boxAdvance = boxBorder is null ? 0d :
+                        boxBorder.SpacePoints + DocxTableBorderGeometry.ResolveParagraphNominalWidth(boxBorder.Edge);
                     var bottomBorder = groupedBorder ?? ResolveBodyParagraphBottomBorder();
-                    double borderAdvance = bottomBorder is null ? 0d :
+                    double borderAdvance = bottomBorder is null ? boxAdvance :
                         bottomBorder.SpacePoints + DocxTableBorderGeometry.ResolveParagraphNominalWidth(bottomBorder.Edge);
+                    extraAbove += boxAdvance;
                     if (bottomBorder is not null && !FitsLineAdvance(extraAbove + lineAdvance + extraBelow + borderAdvance,
                         page.Height - page.MarginTop - ResolveCurrentStaticClearances().Header - CurrentParagraphFrameBottom()))
                     {
@@ -3714,18 +3718,46 @@ internal sealed partial class DocxLayoutEngine
                         // Adjoining declarations can form a shared border, including
                         // declarations supplied by paragraph styles. This path owns
                         // only an isolated terminal edge in an ordinary body slot.
-                        if (paragraph.BottomBorder is not { } border || lines.Length != 1 ||
-                            paragraphSpacingScale != 1d || page.ColumnFrames.Count != 1 ||
-                            ResolveBodyWrapBands() is not null || paragraph.DrawingOwners.Count != 0 || drawingPositions.Count != 0 ||
-                            keepRules.KeepLines == true || elementIndex <= keepChainEndIndex || hasNormalNotes ||
-                            !DocxPlainBodyFrame.HasPlainTextContent(paragraph, requireSimpleScript: false) ||
-                            paragraph.InlineReferences.Count != 0 || paragraph.Shading is not null || paragraph.PropertyRevision is not null ||
-                            string.IsNullOrWhiteSpace(line.Text) || lineProfile.Source != DocxLineHeightSource.BodySingleLineAuto ||
-                            elementIndex > 0 && document.BodyElements[elementIndex - 1] is DocxParagraphElement { Paragraph.HasParagraphBorders: true } ||
-                            elementIndex + 1 < document.BodyElements.Count &&
-                            document.BodyElements[elementIndex + 1] is DocxParagraphElement { Paragraph.HasParagraphBorders: true }) return null;
+                        return paragraph.BottomBorder is { } border &&
+                            lineProfile.Source == DocxLineHeightSource.BodySingleLineAuto && CanUseIsolatedBorder() ? border : null;
+                    }
+
+                    DocxParagraphBottomBorder? ResolveBodyParagraphBoxBorder()
+                    {
+                        if (paragraph.UniformBoxBorder is not { } border ||
+                            lineProfile.Source != DocxLineHeightSource.ExactLineSpacing ||
+                            !HasDistanceBasedParagraphSpacing(paragraph) || !CanUseIsolatedBorder() ||
+                            textMeasurer is not DocxFontPlanTextMeasurer borderFontPlan)
+                            return null;
+                        double band = border.SpacePoints + DocxTableBorderGeometry.ResolveParagraphNominalWidth(border.Edge);
+                        double frameHeight = page.Height - page.MarginTop - ResolveCurrentStaticClearances().Header -
+                            CurrentParagraphFrameBottom();
+                        if (!FitsLineAdvance(lineAdvance + 2d * band, frameHeight))
+                            return null;
+
+                        double inset = lineTypographicInset ??
+                            ResolveOrderedBodyBaselineInset(metricParagraph, lineFontSize, lineBaselineHeight, borderFontPlan);
+                        foreach (var span in line.Spans)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (string.IsNullOrWhiteSpace(span.Text)) continue;
+                            if (!borderFontPlan.TryMeasurePlainTextInkVerticalBounds(span, out double ascent, out double descent) ||
+                                ascent >= inset + border.SpacePoints || descent >= lineAdvance - inset + border.SpacePoints)
+                                return null;
+                        }
                         return border;
                     }
+
+                    bool CanUseIsolatedBorder() => lines.Length == 1 && paragraphSpacingScale == 1d &&
+                        page.ColumnFrames.Count == 1 && ResolveBodyWrapBands() is null &&
+                        paragraph.DrawingOwners.Count == 0 && drawingPositions.Count == 0 &&
+                        keepRules.KeepLines != true && elementIndex > keepChainEndIndex && !hasNormalNotes &&
+                        DocxPlainBodyFrame.HasPlainTextContent(paragraph, requireSimpleScript: false) &&
+                        paragraph.InlineReferences.Count == 0 && paragraph.Shading is null && paragraph.PropertyRevision is null &&
+                        !string.IsNullOrWhiteSpace(line.Text) &&
+                        (elementIndex == 0 || document.BodyElements[elementIndex - 1] is not DocxParagraphElement { Paragraph.HasParagraphBorders: true }) &&
+                        (elementIndex + 1 == document.BodyElements.Count ||
+                         document.BodyElements[elementIndex + 1] is not DocxParagraphElement { Paragraph.HasParagraphBorders: true });
                     bool ownWrapLine = lineIndex == 0 && lines.Length == 1 && canResumeText &&
                         paragraph is { ListLabel: null, InlineReferences.Count: 0, FieldReferences.Count: 0 } &&
                         paragraphWraps?.ContainsKey(elementIndex) == true;
@@ -3830,7 +3862,8 @@ internal sealed partial class DocxLayoutEngine
                     {
                         AdvanceForOverflowingItem(admissionHeight, elementIndex, () => CurrentParagraphFrameBottom(admissionAfter));
                         TryBalanceStreamedColumnSuffix(elementIndex, lineIndex, lines);
-                        if (bottomBorder is not null || sideBands is not null || canResumeText && ResolveBodyWrapBands()?.Side is not null ||
+                        if (bottomBorder is not null || boxBorder is not null || sideBands is not null ||
+                            canResumeText && ResolveBodyWrapBands()?.Side is not null ||
                             NeedsRewrap(lineIndex, FullFrame()))
                         {
                             // The rejected line consumed no source. Measure it in
@@ -4063,6 +4096,8 @@ internal sealed partial class DocxLayoutEngine
                         ParagraphBottomBorderFrame = bottomBorder is null ? null : CreateParagraphBottomBorderFrame(
                             paragraph, bottomBorder, lineFrame.X, lineFrame.Width, lineShape.X,
                             baselineOffset - lineAdvance - extraBelow),
+                        ParagraphBoxBorderFrame = boxBorder is null ? null : CreateParagraphBoxBorderFrame(
+                            paragraph, boxBorder, lineFrame.X, lineFrame.Width, lineShape.X, baselineOffset, lineAdvance),
                         DrawingTextPositions = PlaceDrawingTextPositions(drawingPositions, ref nextDrawingPosition,
                             lineIndex + 1 < lines.Length ? lines[lineIndex + 1].SourceTextStart : int.MaxValue,
                             lineShape.X, lineShape.Width, baselineOffset, emissionSegments, cancellationToken),

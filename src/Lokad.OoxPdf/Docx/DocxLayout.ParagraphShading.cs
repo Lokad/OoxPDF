@@ -84,6 +84,16 @@ internal sealed partial class DocxLayoutEngine
         CreateParagraphPaintFrame(paragraph, frameX, frameWidth, lineX,
             lineBottomFromBaseline - border.SpacePoints, DocxTableBorderGeometry.ResolveParagraphVisibleWidth(border.Edge), 1d);
 
+    private static DocxParagraphPaintFrame CreateParagraphBoxBorderFrame(DocxParagraph paragraph,
+        DocxParagraphBottomBorder border, double frameX, double frameWidth, double lineX,
+        double baselineInset, double lineHeight)
+    {
+        double space = border.SpacePoints;
+        var inner = CreateParagraphPaintFrame(paragraph, frameX, frameWidth, lineX,
+            baselineInset + space, lineHeight + 2d * space, 1d);
+        return inner with { OffsetX = inner.OffsetX - space, Width = inner.Width + 2d * space };
+    }
+
     private static int ResolveFittingParagraphBorderGroup(IReadOnlyList<DocxBodyElement> elements, int start,
         DocxWrappedTextLine[] firstLines, double width, double availableHeight, DocxFontPlanTextMeasurer measurer,
         double defaultTab, DocxPageNumber pageNumber, bool compressSpaces, CancellationToken token)

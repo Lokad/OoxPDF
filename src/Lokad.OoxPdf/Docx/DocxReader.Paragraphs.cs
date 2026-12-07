@@ -483,6 +483,9 @@ internal sealed partial class DocxReader
             UniformHorizontalBorders = !isContinuationFragment && !continuesAfterBreak &&
                 resolvedParagraph.BorderDeclarations == 1 && paragraph.Parent?.Name == WordprocessingNamespace + "body"
                 ? ReadUniformHorizontalParagraphBorders(paragraphProperties, styles.RunThemeColors) : null,
+            UniformBoxBorder = !isContinuationFragment && !continuesAfterBreak &&
+                resolvedParagraph.BorderDeclarations == 1 && paragraph.Parent?.Name == WordprocessingNamespace + "body"
+                ? ReadUniformDoubleParagraphBox(paragraphProperties, styles.RunThemeColors) : null,
             Indent = resolvedParagraph.Indent,
             DirectIndent = directParagraph.Indent,
             TabStops = resolvedParagraph.TabStops,
@@ -2756,11 +2759,27 @@ internal sealed partial class DocxReader
             !HasMatchingAttributes(top, bottom) || !HasMatchingAttributes(between, bottom))
             return null;
         return border;
-
-        static bool HasMatchingAttributes(XElement left, XElement right) =>
-            left.Attributes().Count() == right.Attributes().Count() &&
-            left.Attributes().All(attribute => (string?)right.Attribute(attribute.Name) == attribute.Value);
     }
+
+    private static DocxParagraphBottomBorder? ReadUniformDoubleParagraphBox(XElement? properties,
+        IReadOnlyDictionary<string, string>? themeColors)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (properties?.Element(w + "framePr") is not null ||
+            properties?.Element(w + "pBdr") is not { } borders ||
+            borders.Elements().Take(5).ToArray() is not [_, _, _, _] ||
+            borders.Element(w + "top") is not { } top || borders.Element(w + "left") is not { } left ||
+            borders.Element(w + "bottom") is not { } bottom || borders.Element(w + "right") is not { } right ||
+            ReadParagraphBorder(bottom, themeColors) is not { Edge.Value: "double" } border ||
+            !HasMatchingAttributes(top, bottom) || !HasMatchingAttributes(left, bottom) ||
+            !HasMatchingAttributes(right, bottom))
+            return null;
+        return border;
+    }
+
+    private static bool HasMatchingAttributes(XElement left, XElement right) =>
+        left.Attributes().Count() == right.Attributes().Count() &&
+        left.Attributes().All(attribute => (string?)right.Attribute(attribute.Name) == attribute.Value);
 
     private static DocxParagraphBottomBorder? ReadParagraphBorder(XElement bottom,
         IReadOnlyDictionary<string, string>? themeColors, bool grouped = false)
