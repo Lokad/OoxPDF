@@ -806,14 +806,14 @@ internal static class DocxSectionNavigationTests
             XElement opening = new(terminal);
             opening.Add(new XElement(W + "docGrid", new XAttribute(W + "type", "lines"),
                 new XAttribute(W + "linePitch", 400)));
-            XElement carrier = BodyParagraph("LAST IN GRID");
+            XElement carrier = GridBodyParagraph("LAST IN GRID");
             carrier.Element(W + "pPr")!.Add(opening);
-            XElement exact = BodyParagraph("EXACT", lineRule: "exact");
-            XElement optedOut = BodyParagraph("OPTED OUT");
+            XElement exact = GridBodyParagraph("EXACT", lineRule: "exact");
+            XElement optedOut = GridBodyParagraph("OPTED OUT");
             optedOut.Element(W + "pPr")!.Add(new XElement(W + "snapToGrid", new XAttribute(W + "val", 0)));
-            body.ReplaceNodes(BodyParagraph("FIRST IN GRID"), BodyParagraph("SECOND IN GRID"),
-                BodyParagraph(null), BodyParagraph(null, halfPoints: 60),
-                exact, optedOut, carrier, BodyParagraph("OUTSIDE GRID"), terminal);
+            body.ReplaceNodes(GridBodyParagraph("FIRST IN GRID"), GridBodyParagraph("SECOND IN GRID"),
+                GridBodyParagraph(null), GridBodyParagraph(null, halfPoints: 60),
+                exact, optedOut, carrier, GridBodyParagraph("OUTSIDE GRID"), terminal);
         }, path =>
         {
             var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
@@ -835,16 +835,91 @@ internal static class DocxSectionNavigationTests
             PortableRenderingTests.ReadPaintedSourceLabel(painted, "LAST IN GRID");
             PortableRenderingTests.ReadPaintedSourceLabel(painted, "OUTSIDE GRID");
         });
+    }
 
-        static XElement BodyParagraph(string? text, int halfPoints = 24, string lineRule = "auto")
+    public static void DocxBareBodyGridMarkKeepsPageWhenNaturalLineAndBaselineFit()
+    {
+        const double pitch = 40d;
+        foreach (var mode in Modes)
         {
-            var runProperties = new XElement(W + "rPr", new XElement(W + "sz", new XAttribute(W + "val", halfPoints)));
-            var properties = new XElement(W + "pPr",
-                new XElement(W + "spacing", new XAttribute(W + "line", 240), new XAttribute(W + "lineRule", lineRule),
-                    new XAttribute(W + "before", 0), new XAttribute(W + "after", 0)), runProperties);
-            return new XElement(W + "p", properties, text is null ? null :
-                new XElement(W + "r", new XElement(runProperties), new XElement(W + "t", text)));
+            foreach (string? markText in new[] { null, " " })
+            {
+                var tall = CheckFrame(markText, 5160, expectedMarkPage: 0);
+                var shortFrame = CheckFrame(markText, 4560, expectedMarkPage: 1);
+                TestAssert.True(shortFrame.MarkInset is > 4d and < 34d &&
+                    Math.Abs(tall.MarkInset - shortFrame.MarkInset) < .001d,
+                    "The natural mark uses the same snapped baseline inset. It fits in 34 pt and does not fit in 4 pt.");
+                TestAssert.True(Math.Abs(shortFrame.SuccessorDepth - tall.SuccessorDepth - pitch) < .01d,
+                    "The visible successor on page two moves by one complete grid slot when the mark turns.");
+            }
+
+            (double MarkInset, double SuccessorDepth) CheckFrame(string? markText, int pageHeightTwips, int expectedMarkPage)
+            {
+                (double MarkInset, double SuccessorDepth) result = default;
+                WithMutation("two-default", (_, xml) =>
+                {
+                    XElement body = xml.Root!.Element(W + "body")!;
+                    XElement terminal = body.Element(W + "sectPr")!;
+                    terminal.Elements(W + "headerReference").Remove();
+                    terminal.Elements(W + "footerReference").Remove();
+                    terminal.Element(W + "pgSz")!.SetAttributeValue(W + "h", pageHeightTwips);
+                    XElement margins = terminal.Element(W + "pgMar")!;
+                    margins.SetAttributeValue(W + "top", 1440);
+                    margins.SetAttributeValue(W + "bottom", 1440);
+                    terminal.SetElementValue(W + "docGrid", null);
+                    terminal.Add(new XElement(W + "docGrid", new XAttribute(W + "type", "lines"),
+                        new XAttribute(W + "linePitch", 800)));
+                    body.ReplaceNodes(GridBodyParagraph("FIRST FILLER"), GridBodyParagraph("SECOND FILLER"),
+                        GridBodyParagraph(markText), GridBodyParagraph("GRID SUCCESSOR"), terminal);
+                }, path =>
+                {
+                    var geometry = mode == OoxPdfDocxMarkupMode.Final
+                        ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                        : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+                    var renderer = new DocxRenderer(new TestFaceFontResolver(), mode, geometry);
+                    var document = DocxTests.ReadDocx(path, mode);
+                    var layout = renderer.InspectLayout(document);
+                    TestAssert.Equal(2, layout.Pages.Count);
+                    var (pageIndex, mark) = layout.Pages.SelectMany((page, index) => page.Items
+                        .Where(item => item.SourceBlockIndex == 2 && item.SourceLineIndex == 0)
+                        .Select(item => (index, item))).Single();
+                    TestAssert.True(pageIndex == expectedMarkPage,
+                        $"{mode} mark length {markText?.Length ?? 0} in {pageHeightTwips} twips expected page {expectedMarkPage + 1}, got {pageIndex + 1}. Baseline {mark.Y} and line height {mark.LineHeightPoints}.");
+                    TestAssert.Equal(pitch, mark.LineHeightPoints);
+                    var firstPage = layout.Pages[0];
+                    var markPage = layout.Pages[pageIndex];
+                    var fillers = firstPage.Items.Where(item => item.SourceBlockIndex is 0 or 1 &&
+                        item.SourceLineIndex == 0).ToArray();
+                    TestAssert.Equal(2, fillers.Length);
+                    TestAssert.True(fillers.All(item => item.LineHeightPoints == pitch), "Each filler owns one grid slot.");
+                    double firstPageSlotTop = firstPage.Height - firstPage.MarginTop - 2d * pitch;
+                    TestAssert.Equal(expectedMarkPage == 0 ? 34d : 4d, firstPageSlotTop - firstPage.MarginBottom);
+                    double markSlotTop = pageIndex == 0 ? firstPageSlotTop : markPage.Height - markPage.MarginTop;
+                    double markInset = markSlotTop - mark.Y;
+                    TestAssert.True(firstPageSlotTop - pitch < firstPage.MarginBottom,
+                        "The complete blank grid slot cannot fit on page one in either frame.");
+                    TestAssert.Equal(expectedMarkPage == 0, firstPageSlotTop - markInset >= firstPage.MarginBottom);
+
+                    var pages = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+                    TestAssert.Equal(2, pages.Length);
+                    TestAssert.DoesNotContain("GRID SUCCESSOR", Text(pages[0]));
+                    var successor = PortableRenderingTests.ReadPaintedSourceLabel(pages[1], "GRID SUCCESSOR")[0];
+                    result = (markInset, pages[1].Height - successor.Origin.Y);
+                });
+                return result;
+            }
         }
+    }
+
+    private static XElement GridBodyParagraph(string? text, int halfPoints = 24, string lineRule = "auto")
+    {
+        var runProperties = new XElement(W + "rPr", new XElement(W + "sz", new XAttribute(W + "val", halfPoints)));
+        var properties = new XElement(W + "pPr",
+            new XElement(W + "spacing", new XAttribute(W + "line", 240), new XAttribute(W + "lineRule", lineRule),
+                new XAttribute(W + "before", 0), new XAttribute(W + "after", 0)), runProperties);
+        return new XElement(W + "p", properties, text is null ? null :
+            new XElement(W + "r", new XElement(runProperties), new XElement(W + "t",
+                new XAttribute(XNamespace.Xml + "space", "preserve"), text)));
     }
 
     public static void DocxContinuousSectionKeepsInheritedStaticStoriesOnOnePage()
