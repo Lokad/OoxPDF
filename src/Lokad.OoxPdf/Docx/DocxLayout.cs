@@ -3233,7 +3233,8 @@ internal sealed partial class DocxLayoutEngine
                     defaultTabStopPoints: defaultTabStopPoints, pageNumber: CurrentPageNumber(), pageCount: knownPageCount,
                     physicalTextBaselineInset: baseInset * paragraphSpacingScale,
                     standaloneBodyPictureWidths: page.ColumnFrames.Count == 1 ? (nominalFirstWidth, nominalNextWidth) : null,
-                    allowInlinePicturePosition: ResolveBodyWrapBands() is null) &&
+                    inlinePicturePositionFlow: ResolveBodyWrapBands() is null
+                        ? DocxInlinePicturePositionFlow.ContentDriven : DocxInlinePicturePositionFlow.Disabled) &&
                     TryWrapBodyAtoms(ref atoms, out var measured) &&
                     measured.All(CanAdmitOrderedBodyLine))
                 {

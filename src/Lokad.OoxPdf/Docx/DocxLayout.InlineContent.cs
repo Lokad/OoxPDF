@@ -55,6 +55,13 @@ internal sealed record DocxMeasuredInlineAtoms(DocxParagraph Paragraph,
     public bool KeepsTabbedPictureExtent { get; init; }
 }
 
+internal enum DocxInlinePicturePositionFlow
+{
+    Disabled,
+    Automatic,
+    ContentDriven
+}
+
 internal sealed partial class DocxLayoutEngine
 {
     private static bool HasCapturedOrdinaryInlineContent(DocxParagraph paragraph) =>
@@ -195,7 +202,7 @@ internal sealed partial class DocxLayoutEngine
             baselineInset, lineHeight, scale, context.CancellationToken, out var atoms,
             defaultTabStopPoints: context.DefaultTabStopPoints, pageNumber: context.PageNumber, pageCount: context.PageCount,
             physicalTextBaselineInset: physicalBaseline, allowStandaloneFontlessPicture: standaloneFontlessPicture is not null,
-            allowInlinePicturePosition: true)) return false;
+            inlinePicturePositionFlow: DocxInlinePicturePositionFlow.Automatic)) return false;
 
         // Fitted text can change glyph advances. An intrinsic picture or box
         // still needs a physical line slot, even when the line includes a caption.
@@ -431,7 +438,8 @@ internal sealed partial class DocxLayoutEngine
         double? physicalTextBaselineInset = null, double defaultTabStopPoints = WordDefaultTabStopPoints,
         DocxPageNumber? pageNumber = null, int? pageCount = null, bool allowStaticFallback = false,
         bool includeInlineTextBoxes = true, (double Position, double FrameWidth)? leadingDecimalTab = null,
-        bool bindDrawingPositions = false, bool fitStandaloneBodyPictures = false, bool allowInlinePicturePosition = false,
+        bool bindDrawingPositions = false, bool fitStandaloneBodyPictures = false,
+        DocxInlinePicturePositionFlow inlinePicturePositionFlow = DocxInlinePicturePositionFlow.Disabled,
         double? tabbedPicturePhysicalWidth = null)
     {
         lines = null;
@@ -439,7 +447,7 @@ internal sealed partial class DocxLayoutEngine
             TryMeasureOrderedInlineAtoms(paragraph, equations, measurer, fontSize, baselineInset, lineHeight, scale,
                 token, out var atoms, defaultTabStopPoints, pageNumber, pageCount, allowStaticFallback, physicalTextBaselineInset,
                 includeInlineTextBoxes, fitStandaloneBodyPictures ? (firstWidth, nextWidth) : null,
-                allowInlinePicturePosition: allowInlinePicturePosition) &&
+                inlinePicturePositionFlow: inlinePicturePositionFlow) &&
             TryWrapOrderedInlineAtoms(tabbedPicturePhysicalWidth is { } physicalWidth
                 ? AdmitTabbedPictureExtent(atoms, nextWidth, physicalWidth, token) : atoms,
                 firstWidth, nextWidth, token, out lines, physicalTextBaselineInset, leadingDecimalTab, bindDrawingPositions);
@@ -452,7 +460,7 @@ internal sealed partial class DocxLayoutEngine
         double defaultTabStopPoints = WordDefaultTabStopPoints, DocxPageNumber? pageNumber = null, int? pageCount = null,
         bool allowStaticFallback = false, double? physicalTextBaselineInset = null, bool includeInlineTextBoxes = true,
         (double First, double Next)? standaloneBodyPictureWidths = null, bool allowStandaloneFontlessPicture = false,
-        bool allowInlinePicturePosition = false)
+        DocxInlinePicturePositionFlow inlinePicturePositionFlow = DocxInlinePicturePositionFlow.Disabled)
     {
         atoms = null;
         if (measurer is null && !allowStandaloneFontlessPicture && !HasFontlessMediaComposition(paragraph, includeInlineTextBoxes)) return false;
@@ -524,10 +532,12 @@ internal sealed partial class DocxLayoutEngine
         // row adds that spacing after its math/image maxima, so tall content
         // cannot consume it. Authored fixed/minimum and compressed slots keep
         // their existing contracts.
-        double automaticFactor = DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph)
-            ? paragraph.LineSpacingFactor : 1d;
-        bool measurePicturePosition = allowInlinePicturePosition && scale == 1d && measurer is IDocxLineMetricsProvider &&
-            automaticFactor >= 1d && DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) &&
+        bool automaticFlow = DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph);
+        double automaticFactor = automaticFlow ? paragraph.LineSpacingFactor : 1d;
+        bool measurePicturePosition = inlinePicturePositionFlow != DocxInlinePicturePositionFlow.Disabled &&
+            scale == 1d && measurer is IDocxLineMetricsProvider && automaticFactor >= 1d &&
+            (automaticFlow || inlinePicturePositionFlow == DocxInlinePicturePositionFlow.ContentDriven &&
+                DocxPlainBodyFrame.HasContentDrivenLineFlow(paragraph)) &&
             ordinaryContent && paragraph.ListLabel is null;
         double automaticSpacing = double.IsFinite(automaticFactor) && automaticFactor > 1d
             ? lineHeight - lineHeight / automaticFactor : 0d;

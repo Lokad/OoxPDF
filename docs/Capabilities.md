@@ -132,8 +132,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   Anchored VML shapes inside text boxes and footnotes can be omitted.
   Plain DrawingML inline picture frames use whole-twip heights for line fit and
   paint. Pictures with missing media keep their layout space.
-  In eligible automatic-spacing lines, the line reserves space for the offset
-  of a directly raised or lowered picture.
+  Eligible automatic-spacing lines and minimum-height body lines reserve
+  space for directly raised or lowered pictures.
   Eligible untransformed pictures in exact-spaced body lines use the offset
   and clip to the measured line slot while preserving the line advance.
   Plain wrapped foreground pictures with page-relative offsets can fit within

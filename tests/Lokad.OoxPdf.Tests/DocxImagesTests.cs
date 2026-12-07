@@ -1801,8 +1801,21 @@ internal static class DocxImagesTests
                 }
             }
 
-            var minimum = Place("0", rule: "atLeast");
-            TestAssert.Equal(minimum.Content, Place("-20", rule: "atLeast").Content);
+            foreach (var (position, bottomOffset) in new[] { ("10", 5d), ("-30", -15d) })
+            {
+                var automatic = Place(position, height: 24);
+                var minimum = Place(position, height: 24, rule: "atLeast", slot: 24);
+                TestAssert.Equal(automatic.Line.Y, minimum.Line.Y);
+                TestAssert.Equal(automatic.Tail.Y, minimum.Tail.Y);
+
+                var tallerMinimum = Place(position, height: 24, rule: "atLeast", slot: 60);
+                TestAssert.Equal(bottomOffset, tallerMinimum.Picture.Y - tallerMinimum.Line.Y);
+                TestAssert.Equal(60d, tallerMinimum.Line.LineHeightPoints);
+                TestAssert.True(tallerMinimum.Tail.Y < minimum.Tail.Y,
+                    "The authored minimum still reserves the full slot after placing the signed picture.");
+                TestAssert.True(minimum.Clip is null && tallerMinimum.Clip is null,
+                    "A minimum-height line expands around positioned ink.");
+            }
             TestAssert.Equal(zero.Content, Place("malformed").Content);
 
             static void CheckClip(PdfRectangle? clip, double bottom, double height)

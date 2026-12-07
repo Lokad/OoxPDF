@@ -602,7 +602,8 @@ internal sealed partial class DocxLayoutEngine
                     physicalTextBaselineInset: DocxPlainBodyFrame.HasFixedLineFlow(value) ? inlineInset * paragraphSpacingScale : null,
                     defaultTabStopPoints: defaultTabStopPoints, pageNumber: pageNumber, pageCount: pageCount,
                     fitStandaloneBodyPictures: fitStandaloneBodyPictures,
-                    allowInlinePicturePosition: unobstructedBodyFlow))
+                    inlinePicturePositionFlow: unobstructedBodyFlow
+                        ? DocxInlinePicturePositionFlow.ContentDriven : DocxInlinePicturePositionFlow.Disabled))
                     return measured.Sum(line => ResolveOrderedBodyLine(value, line, textMeasurer,
                         paragraphSpacingScale, inlineInset).Line.OccupiedHeight);
             }
