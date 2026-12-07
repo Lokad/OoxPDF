@@ -851,11 +851,20 @@ internal static class DocxSectionNavigationTests
                     "The natural mark uses the same snapped baseline inset. It fits in 34 pt and does not fit in 4 pt.");
                 TestAssert.True(Math.Abs(shortFrame.SuccessorDepth - tall.SuccessorDepth - pitch) < .01d,
                     "The visible successor on page two moves by one complete grid slot when the mark turns.");
+
+                var bookmarkedTall = CheckFrame(markText, 5160, expectedMarkPage: 0, bookmarked: true);
+                var bookmarkedShort = CheckFrame(markText, 4560, expectedMarkPage: 1, bookmarked: true);
+                TestAssert.Equal(tall.MarkInset, bookmarkedTall.MarkInset);
+                TestAssert.Equal(shortFrame.MarkInset, bookmarkedShort.MarkInset);
+                TestAssert.True(tall.Paint.SequenceEqual(bookmarkedTall.Paint) &&
+                    shortFrame.Paint.SequenceEqual(bookmarkedShort.Paint),
+                    "A zero-width bookmark adds no paint or position change on either side of the page boundary.");
             }
 
-            (double MarkInset, double SuccessorDepth) CheckFrame(string? markText, int pageHeightTwips, int expectedMarkPage)
+            (double MarkInset, double SuccessorDepth, string[] Paint) CheckFrame(string? markText, int pageHeightTwips,
+                int expectedMarkPage, bool bookmarked = false)
             {
-                (double MarkInset, double SuccessorDepth) result = default;
+                (double MarkInset, double SuccessorDepth, string[] Paint) result = (0d, 0d, []);
                 WithMutation("two-default", (_, xml) =>
                 {
                     XElement body = xml.Root!.Element(W + "body")!;
@@ -869,8 +878,19 @@ internal static class DocxSectionNavigationTests
                     terminal.SetElementValue(W + "docGrid", null);
                     terminal.Add(new XElement(W + "docGrid", new XAttribute(W + "type", "lines"),
                         new XAttribute(W + "linePitch", 800)));
-                    body.ReplaceNodes(GridBodyParagraph("FIRST FILLER"), GridBodyParagraph("SECOND FILLER"),
-                        GridBodyParagraph(markText), GridBodyParagraph("GRID SUCCESSOR"), terminal);
+                    XElement mark = GridBodyParagraph(markText);
+                    if (bookmarked)
+                        mark.Add(new XElement(W + "bookmarkStart", new XAttribute(W + "id", 9),
+                            new XAttribute(W + "name", "GridMark")), new XElement(W + "bookmarkEnd", new XAttribute(W + "id", 9)));
+                    XElement firstFiller = GridBodyParagraph("FIRST FILLER");
+                    if (markText is null)
+                    {
+                        XElement sourceRun = firstFiller.Element(W + "r")!;
+                        sourceRun.ReplaceWith(new XElement(W + "hyperlink", new XAttribute(W + "anchor", "GridMark"),
+                            new XElement(sourceRun)));
+                    }
+                    body.ReplaceNodes(firstFiller, GridBodyParagraph("SECOND FILLER"),
+                        mark, GridBodyParagraph("GRID SUCCESSOR"), terminal);
                 }, path =>
                 {
                     var geometry = mode == OoxPdfDocxMarkupMode.Final
@@ -878,6 +898,8 @@ internal static class DocxSectionNavigationTests
                         : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
                     var renderer = new DocxRenderer(new TestFaceFontResolver(), mode, geometry);
                     var document = DocxTests.ReadDocx(path, mode);
+                    var marks = ((DocxParagraphElement)document.BodyElements[2]).Paragraph.BookmarkAnchors;
+                    TestAssert.Equal(bookmarked ? "GridMark" : "", string.Concat(marks.Select(anchor => anchor.Name)));
                     var layout = renderer.InspectLayout(document);
                     TestAssert.Equal(2, layout.Pages.Count);
                     var (pageIndex, mark) = layout.Pages.SelectMany((page, index) => page.Items
@@ -904,7 +926,21 @@ internal static class DocxSectionNavigationTests
                     TestAssert.Equal(2, pages.Length);
                     TestAssert.DoesNotContain("GRID SUCCESSOR", Text(pages[0]));
                     var successor = PortableRenderingTests.ReadPaintedSourceLabel(pages[1], "GRID SUCCESSOR")[0];
-                    result = (markInset, pages[1].Height - successor.Origin.Y);
+                    if (bookmarked && markText is null)
+                    {
+                        TestAssert.True(pages[0].Annotations.Count == 1,
+                            $"{mode}/{markText?.Length ?? 0}/{pageHeightTwips}: annotations per page {string.Join(',', pages.Select(page => page.Annotations.Count))}.");
+                        var link = pages[0].Annotations[0];
+                        TestAssert.True(link.Width > 0d && link.Height > 0d && link.Destination?.PageIndex == expectedMarkPage,
+                            "The first filler links to the placed page of its grid mark.");
+                        TestAssert.Equal(0, pages[1].Annotations.Count);
+                    }
+                    else
+                    {
+                        TestAssert.True(pages.All(page => page.Annotations.Count == 0),
+                            "The controls without a resolved source link emit no annotation.");
+                    }
+                    result = (markInset, pages[1].Height - successor.Origin.Y, pages.Select(page => page.Content).ToArray());
                 });
                 return result;
             }

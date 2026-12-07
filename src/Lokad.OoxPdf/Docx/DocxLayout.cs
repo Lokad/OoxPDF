@@ -3981,7 +3981,7 @@ internal sealed partial class DocxLayoutEngine
                     bool CanKeepBareGridMark()
                     {
                         if (bodyGridPitch is null || !firstLine || !lastLine || paragraph is not
-                            { DrawingOwners.Count: 0, BookmarkAnchors.Count: 0, CommentRanges.Count: 0, RevisionRanges.Count: 0,
+                            { DrawingOwners.Count: 0, CommentRanges.Count: 0, RevisionRanges.Count: 0,
                                 Hyperlinks.Count: 0, Shading: null, HasParagraphBorders: false, HasClearTextWrappingBreak: false } ||
                             paragraph.Runs.Any(run => run.Text.AsSpan().ContainsAnyExcept(' ') ||
                                 run.Underline || run.Strike || run.DoubleStrike || !run.HasNoTextHighlight ||
