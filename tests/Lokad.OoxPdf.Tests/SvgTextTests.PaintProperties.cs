@@ -673,19 +673,27 @@ internal static partial class SvgTextTests
             {peer}
             <g transform="translate(165 55)" font-size="24" {paint}{directColor}>{label}</g>
             """);
-        string referenced = Svg($"""
+        string Referenced(string definitions = "") => Svg($"""
             <defs><g display="none" font-family="Unused Definition Face" color="orange">
-              <g id="tile">{before}{label}{after}</g>
+              <g id="tile">{before}{definitions}{label}{after}</g>
               {label.Insert(5, """ id="caption" """)}
             </g></defs>
             <use href="#tile" x="12" y="15" font-size="150%" {paint}{groupColor}/>
             {peer}
             <use href="#caption" x="165" y="55" font-size="150%" {paint}{directColor}/>
             """);
-        AssertSvgPaintInBothFormats(literal, referenced, pdf =>
+        const string resources = """
+            <clipPath id="unused-clip"><rect width="8" height="8"/></clipPath>
+            <marker id="unused-marker"><rect width="2" height="2" fill="magenta"/></marker>
+            <mask id="unused-mask"><rect width="8" height="8" fill="magenta"/></mask>
+            <symbol id="unused-symbol"><rect width="8" height="8" fill="magenta"/></symbol>
+            """;
+        string wrappedResources = Referenced("<defs>" + resources + "</defs>");
+        AssertSvgPaintInBothFormats(literal, [Referenced(), wrappedResources, Referenced(resources)], pdf =>
         {
             TestAssert.Equal(5, LabelPaths(pdf, LabelColor));
             TestAssert.Equal(5, LabelPaths(pdf, directLabelInk));
+            TestAssert.DoesNotContain("1 0 1 rg", pdf);
         }, "1 0 0 rg", "0 0 1 rg", "0 1 0 rg", "/ca 0.5 /CA 0.5");
     }
 

@@ -893,15 +893,17 @@ internal sealed partial class PptxRenderer
     {
         for (XElement? parent = element.Parent; parent is not null; parent = parent.Parent)
         {
-            string name = parent.Name.LocalName;
-            if (name is "defs" or "linearGradient" or "radialGradient" or "style" or
-                "clipPath" or "marker" or "mask" or "pattern" or "symbol")
+            if (IsSvgDefinitionContainer(parent.Name.LocalName))
             {
                 return true;
             }
         }
         return false;
     }
+
+    private static bool IsSvgDefinitionContainer(string name) =>
+        name is "defs" or "linearGradient" or "radialGradient" or "style" or
+            "clipPath" or "marker" or "mask" or "pattern" or "symbol";
     // Report the first unsupported path command independently of partial path paint.
     private static char? FindFirstUnsupportedSvgPathCommand(string data)
     {
@@ -2220,13 +2222,13 @@ internal sealed partial class PptxRenderer
 
     private static bool IsSvgReferenceContainer(XElement element) => element.Name.LocalName is "g" or "a";
 
-    // Paint servers are resolved from the original SVG tree, which owns their
-    // inherited properties. The instance needs only its visible geometry.
+    // Resources stay on the original SVG tree. The instance copies only its
+    // visible geometry, including the text that shares this placement.
     private static long? MeasureNonPaintingSvgReferenceChild(XElement element)
     {
         long size = 2L * element.Name.LocalName.Length + 5;
         if (!IsSvgContentElement(element, element.Parent?.Name.Namespace) ||
-            element.Name.LocalName == "defs" || IsSvgPaintServerElement(element))
+            IsSvgDefinitionContainer(element.Name.LocalName))
             return size;
 
         var style = ReadSvgStyleDeclarations(element);
