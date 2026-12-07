@@ -124,6 +124,7 @@ internal sealed partial class PptxRenderer
                 }
                 var linePlots = ReadSceneChartPlots(sceneChart, PptxSceneChartPlotKind.Line);
                 PptxSceneChartAxis? chainedSecondaryAxis = null;
+                bool secondaryTicksOnOuterRule = false;
                 foreach (PptxSceneChartPlot plot in linePlots)
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();
@@ -135,13 +136,15 @@ internal sealed partial class PptxRenderer
                         !axesStyle.ValueAxisRightSide && !axesStyle.SecondaryValueAxisRightSide &&
                         axesStyle.SecondaryValueAxis is { Alpha: > 0.001d } &&
                         valueSceneAxis is { IsDeleted: not true } &&
-                        ResolveChartTickLabelPosition(valueSceneAxis.TickLabelPositionKind) == PptxSceneChartTickLabelPosition.NextTo &&
                         ReadChartValueAxesForPlot(sceneChart, plot).FirstOrDefault().SceneAxis is
                             { IsDeleted: not true } lineAxis &&
-                        ResolveChartTickLabelPosition(lineAxis.TickLabelPositionKind) == PptxSceneChartTickLabelPosition.NextTo &&
                         ReferenceEquals(ReadSceneSecondaryValueAxisForChart(sceneChart, valueAxisSource).SceneAxis, lineAxis))
                     {
-                        chainedSecondaryAxis = lineAxis;
+                        secondaryTicksOnOuterRule =
+                            ResolveChartTickLabelPosition(valueSceneAxis.TickLabelPositionKind) == PptxSceneChartTickLabelPosition.NextTo &&
+                            ResolveChartTickLabelPosition(lineAxis.TickLabelPositionKind) == PptxSceneChartTickLabelPosition.NextTo;
+                        if (secondaryTicksOnOuterRule || CanChainLowValueAxisRule(valueSceneAxis, lineAxis, axesStyle))
+                            chainedSecondaryAxis = lineAxis;
                     }
                     var strokes = ReadSceneSeriesStrokes(plot, ResolveLineKindInheritedStrokeWidth(barStyleId));
                     var markers = ReadSceneMarkerStyles(plot);
@@ -498,34 +501,41 @@ internal sealed partial class PptxRenderer
 
                     if (!horizontalBars)
                     {
-                        if (secondaryValueSceneAxis is not null && IsSceneChartAxisLabelVisible(secondaryValueSceneAxis))
+                        bool labelsUseMeasuredStrip = sameSideSecondaryValueAxis &&
+                            !ResolveSceneValueAxisLabelsRightSide(sceneChart, secondaryValueSceneAxis, axesStyle.SecondaryValueAxisRightSide);
+                        bool ownsOuterRule = chainedSecondaryAxis is not null &&
+                            ReferenceEquals(chainedSecondaryAxis, secondaryValueSceneAxis) &&
+                            (labelsUseMeasuredStrip || !secondaryTicksOnOuterRule);
+                        double? secondaryInkAnchor = null;
+                        if (valueAxisLabelsVisible && (ownsOuterRule || labelsUseMeasuredStrip))
                         {
-                            bool secondaryValueAxisRightSide = axesStyle.SecondaryValueAxisRightSide;
-                            int sideSlot = GetValueAxisSideSlot(sceneChart, valueSceneAxis, secondaryValueSceneAxis, defaultPrimaryRightSide: axesStyle.ValueAxisRightSide, defaultSecondaryRightSide: secondaryValueAxisRightSide);
-                            double? secondaryInkAnchor = null;
-                            bool secondaryLabelsRightSide = ResolveSceneValueAxisLabelsRightSide(sceneChart, secondaryValueSceneAxis, secondaryValueAxisRightSide);
-                            if (!secondaryLabelsRightSide && sideSlot == 1 && valueAxisLabelsVisible)
+                            ChartValueAxisStripMeasure primaryStrip = await MeasureVerticalValueAxisLabelStripAsync(theme,
+                                sceneChart, valueSceneAxis, valueExtents, valueAxisOptions.Units,
+                                defaultNumberFormat: percentStacked ? "0%" : null, fontResolver: fontResolver,
+                                context: context).ConfigureAwait(false);
+                            secondaryInkAnchor = plotBox.X - primaryStrip.SideGap - primaryStrip.MaxLabelWidth;
+                            if (ownsOuterRule && axesStyle.SecondaryValueAxis is { } secondaryStroke)
                             {
-                                ChartValueAxisStripMeasure primaryStrip = (await MeasureVerticalValueAxisLabelStripAsync(theme, sceneChart, valueSceneAxis, valueExtents, valueAxisOptions.Units, defaultNumberFormat: percentStacked ? "0%" : null, fontResolver: fontResolver, context: context).ConfigureAwait(false));
-                                secondaryInkAnchor = plotBox.X - primaryStrip.SideGap - primaryStrip.MaxLabelWidth;
-                                if (ReferenceEquals(chainedSecondaryAxis, secondaryValueSceneAxis) &&
-                                    axesStyle.SecondaryValueAxis is { } secondaryStroke)
-                                {
-                                    // The secondary rule owns the space between the two ink strips.
-                                    // It sits outside the plot clip, together with its outward ticks.
-                                    double axisX = secondaryInkAnchor.Value - PptxChartMetricRules.BarDualValueAxisInterAxisGap;
-                                    graphics.SaveState();
-                                    SetChartStroke(graphics, secondaryStroke);
-                                    if (secondaryStroke.Alpha < 1d)
-                                        graphics.SetAlpha(1d, secondaryStroke.Alpha);
-                                    graphics.StrokeLine(axisX, plotBox.Y, axisX, plotBox.Y + plotBox.Height);
+                                // The outer rule follows the measured primary caption strip.
+                                double axisX = secondaryInkAnchor.Value - PptxChartMetricRules.BarDualValueAxisInterAxisGap;
+                                graphics.SaveState();
+                                SetChartStroke(graphics, secondaryStroke);
+                                if (secondaryStroke.Alpha < 1d)
+                                    graphics.SetAlpha(1d, secondaryStroke.Alpha);
+                                graphics.StrokeLine(axisX, plotBox.Y, axisX, plotBox.Y + plotBox.Height);
+                                if (secondaryTicksOnOuterRule)
                                     DrawVerticalChartValueAxisMajorTicks(graphics, theme, sceneChart, secondaryValueSceneAxis,
                                         plotBox, secondaryValueExtents, secondaryValueAxisOptions,
                                         axesStyle with { ValueAxis = secondaryStroke, ValueAxisRightSide = false }, context, axisX);
-                                    graphics.RestoreState();
-                                }
+                                graphics.RestoreState();
                             }
-                            await RenderChartValueAxisLabelsAsync(theme, graphics, plotBox, sceneChart, secondaryValueSceneAxis, secondaryValueExtents, secondaryValueAxisOptions.Units, secondaryValueAxisOptions.Reversed, horizontalBars: false, rightSide: secondaryValueAxisRightSide, axisSideSlot: sideSlot, useTextSizedWidth: sideSlot > 0, manualPlotLayoutApplied: false, defaultNumberFormat: null, fontResolver: fontResolver, chartFonts: fonts, innerStripInkEdge: secondaryInkAnchor, context: context).ConfigureAwait(false);
+                        }
+                        if (secondaryValueSceneAxis is not null && IsSceneChartAxisLabelVisible(secondaryValueSceneAxis))
+                        {
+                            bool secondaryValueAxisRightSide = axesStyle.SecondaryValueAxisRightSide;
+                            int sideSlot = GetValueAxisSideSlot(sceneChart, valueSceneAxis, secondaryValueSceneAxis,
+                                defaultPrimaryRightSide: axesStyle.ValueAxisRightSide, defaultSecondaryRightSide: secondaryValueAxisRightSide);
+                            await RenderChartValueAxisLabelsAsync(theme, graphics, plotBox, sceneChart, secondaryValueSceneAxis, secondaryValueExtents, secondaryValueAxisOptions.Units, secondaryValueAxisOptions.Reversed, horizontalBars: false, rightSide: secondaryValueAxisRightSide, axisSideSlot: sideSlot, useTextSizedWidth: sideSlot > 0, manualPlotLayoutApplied: false, defaultNumberFormat: null, fontResolver: fontResolver, chartFonts: fonts, innerStripInkEdge: labelsUseMeasuredStrip ? secondaryInkAnchor : null, context: context).ConfigureAwait(false);
                         }
                         else if (scatter is null)
                         {
@@ -633,4 +643,18 @@ internal sealed partial class PptxRenderer
         }
         return false;
     }
+
+    private static bool CanChainLowValueAxisRule(PptxSceneChartAxis primary, PptxSceneChartAxis secondary, ChartAxesStyle axes) =>
+        primary.TickLabelPositionKind == PptxSceneChartTickLabelPosition.Low &&
+        secondary.TickLabelPositionKind is PptxSceneChartTickLabelPosition.Low or PptxSceneChartTickLabelPosition.None &&
+        IsOrdinaryLeftAxis(primary) && IsOrdinaryLeftAxis(secondary) &&
+        axes.ValueAxis is { Alpha: 1d, Compound: null or PptxSceneLineCompound.Single,
+            DashPattern: null or { Count: 0 } } primaryStroke &&
+        axes.SecondaryValueAxis is { DashPattern: null or { Count: 0 } } secondaryStroke &&
+        (primaryStroke with { DashPattern = null }) == (secondaryStroke with { DashPattern = null });
+
+    private static bool IsOrdinaryLeftAxis(PptxSceneChartAxis axis) =>
+        axis is { PositionKind: PptxSceneChartAxisPosition.Left,
+            CrossesKind: PptxSceneChartAxisCrosses.AutoZero, CrossesAt: null, HasLogarithmicScale: false,
+            OrientationKind: PptxSceneChartAxisOrientation.MinimumMaximum, MajorTickMarkKind: PptxSceneChartAxisTickMark.Outside };
 }

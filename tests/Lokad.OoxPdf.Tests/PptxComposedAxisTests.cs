@@ -34,6 +34,58 @@ internal static class PptxComposedAxisTests
         }
     }
 
+    internal static void CheckLowLabelsKeepOuterRule()
+    {
+        PdfPage low = RenderSameSide(9d, columns: false);
+        PdfPage hidden = RenderSameSide(9d, columns: false, hideSecondary: true);
+        PdfPage opposite = RenderSameSide(9d, columns: false, oppositeSides: true);
+        var lowRules = Rules(low);
+        var hiddenRules = Rules(hidden);
+        var oppositeRules = Rules(opposite);
+        string[] primary = ["0", "25", "50", "75", "100"];
+        string[] secondary = ["0", "50", "100", "150", "200"];
+        TestAssert.True(NumericShows(low).Select(show => show.Text).SequenceEqual(primary.Concat(secondary)),
+            "Same-side low axes keep both complete caption sets.");
+        TestAssert.True(NumericShows(hidden).Select(show => show.Text).SequenceEqual(primary),
+            "Only the primary captions paint when the source hides the secondary set.");
+        TestAssert.True(NumericShows(opposite).Select(show => show.Text).SequenceEqual(primary.Concat(secondary)),
+            "Opposite-side axes keep both complete caption sets.");
+        foreach (var (page, rules) in new[] { (low, lowRules), (hidden, hiddenRules) })
+        {
+            double primaryInkX = NumericShows(page).Take(primary.Length).Min(show => show.X);
+            TestAssert.True(Math.Abs(primaryInkX - rules[0][0] - 1.46d) < .5d &&
+                rules[1][0] - rules[0][0] > 15d,
+                "The full-height outer rule follows the measured primary label strip, even with no secondary labels.");
+        }
+        TestAssert.True(Math.Abs(lowRules[1][0] - lowRules[0][0] -
+            (hiddenRules[1][0] - hiddenRules[0][0])) < .002d,
+            "Secondary labels change the plot reserve but neither own nor resize the gap between the rules.");
+        TestAssert.True(Math.Abs(oppositeRules[0][0] - oppositeRules[1][0]) < .002d,
+            "The explicitly right-side axis keeps its existing resolved rule position.");
+        foreach (var (page, rules) in new[] { (low, lowRules), (hidden, hiddenRules), (opposite, oppositeRules) })
+        {
+            var ticks = RedLines(page).Where(line => Math.Abs(line[1] - line[3]) < .002d &&
+                Math.Abs(line[0] - line[2]) is > 0d and < 15d).ToArray();
+            TestAssert.Equal(5, ticks.Length);
+            TestAssert.True(ticks.All(tick => Math.Abs(Math.Max(tick[0], tick[2]) - rules[1][0]) < .002d),
+                "Existing tick paint stays with the inner rule.");
+        }
+
+        static IEnumerable<double[]> RedLines(PdfPage page) => PptxColumnIntervalTests.Lines(page)
+            .Where(line => line.Color == new RgbColor(255, 0, 0)).Select(line => line.V);
+
+        static double[][] Rules(PdfPage page)
+        {
+            double[][] rules = RedLines(page).Where(line => Math.Abs(line[0] - line[2]) < .002d &&
+                Math.Abs(line[1] - line[3]) > 300d).OrderBy(line => line[0]).ToArray();
+            TestAssert.Equal(2, rules.Length);
+            TestAssert.True(Math.Abs(Math.Min(rules[0][1], rules[0][3]) - Math.Min(rules[1][1], rules[1][3])) < .002d &&
+                Math.Abs(Math.Max(rules[0][1], rules[0][3]) - Math.Max(rules[1][1], rules[1][3])) < .002d,
+                "Both rules retain the original value-axis extents.");
+            return rules;
+        }
+    }
+
     internal static void CheckAutoScaleAdmission()
     {
         foreach (bool columns in new[] { false, true })
@@ -69,7 +121,7 @@ internal static class PptxComposedAxisTests
         .Select(show => (show.Text, show.X, show.X + show.Font.MeasureTextPoints(show.Text, show.Size))).ToArray();
 
     private static PdfPage RenderSameSide(double fontSize, bool columns, bool overlayLegend = false,
-        double? automaticMaximum = null, bool oppositeSides = false)
+        double? automaticMaximum = null, bool oppositeSides = false, bool hideSecondary = false)
     {
         string cases = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "ComposedAxes"));
         using var oracle = JsonDocument.Parse(File.ReadAllText(Path.Combine(cases, "office-labels.json")));
@@ -101,6 +153,8 @@ internal static class PptxComposedAxisTests
             axis.Element(c + "axPos")!.SetAttributeValue("val", "r");
             axis.Element(c + "tickLblPos")!.SetAttributeValue("val", "high");
         }
+        if (hideSecondary)
+            xml.Descendants(c + "valAx").Last().Element(c + "tickLblPos")!.SetAttributeValue("val", "none");
         var secondary = xml.Descendants(c + "lineChart").Single();
         if (automaticMaximum is double maximum)
         {

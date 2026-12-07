@@ -120,6 +120,9 @@ internal static partial class PortableRenderingTests
     public static void PortableRenderingComposedSameSideAxesFitAutomaticContainer() =>
         PptxComposedAxisTests.CheckSameSideAdmission();
 
+    public static void PptxComposedLowAxisLabelsKeepFullHeightOuterRule() =>
+        PptxComposedAxisTests.CheckLowLabelsKeepOuterRule();
+
     public static void PortableRenderingComposedAutoAxesUseTheirOwningScale() =>
         PptxComposedAxisTests.CheckAutoScaleAdmission();
 
