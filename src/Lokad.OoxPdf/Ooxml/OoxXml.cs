@@ -78,6 +78,7 @@ internal static class OoxXml
     }
 
     private static readonly XName DrawingSvgBlipName = DrawingSvgNamespace + "svgBlip";
+    private const string DrawingSvgBlipExtensionUri = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}";
 
     // The compatibility normalizer admits only the SVG leaf already consumed
     // by the selected-blip reader below.
@@ -89,15 +90,20 @@ internal static class OoxXml
 
     public static string? ReadDrawingSvgRelationshipId(XElement? blip, CancellationToken cancellationToken)
     {
-        // Only a direct extension of the selected drawing blip owns the SVG relationship.
+        // Prefer the registered extension. Keep the first legacy entry for
+        // drawings whose producers did not write the registered URI.
+        XElement? legacy = null;
         foreach (XElement extension in blip?.Element(DrawingNamespace + "extLst")?.Elements(DrawingNamespace + "ext") ?? [])
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (extension.Element(DrawingSvgBlipName) is { } svgBlip)
+            if (extension.Element(DrawingSvgBlipName) is not { } svgBlip)
+                continue;
+            if (string.Equals((string?)extension.Attribute("uri"), DrawingSvgBlipExtensionUri, StringComparison.OrdinalIgnoreCase))
                 return (string?)svgBlip.Attribute(RelationshipsNamespace + "embed");
+            legacy ??= svgBlip;
         }
 
-        return null;
+        return (string?)legacy?.Attribute(RelationshipsNamespace + "embed");
     }
 
     private static readonly XName DrawingHyperlinkColor = DrawingHyperlinkColorNamespace + "hlinkClr";

@@ -43,6 +43,7 @@ internal static partial class PptxPictureRecoveryTests
         XElement blip = slide.Descendants(A + "blip").Single();
         blip.Attribute(R + "embed")!.Remove();
         XElement extensions = blip.Element(A + "extLst")!;
+        XElement registeredExtension = extensions.Elements(A + "ext").Single();
         XNamespace foreign = "urn:picture-metadata";
         var imageRelationships = XDocument.Parse(Encoding.UTF8.GetString(parts["ppt/slides/_rels/slide1.xml.rels"]));
         imageRelationships.Root!.Add(new XElement(imageRelationships.Root.Name.Namespace + "Relationship",
@@ -56,8 +57,11 @@ internal static partial class PptxPictureRecoveryTests
         byte[] authored = ConvertFallback(parts, new RecoveryFontResolver(), out var authoredDiagnostics);
         TestAssert.Equal(0, authoredDiagnostics.Count);
         AssertRedSvgPicture(authored);
-        XName svgBlip = extensions.Elements().Single().Elements().Single().Name;
+        registeredExtension.SetAttributeValue("uri", "{96DAC541-7B7A-43D3-8B79-37D633B846F1}");
+        XName svgBlip = registeredExtension.Elements().Single().Name;
         foreach (XElement metadata in new[] {
+            new XElement(svgBlip, new XAttribute(R + "embed", "blue")),
+            new XElement(svgBlip, new XAttribute(R + "embed", "unresolved")),
             new XElement(foreign + "svgBlip", new XAttribute(R + "embed", "blue")),
             new XElement(foreign + "svgBlip", new XAttribute(R + "embed", "unresolved")),
             new XElement(foreign + "metadata", new XElement(svgBlip, new XAttribute(R + "embed", "blue")))
@@ -71,6 +75,14 @@ internal static partial class PptxPictureRecoveryTests
             TestAssert.True(authored.AsSpan().SequenceEqual(actual), "An unrelated extension must leave the authored red picture intact.");
             unrelatedExtension.Remove();
         }
+
+        registeredExtension.Element(svgBlip)!.SetAttributeValue(R + "embed", "unresolved");
+        extensions.AddFirst(new XElement(A + "ext", new XAttribute("uri", "legacy"),
+            new XElement(svgBlip, new XAttribute(R + "embed", "svg"))));
+        parts["ppt/slides/slide1.xml"] = TestFixtures.Utf8(slide.ToString());
+        byte[] missing = ConvertFallback(parts, new RecoveryFontResolver(), out var missingDiagnostics);
+        TestAssert.DoesNotContain("1 0 0 rg", Encoding.Latin1.GetString(missing));
+        TestAssert.Equal("IMAGE_MISSING_RELATIONSHIP", missingDiagnostics.Single().Id);
     }
 
     public static void PptxPictureRecoverySelectsAnOwnedEmbeddedSvgChoice()
