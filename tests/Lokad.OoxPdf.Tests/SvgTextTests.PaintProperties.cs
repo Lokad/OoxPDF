@@ -649,13 +649,15 @@ internal static partial class SvgTextTests
             <defs>
               <g id="chained"><rect width="30" height="20"/><use href="#chained"/></g>
               <g id="masked"><g style="mask:url(#mask)"><rect width="30" height="20"/></g></g>
+              <g id="filtered" filter="url(#blur)"><rect width="30" height="20"/></g>
+              <filter id="blur"><feGaussianBlur stdDeviation="3"/></filter>
               <symbol id="viewport"><rect width="30" height="20"/></symbol>
             </defs>
-            <use href="#chained"/><use href="#masked"/><use href="#viewport"/>
+            <use href="#chained"/><use href="#masked"/><use href="#filtered"/><use href="#viewport"/>
             """), diagnostics);
         AssertEquivalentSvgPaint(Paint(Svg(sibling + """<rect width="30" height="20"/>""")), unsupported,
-            "A reference cycle leaves the group's other artwork intact. Masked groups and viewport references keep their fallback.");
-        TestAssert.Contains("3 unsupported use elements", diagnostics.Single().Message);
+            "A reference cycle leaves the group's other artwork intact. Groups with active masks or filters and viewport references keep their fallback.");
+        TestAssert.Contains("4 unsupported use elements", diagnostics.Single().Message);
     }
 
     public static void SvgLocalReferencesKeepLabelsAndAdjacentShapes()
@@ -684,6 +686,7 @@ internal static partial class SvgTextTests
             """);
         const string resources = """
             <clipPath id="unused-clip"><rect width="8" height="8"/></clipPath>
+            <filter id="unused-filter"><feGaussianBlur stdDeviation="3"/></filter>
             <marker id="unused-marker"><rect width="2" height="2" fill="magenta"/></marker>
             <mask id="unused-mask"><rect width="8" height="8" fill="magenta"/></mask>
             <symbol id="unused-symbol"><rect width="8" height="8" fill="magenta"/></symbol>

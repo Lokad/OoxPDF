@@ -903,7 +903,7 @@ internal sealed partial class PptxRenderer
 
     private static bool IsSvgDefinitionContainer(string name) =>
         name is "defs" or "linearGradient" or "radialGradient" or "style" or
-            "clipPath" or "marker" or "mask" or "pattern" or "symbol";
+            "clipPath" or "filter" or "marker" or "mask" or "pattern" or "symbol";
     // Report the first unsupported path command independently of partial path paint.
     private static char? FindFirstUnsupportedSvgPathCommand(string data)
     {
