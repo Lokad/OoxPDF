@@ -2803,21 +2803,27 @@ internal sealed partial class DocxRenderer
         RenderParagraphBackgrounds(items, graphics, markupContext, cancellationToken);
         List<DocxInlineImageLayout>? foregroundRectangles = null;
         DocxTableRowLayout? nextRowGeometry = null;
+        bool checkHeaderText = checkStaticText;
+        bool checkFooterText = checkStaticText;
         for (int i = 0; i < items.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (checkStaticText && diagnosticSink is not null && items[i] is DocxTextLineLayout staticLine &&
-                staticLine.Story is { Kind: DocxStoryKind.Header or DocxStoryKind.Footer } story)
+            if ((checkHeaderText || checkFooterText) && diagnosticSink is not null &&
+                items[i] is DocxTextLineLayout staticLine &&
+                staticLine.Story is { Kind: DocxStoryKind.Header or DocxStoryKind.Footer } story &&
+                (story.Kind == DocxStoryKind.Header ? checkHeaderText : checkFooterText))
             {
                 var paper = navigation.Viewport;
                 if (RenderTextLine(staticLine, graphics, fontResources, markupContext, pageNumber, pageCount, cancellationToken,
                     background, checkBelow: paper.Y, checkAbove: paper.Y + paper.Height))
                 {
-                    string feature = story.Kind == DocxStoryKind.Header ? "header text" : "footer text";
+                    bool header = story.Kind == DocxStoryKind.Header;
+                    string feature = header ? "header text" : "footer text";
                     diagnosticSink(new OoxPdfDiagnostic("DOCX_CLIPPED_STATIC_STORY_TEXT", OoxPdfSeverity.Warning,
                         $"Some {feature} falls entirely outside the PDF page.",
                         PageIndex: pageNumber.Physical, Feature: feature, Fallback: "Clipped"));
-                    checkStaticText = false;
+                    if (header) checkHeaderText = false;
+                    else checkFooterText = false;
                 }
                 continue;
             }

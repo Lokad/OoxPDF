@@ -867,6 +867,21 @@ internal static partial class DocxHeaderFooterTests
             TestAssert.Equal(1, warning.PageIndex);
             TestAssert.Equal(footer ? "footer text" : "header text", warning.Feature);
         }
+
+        diagnostics.Clear();
+        var both = ReadStaticStoryLines("overflow", margins, diagnostics: diagnostics.Add,
+            headerRepeats: 96, footerRepeats: 96);
+        TestAssert.True(both.Any(line => line.Text == "Header overflow" && line.Y < -12d) &&
+            both.Any(line => line.Text == "Footer overflow" && line.Y > 804d),
+            "Both stories must cross their paper edge on the same page.");
+        var warnings = diagnostics.Where(item => item.Id == warningId).ToArray();
+        TestAssert.Equal(2, warnings.Length);
+        foreach (string feature in new[] { "header text", "footer text" })
+        {
+            var warning = warnings.Single(item => item.Feature == feature);
+            TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+            TestAssert.Equal(1, warning.PageIndex);
+        }
     }
 
     private static (string Text, double X, double Y)[] ReadStaticStoryLines(string suffix, string pageMargins = "",
