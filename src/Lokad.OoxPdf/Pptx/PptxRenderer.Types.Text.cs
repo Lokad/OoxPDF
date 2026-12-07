@@ -245,6 +245,7 @@ internal sealed partial class PptxRenderer
     {
         public TableWordArtSlots? WordArtSlots { get; init; }
         public double? TypographyRotationOverride { get; init; }
+        public bool GroupPreservesTextAxes { get; init; }
         public double TypographyRotationDegrees => TypographyRotationOverride ?? TextRotationDegrees;
     }
 

@@ -956,8 +956,7 @@ internal sealed partial class PptxRenderer
 
                 PptxTextFrameModel model = layout.Frames[frameSpans.Key].Model;
                 bool usesStandaloneMarker = (model.BodyProperties.VerticalAnchor == TextVerticalAnchor.Middle && model.VerticalOffset < 0d) ||
-                    (!IsTextBox(model.Shape) && !IsPlaceholder(model.Shape) &&
-                     !model.Shape.Ancestors(PresentationNamespace + "grpSp").Any());
+                    (model.GroupPreservesTextAxes && !IsTextBox(model.Shape) && !IsPlaceholder(model.Shape));
                 // Fit a source prefix against the line budget before applying
                 // the anchor. Paint it at the already anchored positions and
                 // replace the first excess line with a standalone marker.

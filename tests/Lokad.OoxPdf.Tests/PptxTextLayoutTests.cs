@@ -1620,6 +1620,15 @@ internal static class PptxTextLayoutTests
             TestAssert.True(ellipsis.Select(run => run.BaselineY).SequenceEqual(overflow.Take(3).Select(run => run.BaselineY)),
                 "The source prefix and standalone marker keep their anchored line positions.");
             TestAssert.Equal(overflow[2].X, ellipsis[2].X);
+            if (anchor != "b") continue;
+
+            foreach (var groupOffset in new[] { (0, 0), (76200, 127000) })
+            {
+                var grouped = Read(anchor, "ellipsis", 584200, verifyVisiblePaint: true, groupOffset: groupOffset);
+                TestAssert.True(grouped.Select(run => (run.Text, run.X, run.BaselineY))
+                    .SequenceEqual(ellipsis.Select(run => (run.Text, run.X, run.BaselineY))),
+                    "Unit-scale group translation preserves the source prefix and standalone marker in page coordinates.");
+            }
         }
         TestAssert.Equal("First", string.Join('|', Read("t", "clip", 546100).Select(run => run.Text)));
         TestAssert.Equal("First", string.Join('|', Read("t", "clip", 548640).Select(run => run.Text)));
@@ -1628,19 +1637,41 @@ internal static class PptxTextLayoutTests
         TestAssert.Equal("First|…", string.Join('|', Read("t", "ellipsis", 548640).Select(run => run.Text)));
         TestAssert.Equal("First|Second|…", string.Join('|', Read("t", "ellipsis", 558800).Select(run => run.Text)));
 
-        static PptxTextGlyphRunSnapshot[] Read(string anchor, string overflow, int height, bool verifyVisiblePaint = false)
+        static PptxTextGlyphRunSnapshot[] Read(string anchor, string overflow, int height, bool verifyVisiblePaint = false,
+            (int X, int Y)? groupOffset = null)
         {
+            const int frameX = 152400;
+            const int frameY = 1905000;
+            const int frameWidth = 2794000;
+            int localX = frameX - (groupOffset?.X ?? 0);
+            int localY = frameY - (groupOffset?.Y ?? 0);
             string paras = string.Concat(new[] { "First", "Second", "Third", "Fourth", "Fifth" }.Select(text =>
                 $"""<a:p><a:pPr algn="l"><a:buNone/></a:pPr><a:r><a:rPr sz="1800"><a:latin typeface="Portable"/></a:rPr><a:t>{text}</a:t></a:r></a:p>"""));
+            string artwork = $$"""
+                <p:sp>
+                  <p:nvSpPr><p:cNvPr id="2" name="Rectangle"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                  <p:spPr><a:xfrm><a:off x="{{localX}}" y="{{localY}}"/><a:ext cx="{{frameWidth}}" cy="{{height}}"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+                  <p:txBody><a:bodyPr anchor="{{anchor}}" vertOverflow="{{overflow}}" lIns="0" tIns="0" rIns="0" bIns="0"/><a:lstStyle/>
+                    {{paras}}
+                  </p:txBody>
+                </p:sp>
+                """;
+            if (groupOffset.HasValue)
+            {
+                artwork = $$"""
+                    <p:grpSp>
+                      <p:nvGrpSpPr><p:cNvPr id="3" name="Text group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+                      <p:grpSpPr><a:xfrm>
+                        <a:off x="{{frameX}}" y="{{frameY}}"/><a:ext cx="{{frameWidth}}" cy="{{height}}"/>
+                        <a:chOff x="{{localX}}" y="{{localY}}"/><a:chExt cx="{{frameWidth}}" cy="{{height}}"/>
+                      </a:xfrm></p:grpSpPr>
+                      {{artwork}}
+                    </p:grpSp>
+                    """;
+            }
             using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries($$"""
                 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-                  <p:cSld><p:spTree><p:sp>
-                    <p:nvSpPr><p:cNvPr id="2" name="Rectangle"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-                    <p:spPr><a:xfrm><a:off x="152400" y="1905000"/><a:ext cx="2794000" cy="{{height}}"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
-                    <p:txBody><a:bodyPr anchor="{{anchor}}" vertOverflow="{{overflow}}" lIns="0" tIns="0" rIns="0" bIns="0"/><a:lstStyle/>
-                      {{paras}}
-                    </p:txBody>
-                  </p:sp></p:spTree></p:cSld>
+                  <p:cSld><p:spTree>{{artwork}}</p:spTree></p:cSld>
                 </p:sld>
                 """));
             using var package = OoxPackage.Open(input, default);
@@ -1653,7 +1684,7 @@ internal static class PptxTextLayoutTests
                 TestAssert.Contains(FormattableString.Invariant($"12 0 220 {document.SlideHeightPoints} re W* n"), page.Content);
                 TestAssert.DoesNotContain("12 344 220 46 re W* n", page.Content);
                 var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page).ToArray();
-                TestAssert.Equal("First", shows[0].Text);
+                TestAssert.Equal("First|Second", string.Join('|', shows.Take(2).Select(show => show.Text)));
                 TestAssert.True(shows[0].Y > document.SlideHeightPoints - 150d,
                     "The output PDF paints the first line above the local shape clip.");
             }

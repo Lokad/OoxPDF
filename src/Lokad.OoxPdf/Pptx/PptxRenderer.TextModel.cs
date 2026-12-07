@@ -244,7 +244,8 @@ internal sealed partial class PptxRenderer
         }
 
         ShapeBounds localBounds = bounds.Value;
-        bounds = ReadAncestorGroupTransform(shape).Apply(localBounds);
+        GroupTransform group = ReadAncestorGroupTransform(shape);
+        bounds = group.Apply(localBounds);
         double x = OoxUnits.EmuToPoints(bounds.Value.X);
         double yTop = OoxUnits.EmuToPoints(bounds.Value.Y);
         double width = OoxUnits.EmuToPoints(bounds.Value.Width);
@@ -425,7 +426,9 @@ internal sealed partial class PptxRenderer
             shapeFontPaint,
             paragraphs)
         {
-            TypographyRotationOverride = typographyRotationOverride
+            TypographyRotationOverride = typographyRotationOverride,
+            GroupPreservesTextAxes = group is
+            { ScaleX: 1d, ScaleY: 1d, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false }
         };
 
         XElement? BuildEffectiveInheritedTextBody()
