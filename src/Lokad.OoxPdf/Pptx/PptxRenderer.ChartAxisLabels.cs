@@ -133,7 +133,7 @@ internal sealed partial class PptxRenderer
                 double anchor = axisCoordinate ?? plotBox.X;
                 double gap = PptxChartMetricRules.HorizontalBarCategoryLabelPlotGapFactor * fontSize * labelOffsetScale;
                 y = ChartCategoryToPlotCoordinate(i, labels.Count, plotBox.Y, plotBox.Height,
-                    onTickMarks: false, categoryAxisReversed) - height * PptxChartMetricRules.CategoryAxisHorizontalBaselineRatio;
+                    categoryLabelsOnTickMarks, categoryAxisReversed) - height * PptxChartMetricRules.CategoryAxisHorizontalBaselineRatio;
                 width = Math.Max(1d, widestCategoryLabel);
                 x = Math.Max(0d, labelsHighSide ? anchor + gap : anchor - gap - width);
                 alignment = labelsHighSide ? TextAlignment.Left : TextAlignment.Right;

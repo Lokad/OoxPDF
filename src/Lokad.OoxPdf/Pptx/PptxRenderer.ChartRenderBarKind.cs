@@ -63,8 +63,8 @@ internal sealed partial class PptxRenderer
                     Units = nearPositiveScale?.Units ?? valueAxisOptions.Units,
                     TickPolicy = ReadCartesianChartAxisTickPolicy(sceneChart, valueSceneAxis, valueExtents, percentStacked)
                 };
-                bool ownsColumnCategories = barOptions.Grouping == PptxSceneChartGrouping.Clustered &&
-                    CanOwnColumnCategoryPlacement(sceneChart, categoryAxis, valueAxisSource);
+                bool ownsClusteredCategories = barOptions.Grouping == PptxSceneChartGrouping.Clustered &&
+                    CanOwnClusteredBarCategoryPlacement(sceneChart, categoryAxis, valueAxisSource);
                 bool categoryAxisReversed = ReadSceneValueAxisReversed(categoryAxis.SceneAxis);
                 bool sharedCategoryAxisReversed = sharedValueAxis && categoryAxisReversed;
                 barOptions = barOptions with
@@ -72,14 +72,14 @@ internal sealed partial class PptxRenderer
                     // A visible reciprocal category axis orders its own columns even
                     // when another plot has a separate category/value pair.
                     CategoryAxisReversed = categoryAxisReversed && barOptions.Grouping == PptxSceneChartGrouping.Clustered &&
-                        (horizontalBars || ownsColumnCategories || sharedValueAxis ||
+                        (horizontalBars || ownsClusteredCategories || sharedValueAxis ||
                             categoryAxis.SceneAxis is { IsDeleted: not true } declaredCategory &&
                             valueSceneAxis is { HasLogarithmicScale: false } &&
                             ReferenceEquals(declaredCategory, ReadScenePairedCategoryAxis(sceneChart, valueSceneAxis)) &&
                             sceneChart.Plots.Any(plot => plot.Series.Count > 0 && plot.AxisIds.Count > 0 &&
                                 ReadChartValueAxesForPlot(sceneChart, plot).FirstOrDefault().SceneAxis is { } otherValueAxis &&
                                 !ReferenceEquals(valueSceneAxis, otherValueAxis))),
-                    CategoryPointsOnTickMarks = !horizontalBars && ownsColumnCategories &&
+                    CategoryPointsOnTickMarks = ownsClusteredCategories &&
                         ResolveSceneCategoryAxisLabelsOnTickMarks(valueSceneAxis)
                 };
                 ChartAxisPlacement? resolvedCategory = horizontalBars
@@ -477,7 +477,8 @@ internal sealed partial class PptxRenderer
                     double? categoryLabelCoordinate = horizontalBars
                         ? resolvedCategory is { } horizontalPlacement ? plotBox.X + plotBox.Width * horizontalPlacement.LabelPlotRatio : null
                         : plotBox.Y + plotBox.Height * categoryPlacement.LabelPlotRatio;
-                    await RenderChartCategoryLabelsAsync(theme, graphics, chartLayout.Frame, plotBox, sceneChart, categoryAxis.SceneAxis, categoryLabels, horizontalBars, categoryLabelCoordinate, categoryLabelsOnTickMarks: ResolveSceneCategoryAxisLabelsOnTickMarks(valueSceneAxis), labelsHighSide: (!horizontalBars || resolvedCategory is not null) && categoryPlacement.LabelsHighSide, fontResolver: fontResolver, chartFonts: fonts, categoryLabelOffsetAdjustment: chartLayout.CategoryLabelOffsetAdjustment, prepared: chartLayout.CategoryLabels, categoryAxisReversed: barOptions.CategoryAxisReversed).ConfigureAwait(false);
+                    await RenderChartCategoryLabelsAsync(theme, graphics, chartLayout.Frame, plotBox, sceneChart, categoryAxis.SceneAxis, categoryLabels, horizontalBars, categoryLabelCoordinate, categoryLabelsOnTickMarks: horizontalBars
+                        ? barOptions.CategoryPointsOnTickMarks : ResolveSceneCategoryAxisLabelsOnTickMarks(valueSceneAxis), labelsHighSide: (!horizontalBars || resolvedCategory is not null) && categoryPlacement.LabelsHighSide, fontResolver: fontResolver, chartFonts: fonts, categoryLabelOffsetAdjustment: chartLayout.CategoryLabelOffsetAdjustment, prepared: chartLayout.CategoryLabels, categoryAxisReversed: barOptions.CategoryAxisReversed).ConfigureAwait(false);
                 }
 
                 if (axesStyle.ValueAxisVisible)
@@ -538,9 +539,7 @@ internal sealed partial class PptxRenderer
                 {
                     await RenderChartValueAxisLabelsAsync(theme, graphics, plotBox, sceneChart, secondaryValueSceneAxis, secondaryValueExtents, secondaryValueAxisOptions.Units, secondaryValueAxisOptions.Reversed, horizontalBars: false, rightSide: axesStyle.SecondaryValueAxisRightSide, axisSideSlot: 0, manualPlotLayoutApplied: false, useTextSizedWidth: false, defaultNumberFormat: null, fontResolver: fontResolver, chartFonts: fonts, context: context).ConfigureAwait(false);
                 }
-                // Major tick marks for vertical bars (Office honors out/in/cross at category
-                // slot boundaries and value gridlines; horizontal bars keep legacy output
-                // for lack of tick evidence).
+                // Major tick marks for vertical bars at category slots and value gridlines.
                 if (!horizontalBars)
                 {
                     PptxSceneChartAxisTickMark categoryTickMark = ReadSceneChartAxisMajorTickMark(categoryAxis.SceneAxis);
@@ -594,9 +593,10 @@ internal sealed partial class PptxRenderer
                         {
                             ChartTextStyle horizontalCategoryTickStyle = ReadSceneChartTextStyle(theme, sceneChart, categoryAxis.SceneAxis, fallbackFontSize: PptxChartMetricRules.CategoryAxisFallbackFontSize, chartStyleRole: "categoryAxis");
                             int horizontalCategoryCount = Math.Max(1, MaxDensePointCount(barSeriesVectors));
-                            double horizontalSlotHeight = plotBox.Height / horizontalCategoryCount;
-                            double[] horizontalCategoryEdges = new double[horizontalCategoryCount + 1];
-                            for (int horizontalCategoryIndex = 0; horizontalCategoryIndex <= horizontalCategoryCount; horizontalCategoryIndex++)
+                            double horizontalSlotHeight = barOptions.CategoryPitch(plotBox.Height, horizontalCategoryCount);
+                            double[] horizontalCategoryEdges = new double[Math.Max(2, barOptions.CategoryPointsOnTickMarks
+                                ? horizontalCategoryCount : horizontalCategoryCount + 1)];
+                            for (int horizontalCategoryIndex = 0; horizontalCategoryIndex < horizontalCategoryEdges.Length; horizontalCategoryIndex++)
                             {
                                 horizontalCategoryEdges[horizontalCategoryIndex] = plotBox.Y + horizontalSlotHeight * horizontalCategoryIndex;
                             }

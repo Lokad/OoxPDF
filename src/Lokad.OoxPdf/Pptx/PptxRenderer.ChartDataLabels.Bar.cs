@@ -126,7 +126,7 @@ internal sealed partial class PptxRenderer
         BarCategoryTotals[] percentTotals = percentStacked ? ReadPercentBarCategoryTotals(denseValueSeries, categoryCount) : [];
         if (horizontalBars)
         {
-            double categoryHeight = plotBox.Height / categoryCount;
+            double categoryHeight = barOptions.CategoryPitch(plotBox.Height, categoryCount);
             double paintedBarHeight = stacked ? GetStackedBarWidth(categoryHeight, gapWidthPercent)
                 : GetClusteredBarWidth(categoryHeight, denseValueSeries.Count, gapWidthPercent, barOptions.Overlap);
             double paintedStep = stacked ? 0d : GetClusteredBarStep(paintedBarHeight, barOptions.Overlap);
@@ -144,6 +144,16 @@ internal sealed partial class PptxRenderer
                 {
                     IReadOnlyList<double?> values = denseValueSeries[seriesIndex];
                     if (category >= values.Count || values[category] is not double value || HideLabelForValue(value))
+                    {
+                        continue;
+                    }
+
+                    double? onTickBarCenter = barOptions.CategoryPointsOnTickMarks
+                        ? ClusteredHorizontalBarCenter(category, categoryCount, plotBox.Y, plotBox.Height,
+                            barOptions, seriesIndex * paintedStep, paintedBarHeight, paintedClusterHeight)
+                        : null;
+                    if (onTickBarCenter is { } center && (center < plotBox.Y - PptxChartMetricRules.AxisValueEpsilon ||
+                        center > plotBox.Y + plotBox.Height + PptxChartMetricRules.AxisValueEpsilon))
                     {
                         continue;
                     }
@@ -169,9 +179,9 @@ internal sealed partial class PptxRenderer
                     PptxSceneChartDataLabelPosition labelPosition = ResolveStackedBarDataLabelPosition(effectiveOptions.PositionKind, stacked);
                     double x = ResolveHorizontalBarDataLabelX(labelPosition, barBaseX, barEndX, labelWidth);
                     double y = categoryY + (stacked ? (barSlot - labelHeight) / 2d : seriesIndex * barSlot + barSlot * PptxChartMetricRules.HorizontalBarDataLabelSlotCenterRatio - labelHeight / 2d);
-                    if (barOptions.CategoryAxisReversed)
+                    if (barOptions.CategoryPointsOnTickMarks || barOptions.CategoryAxisReversed)
                         y = ChartCategoryToPlotCoordinate(category, categoryCount, plotBox.Y, plotBox.Height,
-                            onTickMarks: false, reversed: true,
+                            barOptions.CategoryPointsOnTickMarks, barOptions.CategoryAxisReversed,
                             slotOffset: categoryHeight * (PptxChartMetricRules.BarDataLabelCategoryInsetRatio - 0.5d) +
                                 seriesIndex * barSlot + barSlot * PptxChartMetricRules.HorizontalBarDataLabelSlotCenterRatio) - labelHeight / 2d;
                     string label = FormatCartesianDataLabel(value, seriesIndex, category, workbookIndexes[seriesIndex],
@@ -202,10 +212,11 @@ internal sealed partial class PptxRenderer
                             double height = line.Height + 2d * verticalPadding;
                             double centerY = plotBox.Y + category * categoryHeight + (categoryHeight - paintedClusterHeight) / 2d +
                                 seriesIndex * paintedStep + paintedBarHeight / 2d;
-                            if (barOptions.CategoryAxisReversed)
-                                centerY = ChartCategoryToPlotCoordinate(category, categoryCount, plotBox.Y, plotBox.Height,
-                                    onTickMarks: false, reversed: true,
-                                    slotOffset: seriesIndex * paintedStep + (paintedBarHeight - paintedClusterHeight) / 2d);
+                            if (onTickBarCenter is { } tickCenter)
+                                centerY = tickCenter;
+                            else if (barOptions.CategoryAxisReversed)
+                                centerY = ClusteredHorizontalBarCenter(category, categoryCount, plotBox.Y, plotBox.Height,
+                                    barOptions, seriesIndex * paintedStep, paintedBarHeight, paintedClusterHeight);
                             labelBox = new ChartLayoutBox((barBaseX + barEndX - width) / 2d, centerY - height / 2d, width, height);
                             baseline = labelBox.Y + verticalPadding + line.Descent;
                             descent = line.Descent;

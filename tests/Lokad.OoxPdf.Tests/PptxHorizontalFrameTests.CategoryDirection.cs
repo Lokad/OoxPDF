@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -115,6 +116,79 @@ internal static partial class PptxHorizontalFrameTests
         double physicalCenter = page.Height - annotation.Y - annotation.Height / 2d;
         TestAssert.True(physicalCenter > nativeFrame[0] && physicalCenter < nativeFrame[0] + (nativeFrame[1] - nativeFrame[0]) / 8d,
             "The linked source-zero label remains in the first native category slot.");
+    }
+
+    public static void PptxOnTickHorizontalBarsClipOnlyOutsideEndpointLanes()
+    {
+        using var oracle = CategoryDirectionOracle();
+        var row = oracle.RootElement.GetProperty("Rows").EnumerateArray().Single(row =>
+            row.GetProperty("Id").GetString() == "clustered-two-normal");
+        PdfPage between = RenderCategoryDirection(row);
+        PdfPage onTick = RenderCategoryDirection(row, xml =>
+            xml.Descendants(DirectionC + "valAx").Single().Element(DirectionC + "crossBetween")!
+                .SetAttributeValue("val", "midCat"));
+        var before = DirectionBars(between);
+        var after = DirectionBars(onTick);
+        TestAssert.Equal(16, before.Length);
+        TestAssert.Equal(before.Length, after.Length);
+
+        double[] betweenTicks = CategoryTicks(between);
+        double[] onTickTicks = CategoryTicks(onTick);
+        TestAssert.Equal(9, betweenTicks.Length);
+        TestAssert.Equal(8, onTickTicks.Length);
+        double bottom = onTickTicks[0], top = onTickTicks[^1];
+        TestAssert.True(Math.Abs(betweenTicks[0] - bottom) < .002d && Math.Abs(betweenTicks[^1] - top) < .002d,
+            "Changing source slot mode preserves the physical plot interval.");
+        double height = top - bottom;
+        for (int i = 0; i < onTickTicks.Length; i++)
+            TestAssert.True(Math.Abs(onTickTicks[i] - bottom - i * height / 7d) < .002d,
+                "The horizontal category ticks occupy the same interval as source categories.");
+
+        for (int i = 0; i < after.Length; i++)
+        {
+            double oldCenter = before[i].Y + before[i].Height / 2d;
+            double center = after[i].Y + after[i].Height / 2d;
+            TestAssert.True(Math.Abs(center - bottom - (oldCenter - bottom - height / 16d) * 8d / 7d) < .004d &&
+                Math.Abs(after[i].Height - before[i].Height * 8d / 7d) < .003d,
+                "The endpoint clusters keep their series slots and authored gap proportions.");
+            TestAssert.True(Math.Abs(before[i].X - after[i].X) < .002d &&
+                Math.Abs(before[i].Width - after[i].Width) < .002d,
+                "Category slot mode keeps the value origin and scale.");
+        }
+
+        // These are actual PDF clip operators for the painted bars, including the shared bar-plot pad.
+        var plotClips = onTick.Content.Split('\n').Select(line => line.Trim())
+            .Where(line => line.EndsWith(" re W* n", StringComparison.Ordinal))
+            .Select(line => line[..^8].Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Select(number => double.Parse(number, CultureInfo.InvariantCulture)).ToArray())
+            .Where(rect => Math.Abs(rect[1] + rect[3] - top) < .003d &&
+                Math.Abs(bottom - rect[1] - 0.69d) < .003d).ToArray();
+        TestAssert.True(plotClips.Length >= after.Length, "Bar rectangles are drawn inside the physical plot clip.");
+        TestAssert.Equal(15, after.Count(bar => bar.Y < top - .003d && bar.Y + bar.Height > plotClips[0][1] + .003d));
+        TestAssert.Equal(14, after.Count(bar => bar.Y < top - .003d && bar.Y + bar.Height > bottom + .003d));
+
+        string[] oldLabels = BarLabels(between);
+        TestAssert.Equal(16, oldLabels.Length);
+        TestAssert.True(oldLabels.Contains("82") && oldLabels.Contains("145"),
+            "The original between control paints both outer endpoint values.");
+        TestAssert.True(BarLabels(onTick).Order().SequenceEqual(oldLabels.Where(text => text is not ("82" or "145")).Order()),
+            "Only the labels of bars outside the physical plot are suppressed.");
+
+        var captions = DocxCommentsTests.ReadEmbeddedGlyphTextShows(onTick, usePageCoordinates: false,
+            fontResourceFilter: name => name.StartsWith("CCA", StringComparison.Ordinal)).OrderBy(show => show.Y).ToArray();
+        TestAssert.True(captions.Select(show => show.Text).SequenceEqual(Enumerable.Range(1, 8).Select(i => $"W{i}")),
+            "All source captions retain their order.");
+        for (int i = 1; i < captions.Length; i++)
+            TestAssert.True(Math.Abs(captions[i].Y - captions[0].Y - onTickTicks[i] + onTickTicks[0]) < .003d,
+                "Category captions use tick-centered spacing.");
+
+        static double[] CategoryTicks(PdfPage page) => PptxColumnIntervalTests.Lines(page)
+            .Where(line => line.Color == new RgbColor(0, 170, 0) &&
+                Math.Abs(line.V[1] - line.V[3]) < .001d && Math.Abs(line.V[0] - line.V[2]) is > 0d and < 20d)
+            .Select(line => line.V[1]).Order().ToArray();
+        static string[] BarLabels(PdfPage page) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page,
+            usePageCoordinates: false, fontResourceFilter: name => name.StartsWith("CBD", StringComparison.Ordinal))
+            .Select(show => show.Text).ToArray();
     }
 
     private static (double X, double Y, double Width, double Height)[] DirectionBars(PdfPage page) =>
