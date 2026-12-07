@@ -741,7 +741,7 @@ internal sealed partial class DocxReader
     private static RgbColor? ReadPlainWrapFill(XElement anchor, WrapRectangleFrame frame,
         IReadOnlyDictionary<string, string>? themeColors, CancellationToken token)
     {
-        XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace, a = DrawingNamespace;
+        XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace;
         XNamespace wps = WordprocessingShapeNamespace;
         bool body = frame != WrapRectangleFrame.Header;
         bool wrapsOwner = frame == WrapRectangleFrame.BodyParagraphOwner;
@@ -796,28 +796,9 @@ internal sealed partial class DocxReader
             ReadEffectExtent(wrapEffect) is null ||
             cell && anchor.Element(wp + "wrapSquare")?.Element(wp + "effectExtent") is { } squareEffect &&
             ReadEffectExtent(squareEffect) is null)) return null;
-        var data = anchor.Element(a + "graphic")?.Element(a + "graphicData");
-        if ((string?)data?.Attribute("uri") != wps.NamespaceName || data!.Elements().ToArray() is not [var ownerShape] ||
-            ownerShape.Name != wps + "wsp" || ownerShape.Element(wps + "spPr") is not { } shape ||
-            OoxXml.ReadDrawingShapePreset(shape) != "rect" ||
-            shape.Element(a + "solidFill")?.Elements().ToArray() is not [var color] ||
-            color.Name.Namespace != a || color.Name.LocalName is not ("srgbClr" or "schemeClr") ||
-            color.Elements().Any(transform => !IsValidOpacityTransform(transform)) ||
-            ReadDrawingBackingColor(color, themeColors) is not { Alpha: 1d, Color: var opaqueFill } ||
-            !HasNoLine(shape.Element(a + "ln")) ||
-            shape.Elements().Any(element => element.Name != a + "xfrm" && element.Name != a + "prstGeom" &&
-                element.Name != a + "solidFill" && element.Name != a + "ln") ||
-            ownerShape.Element(wps + "style") is not null ||
-            ownerShape.Element(wps + "bodyPr") is { HasElements: true } bodyProperties &&
-                !((wrapsOwner || cell || hiddenOwner) && bodyProperties.Elements().Take(2).ToArray() is [var fit] && fit.Name == a + "noAutofit" &&
-                    HasPlainTextBoxFlow(shape, bodyProperties))) return null;
-        if (shape.Element(a + "xfrm") is { } transform &&
-            (transform.Attributes().Any(attribute => !IsIdentityTransformAttribute(attribute)) ||
-             transform.Elements().ToArray() is not [var offset, var extent] ||
-             offset.Name != a + "off" || OoxUnits.ReadCoordinateEmus((string?)offset.Attribute("x")) != 0 ||
-             OoxUnits.ReadCoordinateEmus((string?)offset.Attribute("y")) != 0 || extent.Name != a + "ext" ||
-             OoxUnits.ReadCoordinateEmus((string?)extent.Attribute("cx")) != OoxUnits.ReadCoordinateEmus((string?)anchor.Element(wp + "extent")?.Attribute("cx")) ||
-             OoxUnits.ReadCoordinateEmus((string?)extent.Attribute("cy")) != OoxUnits.ReadCoordinateEmus((string?)anchor.Element(wp + "extent")?.Attribute("cy")))) return null;
+        if (ReadPlainWpsRectangle(anchor, themeColors, fixedBody, wrapsOwner || cell || hiddenOwner) is not { } rectangle)
+            return null;
+        var (ownerShape, opaqueFill) = rectangle;
         if (ownerShape.Element(wps + "txbx") is { } textBox &&
             (body || textBox.Element(w + "txbxContent")?.Elements().ToArray() is not [var mark] || mark.Name != w + "p" || mark.HasElements)) return null;
         if (body && (ownerShape.Elements().Any(child => child.Name != wps + "spPr" && child.Name != wps + "bodyPr" &&
@@ -865,7 +846,41 @@ internal sealed partial class DocxReader
             return true;
         }
 
-        bool HasNoLine(XElement? line) => fixedBody && line is null ||
+        bool IsOffset(XElement? position, string reference) => (string?)position?.Attribute("relativeFrom") == reference &&
+            position!.Elements().ToArray() is [var offset] && offset.Name == wp + "posOffset" &&
+            OoxUnits.ReadCoordinateEmus(offset.Value) is >= 0;
+    }
+
+    private static (XElement Owner, RgbColor Fill)? ReadPlainWpsRectangle(XElement frame,
+        IReadOnlyDictionary<string, string>? themeColors, bool allowsImplicitNoLine, bool allowsPlainBodyProperties)
+    {
+        XNamespace wp = WordprocessingDrawingNamespace, a = DrawingNamespace, wps = WordprocessingShapeNamespace;
+        var data = frame.Element(a + "graphic")?.Element(a + "graphicData");
+        if ((string?)data?.Attribute("uri") != wps.NamespaceName || data!.Elements().ToArray() is not [var owner] ||
+            owner.Name != wps + "wsp" || owner.Element(wps + "spPr") is not { } shape ||
+            OoxXml.ReadDrawingShapePreset(shape) != "rect" ||
+            shape.Element(a + "solidFill")?.Elements().ToArray() is not [var color] ||
+            color.Name.Namespace != a || color.Name.LocalName is not ("srgbClr" or "schemeClr") ||
+            color.Elements().Any(transform => !IsValidOpacityTransform(transform)) ||
+            ReadDrawingBackingColor(color, themeColors) is not { Alpha: 1d, Color: var opaqueFill } ||
+            !HasNoLine(shape.Element(a + "ln")) ||
+            shape.Elements().Any(element => element.Name != a + "xfrm" && element.Name != a + "prstGeom" &&
+                element.Name != a + "solidFill" && element.Name != a + "ln") ||
+            owner.Element(wps + "style") is not null ||
+            owner.Element(wps + "bodyPr") is { HasElements: true } bodyProperties &&
+                !(allowsPlainBodyProperties && bodyProperties.Elements().Take(2).ToArray() is [var fit] && fit.Name == a + "noAutofit" &&
+                    HasPlainTextBoxFlow(shape, bodyProperties))) return null;
+        var outerExtent = frame.Element(wp + "extent");
+        if (shape.Element(a + "xfrm") is { } transform &&
+            (transform.Attributes().Any(attribute => !IsIdentityTransformAttribute(attribute)) ||
+             transform.Elements().ToArray() is not [var offset, var extent] ||
+             offset.Name != a + "off" || OoxUnits.ReadCoordinateEmus((string?)offset.Attribute("x")) != 0 ||
+             OoxUnits.ReadCoordinateEmus((string?)offset.Attribute("y")) != 0 || extent.Name != a + "ext" ||
+             OoxUnits.ReadCoordinateEmus((string?)extent.Attribute("cx")) != OoxUnits.ReadCoordinateEmus((string?)outerExtent?.Attribute("cx")) ||
+             OoxUnits.ReadCoordinateEmus((string?)extent.Attribute("cy")) != OoxUnits.ReadCoordinateEmus((string?)outerExtent?.Attribute("cy")))) return null;
+        return (owner, opaqueFill);
+
+        bool HasNoLine(XElement? line) => allowsImplicitNoLine && line is null ||
             line?.Elements().ToArray() is [var fill] && fill.Name == a + "noFill";
 
         bool IsValidOpacityTransform(XElement transform) =>
@@ -889,10 +904,6 @@ internal sealed partial class DocxReader
                 "flipH" or "flipV" => OoxBoolean.IsXmlFalse(attribute.Value, StringComparison.Ordinal),
                 _ => false
             });
-
-        bool IsOffset(XElement? position, string reference) => (string?)position?.Attribute("relativeFrom") == reference &&
-            position!.Elements().ToArray() is [var offset] && offset.Name == wp + "posOffset" &&
-            OoxUnits.ReadCoordinateEmus(offset.Value) is >= 0;
     }
 
     private static (double Left, double Top, double Right, double Bottom)? ReadEffectExtent(XElement? element)

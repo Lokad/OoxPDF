@@ -2784,6 +2784,7 @@ internal sealed partial class DocxRenderer
         bool checkStaticText = false)
     {
         RenderParagraphBackgrounds(items, graphics, markupContext, cancellationToken);
+        List<DocxInlineImageLayout>? foregroundRectangles = null;
         DocxTableRowLayout? nextRowGeometry = null;
         for (int i = 0; i < items.Count; i++)
         {
@@ -2803,12 +2804,24 @@ internal sealed partial class DocxRenderer
                 }
                 continue;
             }
+            if (items[i] is DocxInlineImageLayout { Image.InlineRectangleFill: not null } rectangle)
+            {
+                (foregroundRectangles ??= []).Add(rectangle);
+                continue;
+            }
+
             DocxTableRowLayout? previousRow = i > 0 ? items[i - 1] as DocxTableRowLayout : null;
             DocxTableRowLayout? nextRow = i + 1 < items.Count ? items[i + 1] as DocxTableRowLayout : null;
             RenderLayoutItem(items[i], previousRow, nextRow, ref nextRowGeometry, graphics, pageImages, fontResources, markupContext,
                 diagnosticSink, pageNumber, pageCount, cancellationToken, imageCache, ref imageIndex, navigation,
                 background, bodyPartName);
         }
+
+        // Plain inline shapes reserve their measured slot and paint over later body text.
+        if (foregroundRectangles is null) return;
+        foreach (var rectangle in foregroundRectangles)
+            RenderInlineImage(PlaceInlineImageForPaint(rectangle, markupContext), graphics, pageImages, diagnosticSink,
+                cancellationToken, imageCache, ref imageIndex, fontResources, markupContext, navigation);
     }
 
     private static void RenderLayoutItem(

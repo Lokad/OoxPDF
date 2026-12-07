@@ -2616,6 +2616,57 @@ internal static class DocxGlyphlessAnchorTests
         </w:drawing></w:r>
         """;
 
+    public static void DocxDirectInlineRectanglesKeepTheirSignedExactBodyFrames()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var pages = Render(Shape(10) + Text("Between") + Shape(-30));
+            var page = pages.Single();
+            var baseline = FindLabel(pages, "BeforeBoth");
+            var between = FindLabel(pages, "Between");
+            var after = FindLabel(pages, "AfterBoth");
+            TestAssert.Equal(baseline.Y, between.Y);
+            TestAssert.Equal(baseline.Y, after.Y);
+            TestAssert.Equal(0, page.Images.Count);
+            var fills = Regex.Matches(page.Content, @"(?m)^([\d.]+) ([\d.]+) 24 24 re f\r?$");
+            TestAssert.Equal(2, fills.Count);
+            TestAssert.DoesNotContain("24 24 re W n", page.Content);
+            TestAssert.True(fills[0].Index > page.Content.LastIndexOf("\nET", StringComparison.Ordinal),
+                "Both foreground vectors paint after the following line's text.");
+            double Read(int i, int group) => double.Parse(fills[i].Groups[group].Value, CultureInfo.InvariantCulture);
+            var raised = (X: Read(0, 1), Y: Read(0, 2));
+            var lowered = (X: Read(1, 1), Y: Read(1, 2));
+            TestAssert.True(Math.Abs(raised.Y - baseline.Y - 5d) < .001d &&
+                Math.Abs(lowered.Y - baseline.Y + 15d) < .001d &&
+                Math.Abs(raised.X + 24d - between.X) < .001d && Math.Abs(lowered.X + 24d - after.X) < .001d,
+                "The full authored vectors consume their inline widths and retain signed external paint.");
+            var rejected = Render(Shape(10, "5400000") + Text("Between") + Shape(-30, "5400000"));
+            TestAssert.DoesNotContain("24 24 re f", rejected.Single().Content);
+            TestAssert.Equal(FindLabel(rejected, "Following"), FindLabel(pages, "Following"));
+
+            PdfPage[] Render(string inline) => RenderFrameBody(
+                $"<w:p><w:pPr>{RectangleOwnerSpacing(24)}</w:pPr>" + Text("BeforeBoth") + inline + Text("AfterBoth") +
+                "</w:p>" + Paragraph("Following", RectangleOwnerSpacing(12)), 15840, resolver, mode, geometry);
+        }
+
+        static string Text(string value) => $"<w:r><w:t>{value}</w:t></w:r>";
+        static string Shape(int halfPoints, string rotation = "0") => $"""
+            <w:r><w:rPr><w:position w:val="{halfPoints}"/></w:rPr>
+              <w:drawing xmlns:wp="{OoxNamespaces.WordprocessingDrawingNamespace}" xmlns:a="{OoxNamespaces.DrawingNamespace}"
+                         xmlns:wps="{OoxNamespaces.WordprocessingShapeNamespace}">
+                <wp:inline><wp:extent cx="304800" cy="304800"/><wp:docPr id="{(halfPoints > 0 ? 1 : 2)}" name="Box"/>
+                  <a:graphic><a:graphicData uri="{OoxNamespaces.WordprocessingShapeNamespace}">
+                    <wps:wsp><wps:cNvSpPr/><wps:spPr>
+                      <a:xfrm rot="{rotation}"><a:off x="0" y="0"/><a:ext cx="304800" cy="304800"/></a:xfrm>
+                      <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                      <a:solidFill><a:srgbClr val="12BFD8"/></a:solidFill><a:ln><a:noFill/></a:ln>
+                    </wps:spPr><wps:bodyPr><a:noAutofit/></wps:bodyPr></wps:wsp>
+                  </a:graphicData></a:graphic></wp:inline>
+              </w:drawing></w:r>
+            """;
+    }
+
     public static void DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing()
     {
         var resolver = new PortableRenderingTests.PinnedResolver();

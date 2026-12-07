@@ -173,6 +173,11 @@ internal sealed partial class DocxRenderer
             PaintInlineArrow(graphics, paintFrame, arrow, paintFrame.Width / image.WidthPoints);
             return true;
         }
+        if (image.InlineRectangleFill is { } rectangle)
+        {
+            PaintDrawingBacking(graphics, paintFrame, (rectangle, 1d));
+            return true;
+        }
         PdfGraphicsBuilder.ContentMark? beforeBacking = null;
         if (image.BackingFill is { } backing)
         {

@@ -919,6 +919,7 @@ internal sealed record DocxInlineImage(double WidthPoints, double HeightPoints, 
     // The usual VML raster paints in full in an exact body line.
     public double VmlExactBaselineOffsetPoints { get; init; }
     public DocxInlineArrow? InlineArrow { get; init; }
+    public RgbColor? InlineRectangleFill { get; init; }
     public DocxPictureRectangle Crop { get; init; }
     public DocxPictureRectangle Fill { get; init; }
     public bool IsCroppedOut { get; init; }

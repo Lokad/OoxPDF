@@ -846,13 +846,14 @@ internal sealed partial class DocxLayoutEngine
     {
         double vmlOffset = image.Story?.Kind == DocxStoryKind.Body ? image.Image.VmlExactBaselineOffsetPoints : 0d;
         double offset = vmlOffset != 0d ? vmlOffset : image.Image.InlineBaselineOffsetPoints;
+        bool plainRectangle = image.Image.InlineRectangleFill is not null;
         if (offset == 0d || image.Height <= 0d ||
-            image.LineFrame is not { IsUsable: true } line || !IsUntransformedEmbeddedPicture(image.Image))
+            image.LineFrame is not { IsUsable: true } line || !plainRectangle && !IsUntransformedEmbeddedPicture(image.Image))
             return image;
 
         // The exact slot owns its baseline and advance. Shift only the paint.
         double y = image.Y + ResolveInlinePictureBottomOffset(offset, image.Height);
-        bool usesLineViewport = clipToLine && vmlOffset == 0d;
+        bool usesLineViewport = clipToLine && vmlOffset == 0d && !plainRectangle;
         double pictureTop = y + image.Height;
         double lineTop = line.Bottom + line.Height;
         double clipBottom = Math.Max(y, line.Bottom);
