@@ -556,7 +556,8 @@ internal sealed partial class PptxRenderer
         if (estimateVerticalOffset && bodyProperties.VerticalAnchor is TextVerticalAnchor.Middle or TextVerticalAnchor.Bottom)
         {
             double contentHeight = measurement?.Height ??
-                await EstimateTextHeightAsync(paragraphs, textWrapWidth, bodyProperties, context.FontResolver, context.CancellationToken).ConfigureAwait(false);
+                await EstimateTextHeightAsync(paragraphs, textWrapWidth, bodyProperties, context.FontResolver, context.CancellationToken,
+                    isTableCell: true).ConfigureAwait(false);
             verticalOffset = Math.Max(0d, textHeight - contentHeight);
             if (bodyProperties.VerticalAnchor == TextVerticalAnchor.Middle)
             {

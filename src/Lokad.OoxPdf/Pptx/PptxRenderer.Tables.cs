@@ -615,7 +615,7 @@ internal sealed partial class PptxRenderer
                 (HasAbsentAutofit(frame.BodyProperties) || HasNoAutoFit(frame.BodyProperties)) &&
                 frame.TextWrapWidth <= PptxSceneBuilder.MinimumTableCellInteriorWidthPoints + PptxTextMetricRules.CoordinateTolerance;
             double textHeight = await EstimateTextHeightAsync(frame.Paragraphs, frame.TextWrapWidth, frame.BodyProperties,
-                context.FontResolver, context.CancellationToken, measureNarrowCellChunks).ConfigureAwait(false);
+                context.FontResolver, context.CancellationToken, measureNarrowCellChunks, isTableCell: true).ConfigureAwait(false);
             textMeasurements.Add(frame.TextBody, new TableCellTextMeasurement(frame.Paragraphs, textHeight));
             if (textHeight <= PptxTextMetricRules.TextStateTolerance)
             {

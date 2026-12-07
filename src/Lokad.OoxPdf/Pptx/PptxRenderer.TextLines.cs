@@ -11,6 +11,32 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
+    private static PptxTabStop ResolveTabFieldStop(
+        double cursorX, double paragraphTextX, double lineEnd, bool allowWrapping,
+        ResolvedParagraphTextStyle style, IReadOnlyList<PptxTextFlowRun> runs,
+        int runIndex, int segmentIndex, TextAdvanceEstimator advanceEstimator)
+    {
+        PptxTabStop stop = ResolveNextTab(cursorX, paragraphTextX, style);
+        if (stop.Alignment == PptxTabAlignment.Left ||
+            allowWrapping && stop.Position > lineEnd + PptxTextMetricRules.CoordinateTolerance)
+            return stop;
+
+        double fieldAdvance = MeasureTabFieldAdvance(runs, runIndex, segmentIndex + 1, advanceEstimator);
+        double fieldStart = stop.Position - (stop.Alignment == PptxTabAlignment.Center ? fieldAdvance / 2d : fieldAdvance);
+        return fieldStart >= cursorX - PptxTextMetricRules.CoordinateTolerance
+            ? stop with { Position = Math.Max(cursorX, fieldStart) }
+            : stop;
+    }
+
+    private static bool TabNeedsOwnLine(PptxTabStop stop, double tabSpaceWidth, double cursorX, double paragraphTextX, double lineEnd)
+    {
+        // A left tab has a paintable space of its own. If the stop leaves no
+        // room for it, move the tab once and let the next word wrap normally.
+        return stop.Alignment == PptxTabAlignment.Left &&
+            cursorX > paragraphTextX + PptxTextMetricRules.CoordinateTolerance &&
+            stop.Position + tabSpaceWidth > lineEnd + PptxTextMetricRules.CoordinateTolerance;
+    }
+
     private static double MeasureTabFieldAdvance(IReadOnlyList<PptxTextFlowRun> runs, int runIndex, int segmentIndex, TextAdvanceEstimator advanceEstimator)
     {
         double advance = 0d;

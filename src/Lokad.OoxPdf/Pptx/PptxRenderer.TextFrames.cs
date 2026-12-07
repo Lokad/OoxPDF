@@ -452,6 +452,11 @@ internal sealed partial class PptxRenderer
             UsesOrdinaryTopAnchoredSlideTextFrame(frame);
         bool clipFullLines = cullOutOfFrameLines && frame.BodyProperties.VerticalAnchor == TextVerticalAnchor.Top &&
             UsesOrdinaryRectangularTextFlow(frame) && frame.Paragraphs.All(UsesOrdinaryLineSpacing);
+        bool usesCompactTableCellLines = frame.TableRowIndex.HasValue &&
+            frame.Orientation == PptxTextOrientation.Horizontal && frame.TextRotationDegrees == 0d &&
+            frame.BodyProperties.VerticalAnchor == TextVerticalAnchor.Top &&
+            !ClipsTextVerticalOverflow(ParseTextVerticalOverflow((string?)frame.TextBody
+                .Element(DrawingNamespace + "bodyPr")?.Attribute("vertOverflow")));
         bool hasCulledVisibleTableText = false;
         int autoNumberValue = 1;
         var autoNumberSequences = new Dictionary<int, (string Type, int Start, int Next)>();
@@ -532,7 +537,10 @@ internal sealed partial class PptxRenderer
             bool afterLeadingManualLineBreak = false;
             bool shapeAutoFit = HasShapeAutoFit(frame.BodyProperties);
             bool useExplicitMultipleBaselineOffset = ShouldUseExplicitMultipleBaselineOffset(frame, paragraphStyle.LineSpacing);
-            double cursorY = cursorLineTop - ReadFirstLineBaselineOffset(paragraph, paragraphStyle.LineSpacing, advanceEstimator, frame.UseOfficeBaselineFloor, useExplicitMultipleBaselineOffset);
+            PptxTextRunModel? firstRun = paragraph.Runs.FirstOrDefault(run => run.Kind != PptxTextRunKind.Break);
+            bool startsWithManualBreak = paragraph.Runs.FirstOrDefault()?.Kind == PptxTextRunKind.Break;
+            double cursorY = cursorLineTop - ReadBaseline(firstRun?.Style.NominalFontSize ?? paragraph.FirstLineFallbackFontSize,
+                firstRun?.Style, startsWithManualBreak || paragraph.HasManualLineBreak);
             double firstLineIndent = useCharacterBulletFirstLine ? paragraphStyle.Indent.Hanging : 0d;
             double cursorX = paragraphTextX + firstLineIndent;
             double maxFontSize = 0d;
@@ -650,19 +658,25 @@ internal sealed partial class PptxRenderer
                     if (flowSegment.Kind == PptxTextFlowSegmentKind.Tab)
                     {
                         double tabSpaceWidth = advanceEstimator.Measure(" ", runStyle.FontSize, runStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, runStyle.KerningEnabled);
-                        TextRun tabRun = new(" ", cursorX, cursorY, PptxTextMetricRules.MinimumWidth(tabSpaceWidth), frame.TextHeight, columnClipX, frame.TextClipY, columnClipWidth, frame.TextClipHeight, runStyle.FontSize, runStyle.CharacterSpacing, runStyle.BaselineOffset, runStyle.Color, runStyle.Alpha, runStyle.Highlight, runStyle.Bold, runStyle.Italic, runStyle.Underline, runStyle.Strike, runStyle.KerningEnabled, paragraphStyle.Alignment, runStyle.Typeface, frame.TextRotationDegrees, frame.RotationCenterX, frame.RotationCenterY, FlipHorizontal: false, FlipVertical: false, PreventCoalesce: true, Outline: runStyle.Outline, StrictClip: strictClip);
-                        line.Add(modelRun, tabRun, cursorX + tabSpaceWidth, BuildTextAtoms(tabRun, advanceEstimator, PptxTextAtomKind.Tab), BuildGlyphSpan(tabRun, advanceEstimator, 0d));
-                        PptxTabStop stop = ResolveNextTab(cursorX, paragraphTextX, paragraphStyle);
-                        double fieldX = stop.Position;
-                        if (stop.Alignment != PptxTabAlignment.Left &&
-                            (!allowWrapping || fieldX <= columnStartX + effectiveTextWidth + PptxTextMetricRules.CoordinateTolerance))
+                        double lineEnd = columnStartX + effectiveTextWidth;
+                        PptxTabStop stop = ResolveTabFieldStop(cursorX, paragraphTextX, lineEnd, allowWrapping,
+                            paragraphStyle, flowParagraph.Runs, runIndex, segmentIndex, advanceEstimator);
+                        if (allowWrapping && frame.TableRowIndex.HasValue && frame.Orientation == PptxTextOrientation.Horizontal &&
+                            TabNeedsOwnLine(stop, tabSpaceWidth, cursorX, paragraphTextX, lineEnd))
                         {
-                            double fieldAdvance = MeasureTabFieldAdvance(flowParagraph.Runs, runIndex, segmentIndex + 1, advanceEstimator);
-                            double fieldStart = fieldX - (stop.Alignment == PptxTabAlignment.Center ? fieldAdvance / 2d : fieldAdvance);
-                            if (fieldStart >= cursorX - PptxTextMetricRules.CoordinateTolerance)
-                                fieldX = Math.Max(cursorX, fieldStart);
+                            double lineFontSize = ResolveLineFontSize(maxFontSize, paragraphStyle.FontSize);
+                            CommitParagraphLine(lineFontSize, columnStartX, effectiveTextWidth, justify: false, distribute: false);
+                            AdvanceTextLine(ReadLineAdvance(paragraphStyle.LineSpacing, lineFontSize));
+                            cursorY = cursorLineTop - ReadBaseline(runStyle.NominalFontSize, runStyle);
+                            cursorX = paragraphTextX;
+                            line.Reset(cursorX);
+                            maxFontSize = 0d;
+                            stop = ResolveNextTab(cursorX, paragraphTextX, paragraphStyle);
                         }
-                        cursorX = fieldX;
+
+                        TextRun tabRun = CreateFragmentRun(" ", cursorX, tabSpaceWidth, runStyle.FontSize, runStyle, preventCoalesce: true);
+                        line.Add(modelRun, tabRun, cursorX + tabSpaceWidth, BuildTextAtoms(tabRun, advanceEstimator, PptxTextAtomKind.Tab), BuildGlyphSpan(tabRun, advanceEstimator, 0d));
+                        cursorX = stop.Position;
                         line.AdvanceTo(cursorX);
                         previousAdvanceCodePoint = null;
                         pendingVisibleLeadingAdjustment = 0d;
@@ -805,7 +819,7 @@ internal sealed partial class PptxRenderer
                             distribute: paragraphStyle.Alignment == TextAlignment.Distributed);
                         double lineAdvance = ReadLineAdvance(paragraphStyle.LineSpacing, lineFontSize);
                         AdvanceTextLine(lineAdvance);
-                        cursorY = cursorLineTop - LineBaselineOffset(fragmentFontSize, paragraphStyle.LineSpacing, runStyle, advanceEstimator, frame.UseOfficeBaselineFloor, useExplicitMultipleBaselineOffset);
+                        cursorY = cursorLineTop - ReadBaseline(fragmentFontSize, runStyle);
                         cursorX = paragraphTextX;
                         line.Reset(paragraphTextX);
                         maxFontSize = 0d;
@@ -921,7 +935,7 @@ internal sealed partial class PptxRenderer
                                 distribute: paragraphStyle.Alignment == TextAlignment.Distributed);
                             double freshLineAdvance = ReadLineAdvance(paragraphStyle.LineSpacing, freshLineFontSize);
                             AdvanceTextLine(freshLineAdvance);
-                            cursorY = cursorLineTop - LineBaselineOffset(fragmentFontSize, paragraphStyle.LineSpacing, runStyle, advanceEstimator, frame.UseOfficeBaselineFloor, useExplicitMultipleBaselineOffset);
+                            cursorY = cursorLineTop - ReadBaseline(fragmentFontSize, runStyle);
                             cursorX = paragraphTextX;
                             line.Reset(paragraphTextX);
                             maxFontSize = 0d;
@@ -992,7 +1006,7 @@ internal sealed partial class PptxRenderer
                                     distribute: paragraphStyle.Alignment == TextAlignment.Distributed);
                                 double lineAdvance = ReadLineAdvance(paragraphStyle.LineSpacing, lineFontSize);
                                 AdvanceTextLine(lineAdvance);
-                                cursorY = cursorLineTop - LineBaselineOffset(fragmentFontSize, paragraphStyle.LineSpacing, runStyle, advanceEstimator, frame.UseOfficeBaselineFloor, useExplicitMultipleBaselineOffset);
+                                cursorY = cursorLineTop - ReadBaseline(fragmentFontSize, runStyle);
                                 cursorX = paragraphTextX;
                                 line.Reset(paragraphTextX);
                                 maxFontSize = 0d;
@@ -1024,9 +1038,7 @@ internal sealed partial class PptxRenderer
 
             if (double.IsNaN(cursorY))
             {
-                cursorY = cursorLineTop - (afterManualLineBreak
-                    ? ManualBreakBaselineOffset(paragraphLineFontSize, paragraphStyle.LineSpacing, useExplicitMultipleBaselineOffset)
-                    : LineBaselineOffset(paragraphLineFontSize, paragraphStyle.LineSpacing, useExplicitMultipleBaselineOffset));
+                cursorY = cursorLineTop - ReadBaseline(paragraphLineFontSize, style: null, manualBreak: afterManualLineBreak);
             }
 
             CommitParagraphLine(paragraphLineFontSize, columnStartX, effectiveTextWidth, justify: false,
@@ -1063,8 +1075,30 @@ internal sealed partial class PptxRenderer
                 // The top-anchored ordinary rectangle admits whole line boxes strictly.
                 if (clipFullLines && !FitsStrictVerticalLineBudget(box, flowFrame.Box.CursorTop - frame.TextHeight))
                     return;
+                int count = lineLayouts.Count;
                 AddAlignedParagraphLine(lineLayouts, line, box, paragraphStyle.Alignment, textX, textWidth,
                     justify, distribute && !suppressNoWrapDistribution, advanceEstimator);
+                if (lineLayouts.Count > count && IsCompactCellLine(fontSize))
+                    lineLayouts[^1] = ExtendCompactCellPaintClip(lineLayouts[^1], document.SlideHeightPoints, advanceEstimator);
+            }
+
+            bool IsCompactCellLine(double fontSize) => usesCompactTableCellLines &&
+                paragraphStyle.LineSpacing.IsAbsolute && paragraphStyle.LineSpacing.Value < fontSize;
+
+            double ReadBaseline(double fontSize, ResolvedRunTextStyle? style, bool manualBreak = false)
+            {
+                LineSpacing spacing = paragraphStyle.LineSpacing;
+                if (IsCompactCellLine(fontSize))
+                {
+                    // Place the face baseline proportionally within the contracted line grid.
+                    double naturalAdvance = fontSize * PptxTextMetricRules.CssNormalLineHeightFallback;
+                    double baseline = BaselineOffset(fontSize, style, advanceEstimator, useOfficeBaselineFloor: false, spacing);
+                    return spacing.Value * Math.Min(1d, baseline / naturalAdvance);
+                }
+
+                return manualBreak
+                    ? ManualBreakBaselineOffset(fontSize, spacing, useExplicitMultipleBaselineOffset)
+                    : LineBaselineOffset(fontSize, spacing, style, advanceEstimator, frame.UseOfficeBaselineFloor, useExplicitMultipleBaselineOffset);
             }
 
             void AdvanceTextLine(double advance)
@@ -1107,9 +1141,7 @@ internal sealed partial class PptxRenderer
             {
                 if (!double.IsNaN(cursorY)) return;
 
-                cursorY = cursorLineTop - (afterLeadingManualLineBreak
-                    ? ManualBreakBaselineOffset(runStyle.NominalFontSize, paragraphStyle.LineSpacing, useExplicitMultipleBaselineOffset)
-                    : LineBaselineOffset(runStyle.NominalFontSize, paragraphStyle.LineSpacing, runStyle, advanceEstimator, frame.UseOfficeBaselineFloor, useExplicitMultipleBaselineOffset));
+                cursorY = cursorLineTop - ReadBaseline(runStyle.NominalFontSize, runStyle, afterLeadingManualLineBreak);
                 afterManualLineBreak = false;
                 afterLeadingManualLineBreak = false;
             }

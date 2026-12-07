@@ -55,6 +55,37 @@ internal static class PptxBreakCompositionTests
         }
     }
 
+    public static void PptxCompactTableLinesPaintAllAdmittedGlyphs()
+    {
+        const double rowTop = 468d;
+        PdfPage page = Render(table: true, "t", autofit: false, "compact", literal: false, height: 24, clip: false);
+        var lines = PortableRenderingTests.ReadPaintedSourceLabels(page, ["AVAg", "AVAq"]);
+        TestAssert.True(Math.Abs(lines[0][0].Origin.Y - lines[1][0].Origin.Y - 16d) < .002d,
+            "The compact grid keeps both baselines 16 pt apart.");
+        TestAssert.True(lines[0].Any(glyph => glyph.Ink.Y + glyph.Ink.Height > rowTop),
+            "An admitted capital may paint above the implicit row clip.");
+        TestAssert.True(lines[1].Any(glyph => glyph.Ink.Y < rowTop - 32d),
+            "The second line keeps its descender at the lower row edge.");
+
+        PdfPage clipped = Render(table: true, "t", autofit: false, "compact", literal: false, height: 24);
+        TestAssert.Equal("AVAg", string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(clipped).Select(show => show.Text)));
+    }
+
+    public static void PptxTableTabStopsKeepWordsAndReservedLines()
+    {
+        foreach (var (stop, expectedAdvance) in new (int?, double)[] { (null, 48d), (58, 24d), (30, 0d) })
+        {
+            PdfPage page = Render(table: true, "t", autofit: false, "tab", literal: false, height: 24, clip: false,
+                width: 75, defaultTabSize: stop);
+            var words = PortableRenderingTests.ReadPaintedSourceLabels(page, ["AA", "BBB"]);
+            TestAssert.True(Math.Abs(words[0][0].Origin.Y - words[1][0].Origin.Y - expectedAdvance) < .002d,
+                "The row admits the word at the baseline selected by tab layout.");
+            double expectedX = expectedAdvance == 0d ? 102d : 72d;
+            TestAssert.True(Math.Abs(words[1][0].Origin.X - expectedX) < .002d,
+                "A fitting tab field uses its stop and a wrapped word starts at the left edge.");
+        }
+    }
+
     private static void CheckPair(bool table, string anchor, bool autofit, string variant)
     {
         double height = variant == "ordinary" ? 96 : 224;
@@ -87,7 +118,8 @@ internal static class PptxBreakCompositionTests
         }
     }
 
-    private static PdfPage Render(bool table, string anchor, bool autofit, string variant, bool literal, double height)
+    private static PdfPage Render(bool table, string anchor, bool autofit, string variant, bool literal, double height, bool clip = true,
+        double width = 288, int? defaultTabSize = null)
     {
         string text = variant switch
         {
@@ -98,25 +130,35 @@ internal static class PptxBreakCompositionTests
             "blank" => Break() + Run("Alpha") + Break() + Break() + Run("Beta") + Break() + Run("Gamma") + Break(),
             "mixed-size" when literal => Run("Alpha&#xA;", 12) + Run("Beta&#xA;", 18) + Run("Gamma"),
             "mixed-size" => Run("Alpha", 12) + Break(12) + Run("Beta", 18) + Break(18) + Run("Gamma"),
+            "compact" => Run("AVAg", 20) + Break(20) + Run("AVAq", 20),
+            "tab" => Run("AA&#x9;BBB", 20),
             "fixed-prose" or "natural-prose" => Run("Alpha Beta Gamma"),
             _ when literal => Run("Alpha&#xA;Beta&#xA;Gamma"),
             _ => Run("Alpha") + Break() + Run("Beta") + Break() + Run("Gamma")
         };
-        string spacing = variant == "natural-prose" ? "" : """<a:lnSpc><a:spcPts val="2400"/></a:lnSpc>""";
+        string spacing = variant switch
+        {
+            "natural-prose" => "",
+            "compact" => """<a:lnSpc><a:spcPts val="1600"/></a:lnSpc>""",
+            _ => """<a:lnSpc><a:spcPts val="2400"/></a:lnSpc>"""
+        };
+        string clipAttribute = clip ? """ vertOverflow="clip" """ : "";
+        string tabAttribute = defaultTabSize is { } stop ? FormattableString.Invariant($""" defTabSz="{stop * 12700}" """) : "";
         string body = $$"""
-            <a:bodyPr anchor="{{anchor}}" vertOverflow="clip" lIns="0" rIns="0" tIns="0" bIns="0">{{(autofit ? "<a:noAutofit/>" : "")}}</a:bodyPr><a:lstStyle/>
-            <a:p><a:pPr>{{spacing}}<a:defRPr sz="2400"><a:latin typeface="DejaVu Sans"/></a:defRPr></a:pPr>{{text}}</a:p>
+            <a:bodyPr anchor="{{anchor}}"{{clipAttribute}} lIns="0" rIns="0" tIns="0" bIns="0">{{(autofit ? "<a:noAutofit/>" : "")}}</a:bodyPr><a:lstStyle/>
+            <a:p><a:pPr{{tabAttribute}}>{{spacing}}<a:defRPr sz="2400"><a:latin typeface="DejaVu Sans"/></a:defRPr></a:pPr>{{text}}</a:p>
             """;
         string emuHeight = ((int)(height * 12700)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string emuWidth = FormattableString.Invariant($"{(int)(width * 12700)}");
         string content = table ? $$"""
             <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="Break composition table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
-            <p:xfrm><a:off x="914400" y="914400"/><a:ext cx="3657600" cy="{{emuHeight}}"/></p:xfrm>
+            <p:xfrm><a:off x="914400" y="914400"/><a:ext cx="{{emuWidth}}" cy="{{emuHeight}}"/></p:xfrm>
             <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/>
-            <a:tblGrid><a:gridCol w="3657600"/></a:tblGrid><a:tr h="{{emuHeight}}"><a:tc><a:txBody>{{body}}</a:txBody>
+            <a:tblGrid><a:gridCol w="{{emuWidth}}"/></a:tblGrid><a:tr h="{{emuHeight}}"><a:tc><a:txBody>{{body}}</a:txBody>
             <a:tcPr anchor="{{anchor}}" marL="0" marR="0" marT="0" marB="0"/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>
             """ : $$"""
             <p:sp><p:nvSpPr><p:cNvPr id="2" name="Break composition"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-            <p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="3657600" cy="{{emuHeight}}"/></a:xfrm><a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>
+            <p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="{{emuWidth}}" cy="{{emuHeight}}"/></a:xfrm><a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>
             <p:txBody>{{body}}</p:txBody></p:sp>
             """;
         var entries = new Dictionary<string, string>

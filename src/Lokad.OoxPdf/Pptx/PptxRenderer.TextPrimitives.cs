@@ -286,21 +286,6 @@ internal sealed partial class PptxRenderer
             : normalAdvance;
     }
 
-    private static double ReadFirstLineBaselineOffset(
-        PptxTextParagraphModel paragraph,
-        LineSpacing lineSpacing,
-        TextAdvanceEstimator advanceEstimator,
-        bool useOfficeBaselineFloor,
-        bool useExplicitMultipleBaselineOffset)
-    {
-        bool startsWithManualLineBreak = paragraph.Runs.FirstOrDefault()?.Kind == PptxTextRunKind.Break;
-        PptxTextRunModel? firstRun = paragraph.Runs.FirstOrDefault(run => run.Kind != PptxTextRunKind.Break);
-        double fontSize = firstRun?.Style.NominalFontSize ?? paragraph.FirstLineFallbackFontSize;
-        return startsWithManualLineBreak || paragraph.HasManualLineBreak
-            ? ManualBreakBaselineOffset(fontSize, lineSpacing, useExplicitMultipleBaselineOffset)
-            : LineBaselineOffset(fontSize, lineSpacing, firstRun?.Style, advanceEstimator, useOfficeBaselineFloor, useExplicitMultipleBaselineOffset);
-    }
-
     private static double ReadManualBreakLineAdvance(LineSpacing lineSpacing, double fontSize)
     {
         return lineSpacing.IsExplicit ? ReadLineAdvance(lineSpacing, fontSize) : fontSize * PptxTextMetricRules.OfficeManualBreakDefaultLineHeightFallback;
@@ -516,7 +501,8 @@ internal sealed partial class PptxRenderer
         PptxTextBodyProperties bodyProperties,
         PresentationFontResolver? fontResolver = null,
         CancellationToken cancellationToken = default,
-        bool measureNarrowCellChunks = false)
+        bool measureNarrowCellChunks = false,
+        bool isTableCell = false)
     {
         double height = 0d;
         fontResolver ??= new PresentationFontResolver(await WindowsFontResolver.CreateAsync(cancellationToken).ConfigureAwait(false), cancellationToken);
@@ -579,25 +565,18 @@ internal sealed partial class PptxRenderer
             bool lineItalic = false;
             double lineWidth = 0d;
             bool hasLineContent = false;
-            foreach (PptxTextFlowRun flowRun in flowParagraph.Runs)
+            for (int runIndex = 0; runIndex < flowParagraph.Runs.Count; runIndex++)
             {
+                PptxTextFlowRun flowRun = flowParagraph.Runs[runIndex];
                 ResolvedRunTextStyle runStyle = flowRun.Style;
-                foreach (PptxTextFlowSegment segment in flowRun.Segments)
+                for (int segmentIndex = 0; segmentIndex < flowRun.Segments.Count; segmentIndex++)
                 {
+                    PptxTextFlowSegment segment = flowRun.Segments[segmentIndex];
                     if (segment.Kind == PptxTextFlowSegmentKind.SoftHyphen)
                         continue;
-
                     if (segment.Kind == PptxTextFlowSegmentKind.Break)
                     {
-                        // Flow already represents both a:br and literal line
-                        // breaks. Both end an estimated line before anchoring.
-                        height += ReadEstimatedAnchorLineAdvance(lineSpacing, ResolveLineFontSize(maxFontSize, paragraphFontSize), lineTypeface, lineBold, lineItalic, bodyProperties, advanceEstimator);
-                        maxFontSize = 0d;
-                        lineTypeface = null;
-                        lineBold = false;
-                        lineItalic = false;
-                        lineWidth = 0d;
-                        hasLineContent = false;
+                        CommitLine();
                         continue;
                     }
 
@@ -610,21 +589,29 @@ internal sealed partial class PptxRenderer
                         runStyle.Italic,
                         runStyle.CharacterSpacing,
                         runStyle.KerningEnabled);
-                    if (allowWrapping &&
+                    bool isTab = segment.Kind == PptxTextFlowSegmentKind.Tab;
+                    if (isTab)
+                    {
+                        PptxTabStop stop = ResolveTabFieldStop(lineWidth, 0d, textWidth, allowWrapping,
+                            paragraphStyle, flowParagraph.Runs, runIndex, segmentIndex, advanceEstimator);
+                        if (allowWrapping && isTableCell &&
+                            bodyProperties.Orientation == PptxTextOrientation.Horizontal &&
+                            TabNeedsOwnLine(stop, advance, lineWidth, 0d, textWidth))
+                        {
+                            CommitLine();
+                            stop = ResolveNextTab(0d, 0d, paragraphStyle);
+                        }
+                        advance = stop.Position - lineWidth;
+                    }
+                    else if (allowWrapping &&
                         !string.IsNullOrWhiteSpace(segment.AdvanceText) &&
                         lineWidth > PptxTextMetricRules.TextStateTolerance &&
                         lineWidth + advance > textWidth)
                     {
-                        height += ReadEstimatedAnchorLineAdvance(lineSpacing, ResolveLineFontSize(maxFontSize, paragraphFontSize), lineTypeface, lineBold, lineItalic, bodyProperties, advanceEstimator);
-                        maxFontSize = fontSize;
-                        lineTypeface = runStyle.Typeface;
-                        lineBold = runStyle.Bold;
-                        lineItalic = runStyle.Italic;
-                        lineWidth = 0d;
-                        hasLineContent = false;
+                        CommitLine();
                     }
 
-                    if (string.IsNullOrWhiteSpace(segment.AdvanceText) && lineWidth <= PptxTextMetricRules.TextStateTolerance)
+                    if (!isTab && string.IsNullOrWhiteSpace(segment.AdvanceText) && lineWidth <= PptxTextMetricRules.TextStateTolerance)
                     {
                         continue;
                     }
@@ -643,8 +630,17 @@ internal sealed partial class PptxRenderer
             }
 
             if (hasLineContent || maxFontSize > PptxTextMetricRules.TextStateTolerance)
+                CommitLine();
+
+            void CommitLine()
             {
                 height += ReadEstimatedAnchorLineAdvance(lineSpacing, ResolveLineFontSize(maxFontSize, paragraphFontSize), lineTypeface, lineBold, lineItalic, bodyProperties, advanceEstimator);
+                maxFontSize = 0d;
+                lineTypeface = null;
+                lineBold = false;
+                lineItalic = false;
+                lineWidth = 0d;
+                hasLineContent = false;
             }
         }
 

@@ -480,22 +480,65 @@ internal sealed partial class PptxRenderer
                 if (run.Alpha <= 0d || run.GlyphRotationQuarterTurns != 0)
                     continue;
 
-                double baseline = run.Y + run.BaselineOffset;
                 foreach (PptxTextGlyphLayout glyph in span.GlyphSpan.Glyphs)
                 {
-                    if (glyph.GlyphId == 0 ||
-                        advanceEstimator.ResolveGlyphFont(run.FontFamily, run.Bold, run.Italic, glyph.CodePoint)
-                            is not { Font: { } font } ||
-                        !font.TryGetGlyphBounds(glyph.GlyphId, out var bounds))
+                    if (!TryReadVerticalGlyphInk(run, glyph, run.FontSize, advanceEstimator, out double bottom, out _))
                         continue;
 
-                    double room = baseline + bounds.YMin * run.FontSize / font.UnitsPerEm - clipBottom;
+                    double room = bottom - clipBottom;
                     if (room >= 0d)
                         limited = Math.Min(limited, room);
                 }
             }
         }
         return limited;
+    }
+
+    private static PptxTextLineLayout ExtendCompactCellPaintClip(PptxTextLineLayout line, double slideHeight, TextAdvanceEstimator advanceEstimator)
+    {
+        // Only admitted lines reach this point. Let their ink extend past the
+        // implicit cell clip without affecting row height or the slide viewport.
+        var spans = line.Spans.ToArray();
+        for (int i = 0; i < spans.Length; i++)
+        {
+            PptxTextSpanLayout span = spans[i];
+            TextRun run = span.Run;
+            if (run.Alpha <= 0d || run.GlyphRotationQuarterTurns != 0)
+                continue;
+
+            double bottom = run.ClipY;
+            double top = bottom + run.ClipHeight;
+            double pdfFontSize = OfficePdfTextEmissionProfile.FontSize(run.FontSize);
+            foreach (PptxTextGlyphLayout glyph in span.GlyphSpan.Glyphs)
+            {
+                if (!TryReadVerticalGlyphInk(run, glyph, pdfFontSize, advanceEstimator, out double inkBottom, out double inkTop))
+                    continue;
+
+                bottom = Math.Min(bottom, inkBottom);
+                top = Math.Max(top, inkTop);
+            }
+
+            double y = Math.Max(0d, bottom);
+            double height = Math.Max(0d, Math.Min(slideHeight, top) - y);
+            spans[i] = span with { Run = run with { ClipY = y, ClipHeight = height } };
+        }
+        return line with { Spans = spans };
+    }
+
+    private static bool TryReadVerticalGlyphInk(TextRun run, PptxTextGlyphLayout glyph, double fontSize,
+        TextAdvanceEstimator advanceEstimator, out double bottom, out double top)
+    {
+        bottom = top = 0d;
+        if (glyph.GlyphId == 0 ||
+            advanceEstimator.ResolveGlyphFont(run.FontFamily, run.Bold, run.Italic, glyph.CodePoint) is not { Font: { } font } ||
+            !font.TryGetGlyphBounds(glyph.GlyphId, out var bounds))
+            return false;
+
+        double baseline = run.Y + run.BaselineOffset;
+        double scale = fontSize / font.UnitsPerEm;
+        bottom = baseline + bounds.YMin * scale;
+        top = baseline + bounds.YMax * scale;
+        return true;
     }
 
     private static double ResolveLayoutMaxFontSize(PptxTextFrameLayout layout)
