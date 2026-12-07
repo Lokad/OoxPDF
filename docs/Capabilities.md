@@ -150,7 +150,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   section changes keep their normal placement rules.
 - A page-started section of plain text in two equal columns can balance its
   last sheet and resume full-width text in a continuous section with the
-  same sheet geometry and static stories.
+  same sheet geometry and static stories. A fitting same-sheet band of
+  two equal columns keeps the blank mark of a supported explicit column
+  break in its authored column before resuming full-width text.
 - Supported legacy paragraph frames use the text-relative vertical anchor
   when the source omits it. Direct body frames keep run-level page and column
   breaks out of body flow unless `showBreaksInFrames` is enabled. Paragraph-level

@@ -20286,6 +20286,7 @@
   ],
   "docx-mixed-column-flow": [
     "=DocxColumnRelativeLegacyFrameKeepsSixLinesTogetherAndWrapsFollower",
+    "=DocxBalancedColumnsKeepIncomingColumnBreakMarks",
     "DocxPositionedHeaderTablesClearColumnsAndKeepBodyInkOnTheSheet",
     "DocxPositionedFooterTablesReserveCoveredColumnsAndLetTextResume",
     "DocxColumnAdmission",
