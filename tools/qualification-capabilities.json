@@ -2827,6 +2827,7 @@
     "DocxFallbackInlineBoxPageCountersFollowTheAdmittedFrame",
     "DocxGrowingInlineBoxesRetainCompleteChildInkAcrossContainers",
     "DocxGrowingInlineBoxFrameOwnsBothVerticalInsets",
+    "=DocxFixedInlineCellBoxClipsOverflowWithoutGrowingRow",
     "DocxSectionScopedInlineBoxesKeepTheirActualFontSources",
     "DocxSectionScopedInlineBoxesKeepVisibleLabelsInBothViews",
     "DocxStaticBoxTables",

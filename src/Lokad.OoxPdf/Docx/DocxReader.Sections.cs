@@ -259,6 +259,7 @@ internal sealed partial class DocxReader
             DocxInlineImage? backingPicture = backingBlip is null ? null :
                 ReadDrawingImage(inline, package, relationships, styles.RunThemeColors, revision, cancellationToken, backingBlip);
             var position = (positions ??= ReadRunInlinePositions(run, cancellationToken))[inline];
+            bool isDirectTextBox = shapeOwner is not null && textBoxContent.Parent?.Parent == shapeOwner;
             (textBoxes ??= []).Add(new DocxInlineTextBox(
                 (string?)extent?.Attribute("cx"),
                 (string?)extent?.Attribute("cy"),
@@ -273,9 +274,10 @@ internal sealed partial class DocxReader
                 SourceTextOffsetInRun = position.Offset,
                 SourceOrderInRun = position.Order,
                 Revisions = RevisionList(revision),
-                UsesTextBoxShapeAutoFit = shapeOwner is not null &&
-                    textBoxContent.Parent?.Parent == shapeOwner &&
+                UsesTextBoxShapeAutoFit = isDirectTextBox &&
                     UsesTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties, inline: true),
+                HasFixedTextBoxFlowClip = isDirectTextBox &&
+                    HasFixedTextBoxFlowClip(textBoxContent, textBoxBodyProperties),
                 BackingFill = ReadTextBoxBacking(textBoxContent, styles.RunThemeColors),
                 BackingPicture = backingPicture is { Opacity: > 0d } ? backingPicture : null,
                 BodyElements = ReadTextBoxBodyElements(

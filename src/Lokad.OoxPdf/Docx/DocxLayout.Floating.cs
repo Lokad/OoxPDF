@@ -1292,8 +1292,11 @@ internal sealed partial class DocxLayoutEngine
             double.IsFinite(fittedHeight) && fittedHeight > 0d &&
             storyLayout.TextLines.Count != 0 && storyLayout.HasResolvedCounterInputs &&
             textBox.BackingPicture is null && textBox.BodyElements.All(IsProseParagraph);
-        double boxHeight = useFittedHeight ? fittedHeight :
-            Math.Max(fileHeight * paragraphSpacingScale, fittedHeight);
+        double savedHeight = fileHeight * paragraphSpacingScale;
+        // The fixed viewport sets both the occupied height and the child clip.
+        // Measure the full story so glyphs crossing the edge still clip in place.
+        double boxHeight = textBox.HasFixedTextBoxFlowClip ? savedHeight :
+            useFittedHeight ? fittedHeight : Math.Max(savedHeight, fittedHeight);
         return new DocxInlineTextBoxLayout(
             textBox,
             boxX,

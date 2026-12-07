@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -41,6 +42,68 @@ internal static partial class DocxInlineCompositionTests
                     "Growing a frame retains each authored inset in the container's scale.");
                 TestAssert.True(Math.Abs(actual.TextLines[0].BaselineY - original.TextLines[0].BaselineY + top * scale) < .000001d,
                     "The top inset moves children; the bottom inset owns following clearance.");
+            }
+        }
+    }
+
+    public static void DocxFixedInlineCellBoxClipsOverflowWithoutGrowingRow()
+    {
+        var labels = GrowthLabels();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, CachedMathGeometry(mode));
+            const string trailer = "NEXT ROW LABEL";
+            var fixedPage = Render(fixedHeight: true);
+            var flowingPage = Render(fixedHeight: false);
+            AssertSourceLabelsPaint(fixedPage, mode, [.. labels[..2], trailer], "fixed inline box");
+            AssertSourceLabelsPaint(flowingPage, mode, [.. labels, trailer], "inline box with ordinary flow");
+            AssertLaterLinesAreClipped(fixedPage);
+            TestAssert.True(TrailerBaseline(fixedPage) > TrailerBaseline(flowingPage) + 35d,
+                "The next row starts below the authored frame without reserving the hidden box lines.");
+
+            PdfPage Render(bool fixedHeight)
+            {
+                var source = ReadGrowingInlineBox("cell", mode, 0d, 0d, (xml, w, _) =>
+                {
+                    XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+                    XNamespace wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+                    XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+                    var box = xml.Descendants(wp + "inline").Single(element => element.Descendants(wps + "wsp").Any());
+                    box.Descendants(a + "prstGeom").Single().SetAttributeValue("prst", "rect");
+                    var properties = box.Descendants(wps + "bodyPr").Single();
+                    properties.SetAttributeValue("anchor", "t");
+                    properties.Element(a + "spAutoFit")!.Remove();
+                    if (fixedHeight) properties.Add(new XElement(a + "noAutofit"));
+                    foreach (var extent in box.Descendants().Where(element =>
+                                 (element.Name == wp + "extent" || element.Name == a + "ext") && element.Attribute("cy") is not null))
+                        extent.SetAttributeValue("cy", 24 * 12700);
+                    foreach (var spacing in box.Descendants(w + "spacing"))
+                        spacing.SetAttributeValue(w + "lineRule", "exact");
+                    box.Ancestors(w + "tr").First().AddAfterSelf(new XElement(w + "tr",
+                        new XElement(w + "tc", new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", trailer))))));
+                });
+                return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+            }
+
+            double TrailerBaseline(PdfPage page) =>
+                DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                    .Single(show => show.Text.Trim() == trailer).Y;
+
+            void AssertLaterLinesAreClipped(PdfPage page)
+            {
+                foreach (var frame in DocxNoteClippingTests.ReadPhysicalPaintFrames(page))
+                foreach (var show in DocxCommentsTests.ReadEmbeddedGlyphTextShows(new(page.Width, page.Height, frame.Block, page.Fonts)))
+                {
+                    if (!labels.Skip(2).Contains(show.Text.Trim(), StringComparer.Ordinal)) continue;
+                    var font = show.Font.Font;
+                    foreach (char character in show.Text.Where(character => !char.IsWhiteSpace(character)))
+                    {
+                        TestAssert.True(font.TryGetGlyphBounds(font.MapCodePoint(character), out var ink),
+                            "The portable font supplies the clipped glyph.");
+                        double glyphTop = (show.Y + ink.YMax * show.Size / font.UnitsPerEm) * frame.Transform.M22 + frame.Transform.M32;
+                        TestAssert.True(glyphTop <= frame.Clip.Y + .01d, "Later box lines leave no ink below the fixed frame.");
+                    }
+                }
             }
         }
     }
