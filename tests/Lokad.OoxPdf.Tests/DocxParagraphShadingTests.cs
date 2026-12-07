@@ -19,36 +19,47 @@ internal static partial class DocxParagraphShadingTests
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
             PdfPage baseline = Render(mode).Single();
-            foreach (var (kind, size, visibleWidth) in new[] { ("single", 6, .72d), ("thick", 12, 1.44d) })
+            foreach (var (kind, size, space, stripe, stripeCount, reserve) in new[]
+                { ("single", 6, 6, .72d, 1, 6.75d), ("thick", 12, 6, 1.44d, 1, 7.5d), ("double", 8, 8, .96d, 2, 11d) })
             {
-                PdfPage page = Render(mode, kind, size).Single();
-                var border = ReadRectangles(page.Content).Single(rect => rect.Color == "1E2761");
-                TestAssert.True(Math.Abs(border.Height - visibleWidth) < .001d && border.Width > 400d,
-                    "A centered line still owns a full paragraph-width rule at the authored thickness.");
+                PdfPage page = Render(mode, kind, size, space).Single();
+                var bands = ReadRuleBands(page);
+                TestAssert.Equal(stripeCount, bands.Length);
+                TestAssert.True(bands.All(band => Math.Abs(band.Height - stripe) < .001d && band.Width > 400d &&
+                    band.X == bands[0].X && band.Width == bands[0].Width),
+                    "A centered line still owns the full paragraph-width rule at the authored thickness.");
+                if (stripeCount == 2)
+                    TestAssert.True(Math.Abs(bands[1].Y - bands[0].Y - 2d * stripe) < .001d,
+                        "The double border has an unpainted gap equal to either stripe.");
 
                 var source = Lines(baseline);
                 var painted = Lines(page);
                 TestAssert.Equal(source["Owner · line"], painted["Owner · line"]);
                 double moved = source["Following line"].Y - painted["Following line"].Y;
-                TestAssert.True(Math.Abs(moved - 6d - size / 8d) < .001d,
+                TestAssert.True(Math.Abs(moved - reserve) < .001d,
                     "The border and its gap add to the slot independently of collapsed 8pt after and 14pt before spacing.");
-                TestAssert.True(border.Y + border.Height <= painted["Owner · line"].Y - 6d &&
-                    border.Y > painted["Following line"].Y, "The complete rule fits between owner and successor paint.");
+                TestAssert.True(bands[^1].Y + bands[^1].Height <= painted["Owner · line"].Y - space &&
+                    bands[0].Y > painted["Following line"].Y, "The complete rule fits between owner and successor paint.");
             }
 
             foreach (var (kind, adjacent, between) in new[]
-                { ("nil", false, false), ("single", true, false), ("single", false, true), ("wave", false, false) })
+                { ("nil", false, false), ("single", true, false), ("single", false, true), ("double", true, false),
+                    ("double", false, true), ("wave", false, false) })
                 TestAssert.Equal(baseline.Content, Render(mode, kind, adjacent: adjacent, between: between).Single().Content);
 
-            var plainShort = Render(mode, shortPage: true);
-            var borderedShort = Render(mode, "single", shortPage: true);
-            TestAssert.True(Lines(plainShort[0]).ContainsKey("Owner · line") &&
-                !Lines(borderedShort[0]).ContainsKey("Owner · line") &&
-                Lines(borderedShort[1]).ContainsKey("Owner · line"),
-                $"When only the unbordered line fits, the border and its owner advance together. Plain page one: {string.Join(", ", Lines(plainShort[0]))}. Bordered page one: {string.Join(", ", Lines(borderedShort[0]))}.");
-            TestAssert.True(!ReadRectangles(borderedShort[0].Content).Any(rect => rect.Color == "1E2761") &&
-                ReadRectangles(borderedShort[1].Content).Single(rect => rect.Color == "1E2761").Y >= 18d,
-                "The admitted rule paints inside the next body frame.");
+            foreach (var (kind, space, size, height, stripeCount) in new[]
+                { ("single", 6, 6, 85, 1), ("double", 8, 8, 88, 2) })
+            {
+                var fitting = height == 85 ? Render(mode, shortPageHeight: height) : Render(mode, "single", shortPageHeight: height);
+                var bordered = Render(mode, kind, size, space, shortPageHeight: height);
+                TestAssert.True(Lines(fitting[0]).ContainsKey("Owner · line") &&
+                    !Lines(bordered[0]).ContainsKey("Owner · line") && Lines(bordered[1]).ContainsKey("Owner · line"),
+                    "When the complete band does not fit, the border and its owner advance together.");
+                var bands = ReadRuleBands(bordered[1]);
+                TestAssert.Equal(0, ReadRuleBands(bordered[0]).Length);
+                TestAssert.Equal(stripeCount, bands.Length);
+                TestAssert.True(bands.All(band => band.Y >= 18d), "Every admitted stripe paints inside the next body frame.");
+            }
         }
 
         static Dictionary<string, (double X, double Y)> Lines(PdfPage page) =>
@@ -57,17 +68,31 @@ internal static partial class DocxParagraphShadingTests
                 .ToDictionary(group => string.Concat(group.Select(show => show.Text)).TrimEnd(),
                     group => (group.First().X, group.Key));
 
-        static PdfPage[] Render(OoxPdfDocxMarkupMode mode, string? kind = null, int size = 6,
-            bool adjacent = false, bool between = false, bool shortPage = false)
+        static PaintRectangle[] ReadRuleBands(PdfPage page)
+        {
+            var first = ReadRectangles(page.Content).SingleOrDefault(rect => rect.Color == "1E2761");
+            if (first is null) return [];
+
+            // The strip painter sets the fill color once for the complete band.
+            int start = page.Content.IndexOf('\n', first.Position) + 1;
+            return Regex.Matches(page.Content[start..], @"\G([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) re f\r?\n")
+                .Select(match => new PaintRectangle(first.Color, Number(1, match), Number(2, match), Number(3, match), Number(4, match), start + match.Index))
+                .OrderBy(band => band.Y).ToArray();
+
+            double Number(int index, Match match) => double.Parse(match.Groups[index].Value, CultureInfo.InvariantCulture);
+        }
+
+        static PdfPage[] Render(OoxPdfDocxMarkupMode mode, string? kind = null, int size = 6, int space = 6,
+            bool adjacent = false, bool between = false, int? shortPageHeight = null)
         {
             var document = DocxInlineCompositionTests.ReadMutation("ParagraphShading/flow", mode, false, false, (xml, w, _) =>
             {
                 XElement body = xml.Root!.Element(w + "body")!;
                 XElement section = body.Element(w + "sectPr")!;
                 foreach (var child in body.Elements().Where(child => child != section).ToArray()) child.Remove();
-                if (shortPage)
+                if (shortPageHeight is int height)
                 {
-                    section.Element(w + "pgSz")!.SetAttributeValue(w + "h", 1700);
+                    section.Element(w + "pgSz")!.SetAttributeValue(w + "h", height * 20);
                     var margins = section.Element(w + "pgMar")!;
                     margins.SetAttributeValue(w + "top", 360);
                     margins.SetAttributeValue(w + "bottom", 360);
@@ -77,7 +102,7 @@ internal static partial class DocxParagraphShadingTests
                             new XElement(w + "r", new XElement(w + "t", text))));
                 }
                 XElement Edge(string name) => new(w + name, new XAttribute(w + "val", kind!),
-                    new XAttribute(w + "color", "1E2761"), new XAttribute(w + "sz", size), new XAttribute(w + "space", 6));
+                    new XAttribute(w + "color", "1E2761"), new XAttribute(w + "sz", size), new XAttribute(w + "space", space));
                 XElement? Border(bool admit) => kind is null || !admit ? null :
                     new XElement(w + "pBdr", Edge("bottom"), between ? Edge("between") : null);
                 section.AddBeforeSelf(new XElement(w + "p",

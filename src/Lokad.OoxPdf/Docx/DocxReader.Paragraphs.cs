@@ -2741,7 +2741,7 @@ internal sealed partial class DocxReader
             return null;
 
         var edge = ReadBorderElement(bottom, themeColors);
-        if (edge.Value is not ("single" or "thick") ||
+        if (edge.Value is not ("single" or "thick" or "double") ||
             edge.Color is not (null or "auto") && !RgbColor.TryParse(edge.Color, out _) ||
             !int.TryParse(edge.SizeValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int eighths) || eighths is < 2 or > 96)
             return null;
@@ -2750,6 +2750,7 @@ internal sealed partial class DocxReader
         if (rawSpace is not null &&
             (!int.TryParse(rawSpace, NumberStyles.Integer, CultureInfo.InvariantCulture, out space) || space is < 0 or > 31))
             return null;
+        if (edge.Value == "double") edge = edge with { UseDoubleBandWidth = true };
         return new(edge, space);
     }
 
