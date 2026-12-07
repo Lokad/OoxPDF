@@ -171,6 +171,8 @@ internal sealed partial class DocxReader
         IReadOnlyList<DocxBodyElement>? mainBodyElements = null,
         XDocument? settings = null, IMemoryReservation? modelStorage = null)
     {
+        bool hasFootnoteReference = false;
+        bool hasEndnoteReference = false;
         var noteReferences = new Dictionary<(DocxRelatedStoryKind Kind, string Id), (string? Label, int Order, string? CustomMark)>();
         foreach (DocxParagraph paragraph in DocxBlockTraversal.EnumerateBodyParagraphs(mainBodyElements ?? []))
         {
@@ -178,6 +180,10 @@ internal sealed partial class DocxReader
             Dictionary<(int Run, int Offset), DocxTextRun?>? markerOwners = null;
             foreach (DocxInlineReference reference in paragraph.InlineReferences)
             {
+                // Parsed owners reflect the selected revision view. A live reference
+                // with an invalid or missing ID still needs the approximation warning.
+                hasFootnoteReference |= reference.Kind == DocxRelatedStoryKind.Footnote;
+                hasEndnoteReference |= reference.Kind == DocxRelatedStoryKind.Endnote;
                 if (reference.Kind is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote &&
                     reference.Id is { } id)
                 {
@@ -197,8 +203,12 @@ internal sealed partial class DocxReader
             }
         }
         return ReadCommentStories(package, documentPartName, styles, numbering, documentSettings, markupMode, cancellationToken, diagnosticSink, warnedParts, modelStorage)
-            .Concat(ReadRelatedStories(package, documentPartName, styles, numbering, documentSettings, FootnotesRelationshipType, DocxRelatedStoryKind.Footnote, "footnote", markupMode, cancellationToken, null, diagnosticSink, warnedParts, noteReferences, settings, modelStorage))
-            .Concat(ReadRelatedStories(package, documentPartName, styles, numbering, documentSettings, EndnotesRelationshipType, DocxRelatedStoryKind.Endnote, "endnote", markupMode, cancellationToken, null, diagnosticSink, warnedParts, noteReferences, settings, modelStorage))
+            .Concat(ReadRelatedStories(package, documentPartName, styles, numbering, documentSettings, FootnotesRelationshipType, DocxRelatedStoryKind.Footnote,
+                "footnote", markupMode, cancellationToken, null, diagnosticSink, warnedParts, noteReferences, settings, modelStorage,
+                reportApproximation: hasFootnoteReference))
+            .Concat(ReadRelatedStories(package, documentPartName, styles, numbering, documentSettings, EndnotesRelationshipType, DocxRelatedStoryKind.Endnote,
+                "endnote", markupMode, cancellationToken, null, diagnosticSink, warnedParts, noteReferences, settings, modelStorage,
+                reportApproximation: hasEndnoteReference))
             .ToArray();
     }
 
@@ -247,10 +257,22 @@ internal sealed partial class DocxReader
         Action<OoxPdfDiagnostic>? diagnosticSink = null,
         HashSet<string>? warnedParts = null,
         IReadOnlyDictionary<(DocxRelatedStoryKind Kind, string Id), (string? Label, int Order, string? CustomMark)>? noteReferences = null,
-        XDocument? settings = null, IMemoryReservation? modelStorage = null)
+        XDocument? settings = null, IMemoryReservation? modelStorage = null, bool reportApproximation = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         OoxPart? part = FindRelatedPart(package, documentPartName, relationshipType, cancellationToken);
+        if (reportApproximation && diagnosticSink is not null)
+        {
+            diagnosticSink(new OoxPdfDiagnostic(
+                kind == DocxRelatedStoryKind.Footnote ? "DOCX_APPROXIMATED_FOOTNOTE" : "DOCX_APPROXIMATED_ENDNOTE",
+                OoxPdfSeverity.Warning,
+                $"DOCX feature '{storyElementName}' was detected and approximated.",
+                part?.Name ?? documentPartName,
+                SlideIndex: null,
+                PageIndex: null,
+                Feature: storyElementName,
+                Fallback: "Approximated"));
+        }
         if (part is null)
         {
             return [];

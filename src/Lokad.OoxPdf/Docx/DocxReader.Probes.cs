@@ -243,25 +243,6 @@ internal sealed partial class DocxReader
         EmitDrawingPayloadDiagnostics(document, partName, relationships);
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (document.Descendants(WordprocessingNamespace + "footnoteReference").Any())
-        {
-            Emit(
-                "DOCX_APPROXIMATED_FOOTNOTE",
-                "footnote",
-                ResolveRelatedPartNameOrDefault(package, partName, FootnotesRelationshipType, cancellationToken),
-                "Approximated");
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        if (document.Descendants(WordprocessingNamespace + "endnoteReference").Any())
-        {
-            Emit(
-                "DOCX_APPROXIMATED_ENDNOTE",
-                "endnote",
-                ResolveRelatedPartNameOrDefault(package, partName, EndnotesRelationshipType, cancellationToken),
-                "Approximated");
-        }
-
         var (bodyColumnBreaks, hasUnsupportedColumnBreak) = InspectColumnBreaks(
             document, resolvedStyles, revisionFilteringMarkupMode, showBreaksInFrames, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();

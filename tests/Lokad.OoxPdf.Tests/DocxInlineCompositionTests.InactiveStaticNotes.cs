@@ -10,6 +10,42 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
+    public static void DocxNoteApproximationFollowsSelectedRevisionView()
+    {
+        foreach (var (story, kind, id) in new[]
+        {
+            ("footnote", DocxRelatedStoryKind.Footnote, "DOCX_APPROXIMATED_FOOTNOTE"),
+            ("endnote", DocxRelatedStoryKind.Endnote, "DOCX_APPROXIMATED_ENDNOTE"),
+        })
+        foreach (var (revision, excludedMode) in new[]
+        {
+            ("del", OoxPdfDocxMarkupMode.Final),
+            ("ins", OoxPdfDocxMarkupMode.Original),
+        })
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.Original, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var document = ReadMutation($"CompositionProbes/math-note-content-{story}-inline", mode, false, false,
+                (xml, w, _) =>
+                {
+                    var run = xml.Descendants(w + (story + "Reference")).Single().Parent!;
+                    run.ReplaceWith(new XElement(w + revision, new XAttribute(w + "id", "7"),
+                        new XAttribute(w + "author", "Public Test"), new XElement(run)));
+                }, diagnosticSink: diagnostics.Add);
+            string context = $"{story}/{revision}/{mode}";
+            int expected = mode == excludedMode ? 0 : 1;
+            int referenceCount = DocxBlockTraversal.EnumerateBodyParagraphs(document)
+                .SelectMany(paragraph => paragraph.InlineReferences).Count(reference => reference.Kind == kind);
+            TestAssert.True(referenceCount == expected, $"{context} should retain {expected} references; found {referenceCount}.");
+            var warnings = diagnostics.Where(diagnostic => diagnostic.Id == id).ToArray();
+            TestAssert.True(warnings.Length == expected, $"{context} should emit {expected} warnings; found {warnings.Length}.");
+            if (expected != 0)
+            {
+                TestAssert.Equal($"/word/{story}s.xml", warnings[0].PartName);
+            }
+        }
+    }
+
     public static void DocxInactiveStaticTemplatesKeepMixedNoteCounterPaints()
     {
         foreach (string fixture in new[] { "math-page-notes-arial-11-zero", "cell-page-notes-arial-11-zero" })
