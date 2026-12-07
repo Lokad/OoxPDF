@@ -329,7 +329,7 @@ internal sealed partial class DocxReader
             DocxSourceXml.FindInlineSourceOwner(run, token, includeFieldResults: true) is not { } paragraph ||
             paragraph.Name != w + "p" ||
             paragraph.Parent?.Name != w + "body" ||
-            (paragraph.Element(w + "pPr")?.Element(w + "bidi") is { } bidi && !OoxBoolean.IsOff((string?)bidi.Attribute(w + "val"))) ||
+            BlocksPlainRectangleForBidi(paragraph) ||
             (string?)inline.Element(wp + "docPr")?.Attribute("hidden") is not (null or "0" or "false") ||
             inline.Element(wp + "effectExtent") is { } effect && ReadEffectExtent(effect) != (0d, 0d, 0d, 0d))
             return null;

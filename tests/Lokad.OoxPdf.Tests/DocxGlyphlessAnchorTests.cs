@@ -2247,6 +2247,18 @@ internal static class DocxGlyphlessAnchorTests
             var quarterTurn = Render(prefixHeight: 696, rectangleHeight: 30, transformAttributes: """ rot="5400000" """);
             TestAssert.Equal(ordinary.Single().Content, quarterTurn.Single().Content);
 
+            const string bidiOff = """<w:bidi w:val="0"/>""";
+            var bidiOffOwner = Render(prefixHeight: 696, rectangleHeight: 30, ownerBidi: bidiOff);
+            AssertRectangle(bidiOffOwner, expectedPage: 2, expectedTop: 756);
+            TestAssert.True(moved.Select(page => page.Content).SequenceEqual(bidiOffOwner.Select(page => page.Content)),
+                "Explicitly disabling bidi preserves the wrapped rectangle and the text on both pages.");
+            foreach (string ownerBidi in new[] { "<w:bidi/>", """<w:bidi w:val="invalid"/>""" })
+            {
+                var fallback = Render(prefixHeight: 696, rectangleHeight: 30, ownerBidi: ownerBidi).Single();
+                var unpainted = Render(prefixHeight: 696, rectangleHeight: null, ownerBidi: ownerBidi).Single();
+                TestAssert.Equal(unpainted.Content, fallback.Content);
+            }
+
             foreach (string opacity in new[]
             {
                 """<a:alpha val="100000"/>""",
@@ -2273,7 +2285,8 @@ internal static class DocxGlyphlessAnchorTests
                 field.Single().Content);
 
             PdfPage[] Render(int prefixHeight, int? rectangleHeight, bool hiddenDrawing = false, bool fieldOwned = false,
-                string? transformAttributes = null, string? opacity = null, (string Start, string End)? drawingRunWrapper = null)
+                string? transformAttributes = null, string? opacity = null, (string Start, string End)? drawingRunWrapper = null,
+                string ownerBidi = "")
             {
                 string anchor = rectangleHeight is int height ? OwnerRectangle(height, hiddenDrawing) : string.Empty;
                 if (rectangleHeight is int transformHeight && transformAttributes is not null)
@@ -2295,7 +2308,7 @@ internal static class DocxGlyphlessAnchorTests
                         <w:r><w:fldChar w:fldCharType="separate"/></w:r>{anchor}
                         <w:r><w:fldChar w:fldCharType="end"/></w:r>
                         """;
-                string owner = $"<w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>{anchor}<w:r><w:t>Owner label</w:t></w:r></w:p>";
+                string owner = $"<w:p><w:pPr>{ownerBidi}{RectangleOwnerSpacing(12)}</w:pPr>{anchor}<w:r><w:t>Owner label</w:t></w:r></w:p>";
                 return RenderFrameBody(Paragraph("Prior label", RectangleOwnerSpacing(prefixHeight)) +
                     owner + Paragraph("Following label", RectangleOwnerSpacing(12)), 15840, resolver, mode, geometry);
             }
@@ -2993,7 +3006,7 @@ internal static class DocxGlyphlessAnchorTests
         foreach (var (mode, geometry) in Views())
         {
             string prefix = Paragraph("FirstBefore", spacing) + Paragraph("SecondBefore", spacing);
-            string following = Paragraph("FirstAfter", spacing) + Paragraph("SecondAfter", spacing);
+            string following = Following();
             PdfPage[] control = RenderFrameBody(prefix + following, 15840, resolver, mode, geometry);
             PdfPage[] rehomed = RenderFrameBody(prefix + Anchor("rect") + following, 15840, resolver, mode, geometry);
             TestAssert.Equal(3, rehomed.Length);
@@ -3003,6 +3016,24 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(3, FindLabel(rehomed, "SecondAfter").Page);
             TestAssert.Contains(rectangle, rehomed[1].Content);
             TestAssert.Equal(1, rehomed.Count(page => page.Content.Contains(rectangle, StringComparison.Ordinal)));
+
+            const string bidiOff = """<w:bidi w:val="0"/>""";
+            foreach (var (ownerBidi, followingBidi) in new[] { (bidiOff, ""), ("", bidiOff) })
+            {
+                var explicitOff = RenderFrameBody(prefix + Anchor("rect", bidi: ownerBidi) + Following(followingBidi),
+                    15840, resolver, mode, geometry);
+                TestAssert.True(rehomed.Select(page => page.Content).SequenceEqual(explicitOff.Select(page => page.Content)),
+                    "Explicitly disabling bidi on the anchor or the following paragraph preserves all three page streams.");
+            }
+            foreach (string bidi in new[] { "<w:bidi/>", """<w:bidi w:val="invalid"/>""" })
+            {
+                var ownerFallback = RenderFrameBody(prefix + Anchor("rect", bidi: bidi) + following,
+                    15840, resolver, mode, geometry).Single();
+                var followingFallback = RenderFrameBody(prefix + Anchor("rect") + Following(bidi),
+                    15840, resolver, mode, geometry).Single();
+                TestAssert.DoesNotContain(rectangle, ownerFallback.Content);
+                TestAssert.DoesNotContain(rectangle, followingFallback.Content);
+            }
 
             PdfPage[] first = RenderFrameBody(Anchor("rect") + following, 15840, resolver, mode, geometry);
             TestAssert.Equal(2, first.Length);
@@ -3016,8 +3047,11 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.DoesNotContain("36 640 540 100 re f", shortOverlap.Content);
         }
 
-        static string Anchor(string preset, int height = 705) => $$"""
-            <w:p><w:pPr>{{spacing}}</w:pPr><w:r><w:drawing xmlns:wp="{{OoxNamespaces.WordprocessingDrawingNamespace}}"
+        static string Following(string firstBidi = "") =>
+            Paragraph("FirstAfter", firstBidi + spacing) + Paragraph("SecondAfter", spacing);
+
+        static string Anchor(string preset, int height = 705, string bidi = "") => $$"""
+            <w:p><w:pPr>{{bidi}}{{spacing}}</w:pPr><w:r><w:drawing xmlns:wp="{{OoxNamespaces.WordprocessingDrawingNamespace}}"
                 xmlns:a="{{OoxNamespaces.DrawingNamespace}}" xmlns:wps="{{OoxNamespaces.WordprocessingShapeNamespace}}">
               <wp:anchor behindDoc="0" simplePos="0">
                 <wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>

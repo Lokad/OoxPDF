@@ -790,8 +790,8 @@ internal sealed partial class DocxReader
         };
         if (!wrapsInFrame) return null;
         if (body && (!wrapsOwner && !cell && !hiddenOwner && (owner.ElementsAfterSelf().FirstOrDefault() is not { } following || following.Name != w + "p" ||
-                following.Element(w + "pPr")?.Element(w + "bidi") is not null) ||
-            owner.Element(w + "pPr")?.Element(w + "bidi") is not null ||
+                BlocksPlainRectangleForBidi(following)) ||
+            BlocksPlainRectangleForBidi(owner) ||
             anchor.Element(wp + "effectExtent") is { } anchorEffect && ReadEffectExtent(anchorEffect) is null ||
             anchor.Element(wp + "wrapTopAndBottom")?.Element(wp + "effectExtent") is { } wrapEffect &&
             ReadEffectExtent(wrapEffect) is null ||
@@ -850,6 +850,15 @@ internal sealed partial class DocxReader
         bool IsOffset(XElement? position, string reference) => (string?)position?.Attribute("relativeFrom") == reference &&
             position!.Elements().ToArray() is [var offset] && offset.Name == wp + "posOffset" &&
             OoxUnits.ReadCoordinateEmus(offset.Value) is >= 0;
+    }
+
+    private static bool BlocksPlainRectangleForBidi(XElement paragraph)
+    {
+        XNamespace w = WordprocessingNamespace;
+        // An explicit off value preserves ordinary left-to-right placement.
+        // Enabled and unrecognized values retain the rectangle fallback.
+        return paragraph.Element(w + "pPr")?.Element(w + "bidi") is { } bidi &&
+            !OoxBoolean.IsOff((string?)bidi.Attribute(w + "val"));
     }
 
     private static (XElement Owner, RgbColor Fill)? ReadPlainWpsRectangle(XElement frame,
