@@ -24,6 +24,10 @@ internal static partial class PptxChartTitleDefaultsTests
         byte[] uncached = RenderAutomaticTitleFixture(source, chart => SeriesReference(chart).Element(c + "strCache")!.Remove());
         TestAssert.True(cached.AsSpan().SequenceEqual(uncached),
             "The same series name in the workbook must retain the chart title, plot layout, and complete PDF.");
+        byte[] withExtension = RenderAutomaticTitleFixture(source, chart =>
+            SeriesReference(chart).Element(c + "strCache")!.ReplaceWith(ChartStringCache(null, withCacheExtension: true)!));
+        TestAssert.True(uncached.AsSpan().SequenceEqual(withExtension),
+            "Extension metadata cannot replace the saved series name used by the inferred title and legend.");
 
         byte[] suppressed = RenderAutomaticTitleFixture(source, chart =>
         {
@@ -63,15 +67,19 @@ internal static partial class PptxChartTitleDefaultsTests
         byte[] source = File.ReadAllBytes(TestFixtures.PublicCasePath(AutomaticTitleFixture));
         byte[] cached = RenderTitle(savedCell, savedText);
         TestAssert.True(HasTitle(cached), "The styled explicit title must paint with its own font.");
-        TestAssert.True(cached.AsSpan().SequenceEqual(RenderTitle(savedCell)),
+        byte[] fromWorkbook = RenderTitle(savedCell);
+        TestAssert.True(cached.AsSpan().SequenceEqual(fromWorkbook),
             "The same saved local text must preserve explicit title styling, layout, and complete PDF.");
+        TestAssert.True(fromWorkbook.AsSpan().SequenceEqual(RenderTitle(savedCell, withCacheExtension: true)),
+            "A value in foreign extension metadata cannot replace the title from the saved worksheet cell.");
         TestAssert.True(cached.AsSpan().SequenceEqual(RenderTitle("'Sheet1'!$C$1", " ")),
             "An unusable cache must allow the quoted local worksheet to supply its saved title.");
 
         const string authoredText = "Published forecast";
         byte[] authoredCache = RenderTitle(savedCell, authoredText);
         TestAssert.True(HasTitle(authoredCache) && !authoredCache.AsSpan().SequenceEqual(cached) &&
-            authoredCache.AsSpan().SequenceEqual(RenderTitle("Sheet1!$Z$99", authoredText)),
+            authoredCache.AsSpan().SequenceEqual(RenderTitle("Sheet1!$Z$99", authoredText)) &&
+            authoredCache.AsSpan().SequenceEqual(RenderTitle(savedCell, authoredText, withCacheExtension: true)),
             "A distinct cached title must retain authority independent of the workbook value.");
 
         foreach (string? formula in new[]
@@ -84,8 +92,8 @@ internal static partial class PptxChartTitleDefaultsTests
                 $"An unresolved explicit title must not use the unrelated series name: {formula ?? "<missing>"}");
         }
 
-        byte[] RenderTitle(string? formula, string? cache = null) =>
-            RenderAutomaticTitleFixture(source, chart => chart.AddFirst(ReferencedTitle(formula, cache)));
+        byte[] RenderTitle(string? formula, string? cache = null, bool withCacheExtension = false) =>
+            RenderAutomaticTitleFixture(source, chart => chart.AddFirst(ReferencedTitle(formula, cache, withCacheExtension)));
     }
 
     public static void PptxAxisTitleUsesSavedLocalCellBeforeLayout()
@@ -95,33 +103,46 @@ internal static partial class PptxChartTitleDefaultsTests
         byte[] source = File.ReadAllBytes(TestFixtures.PublicCasePath(AutomaticTitleFixture));
         byte[] cached = Render(cell, "Series 2");
         TestAssert.True(HasAxisTitle(cached), "The explicit axis title must have native text operators.");
-        TestAssert.True(cached.AsSpan().SequenceEqual(Render(cell)),
+        byte[] fromWorkbook = Render(cell);
+        TestAssert.True(cached.AsSpan().SequenceEqual(fromWorkbook),
             "The saved local title must reserve the same axis space and paint the same page as the cache.");
+        TestAssert.True(fromWorkbook.AsSpan().SequenceEqual(Render(cell, withCacheExtension: true)),
+            "An axis title must ignore extension values before measuring the title from the saved cell.");
         TestAssert.True(!HasAxisTitle(Render("[Other.xlsx]Sheet1!$C$1")),
             "An unavailable title should retain the existing fallback.");
         TestAssert.True(cached.AsSpan().SequenceEqual(Render("Sheet1!$Z$99", "Series 2")),
             "The cached axis text must keep priority over workbook resolution.");
 
-        byte[] Render(string formula, string? cache = null) => RenderAutomaticTitleFixture(source, chart =>
-            chart.Descendants(c + "valAx").Single().Element(c + "numFmt")!.AddBeforeSelf(ReferencedTitle(formula, cache)));
+        byte[] Render(string formula, string? cache = null, bool withCacheExtension = false) =>
+            RenderAutomaticTitleFixture(source, chart => chart.Descendants(c + "valAx").Single()
+                .Element(c + "numFmt")!.AddBeforeSelf(ReferencedTitle(formula, cache, withCacheExtension)));
 
         static bool HasAxisTitle(byte[] pdf) => Regex.IsMatch(Encoding.ASCII.GetString(pdf), @"/CAT[0-9]+ [0-9.]+ Tf");
     }
 
-    private static XElement ReferencedTitle(string? formula, string? cache)
+    private static XElement ReferencedTitle(string? formula, string? cache, bool withCacheExtension)
     {
         XNamespace c = OoxNamespaces.ChartNamespace;
         XNamespace a = OoxNamespaces.DrawingNamespace;
         return new XElement(c + "title",
             new XElement(c + "tx", new XElement(c + "strRef",
-                formula is null ? null : new XElement(c + "f", formula),
-                cache is null ? null : new XElement(c + "strCache",
-                    new XElement(c + "ptCount", new XAttribute("val", 1)),
-                    new XElement(c + "pt", new XAttribute("idx", 0), new XElement(c + "v", cache))))),
+                formula is null ? null : new XElement(c + "f", formula), ChartStringCache(cache, withCacheExtension))),
             new XElement(c + "overlay", new XAttribute("val", 0)),
             new XElement(c + "txPr", new XElement(a + "bodyPr"), new XElement(a + "lstStyle"),
                 new XElement(a + "p", new XElement(a + "pPr", new XElement(a + "defRPr",
                     new XAttribute("sz", 1500))))));
+    }
+
+    private static XElement? ChartStringCache(string? cache, bool withCacheExtension)
+    {
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        XNamespace foreign = "urn:ooxpdf:test:chart-cache-metadata";
+        return cache is null && !withCacheExtension ? null : new XElement(c + "strCache",
+            new XElement(c + "ptCount", new XAttribute("val", cache is null ? 0 : 1)),
+            cache is null ? null : new XElement(c + "pt", new XAttribute("idx", 0), new XElement(c + "v", cache)),
+            withCacheExtension ? new XElement(c + "extLst", new XElement(c + "ext",
+                new XAttribute("uri", foreign.NamespaceName),
+                new XElement(foreign + "metadata", new XElement(c + "v", "Extension metadata")))) : null);
     }
 
     private static byte[] RenderAutomaticTitleFixture(byte[] source, Action<XElement>? edit = null)

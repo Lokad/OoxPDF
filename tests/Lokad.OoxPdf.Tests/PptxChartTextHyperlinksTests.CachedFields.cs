@@ -17,9 +17,9 @@ internal static partial class PptxChartTextHyperlinksTests
                 new XElement(drawing + "p", Enumerable.Range(0, count).Select(_ =>
                     new XElement(drawing + "r", new XElement(drawing + "t", fragment))))));
             string expected = string.Concat(Enumerable.Repeat(fragment, count));
-            _ = PptxSceneBuilder.ReadChartText(text, false); // Exclude first-use/JIT setup and XML construction.
+            _ = PptxSceneBuilder.ReadChartText(text); // Exclude first-use/JIT setup and XML construction.
             long before = GC.GetAllocatedBytesForCurrentThread();
-            string actual = PptxSceneBuilder.ReadChartText(text, false)!;
+            string actual = PptxSceneBuilder.ReadChartText(text)!;
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             TestAssert.Equal(expected, actual);
             TestAssert.True(allocated < 65536L + 32L * expected.Length,
@@ -29,8 +29,7 @@ internal static partial class PptxChartTextHyperlinksTests
         var literal = new XElement(chart + "tx", new XElement(chart + "strRef",
             new XElement(chart + "strCache", new XElement(chart + "pt", new XAttribute("idx", 0),
                 new XElement(chart + "v", "  alpha beta  ")))));
-        TestAssert.Equal("  alpha beta  ", PptxSceneBuilder.ReadChartText(literal, false)!);
-        TestAssert.Equal("alpha beta", PptxSceneBuilder.ReadChartText(literal, true)!);
+        TestAssert.Equal("  alpha beta  ", PptxSceneBuilder.ReadChartText(literal)!);
     }
 
     public static void PptxChartCachedFieldsKeepOrderedTextStyleAndLinkOwners()
@@ -47,7 +46,7 @@ internal static partial class PptxChartTextHyperlinksTests
                 """);
             string expected = mixed ? "STARTCACHEDEND" : "CACHED";
             var runs = PptxSceneBuilder.ReadChartTextRuns(text, PptxTheme.Empty, PptxColorMap.Default, inheritParagraphFormatting);
-            TestAssert.Equal(expected, PptxSceneBuilder.ReadChartText(text, false)!);
+            TestAssert.Equal(expected, PptxSceneBuilder.ReadChartText(text)!);
             TestAssert.Equal(expected, string.Concat(runs.Select(item => item.Text)));
             var cached = runs.Single(item => item.Text == "CACHED");
             TestAssert.Equal(18d, cached.TextStyle.FontSize!.Value);

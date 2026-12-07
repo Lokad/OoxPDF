@@ -47,8 +47,7 @@ internal sealed partial class PptxSceneBuilder
     private static PptxSceneChartTitle ReadChartTitleElement(XElement? title, PptxTheme theme, PptxColorMap colorMap)
     {
         XElement? textElement = title?.Element(ChartNamespace + "tx");
-        string? text = ReadChartText(textElement, false);
-        if (string.IsNullOrWhiteSpace(text)) text = null;
+        string? text = ReadChartText(textElement);
         var runs = ReadChartTextRuns(textElement, theme, colorMap, inheritParagraphFormatting: true);
         PptxSceneChartManualLayout layout = ReadChartManualLayout(title);
         // Office uses default placement when a manual extent or position is out of range.

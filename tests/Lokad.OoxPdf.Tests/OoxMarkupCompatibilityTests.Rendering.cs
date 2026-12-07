@@ -35,7 +35,7 @@ internal static partial class OoxMarkupCompatibilityTests
             XDocument normalized = Load(chart);
             XNamespace c = OoxNamespaces.ChartNamespace;
             TestAssert.Equal(variant == "processed" ? "VISIBLEEXTRA" : "VISIBLE",
-                PptxSceneBuilder.ReadChartText(normalized.Descendants(c + "title").Single().Element(c + "tx"), false));
+                PptxSceneBuilder.ReadChartText(normalized.Descendants(c + "title").Single().Element(c + "tx")));
             var series = PptxSceneBuilder.ReadChartSeries(normalized.Descendants(c + "barChart").Single(),
                 PptxTheme.Empty, PptxColorMap.Default, PptxSceneChartPlotKind.Bar).Single();
             TestAssert.Equal(variant == "processed" ? 2 : 1, series.ValuePoints.Count);

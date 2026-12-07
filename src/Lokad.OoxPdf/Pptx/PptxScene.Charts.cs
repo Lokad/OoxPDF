@@ -229,7 +229,7 @@ internal sealed partial class PptxSceneBuilder
             }
 
             XElement? text = label.Element(ChartNamespace + "tx");
-            string? customText = ReadChartText(text, false);
+            string? customText = ReadChartText(text);
             overrides.Add(new PptxSceneChartDataLabelOverride(
                 index,
                 ReadOptionalChartBoolean(label, "delete"),

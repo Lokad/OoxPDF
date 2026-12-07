@@ -209,7 +209,7 @@ internal sealed partial class PptxSceneBuilder
 
     private static string? ReadChartSeriesName(XElement series)
     {
-        return ReadChartText(series.Element(ChartNamespace + "tx"), false);
+        return ReadChartText(series.Element(ChartNamespace + "tx"));
     }
 
     private static PptxSceneChartSeriesFormulas ReadChartSeriesFormulas(XElement series)
@@ -241,14 +241,10 @@ internal sealed partial class PptxSceneBuilder
         return null;
     }
 
-    internal static string? ReadChartText(XElement? text, bool trimLiteral)
+    internal static string? ReadChartText(XElement? text)
     {
-        string? literal = text?
-            .Descendants(ChartNamespace + "v")
-            .Select(ReadChartValue)
-            .Select(value => trimLiteral ? value.Trim() : value)
-            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
-        if (!string.IsNullOrWhiteSpace(literal))
+        string? literal = ReadChartPlainText(text);
+        if (literal is not null)
         {
             return literal;
         }
@@ -256,6 +252,23 @@ internal sealed partial class PptxSceneBuilder
         string richText = string.Concat(EnumerateChartRichRuns(text?.Element(ChartNamespace + "rich"))
             .Select(source => (string?)source.Run.Element(DrawingNamespace + "t")));
         return string.IsNullOrWhiteSpace(richText) ? null : richText;
+    }
+
+    private static string? ReadChartPlainText(XElement? text)
+    {
+        XName valueName = ChartNamespace + "v";
+        string literal = ReadChartValue(text?.Element(valueName));
+        if (!string.IsNullOrWhiteSpace(literal))
+        {
+            return literal;
+        }
+
+        // Only points directly owned by the reference cache can supply its text.
+        XElement? cache = text?.Element(ChartNamespace + "strRef")?.Element(ChartNamespace + "strCache")
+            ?? text?.Element(ChartNamespace + "numRef")?.Element(ChartNamespace + "numCache");
+        return cache?.Elements(ChartNamespace + "pt")
+            .Select(point => ReadChartValue(point.Element(valueName)))
+            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
     }
 
     // Runs and cached fields share the authored line and paragraph order.
@@ -282,13 +295,8 @@ internal sealed partial class PptxSceneBuilder
         XElement? rich = text?.Element(ChartNamespace + "rich");
         if (rich is null)
         {
-            string? literal = text?
-                .Descendants(ChartNamespace + "v")
-                .Select(ReadChartValue)
-                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
-            return string.IsNullOrWhiteSpace(literal)
-                ? []
-                : [new PptxSceneChartTextRun(literal, default)];
+            string? literal = ReadChartPlainText(text);
+            return literal is null ? [] : [new PptxSceneChartTextRun(literal, default)];
         }
 
         var runs = new List<PptxSceneChartTextRun>();
