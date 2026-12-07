@@ -247,18 +247,23 @@ internal sealed partial class DocxReader
             frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
                 (attribute.Name.Namespace != w || attribute.Name.LocalName is not
                     ("w" or "hAnchor" or "vAnchor" or "wrap" or "x" or "y"))) ||
-            ReadToken(frame, "hAnchor") != "margin" || ReadToken(frame, "vAnchor") != "page" ||
+            ReadToken(frame, "hAnchor") != "margin" ||
             ReadFrameTwips(frame, "w") is not int width || width <= 0 ||
             ReadFrameTwips(frame, "x") is not int x || x < 0 ||
             ReadFrameTwips(frame, "y") is not int y || y < 0 ||
             !HasOnlyParagraphText(paragraph, token, allowTabs: false))
             return null;
 
-        return ReadToken(frame, "wrap") switch
+        string? vertical = ReadToken(frame, "vAnchor");
+        string? wrap = ReadToken(frame, "wrap");
+        bool marginRelative = !header && vertical == "margin" && wrap == "notBeside";
+        if (!marginRelative && vertical != "page") return null;
+
+        return wrap switch
         {
             "none" when !header => new(x / 20d, y / 20d, width / 20d, DocxFloatingWrapKind.None),
             "around" => new(x / 20d, y / 20d, width / 20d, DocxFloatingWrapKind.Square),
-            "notBeside" when !header => new(x / 20d, y / 20d, width / 20d, DocxFloatingWrapKind.TopAndBottom),
+            "notBeside" when !header => new(x / 20d, y / 20d, width / 20d, DocxFloatingWrapKind.TopAndBottom, marginRelative),
             _ => null
         };
     }

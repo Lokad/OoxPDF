@@ -1379,6 +1379,13 @@ internal static partial class DocxHeaderFooterTests
         var side = Render(5280, "around");
         var blockedSide = Render(5280, "around", offset: 0, width: 4800);
         var blockedHeight = Render(5280, "notBeside");
+        var blockedMarginHeight = Render(4680, "notBeside", verticalAnchor: "margin");
+        TestAssert.Equal(blockedHeight.Content, blockedMarginHeight.Content);
+        TestAssert.Equal(ordinary.Content, Render(4681, "notBeside", verticalAnchor: "margin").Content);
+        TestAssert.Equal(ordinary.Content, Render(4680, "none", verticalAnchor: "margin").Content);
+        TestAssert.Equal(ordinary.Content, Render(4680, "notBeside", verticalAnchor: "text").Content);
+        TestAssert.Equal(Render(0, null, topMargin: -600).Content,
+            Render(4680, "notBeside", verticalAnchor: "margin", topMargin: -600).Content);
         var disjointHeight = Render(5520, "notBeside");
         var anchor = PortableRenderingTests.ReadPaintedSourceLabel(ordinary, footerLabel);
         foreach (var page in new[] { side, disjointHeight })
@@ -1432,15 +1439,17 @@ internal static partial class DocxHeaderFooterTests
         _ = PortableRenderingTests.ReadPaintedSourceLabel(ordinaryAtBodyEnd[0], bodyLabel);
         _ = PortableRenderingTests.ReadPaintedSourceLabel(partialAtBodyEnd[1], bodyLabel);
 
-        PdfPage Render(int pageY, string? wrap, int offset = 2400, int width = 1700, bool fixedBottom = false) =>
-            RenderPages(pageY, wrap, offset, width, fixedBottom, bodyLineCount: 1).Single();
+        PdfPage Render(int pageY, string? wrap, int offset = 2400, int width = 1700, bool fixedBottom = false,
+            string verticalAnchor = "page", int topMargin = 600) =>
+            RenderPages(pageY, wrap, offset, width, fixedBottom, bodyLineCount: 1, verticalAnchor, topMargin).Single();
 
-        PdfPage[] RenderPages(int pageY, string? wrap, int offset, int width, bool fixedBottom, int bodyLineCount)
+        PdfPage[] RenderPages(int pageY, string? wrap, int offset, int width, bool fixedBottom, int bodyLineCount,
+            string verticalAnchor = "page", int topMargin = 600)
         {
             var w = OoxNamespaces.WordprocessingNamespace;
             var r = OoxNamespaces.RelationshipsNamespace;
             string frame = wrap is null ? "" : $"""
-                <w:framePr w:w="{width}" w:hAnchor="margin" w:vAnchor="page" w:x="{offset}" w:y="{pageY}" w:wrap="{wrap}"/>
+                <w:framePr w:w="{width}" w:hAnchor="margin" w:vAnchor="{verticalAnchor}" w:x="{offset}" w:y="{pageY}" w:wrap="{wrap}"/>
                 """;
             const string footerType = """<Override PartName="/word/footer.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>""";
             using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
@@ -1457,7 +1466,7 @@ internal static partial class DocxHeaderFooterTests
                       {{string.Concat(Enumerable.Repeat(Paragraph("Body filler"), bodyLineCount - 1))}}{{Paragraph(bodyLabel)}}
                       <w:sectPr><w:footerReference w:type="default" r:id="footer"/>
                         <w:pgSz w:w="6000" w:h="6000"/>
-                        <w:pgMar w:top="600" w:bottom="{{(fixedBottom ? -960 : 960)}}" w:left="600" w:right="600" w:footer="480"/>
+                        <w:pgMar w:top="{{topMargin}}" w:bottom="{{(fixedBottom ? -960 : 960)}}" w:left="600" w:right="600" w:footer="480"/>
                       </w:sectPr>
                     </w:body></w:document>
                     """,

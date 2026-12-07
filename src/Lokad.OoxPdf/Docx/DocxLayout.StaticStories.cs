@@ -452,7 +452,8 @@ internal sealed partial class DocxLayoutEngine
             if (unscaledStaticPage is { } staticPage && paragraph.StaticPageFrame is { } pageFrame &&
                 (isHeader ? elementIndex == 0 && pageFrame.WrapKind == DocxFloatingWrapKind.Square :
                     pageFrame.WrapKind == DocxFloatingWrapKind.None) &&
-                MeasureStaticPageFrame(staticPage, pageFrame, paragraphElement) is { } placedFrame)
+                ResolveStaticFrameTop(staticPage, pageFrame) is { } positionedTop &&
+                MeasureStaticPageFrame(staticPage, pageFrame, paragraphElement, positionedTop) is { } placedFrame)
             {
                 var line = placedFrame.Line with { SourceParagraphIndex = paragraphIndex++ };
                 if (isHeader)
@@ -939,13 +940,15 @@ internal sealed partial class DocxLayoutEngine
         // Keep the fallback's measured reserve and ordinary footer line.
         if (allowClearBodyFooterFramePaint && unscaledStaticPage is { HasFixedBottomMargin: false } finalPage &&
             story.BodyElements is
-            [DocxParagraphElement { Paragraph.StaticPageFrame: { WrapKind: DocxFloatingWrapKind.Square or DocxFloatingWrapKind.TopAndBottom } wrappedFooterFrame } frameOwner,
+            [DocxParagraphElement { Paragraph.StaticPageFrame: { WrapKind: DocxFloatingWrapKind.Square or DocxFloatingWrapKind.TopAndBottom,
+                IsMarginRelative: false } wrappedFooterFrame } frameOwner,
              DocxParagraphElement { Paragraph.StaticPageFrame: null }] &&
-            finalPage.Height - wrappedFooterFrame.PageOffsetY > finalPage.MarginBottom &&
+            ResolveStaticFrameTop(finalPage, wrappedFooterFrame) is { } wrappedFrameTop &&
+            wrappedFrameTop > finalPage.MarginBottom &&
             result is { TextLines: [var frameLine, var ordinaryLine], TableRows.Count: 0,
                 InlineImages.Count: 0, InlineTextBoxes.Count: 0, DrawingAnchors: null } &&
             frameLine.SourceParagraphIndex == 0 && ordinaryLine.SourceParagraphIndex == 1 &&
-            MeasureStaticPageFrame(finalPage, wrappedFooterFrame, frameOwner) is { } positionedFooterFrame &&
+            MeasureStaticPageFrame(finalPage, wrappedFooterFrame, frameOwner, wrappedFrameTop) is { } positionedFooterFrame &&
             TryGetPlainLineBounds(positionedFooterFrame.Line, out double frameBottom, out double frameTop) &&
             frameBottom >= 0d && frameTop <= finalPage.Height &&
             TryGetPlainLineBounds(ordinaryLine, out _, out double ordinaryTop) &&
@@ -1008,8 +1011,8 @@ internal sealed partial class DocxLayoutEngine
             DocxParagraphElement floating, DocxParagraphElement ordinary)
         {
             // Frames that enter body space or a complex story keep ordinary flow.
-            if (page.Height - frame.PageOffsetY > page.MarginBottom ||
-                MeasureStaticPageFrame(page, frame, floating) is not { } placed)
+            if (ResolveStaticFrameTop(page, frame) is not { } frameTop || frameTop > page.MarginBottom ||
+                MeasureStaticPageFrame(page, frame, floating, frameTop) is not { } placed)
                 return null;
 
             var flow = CreateStaticStoryLayout(story with { BodyElements = [ordinary] }, x, width, startY,
@@ -1018,21 +1021,23 @@ internal sealed partial class DocxLayoutEngine
             if (flow is not { DrawingAnchors: null, InlineImages.Count: 0, InlineTextBoxes.Count: 0, TableRows.Count: 0 })
                 return null;
             if (flow.TextLines.Count == 0)
-                return flow with { BodyFooterContentTop = double.NegativeInfinity, TextLines = [placed.Line] };
+                return frame.IsMarginRelative ? null :
+                    flow with { BodyFooterContentTop = double.NegativeInfinity, TextLines = [placed.Line] };
             if (flow.TextLines is not [{ LineHeight: > 0d and double height } line] ||
                 line.Math is not null || line.InlineMath.Count != 0)
                 return null;
 
             double top = ResolveStaticFooterContentTop(flow, unscaledLineMetrics);
             double frameBottom = placed.Viewport.Y;
-            double frameTop = frameBottom + placed.Viewport.Height;
             if (!double.IsFinite(top) || top > page.MarginBottom || top - height < 0d) return null;
+            bool coincidentSlot = Math.Abs(frameTop - top) <= 0.000001d;
+            if (frame.IsMarginRelative && !coincidentSlot) return null;
             bool separateSlot = frameTop <= top - height || frameBottom >= top ||
                 frame.WrapKind == DocxFloatingWrapKind.Square &&
                 (line.X + line.Width <= placed.Viewport.X || line.X >= placed.Viewport.X + placed.Viewport.Width);
             if (!separateSlot)
             {
-                if (Math.Abs(frameTop - top) <= 0.000001d)
+                if (coincidentSlot)
                 {
                     if (frameBottom - height < 0d) return null;
                     line = line.Translate(0d, frameBottom - top);
@@ -1056,11 +1061,23 @@ internal sealed partial class DocxLayoutEngine
             return flow with { BodyFooterContentTop = top, TextLines = [line with { SourceParagraphIndex = 1 }, placed.Line] };
         }
 
+        double? ResolveStaticFrameTop(DocxLayoutPage page, DocxStaticPageFrame frame)
+        {
+            if (!frame.IsMarginRelative) return page.Height - frame.VerticalOffsetY;
+            if (page.HasFixedTopMargin || page.HasFixedBottomMargin) return null;
+
+            // The matching Word controls share an unobstructed nominal top margin.
+            string variant = GetStaticStoryVariant(page.PageSettings, pageNumber, page.SectionFirstPageNumber);
+            if (SelectStaticHeaderFooter(page.PageSettings, header: true, variant).BodyElements.Count != 0 ||
+                SelectStaticHeaderFooterDrawings(page.PageSettings, header: true, variant).Drawings.Count != 0)
+                return null;
+            return page.Height - (page.MarginTop + frame.VerticalOffsetY);
+        }
+
         (DocxTextLineLayout Line, PdfRectangle Viewport)? MeasureStaticPageFrame(DocxLayoutPage page,
-            DocxStaticPageFrame frame, DocxParagraphElement element)
+            DocxStaticPageFrame frame, DocxParagraphElement element, double top)
         {
             double left = page.MarginLeft + frame.MarginOffsetX;
-            double top = page.Height - frame.PageOffsetY;
             if (staticMetrics is null || element.Paragraph is not
                     { ListLabel: null, PageBreakBefore: false, Revisions.Count: 0, HasDeletedParagraphMark: false } ||
                 left < 0d || left + frame.Width > page.Width || top <= 0d || top > page.Height)
