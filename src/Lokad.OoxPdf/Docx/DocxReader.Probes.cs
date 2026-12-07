@@ -22,6 +22,7 @@ internal sealed partial class DocxReader
         HashSet<string> warnedParts,
         CancellationToken cancellationToken,
         bool supportsPageHeaderWrap,
+        bool showBreaksInFrames,
         Dictionary<string, int>? deferredHeaderMarginTabs)
     {
         if (diagnosticSink is null)
@@ -262,7 +263,7 @@ internal sealed partial class DocxReader
         }
 
         var (bodyColumnBreaks, hasUnsupportedColumnBreak) = InspectColumnBreaks(
-            document, resolvedStyles, revisionFilteringMarkupMode, cancellationToken);
+            document, resolvedStyles, revisionFilteringMarkupMode, showBreaksInFrames, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (HasUnsupportedMultiColumnSection(document, bodyColumnBreaks, hasUnsupportedColumnBreak))
         {
@@ -694,7 +695,8 @@ internal sealed partial class DocxReader
     }
 
     private static (int BodyColumnBreaks, bool HasUnsupportedColumnBreak) InspectColumnBreaks(
-        XDocument document, DocxStyleSet styles, OoxPdfDocxMarkupMode markupMode, CancellationToken cancellationToken)
+        XDocument document, DocxStyleSet styles, OoxPdfDocxMarkupMode markupMode, bool showBreaksInFrames,
+        CancellationToken cancellationToken)
     {
         HashSet<XElement>? unassigned = null;
         foreach (XElement source in document.Descendants(WordprocessingNamespace + "br"))
@@ -713,12 +715,16 @@ internal sealed partial class DocxReader
             // Use the same paragraph and run projection as body pagination.
             foreach (var paragraph in EnumerateRevisionScopedChildren(body.Elements(), markupMode,
                          cancellationToken, [WordprocessingNamespace + "p"]))
-            foreach (XElement child in paragraph.Element.Elements())
-            foreach (XElement source in EnumerateVisibleRunBreaks(child, IsColumnBreak, markupMode))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (unassigned.Remove(source) && !IsHiddenHardRunBreak(source, styles, null))
-                    bodyColumnBreaks++;
+                bool honorHardBreaks = BodyUsesHardRunBreaks(paragraph.Element.Element(WordprocessingNamespace + "pPr"),
+                    showBreaksInFrames);
+                foreach (XElement child in paragraph.Element.Elements())
+                foreach (XElement source in EnumerateVisibleRunBreaks(child, IsColumnBreak, markupMode))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (unassigned.Remove(source) && honorHardBreaks && !IsHiddenHardRunBreak(source, styles, null))
+                        bodyColumnBreaks++;
+                }
             }
         }
 

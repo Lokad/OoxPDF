@@ -81,11 +81,12 @@ internal sealed partial class DocxReader
             if (element.Name == WordprocessingNamespace + "p")
             {
                 var leadingBookmarks = scopedElement.LeadingBookmarks;
+                XElement? paragraphProperties = element.Element(WordprocessingNamespace + "pPr");
+                bool honorHardBreaks = BodyUsesHardRunBreaks(paragraphProperties, documentSettings.ShowBreaksInFrames);
                 bool HiddenBreak(XElement source) => IsHiddenHardRunBreak(source, styles, null);
-                bool VisibleBreak(XElement source) => IsPageOrColumnBreak(source) && !HiddenBreak(source);
+                bool VisibleBreak(XElement source) => honorHardBreaks && IsPageOrColumnBreak(source) && !HiddenBreak(source);
                 bool VisiblePageBreak(XElement source) => IsPageBreak(source) && VisibleBreak(source);
                 bool VisibleColumnBreak(XElement source) => IsColumnBreak(source) && VisibleBreak(source);
-                XElement? paragraphProperties = element.Element(WordprocessingNamespace + "pPr");
                 string? paragraphStyleId = ReadEffectiveParagraphStyleId(paragraphProperties, styles);
                 DocxResolvedParagraphProperties resolvedParagraph = ResolveParagraphProperties(
                     ReadParagraphProperties(paragraphProperties, styles.RunThemeColors),
@@ -293,7 +294,8 @@ internal sealed partial class DocxReader
                     }
                     if (canTrackLegacyFrame && framedPicture is null && flowFields.Count == 0)
                         TrackLegacyParagraphFrame(element, paragraph, blockIndex, precedingLegacyPictureFrame,
-                            ref pendingLegacyFrame, ref pendingLegacyTableFrame, ref legacyParagraphFrames, cancellationToken);
+                            ref pendingLegacyFrame, ref pendingLegacyTableFrame, ref legacyParagraphFrames,
+                            ignoreHardBreaks: !honorHardBreaks, cancellationToken);
                     if (canTrackVmlTextBox && blockIndex == elements.Count - 1 && flowFields.Count == 0 &&
                         !hasHiddenMark && precedingHiddenMarks is null &&
                         TryReadStockBodyVmlTextBox(element, blockIndex, out var textBox, out var drawing))
@@ -1309,6 +1311,10 @@ internal sealed partial class DocxReader
         }
         return true;
     }
+
+    // Paragraph-level page breaks are separate from breaks owned by a frame.
+    private static bool BodyUsesHardRunBreaks(XElement? paragraphProperties, bool showBreaksInFrames) =>
+        showBreaksInFrames || paragraphProperties?.Element(WordprocessingNamespace + "framePr") is null;
 
     private static bool IsPageOrColumnBreak(XElement breakElement)
     {

@@ -1797,6 +1797,74 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxLegacyFrameRunBreaksFollowCompatibilitySetting()
+    {
+        const string frame = """
+            <w:framePr w:w="2000" w:h="480" w:hRule="exact" w:wrap="notBeside"
+                       w:vAnchor="text" w:hAnchor="margin" w:x="0"/>
+            """;
+        const string enabled = "<w:showBreaksInFrames/>";
+        const string disabled = "<w:showBreaksInFrames w:val=\"0\"/>";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            foreach (string kind in new[] { "page", "column" })
+            {
+                string runBreak = $"""<w:r><w:br w:type="{kind}"/></w:r>""";
+                var ordinary = Render(FramedParagraph("", ""), null);
+                var leading = Render(FramedParagraph(runBreak, ""), null);
+                var trailing = Render(FramedParagraph("", runBreak), disabled);
+                TestAssert.Equal(ordinary.Single().Content, leading.Single().Content);
+                TestAssert.Equal(ordinary.Single().Content, trailing.Single().Content);
+                TestAssert.Equal(1, FindLabel(ordinary, "Frame owner").Page);
+
+                var exposesRunBreak = Render(FramedParagraph("", runBreak), enabled);
+                TestAssert.Equal(2, exposesRunBreak.Length);
+                TestAssert.Equal(2, FindLabel(exposesRunBreak, "Frame owner").Page);
+                var ordinaryRunBreak = Render(FramedParagraph("", runBreak).Replace(frame, "", StringComparison.Ordinal), null);
+                TestAssert.Equal(2, ordinaryRunBreak.Length);
+            }
+
+            var paragraphBreak = Render(FramedParagraph("", "", "<w:pageBreakBefore/>"), null);
+            TestAssert.Equal(2, FindLabel(paragraphBreak, "Framed ink").Page);
+
+            const string ordinaryColumnBreak = """<w:p><w:r><w:br w:type="column"/></w:r></w:p>""";
+            const string frameColumnBreak = """<w:r><w:br w:type="column"/></w:r>""";
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var ordinaryColumns = RenderColumns(FramedParagraph("", ""), null, ordinaryColumnBreak);
+            string[] ordinaryWarnings = diagnostics.Select(item => item.Id).ToArray();
+            TestAssert.True(!ordinaryWarnings.Contains("DOCX_UNSUPPORTED_MULTI_COLUMN", StringComparer.Ordinal),
+                "One active break accounts for the two-column body.");
+            var ignoredColumnBreak = RenderColumns(FramedParagraph("", frameColumnBreak), null, ordinaryColumnBreak);
+            TestAssert.True(ordinaryColumns.Select(page => page.Content).SequenceEqual(ignoredColumnBreak.Select(page => page.Content)),
+                "Ignoring the framed break preserves the ordinary column layout.");
+            TestAssert.True(ordinaryWarnings.SequenceEqual(diagnostics.Select(item => item.Id)),
+                "The support check counts the same active breaks as body layout.");
+            RenderColumns(FramedParagraph("", frameColumnBreak), enabled, "");
+            TestAssert.True(!diagnostics.Any(item => item.Id == "DOCX_UNSUPPORTED_MULTI_COLUMN"),
+                "The enabled frame break accounts for the two-column body.");
+            RenderColumns(FramedParagraph("", frameColumnBreak), null, "");
+            TestAssert.True(diagnostics.Any(item => item.Id == "DOCX_UNSUPPORTED_MULTI_COLUMN"),
+                "An ignored break cannot stand in for explicit body column flow.");
+
+            PdfPage[] Render(string paragraph, string? compatibility) =>
+                RenderFrameBody(Paragraph("Before frame") + paragraph + Paragraph("Frame owner"),
+                    15840, resolver, mode, geometry, compatibility);
+
+            PdfPage[] RenderColumns(string paragraph, string? compatibility, string columnBreak)
+            {
+                diagnostics.Clear();
+                return RenderFrameBody(Paragraph("Before frame") + paragraph + Paragraph("Frame owner") +
+                    columnBreak + Paragraph("Following text"), 15840, resolver, mode, geometry,
+                    compatibility, columns: 2, diagnosticSink: diagnostics.Add);
+            }
+        }
+
+        static string FramedParagraph(string leading, string trailing, string properties = "") => $"""
+            <w:p><w:pPr>{frame}{properties}</w:pPr>{leading}<w:r><w:t>Framed ink</w:t></w:r>{trailing}</w:p>
+            """;
+    }
+
     public static void DocxSingleExactLegacyTextFrameReservesAuthoredWrapHeight()
     {
         const string shading = """<w:shd w:val="clear" w:fill="12BFD8"/>""";
@@ -2550,9 +2618,11 @@ internal static class DocxGlyphlessAnchorTests
             .Single();
 
     private static PdfPage[] RenderFrameBody(string body, int height, IFontResolver resolver, OoxPdfDocxMarkupMode mode,
-        OoxPdfDocxMarkupGeometryMode geometry)
+        OoxPdfDocxMarkupGeometryMode geometry, string? compatibility = null, int columns = 1,
+        Action<OoxPdfDiagnostic>? diagnosticSink = null)
     {
-        using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+        string columnSetup = columns == 1 ? "" : $"""<w:cols w:num="{columns}" w:space="720"/>""";
+        var parts = new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
             ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
@@ -2561,12 +2631,25 @@ internal static class DocxGlyphlessAnchorTests
                   {body}
                   <w:sectPr><w:pgSz w:w="12240" w:h="{height}"/>
                     <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/>
+                    {columnSetup}
                   </w:sectPr>
                 </w:body></w:document>
                 """
-        });
+        };
+        if (compatibility is not null)
+        {
+            parts["word/settings.xml"] = $"""
+                <w:settings xmlns:w="{OoxNamespaces.WordprocessingNamespace}"><w:compat>{compatibility}</w:compat></w:settings>
+                """;
+            parts["word/_rels/document.xml.rels"] = """
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                </Relationships>
+                """;
+        }
+        using var input = TestFixtures.CreateZipPackage(parts);
         using var package = OoxPackage.Open(input, default);
-        var document = new DocxReader().Read(package, null, default, mode);
+        var document = new DocxReader().Read(package, diagnosticSink, default, mode);
         return new DocxRenderer(resolver, mode, geometry).RenderPagesAsync(document, null, default)
             .ToBlockingEnumerable().ToArray();
     }

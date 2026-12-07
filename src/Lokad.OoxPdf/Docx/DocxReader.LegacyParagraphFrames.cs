@@ -13,7 +13,7 @@ internal sealed partial class DocxReader
 
     private static void TrackLegacyParagraphFrame(XElement source, DocxParagraph paragraph, int block,
         XElement? precedingLegacyPictureFrame, ref PendingLegacyParagraphFrame? pending, ref PendingLegacyParagraphFrame? pendingTable,
-        ref List<DocxLegacyParagraphFrame>? frames, CancellationToken token)
+        ref List<DocxLegacyParagraphFrame>? frames, bool ignoreHardBreaks, CancellationToken token)
     {
         var current = pending;
         var table = pendingTable;
@@ -59,14 +59,14 @@ internal sealed partial class DocxReader
             XNode.DeepEquals(current.Border, border))
         {
             if (HasOnlyParagraphText(source, token, allowSmartTags: current.Drawing.IsAutomaticPageLegacyFrame,
-                allowLineBreaks: current.Drawing.IsAutomaticMarginLegacySideFrame))
+                allowLineBreaks: current.Drawing.IsAutomaticMarginLegacySideFrame, ignoreHardBreaks: ignoreHardBreaks))
                 pending = current with { LastParagraph = source, Count = current.Count + 1 };
         }
         else if (ReadLegacyParagraphFrame(frame, border) is { } drawing &&
             (preceding?.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is null ||
              ReferenceEquals(preceding, precedingLegacyPictureFrame) && drawing.IsAutomaticPageLegacyFrame) &&
             HasOnlyParagraphText(source, token, allowSmartTags: drawing.IsAutomaticPageLegacyFrame,
-                allowLineBreaks: drawing.IsAutomaticMarginLegacySideFrame))
+                allowLineBreaks: drawing.IsAutomaticMarginLegacySideFrame, ignoreHardBreaks: ignoreHardBreaks))
         {
             XNamespace w = WordprocessingNamespace;
             bool vanishedMark = drawing.IsAutomaticMarginLegacySideFrame && paragraph.Shading is null &&
@@ -149,7 +149,7 @@ internal sealed partial class DocxReader
     }
 
     private static bool HasOnlyParagraphText(XElement source, CancellationToken token, bool allowTabs = true,
-        bool allowSmartTags = false, bool allowLineBreaks = false)
+        bool allowSmartTags = false, bool allowLineBreaks = false, bool ignoreHardBreaks = false)
     {
         XNamespace w = WordprocessingNamespace;
         foreach (XElement child in source.Elements())
@@ -185,6 +185,7 @@ internal sealed partial class DocxReader
             {
                 token.ThrowIfCancellationRequested();
                 if (runChild.Name == w + "rPr" && runChild.Element(w + "rPrChange") is null) continue;
+                if (ignoreHardBreaks && runChild.Name == w + "br" && IsPageOrColumnBreak(runChild)) continue;
                 if (runChild.Name != w + "t" && (!allowTabs || runChild.Name != w + "tab") &&
                     (!allowLineBreaks || !DocxSourceXml.IsTextWrappingBreak(runChild)))
                     return false;

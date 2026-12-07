@@ -64,7 +64,8 @@ internal sealed partial class DocxReader
             ProjectPositionedVmlTextBoxes(document, styles, revisionFilteringMarkupMode, cancellationToken, ref positionedVmlTextBoxes);
             int deferredContinuousSectionBreaks = EmitUnsupportedFeatureDiagnostics(package, document, documentPart.Name, relationships, styles, markupContext,
                 revisionFilteringMarkupMode, equationSourceCount, featureSink, warnedMustUnderstandParts, cancellationToken,
-                supportsPageHeaderWrap: documentSettings.CompatibilityMode == 15, deferredHeaderMarginTabs: deferredHeaderMarginTabs);
+                supportsPageHeaderWrap: documentSettings.CompatibilityMode == 15,
+                showBreaksInFrames: documentSettings.ShowBreaksInFrames, deferredHeaderMarginTabs: deferredHeaderMarginTabs);
             cancellationToken.ThrowIfCancellationRequested();
 
             XDocument? fontTable = LoadRelatedXmlPart(package, documentPart.Name, FontTableRelationshipType,
@@ -285,6 +286,7 @@ internal sealed partial class DocxReader
             AllowSameStyleTableSpacing = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "allowSpaceOfSameStyleInTable")) == true,
             SuppressHangingIndentTab = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "noTabHangInd")) == true,
             NoColumnBalance = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "noColumnBalance")) == true,
+            ShowBreaksInFrames = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "showBreaksInFrames")) == true,
             GutterAtTop = ReadOnOff(root.Element(WordprocessingNamespace + "gutterAtTop")) == true &&
                 hasMirroredMargins != true &&
                 ReadOnOff(root.Element(WordprocessingNamespace + "bookFoldPrinting")) != true &&
