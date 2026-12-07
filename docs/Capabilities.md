@@ -20,7 +20,7 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 | --- | --- | --- |
 | Text and lists | Styles, common formatting, Latin wrapping, line breaks between supported Han characters and precomposed Hangul syllables, tab positioning, numbering and section restarts | Word typography is approximate. A fitting center or right positional tab without a leader between plain text runs in a single-line header follows the printed margins. Other positional tabs fall back to a space. Phonetic guides keep their base text. Tab leaders, bar tab decorations and general complex-script shaping are unsupported. |
 | Pagination | Sections, page and column breaks, supported keep and widow rules, repeated table headings and page fields | Mixed sections and competing page owners are approximate. Vertical body sections use horizontal flow with `DOCX_SECTION_TEXT_DIRECTION`. Their vertical-relative anchors can be omitted. Some mixed-paper documents can use the wrong sheet size or show footers that Word omits. A lone inline picture near the page limit can move to a separate page earlier than in Word. Reflow of a split row across columns of different widths is unsupported. |
-| Tables | Fixed grids, widths, merges, borders, spacing, alignment, nested tables and mixed cell content | AutoFit, right-to-left layout and some border interactions are approximate. In a later body column, an AutoFit table can narrow to keep measured cell content on the page. Other overwide tables can still clip. Cells with `lrTbV` or `tbV` use horizontal flow with an unrotated East Asian text fallback. Unmatched vertical-merge continuations render as ordinary cells. |
+| Tables | Fixed grids, widths, merges, borders, spacing, alignment, nested tables and mixed cell content | AutoFit, right-to-left layout and some border interactions are approximate. Conflicting widths in merged rows can shift columns and change text wrapping. In a later body column, an AutoFit table can narrow to keep measured cell content on the page. Other overwide tables can still clip. Cells with `lrTbV` or `tbV` use horizontal flow with an unrotated East Asian text fallback. Unmatched vertical-merge continuations render as ordinary cells. |
 | Pictures and text boxes | Inline and anchored content with supported 2D transforms, rectangular wrapping and clipping. Rectangular DrawingML text boxes support solid and picture fills. A supported full-width square-wrapped body rectangle retains its opaque fill and follows its empty anchor onto a fresh page when earlier text cannot fit below the rectangle's wrap band. Supported anchored rectangles can use opaque, two-stop horizontal or vertical gradients with linear color interpolation. In compatibility mode 15, page-positioned solid rectangles in headers can wrap single-line text beside or below the rectangle within the header frame. At unit print scale, supported untransformed behind-text header pictures align their centers or bottoms to the occupied body bounds. Direct top-and-bottom body rectangles can reinstate the following paragraph's before-spacing when their measured anchor and following line remain on the same page. Plain zero-offset rectangles can move with their owner line to the next compatible body page. Square and rectangular tight wraps use the clear side interval for the owner and following lines. Stretched pictures honor authored fill insets. Supported legacy Word body frames use measured or exact heights with side wrapping or full-width clearance. Exact-height side-wrapped frames can use fixed page or margin offsets. Eligible page-relative frames can use measured height and top-and-bottom wrapping. A single exact-height frame can fill its full backing with solid paragraph shading. | Wrap that changes anchor ownership, nested boxes and complex fragmentation have limited support. Legacy text frames use ordinary flow if the anchor or ink cannot fit, or if a fixed frame conflicts with a positioned table. DrawingML picture camera effects and standalone geometry such as connectors and braces are unsupported. Direct unpainted VML textboxes with a plain rectangular frame, explicit margin offsets and zero insets use anchored placement. Simple inline VML shapes and rectangles can display a stored image. Canonical inline VML right arrows keep their authored size and solid paint. Plain direct VML image files share the stored PNG, JPEG and BMP path, including image-data crop. Grouping, external sources, and unsupported placement or appearance use fallback. |
 | Equations | Common OMML runs, fractions, scripts, roots, delimiters, n-ary operators, groups and supported arrays or matrices | Placement, line breaks and font-dependent geometry are approximate. Supported display decorations include accents over single glyphs, bars over literal operands, and explicit over/under grouping marks over literal rows. Wide circumflex and vector render over supported literal rows. A non-growing display operator with stacked limits can use the largest validated fixed variant when the font has no adequate variant or assembly. Overwide equations and unsupported constructs may be omitted with diagnostics. |
 | Stories, Review and navigation | Headers, footers, footnotes, endnotes, supported field results, external links, bookmarks, Final, Original, SimpleMarkup and AllMarkup | Note continuation and fragmentation have restrictions. Inline text boxes in note paragraphs are ignored. Crowded comment margins use compact previews and summaries. Word print fitting and custom-paper Review placement remain approximate. |
@@ -63,9 +63,11 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   background depending on the export environment.
 - A fitting plain body line can stay above the page margin when only its
   extra automatic line spacing extends below it.
-- Direct single, thick, and double bottom borders on isolated single-line body
-  paragraphs paint across the paragraph frame. The border and its authored
-  gap stay with the text line during page admission. A single bottom rule on
+- Direct single, thick and double bottom borders on isolated body lines can
+  paint across the paragraph frame with automatic, exact or minimum line
+  spacing. Exact-line rules require clearance below the measured text ink.
+  The border and authored gap stay with the line during page admission.
+  A single bottom rule on
   a plain one-line header paints when its full band fits above the body margin.
   An isolated exact single-line body paragraph can paint a double box with
   matching double or single side rails. The authored distances stay with the line.
@@ -171,7 +173,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   reserve. Within the footer band, a plain wrapped frame can retain a fitting
   side slot or move the ordinary line below a blocked slot with the same top.
   A supported frame entering the ordinary slot from above can move that line
-  to an earlier complete slot. An opening square-wrapped header paragraph can
+  to an earlier complete slot. A plain wrapped page-positioned footer can
+  paint above the ordinary band when the measured frame clears both the
+  body and the ordinary footer. An opening square-wrapped header paragraph can
   paint in its authored page frame beside clear header content. Other placements use
   ordinary flow.
 - At unit print scale in compatibility mode 15, eligible flow tables in
@@ -264,7 +268,9 @@ or shrink. Shape paint can clip at the slide edge.
   nonnegative series orders apply within each plot. Other orders use XML order.
 - Authored scatter markers apply to their source point index. Series legend
   keys continue to describe the series marker.
-- Measured legends preserve supported names and keys. Authored manual and overlay
+- Measured legends preserve supported names and keys. A bottom series legend
+  follows bar-lane order for a single clustered horizontal plot with ordinary
+  category direction and no indexed overrides. Authored manual and overlay
   placement can clip or overlap. Selected 100% bar and column stacks preserve
   both signs. Authored value bounds can clip negative segments and report
   `PPTX_CHART_PERCENT_STACK_CLIPPED`. Clipped chart titles can report
