@@ -155,7 +155,7 @@ internal sealed partial class DocxLayoutEngine
         int sourceStartOffset = 0, DocxParagraph? sourceParagraph = null, bool firstLineHasContent = false,
         IReadOnlyList<double>? followingIntervalWidths = null, bool allowEastAsianBreaks = true,
         IReadOnlyList<DocxTabStop>? firstLineTabStops = null, bool allowJustifiedSpaceCompression = false,
-        bool wrapDefaultTabsAtEdge = false)
+        bool wrapDefaultTabsAtEdge = false, bool softBreaksUseFollowingInterval = false)
     {
         string text = string.Concat(spans.Select(span => span.Text));
         int lineIndex = 0;
@@ -173,11 +173,12 @@ internal sealed partial class DocxLayoutEngine
                 return interval > 0 ? followingIntervalWidths![interval - 1] :
                     fragmentIndex == 0 && firstSegment ? firstLineMaxWidth : continuationLineMaxWidth;
             }
+            int firstInterval = fragments?.Count ?? 0;
             bool yielded = false;
             foreach (DocxWrappedTextLine line in WrapWords(text, spans, segmentStart, segmentLength, Width,
                 fontSize, textMeasurer, tabStops, defaultTabStopPoints, allowOverwideTokenBreaks,
                 dynamicFieldPageNumber, cancellationToken, inlineImageWidths, sourceParagraph,
-                firstLineHasContent && firstSegment, fragmentsPerRow, allowEastAsianBreaks,
+                firstLineHasContent && firstSegment, fragmentsPerRow, firstInterval, allowEastAsianBreaks,
                 firstSegment && sourceStartOffset == 0 ? firstLineTabStops : null,
                 allowJustifiedSpaceCompression && sourceParagraph is { Images.Count: 0, InlineTextBoxes.Count: 0, Equations.Count: 0 } &&
                 sourceParagraph.EffectiveProperties.Alignment == DocxTextAlignment.Justified,
@@ -193,7 +194,9 @@ internal sealed partial class DocxLayoutEngine
                 fragments?.Clear();
                 lineIndex++;
             }
-            if (fragments is { Count: > 0 })
+            // An ordinary break can advance within a side band. A blank
+            // segment still consumes its own row, including a terminal break.
+            if (fragments is { Count: > 0 } && (!softBreaksUseFollowingInterval || !yielded || breakIndex < 0))
             {
                 yield return PackWrappedRow(fragments);
                 fragments.Clear();
@@ -238,7 +241,7 @@ internal sealed partial class DocxLayoutEngine
         DocxPageNumber? dynamicFieldPageNumber,
         CancellationToken cancellationToken,
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null, DocxParagraph? sourceParagraph = null,
-        bool firstLineHasContent = false, int fragmentsPerRow = 1, bool allowEastAsianBreaks = true,
+        bool firstLineHasContent = false, int fragmentsPerRow = 1, int firstInterval = 0, bool allowEastAsianBreaks = true,
         IReadOnlyList<DocxTabStop>? firstLineTabStops = null, bool allowJustifiedSpaceCompression = false,
         bool wrapDefaultTabsAtEdge = false)
     {
@@ -315,7 +318,7 @@ internal sealed partial class DocxLayoutEngine
         var imageWrapIndex = BuildInlineImageWrapIndex(inlineImageWidths);
         int[] imageOffsets = imageWrapIndex.Offsets;
         bool lineHasNonWhitespace = false;
-        int lineIndex = 0;
+        int lineIndex = firstInterval;
         bool canCompress = allowJustifiedSpaceCompression && fragmentsPerRow == 1 && imageOffsets.Length == 0 &&
             !segmentHasHiddenBreaks && !segmentHasDynamicFields;
         bool canWrapDefaultTabs = wrapDefaultTabsAtEdge && fragmentsPerRow == 1 && imageOffsets.Length == 0 &&

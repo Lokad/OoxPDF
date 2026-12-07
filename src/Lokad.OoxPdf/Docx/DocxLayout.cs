@@ -146,12 +146,15 @@ internal sealed class DocxColumnWrapBands
         while (true)
         {
             double left = x, right = x + width;
-            bool hasGaps = false;
+            bool hasGaps = false, softBreaksUseFollowingInterval = false;
+            int activeBands = 0;
             double? clear = null;
             foreach (var band in bands)
             {
                 token.ThrowIfCancellationRequested();
                 if (!band.AppliesToLine(top, height, sourceBlockIndex)) continue;
+                activeBands++;
+                softBreaksUseFollowingInterval |= band.OwnerSoftBreaksUseFollowingInterval && sourceBlockIndex == band.FirstSourceBlockIndex;
                 if (band.Side == DocxSideWrapSide.Right) left = Math.Max(left, band.Right);
                 else if (band.Side == DocxSideWrapSide.Left) right = Math.Min(right, band.Left);
                 else hasGaps = true;
@@ -183,7 +186,7 @@ internal sealed class DocxColumnWrapBands
                 RetainInterval(start, right - start);
                 if (first is { } interval)
                     return following is null ? new(widest.X, widest.Width, top, clear) :
-                        new(interval.X, interval.Width, top, clear, following);
+                        new(interval.X, interval.Width, top, clear, following, activeBands == 1 && softBreaksUseFollowingInterval);
 
                 void RetainInterval(double origin, double available)
                 {
@@ -224,7 +227,7 @@ internal sealed class DocxColumnWrapBands
 }
 
 internal readonly record struct DocxSideWrapBand(double Top, double Bottom, double Left, double Right,
-    DocxSideWrapSide Side, int FirstSourceBlockIndex = 0)
+    DocxSideWrapSide Side, int FirstSourceBlockIndex = 0, bool OwnerSoftBreaksUseFollowingInterval = false)
 {
     public bool AppliesToLine(double top, double height, int sourceBlockIndex) =>
         sourceBlockIndex >= FirstSourceBlockIndex && top > Bottom && top - height < Top;
@@ -238,7 +241,7 @@ internal readonly record struct DocxSideWrapBand(double Top, double Bottom, doub
 }
 internal enum DocxSideWrapSide { Left, Right, Both }
 internal readonly record struct DocxBodySideFrame(double X, double Width, double Top, double? ClearTop,
-    IReadOnlyList<(double X, double Width)>? FollowingIntervals = null)
+    IReadOnlyList<(double X, double Width)>? FollowingIntervals = null, bool SoftBreaksUseFollowingInterval = false)
 {
     public int IntervalCount => 1 + (FollowingIntervals?.Count ?? 0);
 
@@ -247,7 +250,7 @@ internal readonly record struct DocxBodySideFrame(double X, double Width, double
 
     public bool HasSameIntervals(DocxBodySideFrame other, bool matchOrigins)
     {
-        if (IntervalCount != other.IntervalCount) return false;
+        if (IntervalCount != other.IntervalCount || SoftBreaksUseFollowingInterval != other.SoftBreaksUseFollowingInterval) return false;
         for (int index = 0; index < IntervalCount; index++)
         {
             var candidate = GetInterval(index);
@@ -3509,7 +3512,8 @@ internal sealed partial class DocxLayoutEngine
                         sourceStartOffset: sourceStart, sourceParagraph: paragraph, followingIntervalWidths: followingWidths,
                         firstLineTabStops: index == 0 ? firstLineTabs : null,
                         allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15,
-                        wrapDefaultTabsAtEdge: ResolveBodyWrapBands() is null);
+                        wrapDefaultTabsAtEdge: ResolveBodyWrapBands() is null,
+                        softBreaksUseFollowingInterval: frame.SoftBreaksUseFollowingInterval);
                     lines = lines.Take(index).Concat(remaining).ToArray();
                     wrappedFrame = frame;
                 }

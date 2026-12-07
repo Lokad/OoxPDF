@@ -677,7 +677,7 @@ internal sealed partial class DocxRenderer
                 ? LegacyWrapScope.SideParagraphFrames
                 : hasFixedLegacyFrames ? LegacyWrapScope.ParagraphFrames : LegacyWrapScope.All;
             var floatingBands = ResolveFloatingWrapBands(document, first, markupContext, cancellationToken, out var affectedDrawings,
-                out bool admittedParagraphPictures, scope, includeParagraphPictures: true);
+                out bool admittedParagraphWraps, scope, includeParagraphRelativeDrawings: true);
             var cellClearances = CollectCellWrapClearances(first.FloatingDrawings, cancellationToken);
             var paragraphWraps = scope == LegacyWrapScope.All && markupContext.WordCompatiblePrintScale == 1d
                 ? MeasureParagraphWraps(first, cancellationToken) : null;
@@ -687,9 +687,9 @@ internal sealed partial class DocxRenderer
             if (floatingBands is not null || cellClearances is not null || scope != LegacyWrapScope.All || hasDeferredVmlTextBox)
             {
                 if (TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope) is { } admitted) return admitted;
-                if (admittedParagraphPictures)
+                if (admittedParagraphWraps)
                 {
-                    // A newly offered picture cannot revoke an established wrap.
+                    // A newly offered paragraph-relative drawing cannot revoke an established wrap.
                     // Retry the existing bands once before their normal fallbacks.
                     floatingBands = ResolveFloatingWrapBands(document, first, markupContext, cancellationToken,
                         out affectedDrawings, out _, scope);
@@ -770,7 +770,7 @@ internal sealed partial class DocxRenderer
                 // has settled. Retain all of those bands in the confirmation.
                 if (hasDeferredVmlTextBox && canConfirmVmlTextBox &&
                     ResolveFloatingWrapBands(document, wrapped, markupContext, cancellationToken,
-                        out var noteDrawings, out _, wrapScope, includeParagraphPictures: admittedParagraphPictures,
+                        out var noteDrawings, out _, wrapScope, includeParagraphRelativeDrawings: admittedParagraphWraps,
                         includeVmlTextBox: true) is { } noteBands &&
                     noteDrawings.Any(entry => wrapped.FloatingDrawings[entry.Index].Drawing.IsVmlBodyTextBox) &&
                     IncludesOriginalBodyBands(drawings, noteDrawings, cancellationToken))
@@ -889,11 +889,11 @@ internal sealed partial class DocxRenderer
 
     private static IReadOnlyDictionary<int, DocxPageWrapBands>? ResolveFloatingWrapBands(DocxDocument document, DocxLayout layout,
         DocxMarkupContext markupContext, CancellationToken cancellationToken,
-        out List<(int Index, bool WrapsOwnLine)> affectedDrawings, out bool admittedParagraphPictures, LegacyWrapScope scope,
-        bool includeParagraphPictures = false, bool includeVmlTextBox = false)
+        out List<(int Index, bool WrapsOwnLine)> affectedDrawings, out bool admittedParagraphWraps, LegacyWrapScope scope,
+        bool includeParagraphRelativeDrawings = false, bool includeVmlTextBox = false)
     {
         affectedDrawings = [];
-        admittedParagraphPictures = false;
+        admittedParagraphWraps = false;
         bool? separateHeaders = null;
         Dictionary<int, DocxPageWrapBands>? bandsByPage = null;
         List<int>? bodyRules = null;
@@ -923,13 +923,14 @@ internal sealed partial class DocxRenderer
             bool usesWrapFrame = source.IsLegacyParagraphFrame
                 ? CanFitLegacyParagraphFrame(document, layout, drawing, cancellationToken)
                 : usesFixedVerticalFrame || UsesSourceLine(drawing) && drawing.SourcePositionLine is not null;
-            bool wrapsOpeningPicture = includeParagraphPictures && scope == LegacyWrapScope.All &&
+            bool usesBothColumnIntervals = side == "bothsides" && source.EffectiveHorizontalRelativeFromValue == "column";
+            bool wrapsOpeningDrawing = includeParagraphRelativeDrawings && scope == LegacyWrapScope.All &&
                 markupContext.WordCompatiblePrintScale == 1d && !usesWrapFrame && side is not null &&
-                CanWrapFromOpeningPicture(drawing, layout) &&
+                CanWrapFromOpeningDrawing(drawing, layout, usesBothColumnIntervals) &&
                 // The existing body-rule trial requires no competing page bands.
                 !(hasBodyRules ??= drawings.Any(candidate => candidate.Drawing.IsBodyWrapRectangle));
-            usesWrapFrame |= wrapsOpeningPicture;
-            if (includeParagraphPictures && scope == LegacyWrapScope.All && !usesWrapFrame &&
+            usesWrapFrame |= wrapsOpeningDrawing;
+            if (includeParagraphRelativeDrawings && scope == LegacyWrapScope.All && !usesWrapFrame &&
                 markupContext.WordCompatiblePrintScale == 1d &&
                 source.Image is { IsCroppedOut: false, RotationDegrees: 0d } &&
                 DocxLayoutEngine.UsesParagraphRectangularPicture(source, document.BodyElements))
@@ -984,7 +985,7 @@ internal sealed partial class DocxRenderer
                 top > sourceBottom && bottom < sourceTop;
             // A legacy side frame below its anchor cannot rewrap earlier
             // paragraphs when a preceding exclusion moves that anchor down.
-            int firstSourceBlockIndex = wrapsOpeningPicture || source.IsLegacyParagraphFrame && !source.IsFixedLegacyParagraphFrame &&
+            int firstSourceBlockIndex = wrapsOpeningDrawing || source.IsLegacyParagraphFrame && !source.IsFixedLegacyParagraphFrame &&
                 drawing.AnchorBlockVerticalTop is double ownerTop && top <= ownerTop + .000001d
                 ? source.LayoutBlockIndex.GetValueOrDefault() : 0;
             bool wrapsSourceColumn = false;
@@ -1013,7 +1014,8 @@ internal sealed partial class DocxRenderer
                         requested == "largest" && columnRight - rightEdge > x - columnLeft;
                     var wrapSide = requested == "bothsides" ? DocxSideWrapSide.Both :
                         textOnRight ? DocxSideWrapSide.Right : DocxSideWrapSide.Left;
-                    (bands.Side ??= []).Add(new(top, bottom, x, rightEdge, wrapSide, firstSourceBlockIndex));
+                    (bands.Side ??= []).Add(new(top, bottom, x, rightEdge, wrapSide, firstSourceBlockIndex,
+                        OwnerSoftBreaksUseFollowingInterval: wrapsOpeningDrawing && usesBothColumnIntervals));
                 }
                 else (bands.Vertical ??= []).Add(new(top, bottom));
                 affectsColumn = true;
@@ -1022,7 +1024,7 @@ internal sealed partial class DocxRenderer
             if (affectsColumn)
             {
                 affectedDrawings.Add((index, intersectsSourceLine && wrapsSourceColumn));
-                admittedParagraphPictures |= wrapsOpeningPicture;
+                admittedParagraphWraps |= wrapsOpeningDrawing;
             }
         }
         // Preserve the existing wrap retry when body or cell bands already
@@ -1068,7 +1070,7 @@ internal sealed partial class DocxRenderer
                 var bands = frame.ColumnBands[0] ??= new();
                 (bands.Side ??= []).Add(picture.Band);
                 affectedDrawings.Add((index, false));
-                admittedParagraphPictures = true;
+                admittedParagraphWraps = true;
             }
         }
         if (bandsByPage is not null)
@@ -1085,7 +1087,7 @@ internal sealed partial class DocxRenderer
         return bandsByPage;
     }
 
-    private static bool CanWrapFromOpeningPicture(DocxFloatingDrawingLayout drawing, DocxLayout layout)
+    private static bool CanWrapFromOpeningDrawing(DocxFloatingDrawingLayout drawing, DocxLayout layout, bool usesBothColumnIntervals)
     {
         if (drawing is not { AnchorPageIndex: int pageIndex, AnchorColumnIndex: 0,
                 AnchorTextLine: { SourceBlockIndex: int owner, SourceParagraph: { } paragraph },
@@ -1099,11 +1101,22 @@ internal sealed partial class DocxRenderer
             drawing.Drawing is not { LayoutBlockIndex: int block, TextSource: { } anchor, ParagraphOwner: null,
                 NeedsSourcePosition: false, Revisions.Count: 0, VerticalOffsetFraction: null } source || owner != block ||
             !string.Equals(source.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase) ||
-            source.EffectiveHorizontalRelativeFromValue?.ToLowerInvariant() is not ("margin" or "page") ||
             paragraph.DrawingTextPositions is not [{ IsParagraphStart: true } first] || !ReferenceEquals(first.Source, anchor) ||
-            !DocxPlainBodyFrame.IsPlainParagraph(paragraph) || !DocxLayoutEngine.IsPlainParagraphWrapPicture(source) ||
+            !DocxPlainBodyFrame.IsPlainParagraph(paragraph) ||
             top > ownerTop || top < paintTop || top - height > paintTop - paintHeight ||
             left > paintLeft || left + width < paintLeft + paintWidth)
+            return false;
+
+        bool picture = DocxLayoutEngine.IsPlainParagraphWrapPicture(source);
+        if (usesBothColumnIntervals)
+        {
+            bool fixedTextBox = source is { Image: null, TextBoxBodyElements: [DocxParagraphElement],
+                UsesTextBoxShapeAutoFit: false, IsLegacyParagraphFrame: false } && drawing.TextBoxLayout is not null;
+            if (paragraph.HasClearTextWrappingBreak || OoxBoolean.IsTrue(source.BehindDocumentValue) ||
+                !picture && !fixedTextBox)
+                return false;
+        }
+        else if (!picture || source.EffectiveHorizontalRelativeFromValue?.ToLowerInvariant() is not ("margin" or "page"))
             return false;
 
         var page = layout.Pages[pageIndex];

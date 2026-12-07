@@ -496,24 +496,31 @@ internal sealed partial class DocxReader
         IsVisibleDrawingPayload(anchor) &&
         (DocxFloatingDrawing.IsTextRelativeReference(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionH")), horizontal: true) ||
          DocxFloatingDrawing.IsTextRelativeReference(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionV")), horizontal: false) ||
-         IsBoundaryBodyRectangularPicture(anchor));
+         IsBoundaryBodyWrapDrawing(anchor));
 
-    // Paragraph-relative rectangular pictures at a direct body boundary retain
-    // source ownership for page admission and measured continuation.
-    private static bool IsBoundaryBodyRectangularPicture(XElement anchor)
+    // Keep source ownership for paragraph-relative pictures at either boundary
+    // and square textboxes that open the paragraph.
+    private static bool IsBoundaryBodyWrapDrawing(XElement anchor)
     {
         XNamespace wp = WordprocessingDrawingNamespace;
         XNamespace w = WordprocessingNamespace;
         if (anchor.Parent is not { } drawing || drawing.Parent is not { } run || run.Parent is not { } paragraph ||
-            drawing.Name != w + "drawing" || run.Name != w + "r" || paragraph.Name != w + "p") return false;
-        return paragraph.Parent?.Name == w + "body" &&
-            (paragraph.Elements().LastOrDefault() == run && run.Elements().LastOrDefault() == drawing ||
-                paragraph.Elements().FirstOrDefault(element => element.Name != w + "pPr") == run &&
-                run.Elements().FirstOrDefault(element => element.Name != w + "rPr") == drawing) &&
-            string.Equals(ReadAnchorReferenceToken(anchor.Element(wp + "positionV")), "paragraph", StringComparison.OrdinalIgnoreCase) &&
-            (DocxFloatingWrapKindExtensions.ReadSquareWrapSide((string?)anchor.Element(wp + "wrapSquare")?.Attribute("wrapText")) is not null ||
-             HasFullImageContour(anchor, anchor.Element(wp + "wrapTight") ?? anchor.Element(wp + "wrapThrough"))) &&
-            anchor.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData")?.Element(PictureNamespace + "pic") is not null;
+            drawing.Name != w + "drawing" || run.Name != w + "r" || paragraph.Name != w + "p" ||
+            paragraph.Parent?.Name != w + "body" ||
+            !string.Equals(ReadAnchorReferenceToken(anchor.Element(wp + "positionV")), "paragraph", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        bool opensParagraph = paragraph.Elements().FirstOrDefault(element => element.Name != w + "pPr") == run &&
+            run.Elements().FirstOrDefault(element => element.Name != w + "rPr") == drawing;
+        var payload = anchor.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData");
+        string? squareSide = DocxFloatingWrapKindExtensions.ReadSquareWrapSide((string?)anchor.Element(wp + "wrapSquare")?.Attribute("wrapText"));
+        if (payload?.Element(PictureNamespace + "pic") is not null)
+            return (opensParagraph || paragraph.Elements().LastOrDefault() == run && run.Elements().LastOrDefault() == drawing) &&
+                (squareSide is not null || HasFullImageContour(anchor, anchor.Element(wp + "wrapTight") ?? anchor.Element(wp + "wrapThrough")));
+
+        return opensParagraph && squareSide == "bothsides" &&
+            ReadAnchorReferenceToken(anchor.Element(wp + "positionH")) == "column" &&
+            payload?.Element(WordprocessingShapeNamespace + "wsp")?.Element(WordprocessingShapeNamespace + "txbx") is not null;
     }
 
     private static bool HasFullImageContour(XElement anchor, XElement? wrap) =>

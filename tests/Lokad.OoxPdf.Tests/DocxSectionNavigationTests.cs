@@ -998,7 +998,26 @@ internal static class DocxSectionNavigationTests
             TestAssert.Contains("AFTER ANCHOR", second);
             TestAssert.Contains("INCOMING CONTINUATION", third);
             if (textBox)
-                DocxInlineCompositionTests.AssertSourceLabelsPaint(pages[1], mode, ["Box"], "fresh-page section textbox");
+            {
+                string[] ownerLabels = Enumerable.Range(1, 6).Select(line => $"ANCHOR OWNER {line:00}.").ToArray();
+                DocxInlineCompositionTests.AssertSourceLabelsPaint(pages[1], mode,
+                    [.. ownerLabels, "Box", "AFTER ANCHOR"], "fresh-page section textbox");
+                var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[1], usePageCoordinates: true).ToArray();
+                var ownerLines = ownerLabels.Select(label => shows.Single(show => show.Text.Trim() == label)).ToArray();
+                var box = shows.Single(show => show.Text.Trim() == "Box");
+                var after = shows.Single(show => show.Text.Trim() == "AFTER ANCHOR");
+                var firstLine = ownerLines[0];
+                for (int pair = 0; pair < 3; pair++)
+                {
+                    var left = ownerLines[2 * pair];
+                    var right = ownerLines[2 * pair + 1];
+                    TestAssert.True(Math.Abs(left.X - firstLine.X) < .1d && left.X < box.X && box.X < right.X &&
+                        Math.Abs(left.Y - right.Y) < .1d && Math.Abs(firstLine.Y - left.Y - 12d * pair) < .1d,
+                        $"Soft-break pair {pair + 1} must paint on one 12pt baseline across the box.");
+                }
+                TestAssert.True(Math.Abs(after.X - firstLine.X) < .1d && Math.Abs(firstLine.Y - after.Y - 48d) < .1d,
+                    "The next paragraph must follow the three paired baselines and one terminal empty line.");
+            }
             else
             {
                 var image = pages[1].Images.Single();

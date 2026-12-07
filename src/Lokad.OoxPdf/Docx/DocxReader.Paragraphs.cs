@@ -92,6 +92,7 @@ internal sealed partial class DocxReader
         AddRevisions(paragraphRevisions, paragraphMarkRevisions);
         var complexFieldStack = flowFields ?? new List<DocxComplexFieldState>();
         string? vmlTextBoxFill = null;
+        bool hasClearTextWrappingBreak = false;
         bool startsInsideComputedField = isContinuationFragment && complexFieldStack.Any(field => field.PlaceholderEmitted);
         int sourceRunIndex = 0;
         long contentSourcePosition = 0;
@@ -481,6 +482,7 @@ internal sealed partial class DocxReader
             SnapToGrid = resolvedParagraph.SnapToGrid,
             SnapToGridValue = resolvedParagraph.SnapToGridValue,
             PageBreakBefore = resolvedParagraph.PageBreakBefore == true,
+            HasClearTextWrappingBreak = hasClearTextWrappingBreak,
             WordWrap = resolvedParagraph.WordWrap,
             WordWrapValue = resolvedParagraph.WordWrapValue,
             StyleResolution = styleResolution,
@@ -1159,7 +1161,8 @@ internal sealed partial class DocxReader
             }
             else if (text.Length != 0)
             {
-                AddParagraphDisplayText(text, currentSourceRunIndex, sourceTextOffset: 0, resolvedRun, runStyleResolution, revision, effectiveRevisions);
+                AddParagraphDisplayText(text, currentSourceRunIndex, sourceTextOffset: 0, resolvedRun, runStyleResolution, revision, effectiveRevisions,
+                    sourceHasClearBreak: text.Contains('\n') && run.Elements().Any(IsClearTextWrappingBreak));
                 AddInlineReferences(run, currentSourceRunIndex, resolvedRun, runStyleResolution, emitDisplayRuns: false, revision, effectiveRevisions);
             }
             else
@@ -1373,7 +1376,9 @@ internal sealed partial class DocxReader
             }
         }
 
-        void AddParagraphDisplayText(string text, int currentSourceRunIndex, int sourceTextOffset, DocxResolvedRunProperties resolvedRun, DocxRunStyleResolution runStyleResolution, DocxRevisionInfo? revision, IReadOnlyList<DocxRevisionInfo> effectiveRevisions)
+        void AddParagraphDisplayText(string text, int currentSourceRunIndex, int sourceTextOffset, DocxResolvedRunProperties resolvedRun,
+            DocxRunStyleResolution runStyleResolution, DocxRevisionInfo? revision, IReadOnlyList<DocxRevisionInfo> effectiveRevisions,
+            bool sourceHasClearBreak = false)
         {
             if (text.Length == 0)
             {
@@ -1408,6 +1413,8 @@ internal sealed partial class DocxReader
             int runsBefore = runs.Count;
             AddResolvedTextRuns(runs, displayText, resolvedRun, runStyleResolution, currentSourceRunIndex, sourceTextOffset, revision, effectiveRevisions);
             int addedRuns = runs.Count - runsBefore;
+            if (sourceHasClearBreak && addedRuns != 0 && resolvedRun.Hidden != true)
+                hasClearTextWrappingBreak = true;
             foreach (DocxComplexFieldState field in resultFields)
             {
                 field.RendersCachedResult = true;
@@ -1519,7 +1526,8 @@ internal sealed partial class DocxReader
                             childProperties,
                             runStyleResolution,
                             revision,
-                            revisions);
+                            revisions,
+                            sourceHasClearBreak: IsClearTextWrappingBreak(child));
                         RetainAutomaticNoteStoryMarker(child, markerRunsBefore);
                     }
                 }
@@ -2856,6 +2864,10 @@ internal sealed partial class DocxReader
 
         return string.Empty;
     }
+
+    private static bool IsClearTextWrappingBreak(XElement child) =>
+        child.Name == WordprocessingNamespace + "br" && DocxSourceXml.IsTextWrappingBreak(child) &&
+        (string?)child.Attribute(WordprocessingNamespace + "clear") is not (null or "none");
 
     private static bool IsOwnedStoryLineBreak(XElement child)
     {

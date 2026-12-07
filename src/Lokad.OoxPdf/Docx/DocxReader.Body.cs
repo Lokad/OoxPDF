@@ -730,6 +730,7 @@ internal sealed partial class DocxReader
                         InlineItemIndex = hasItems ? ShiftSourceRunIndex(position.InlineItemIndex, itemOffset) : null
                     })],
             HiddenDrawingEquationSourceCount = first.HiddenDrawingEquationSourceCount + second.HiddenDrawingEquationSourceCount,
+            HasClearTextWrappingBreak = first.HasClearTextWrappingBreak || second.HasClearTextWrappingBreak,
             InlineContent = hasItems ? firstItems!.Concat(secondItems!.Select(ShiftItem)).ToArray() : null,
             SpacingAfterPoints = second.SpacingAfterPoints,
             InlineReferences = first.InlineReferences.Concat(second.InlineReferences.Select(reference => reference with {

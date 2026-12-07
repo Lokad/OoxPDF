@@ -33,6 +33,7 @@ internal sealed record DocxParagraph(
     public bool? SnapToGrid { get; init; }
     public string? SnapToGridValue { get; init; }
     public bool PageBreakBefore { get; init; }
+    public bool HasClearTextWrappingBreak { get; init; }
     public bool? WordWrap { get; init; }
     public string? WordWrapValue { get; init; }
     public DocxParagraphStyleResolution StyleResolution { get; init; } = DocxParagraphStyleResolution.Empty;
