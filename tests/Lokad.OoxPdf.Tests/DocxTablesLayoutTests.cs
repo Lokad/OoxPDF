@@ -1376,6 +1376,62 @@ internal static class DocxTablesLayoutTests
     }
 
 
+    public static void DocxFixedCellClipsStandalonePictureWithoutScalingItsRow()
+    {
+        const double pictureWidth = 160d;
+        const double pictureHeight = 48d;
+        var image = new DocxInlineImage(pictureWidth, pictureHeight, "image/png",
+            TestFixtures.CreateTinyStoredRgbPng(), "plot.png") { SourceRunIndex = 0 };
+        var picture = new DocxParagraph([], [image], null, DocxTextAlignment.Left, null,
+            0d, 0d, 1d, null, DocxParagraphSpacing.Empty with { AfterValue = "0", LineValue = "240", LineRuleValue = "auto" },
+            DocxParagraphKeepRules.Empty, null)
+        { InlineContent = [new DocxInlinePicture(image)] };
+        var neighbor = DocxTests.CreateDocxLayoutParagraph("NEIGHBOR", 10d, 12d);
+        var successor = DocxTests.CreateDocxLayoutParagraph("NEXT ROW", 10d, 12d);
+
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
+            PdfPage fitting = Render(180d);
+            PdfPage clipped = Render(80d);
+            var fittingPaint = ReadPicture(fitting);
+            var clippedPaint = ReadPicture(clipped);
+
+            TestAssert.Equal((float)pictureWidth, clippedPaint.Transform.M11);
+            TestAssert.Equal((float)pictureHeight, clippedPaint.Transform.M22);
+            TestAssert.Equal(fittingPaint.Transform, clippedPaint.Transform);
+            TestAssert.True(clippedPaint.Clip.X + clippedPaint.Clip.Width <
+                clippedPaint.Transform.M31 + pictureWidth, "The narrow fixed track clips the picture before the neighbor.");
+            TestAssert.True(fittingPaint.Clip.X + fittingPaint.Clip.Width + .001d >=
+                fittingPaint.Transform.M31 + pictureWidth,
+                $"The fitting control shows the full width: {fittingPaint.Clip}, {fittingPaint.Transform}.");
+            TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(fitting, "NEXT ROW")
+                .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(clipped, "NEXT ROW")),
+                "The next row keeps the same painted origins in both tracks.");
+            PortableRenderingTests.ReadPaintedSourceLabel(clipped, "NEIGHBOR");
+
+            PdfPage Render(double firstTrack)
+            {
+                var table = new DocxTable("fixed", [firstTrack, 100d],
+                    [new DocxTableRow([Cell(picture), Cell(neighbor)], null),
+                     new DocxTableRow([Cell(successor), Cell(neighbor with { Runs = [] })], null)]);
+                var document = DocxTests.CreateLayoutTestDocument([new DocxTableElement(table)]) with
+                { PageWidthPoints = 420d, MarkupMode = mode };
+                return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+            }
+        }
+
+        static DocxTableCell Cell(DocxParagraph paragraph) =>
+            new([paragraph], null, null, null, null, [], DocxTableCellMargins.Empty) { UsesFixedRowLayout = true };
+
+        static DocxNoteClippingTests.PhysicalPaintFrame ReadPicture(PdfPage page) =>
+            DocxNoteClippingTests.ReadPhysicalPaintFrames(page)
+                .Single(frame => frame.Block == "/" + page.Images.Single().ResourceName + " Do");
+    }
+
     public static void DocxNestedClippedPictureKeepsAutomaticLineAdvance()
     {
         const double pictureWidth = 100d;

@@ -30,22 +30,29 @@ internal sealed partial class DocxLayoutEngine
     private static double ResolveCellImageBlockAdvance(DocxInlineImage image, double height) =>
         height + (image.SourceRunIndex < 0 ? InlineImageParagraphGapPoints : 0d);
 
-    private static (double Width, double Height) ResolveCellBlockImageSize(DocxParagraph paragraph,
+    private static (double Width, double Height) ResolveCellBlockImageSize(DocxTableCell cell, DocxParagraph paragraph,
         DocxInlineImage image, double availableWidth, DocxTableCellLayoutContext context)
     {
         double scale = context.ParagraphSpacingScale;
-        // A nested percentage track can clip an authored picture that fits in
-        // the parent cell. The track does not scale its paint or row advance.
-        if (KeepsAuthoredNestedCellPictureExtent(paragraph, image, context))
+        // The cell viewport clips the authored extent without scaling its row advance.
+        if (KeepsAuthoredCellPictureExtent(cell, paragraph, image, context))
             return (image.WidthPoints * scale, image.HeightPoints * scale);
 
         return ResolveInlineImageSize(image, availableWidth, scale);
     }
 
-    private static bool KeepsAuthoredNestedCellPictureExtent(DocxParagraph paragraph, DocxInlineImage image,
-        DocxTableCellLayoutContext context) =>
-        context.ParentCellContentWidth is { } parentWidth && image.WidthPoints * context.ParagraphSpacingScale <= parentWidth &&
-        IsStandaloneAuthoredCellPicture(paragraph, image);
+    private static bool KeepsAuthoredCellPictureExtent(DocxTableCell cell, DocxParagraph paragraph,
+        DocxInlineImage image, DocxTableCellLayoutContext context) =>
+        IsStandaloneAuthoredCellPicture(paragraph, image) &&
+        (context.ParentCellContentWidth is { } parentWidth
+            ? image.WidthPoints * context.ParagraphSpacingScale <= parentWidth
+            : cell is { UsesFixedRowLayout: true, HasHorizontalTextDirection: true, HasVerticalMerge: false,
+                Revisions.Count: 0 } && paragraph.InlineContent is [DocxInlinePicture] &&
+                DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) && IsOrdinaryCellClipPicture(image));
+
+    private static bool IsOrdinaryCellClipPicture(DocxInlineImage image) =>
+        image is { ContentType: "image/png" or "image/jpeg", Opacity: > 0d, Revisions.Count: 0 } &&
+        IsUntransformedEmbeddedPicture(image);
 
     private static bool IsStandaloneAuthoredCellPicture(DocxParagraph paragraph, DocxInlineImage image) =>
         image.SourceRunIndex >= 0 && paragraph is { Images.Count: 1, InlineTextBoxes.Count: 0,
@@ -365,7 +372,7 @@ internal sealed partial class DocxLayoutEngine
                 }
 
                 DocxInlineImage image = paragraph.Images[estimateImageIndex];
-                var (imageWidth, imageHeight) = ResolveCellBlockImageSize(paragraph, image, textWidth, measureContext);
+                var (imageWidth, imageHeight) = ResolveCellBlockImageSize(cell, paragraph, image, textWidth, measureContext);
 
                 contentHeight += ResolveCellImageBlockAdvance(image, imageHeight);
             }
@@ -1032,7 +1039,7 @@ internal sealed partial class DocxLayoutEngine
                 DocxInlineImage image = paragraph.Images[imageIndex];
                 double paragraphX = cellX + paddingLeft + GetParagraphStartOffset(paragraph, context.ParagraphSpacingScale);
                 double paragraphWidth = Math.Max(1d, textWidth - GetParagraphStartOffset(paragraph, context.ParagraphSpacingScale) - GetParagraphRightInset(paragraph, context.ParagraphSpacingScale));
-                var (imageWidth, imageHeight) = ResolveCellBlockImageSize(paragraph, image, paragraphWidth, context);
+                var (imageWidth, imageHeight) = ResolveCellBlockImageSize(cell, paragraph, image, paragraphWidth, context);
 
                 double imageX = paragraph.EffectiveProperties.Alignment switch
                 {

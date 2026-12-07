@@ -206,12 +206,11 @@ internal sealed partial class DocxLayoutEngine
                 HasMediaFrame(fragment) || fragment.Source is DocxInlineBreak);
         double firstWidth = physicalWidth ? Math.Max(1d, firstFrameWidth) : ResolveTableCellTextWrapWidth(cell, fitText, firstFrameWidth);
         double nextWidth = physicalWidth ? Math.Max(1d, nextFrameWidth) : ResolveTableCellTextWrapWidth(cell, fitText, nextFrameWidth);
-        // A nested track can clip a sole raster without changing the source
+        // A cell track can clip a sole raster without changing the source
         // line advance. Leave the actual cell width in placement and paint.
         if (context.TextMeasurer is not null && DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) &&
             atoms.Fragments is [{ Source: DocxInlinePicture { Image: var picture }, Advance: var pictureWidth }] &&
-            picture is { ContentType: "image/png" or "image/jpeg", Opacity: > 0d, Revisions.Count: 0 } &&
-            IsUntransformedEmbeddedPicture(picture) && KeepsAuthoredNestedCellPictureExtent(paragraph, picture, context))
+            IsOrdinaryCellClipPicture(picture) && KeepsAuthoredCellPictureExtent(cell, paragraph, picture, context))
             firstWidth = Math.Max(firstWidth, pictureWidth);
 
         // A fixed cell retains its authored clip while the sole picture chooses
@@ -229,7 +228,7 @@ internal sealed partial class DocxLayoutEngine
         {
             // A standalone image can supply an owned line if its existing
             // block extent and advance survive the ordered measurement.
-            var (width, height) = ResolveCellBlockImageSize(paragraph, standaloneFontlessPicture,
+            var (width, height) = ResolveCellBlockImageSize(cell, paragraph, standaloneFontlessPicture,
                 Math.Max(1d, firstFrameWidth), context);
             if (measuredLines is not [var measured] || measured.Advance != width ||
                 measured.BaselineInset != height || measured.OccupiedHeight != height) return false;
