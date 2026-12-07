@@ -1590,6 +1590,7 @@
   ],
   "docx-section-start-ownership": [
     "=DocxContinuousSectionKeepsInheritedStaticStoriesOnOnePage",
+    "=DocxPageStartedColumnsCloseContinuouslyWithInheritedStories",
     "=DocxStackedContinuousSectionMarksStopAtPhysicalPageBottom",
     "=DocxSharedContinuousPageKeepsFirstSectionStoriesWithAbsoluteCellBox",
     "=DocxContinuousSectionKeepsTheIncomingTitlePage",
@@ -19395,6 +19396,7 @@
   ],
   "docx-glyphless-anchors": [
     "=DocxGroupedLegacyTextFrameWrapsAtFollowingParagraph",
+    "=DocxLegacyFrameRunBreaksFollowCompatibilitySetting",
     "=DocxLineRelativeSquarePictureRetainsPaintAndNavigation",
     "=DocxFixedSquareRectangleRehomesItsOwnerAndPreservesEarlierText",
     "=DocxHeaderMarginPictureUsesDisplacedBodyEdges",

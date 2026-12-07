@@ -107,6 +107,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 - Consecutive empty continuous-section markers that share a body frame stop
   consuming room at the bottom of the occupied page. Visible content and
   section changes keep their normal placement rules.
+- A page-started section of plain text in two equal columns can balance its
+  last sheet and resume full-width text in a continuous section with the
+  same sheet geometry and static stories.
 - Supported legacy paragraph frames use the text-relative vertical anchor
   when the source omits it. Direct body frames keep run-level page and column
   breaks out of body flow unless `showBreaksInFrames` is enabled. Paragraph-level
