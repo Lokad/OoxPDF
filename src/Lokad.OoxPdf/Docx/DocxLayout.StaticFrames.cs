@@ -357,13 +357,102 @@ internal sealed partial class DocxLayoutEngine
         }
     }
 
+    private sealed record DocxPositionedHeader(
+        DocxStaticStoryLayoutResult Layout, DocxColumnWrapBands?[] Bands);
+
+    private static bool HasPositionedHeaderTables(IReadOnlyList<DocxBodyElement> elements) =>
+        elements.Any(element => element is DocxTableElement { Table.PagePosition: not null });
+
+    private static DocxPositionedHeader? MeasurePositionedHeader(
+        DocxLayoutPage page, DocxPageNumber number, int pageCount, IDocxTextMeasurer measurer,
+        IDocxStaticTextMetricsProvider staticMetrics, double tabStop, IDocxTextMeasurer? unscaledMeasurer,
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations, CancellationToken token)
+    {
+        string variant = GetStaticStoryVariant(page.PageSettings, number, page.SectionFirstPageNumber);
+        var story = SelectStaticHeaderFooter(page.PageSettings, header: true, variant);
+        if (!HasPositionedHeaderTables(story.BodyElements) ||
+            SelectStaticHeaderFooterDrawings(page.PageSettings, header: true, variant).Drawings.Count != 0 ||
+            (DocxFieldText.GetDependencies(story.BodyElements, token) & DocxCounterDependencies.PageCount) != 0)
+            return null;
+
+        var placements = new Dictionary<int, (DocxTableLayoutFrame Frame, double Top)>();
+        var rectangles = new List<PdfRectangle>();
+        var bands = new DocxColumnWrapBands?[page.ColumnFrames.Count];
+        double bodyTop = page.Height - page.MarginTop;
+        // Column geometry can round at an authored twip boundary.
+        const double twip = 1d / 20d;
+        for (int index = 0; index < story.BodyElements.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            switch (story.BodyElements[index])
+            {
+                case DocxParagraphElement { Paragraph: { StaticPageFrame: null, Images.Count: 0,
+                        InlineTextBoxes.Count: 0, DrawingOwners.Count: 0 } }:
+                    continue;
+                case DocxTableElement { Table: { PagePosition: { } position } table }:
+                {
+                    if (MeasurePageTable(table, placements.Count, index, page.Width, page.Height, measurer,
+                            tabStop, number, pageCount, mathEquations, token) is not { } measured)
+                        return null;
+
+                    var (frame, bounds) = measured;
+                    // The authored grid controls which columns the table wraps.
+                    // Paint may inset its outer edge when it owns a border.
+                    double left = position.X - position.LeftClearance;
+                    double right = position.X + bounds.Width + position.RightClearance;
+                    double top = bounds.Y + bounds.Height;
+                    if (top > page.Height) return null;
+                    double clearTop = top + position.TopClearance;
+                    double clearBottom = bounds.Y - position.BottomClearance;
+                    if (rectangles.Any(rect => left < rect.X + rect.Width && right > rect.X &&
+                            clearBottom < rect.Y + rect.Height && clearTop > rect.Y))
+                        return null;
+                    rectangles.Add(new(left, clearBottom, right - left, clearTop - clearBottom));
+
+                    double bandTop = Math.Min(bodyTop, clearTop);
+                    double bandBottom = Math.Max(page.MarginBottom, clearBottom);
+                    if (bandTop > bandBottom)
+                        for (int columnIndex = 0; columnIndex < bands.Length; columnIndex++)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            var column = page.ColumnFrames[columnIndex];
+                            double columnRight = column.X + column.Width;
+                            if (left >= columnRight - twip || right <= column.X + twip) continue;
+                            if (left > column.X + twip || right < columnRight - twip) return null;
+                            var columnBands = bands[columnIndex] ??= new();
+                            (columnBands.Vertical ??= []).Add(new(bandTop, bandBottom));
+                        }
+
+                    placements.Add(index, (frame, top));
+                    break;
+                }
+                default:
+                    return null;
+            }
+        }
+
+        foreach (var column in bands)
+            if (column?.Vertical is { } vertical) DocxVerticalWrapBand.SortAndMerge(vertical, token);
+
+        double width = Math.Max(1d, page.Width - page.MarginLeft - page.MarginRight);
+        var layout = CreatePageStaticStoryLayout(page, story, page.MarginLeft, width,
+            page.Height - ResolveHeaderDistance(page), true, number, pageCount, measurer, staticMetrics,
+            tabStop, 1d, (unscaledMeasurer as IDocxLineMetricsProvider) ?? (measurer as IDocxLineMetricsProvider),
+            token, mathEquations, unscaledMeasurer, placements);
+        if (layout.TextLines.Any(DocxInlineLineGeometry.HasTextOrMath) &&
+            rectangles.Any(rect => rect.Y + rect.Height > ResolveStaticHeaderContentBottom(layout)))
+            return null;
+        return new(layout, bands);
+    }
+
     private static DocxStaticStoryLayoutResult CreatePageStaticStoryLayout(
         DocxLayoutPage page, DocxSelectedStaticStory story, double x, double width, double startY,
         bool isHeader, DocxPageNumber pageNumber, int pageCount, IDocxTextMeasurer? textMeasurer,
         IDocxStaticTextMetricsProvider? staticMetrics, double defaultTabStopPoints, double scale,
         IDocxLineMetricsProvider? unscaledLineMetrics, CancellationToken token,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
-        IDocxTextMeasurer? unscaledTextMeasurer)
+        IDocxTextMeasurer? unscaledTextMeasurer,
+        IReadOnlyDictionary<int, (DocxTableLayoutFrame Frame, double Top)>? positionedTables = null)
     {
         bool canMap = staticMetrics is not null && scale is > 0d and < 1d && double.IsFinite(width / scale) &&
             unscaledTextMeasurer is IDocxStaticTextMetricsProvider &&
@@ -416,7 +505,8 @@ internal sealed partial class DocxLayoutEngine
                     textMeasurer, staticMetrics, defaultTabStopPoints, scale, unscaledLineMetrics, token, mathEquations,
                     measureWrap || picture?.WrapKind == DocxFloatingWrapKind.Square,
                     unobstructedHeader, tabbedPicturePaperRight: scale == 1d && unobstructedHeader && x >= 0d ? page.Width : null,
-                    unscaledStaticPage: scale == 1d && (!isHeader || detachHeaderFrame) ? page : null);
+                    unscaledStaticPage: scale == 1d && (!isHeader || detachHeaderFrame) ? page : null,
+                    positionedTables: positionedTables);
         }
 
         // Lay out one source block using the existing natural metrics. Mapping

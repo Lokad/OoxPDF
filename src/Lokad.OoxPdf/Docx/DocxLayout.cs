@@ -654,6 +654,12 @@ internal sealed partial class DocxLayoutEngine
         double defaultTabStopPoints = document.Settings.DefaultTabStopPoints ?? WordDefaultTabStopPoints;
         (DocxPageGeometry Geometry, int Number, long NumberOffset, int SectionStart)? staticPage = null;
         (double Header, double Footer) staticClearances = default;
+        var staticTextMetrics = textMeasurer as IDocxStaticTextMetricsProvider;
+        bool usePositionedHeaders = paragraphSpacingScale == 1d && staticTextMetrics is not null &&
+            !hasNormalNotes && !hasFloatingDrawings && floatingWrapBandsByPage is null && paragraphWraps is null &&
+            (HasPositionedHeaderSources(finalSectionSettings) || sectionSettingsByElementIndex.Values.Any(HasPositionedHeaderSources));
+        DocxPositionedHeader? positionedHeader = null;
+        Dictionary<int, DocxStaticStoryLayoutResult>? placedPositionedHeaders = null;
         double cursorY = ResolvePageStartCursor();
         double pendingSpacingAfter = 0d;
         DocxParagraph? previousParagraph = null;
@@ -760,23 +766,27 @@ internal sealed partial class DocxLayoutEngine
         }
 
         DocxLayoutPage CreatePageFrame(IReadOnlyList<DocxLayoutItem> items, int flowPageNumber = 0,
-            int projectedPageNumber = 0, bool isSectionParityFiller = false) => new(
-            page.Width, page.Height, page.MarginLeft, page.MarginRight, page.MarkupMarginReservePoints,
-            page.MarginTop, page.MarginBottom, page.PageSettings, page.SectionProperties, page.ColumnFrames,
-            [], [], [], [], items)
+            int projectedPageNumber = 0, bool isSectionParityFiller = false, DocxPageGeometry? owner = null)
         {
-            ContinuousColumnBands = continuousColumnBand is { } band && items.Any(item => band.Contains(item.GetSourceBlockIndex()))
-                ? [.. completedColumnBands ?? [], band] : completedColumnBands?.ToArray() ?? [],
-            HasFixedTopMargin = page.HasFixedTopMargin,
-            HasFixedBottomMargin = page.HasFixedBottomMargin,
-            MarkupLaneDesignBodyEnd = page.MarkupLaneDesignBodyEnd,
-            SectionFirstPageNumber = pageSectionFirstPageNumber,
-            PageNumberOffset = pageNumberOffset,
-            BodyFlowPageNumber = flowPageNumber,
-            BodyPrintOrigin = flowPageNumber == 0 ? null :
-                floatingWrapBandsByPage?.GetValueOrDefault(projectedPageNumber - 1)?.BodyPrintOrigin,
-            IsSectionParityFiller = isSectionParityFiller
-        };
+            owner ??= page;
+            return new(
+                owner.Width, owner.Height, owner.MarginLeft, owner.MarginRight, owner.MarkupMarginReservePoints,
+                owner.MarginTop, owner.MarginBottom, owner.PageSettings, owner.SectionProperties, owner.ColumnFrames,
+                [], [], [], [], items)
+            {
+                ContinuousColumnBands = continuousColumnBand is { } band && items.Any(item => band.Contains(item.GetSourceBlockIndex()))
+                    ? [.. completedColumnBands ?? [], band] : completedColumnBands?.ToArray() ?? [],
+                HasFixedTopMargin = owner.HasFixedTopMargin,
+                HasFixedBottomMargin = owner.HasFixedBottomMargin,
+                MarkupLaneDesignBodyEnd = owner.MarkupLaneDesignBodyEnd,
+                SectionFirstPageNumber = pageSectionFirstPageNumber,
+                PageNumberOffset = pageNumberOffset,
+                BodyFlowPageNumber = flowPageNumber,
+                BodyPrintOrigin = flowPageNumber == 0 ? null :
+                    floatingWrapBandsByPage?.GetValueOrDefault(projectedPageNumber - 1)?.BodyPrintOrigin,
+                IsSectionParityFiller = isSectionParityFiller
+            };
+        }
 
         DocxTwoColumnFootnotePlan? outgoingColumnNote = null;
 
@@ -787,6 +797,12 @@ internal sealed partial class DocxLayoutEngine
             cancellationToken.ThrowIfCancellationRequested();
             KeepCompressedMathInsideBodyCells(currentItems, cancellationToken);
             int projectedPageNumber = ProjectCurrentPageNumber();
+            if (!isSectionParityFiller && usePositionedHeaders)
+            {
+                ResolveCurrentStaticClearances();
+                if (positionedHeader is { } placed)
+                    (placedPositionedHeaders ??= []).Add(projectedPageNumber, placed.Layout);
+            }
             int flowPageNumber = isSectionParityFiller ? 0 : ++bodyFlowPageCount;
             pages.Add(CreatePageFrame(currentItems.ToArray(), flowPageNumber, projectedPageNumber, isSectionParityFiller));
             if (!isSectionParityFiller)
@@ -905,6 +921,11 @@ internal sealed partial class DocxLayoutEngine
         DocxColumnWrapBands? ResolveBodyWrapBands()
         {
             if (ResolveParagraphWrapBands() is { } paragraphBands) return paragraphBands;
+            if (usePositionedHeaders && continuousColumnBand is null)
+            {
+                ResolveCurrentStaticClearances();
+                if (positionedHeader is { } header) return header.Bands[activeColumnIndex];
+            }
             if (floatingWrapBandsByPage is null ||
                 !floatingWrapBandsByPage.TryGetValue(ProjectCurrentPageNumber() - 1, out var frame) ||
                 frame.Columns.Count != page.ColumnFrames.Count ||
@@ -1126,18 +1147,30 @@ internal sealed partial class DocxLayoutEngine
 
         (double Header, double Footer) ResolveCurrentStaticClearances()
         {
-            if (previousStaticLayout is null) return default;
+            if (previousStaticLayout is null && !usePositionedHeaders) return default;
             int number = ProjectCurrentPageNumber();
             var key = (page, number, pageNumberOffset, pageSectionFirstPageNumber);
             if (staticPage != key)
             {
                 DocxLayoutPage frame = CreatePageFrame([]);
-                staticClearances = (ResolveStaticDisplacement(frame, number, header: true),
-                    ResolveStaticDisplacement(frame, number, header: false));
+                positionedHeader = usePositionedHeaders ? MeasurePositionedHeaderForPage(frame, number) : null;
+                double header = positionedHeader is { } measured
+                    ? frame.BodyHeaderDisplacement(ResolveStaticHeaderContentBottom(measured.Layout))
+                    : ResolveStaticDisplacement(frame, number, header: true);
+                staticClearances = (header, ResolveStaticDisplacement(frame, number, header: false));
                 staticPage = key;
             }
             return staticClearances;
         }
+
+        static bool HasPositionedHeaderSources(DocxEffectiveSectionSettings section) =>
+            section.PageSettings.HeaderBodyElementsByType.Any(pair => IsStaticStoryVariantEnabled(section.PageSettings, pair.Key) &&
+                HasPositionedHeaderTables(pair.Value));
+
+        DocxPositionedHeader? MeasurePositionedHeaderForPage(DocxLayoutPage frame, int number) =>
+            MeasurePositionedHeader(frame, frame.GetPageNumber(number), knownPageCount ?? number,
+                textMeasurer!, staticTextMetrics!, defaultTabStopPoints, unscaledTextMeasurer, mathEquations,
+                cancellationToken);
 
         double ResolveStaticDisplacement(DocxLayoutPage frame, int number, bool header)
         {
@@ -1234,14 +1267,44 @@ internal sealed partial class DocxLayoutEngine
             return drainableProgress;
         }
 
+        int NextHeaderColumnWithRoom(int firstColumn, double advance, double bottom)
+        {
+            if (continuousColumnBand is not null || positionedHeader is not { } header) return firstColumn;
+            double top = page.Height - page.MarginTop - staticClearances.Header;
+            if (!FitsLineAdvance(advance, top - bottom)) return firstColumn;
+            for (int column = firstColumn; column < header.Bands.Length; column++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                double availableTop = header.Bands[column]?.Vertical is { } bands
+                    ? DocxVerticalWrapBand.ResolveCursor(bands, top, advance, cancellationToken) : top;
+                if (FitsLineAdvance(advance, availableTop - bottom)) return column;
+            }
+            return header.Bands.Length;
+        }
+
+        bool CanSkipEmptyHeaderColumn(double advance, double bottom) =>
+            !HasCurrentColumnContent() && continuousColumnBand is null && positionedHeader is { } header &&
+            header.Bands[activeColumnIndex]?.Vertical is not null &&
+            !FitsLineAdvance(advance, cursorY - bottom) &&
+            NextHeaderColumnWithRoom(activeColumnIndex + 1, advance, bottom) < header.Bands.Length;
+
         void AdvanceForOverflowingItem(double itemHeight, int sourceBlockIndex, Func<double>? admissionBottom = null)
         {
             // Retry the same container capacity that rejected this item. Printed
             // paragraph admission can be stricter than the legacy body frame.
             Func<double> frameBottom = admissionBottom ?? CurrentFrameBottom;
-            AdvanceColumnOrPage();
+            // Skip blocked columns when another column on the sheet has room.
+            // If all nominal columns are exhausted, the fresh sheet still
+            // admits its first item in the first column.
+            AdvanceColumnOrPage(positionedHeader is null ? null :
+                NextHeaderColumnWithRoom(activeColumnIndex + 1, itemHeight, frameBottom()));
             RegisterInFlightFootnotesForSourceBlock(sourceBlockIndex);
             cursorY = ResolveBodyWrapCursor(cursorY, itemHeight);
+            if (positionedHeader is not null && CanSkipEmptyHeaderColumn(itemHeight, frameBottom()))
+            {
+                AdvanceColumnOrPage(NextHeaderColumnWithRoom(activeColumnIndex + 1, itemHeight, frameBottom()));
+                cursorY = ResolveBodyWrapCursor(cursorY, itemHeight);
+            }
             while (!HasCurrentColumnContent() && !FitsLineAdvance(itemHeight, cursorY - frameBottom()) &&
                 (continuousColumnBand is not null || CanDrainFootnoteReserve()))
             {
@@ -1857,13 +1920,14 @@ internal sealed partial class DocxLayoutEngine
             }
         }
 
-        void AdvanceColumnOrPage()
+        void AdvanceColumnOrPage(int? nextColumn = null)
         {
-            if (activeColumnIndex + 1 < (continuousColumnBand?.Columns.Count ?? page.ColumnFrames.Count))
+            int targetColumn = nextColumn ?? activeColumnIndex + 1;
+            if (targetColumn < (continuousColumnBand?.Columns.Count ?? page.ColumnFrames.Count))
             {
                 if (balancedColumnPlan is not null && activeColumnIndex == 0)
                     firstBalancedColumnBottom = cursorY - pendingSpacingAfter;
-                activeColumnIndex++;
+                activeColumnIndex = targetColumn;
                 ApplyActiveColumnFrame();
                 cursorY = continuousColumnBand?.Top ?? ResolvePageStartCursor();
                 pendingSpacingAfter = 0d;
@@ -1901,12 +1965,26 @@ internal sealed partial class DocxLayoutEngine
         bool HasPageContent() => currentItems.Count > 0;
         bool HasCurrentColumnContent() => activeColumnHasContent;
 
-        bool CanStartColumnBand(DocxPageGeometry incoming) =>
+        bool HasCompatibleColumnBandFrame(DocxPageGeometry incoming) =>
             useSourceSectionStarts && HasPageContent() && paragraphSpacingScale == 1d &&
             page.ColumnFrames.Count == 1 && incoming.ColumnFrames.Count > 1 &&
-            HasMatchingSectionPageBox(page, incoming) && !HasStaticSectionContent(page.PageSettings) &&
-            !HasStaticSectionContent(incoming.PageSettings) && incoming.PageSettings.PageNumberStart is null &&
+            HasMatchingSectionPageBox(page, incoming) && incoming.PageSettings.PageNumberStart is null &&
             page.PageSettings.PageNumberFormat == incoming.PageSettings.PageNumberFormat;
+
+        bool CanStartColumnBand(DocxPageGeometry incoming) =>
+            HasCompatibleColumnBandFrame(incoming) && !HasStaticSectionContent(page.PageSettings) &&
+            !HasStaticSectionContent(incoming.PageSettings);
+
+        bool CanOpenTerminalBandBeforePositionedHeader(DocxPageGeometry incoming, int firstSourceBlockIndex)
+        {
+            if (!usePositionedHeaders || !HasCompatibleColumnBandFrame(incoming) ||
+                ResolveBodyWrapBands() is not null) return false;
+
+            int current = ProjectCurrentPageNumber();
+            var next = CreatePageFrame([], owner: incoming) with { SectionFirstPageNumber = current };
+            return MeasurePositionedHeaderForPage(next, current + 1) is not null &&
+                CanStreamPlainColumnSections(firstSourceBlockIndex, document.BodyElements.Count);
+        }
 
         bool CanStartTerminalColumnBand(DocxPageGeometry incoming, int firstSourceBlockIndex)
         {
@@ -2432,7 +2510,8 @@ internal sealed partial class DocxLayoutEngine
                             boundaryType = followingType;
                             admitBoundary = true;
                         }
-                        else if (CanStartColumnBand(nextGeometry) &&
+                        else if (CanOpenTerminalBandBeforePositionedHeader(nextGeometry, elementIndex + 1) ||
+                            CanStartColumnBand(nextGeometry) &&
                             (hasNormalNotes
                                 ? (incomingBalance = PlanTerminalFootnoteColumnBand(nextGeometry, elementIndex + 1,
                                     cursorY - pendingSpacingAfter)) is not null
@@ -3631,7 +3710,8 @@ internal sealed partial class DocxLayoutEngine
                     }
                     bool fitsFrame = FitsLineAdvance(admissionHeight, cursorY - frameBottom) &&
                         (tailWrapTop is not double projectedTail || FitsLineAdvance(tailAdvance, projectedTail - frameBottom));
-                    if ((!fitsFrame && (HasCurrentColumnContent() || continuousColumnBand is not null || CanDrainFootnoteReserve()) &&
+                    if ((!fitsFrame && (HasCurrentColumnContent() || continuousColumnBand is not null ||
+                         CanDrainFootnoteReserve() || CanSkipEmptyHeaderColumn(admissionHeight, frameBottom)) &&
                          !CanFitWithoutTrailingAutoLeading()) ||
                         (reserveTail && ShouldMoveTerminalPictureTail()))
                     {
@@ -4392,7 +4472,8 @@ internal sealed partial class DocxLayoutEngine
         OoxConversionBudget.Current?.AdmitDocxLayoutPages(pagesWithRelatedStories.Length);
         cancellationToken.ThrowIfCancellationRequested();
         var staticContent = AddStaticContent(pagesWithRelatedStories, knownPageCount ?? pagesWithRelatedStories.Length,
-            textMeasurer, defaultTabStopPoints, paragraphSpacingScale, unscaledTextMeasurer, cancellationToken, mathEquations);
+            textMeasurer, defaultTabStopPoints, paragraphSpacingScale, unscaledTextMeasurer, cancellationToken, mathEquations,
+            placedPositionedHeaders);
         DocxLayoutPage[] pagesWithStaticText = staticContent.Pages.ToArray();
         IReadOnlyDictionary<int, double> footerContentTopByPage = staticContent.FooterContentTopByPage;
         var floatingDrawings = CreateFloatingDrawingLayouts(document, pagesWithStaticText, textMeasurer, defaultTabStopPoints,

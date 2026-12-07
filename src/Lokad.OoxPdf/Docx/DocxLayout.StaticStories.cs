@@ -216,7 +216,8 @@ internal sealed partial class DocxLayoutEngine
         double paragraphSpacingScale,
         IDocxTextMeasurer? unscaledTextMeasurer,
         CancellationToken cancellationToken,
-        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null)
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
+        IReadOnlyDictionary<int, DocxStaticStoryLayoutResult>? positionedHeaders = null)
     {
         var drawings = new List<DocxFloatingDrawingLayout>();
         var staticMetrics = textMeasurer as IDocxStaticTextMetricsProvider;
@@ -247,7 +248,8 @@ internal sealed partial class DocxLayoutEngine
             var selectedFooter = SelectStaticHeaderFooter(page.PageSettings, header: false, variant);
             var headerDrawings = SelectStaticHeaderFooterDrawings(page.PageSettings, header: true, variant);
             var footerDrawings = SelectStaticHeaderFooterDrawings(page.PageSettings, header: false, variant);
-            DocxStaticStoryLayoutResult headerLayout = CreatePageStaticStoryLayout(
+            DocxStaticStoryLayoutResult headerLayout = positionedHeaders?.GetValueOrDefault(pageIndex + 1) ??
+                CreatePageStaticStoryLayout(
                     page, selectedHeader,
                     page.MarginLeft,
                     bodyWidth,
@@ -356,7 +358,8 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         bool measureStaticWrap = false, bool allowHeaderMarginTab = false, bool allowCenteredFooterTopBorder = true,
         double? tabbedPicturePaperRight = null, DocxLayoutPage? unscaledStaticPage = null,
-        bool anchorFooterToBottom = true)
+        bool anchorFooterToBottom = true,
+        IReadOnlyDictionary<int, (DocxTableLayoutFrame Frame, double Top)>? positionedTables = null)
     {
         if (!isHeader && unscaledStaticPage is { } measuredFooterPage && story.BodyElements is
             [DocxParagraphElement { Paragraph.StaticPageFrame: { WrapKind: not DocxFloatingWrapKind.None } frame } floating,
@@ -383,6 +386,15 @@ internal sealed partial class DocxLayoutEngine
             cancellationToken.ThrowIfCancellationRequested();
             if (story.BodyElements[elementIndex] is DocxTableElement tableElement)
             {
+                if (positionedTables?.TryGetValue(elementIndex, out var positioned) == true)
+                {
+                    AppendCompleteTableRows(tableRows.Add, null, tableElement.Table, positioned.Frame, positioned.Top,
+                        DocxStoryId.HeaderOrFooter(isHeader, story.VariantType), textMeasurer, defaultTabStopPoints,
+                        paragraphSpacingScale, pageNumber, pageCount, cancellationToken);
+                    tableIndex++;
+                    continue;
+                }
+
                 cursorY -= pendingSpacingAfter;
                 pendingSpacingAfter = 0d;
                 previousParagraph = null;

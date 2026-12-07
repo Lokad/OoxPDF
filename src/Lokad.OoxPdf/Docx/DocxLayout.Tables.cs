@@ -383,28 +383,14 @@ internal sealed partial class DocxLayoutEngine
         List<DocxLayoutItem> items, IDocxTextMeasurer? measurer, double tabStop, DocxPageNumber pageNumber,
         int? pageCount, IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations, CancellationToken token)
     {
-        if (table.PagePosition is not { } position || table is not
-            { Alignment: DocxTextAlignment.Left, IndentPoints: null or 0d, HasExplicitGrid: true, Revisions.Count: 0 } ||
-            table.EffectivePreferredWidth.Kind == DocxTableWidthKind.Percent ||
-            table.Rows.Any(row => row.PageBreakBefore) ||
-            position.X >= page.Width || position.Y >= page.Height)
+        if (table.PagePosition is not { } position ||
+            MeasurePageTable(table, tableIndex, sourceBlockIndex, page.Width, page.Height, measurer, tabStop,
+                pageNumber, pageCount, mathEquations, token) is not { } measured)
             return false;
 
-        var (widthKind, preferredWidth) = table.EffectivePreferredWidth;
-        double tableWidth = preferredWidth ?? table.ColumnWidthsPoints.Sum();
-        if (!(tableWidth > 0d && position.X + tableWidth <= page.Width))
-            return false;
-
-        DocxTableLayoutFrame frame = CreateTableLayoutFrame(table, tableIndex, sourceBlockIndex,
-            position.X, page.Width - position.X, page.Height, measurer, tabStop, token,
-            pageNumber, pageCount, paragraphSpacingScale: 1d, mathEquations: mathEquations,
-            anchorAuthoredCellText: widthKind == DocxTableWidthKind.Dxa);
-        double left = frame.TableX;
-        double right = left + frame.Context.ResolvedTableWidth;
-        double top = page.Height - position.Y;
-        double bottom = top - frame.RowHeights.Sum();
-        if (!(left >= 0d && right <= page.Width && bottom >= 0d && bottom < top))
-            return false;
+        var (frame, bounds) = measured;
+        double left = bounds.X, right = bounds.X + bounds.Width;
+        double bottom = bounds.Y, top = bounds.Y + bounds.Height;
 
         // A table wholly beside the flow needs no text wrapping. A table starting
         // above the body can clear its leading blank lines before the first ink.
@@ -432,6 +418,37 @@ internal sealed partial class DocxLayoutEngine
             tabStop, 1d, pageNumber, pageCount, token);
         if (!besideBody) cursorY = Math.Min(cursorY, bottom - position.BottomClearance);
         return true;
+    }
+
+    private static (DocxTableLayoutFrame Frame, PdfRectangle Bounds)? MeasurePageTable(
+        DocxTable table, int tableIndex, int sourceBlockIndex, double pageWidth, double pageHeight,
+        IDocxTextMeasurer? measurer, double tabStop, DocxPageNumber pageNumber, int? pageCount,
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations, CancellationToken token)
+    {
+        if (table.PagePosition is not { } position || table is not
+            { Alignment: DocxTextAlignment.Left, IndentPoints: null or 0d, HasExplicitGrid: true, Revisions.Count: 0 } ||
+            table.EffectivePreferredWidth.Kind == DocxTableWidthKind.Percent ||
+            table.Rows.Any(row => row.PageBreakBefore) ||
+            position.X >= pageWidth || position.Y >= pageHeight)
+            return null;
+
+        var (widthKind, preferredWidth) = table.EffectivePreferredWidth;
+        double tableWidth = preferredWidth ?? table.ColumnWidthsPoints.Sum();
+        if (!(tableWidth > 0d && position.X + tableWidth <= pageWidth))
+            return null;
+
+        DocxTableLayoutFrame frame = CreateTableLayoutFrame(table, tableIndex, sourceBlockIndex,
+            position.X, pageWidth - position.X, pageHeight, measurer, tabStop, token,
+            pageNumber, pageCount, paragraphSpacingScale: 1d, mathEquations: mathEquations,
+            anchorAuthoredCellText: widthKind == DocxTableWidthKind.Dxa);
+        double left = frame.TableX;
+        double right = left + frame.Context.ResolvedTableWidth;
+        double top = pageHeight - position.Y;
+        double bottom = top - frame.RowHeights.Sum();
+        if (!(left >= 0d && right <= pageWidth && bottom >= 0d && bottom < top))
+            return null;
+
+        return (frame, new(left, bottom, frame.Context.ResolvedTableWidth, top - bottom));
     }
 
     private static DocxTableRowLayout ProjectContainedTableBaselines(DocxTableRowLayout row,
