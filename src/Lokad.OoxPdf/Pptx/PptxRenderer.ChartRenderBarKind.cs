@@ -116,11 +116,27 @@ internal sealed partial class PptxRenderer
                         plot, fills, strokes, legendSeriesOffset, workbook));
                     legendSeriesOffset += count;
                 }
-                foreach (PptxSceneChartPlot plot in ReadSceneChartPlots(sceneChart, PptxSceneChartPlotKind.Line))
+                var linePlots = ReadSceneChartPlots(sceneChart, PptxSceneChartPlotKind.Line);
+                PptxSceneChartAxis? chainedSecondaryAxis = null;
+                foreach (PptxSceneChartPlot plot in linePlots)
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();
                     if (CountRenderableSeries(ReadSharedChartSeriesVectors(plot, workbook, plotVisibleOnly)) == 0) continue;
                     var options = ReadSceneChartLineOptions(sceneChart, plot, PptxSceneChartGrouping.Standard);
+                    if (!horizontalBars && !sharedValueAxis && sceneChart.Plots.Count == 2 &&
+                        barOptions.Grouping == PptxSceneChartGrouping.Clustered &&
+                        options.Grouping == PptxSceneChartGrouping.Standard &&
+                        !axesStyle.ValueAxisRightSide && !axesStyle.SecondaryValueAxisRightSide &&
+                        axesStyle.SecondaryValueAxis is { Alpha: > 0.001d } &&
+                        valueSceneAxis is { IsDeleted: not true } &&
+                        ResolveChartTickLabelPosition(valueSceneAxis.TickLabelPositionKind) == PptxSceneChartTickLabelPosition.NextTo &&
+                        ReadChartValueAxesForPlot(sceneChart, plot).FirstOrDefault().SceneAxis is
+                            { IsDeleted: not true } lineAxis &&
+                        ResolveChartTickLabelPosition(lineAxis.TickLabelPositionKind) == PptxSceneChartTickLabelPosition.NextTo &&
+                        ReferenceEquals(ReadSceneSecondaryValueAxisForChart(sceneChart, valueAxisSource).SceneAxis, lineAxis))
+                    {
+                        chainedSecondaryAxis = lineAxis;
+                    }
                     var strokes = ReadSceneSeriesStrokes(plot, ResolveLineKindInheritedStrokeWidth(barStyleId));
                     var markers = ReadSceneMarkerStyles(plot);
                     legendEntries.AddRange(BuildStrokeLegendEntries(theme, colorMap, WithSourceSeries(chartPalette, plot), plot,
@@ -261,11 +277,13 @@ internal sealed partial class PptxRenderer
                     };
                 }
                 bool valueAxisLabelsVisible = IsSceneChartAxisLabelVisible(valueSceneAxis);
-                bool clippedNegativePercentSegment = RenderBarChart(graphics, theme, colorMap, barPalette, chartLayout.PlotAreaBox, plotBox, barSeriesVectors, horizontalBars, barOptions, seriesFills, pointFills, pointStrokes, valueAxisOptions, axesStyle, plotAreaStyle, valueExtents, valueAxisLabelsVisible, chartLayout.ManualPlotLayoutApplied, barStyleId, resolvedCategory, context: context);
+                if (chartLayout.ManualPlotLayoutApplied)
+                    chainedSecondaryAxis = null;
+                ChartAxesStyle primaryAxes = chainedSecondaryAxis is null ? axesStyle : axesStyle with { SecondaryValueAxis = null };
+                bool clippedNegativePercentSegment = RenderBarChart(graphics, theme, colorMap, barPalette, chartLayout.PlotAreaBox, plotBox, barSeriesVectors, horizontalBars, barOptions, seriesFills, pointFills, pointStrokes, valueAxisOptions, primaryAxes, plotAreaStyle, valueExtents, valueAxisLabelsVisible, chartLayout.ManualPlotLayoutApplied, barStyleId, resolvedCategory, context: context);
                 PptxSceneChartAxis? secondaryValueSceneAxis = null;
                 ChartValueExtents secondaryValueExtents = default;
-                ChartAxisUnits secondaryAxisUnits = default;
-                bool secondaryAxisReversed = false;
+                ChartValueAxisRenderOptions secondaryValueAxisOptions = default;
                 // The first column plot paints the chart's shared secondary axis.
                 ChartSeriesStroke? remainingSecondaryStroke = horizontalBars ? axesStyle.SecondaryValueAxis : null;
                 foreach (PptxSceneChartPlot extraBarPlot in barPlots.Skip(1))
@@ -303,8 +321,7 @@ internal sealed partial class PptxRenderer
                     {
                         secondaryValueSceneAxis = extraValueSceneAxis;
                         secondaryValueExtents = extraValueExtents;
-                        secondaryAxisUnits = extraValueAxisOptions.Units;
-                        secondaryAxisReversed = extraValueAxisOptions.Reversed;
+                        secondaryValueAxisOptions = extraValueAxisOptions;
                     }
 
                     clippedNegativePercentSegment |= RenderBarChart(
@@ -359,7 +376,7 @@ internal sealed partial class PptxRenderer
                         sceneChart.TargetPartName, context.SlideNumber, "Clipped");
                 }
 
-                foreach (PptxSceneChartPlot linePlot in ReadSceneChartPlots(sceneChart, PptxSceneChartPlotKind.Line))
+                foreach (PptxSceneChartPlot linePlot in linePlots)
                 {
                     IReadOnlyList<ChartIndexedNumberVector> lineSeriesVectors = ReadSharedChartSeriesVectors(linePlot, workbook, plotVisibleOnly);
                     if (CountRenderableSeries(lineSeriesVectors) == 0)
@@ -384,8 +401,7 @@ internal sealed partial class PptxRenderer
                     {
                         secondaryValueSceneAxis = lineValueSceneAxis;
                         secondaryValueExtents = lineValueExtents;
-                        secondaryAxisUnits = lineValueAxisOptions.Units;
-                        secondaryAxisReversed = lineValueAxisOptions.Reversed;
+                        secondaryValueAxisOptions = lineValueAxisOptions;
                     }
 
                     // Keep the independently qualified composed-chart defaults while
@@ -485,8 +501,24 @@ internal sealed partial class PptxRenderer
                             {
                                 ChartValueAxisStripMeasure primaryStrip = (await MeasureVerticalValueAxisLabelStripAsync(theme, sceneChart, valueSceneAxis, valueExtents, valueAxisOptions.Units, defaultNumberFormat: percentStacked ? "0%" : null, fontResolver: fontResolver, context: context).ConfigureAwait(false));
                                 secondaryInkAnchor = plotBox.X - primaryStrip.SideGap - primaryStrip.MaxLabelWidth;
+                                if (ReferenceEquals(chainedSecondaryAxis, secondaryValueSceneAxis) &&
+                                    axesStyle.SecondaryValueAxis is { } secondaryStroke)
+                                {
+                                    // The secondary rule owns the space between the two ink strips.
+                                    // It sits outside the plot clip, together with its outward ticks.
+                                    double axisX = secondaryInkAnchor.Value - PptxChartMetricRules.BarDualValueAxisInterAxisGap;
+                                    graphics.SaveState();
+                                    SetChartStroke(graphics, secondaryStroke);
+                                    if (secondaryStroke.Alpha < 1d)
+                                        graphics.SetAlpha(1d, secondaryStroke.Alpha);
+                                    graphics.StrokeLine(axisX, plotBox.Y, axisX, plotBox.Y + plotBox.Height);
+                                    DrawVerticalChartValueAxisMajorTicks(graphics, theme, sceneChart, secondaryValueSceneAxis,
+                                        plotBox, secondaryValueExtents, secondaryValueAxisOptions,
+                                        axesStyle with { ValueAxis = secondaryStroke, ValueAxisRightSide = false }, context, axisX);
+                                    graphics.RestoreState();
+                                }
                             }
-                            await RenderChartValueAxisLabelsAsync(theme, graphics, plotBox, sceneChart, secondaryValueSceneAxis, secondaryValueExtents, secondaryAxisUnits, secondaryAxisReversed, horizontalBars: false, rightSide: secondaryValueAxisRightSide, axisSideSlot: sideSlot, useTextSizedWidth: sideSlot > 0, manualPlotLayoutApplied: false, defaultNumberFormat: null, fontResolver: fontResolver, chartFonts: fonts, innerStripInkEdge: secondaryInkAnchor, context: context).ConfigureAwait(false);
+                            await RenderChartValueAxisLabelsAsync(theme, graphics, plotBox, sceneChart, secondaryValueSceneAxis, secondaryValueExtents, secondaryValueAxisOptions.Units, secondaryValueAxisOptions.Reversed, horizontalBars: false, rightSide: secondaryValueAxisRightSide, axisSideSlot: sideSlot, useTextSizedWidth: sideSlot > 0, manualPlotLayoutApplied: false, defaultNumberFormat: null, fontResolver: fontResolver, chartFonts: fonts, innerStripInkEdge: secondaryInkAnchor, context: context).ConfigureAwait(false);
                         }
                         else if (scatter is null)
                         {
@@ -498,7 +530,7 @@ internal sealed partial class PptxRenderer
                 }
                 else if (!horizontalBars && secondaryValueSceneAxis is not null && IsSceneChartAxisLabelVisible(secondaryValueSceneAxis))
                 {
-                    await RenderChartValueAxisLabelsAsync(theme, graphics, plotBox, sceneChart, secondaryValueSceneAxis, secondaryValueExtents, secondaryAxisUnits, secondaryAxisReversed, horizontalBars: false, rightSide: axesStyle.SecondaryValueAxisRightSide, axisSideSlot: 0, manualPlotLayoutApplied: false, useTextSizedWidth: false, defaultNumberFormat: null, fontResolver: fontResolver, chartFonts: fonts, context: context).ConfigureAwait(false);
+                    await RenderChartValueAxisLabelsAsync(theme, graphics, plotBox, sceneChart, secondaryValueSceneAxis, secondaryValueExtents, secondaryValueAxisOptions.Units, secondaryValueAxisOptions.Reversed, horizontalBars: false, rightSide: axesStyle.SecondaryValueAxisRightSide, axisSideSlot: 0, manualPlotLayoutApplied: false, useTextSizedWidth: false, defaultNumberFormat: null, fontResolver: fontResolver, chartFonts: fonts, context: context).ConfigureAwait(false);
                 }
                 // Major tick marks for vertical bars (Office honors out/in/cross at category
                 // slot boundaries and value gridlines; horizontal bars keep legacy output

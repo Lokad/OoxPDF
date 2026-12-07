@@ -105,6 +105,109 @@ internal static class PptxAxisIdentityTests
         }
     }
 
+    public static void PptxComposedNextToAxesKeepTheirOwnStrokesAndTicks()
+    {
+        byte[] source = File.ReadAllBytes(Path.Combine(Cases(), "distinct-secondary.pptx"));
+        TestAssert.Equal("22DED79F722C5D131EC7BA6DC6CDDF34F4F9FC1717772ED19ED8F878AB06A994",
+            Convert.ToHexString(SHA256.HashData(source)));
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        var red = new RgbColor(255, 0, 0);
+        PdfPage original = Render(source, _ => { }, resolver).Page;
+        var (rules, ticks) = RedAxisPaint(original);
+        TestAssert.Equal(2, rules.Length);
+        TestAssert.Equal(10, ticks.Length);
+        // The exact PowerPoint export places the outer rule about 1.52 pt
+        // before the primary labels. The portable font can shift both bands.
+        double outerX = rules[0].Start.X;
+        double innerX = rules[1].Start.X;
+        var labels = DocxCommentsTests.ReadEmbeddedGlyphTextShows(original,
+            usePageCoordinates: false, fontResourceFilter: name => name.StartsWith("CVA", StringComparison.Ordinal));
+        var primaryLabels = labels.Where(label => label.X > outerX && label.X < innerX).ToArray();
+        TestAssert.Equal(5, primaryLabels.Length);
+        TestAssert.Equal(5, labels.Count(label => label.X < outerX));
+        TestAssert.True(Math.Abs(primaryLabels.Min(label => label.X) - outerX - 1.52d) < 0.1d,
+            "The outer rule separates the measured numeric strips under font substitution.");
+        foreach (var rule in rules)
+        {
+            var ownedTicks = ticks.Where(tick => tick.End.X == rule.Start.X).ToArray();
+            TestAssert.Equal(5, ownedTicks.Length);
+            TestAssert.True(ownedTicks.All(tick => Math.Abs(tick.End.X - tick.Start.X - 5.71d) < .1d),
+                "Each axis uses its own five outward major ticks at the native length.");
+            double bottom = Math.Min(rule.Start.Y, rule.End.Y);
+            double interval = Math.Abs(rule.Start.Y - rule.End.Y) / 4d;
+            TestAssert.True(ownedTicks.OrderBy(tick => tick.Start.Y)
+                .Select((tick, index) => Math.Abs(tick.Start.Y - bottom - index * interval))
+                .All(error => error < .005d), "Ticks follow the owning axis intervals.");
+        }
+
+        PdfPage defaultLabels = Render(source, xml =>
+        {
+            foreach (XElement axis in xml.Descendants(C + "valAx"))
+                axis.Element(C + "tickLblPos")!.Attribute("val")!.Remove();
+        }, resolver).Page;
+        TestAssert.Equal(original.Content, defaultLabels.Content);
+
+        XNamespace a = OoxNamespaces.DrawingNamespace;
+        foreach (string mode in new[] { "none", "noFill", "zeroAlpha", "halfAlpha", "deleted", "custom" })
+        {
+            PdfPage edited = Render(source, xml =>
+            {
+                XElement axis = xml.Descendants(C + "valAx").Last();
+                XElement line = axis.Element(C + "spPr")!.Element(a + "ln")!;
+                if (mode == "none") axis.Element(C + "majorTickMark")!.SetAttributeValue("val", "none");
+                else if (mode == "deleted") axis.Element(C + "delete")!.SetAttributeValue("val", 1);
+                else if (mode == "noFill") line.Element(a + "solidFill")!.ReplaceWith(new XElement(a + "noFill"));
+                else if (mode == "custom")
+                {
+                    line.SetAttributeValue("w", 25400);
+                    axis.Element(C + "majorUnit")!.SetAttributeValue("val", 100);
+                }
+                else line.Descendants(a + "srgbClr").Single().Add(new XElement(a + "alpha",
+                    new XAttribute("val", mode == "halfAlpha" ? 50000 : 0)));
+            }, resolver).Page;
+            var (editedRules, editedTicks) = RedAxisPaint(edited);
+            bool outerVisible = mode is "none" or "halfAlpha" or "custom";
+            TestAssert.Equal(outerVisible ? 2 : 1, editedRules.Length);
+            TestAssert.Equal(mode == "halfAlpha" ? 10 : mode == "custom" ? 8 : 5, editedTicks.Length);
+            if (mode != "deleted")
+                TestAssert.Equal(innerX, editedRules[^1].Start.X);
+            if (mode is not ("deleted" or "custom"))
+                TestAssert.True(NumericLabels(original).SequenceEqual(NumericLabels(edited)),
+                    "Editing the secondary paint leaves both numeric strips intact.");
+            if (outerVisible)
+            {
+                TestAssert.Equal(outerX, editedRules[0].Start.X);
+                TestAssert.Equal(mode == "halfAlpha" ? .5d : 1d, editedRules[0].Opacity);
+            }
+            if (mode == "halfAlpha")
+                TestAssert.True(editedTicks.Where(tick => tick.End.X == outerX).All(tick => tick.Opacity == .5d),
+                    "The outer ticks inherit their axis stroke opacity.");
+            if (mode == "custom")
+            {
+                TestAssert.Equal(2d, editedRules[0].Width);
+                var outerTicks = editedTicks.Where(tick => tick.End.X == outerX).ToArray();
+                TestAssert.Equal(3, outerTicks.Length);
+                TestAssert.True(outerTicks.All(tick => tick.Width == 2d),
+                    "The secondary major unit and authored stroke width own only the outer axis.");
+            }
+        }
+
+        byte[] shared = File.ReadAllBytes(Path.Combine(Cases(), "shared-column-line.pptx"));
+        var (sharedRules, sharedTicks) = RedAxisPaint(Render(shared, _ => { }, resolver).Page);
+        TestAssert.Equal(1, sharedRules.Length);
+        TestAssert.Equal(5, sharedTicks.Length);
+
+        (PptxLinePointStyleTests.StrokeSegment[] Rules, PptxLinePointStyleTests.StrokeSegment[] Ticks) RedAxisPaint(PdfPage page)
+        {
+            var strokes = PptxLinePointStyleTests.ReadStrokeSegments(page)
+                .Where(segment => segment.Color == red && segment.Width is 1d or 2d && segment.Opacity > 0d).ToArray();
+            return (strokes.Where(segment => segment.Start.X == segment.End.X && Math.Abs(segment.Start.Y - segment.End.Y) > 300d)
+                    .OrderBy(segment => segment.Start.X).ToArray(),
+                strokes.Where(segment => segment.Start.Y == segment.End.Y && segment.End.X - segment.Start.X is > 5d and < 6d)
+                    .ToArray());
+        }
+    }
+
     public static void PptxChartAxisIdentityPreservesRawAndMalformedRecovery()
     {
         byte[] source = File.ReadAllBytes(Path.Combine(Cases(), "solo-column.pptx"));

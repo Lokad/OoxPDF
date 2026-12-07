@@ -270,7 +270,7 @@ internal sealed partial class PptxRenderer
 
     private static void DrawVerticalChartValueAxisMajorTicks(PdfGraphicsBuilder graphics, PptxTheme theme,
         PptxSceneChart chart, PptxSceneChartAxis? axis, ChartPlotBox plot, ChartValueExtents extents,
-        ChartValueAxisRenderOptions options, ChartAxesStyle axesStyle, PptxRenderContext context)
+        ChartValueAxisRenderOptions options, ChartAxesStyle axesStyle, PptxRenderContext context, double? axisXOverride = null)
     {
         PptxSceneChartAxisTickMark tickMark = ReadSceneChartAxisMajorTickMark(axis);
         ChartSeriesStroke stroke = axesStyle.ValueAxis ?? ChartAxisDefaultStroke;
@@ -287,7 +287,7 @@ internal sealed partial class PptxRenderer
             edges[i] = ChartValueToPlotCoordinate(extents, values[i], plot.Y, plot.Height, options.Reversed);
 
         bool labelsRight = ResolveSceneValueAxisLabelsRightSide(chart, axis, axesStyle.ValueAxisRightSide);
-        double axisX = axesStyle.ValueAxisRightSide ? plot.X + plot.Width : plot.X;
+        double axisX = axisXOverride ?? (axesStyle.ValueAxisRightSide ? plot.X + plot.Width : plot.X);
         SetChartStroke(graphics, stroke);
         StrokeMajorTickSegments(graphics, edges, axisX, verticalSegments: false, outwardIsLowSide: !labelsRight,
             tickMark, tickStyle.FontSize * PptxChartMetricRules.ChartAxisMajorTickLengthFactor);

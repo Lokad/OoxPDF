@@ -19492,6 +19492,7 @@
     "PortablePptxInspectionUsesTheRenderingFontSource"
   ],
   "pptx-composed-axis-identity": [
+    "PptxComposedNextToAxesKeepTheirOwnStrokesAndTicks",
     "=PptxComposedLineKeepsItsOwnMarkerAndLegendColors",
     "=PptxComposedLineLabelsTrackTheirMarkers",
     "=PptxComposedLinePointMarkerReplacesOnlyItsOwnPlotMarker",
