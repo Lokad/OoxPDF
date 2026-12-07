@@ -955,7 +955,12 @@ internal static class DocxSectionNavigationTests
             {
                 var shapeExtent = anchor.Descendants(a + "ext").Single();
                 shapeExtent.ReplaceAttributes(extent.Attributes());
-                anchor.Descendants(W + "txbxContent").Single().ReplaceNodes(SectionRestartParagraph("BOX"));
+                // Keep the 30pt frame and its default insets. At 7pt, the
+                // portable face fits the donor's label on one line.
+                var boxLabel = SectionRestartParagraph("Box");
+                boxLabel.Element(W + "r")!.AddFirst(new XElement(W + "rPr",
+                    new XElement(W + "sz", new XAttribute(W + "val", 14))));
+                anchor.Descendants(W + "txbxContent").Single().ReplaceNodes(boxLabel);
             }
             else
             {
@@ -993,7 +998,7 @@ internal static class DocxSectionNavigationTests
             TestAssert.Contains("AFTER ANCHOR", second);
             TestAssert.Contains("INCOMING CONTINUATION", third);
             if (textBox)
-                DocxInlineCompositionTests.AssertSourceLabelsPaint(pages[1], mode, ["BOX"], "fresh-page section textbox");
+                DocxInlineCompositionTests.AssertSourceLabelsPaint(pages[1], mode, ["Box"], "fresh-page section textbox");
             else
             {
                 var image = pages[1].Images.Single();
