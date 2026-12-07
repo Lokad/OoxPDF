@@ -4042,10 +4042,9 @@ internal sealed partial class DocxLayoutEngine
                     {
                         FrameOriginOffsetX = lineFrame.X - lineShape.X,
                         WrapGapOffsetsX = followingFragments.Count == 0 ? [] : lineFrame.MeasureGapOffsets(lineShape.X),
-                        ParagraphBottomBorderFrame = bottomBorder is null ? null : CreateParagraphPaintFrame(
-                            paragraph, lineFrame.X, lineFrame.Width, lineShape.X,
-                            baselineOffset - lineAdvance - extraBelow - bottomBorder.SpacePoints,
-                            DocxTableBorderGeometry.ResolveVisibleWidth(bottomBorder.Edge), 1d),
+                        ParagraphBottomBorderFrame = bottomBorder is null ? null : CreateParagraphBottomBorderFrame(
+                            paragraph, bottomBorder, lineFrame.X, lineFrame.Width, lineShape.X,
+                            baselineOffset - lineAdvance - extraBelow),
                         DrawingTextPositions = PlaceDrawingTextPositions(drawingPositions, ref nextDrawingPosition,
                             lineIndex + 1 < lines.Length ? lines[lineIndex + 1].SourceTextStart : int.MaxValue,
                             lineShape.X, lineShape.Width, baselineOffset, emissionSegments, cancellationToken),

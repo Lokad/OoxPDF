@@ -71,6 +71,11 @@ internal sealed partial class DocxLayoutEngine
             baselineInset + beforeSpacing, lineHeight + beforeSpacing + (continuesShading ? afterSpacing : 0d), scale);
     }
 
+    private static DocxParagraphPaintFrame CreateParagraphBottomBorderFrame(DocxParagraph paragraph,
+        DocxParagraphBottomBorder border, double frameX, double frameWidth, double lineX, double lineBottomFromBaseline) =>
+        CreateParagraphPaintFrame(paragraph, frameX, frameWidth, lineX,
+            lineBottomFromBaseline - border.SpacePoints, DocxTableBorderGeometry.ResolveVisibleWidth(border.Edge), 1d);
+
     private static DocxParagraphPaintFrame CreateParagraphPaintFrame(DocxParagraph paragraph,
         double frameX, double frameWidth, double itemX, double baselineInset, double height, double scale)
     {

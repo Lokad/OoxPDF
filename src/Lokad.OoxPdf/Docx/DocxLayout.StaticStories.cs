@@ -248,7 +248,8 @@ internal sealed partial class DocxLayoutEngine
             var selectedFooter = SelectStaticHeaderFooter(page.PageSettings, header: false, variant);
             var headerDrawings = SelectStaticHeaderFooterDrawings(page.PageSettings, header: true, variant);
             var footerDrawings = SelectStaticHeaderFooterDrawings(page.PageSettings, header: false, variant);
-            DocxStaticStoryLayoutResult headerLayout = positionedStories?.GetValueOrDefault((pageIndex + 1, true)) ??
+            var positionedHeader = positionedStories?.GetValueOrDefault((pageIndex + 1, true));
+            DocxStaticStoryLayoutResult headerLayout = positionedHeader ??
                 CreatePageStaticStoryLayout(
                     page, selectedHeader,
                     page.MarginLeft,
@@ -296,9 +297,13 @@ internal sealed partial class DocxLayoutEngine
             double footerContentTop = ResolveStaticFooterContentTop(footerLayout, unscaledLineMetrics);
 
             footerTopEdges[pageIndex] = footerContentTop;
+            var headerLines = headerLayout.TextLines;
+            if (paragraphSpacingScale == 1d && positionedHeader is null && headerDrawings.Drawings.Count == 0 &&
+                selectedHeader.BodyElements is [DocxParagraphElement { Paragraph: var paragraph }])
+                headerLines = PlaceFittingHeaderBottomBorder(page, paragraph, bodyWidth, headerLayout);
             pagesWithStaticText[pageIndex] = page with
             {
-                StaticTextLines = headerLayout.TextLines.Concat(footerLayout.TextLines).ToArray(),
+                StaticTextLines = headerLines.Concat(footerLayout.TextLines).ToArray(),
                 StaticInlineImages = headerLayout.InlineImages.Concat(footerLayout.InlineImages).ToArray(),
                 StaticTableRows = headerLayout.TableRows.Concat(footerLayout.TableRows).ToArray(),
                 StaticInlineTextBoxes = headerLayout.InlineTextBoxes.Concat(footerLayout.InlineTextBoxes).ToArray(),
@@ -340,6 +345,27 @@ internal sealed partial class DocxLayoutEngine
                 selected, DocxStoryId.HeaderOrFooter(isHeader, selected.VariantType), page, pageIndex, pageCount,
                 textMeasurer, defaultTabStopPoints, paragraphSpacingScale, cancellationToken, placedStory, unscaledTextMeasurer, mathEquations,
                 headerMarginFrame));
+    }
+
+    private static IReadOnlyList<DocxTextLineLayout> PlaceFittingHeaderBottomBorder(DocxLayoutPage page,
+        DocxParagraph paragraph, double width, DocxStaticStoryLayoutResult header)
+    {
+        if (paragraph is not { BottomBorder: { Edge.Value: "single" } border, StaticPageFrame: null,
+                Shading: null, PropertyRevision: null, DrawingOwners.Count: 0, InlineReferences.Count: 0 } ||
+            header is not { TextLines: [var line], InlineImages.Count: 0, TableRows.Count: 0, InlineTextBoxes.Count: 0,
+                DetachedHeaderFrame: null, PhysicalHeaderFrameBottom: null } ||
+            !ReferenceEquals(line.SourceParagraph, paragraph) || line.UsesHeaderMarginTab ||
+            line.LineHeightSource != DocxLineHeightSource.StaticWindowsExtents || string.IsNullOrWhiteSpace(line.Text) ||
+            !DocxPlainBodyFrame.HasPlainTextContent(paragraph, requireSimpleScript: false)) return header.TextLines;
+
+        // The Word portrait and landscape controls keep the rule entirely in
+        // the header margin. Leave the measured story reserve alone when the
+        // entire authored band clears the body, even if its paint is thinner.
+        double slotBottom = header.EndCursorY;
+        if (slotBottom - border.SpacePoints - DocxTableBorderGeometry.ResolveNominalWidth(border.Edge) < page.Height - page.MarginTop)
+            return header.TextLines;
+        return [line with { ParagraphBottomBorderFrame = CreateParagraphBottomBorderFrame(paragraph, border,
+            page.MarginLeft, width, line.X, slotBottom - line.BaselineY) }];
     }
 
     private static DocxStaticStoryLayoutResult CreateStaticStoryLayout(

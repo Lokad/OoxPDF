@@ -58,9 +58,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   extra automatic line spacing extends below it.
 - Direct single, thick, and double bottom borders on isolated single-line body
   paragraphs paint across the paragraph frame. The border and its authored
-  gap stay with the text line during page admission. Adjoining or inherited
-  borders, other border styles, and borders in cells or other stories retain
-  the existing fallback.
+  gap stay with the text line during page admission. A single bottom rule on
+  a plain one-line header paints when its full band fits above the body margin.
+  Adjoining or inherited borders and other placements retain the existing fallback.
 - Supported paragraph-anchored pictures with top-and-bottom wrap clear their
   own text line. A zero-offset picture in a plain body paragraph can keep its
   anchor above the paragraph's before-spacing. Opening pictures in plain

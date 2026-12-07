@@ -476,8 +476,9 @@ internal sealed partial class DocxReader
         {
             Shading = resolvedParagraph.Shading,
             HasParagraphBorders = resolvedParagraph.BorderDeclarations != 0,
-            BottomBorder = !isContinuationFragment && !continuesAfterBreak &&
-                resolvedParagraph.BorderDeclarations == 1 && paragraph.Parent?.Name == WordprocessingNamespace + "body"
+            BottomBorder = !isContinuationFragment && !continuesAfterBreak && resolvedParagraph.BorderDeclarations == 1 &&
+                (paragraph.Parent?.Name == WordprocessingNamespace + "body" ||
+                 paragraph.Parent?.Name == WordprocessingNamespace + "hdr" && HasOnlyParagraphText(paragraph, cancellationToken, allowTabs: false))
                 ? ReadIsolatedParagraphBottomBorder(paragraphProperties, styles.RunThemeColors) : null,
             Indent = resolvedParagraph.Indent,
             DirectIndent = directParagraph.Indent,

@@ -120,6 +120,79 @@ internal static partial class DocxParagraphShadingTests
         }
     }
 
+    public static void DocxFittingHeaderBottomBorderKeepsBodyAndRepeatsPaint()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var omitted = Render(mode, null);
+            var plain = Render(mode, "nil");
+            var bordered = Render(mode, "single");
+            TestAssert.Equal(2, plain.Length);
+            TestAssert.Equal(plain.Length, bordered.Length);
+            for (int pageIndex = 0; pageIndex < plain.Length; pageIndex++)
+            {
+                var page = bordered[pageIndex];
+                var bands = ReadRectangles(page.Content).Where(rect => rect.Color == "CCCCCC").ToArray();
+                var band = bands.Single();
+                var header = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                    .First(show => show.Text.Contains("Running header", StringComparison.Ordinal));
+                TestAssert.Equal(70.56d, band.X);
+                TestAssert.Equal(470.88d, band.Width);
+                TestAssert.Equal(.48d, band.Height);
+                TestAssert.True(band.Y >= page.Height - 72d && band.Y + band.Height < header.Y - 4d,
+                    "The complete strip fits between the header text and body margin.");
+                TestAssert.Equal(plain[pageIndex].Content, omitted[pageIndex].Content);
+                TestAssert.True(TextPositions(plain[pageIndex]).SequenceEqual(TextPositions(page)),
+                    "The fitted rule leaves all header and body baselines on their original pages.");
+            }
+            var crowded = Render(mode, "single", margin: 48);
+            var crowdedOmitted = Render(mode, null, margin: 48);
+            TestAssert.True(crowded.Select(page => page.Content).SequenceEqual(crowdedOmitted.Select(page => page.Content)),
+                "A rule that reaches the body frame keeps the prior paint and body reservation.");
+        }
+
+        static IEnumerable<(string Text, double X, double Y)> TextPositions(PdfPage page) =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true).Select(show => (show.Text, show.X, show.Y));
+
+        static PdfPage[] Render(OoxPdfDocxMarkupMode mode, string? kind, int margin = 72)
+        {
+            var document = DocxInlineCompositionTests.ReadMutation("ParagraphShading/containers", mode, false, false, (xml, w, _) =>
+            {
+                XElement? border = kind is null ? null : new XElement(w + "pBdr", new XElement(w + "bottom",
+                    new XAttribute(w + "val", kind), new XAttribute(w + "sz", 4), new XAttribute(w + "space", 4),
+                    new XAttribute(w + "color", "CCCCCC")));
+                xml.Root!.ReplaceNodes(new XElement(w + "p", new XElement(w + "pPr", border,
+                    new XElement(w + "jc", new XAttribute(w + "val", "right"))),
+                    new XElement(w + "r", new XElement(w + "rPr", new XElement(w + "sz", new XAttribute(w + "val", 16))),
+                        new XElement(w + "t", "Running header"))));
+            }, partOverride: "word/header1.xml", packageChange: zip =>
+            {
+                XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+                var entry = zip.GetEntry("word/document.xml")!;
+                XDocument xml;
+                using (var stream = entry.Open()) xml = XDocument.Load(stream);
+                XElement body = xml.Root!.Element(w + "body")!;
+                XElement section = body.Element(w + "sectPr")!;
+                foreach (var child in body.Elements().Where(child => child != section).ToArray()) child.Remove();
+                section.Element(w + "pgSz")!.ReplaceAttributes(new XAttribute(w + "w", 12240), new XAttribute(w + "h", 15840));
+                var pageMargins = section.Element(w + "pgMar")!;
+                pageMargins.SetAttributeValue(w + "left", 1440);
+                pageMargins.SetAttributeValue(w + "right", 1440);
+                pageMargins.SetAttributeValue(w + "top", margin * 20);
+                pageMargins.SetAttributeValue(w + "header", 720);
+                section.AddBeforeSelf(new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", "First body label"))));
+                section.AddBeforeSelf(new XElement(w + "p", new XElement(w + "pPr", new XElement(w + "pageBreakBefore")),
+                    new XElement(w + "r", new XElement(w + "t", "Second body label"))));
+                entry.Delete();
+                using (var stream = zip.CreateEntry("word/document.xml").Open()) xml.Save(stream);
+            });
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().ToArray();
+        }
+    }
+
     public static void DocxParagraphShadingRetainsDirectAndInheritedStyleValues()
     {
         var document = DocxTests.ReadDocx(Path.Combine(Cases, "flow.docx"), OoxPdfDocxMarkupMode.Final);
