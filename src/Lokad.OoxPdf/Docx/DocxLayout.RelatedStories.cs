@@ -1792,7 +1792,8 @@ internal sealed partial class DocxLayoutEngine
         bool useSizeDrivenPlacementHeight = false,
         IReadOnlyList<DocxRelatedStoryLayout>? contentStoriesForHhea = null,
         double? placementHeightOverride = null,
-        double ruleFirstBearingPoints = 0d)
+        double ruleFirstBearingPoints = 0d,
+        double? ruleBaselineOverride = null)
     {
         double separatorHeight = placementHeightOverride ?? (useSizeDrivenPlacementHeight
             ? ResolveSizeDrivenSeparatorHeight(separatorLayout, page, separatorMeasurer, contentStoriesForHhea)
@@ -1800,7 +1801,7 @@ internal sealed partial class DocxLayoutEngine
         double separatorBottom = separatorTop - separatorHeight;
         // After-space belongs below the separator line. It advances the content
         // cursor without moving the rule or its paragraph-mark baseline.
-        double ruleBaseline = separatorBottom + ResolveEndnoteSeparatorAfterSpacing(separatorLayout);
+        double ruleBaseline = ruleBaselineOverride ?? separatorBottom + ResolveEndnoteSeparatorAfterSpacing(separatorLayout);
         (DocxTextRun? markRun, double markFontSizePoints) = FindSeparatorMarkFont(separatorLayout.TextLines);
         (double ruleBottomOffsetPoints, double ruleThicknessPoints) = ResolveSeparatorRuleGeometry(separatorLayout.Story.Kind, markRun, markFontSizePoints, separatorMeasurer);
         DocxPlacedRelatedStoryLayout placedSeparator = PlaceRelatedStoryAtTop(page, pageIndex, separatorLayout,
@@ -2045,7 +2046,8 @@ internal sealed partial class DocxLayoutEngine
         Func<DocxLayoutPage, int, int, double>? availableFooterKeepOut = null,
         bool hasSourceOwnedReserve = false,
         CancellationToken cancellationToken = default,
-        DocxRelatedStoryLayout? footnoteNoticeLayout = null)
+        DocxRelatedStoryLayout? footnoteNoticeLayout = null,
+        double? registeredTableSeparatorPitch = null)
     {
         if (footnoteStories.Count == 0)
         {
@@ -2165,24 +2167,27 @@ internal sealed partial class DocxLayoutEngine
             bool continuesHead = inFlightNotes is not null && footnoteStories[0].Location.Reference.Id is { } firstId &&
                 inFlightNotes.TryGetValue((DocxRelatedStoryKind.Footnote, firstId), out InFlightRelatedStory? firstFlight) && firstFlight.SeparatorPlaced;
             bool plainSharedHead = placementFooter is not null && continuesHead;
-            double separatorHeight = frameBottom > activePage.MarginBottom || plainSharedHead
+            double separatorHeight = registeredTableSeparatorPitch ?? (frameBottom > activePage.MarginBottom || plainSharedHead
                 ? PlainSeparatorHeight()
-                : ResolvePlacedStoryHeight(authoredSeparator, activePage);
-            (DocxTextRun? gapRun, double gapFontSizePoints) = FindSeparatorMarkFont(authoredSeparator.TextLines);
-            double separatorGapPoints = ResolveSeparatorGapPoints(gapRun, gapFontSizePoints, separatorMeasurer);
-            double footnoteContentGapPoints = ResolveFootnoteContentGapPoints(footnoteStories, gapRun, gapFontSizePoints, separatorMeasurer);
-            // The physical frame checks the original document sources. An occupied
-            // continuation uses the same nominal separator gap as a fresh head;
-            // empty pages and unqualified sources retain their existing fallback.
-            if (footerKeepOut is not null && CanUseNominalNoteSeparatorFlow(activePage,
-                authoredSeparator, printScale, ContentStories()))
-                footnoteContentGapPoints = ResolveSourceInsetNoteContentGap(footnoteContentGapPoints,
-                    gapRun, gapFontSizePoints, separatorMeasurer);
-            double footnoteContentPushdownPoints = System.Math.Max(0d, footnoteContentGapPoints - separatorGapPoints);
+                : ResolvePlacedStoryHeight(authoredSeparator, activePage));
+            double separatorGapPoints = 0d, footnoteContentPushdownPoints = 0d;
+            if (registeredTableSeparatorPitch is null)
+            {
+                (DocxTextRun? gapRun, double gapFontSizePoints) = FindSeparatorMarkFont(authoredSeparator.TextLines);
+                separatorGapPoints = ResolveSeparatorGapPoints(gapRun, gapFontSizePoints, separatorMeasurer);
+                double footnoteContentGapPoints = ResolveFootnoteContentGapPoints(footnoteStories, gapRun, gapFontSizePoints, separatorMeasurer);
+                // Eligible occupied frames use the same nominal gap for
+                // continued and fresh heads.
+                if (footerKeepOut is not null && CanUseNominalNoteSeparatorFlow(activePage,
+                    authoredSeparator, printScale, ContentStories()))
+                    footnoteContentGapPoints = ResolveSourceInsetNoteContentGap(footnoteContentGapPoints,
+                        gapRun, gapFontSizePoints, separatorMeasurer);
+                footnoteContentPushdownPoints = Math.Max(0d, footnoteContentGapPoints - separatorGapPoints);
+            }
             double clampBodyBottom = ResolveFootnoteClampBodyBottom(page, placementPageNumber, placementPageCount, footnoteStories[0].StoryLayout, headerKeepOut);
             // The admitted shared frame already reserves the separator's flow charge.
             // Its physical clip can retain latent spacing without charging it again.
-            double separatorCharge = footerKeepOut is not null ? PlainSeparatorHeight() : separatorHeight;
+            double separatorCharge = registeredTableSeparatorPitch ?? (footerKeepOut is not null ? PlainSeparatorHeight() : separatorHeight);
             double storiesTop = Math.Min(cursorTop, clampBodyBottom - separatorCharge);
             if (plainSharedHead && !ownedInlineFrame)
             {
@@ -2225,9 +2230,13 @@ internal sealed partial class DocxLayoutEngine
             if (drawHeadSeparator)
             {
                 double separatorTop = storiesTop + separatorGapPoints + separatorHeight;
+                // The separator mark has the same inset as the first exact note line.
+                double? separatorBaseline = registeredTableSeparatorPitch is not null
+                    ? separatorTop + footnoteStories[0].StoryLayout.TextLines[0].BaselineY : null;
                 (DocxPlacedRelatedStoryLayout placedSeparator, _) = PlaceSeparatorStoryWithMark(activePage, activePageIndex, authoredSeparator,
                     footnoteStories[0].Location.SourceBlockIndex, separatorTop, separatorMeasurer,
-                    placementHeightOverride: placementFooter is not null ? separatorHeight : null);
+                    placementHeightOverride: registeredTableSeparatorPitch ?? (placementFooter is not null ? separatorHeight : null),
+                    ruleBaselineOverride: separatorBaseline);
                 activePlacedStories.Add(placedSeparator);
                 outputPages[activePageIndex] = activePage with { PlacedRelatedStories = activePlacedStories.ToArray() };
             }

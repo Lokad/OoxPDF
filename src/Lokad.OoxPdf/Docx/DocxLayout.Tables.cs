@@ -663,6 +663,7 @@ internal sealed partial class DocxLayoutEngine
         DocxTableCellTextLinesMemo? cellMemo = null,
         Func<DocxTableLayoutFrame, double, double, double>? resolveWrapCursor = null,
         Func<DocxTableRow, IReadOnlyList<IReadOnlyList<DocxTextLineLayout>>, DocxTableNoteFragmentPlan?>? resolveNoteFragments = null,
+        Func<DocxTableRow, double, bool>? canFitBeforeRegisteredNotes = null,
         Func<int, double>? resolveStaticContinuationCapacity = null,
         bool flowThroughLegacyKeepGroup = false)
     {
@@ -772,6 +773,9 @@ internal sealed partial class DocxLayoutEngine
                     !table.HasFloatingPosition && HasExactTableRowHeight(row.HeightPoints, row.HeightRuleValue) &&
                     row.Cells.All(cell => cell.HasHorizontalTextDirection && !cell.ParticipatesInVerticalMerge))
                 {
+                    if (canFitBeforeRegisteredNotes?.Invoke(row, cursorY - rowHeight) == true)
+                        break;
+
                     var measured = CreateCompleteTableRowLayout(table, frame.Context, row, rowIndex, rowHeights,
                         frame.EffectiveColumns, frame.Scale, textMeasurer, defaultTabStopPoints, getPageNumber,
                         cursorY, rowHeight, paragraphSpacingScale, cellMemo, previousRow: currentItems.LastOrDefault() as DocxTableRowLayout);

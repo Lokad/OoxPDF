@@ -73,33 +73,7 @@ internal static class DocxCompleteFootnoteReserveTests
         })
         foreach (bool fits in new[] { true, false })
         {
-            DocxDocument source = ReadFixture(2, (document, notes) =>
-            {
-                XElement body = document.Root!.Element(Word + "body")!;
-                XElement section = body.Element(Word + "sectPr")!;
-                section.Element(Word + "pgSz")!.SetAttributeValue(Word + "h", 1840);
-                var margins = section.Element(Word + "pgMar")!;
-                margins.SetAttributeValue(Word + "top", 400);
-                margins.SetAttributeValue(Word + "bottom", fits ? 160 : 220);
-                margins.SetAttributeValue(Word + "header", 0);
-                margins.SetAttributeValue(Word + "footer", 0);
-                section.Element(Word + "footnotePr")!.Remove();
-                var table = new XElement(Word + "tbl",
-                    new XElement(Word + "tblGrid", new XElement(Word + "gridCol", new XAttribute(Word + "w", 4800))),
-                    Row("FIRST ROW"), Row("PRECEDING ROW"),
-                    Row("NOTE OWNER", new XElement(Word + "footnoteReference", new XAttribute(Word + "id", 37))));
-                body.ReplaceNodes(table, section);
-
-                foreach (var note in notes.Root!.Elements().ToArray())
-                {
-                    if ((string?)note.Attribute(Word + "type") == "separator")
-                        note.Element(Word + "p")!.ReplaceNodes(Properties(200, 160), new XElement(Word + "r", new XElement(Word + "separator")));
-                    else if ((string?)note.Attribute(Word + "id") == "37")
-                        note.Element(Word + "p")!.Element(Word + "pPr")!.ReplaceWith(Properties(240));
-                    else if (note.Attribute(Word + "type") is null)
-                        note.Remove();
-                }
-            }, mode);
+            DocxDocument source = ReadExactTableFixture(mode, fits ? 160 : 220);
             var pages = new DocxRenderer(new TestFaceFontResolver(), mode, geometry)
                 .RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
             int ownerPage = fits ? 0 : 1;
@@ -118,18 +92,101 @@ internal static class DocxCompleteFootnoteReserveTests
                 TestAssert.DoesNotContain("Public destination Alpha.", firstPage);
             }
         }
-
-        static XElement Properties(int line, int after = 0) => new(Word + "pPr",
-            new XElement(Word + "spacing", new XAttribute(Word + "line", line),
-                new XAttribute(Word + "lineRule", "exact"), new XAttribute(Word + "after", after)));
-
-        static XElement Row(string label, XElement? reference = null) => new(Word + "tr",
-            new XElement(Word + "trPr", new XElement(Word + "trHeight",
-                new XAttribute(Word + "val", 240), new XAttribute(Word + "hRule", "exact"))),
-            new XElement(Word + "tc", new XElement(Word + "p", Properties(240),
-                new XElement(Word + "r", new XElement(Word + "t", label)),
-                reference is null ? null : new XElement(Word + "r", reference))));
     }
+
+    public static void DocxRegisteredTableSeparatorUsesTheSameExactPitchForAdmissionAndPaint()
+    {
+        foreach (var (mode, geometry) in new[]
+        {
+            (OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout),
+            (OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
+        })
+        foreach (var (registered, bottomMargin, expectedOwnerPage) in new[] { (true, 240, 0), (true, 242, 1), (false, 240, 1) })
+        {
+            var source = ReadExactTableFixture(mode, bottomMargin, useInheritedSeparator: true, registerSeparator: registered);
+            var renderer = new DocxRenderer(new TestFaceFontResolver(), mode, geometry);
+            var snapshot = renderer.InspectLayout(source);
+            var pages = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
+            TestAssert.True(expectedOwnerPage + 1 == pages.Length,
+                $"Unexpected page count for {mode}, registered={registered}, bottom={bottomMargin}.");
+            PortableRenderingTests.ReadPaintedSourceLabel(pages[expectedOwnerPage], "NOTE OWNER");
+            PortableRenderingTests.ReadPaintedSourceLabel(pages[expectedOwnerPage], "Public destination Alpha.");
+            TestAssert.Equal(expectedOwnerPage, pages[expectedOwnerPage].Annotations.Single().Destination!.Value.PageIndex);
+            if (registered)
+                PortableRenderingTests.ReadPaintedSourceLabel(pages[0], "PRECEDING ROW");
+            if (expectedOwnerPage == 0)
+            {
+                var placed = snapshot.Pages[0].PlacedRelatedStories;
+                var separator = placed.Single(story => story.Type == "separator");
+                var note = placed.Single(story => story.Id == "37");
+                TestAssert.Equal(12d, separator.Height);
+                TestAssert.True(Math.Abs(separator.TopY - note.TopY - 12d) < .001d,
+                    "The registered head occupies one inherited slot before the complete note.");
+            }
+            else
+            {
+                TestAssert.Equal(0, pages[0].Annotations.Count);
+                TestAssert.Equal(0, snapshot.Pages[0].PlacedRelatedStories.Count);
+            }
+        }
+    }
+
+    private static DocxDocument ReadExactTableFixture(OoxPdfDocxMarkupMode mode, int bottomMargin,
+        bool useInheritedSeparator = false, bool registerSeparator = false) => ReadFixture(2, (document, notes) =>
+    {
+        XElement body = document.Root!.Element(Word + "body")!;
+        XElement section = body.Element(Word + "sectPr")!;
+        section.Element(Word + "pgSz")!.SetAttributeValue(Word + "h", 1840);
+        var margins = section.Element(Word + "pgMar")!;
+        margins.SetAttributeValue(Word + "top", 400);
+        margins.SetAttributeValue(Word + "bottom", bottomMargin);
+        margins.SetAttributeValue(Word + "header", 0);
+        margins.SetAttributeValue(Word + "footer", 0);
+        section.Element(Word + "footnotePr")!.Remove();
+        var table = new XElement(Word + "tbl",
+            new XElement(Word + "tblGrid", new XElement(Word + "gridCol", new XAttribute(Word + "w", 4800))),
+            Row("FIRST ROW"), Row("PRECEDING ROW"),
+            Row("NOTE OWNER", new XElement(Word + "footnoteReference", new XAttribute(Word + "id", 37))));
+        if (useInheritedSeparator)
+            foreach (var run in table.Descendants(Word + "r"))
+                run.AddFirst(new XElement(Word + "rPr", new XElement(Word + "sz", new XAttribute(Word + "val", 24))));
+        body.ReplaceNodes(table, section);
+
+        foreach (var note in notes.Root!.Elements().ToArray())
+        {
+            if ((string?)note.Attribute(Word + "type") == "separator")
+                note.Element(Word + "p")!.ReplaceNodes(useInheritedSeparator ? null : Properties(200, 160),
+                    new XElement(Word + "r", new XElement(Word + "separator")));
+            else if ((string?)note.Attribute(Word + "id") == "37")
+                note.Element(Word + "p")!.Element(Word + "pPr")!.ReplaceWith(Properties(240));
+            else if (note.Attribute(Word + "type") is null)
+                note.Remove();
+        }
+    }, mode, useInheritedSeparator ? parts =>
+    {
+        XDocument styles = XDocument.Parse(parts["word/styles.xml"]);
+        XElement defaults = styles.Root!.Element(Word + "docDefaults")!;
+        defaults.Descendants(Word + "sz").Single().SetAttributeValue(Word + "val", 28);
+        defaults.Add(new XElement(Word + "pPrDefault", Properties(240)));
+        parts["word/styles.xml"] = styles.ToString();
+        if (registerSeparator)
+        {
+            XDocument settings = XDocument.Parse(parts["word/settings.xml"]);
+            settings.Root!.Element(Word + "footnotePr")!.Add(new XElement(Word + "footnote", new XAttribute(Word + "id", -1)));
+            parts["word/settings.xml"] = settings.ToString();
+        }
+    } : null);
+
+    private static XElement Properties(int line, int after = 0) => new(Word + "pPr",
+        new XElement(Word + "spacing", new XAttribute(Word + "line", line),
+            new XAttribute(Word + "lineRule", "exact"), new XAttribute(Word + "after", after)));
+
+    private static XElement Row(string label, XElement? reference = null) => new(Word + "tr",
+        new XElement(Word + "trPr", new XElement(Word + "trHeight",
+            new XAttribute(Word + "val", 240), new XAttribute(Word + "hRule", "exact"))),
+        new XElement(Word + "tc", new XElement(Word + "p", Properties(240),
+            new XElement(Word + "r", new XElement(Word + "t", label)),
+            reference is null ? null : new XElement(Word + "r", reference))));
 
     private static DocxLayoutSnapshot Inspect(DocxDocument source, OoxPdfDocxMarkupGeometryMode geometry) =>
         new DocxRenderer(new TestFaceFontResolver(), OoxPdfDocxMarkupMode.AllMarkup, geometry).InspectLayout(source);
@@ -142,7 +199,8 @@ internal static class DocxCompleteFootnoteReserveTests
 
     private static readonly XNamespace Word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     private static DocxDocument ReadFixture(int initialCount, Action<XDocument, XDocument>? modify = null,
-        OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.AllMarkup)
+        OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.AllMarkup,
+        Action<Dictionary<string, string>>? modifyOtherParts = null)
     {
         string input = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", $"note-complete-reserve-{initialCount}.docx"));
         if (modify is null) return DocxTests.ReadDocx(input, mode);
@@ -152,6 +210,7 @@ internal static class DocxCompleteFootnoteReserveTests
         XDocument xml = XDocument.Parse(parts["word/document.xml"]), notes = XDocument.Parse(parts["word/footnotes.xml"]);
         modify(xml, notes);
         parts["word/document.xml"] = xml.ToString(); parts["word/footnotes.xml"] = notes.ToString();
+        modifyOtherParts?.Invoke(parts);
         string temporary = TestFixtures.WriteTempPackage(".docx", parts);
         try { return DocxTests.ReadDocx(temporary, mode); }
         finally { File.Delete(temporary); }

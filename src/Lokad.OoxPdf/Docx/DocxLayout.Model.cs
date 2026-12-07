@@ -327,7 +327,8 @@ internal sealed record DocxInlineTextBoxLayout(
     public (double Start, double End)? FragmentSlice { get; init; }
 }
 
-internal sealed record DocxFootnoteHeadReservation(DocxInlineReference Reference, double SeparatorHeight);
+internal sealed record DocxFootnoteHeadReservation(DocxInlineReference Reference, double SeparatorHeight,
+    bool UsesRegisteredSeparatorPitch);
 
 internal sealed record DocxTableRowLayout(
     DocxTableLayoutContext Table,

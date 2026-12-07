@@ -1740,18 +1740,27 @@ internal sealed partial class DocxLayoutEngine
                 CanUsePlainFootnoteStaticFrame(document, templatePage, separatorMeasurer, paragraphSpacingScale, cancellationToken)
                     ? availableFootnoteFrameBottom : null;
             double? sourceSeparatorHeight = completeFootnoteAdmission?.SeparatorHeight;
-            if (sourceSeparatorHeight is null && continuedStories.Count == 0 && separatorLayout?.TextLines.Count == 1)
+            double? registeredTableSeparatorPitch = null;
+            if (sourceSeparatorHeight is null && sharedBatch.Count != 0 && continuedStories.Count == 0 &&
+                separatorLayout?.TextLines is [{ LineHeight: > 0d and var headHeight }])
             {
-                var reservations = new Dictionary<DocxInlineReference, double>(ReferenceEqualityComparer.Instance);
+                var reservations = new Dictionary<DocxInlineReference, DocxFootnoteHeadReservation>(ReferenceEqualityComparer.Instance);
                 foreach (var row in currentItems.OfType<DocxTableRowLayout>())
                 foreach (var reservation in row.FootnoteReservations)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    reservations[reservation.Reference] = reservation.SeparatorHeight;
+                    reservations[reservation.Reference] = reservation;
                 }
-                if (separatorLayout.TextLines[0].LineHeight is > 0d and var headHeight &&
-                    sharedBatch.All(story => reservations.TryGetValue(story.Location.Reference, out double height) && height == headHeight))
-                    sourceSeparatorHeight = headHeight;
+                if (reservations.TryGetValue(sharedBatch[0].Location.Reference, out var firstReservation) &&
+                    (firstReservation.UsesRegisteredSeparatorPitch || firstReservation.SeparatorHeight == headHeight) &&
+                    sharedBatch.All(story => reservations.TryGetValue(story.Location.Reference, out var reservation) &&
+                        reservation.SeparatorHeight == firstReservation.SeparatorHeight &&
+                        reservation.UsesRegisteredSeparatorPitch == firstReservation.UsesRegisteredSeparatorPitch))
+                {
+                    sourceSeparatorHeight = firstReservation.SeparatorHeight;
+                    if (firstReservation.UsesRegisteredSeparatorPitch)
+                        registeredTableSeparatorPitch = sourceSeparatorHeight;
+                }
             }
             if (sourceSeparatorHeight is double separatorReserve)
             {
@@ -1798,7 +1807,8 @@ internal sealed partial class DocxLayoutEngine
                         (authoredSeparatorHeight ?? 0d), footerKeepOut: footnoteFrameBottom,
                         availableFooterKeepOut: availableFootnoteFrameBottom,
                     hasSourceOwnedReserve: authoredSeparatorHeight is not null,
-                    cancellationToken: cancellationToken, footnoteNoticeLayout: noticeLayout);
+                    cancellationToken: cancellationToken, footnoteNoticeLayout: noticeLayout,
+                    registeredTableSeparatorPitch: registeredTableSeparatorPitch);
             }
 
             var harvestedStories = new List<DocxPlacedRelatedStoryLayout>();
@@ -2875,7 +2885,7 @@ internal sealed partial class DocxLayoutEngine
                 var noteAdmission = page.ColumnFrames.Count == 1 &&
                     page.PageSettings.FootnoteReferenceSettings.PlacesSectionFootnotesAtPageBottom
                     ? DocxTableNoteAdmission.TryCreate(elementIndex, bodyTable, inFlightNotes.Values,
-                        locationsByBlock.GetValueOrDefault(elementIndex), cancellationToken) : null;
+                        locationsByBlock.GetValueOrDefault(elementIndex), paragraphSpacingScale == 1d, cancellationToken) : null;
                 double NoteFrameBottom(double reserve) => ParagraphFrameBottom(reserve);
                 void MarkTableBoundaryContent()
                 {
@@ -2961,6 +2971,8 @@ internal sealed partial class DocxLayoutEngine
                             tableFrame.Context.ResolvedTableWidth, elementIndex, cancellationToken) ?? top,
                     resolveNoteFragments: noteAdmission is null ? null : (row, fragments) => noteAdmission.TryPlan(row, fragments,
                         NoteFrameBottom, cursorY, page.Height - page.MarginTop, cancellationToken),
+                    canFitBeforeRegisteredNotes: noteAdmission is null ? null : (row, bottom) =>
+                        noteAdmission.CanFitBeforeRegisteredHeads(row, bottom, NoteFrameBottom, cancellationToken),
                     resolveStaticContinuationCapacity: ResolveTableContinuationStaticCapacity(elementIndex, continuationNoteReserve),
                     flowThroughLegacyKeepGroup: flowsThroughLegacyKeepGroup);
                 if (flowsThroughLegacyKeepGroup && completedPagesBeforeTable < pages.Count &&
