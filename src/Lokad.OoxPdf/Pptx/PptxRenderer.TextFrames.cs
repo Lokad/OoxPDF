@@ -260,14 +260,18 @@ internal sealed partial class PptxRenderer
         if (frame.BodyProperties.AnchorCenter != true || !frame.GroupPreservesTextAxes)
             return layout;
 
-        bool canCenterVerticalText = frame.Orientation != PptxTextOrientation.Horizontal && frame.BodyProperties is
+        if ((frame.Orientation != PptxTextOrientation.Horizontal || IsPlaceholder(frame.Shape)) &&
+            frame.Shape.Ancestors(PresentationNamespace + "grpSp").Any())
+            return layout;
+
+        bool canCenterVerticalText = frame.BodyProperties is
         {
             AnchorCenterSource: PptxTextBodyPropertySource.DirectBodyPr,
             Upright: false,
             RightToLeftColumns: false,
             ClipsTextHorizontally: false,
             VerticalOverflow: PptxTextVerticalOverflow.Overflow
-        } && !frame.Shape.Ancestors(PresentationNamespace + "grpSp").Any();
+        };
         if (!UsesOrdinaryRectangularTextFlow(frame, allowVertical: canCenterVerticalText))
             return layout;
 
