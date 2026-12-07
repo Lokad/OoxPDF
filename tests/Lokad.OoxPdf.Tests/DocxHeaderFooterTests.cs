@@ -1381,6 +1381,15 @@ internal static partial class DocxHeaderFooterTests
         var blockedHeight = Render(5280, "notBeside");
         var blockedMarginHeight = Render(4680, "notBeside", verticalAnchor: "margin");
         TestAssert.Equal(blockedHeight.Content, blockedMarginHeight.Content);
+        const string suppressedBorder = """<w:pBdr><w:bottom w:val="none"/></w:pBdr>""";
+        TestAssert.Equal(blockedMarginHeight.Content,
+            Render(4680, "notBeside", verticalAnchor: "margin", frameBorder: suppressedBorder).Content);
+        foreach (string value in new[] { "single", "futureBorder" })
+        {
+            string border = $"""<w:pBdr><w:bottom w:val="{value}" w:sz="8" w:color="000000"/></w:pBdr>""";
+            TestAssert.Equal(Render(0, null, frameBorder: border).Content,
+                Render(4680, "notBeside", verticalAnchor: "margin", frameBorder: border).Content);
+        }
         TestAssert.Equal(ordinary.Content, Render(4681, "notBeside", verticalAnchor: "margin").Content);
         TestAssert.Equal(ordinary.Content, Render(4680, "none", verticalAnchor: "margin").Content);
         TestAssert.Equal(ordinary.Content, Render(4680, "notBeside", verticalAnchor: "text").Content);
@@ -1440,11 +1449,11 @@ internal static partial class DocxHeaderFooterTests
         _ = PortableRenderingTests.ReadPaintedSourceLabel(partialAtBodyEnd[1], bodyLabel);
 
         PdfPage Render(int pageY, string? wrap, int offset = 2400, int width = 1700, bool fixedBottom = false,
-            string verticalAnchor = "page", int topMargin = 600) =>
-            RenderPages(pageY, wrap, offset, width, fixedBottom, bodyLineCount: 1, verticalAnchor, topMargin).Single();
+            string verticalAnchor = "page", int topMargin = 600, string frameBorder = "") =>
+            RenderPages(pageY, wrap, offset, width, fixedBottom, bodyLineCount: 1, verticalAnchor, topMargin, frameBorder).Single();
 
         PdfPage[] RenderPages(int pageY, string? wrap, int offset, int width, bool fixedBottom, int bodyLineCount,
-            string verticalAnchor = "page", int topMargin = 600)
+            string verticalAnchor = "page", int topMargin = 600, string frameBorder = "")
         {
             var w = OoxNamespaces.WordprocessingNamespace;
             var r = OoxNamespaces.RelationshipsNamespace;
@@ -1471,7 +1480,7 @@ internal static partial class DocxHeaderFooterTests
                     </w:body></w:document>
                     """,
                 ["word/footer.xml"] = $"""
-                    <w:ftr xmlns:w="{w}">{Paragraph(frameLabel, frame)}{Paragraph(footerLabel)}</w:ftr>
+                    <w:ftr xmlns:w="{w}">{Paragraph(frameLabel, frame + frameBorder)}{Paragraph(footerLabel)}</w:ftr>
                     """
             });
             return renderer.RenderPagesAsync(DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final), null, default)

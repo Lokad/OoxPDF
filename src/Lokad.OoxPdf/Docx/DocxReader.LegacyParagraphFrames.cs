@@ -112,7 +112,7 @@ internal sealed partial class DocxReader
             token.ThrowIfCancellationRequested();
             var properties = paragraph.Element(w + "pPr");
             if (properties?.Element(w + "framePr") is not { } frame ||
-                properties.Element(w + "pBdr") is not null || !HasOnlyParagraphText(paragraph, token, allowTabs: false) ||
+                BlocksLegacyFrameForParagraphBorder(properties) || !HasOnlyParagraphText(paragraph, token, allowTabs: false) ||
                 frame.HasElements || frame.Value.Length != 0 ||
                 frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
                     (attribute.Name.Namespace != w || attribute.Name.LocalName is not ("vAnchor" or "hAnchor" or "x" or "y" or "wrap" or "hSpace"))) ||
@@ -238,6 +238,16 @@ internal sealed partial class DocxReader
             attribute.Name != w + "hAnchor" && attribute.Name != w + "hSpace";
     }
 
+    private static bool BlocksLegacyFrameForParagraphBorder(XElement properties)
+    {
+        XNamespace w = WordprocessingNamespace;
+        var borders = properties.Element(w + "pBdr");
+        return borders is not null &&
+            (!borders.HasElements || borders.Elements().Any(edge => edge.Name.Namespace != w ||
+                edge.Name.LocalName is not ("top" or "bottom" or "left" or "right" or "between" or "bar") ||
+                ReadToken(edge, "val") is not ("nil" or "none")));
+    }
+
     private static DocxStaticPageFrame? ReadStaticPageFrame(XElement paragraph, CancellationToken token)
     {
         XNamespace w = WordprocessingNamespace;
@@ -245,7 +255,7 @@ internal sealed partial class DocxReader
         if (!header && paragraph.Parent?.Name != w + "ftr") return null;
         var properties = paragraph.Element(w + "pPr");
         if (properties?.Element(w + "framePr") is not { } frame ||
-            properties.Element(w + "pBdr") is not null || properties.Element(w + "pPrChange") is not null ||
+            BlocksLegacyFrameForParagraphBorder(properties) || properties.Element(w + "pPrChange") is not null ||
             frame.HasElements || frame.Value.Length != 0 ||
             frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
                 (attribute.Name.Namespace != w || attribute.Name.LocalName is not

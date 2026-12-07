@@ -3098,6 +3098,16 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.True(Math.Abs(first.Y - second.Y - (FindLabel(ordinary, "FrameRowFirst").Y -
                 FindLabel(ordinary, "FrameRowSecond").Y)) < .002d, "A table's measured cell-line pitch survives projection.");
 
+            const string suppressedBorder = """<w:pBdr><w:bottom w:val="nil"/></w:pBdr>""";
+            TestAssert.Equal(framed.Single().Content,
+                Render(Table(frame, inheritedHorizontalFrame, suppressedBorder)).Single().Content);
+            foreach (string value in new[] { "single", "futureBorder" })
+            {
+                string border = $"""<w:pBdr><w:bottom w:val="{value}" w:sz="8" w:color="000000"/></w:pBdr>""";
+                TestAssert.Equal(Render(Table(null, null, border)).Single().Content,
+                    Render(Table(frame, inheritedHorizontalFrame, border)).Single().Content);
+            }
+
             string disagreement = inheritedHorizontalFrame.Replace("w:y=\"1040\"", "w:y=\"1060\"", StringComparison.Ordinal);
             TestAssert.Equal(ordinary.Single().Content, Render(Table(frame, disagreement)).Single().Content);
             TestAssert.Equal(ordinary.Single().Content, Render(Table(frame, null)).Single().Content);
@@ -3108,13 +3118,13 @@ internal static class DocxGlyphlessAnchorTests
                 15840, resolver, mode, geometry);
         }
 
-        static string Table(string? first, string? second) => $"""
+        static string Table(string? first, string? second, string secondBorder = "") => $"""
             <w:tbl>
               <w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="fixed"/></w:tblPr>
               <w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid>
               <w:tr><w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/></w:tcPr>
                 {Paragraph("FrameRowFirst", first ?? string.Empty)}
-                {Paragraph("FrameRowSecond", second ?? string.Empty)}
+                {Paragraph("FrameRowSecond", second + secondBorder)}
               </w:tc></w:tr>
             </w:tbl>
             """;
