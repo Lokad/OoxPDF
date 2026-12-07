@@ -2523,6 +2523,7 @@ internal sealed partial class DocxLayoutEngine
                 bool admitBoundary = false;
                 bool confirmContinuousForWarning = false;
                 bool advanceSectionColumn = false;
+                bool matchingContinuousStoryFrame = false;
                 DocxBodyColumnBand? incomingColumnBand = null;
                 DocxBalancedColumnPlan? incomingBalance = null;
                 int? incomingStreamEnd = null;
@@ -2601,21 +2602,21 @@ internal sealed partial class DocxLayoutEngine
                                 document.BodyElements[elementIndex + 1] is not DocxPageBreakElement { SourceKind: DocxBreakSourceKind.PageBreakBefore } &&
                                 nextGeometry.PageSettings.PageNumberStart is null &&
                                 HasMatchingStaticDistances(page.PageSettings, nextGeometry.PageSettings);
-                            bool matchingStaticBodyFrames = !withoutStaticStories && !hasNormalNotes &&
+                            matchingContinuousStoryFrame = !withoutStaticStories && !hasNormalNotes &&
                                 page.PageSettings.PageNumberFormat == nextGeometry.PageSettings.PageNumberFormat &&
                                 HasMatchingSectionBodyFrames(page, nextGeometry, document);
                             if (nextGeometry.ColumnFrames.Count == 1)
                             {
                                 admitBoundary = supportsContinuousBoundary &&
                                     (withoutStaticStories ? HasMatchingSectionPageBox(page, nextGeometry) :
-                                        matchingStaticBodyFrames &&
+                                        matchingContinuousStoryFrame &&
                                         (retainsOpenPageStories || nextGeometry.PageSettings.TitlePage != true &&
                                             HasMatchingStaticFrames(page.PageSettings, nextGeometry.PageSettings,
                                                 CurrentPageNumber(), pageSectionFirstPageNumber)));
                                 // The section that opened this page still owns its
                                 // static stories. Future pages use the incoming ones.
                                 admitBoundary = admitBoundary ||
-                                    matchingStaticBodyFrames &&
+                                    matchingContinuousStoryFrame &&
                                     HasMatchingStaticDistance(page.PageSettings.HeaderDistancePoints,
                                         nextGeometry.PageSettings.HeaderDistancePoints) &&
                                     document.BodyElements[elementIndex + 1] is not DocxPageBreakElement &&
@@ -2698,7 +2699,11 @@ internal sealed partial class DocxLayoutEngine
                     // Bind the displayed restart after the physical filler decision.
                     bool incomingParityStart = following is not null &&
                         boundaryType is DocxSectionBreakType.OddPage or DocxSectionBreakType.EvenPage;
-                    ApplySectionAfterBreak(section, ordinaryPageStart || incomingParityStart || columnStartsNewPage);
+                    // A continuous boundary can still give a new physical sheet to
+                    // the incoming title story. Bind its displayed restart there.
+                    bool continuousTitleStart = finishedOutgoingPage && matchingContinuousStoryFrame &&
+                        section.PageSettings is { TitlePage: true, PageNumberStart: not null };
+                    ApplySectionAfterBreak(section, ordinaryPageStart || incomingParityStart || columnStartsNewPage || continuousTitleStart);
                     if (ordinaryPageStart && !HasPageContent() && paragraphSpacingScale == 1d && useSourceSectionStarts &&
                         !hasNormalNotes && !document.Settings.NoColumnBalance && textMeasurer is not null &&
                         page.ColumnFrames is [var first, var second] && first.Width == second.Width &&

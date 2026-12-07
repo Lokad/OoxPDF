@@ -883,31 +883,10 @@ internal static class DocxSectionNavigationTests
                 AddFooter(parts, incoming, "first", "CONTINUOUS FIRST ", appendPage: true, lockSectionCount: false);
 
                 for (int line = 1; line <= outgoingLineCount; line++)
-                    paragraphs[0].AddBeforeSelf(ExactParagraph($"OUTGOING {line:00}"));
-                paragraphs[0].ReplaceWith(new XElement(W + "p", new XElement(W + "pPr", Spacing(), new XElement(outgoing))));
-                XElement picture = XElement.Parse($"""
-                    <w:p xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{OoxNamespaces.WordprocessingDrawingNamespace}"
-                         xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
-                         xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
-                      {TestFixtures.DocxInlinePngRun}
-                    </w:p>
-                    """);
-                var extent = picture.Descendants(OoxNamespaces.WordprocessingDrawingNamespace + "extent").Single();
-                extent.SetAttributeValue("cx", 100 * 12700);
-                extent.SetAttributeValue("cy", 100 * 12700);
-                paragraphs[1].ReplaceWith(picture, ExactParagraph("AFTER PICTURE"),
-                    ExactParagraph("INCOMING CONTINUATION", pageBreak: true));
-
-                var relationships = XDocument.Parse(Encoding.UTF8.GetString(parts["word/_rels/document.xml.rels"]));
-                relationships.Root!.Add(new XElement(relationships.Root.Name.Namespace + "Relationship",
-                    new XAttribute("Id", "rIdImage1"), new XAttribute("Target", "media/section-picture.png"),
-                    new XAttribute("Type", R.NamespaceName + "/image")));
-                parts["word/_rels/document.xml.rels"] = Encoding.UTF8.GetBytes(relationships.ToString());
-                var types = XDocument.Parse(Encoding.UTF8.GetString(parts["[Content_Types].xml"]));
-                types.Root!.Add(new XElement(types.Root.Name.Namespace + "Override",
-                    new XAttribute("PartName", "/word/media/section-picture.png"), new XAttribute("ContentType", "image/png")));
-                parts["[Content_Types].xml"] = Encoding.UTF8.GetBytes(types.ToString());
-                parts["word/media/section-picture.png"] = TestFixtures.CreateTinyStoredRgbPng();
+                    paragraphs[0].AddBeforeSelf(SectionRestartParagraph($"OUTGOING {line:00}"));
+                paragraphs[0].ReplaceWith(new XElement(W + "p", new XElement(W + "pPr", SectionRestartSpacing(), new XElement(outgoing))));
+                paragraphs[1].ReplaceWith(new XElement(W + "p", CreateSectionRestartPicture(parts, 100)), SectionRestartParagraph("AFTER PICTURE"),
+                    SectionRestartParagraph("INCOMING CONTINUATION", pageBreak: true));
             }, path =>
             {
                 var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
@@ -931,14 +910,132 @@ internal static class DocxSectionNavigationTests
                 TestAssert.DoesNotContain("CONTINUOUS FIRST", Text(pages[^1]));
             });
         }
+    }
 
-        static XElement Spacing() => new(W + "spacing",
-            new XAttribute(W + "before", 0), new XAttribute(W + "after", 0),
-            new XAttribute(W + "line", 240), new XAttribute(W + "lineRule", "exact"));
+    public static void DocxContinuousSectionRestartsWhenItsFirstSquareAnchorOwnsAFreshPage()
+    {
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        string fixture = TestFixtures.PublicCasePath("TableGridOrigins/Containers/floating-table-ordered.docx");
+        using var archive = ZipFile.OpenRead(fixture);
+        using var xmlStream = archive.GetEntry("word/document.xml")!.Open();
+        XElement sourceRun = XDocument.Load(xmlStream).Descendants(wp + "anchor").Single().Ancestors(W + "r").First();
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in Modes)
+        foreach (bool textBox in new[] { false, true })
+        WithMutation("two-title", (parts, xml) =>
+        {
+            XElement body = xml.Root!.Element(W + "body")!;
+            XElement[] paragraphs = body.Elements(W + "p").ToArray();
+            XElement outgoing = paragraphs[0].Element(W + "pPr")!.Element(W + "sectPr")!;
+            XElement incoming = body.Element(W + "sectPr")!;
+            foreach (XElement section in new[] { outgoing, incoming })
+            {
+                section.Element(W + "pgSz")!.ReplaceAttributes(new XAttribute(W + "w", 11906), new XAttribute(W + "h", 16838));
+                section.Element(W + "pgMar")!.ReplaceAttributes(new XAttribute(W + "top", 1417),
+                    new XAttribute(W + "bottom", 1134), new XAttribute(W + "left", 1417), new XAttribute(W + "right", 1417),
+                    new XAttribute(W + "header", 708), new XAttribute(W + "footer", 708));
+            }
+            outgoing.Element(W + "type")!.Remove();
+            incoming.Element(W + "type")!.SetAttributeValue(W + "val", "continuous");
+            incoming.Element(W + "pgMar")!.AddAfterSelf(new XElement(W + "pgNumType", new XAttribute(W + "start", 1)));
+            AddFooter(parts, incoming, "default", "CONTINUOUS DEFAULT ", appendPage: true, lockSectionCount: false);
+            AddFooter(parts, incoming, "first", "CONTINUOUS FIRST ", appendPage: true, lockSectionCount: false);
 
-        static XElement ExactParagraph(string text, bool pageBreak = false) => new(W + "p",
-            new XElement(W + "pPr", pageBreak ? new XElement(W + "pageBreakBefore") : null, Spacing()),
-            new XElement(W + "r", new XElement(W + "t", text)));
+            var run = new XElement(sourceRun);
+            var anchor = run.Descendants(wp + "anchor").Single();
+            var horizontal = anchor.Element(wp + "positionH")!;
+            horizontal.SetAttributeValue("relativeFrom", "column");
+            horizontal.Element(wp + "posOffset")!.SetValue(3600000);
+            anchor.Element(wp + "wrapNone")!.ReplaceWith(new XElement(wp + "wrapSquare", new XAttribute("wrapText", "bothSides")));
+            var extent = anchor.Element(wp + "extent")!;
+            extent.SetAttributeValue("cx", 30 * 12700);
+            extent.SetAttributeValue("cy", 30 * 12700);
+            if (textBox)
+            {
+                var shapeExtent = anchor.Descendants(a + "ext").Single();
+                shapeExtent.ReplaceAttributes(extent.Attributes());
+                anchor.Descendants(W + "txbxContent").Single().ReplaceNodes(SectionRestartParagraph("BOX"));
+            }
+            else
+            {
+                anchor.Element(a + "graphic")!.ReplaceWith(CreateSectionRestartPicture(parts, 30).Descendants(a + "graphic").Single());
+            }
+
+            for (int line = 1; line <= 55; line++)
+                paragraphs[0].AddBeforeSelf(SectionRestartParagraph($"OUTGOING {line:00}"));
+            paragraphs[0].ReplaceWith(new XElement(W + "p", new XElement(W + "pPr", SectionRestartSpacing(), new XElement(outgoing))));
+            var owner = new XElement(W + "p", new XElement(W + "pPr", new XElement(W + "keepLines"), SectionRestartSpacing()), run);
+            for (int line = 1; line <= 6; line++)
+            {
+                owner.Add(new XElement(W + "r", new XElement(W + "t", $"ANCHOR OWNER {line:00}.")),
+                    new XElement(W + "r", new XElement(W + "br")));
+            }
+            paragraphs[1].ReplaceWith(owner, SectionRestartParagraph("AFTER ANCHOR"),
+                SectionRestartParagraph("INCOMING CONTINUATION", pageBreak: true));
+        }, path =>
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var pages = Render(path, mode, new DocxRenderer(fonts, mode, geometry));
+            TestAssert.Equal(3, pages.Length);
+            string first = Text(pages[0]), second = Text(pages[1]), third = Text(pages[2]);
+            TestAssert.Contains("FIRST SECTION DEFAULT", first);
+            TestAssert.Contains("OUTGOING 55", first);
+            TestAssert.DoesNotContain("ANCHOR OWNER", first);
+            TestAssert.DoesNotContain("ANCHOR OWNER", third);
+            TestAssert.DoesNotContain("CONTINUOUS FIRST", first);
+            TestAssert.DoesNotContain("CONTINUOUS FIRST", third);
+            TestAssert.DoesNotContain("CONTINUOUS DEFAULT", first);
+            TestAssert.DoesNotContain("CONTINUOUS DEFAULT", second);
+            for (int line = 1; line <= 6; line++)
+                TestAssert.Contains($"ANCHOR OWNER {line:00}.", second);
+            TestAssert.Contains("AFTER ANCHOR", second);
+            TestAssert.Contains("INCOMING CONTINUATION", third);
+            if (textBox)
+                DocxInlineCompositionTests.AssertSourceLabelsPaint(pages[1], mode, ["BOX"], "fresh-page section textbox");
+            else
+            {
+                var image = pages[1].Images.Single();
+                TestAssert.Contains("/" + image.ResourceName + " Do", pages[1].Content);
+                TestAssert.Equal(1, pages.Sum(item => item.Images.Count));
+            }
+            TestAssert.Contains("CONTINUOUS FIRST 1 OF 2", second);
+            TestAssert.Contains("CONTINUOUS DEFAULT 2 OF 2", third);
+        });
+    }
+
+    private static XElement SectionRestartSpacing() => new(W + "spacing",
+        new XAttribute(W + "before", 0), new XAttribute(W + "after", 0),
+        new XAttribute(W + "line", 240), new XAttribute(W + "lineRule", "exact"));
+
+    private static XElement SectionRestartParagraph(string text, bool pageBreak = false) => new(W + "p",
+        new XElement(W + "pPr", pageBreak ? new XElement(W + "pageBreakBefore") : null, SectionRestartSpacing()),
+        new XElement(W + "r", new XElement(W + "t", text)));
+
+    private static XElement CreateSectionRestartPicture(Dictionary<string, byte[]> parts, int sizePoints)
+    {
+        XElement container = XElement.Parse($"""
+            <w:p xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{OoxNamespaces.WordprocessingDrawingNamespace}"
+                 xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                 xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+              {TestFixtures.DocxInlinePngRun}
+            </w:p>
+            """);
+        var extent = container.Descendants(OoxNamespaces.WordprocessingDrawingNamespace + "extent").Single();
+        extent.SetAttributeValue("cx", sizePoints * 12700);
+        extent.SetAttributeValue("cy", sizePoints * 12700);
+        var relationships = XDocument.Parse(Encoding.UTF8.GetString(parts["word/_rels/document.xml.rels"]));
+        relationships.Root!.Add(new XElement(relationships.Root.Name.Namespace + "Relationship",
+            new XAttribute("Id", "rIdImage1"), new XAttribute("Target", "media/section-picture.png"),
+            new XAttribute("Type", R.NamespaceName + "/image")));
+        parts["word/_rels/document.xml.rels"] = Encoding.UTF8.GetBytes(relationships.ToString());
+        var types = XDocument.Parse(Encoding.UTF8.GetString(parts["[Content_Types].xml"]));
+        types.Root!.Add(new XElement(types.Root.Name.Namespace + "Override",
+            new XAttribute("PartName", "/word/media/section-picture.png"), new XAttribute("ContentType", "image/png")));
+        parts["[Content_Types].xml"] = Encoding.UTF8.GetBytes(types.ToString());
+        parts["word/media/section-picture.png"] = TestFixtures.CreateTinyStoredRgbPng();
+        return container.Element(W + "r")!;
     }
 
     public static void DocxDuplicateBookmarkUsesAuthoredOrderAndKeepsFirstRepeatedPlacement()
