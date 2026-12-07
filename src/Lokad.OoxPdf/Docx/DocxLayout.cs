@@ -3506,13 +3506,14 @@ internal sealed partial class DocxLayoutEngine
                     double firstLeading = firstLine ? ResolveListLabelFirstLineExtraLeading(paragraph, paragraphFontSize, textMeasurer) : 0d;
                     bool reserveTail = canResumeText && lineIndex > 0 &&
                         DocxParagraphFragmentPolicy.HasOneLineTail(paragraph, lines.Length, lineIndex + 1);
-                    double admissionAdvance = lineAdvance;
+                    double tailAdvance = 0d;
                     if (reserveTail)
                     {
                         double nextHeight = ResolveWrappedBodyLineProfile(paragraph, lineHeightProfile, paragraphFontSize,
                             lines[lineIndex + 1], textMeasurer, useLineMetrics).Profile.LineHeight;
-                        admissionAdvance += scalesExactBodyAdvance ? lineHeight : nextHeight;
+                        tailAdvance = scalesExactBodyAdvance ? lineHeight : nextHeight;
                     }
+                    double admissionAdvance = lineAdvance + tailAdvance;
                     double admissionAfter = lineIndex == lines.Length - 1 || reserveTail ? spacingProfile.ParagraphAfterSpacing : 0d;
                     bool ownWrapLine = lineIndex == 0 && lines.Length == 1 && canResumeText &&
                         paragraph is { ListLabel: null, InlineReferences.Count: 0, FieldReferences.Count: 0 } &&
@@ -3527,8 +3528,25 @@ internal sealed partial class DocxLayoutEngine
                             DrawableAdvance(line) + textStartOffset + rightInset, canRehomeRectangle);
                         sideBands = ResolveBodyWrapBands()?.Side;
                     }
-                    double candidateTop = ResolveBodyWrapCursor(Math.Min(cursorY - firstLeading, sideRetryTop),
-                        extraAbove + extraBelow + admissionAdvance);
+                    // A vertical wrap gap can separate lines on the same page.
+                    // Reserve the widow tail for physical admission, and let each
+                    // line clear the band using its own measured slot.
+                    var widowWrapBands = reserveTail ? ResolveBodyWrapBands()?.Vertical : null;
+                    double occupiedLineHeight = extraAbove + extraBelow + lineAdvance;
+                    double admissionHeight = extraAbove + extraBelow + admissionAdvance;
+                    double wrapStart = Math.Min(cursorY - firstLeading, sideRetryTop);
+                    double candidateTop = ResolveBodyWrapCursor(wrapStart,
+                        widowWrapBands is null ? admissionHeight : occupiedLineHeight);
+                    double? tailWrapTop = widowWrapBands is null ? null : DocxVerticalWrapBand.ResolveCursor(
+                        widowWrapBands, candidateTop - occupiedLineHeight, tailAdvance, cancellationToken);
+                    if (tailWrapTop is double tailTop && sideBands?.Any(band =>
+                        band.AppliesToLine(candidateTop, Math.Max(sideSlotHeight, occupiedLineHeight), elementIndex) ||
+                        band.AppliesToLine(tailTop, tailAdvance, elementIndex)) == true)
+                    {
+                        // Horizontal rewrap can change the projected tail slot.
+                        candidateTop = ResolveBodyWrapCursor(wrapStart, admissionHeight);
+                        tailWrapTop = null;
+                    }
                     if (sideBands is not null)
                     {
                         // Remeasuring a mixed-metric line can grow its slot. Keep
@@ -3573,7 +3591,6 @@ internal sealed partial class DocxLayoutEngine
                         RegisterInFlightFootnotesForSourceBlock(elementIndex, line.RowSpans);
                     cursorY = candidateTop;
                     double frameBottom = CurrentParagraphFrameBottom(admissionAfter);
-                    double admissionHeight = extraAbove + extraBelow + admissionAdvance;
                     bool lastLine = lineIndex == lines.Length - 1;
                     double sourceMinimumLeading = scalesMinimumBodyAdvance && lineHeightProfile.SingleLineHeight is { } naturalHeight
                         ? Math.Max(0d, baselineLineHeight - naturalHeight) / paragraphSpacingScale : 0d;
@@ -3593,8 +3610,9 @@ internal sealed partial class DocxLayoutEngine
                             spacingProfile = withTableMark;
                         }
                     }
-                    if ((!FitsLineAdvance(admissionHeight, cursorY - frameBottom) &&
-                         (HasCurrentColumnContent() || continuousColumnBand is not null || CanDrainFootnoteReserve()) &&
+                    bool fitsFrame = FitsLineAdvance(admissionHeight, cursorY - frameBottom) &&
+                        (tailWrapTop is not double projectedTail || FitsLineAdvance(tailAdvance, projectedTail - frameBottom));
+                    if ((!fitsFrame && (HasCurrentColumnContent() || continuousColumnBand is not null || CanDrainFootnoteReserve()) &&
                          !CanFitWithoutTrailingAutoLeading()) ||
                         (reserveTail && ShouldMoveTerminalPictureTail()))
                     {

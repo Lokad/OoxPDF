@@ -1082,6 +1082,91 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxVerticalWrapSeparatesSamePageWidowLines()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement opening = document.Descendants(w + "p").Single();
+        XElement anchor = opening.Descendants(wp + "anchor").Single();
+        foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
+        anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 270 * 12700), new XAttribute("cy", 35 * 12700));
+        Position("positionH", 36);
+        Position("positionV", 85);
+        anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapTopAndBottom"));
+        foreach (string edge in new[] { "top", "right", "bottom", "left" })
+            document.Descendants(w + "pgMar").Single().SetAttributeValue(w + edge, 720);
+        opening.AddFirst(Spacing());
+        opening.Add(new XElement(w + "r", new XElement(w + "t", "ANCHOR")));
+        var widow = new XElement(w + "widowControl");
+        var prose = new XElement(w + "p", Spacing(widow),
+            new XElement(w + "r", new XElement(w + "t", "FIRST"), new XElement(w + "br"),
+                new XElement(w + "t", "SECOND"), new XElement(w + "br"),
+                new XElement(w + "t", "PENULTIMATE"), new XElement(w + "br"), new XElement(w + "t", "LAST")));
+        opening.AddAfterSelf(prose);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage samePage = Paint(240, widowControl: true, mode, geometry).Single();
+            PdfPage samePageOff = Paint(240, widowControl: false, mode, geometry).Single();
+            TestAssert.Equal(samePageOff.Content, samePage.Content);
+            var frame = PaintedFrame(samePage);
+            var lines = ReadLines(samePage);
+            TestAssert.True(lines.Keys.SequenceEqual(new[] { "ANCHOR", "FIRST", "SECOND", "PENULTIMATE", "LAST" }),
+                "All four source lines must paint in order on the same page.");
+            TestAssert.True(lines["PENULTIMATE"] > frame[3] + frame[1] && lines["LAST"] < frame[3],
+                "The band moves only the intersecting last line when both lines fit on this page.");
+
+            PdfPage[] shortPage = Paint(164, widowControl: true, mode, geometry);
+            TestAssert.Equal(2, shortPage.Length);
+            TestAssert.True(ReadLines(shortPage[0]).Keys.SequenceEqual(new[] { "ANCHOR", "FIRST", "SECOND" }) &&
+                ReadLines(shortPage[1]).Keys.SequenceEqual(new[] { "PENULTIMATE", "LAST" }),
+                "A last line rejected below the band must still carry its widow partner to the next physical page.");
+            TestAssert.Equal(1, shortPage[0].Images.Count);
+            TestAssert.Equal(0, shortPage[1].Images.Count);
+
+            var side = new XElement(anchor);
+            side.Element(wp + "wrapTopAndBottom")!.ReplaceWith(new XElement(wp + "wrapSquare", new XAttribute("wrapText", "left")));
+            side.Element(wp + "positionH")!.Element(wp + "posOffset")!.Value = "4445000";
+            side.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 100 * 12700), new XAttribute("cy", 4 * 12700));
+            side.Element(wp + "positionV")!.Element(wp + "posOffset")!.Value = "508000";
+            var sideRun = new XElement(w + "r", new XElement(w + "drawing", side));
+            opening.Element(w + "r")!.AddAfterSelf(sideRun);
+            PdfPage disjoint = Paint(240, widowControl: true, mode, geometry).Single();
+            TestAssert.Equal(lines["PENULTIMATE"], ReadLines(disjoint)["PENULTIMATE"]);
+            TestAssert.Equal(lines["LAST"], ReadLines(disjoint)["LAST"]);
+            side.Element(wp + "positionV")!.Element(wp + "posOffset")!.Value = "990600";
+            PdfPage intersects = Paint(240, widowControl: true, mode, geometry).Single();
+            TestAssert.True(ReadLines(intersects)["PENULTIMATE"] < frame[3],
+                "An intersecting side interval preserves conservative two-line clearance.");
+            sideRun.Remove();
+        }
+
+        XElement Spacing(params XElement[] properties) => new(w + "pPr", properties,
+            new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),
+                new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", "exact")));
+
+        void Position(string axis, int points)
+        {
+            XElement position = anchor.Element(wp + axis)!;
+            position.SetAttributeValue("relativeFrom", "page");
+            position.ReplaceNodes(new XElement(wp + "posOffset", points * 12700));
+        }
+
+        PdfPage[] Paint(int height, bool widowControl, OoxPdfDocxMarkupMode mode, OoxPdfDocxMarkupGeometryMode geometry)
+        {
+            document.Descendants(w + "pgSz").Single().SetAttributeValue(w + "h", height * 20);
+            widow.SetAttributeValue(w + "val", widowControl ? 1 : 0);
+            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+            return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry);
+        }
+
+        static Dictionary<string, double> ReadLines(PdfPage page) =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                .Where(show => !string.IsNullOrWhiteSpace(show.Text)).ToDictionary(show => show.Text, show => show.Y);
+    }
+
     public static void DocxParagraphTopBottomPictureClearsItsOwnLabel()
     {
         var parts = ReadParts(CreateDocument());
