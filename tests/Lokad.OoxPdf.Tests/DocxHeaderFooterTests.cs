@@ -1318,7 +1318,20 @@ internal static partial class DocxHeaderFooterTests
 
         TestAssert.Equal(ordinary.Content, Render(5400, "notBeside").Content);
         TestAssert.Equal(ordinary.Content, Render(5160, "notBeside", fixedBottom: true).Content);
-        TestAssert.Equal(ordinary.Content, Render(4800, "around").Content);
+        var aboveBodyEdge = Render(4800, "none");
+        foreach (string wrap in new[] { "around", "notBeside" })
+        {
+            var clearBody = Render(4800, wrap);
+            foreach (var (label, control) in new[] { (frameLabel, aboveBodyEdge), (footerLabel, ordinary), (bodyLabel, ordinary) })
+                TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(control, label)
+                    .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(clearBody, label)),
+                    "A measured frame above the footer edge paints at its authored spot with no change to other labels.");
+        }
+
+        var occupiedBody = RenderPages(4800, "around", 2400, 1700, fixedBottom: false, bodyLineCount: 18);
+        TestAssert.Equal(1, occupiedBody.Length);
+        TestAssert.Equal(RenderPages(0, null, 2400, 1700, fixedBottom: false, bodyLineCount: 18).Single().Content,
+            occupiedBody.Single().Content);
         TestAssert.Equal(ordinary.Content, Render(5480, "tight").Content);
         TestAssert.Equal(ordinary.Content, Render(5900, "none").Content);
 

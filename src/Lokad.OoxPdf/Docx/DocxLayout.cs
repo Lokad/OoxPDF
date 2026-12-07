@@ -4772,7 +4772,7 @@ internal sealed partial class DocxLayoutEngine
         cancellationToken.ThrowIfCancellationRequested();
         var staticContent = AddStaticContent(pagesWithRelatedStories, knownPageCount ?? pagesWithRelatedStories.Length,
             textMeasurer, defaultTabStopPoints, paragraphSpacingScale, unscaledTextMeasurer, cancellationToken, mathEquations,
-            placedPositionedStories);
+            placedPositionedStories, allowClearBodyFooterFramePaint: document.FloatingDrawings.Count == 0);
         DocxLayoutPage[] pagesWithStaticText = staticContent.Pages.ToArray();
         IReadOnlyDictionary<int, double> footerContentTopByPage = staticContent.FooterContentTopByPage;
         var floatingDrawings = CreateFloatingDrawingLayouts(document, pagesWithStaticText, textMeasurer, defaultTabStopPoints,

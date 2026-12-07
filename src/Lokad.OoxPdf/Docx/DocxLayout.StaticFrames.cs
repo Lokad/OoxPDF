@@ -505,7 +505,8 @@ internal sealed partial class DocxLayoutEngine
         IDocxLineMetricsProvider? unscaledLineMetrics, CancellationToken token,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
         IDocxTextMeasurer? unscaledTextMeasurer,
-        IReadOnlyDictionary<int, (DocxTableLayoutFrame Frame, double Top)>? positionedTables = null)
+        IReadOnlyDictionary<int, (DocxTableLayoutFrame Frame, double Top)>? positionedTables = null,
+        bool allowClearBodyFooterFramePaint = false)
     {
         bool canMap = staticMetrics is not null && scale is > 0d and < 1d && double.IsFinite(width / scale) &&
             unscaledTextMeasurer is IDocxStaticTextMetricsProvider &&
@@ -560,7 +561,7 @@ internal sealed partial class DocxLayoutEngine
                     measureWrap || picture?.WrapKind == DocxFloatingWrapKind.Square,
                     unobstructedHeader, tabbedPicturePaperRight: scale == 1d && unobstructedHeader && x >= 0d ? page.Width : null,
                     unscaledStaticPage: scale == 1d && (!isHeader || detachHeaderFrame) ? page : null,
-                    positionedTables: positionedTables);
+                    positionedTables: positionedTables, allowClearBodyFooterFramePaint: allowClearBodyFooterFramePaint);
         }
 
         // Lay out one source block using the existing natural metrics. Mapping

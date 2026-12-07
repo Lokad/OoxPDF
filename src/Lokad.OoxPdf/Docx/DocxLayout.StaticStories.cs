@@ -217,7 +217,8 @@ internal sealed partial class DocxLayoutEngine
         IDocxTextMeasurer? unscaledTextMeasurer,
         CancellationToken cancellationToken,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
-        IReadOnlyDictionary<(int Page, bool Header), DocxStaticStoryLayoutResult>? positionedStories = null)
+        IReadOnlyDictionary<(int Page, bool Header), DocxStaticStoryLayoutResult>? positionedStories = null,
+        bool allowClearBodyFooterFramePaint = false)
     {
         var drawings = new List<DocxFloatingDrawingLayout>();
         var staticMetrics = textMeasurer as IDocxStaticTextMetricsProvider;
@@ -278,7 +279,10 @@ internal sealed partial class DocxLayoutEngine
                     defaultTabStopPoints,
                     paragraphSpacingScale,
                     unscaledLineMetrics,
-                    cancellationToken, mathEquations, unscaledTextMeasurer);
+                    cancellationToken, mathEquations, unscaledTextMeasurer,
+                    allowClearBodyFooterFramePaint: allowClearBodyFooterFramePaint && paragraphSpacingScale == 1d &&
+                    headerDrawings.Drawings.Count == 0 && footerDrawings.Drawings.Count == 0 &&
+                    !HasVisibleStaticContent(headerLayout) && page.PlacedRelatedStories.Count == 0);
             if (storyMeasurer is not null && paragraphSpacingScale == 1d)
             {
                 if (headerDrawings.Drawings.Count == 0)
@@ -386,7 +390,8 @@ internal sealed partial class DocxLayoutEngine
         bool measureStaticWrap = false, bool allowHeaderMarginTab = false, bool allowCenteredFooterTopBorder = true,
         double? tabbedPicturePaperRight = null, DocxLayoutPage? unscaledStaticPage = null,
         bool anchorFooterToBottom = true,
-        IReadOnlyDictionary<int, (DocxTableLayoutFrame Frame, double Top)>? positionedTables = null)
+        IReadOnlyDictionary<int, (DocxTableLayoutFrame Frame, double Top)>? positionedTables = null,
+        bool allowClearBodyFooterFramePaint = false)
     {
         if (!isHeader && unscaledStaticPage is { } measuredFooterPage && story.BodyElements is
             [DocxParagraphElement { Paragraph.StaticPageFrame: { WrapKind: not DocxFloatingWrapKind.None } frame } floating,
@@ -930,7 +935,74 @@ internal sealed partial class DocxLayoutEngine
                 TableRows = positionedRows is null ? result.TableRows : [.. result.TableRows, .. positionedRows]
             };
         }
+        // A final physical page can prove a separated footer frame clears its actual body.
+        // Keep the fallback's measured reserve and ordinary footer line.
+        if (allowClearBodyFooterFramePaint && unscaledStaticPage is { HasFixedBottomMargin: false } finalPage &&
+            story.BodyElements is
+            [DocxParagraphElement { Paragraph.StaticPageFrame: { WrapKind: DocxFloatingWrapKind.Square or DocxFloatingWrapKind.TopAndBottom } wrappedFooterFrame } frameOwner,
+             DocxParagraphElement { Paragraph.StaticPageFrame: null }] &&
+            finalPage.Height - wrappedFooterFrame.PageOffsetY > finalPage.MarginBottom &&
+            result is { TextLines: [var frameLine, var ordinaryLine], TableRows.Count: 0,
+                InlineImages.Count: 0, InlineTextBoxes.Count: 0, DrawingAnchors: null } &&
+            frameLine.SourceParagraphIndex == 0 && ordinaryLine.SourceParagraphIndex == 1 &&
+            MeasureStaticPageFrame(finalPage, wrappedFooterFrame, frameOwner) is { } positionedFooterFrame &&
+            TryGetPlainLineBounds(positionedFooterFrame.Line, out double frameBottom, out double frameTop) &&
+            frameBottom >= 0d && frameTop <= finalPage.Height &&
+            TryGetPlainLineBounds(ordinaryLine, out _, out double ordinaryTop) &&
+            Math.Min(frameBottom, positionedFooterFrame.Viewport.Y) >= ordinaryTop &&
+            PlacedBodyClearsFooterFrame(finalPage, Math.Max(frameTop, positionedFooterFrame.Viewport.Y + positionedFooterFrame.Viewport.Height)))
+        {
+            result = result with
+            {
+                BodyFooterContentTop = ResolveStaticFooterContentTop(result, unscaledLineMetrics),
+                TextLines = [positionedFooterFrame.Line with { SourceParagraphIndex = 0 }, ordinaryLine]
+            };
+        }
         return result;
+
+        bool PlacedBodyClearsFooterFrame(DocxLayoutPage page, double frameTop)
+        {
+            foreach (var item in page.Items)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (item is not DocxTextLineLayout line || !TryGetPlainLineBounds(line, out double bottom, out _) ||
+                    bottom <= frameTop)
+                    return false;
+            }
+            return true;
+        }
+
+        bool TryGetPlainLineBounds(DocxTextLineLayout line, out double bottom, out double top)
+        {
+            bottom = top = 0d;
+            if (line is not { SourceParagraph: { } source, Segments.Count: > 0, ParagraphShadingFrame: null,
+                    ParagraphTopBorderFrame: null, ParagraphBottomBorderFrame: null, ParagraphBoxBorderFrame: null } ||
+                !DocxPlainBodyFrame.HasPlainTextContent(source) ||
+                textMeasurer is not DocxFontPlanTextMeasurer fontPlan)
+                return false;
+            if (!DocxInlineLineGeometry.TryGetOccupiedBounds(line, out bottom, out top))
+            {
+                if (line is not { Story.Kind: DocxStoryKind.Footer, LineHeightSource: DocxLineHeightSource.ExactLineSpacing,
+                        LineHeight: > 0d and double height })
+                    return false;
+                double inset = ResolveDeclaredStaticBaselineOffset(line.LineHeightSource,
+                    GetParagraphFontSize(source), height, 0d);
+                bottom = line.BaselineY + inset - height;
+                top = line.BaselineY + inset;
+            }
+            foreach (var segment in line.Segments)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (segment is not { Role: DocxTextSegmentRole.Text, FallbackFace: null } ||
+                    !fontPlan.TryMeasurePlainTextInkVerticalBounds(new(segment.Text, segment.StyleRun,
+                        segment.SourceTextRunIndex, segment.SourceTextOffsetInRun), out double ascent, out double descent))
+                    return false;
+                double baseline = line.BaselineY + segment.BaselineOffsetY;
+                bottom = Math.Min(bottom, baseline - descent);
+                top = Math.Max(top, baseline + ascent);
+            }
+            return true;
+        }
 
         DocxStaticStoryLayoutResult? PlaceWrappedFooterPageFrame(DocxLayoutPage page, DocxStaticPageFrame frame,
             DocxParagraphElement floating, DocxParagraphElement ordinary)
