@@ -63,9 +63,10 @@ internal sealed class PptxTheme
     public static PptxTheme Parse(XDocument document, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var colors = ReadColors(document, cancellationToken);
+        XElement? schemes = ReadSchemeOwner(document);
+        var colors = ReadColors(schemes?.Element(DrawingNamespace + "clrScheme"), cancellationToken);
 
-        XElement? fontScheme = document.Descendants(DrawingNamespace + "fontScheme").FirstOrDefault();
+        XElement? fontScheme = schemes?.Element(DrawingNamespace + "fontScheme");
         string? majorLatin = (string?)fontScheme?
             .Element(DrawingNamespace + "majorFont")?
             .Element(DrawingNamespace + "latin")?
@@ -91,7 +92,7 @@ internal sealed class PptxTheme
             .Element(DrawingNamespace + "cs")?
             .Attribute("typeface");
 
-        XElement? formatScheme = document.Descendants(DrawingNamespace + "fmtScheme").FirstOrDefault();
+        XElement? formatScheme = schemes?.Element(DrawingNamespace + "fmtScheme");
         IReadOnlyList<XElement> fillStyles = formatScheme?
             .Element(DrawingNamespace + "fillStyleLst")?
             .Elements()
@@ -119,10 +120,21 @@ internal sealed class PptxTheme
             fillStyles, backgroundFillStyles, lineStyles, effectStyles, shapeTextAnchor);
     }
 
-    internal static IReadOnlyDictionary<string, RgbColor> ReadColors(XDocument document, CancellationToken cancellationToken)
+    private static XElement? ReadSchemeOwner(XDocument document)
+    {
+        // Extension payloads may contain additional schemes. Resolve only the
+        // schemes defined by the theme or override itself.
+        XElement? root = document.Root;
+        if (root?.Name == DrawingNamespace + "themeOverride") return root;
+        return root?.Name == DrawingNamespace + "theme" ? root.Element(DrawingNamespace + "themeElements") : null;
+    }
+
+    internal static IReadOnlyDictionary<string, RgbColor> ReadColors(XDocument document, CancellationToken cancellationToken) =>
+        ReadColors(ReadSchemeOwner(document)?.Element(DrawingNamespace + "clrScheme"), cancellationToken);
+
+    private static IReadOnlyDictionary<string, RgbColor> ReadColors(XElement? colorScheme, CancellationToken cancellationToken)
     {
         var colors = new Dictionary<string, RgbColor>(StringComparer.Ordinal);
-        XElement? colorScheme = document.Descendants(DrawingNamespace + "clrScheme").FirstOrDefault();
         foreach (XElement colorElement in colorScheme?.Elements() ?? [])
         {
             cancellationToken.ThrowIfCancellationRequested();

@@ -62,8 +62,21 @@ internal static class PptxMasterThemeTests
         var parts = Parts();
         for (int index = 1; index <= 2; index++)
         {
-            Edit(parts, $"ppt/theme/theme{index}.xml", xml => xml.Descendants(A + "minorFont").Single().Element(A + "latin")!
-                .SetAttributeValue("typeface", index == 1 ? "Arial" : "Courier New"));
+            Edit(parts, $"ppt/theme/theme{index}.xml", xml =>
+            {
+                XElement schemes = xml.Root!.Element(A + "themeElements")!;
+                XElement fonts = schemes.Element(A + "fontScheme")!;
+                fonts.Element(A + "minorFont")!.Element(A + "latin")!
+                    .SetAttributeValue("typeface", index == 1 ? "Arial" : "Courier New");
+                if (index == 2)
+                {
+                    var extensionFonts = new XElement(fonts);
+                    extensionFonts.Element(A + "minorFont")!.Element(A + "latin")!.SetAttributeValue("typeface", "Arial");
+                    schemes.Element(A + "clrScheme")!.Add(new XElement(A + "extLst",
+                        new XElement(A + "ext", new XAttribute("uri", "{D45CD705-7F3E-492B-9294-714542419647}"),
+                            new XElement(XName.Get("metadata", "urn:ooxpdf:theme-font-test"), extensionFonts))));
+                }
+            });
             Edit(parts, $"ppt/slideMasters/slideMaster{index}.xml", xml => xml.Root!.Element(P + "cSld")!.AddFirst(
                 new XElement(P + "bg", new XElement(P + "bgPr", new XElement(A + "solidFill", new XElement(A + "schemeClr", new XAttribute("val", "accent1")))))));
             Edit(parts, $"ppt/slides/slide{index}.xml", xml => xml.Descendants(A + "latin").Single().SetAttributeValue("typeface", "+mn-lt"));

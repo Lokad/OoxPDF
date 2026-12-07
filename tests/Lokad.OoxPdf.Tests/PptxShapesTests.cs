@@ -2874,7 +2874,8 @@ internal static partial class PptxShapesTests
         {
             Render(authored), Render(placeholder, placeholderColor: "2F80ED"), Render(mixedAlpha, authored),
             Render(placeholder, placeholderColor: "2F80ED", useBackgroundSlot: true),
-            Render(opaquePlaceholder, placeholderColor: "2F80ED", placeholderOpacity: 0)
+            Render(opaquePlaceholder, placeholderColor: "2F80ED", placeholderOpacity: 0),
+            Render(authored, withFormatMetadata: true)
         })
         {
             TestAssert.Equal(direct.Content, themed.Content);
@@ -2937,15 +2938,30 @@ internal static partial class PptxShapesTests
             "Chart shape properties retain their existing handling of an omitted shade.");
 
         PdfPage Render(XElement? indexed, XElement? local = null, string? placeholderColor = null,
-            List<OoxPdfDiagnostic>? diagnostics = null, bool useBackgroundSlot = false, int? placeholderOpacity = null)
+            List<OoxPdfDiagnostic>? diagnostics = null, bool useBackgroundSlot = false, int? placeholderOpacity = null,
+            bool withFormatMetadata = false)
         {
             var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
             if (indexed is not null)
             {
                 string list = useBackgroundSlot ? "bgFillStyleLst" : "fillStyleLst";
                 int slot = useBackgroundSlot ? 2 : 1;
-                PptxInheritanceFixture.Edit(parts, themePart, theme => theme.Descendants(a + list)
-                    .Single().Elements().ElementAt(slot).ReplaceWith(new XElement(indexed)));
+                PptxInheritanceFixture.Edit(parts, themePart, theme =>
+                {
+                    XElement elements = theme.Root!.Element(a + "themeElements")!;
+                    XElement format = elements.Element(a + "fmtScheme")!;
+                    format.Element(a + list)!.Elements().ElementAt(slot).ReplaceWith(new XElement(indexed));
+                    if (withFormatMetadata)
+                    {
+                        var copy = new XElement(format);
+                        copy.Element(a + list)!.Elements().ElementAt(slot).ReplaceWith(
+                            new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "FF00FF"))));
+                        XNamespace metadata = "urn:ooxpdf:qualification:inert";
+                        elements.Element(a + "clrScheme")!.Add(new XElement(a + "extLst",
+                            new XElement(a + "ext", new XAttribute("uri", "{D4687B71-4BB9-4944-8871-76FE096730AB}"),
+                                new XElement(metadata + "metadata", copy))));
+                    }
+                });
             }
             PptxInheritanceFixture.Edit(parts, slidePart, slide =>
             {
