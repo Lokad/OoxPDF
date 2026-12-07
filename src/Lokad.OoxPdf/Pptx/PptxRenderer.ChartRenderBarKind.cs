@@ -97,10 +97,16 @@ internal sealed partial class PptxRenderer
                 IReadOnlyList<IReadOnlyDictionary<int, ChartSeriesStroke>> pointStrokes = ReadSceneSeriesPointStrokes(barPlot);
                 bool categoryLegend = barSeriesVectors.Count == 1 && sceneChart.Plots.Sum(plot => plot.Series.Count) == 1 &&
                     (barOptions.VaryColors || barPlot.Series.FirstOrDefault()?.PointStyles.Any(point => point.HasShapeProperties) == true);
+                // Bottom legends follow the physical order of clustered horizontal bar lanes.
+                // Keep indexed entry overrides in the established display order until matched.
+                bool reverseSeriesLegend = horizontalBars && sceneChart.Plots.Count == 1 &&
+                    barOptions.Grouping == PptxSceneChartGrouping.Clustered && !barOptions.CategoryAxisReversed &&
+                    sceneChart.Legend is { PositionKind: PptxSceneChartLegendPosition.Bottom,
+                        DeletedEntryIndices: null, EntryTextPaints: null };
                 var legendEntries = new List<ChartLegendEntry>(categoryLegend
                     ? BuildBarCategoryLegendEntries(theme, colorMap, barPalette, barPlot, barSeriesVectors[0], barOptions, seriesFills, seriesStrokes, pointFills, pointStrokes, workbook, plotVisibleOnly)
                     : BuildFillLegendEntries(theme, colorMap, barPalette, barPlot, seriesFills, seriesStrokes,
-                        paletteOffset: 0, workbook: workbook));
+                        paletteOffset: 0, workbook: workbook, reverseOrder: reverseSeriesLegend));
                 int? barStyleId = sceneChart.SeriesStyleId;
                 int legendSeriesOffset = barSeriesCount;
                 // Collect every painted plot before measuring rows. A prepared

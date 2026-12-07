@@ -219,6 +219,51 @@ internal static partial class PptxLegendRowsTests
         }
     }
 
+    public static void PptxClusteredHorizontalBottomLegendsFollowBarLaneOrder()
+    {
+        const int width = 720;
+        const int count = 6;
+        string[] sourceOrder = Enumerable.Range(1, count).Select(i => "North West Region " + i).ToArray();
+        const string manualPlot = """
+            <c:layout><c:manualLayout><c:layoutTarget val="inner"/>
+              <c:xMode val="factor"/><c:yMode val="factor"/><c:wMode val="factor"/><c:hMode val="factor"/>
+              <c:x val="0.2"/><c:y val="0.1"/><c:w val="0.6"/><c:h val="0.7"/>
+            </c:manualLayout></c:layout>
+            """;
+
+        // The native horizontal plots retain all six entries in reversed display
+        // order. Their source-equivalent vertical plot retains source order.
+        foreach (var (overlay, layout, metadata) in new[]
+        {
+            (false, "", ""), (false, "", "<c:layout><c:manualLayout/></c:layout>"), (true, manualPlot, "")
+        })
+        {
+            PdfPage horizontal = Render(width, 18, count, overlay, kind: "bar",
+                legendMetadata: metadata, plotLayout: layout).Page;
+            CheckOrder(horizontal, sourceOrder.Reverse());
+        }
+
+        CheckOrder(Render(width, 18, count, overlay: true, kind: "column", plotLayout: manualPlot).Page, sourceOrder);
+        CheckOrder(Render(width, 18, count, overlay: false, kind: "bar", categoryAxisReversed: true).Page, sourceOrder);
+        CheckOrder(Render(width, 18, count, overlay: false, kind: "bar",
+            legendEntries: """<c:legendEntry><c:idx val="0"/><c:delete val="0"/></c:legendEntry>""").Page, sourceOrder.Reverse());
+
+        PdfPage deleted = Render(width, 18, count, overlay: false, kind: "bar",
+            legendEntries: """<c:legendEntry><c:idx val="0"/><c:delete val="1"/></c:legendEntry>""").Page;
+        TestAssert.True(ReadNames(deleted).SequenceEqual(sourceOrder.Skip(1)),
+            "An authored legend index retains its existing series slot when a caption is deleted.");
+
+        static IEnumerable<string> ReadNames(PdfPage page) => DocxCommentsTests.ReadEmbeddedGlyphTextShows(page)
+            .SelectMany(show => Regex.Matches(show.Text, @"North West Region \d+").Select(match => match.Value));
+
+        void CheckOrder(PdfPage page, IEnumerable<string> expected)
+        {
+            TestAssert.True(ReadNames(page).SequenceEqual(expected),
+                "Legend labels follow their chart's display order and all six captions paint.");
+            CheckCompleteNamesInFrame(page, width, count);
+        }
+    }
+
     public static void PptxEmptyLegendLayoutMetadataKeepsWrappedContent()
     {
         foreach (string kind in new[] { "line", "bar", "column" })
@@ -255,7 +300,7 @@ internal static partial class PptxLegendRowsTests
         return baselines.Count;
     }
 
-    private static (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(int width, double size, int count, bool overlay, string legendMetadata = "", string kind = "line", int height = 360, bool categoryLegend = false, string[]? categoryNames = null, string plotLayout = "", string legendPosition = "b", IFontResolver? resolver = null, string seriesOptions = "", string dataLabels = "", string? chartRelationships = null, int? firstSliceAngle = null)
+    private static (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(int width, double size, int count, bool overlay, string legendMetadata = "", string kind = "line", int height = 360, bool categoryLegend = false, string[]? categoryNames = null, string plotLayout = "", string legendPosition = "b", IFontResolver? resolver = null, string seriesOptions = "", string dataLabels = "", string? chartRelationships = null, int? firstSliceAngle = null, string legendEntries = "", bool categoryAxisReversed = false)
     {
         int fontHundredths = (int)Math.Round(size * 100d);
         string series = string.Concat(Enumerable.Range(1, count).Select(i => $$"""
@@ -276,8 +321,9 @@ internal static partial class PptxLegendRowsTests
         bool horizontal = kind == "bar";
         string plot = bar ? "barChart" : kind + "Chart";
         string rotation = firstSliceAngle is { } degrees ? $"<c:firstSliceAng val=\"{degrees}\"/>" : "";
+        string categoryScaling = categoryAxisReversed ? """<c:scaling><c:orientation val="maxMin"/></c:scaling>""" : "";
         string axes = polar ? "" : $$"""
-                <c:catAx><c:axId val="1"/><c:axPos val="{{(horizontal ? "l" : "b")}}"/><c:crossAx val="2"/>{{(categoryLegend ? "<c:tickLblPos val=\"none\"/>" : "")}}</c:catAx>
+                <c:catAx><c:axId val="1"/>{{categoryScaling}}<c:axPos val="{{(horizontal ? "l" : "b")}}"/><c:crossAx val="2"/>{{(categoryLegend ? "<c:tickLblPos val=\"none\"/>" : "")}}</c:catAx>
                 <c:valAx><c:axId val="2"/><c:scaling><c:min val="0"/><c:max val="5"/></c:scaling><c:axPos val="{{(horizontal ? "b" : "l")}}"/><c:crossAx val="1"/><c:majorGridlines/></c:valAx>
             """;
         string chart = $$"""
@@ -285,7 +331,7 @@ internal static partial class PptxLegendRowsTests
               <c:chart><c:autoTitleDeleted val="1"/><c:plotArea>{{plotLayout}}<c:{{plot}}>{{(bar ? "<c:barDir val=\"" + (horizontal ? "bar" : "col") + "\"/>" : "")}}{{(polar ? "" : "<c:grouping val=\"" + (bar ? "clustered" : "standard") + "\"/>")}}
                 <c:varyColors val="{{(categoryLegend ? 1 : 0)}}"/>{{series}}{{dataLabels}}{{(polar ? rotation : "<c:axId val=\"1\"/><c:axId val=\"2\"/>")}}</c:{{plot}}>
                 {{axes}}
-              </c:plotArea><c:legend>{{legendMetadata}}<c:legendPos val="{{legendPosition}}"/><c:overlay val="{{(overlay ? 1 : 0)}}"/>
+              </c:plotArea><c:legend>{{legendMetadata}}<c:legendPos val="{{legendPosition}}"/>{{legendEntries}}<c:overlay val="{{(overlay ? 1 : 0)}}"/>
                 <c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="{{fontHundredths}}"/></a:pPr></a:p></c:txPr>
               </c:legend></c:chart>
             </c:chartSpace>

@@ -96,10 +96,7 @@ internal sealed partial class PptxRenderer
             entries.Add(new ChartLegendEntry(names[i], fill, stroke, null, IsSeriesKey: true, LineHidden: false));
         }
 
-        // Stacked area legends list top-of-stack first (area-stacked Office reference
-        // shows Support/Service/Product against file order Product/Service/Support, while
-        // standard areas, stacked columns and stacked lines keep their own established
-        // orders; stacked-right-column would discriminate a position-driven rival).
+        // Reverse the completed entries so each series name keeps its own swatch.
         if (reverseOrder)
         {
             entries.Reverse();
