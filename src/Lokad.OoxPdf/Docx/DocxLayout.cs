@@ -2001,19 +2001,32 @@ internal sealed partial class DocxLayoutEngine
         {
             streamedEnd = null;
             if (document.Settings.NoColumnBalance || textMeasurer is null || ResolveBodyWrapBands() is not null ||
-                incoming.ColumnFrames is not [var left, var right] || left.Width != right.Width)
+                incoming.ColumnFrames is not [var left, var right] || left.Width != right.Width ||
+                FindContinuousColumnEnd(firstSourceBlockIndex) is not { } closing ||
+                !CanCloseBalancedColumnBand(closing.Following, keepsStaticStories: false))
                 return null;
 
-            // A following full-width section on this sheet closes the band.
+            double available = top - CurrentFrameBottom();
+            var plan = MeasureBalancedColumnPlan(document.BodyElements, firstSourceBlockIndex, closing.End, left.Width,
+                available, textMeasurer, defaultTabStopPoints, CurrentPageNumber(),
+                document.Settings.CompatibilityMode == 15, cancellationToken, closing.ExplicitBreak, out bool exceedsCapacity);
+            if (exceedsCapacity && closing.ExplicitBreak is null && !hasFloatingDrawings &&
+                document.Settings.MirrorMargins != true && CanStreamPlainColumnSections(firstSourceBlockIndex, closing.End))
+                streamedEnd = closing.End;
+            return plan;
+        }
+
+        (int End, DocxEffectiveSectionSettings Following, int? ExplicitBreak)? FindContinuousColumnEnd(int start)
+        {
             int? explicitBreakIndex = null;
-            for (int end = firstSourceBlockIndex; end < document.BodyElements.Count; end++)
+            for (int end = start; end < document.BodyElements.Count; end++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var block = document.BodyElements[end];
                 if (block is DocxParagraphElement) continue;
                 if (block is DocxManualBreakElement { SourceKind: DocxBreakSourceKind.RunBreak, Value: "column",
                     BreakCount: 1, BreakParagraph: null, OutgoingEmptyLine: not null, Revisions.Count: 0 } &&
-                    explicitBreakIndex is null && end > firstSourceBlockIndex &&
+                    explicitBreakIndex is null && end > start &&
                     end + 1 < document.BodyElements.Count && document.BodyElements[end + 1] is DocxParagraphElement)
                 {
                     explicitBreakIndex = end;
@@ -2022,23 +2035,19 @@ internal sealed partial class DocxLayoutEngine
                 if (block is not DocxSectionBreakElement { Revisions.Count: 0 } ||
                     ResolveFollowingSectionSettings(end) is not { SectionProperties.BreakTypeValue: "continuous" } following)
                     return null;
-                var next = ResolveSectionGeometry(document, following, reserveMarkupMargin,
-                    retuneReserveToPrintScale, reservePrintScale, pages.Count + 1);
-                if (next.ColumnFrames.Count != 1 || !HasMatchingSectionPageBox(page, next) ||
-                    HasStaticSectionContent(next.PageSettings) || next.PageSettings.PageNumberStart is not null ||
-                    page.PageSettings.PageNumberFormat != next.PageSettings.PageNumberFormat)
-                    return null;
-
-                double available = top - CurrentFrameBottom();
-                var plan = MeasureBalancedColumnPlan(document.BodyElements, firstSourceBlockIndex, end, left.Width,
-                    available, textMeasurer, defaultTabStopPoints, CurrentPageNumber(),
-                    document.Settings.CompatibilityMode == 15, cancellationToken, explicitBreakIndex, out bool exceedsCapacity);
-                if (exceedsCapacity && explicitBreakIndex is null && !hasFloatingDrawings &&
-                    document.Settings.MirrorMargins != true && CanStreamPlainColumnSections(firstSourceBlockIndex, end))
-                    streamedEnd = end;
-                return plan;
+                return (end, following, explicitBreakIndex);
             }
             return null;
+        }
+
+        bool CanCloseBalancedColumnBand(DocxEffectiveSectionSettings following, bool keepsStaticStories)
+        {
+            var next = ResolveSectionGeometry(document, following, reserveMarkupMargin,
+                retuneReserveToPrintScale, reservePrintScale, pages.Count + 1);
+            return next.ColumnFrames.Count == 1 && HasMatchingSectionPageBox(page, next) &&
+                next.PageSettings.PageNumberStart is null && page.PageSettings.PageNumberFormat == next.PageSettings.PageNumberFormat &&
+                (keepsStaticStories ? HasMatchingStaticFrames(page.PageSettings, next.PageSettings,
+                    CurrentPageNumber(), pageSectionFirstPageNumber) : !HasStaticSectionContent(next.PageSettings));
         }
 
         bool CanStreamPlainColumnSections(int start, int end)
@@ -2064,6 +2073,9 @@ internal sealed partial class DocxLayoutEngine
                 return;
 
             lastStreamBalancePage = pages.Count;
+            if (ResolveFollowingSectionSettings(end) is not { } following ||
+                !CanCloseBalancedColumnBand(following, keepsStaticStories: true))
+                return;
             double top = ResolvePageStartCursor();
             // The body loop already wrapped the current paragraph and applied any
             // before-spacing. The new sheet owns only the still unconsumed lines.
@@ -2554,6 +2566,13 @@ internal sealed partial class DocxLayoutEngine
                     bool incomingParityStart = following is not null &&
                         boundaryType is DocxSectionBreakType.OddPage or DocxSectionBreakType.EvenPage;
                     ApplySectionAfterBreak(section, ordinaryPageStart || incomingParityStart || columnStartsNewPage);
+                    if (ordinaryPageStart && !HasPageContent() && paragraphSpacingScale == 1d && useSourceSectionStarts &&
+                        !hasNormalNotes && !document.Settings.NoColumnBalance && textMeasurer is not null &&
+                        page.ColumnFrames is [var first, var second] && first.Width == second.Width &&
+                        FindContinuousColumnEnd(elementIndex + 1) is { ExplicitBreak: null } closing &&
+                        CanCloseBalancedColumnBand(closing.Following, keepsStaticStories: true) &&
+                        CanStreamPlainColumnSections(elementIndex + 1, closing.End))
+                        streamedColumnEnd = closing.End;
                 }
                 else if (following is not null && (continuous || advanceSectionColumn))
                 {

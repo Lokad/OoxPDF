@@ -285,6 +285,89 @@ internal static class DocxSectionNavigationTests
         }
     }
 
+    public static void DocxPageStartedColumnsCloseContinuouslyWithInheritedStories()
+    {
+        foreach (var mode in Modes)
+        {
+            foreach (int lineCount in new[] { 6, 24 })
+            {
+                var pages = Layout(mode, lineCount).Pages;
+                TestAssert.Equal(lineCount == 6 ? 2 : 3, pages.Count);
+                var last = pages[^1];
+                var lines = last.Items.OfType<DocxTextLineLayout>().ToArray();
+                TestAssert.Equal(7, lines.Length);
+                for (int i = 0; i < 6; i++)
+                {
+                    TestAssert.Equal($"Column {lineCount - 5 + i:D2}", lines[i].Text.TrimEnd());
+                    TestAssert.Equal(last.ColumnFrames[i / 3].X, lines[i].X);
+                }
+                TestAssert.Equal(lines[0].BaselineY, lines[3].BaselineY);
+                TestAssert.Equal("Closing body", lines[6].Text.TrimEnd());
+                TestAssert.Equal(last.ColumnFrames[0].X, lines[6].X);
+                TestAssert.Equal(12d, lines[5].BaselineY - lines[6].BaselineY);
+                TestAssert.True(last.ContinuousColumnBands.Any(band => band.Columns.Count == 1 &&
+                    band.Contains(lines[6].SourceBlockIndex)), "The closing paragraph owns a full-width frame below the columns.");
+                TestAssert.True(last.StaticTextLines.Any(line => line.Text.TrimEnd() == "SECOND SECTION DEFAULT") &&
+                    last.StaticTextLines.Any(line => line.Text.TrimEnd() == "INHERITED FOOTER"),
+                    "The open sheet retains its inherited header and footer.");
+            }
+
+            foreach (var control in new[] { Layout(mode, 24, close: "nextPage"),
+                         Layout(mode, 24, closeHeight: 3840), Layout(mode, 24, noColumnBalance: true) })
+            {
+                TestAssert.Equal(4, control.Pages.Count);
+                TestAssert.Equal("Closing body", control.Pages[^1].Items.OfType<DocxTextLineLayout>().Single().Text.TrimEnd());
+                TestAssert.True(control.Pages.All(page => page.ContinuousColumnBands.Count == 0),
+                    "A physical break, a different sheet or disabled balancing retains ordinary page flow.");
+            }
+        }
+
+        static DocxLayout Layout(OoxPdfDocxMarkupMode mode, int lineCount, string close = "continuous",
+            int closeHeight = 3600, bool noColumnBalance = false)
+        {
+            DocxLayout? result = null;
+            WithMutation("two-default", (parts, xml) =>
+            {
+                XElement body = xml.Root!.Element(W + "body")!;
+                var opening = body.Elements(W + "p").First();
+                var openingSection = opening.Element(W + "pPr")!.Element(W + "sectPr")!;
+                var columns = body.Element(W + "sectPr")!;
+                foreach (var section in new[] { openingSection, columns })
+                {
+                    section.Element(W + "pgSz")!.SetAttributeValue(W + "h", 3600);
+                    section.Element(W + "pgMar")!.ReplaceAttributes(new XAttribute(W + "top", 720),
+                        new XAttribute(W + "bottom", 720), new XAttribute(W + "left", 1440), new XAttribute(W + "right", 1440),
+                        new XAttribute(W + "header", 180), new XAttribute(W + "footer", 180));
+                }
+                AddFooter(parts, columns, "default", "INHERITED FOOTER");
+                var closing = new XElement(columns);
+                closing.Elements(W + "headerReference").Remove();
+                closing.Elements(W + "footerReference").Remove();
+                closing.Element(W + "type")!.SetAttributeValue(W + "val", close);
+                closing.Element(W + "pgSz")!.SetAttributeValue(W + "h", closeHeight);
+                columns.Add(new XElement(W + "cols", new XAttribute(W + "num", 2), new XAttribute(W + "space", 720)));
+                body.ReplaceNodes(opening, Enumerable.Range(1, lineCount).Select(index =>
+                    Line($"Column {index:D2}", index == lineCount ? columns : null)), Line("Closing body"), closing);
+                if (noColumnBalance)
+                {
+                    var settings = XDocument.Parse(Encoding.UTF8.GetString(parts["word/settings.xml"]));
+                    XElement root = settings.Root!;
+                    var compatibility = root.Element(W + "compat");
+                    if (compatibility is null) root.Add(compatibility = new XElement(W + "compat"));
+                    compatibility.SetElementValue(W + "noColumnBalance", string.Empty);
+                    parts["word/settings.xml"] = Encoding.UTF8.GetBytes(settings.ToString());
+                }
+            }, path => result = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(DocxTests.ReadDocx(path, mode), new DocxTests.FamilyWidthTextMeasurer(), default));
+            return result!;
+        }
+
+        static XElement Line(string text, XElement? section = null) => new(W + "p",
+            new XElement(W + "pPr", new XElement(W + "spacing", new XAttribute(W + "before", 0),
+                new XAttribute(W + "after", 0), new XAttribute(W + "line", 240), new XAttribute(W + "lineRule", "exact")), section),
+            new XElement(W + "r", new XElement(W + "t", text)));
+    }
+
     public static void DocxSectionNavigationKeepsIndependentWordControlContent()
     {
         foreach (var mode in Modes)
