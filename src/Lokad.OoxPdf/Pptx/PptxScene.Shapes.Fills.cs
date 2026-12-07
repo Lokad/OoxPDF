@@ -142,7 +142,8 @@ internal sealed partial class PptxSceneBuilder
         string? preset = (string?)patternFill.Attribute("prst");
         if (preset == "cross" && shapePreset == "rect" && !hasCustomGeometry &&
             bounds is { WidthEmu: > 0L, HeightEmu: > 0L } &&
-            shapeProperties?.Parent is { } shape && IsUntransformedSlideShape(shape, bounds) &&
+            shapeProperties?.Parent is { } shape &&
+            IsUntransformedSlideShape(shape, bounds, allowTranslationGroups: true) &&
             !OoxBoolean.IsXmlTrue((string?)shape.Attribute("useBgFill")) &&
             shapeProperties.Elements().Count(IsLocalFill) == 1)
         {

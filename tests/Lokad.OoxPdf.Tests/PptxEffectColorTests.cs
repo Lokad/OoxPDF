@@ -228,6 +228,24 @@ internal static class PptxEffectColorTests
             byte[] turnedRgb = TestFixtures.InflateZlib(turned.Patterns.Single().Pattern.Images.Single().Image.Bytes);
             TestAssert.True(rgb.SequenceEqual(turnedRgb), "The hatch tile is identical after a full turn.");
         }
+        foreach (var group in new[] { (0, 0, 0), (76200, 127000, 0) })
+        {
+            (PdfPage grouped, var groupDiagnostics) = Render("cross", group: group);
+            TestAssert.Equal(0, groupDiagnostics.Count);
+            TestAssert.Equal(page.Content, grouped.Content);
+            PdfTilingPattern groupedTile = grouped.Patterns.Single().Pattern;
+            TestAssert.Equal((tile.XStep, tile.YStep, tile.Matrix), (groupedTile.XStep, groupedTile.YStep, groupedTile.Matrix));
+            byte[] groupedRgb = TestFixtures.InflateZlib(groupedTile.Images.Single().Image.Bytes);
+            TestAssert.True(rgb.SequenceEqual(groupedRgb), "Translation-only groups preserve the tile colors and page phase.");
+        }
+
+        var scaledGroup = (0, 0, 254000);
+        (PdfPage scaled, var scaleDiagnostics) = Render("cross", group: scaledGroup);
+        PdfPage scaledUnsupported = Render("pct40", group: scaledGroup).Page;
+        TestAssert.Equal(0, scaled.Patterns.Count);
+        TestAssert.Equal(scaledUnsupported.Content, scaled.Content);
+        TestAssert.Equal("PPTX_UNSUPPORTED_PATTERN_FILL", scaleDiagnostics.Single().Id);
+
         (PdfPage rotated, var rotationDiagnostics) = Render("cross", rotation: 60_000L);
         TestAssert.Equal(0, rotated.Patterns.Count);
         TestAssert.Equal("PPTX_UNSUPPORTED_PATTERN_FILL", rotationDiagnostics.Single().Id);
@@ -242,15 +260,17 @@ internal static class PptxEffectColorTests
         TestAssert.Equal(unsupported.Content[unsupported.Content.IndexOf(diagonalPaint, StringComparison.Ordinal)..],
             page.Content[page.Content.IndexOf(diagonalPaint, StringComparison.Ordinal)..]);
 
-        static (PdfPage Page, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(string pattern, string alpha = "", long rotation = 0L)
+        static (PdfPage Page, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(string pattern, string alpha = "",
+            long rotation = 0L, (int X, int Y, int WidthDelta)? group = null)
         {
-            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            const string slidePart = "ppt/slides/slide1.xml";
+            var parts = new Dictionary<string, string>
             {
                 ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
                 ["_rels/.rels"] = PptxTests.PackageRelationship(),
                 ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
                 ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
-                ["ppt/slides/slide1.xml"] = $$"""
+                [slidePart] = $$"""
                     <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
                       <p:cSld><p:spTree>
                         <p:sp><p:nvSpPr><p:cNvPr id="2" name="Cross pattern"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
@@ -278,7 +298,34 @@ internal static class PptxEffectColorTests
                       </p:spTree></p:cSld>
                     </p:sld>
                     """
-            });
+            };
+            if (group is { } placement)
+            {
+                XNamespace p = "http://schemas.openxmlformats.org/presentationml/2006/main";
+                XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+                var slide = XDocument.Parse(parts[slidePart]);
+                XElement shape = slide.Descendants(p + "sp").First();
+                XElement transform = shape.Element(p + "spPr")!.Element(a + "xfrm")!;
+                XElement offset = transform.Element(a + "off")!;
+                XElement extent = transform.Element(a + "ext")!;
+                var parentOffset = new XElement(offset);
+                var parentExtent = new XElement(extent);
+                offset.SetAttributeValue("x", (int)parentOffset.Attribute("x")! - placement.X);
+                offset.SetAttributeValue("y", (int)parentOffset.Attribute("y")! - placement.Y);
+                parentExtent.SetAttributeValue("cx", (int)extent.Attribute("cx")! + placement.WidthDelta);
+                var wrapper = new XElement(p + "grpSp",
+                    new XElement(p + "nvGrpSpPr",
+                        new XElement(p + "cNvPr", new XAttribute("id", 4), new XAttribute("name", "Pattern group")),
+                        new XElement(p + "cNvGrpSpPr"), new XElement(p + "nvPr")),
+                    new XElement(p + "grpSpPr", new XElement(a + "xfrm",
+                        parentOffset, parentExtent,
+                        new XElement(a + "chOff", offset.Attributes()), new XElement(a + "chExt", extent.Attributes()))));
+                shape.ReplaceWith(wrapper);
+                wrapper.Add(shape);
+                parts[slidePart] = slide.ToString();
+            }
+
+            using var input = TestFixtures.CreateZipPackage(parts);
             using var package = OoxPackage.Open(input, default);
             var diagnostics = new List<OoxPdfDiagnostic>();
             var document = new PptxReader().Read(package, default);
