@@ -134,7 +134,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   paint. Pictures with missing media keep their layout space.
   In eligible automatic-spacing lines, the line reserves space for the offset
   of a directly raised or lowered picture.
-  Exact-spacing lines and transformed pictures use their existing placement.
+  Eligible untransformed pictures in exact-spaced body lines use the offset
+  and clip to the measured line slot while preserving the line advance.
   Plain wrapped foreground pictures with page-relative offsets can fit within
   the physical page at unit print scale.
 - `PAGE`, `NUMPAGES` and supported note counters update. `PAGE` follows eligible

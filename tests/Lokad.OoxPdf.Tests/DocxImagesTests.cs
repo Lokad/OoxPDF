@@ -1778,14 +1778,42 @@ internal static class DocxImagesTests
             TestAssert.Equal(smallRaised.Tail.Y, smallLowered.Tail.Y);
             TestAssert.Equal(3d, smallRaised.Picture.Y - smallLowered.Picture.Y);
 
-            var exact = Place("0", rule: "exact");
-            TestAssert.Equal(exact.Content, Place("-20", rule: "exact").Content);
-            TestAssert.Equal(exact.Content, Place("+20", rule: "exact").Content);
+            foreach (int slot in new[] { 24, 48 })
+            {
+                var exact = Place("0", height: 24, rule: "exact", slot: slot);
+                var exactRaised = Place("10", height: 24, rule: "exact", slot: slot);
+                var exactLowered = Place("-30", height: 24, rule: "exact", slot: slot);
+                TestAssert.Equal(5d, exactRaised.Picture.Y - exactRaised.Line.Y);
+                TestAssert.Equal(-15d, exactLowered.Picture.Y - exactLowered.Line.Y);
+                TestAssert.True(exact.Clip is null, "The existing exact picture without a signed rise keeps its paint viewport.");
+                if (slot == 24)
+                    CheckClip(exactRaised.Clip, exactRaised.Picture.Y, 14.2d);
+                else
+                    TestAssert.True(exactRaised.Clip is null, "The full raised picture fits the taller exact slot.");
+                CheckClip(exactLowered.Clip, exactLowered.Line.Y - (slot == 24 ? 4.8d : 9.6d),
+                    slot == 24 ? 13.8d : 18.6d);
+                foreach (var positioned in new[] { exactRaised, exactLowered })
+                {
+                    TestAssert.Equal(exact.Picture.X, positioned.Picture.X);
+                    TestAssert.Equal(exact.Line.Y, positioned.Line.Y);
+                    TestAssert.Equal(exact.Line.LineHeightPoints, positioned.Line.LineHeightPoints);
+                    TestAssert.Equal(exact.Tail.Y, positioned.Tail.Y);
+                }
+            }
+
+            var minimum = Place("0", rule: "atLeast");
+            TestAssert.Equal(minimum.Content, Place("-20", rule: "atLeast").Content);
             TestAssert.Equal(zero.Content, Place("malformed").Content);
 
+            static void CheckClip(PdfRectangle? clip, double bottom, double height)
+            {
+                TestAssert.True(clip is { } viewport && Math.Abs(viewport.Y - bottom) < .001d &&
+                    Math.Abs(viewport.Height - height) < .001d, "The native PDF clip must use the exact line slot.");
+            }
+
             (DocxLayoutItemSnapshot Picture, DocxLayoutItemSnapshot Line,
-                DocxLayoutItemSnapshot Tail, string Content) Place(string signedHalfPoints,
-                int height = 30, string rule = "auto", bool caption = true)
+                DocxLayoutItemSnapshot Tail, string Content, PdfRectangle? Clip) Place(string signedHalfPoints,
+                int height = 30, string rule = "auto", bool caption = true, int slot = 40)
             {
                 string run = TestFixtures.DocxInlinePngRun
                     .Replace("<w:r>", $"""<w:r><w:rPr><w:sz w:val="20"/><w:position w:val="{signedHalfPoints}"/></w:rPr>""",
@@ -1794,7 +1822,7 @@ internal static class DocxImagesTests
                         StringComparison.Ordinal);
                 const string before = """<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>Before</w:t></w:r>""";
                 const string after = """<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>After</w:t></w:r>""";
-                int spacing = rule == "exact" ? 800 : 240;
+                int spacing = rule == "auto" ? 240 : slot * 20;
                 string path = TestFixtures.WriteDocxInlinePng($"""
                     <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="{spacing}" w:lineRule="{rule}"/></w:pPr>
                       {(caption ? before : "")}{run}{(caption ? after : "")}
@@ -1815,7 +1843,14 @@ internal static class DocxImagesTests
                 TestAssert.Equal((double)height, Read(2));
                 TestAssert.True(Math.Abs(picture.Y - Read(4)) < .001d && Math.Abs(picture.X - Read(3)) < .001d,
                     "The rendered image must use the measured position without changing its extent.");
-                return (picture, text[0], text[1], pdf.Content);
+                var aperture = Regex.Match(pdf.Content[..paint.Index],
+                    @"([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+) re W n\s+q\s*$");
+                double ReadClip(int group) => double.Parse(aperture.Groups[group].Value, CultureInfo.InvariantCulture);
+                PdfRectangle? clip = aperture.Success ? new(ReadClip(1), ReadClip(2), ReadClip(3), ReadClip(4)) : null;
+                if (clip is { } visible)
+                    TestAssert.True(Math.Abs(picture.X - visible.X) < .001d && visible.Width == picture.Width,
+                        "The exact line clips only the vertical picture edges.");
+                return (picture, text[0], text[1], pdf.Content, clip);
             }
         }
     }

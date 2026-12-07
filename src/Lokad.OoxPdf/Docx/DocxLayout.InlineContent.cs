@@ -248,7 +248,7 @@ internal sealed partial class DocxLayoutEngine
         DocxParagraph paragraph, DocxMeasuredInlineLine measured,
         double x, double frameOriginX, double top, double fontSize, double scale, int pageIndex,
         int? sourceBlock, int? sourceParagraph, int sourceLine, DocxStoryId story,
-        CancellationToken token = default)
+        CancellationToken token = default, bool allowExactPicturePosition = false)
     {
         var segments = new List<DocxTextSegmentLayout>();
         segments.AddRange(measured.ListLabelSegments.Select(segment => segment with { X = frameOriginX + segment.X }));
@@ -282,14 +282,31 @@ internal sealed partial class DocxLayoutEngine
             }
             else if (fragment.Math is { } math) equations.Add(new(math, offset));
             else if (fragment.Source is DocxInlinePicture picture)
-                images.Add(new(picture.Image, x + offset, top - measured.BaselineInset + (fragment.PositionedPicture?.BottomOffset ?? 0d),
-                    fragment.Advance, fragment.PositionedPicture?.Height ?? fragment.BaselineInset,
+            {
+                double height = fragment.PositionedPicture?.Height ?? fragment.BaselineInset;
+                double bottomOffset = fragment.PositionedPicture?.BottomOffset ?? 0d;
+                // The exact body slot already owns its baseline and advance.
+                // Apply the source rise only to the painted picture.
+                bool positionInExactFrame = allowExactPicturePosition && picture.Image.InlineBaselineOffsetPoints != 0d &&
+                    height > 0d && IsUntransformedEmbeddedPicture(picture.Image);
+                if (positionInExactFrame)
+                    bottomOffset = ResolveInlinePictureBottomOffset(picture.Image, height);
+                var lineFrame = new DocxPictureLineFrame(top - measured.OccupiedHeight, measured.OccupiedHeight);
+                double pictureX = x + offset;
+                double pictureY = top - measured.BaselineInset + bottomOffset;
+                double pictureTop = pictureY + height;
+                images.Add(new(picture.Image, pictureX, pictureY, fragment.Advance, height,
                     pageIndex, sourceBlock, sourceParagraph, story)
-                    { SourceLineIndex = sourceLine,
-                        // The placed line owns its full occupied slot. Rotation
-                        // consumes this same frame instead of losing support when
-                        // a picture shares ordered content with mathematics.
-                        LineFrame = new(top - measured.OccupiedHeight, measured.OccupiedHeight) });
+                {
+                    SourceLineIndex = sourceLine,
+                    // Rotation also consumes this physical slot.
+                    LineFrame = lineFrame,
+                    ClipBounds = positionInExactFrame && (pictureY < lineFrame.Bottom || pictureTop > top)
+                        ? new(pictureX, Math.Max(pictureY, lineFrame.Bottom), fragment.Advance,
+                            Math.Max(0d, Math.Min(pictureTop, top) - Math.Max(pictureY, lineFrame.Bottom)))
+                        : null
+                });
+            }
             else if (fragment.TextBox is { } frame)
                 boxes.Add(ShiftInlineTextBox(frame, top - measured.BaselineInset + fragment.BaselineInset,
                     x + offset, pageIndex) with
@@ -628,7 +645,7 @@ internal sealed partial class DocxLayoutEngine
                         // requested lowering exceeds the painted picture height.
                         measured.Add(new(item, imageWidth, ascent, ascent + descent, [])
                         {
-                            PositionedPicture = (imageHeight, Math.Max(-imageHeight, position))
+                            PositionedPicture = (imageHeight, ResolveInlinePictureBottomOffset(picture.Image, imageHeight))
                         });
                         break;
                     }
@@ -822,6 +839,9 @@ internal sealed partial class DocxLayoutEngine
 
         return atoms with { KeepsTabbedPictureExtent = true };
     }
+
+    private static double ResolveInlinePictureBottomOffset(DocxInlineImage picture, double height) =>
+        Math.Max(-height, picture.InlineBaselineOffsetPoints);
 
     private static bool IsUntransformedEmbeddedPicture(DocxInlineImage picture) =>
         picture is { Bytes.Length: > 0, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false,

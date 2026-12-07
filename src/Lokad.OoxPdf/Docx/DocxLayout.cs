@@ -3237,6 +3237,9 @@ internal sealed partial class DocxLayoutEngine
                     TryWrapBodyAtoms(ref atoms, out var measured) &&
                     measured.All(CanAdmitOrderedBodyLine))
                 {
+                    bool positionExactPictures = paragraphSpacingScale == 1d &&
+                        HasCapturedOrdinaryInlineContent(paragraph) && DocxPlainBodyFrame.HasFixedLineFlow(paragraph) &&
+                        paragraph.ListLabel is null;
                     firstBodyLineBaselineOffset ??= baseInset;
                     firstDocumentBodyBaselineOffset ??= baseInset;
                     var sourceCursor = new DocxInlineSourceCursor();
@@ -3454,7 +3457,8 @@ internal sealed partial class DocxLayoutEngine
                             cancellationToken);
                         var placed = PlaceOrderedInlineLine(paragraph, line, textX, lineFrame.X, cursorY - anchorInset,
                             bodyLine.FontSize, paragraphSpacingScale, pages.Count + 1, elementIndex, 0, index,
-                            DocxStoryId.Body(), cancellationToken);
+                            DocxStoryId.Body(), cancellationToken,
+                            allowExactPicturePosition: positionExactPictures && ResolveBodyWrapBands() is null);
                         currentItems.Add(placed.Line with
                         {
                             // Text-bearing rows retain their typographic origin.
