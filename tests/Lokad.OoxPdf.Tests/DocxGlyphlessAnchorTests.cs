@@ -1769,10 +1769,13 @@ internal static class DocxGlyphlessAnchorTests
               <w:r><w:t>{ink}</w:t><w:br/><w:t>{tail}</w:t></w:r>
             </w:p>
             """;
+        const string vanish = "<w:vanish/>";
+        const string width = "w:w=\"2126\"";
+        const string respelledWidth = "w:w=\"02126\"";
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var (mode, geometry) in Views())
         {
-            var hidden = Render(Mark("<w:vanish/>"));
+            var hidden = Render(Mark(vanish));
             var removed = Render("");
             var visible = Render(Mark("""<w:vanish w:val="0"/>"""));
             var ordinary = Render("", text.Replace(frame, "", StringComparison.Ordinal));
@@ -1789,6 +1792,17 @@ internal static class DocxGlyphlessAnchorTests
                 "A visible leading mark retains its vertical advance while both authored lines still paint.");
             TestAssert.Equal(FindLabel(ordinary, before), FindLabel(hidden, before));
             TestAssert.Equal(FindLabel(ordinary, before).X, FindLabel(ordinary, following).X);
+
+            var respelledText = text.Replace(width, respelledWidth, StringComparison.Ordinal);
+            var respelledSecond = Render(Mark(vanish), respelledText);
+            var respelledBoth = Render(Mark(vanish).Replace(width, respelledWidth, StringComparison.Ordinal), respelledText);
+            TestAssert.Equal(hidden.Single().Content, respelledSecond.Single().Content);
+            TestAssert.Equal(hidden.Single().Content, respelledBoth.Single().Content);
+
+            var unequal = Render(Mark(vanish), text.Replace(width, "w:w=\"2127\"", StringComparison.Ordinal));
+            TestAssert.Equal(FindLabel(ordinary, following).X, FindLabel(unequal, following).X);
+            TestAssert.Equal(1, FindLabel(unequal, ink).Page);
+            TestAssert.Equal(1, FindLabel(unequal, tail).Page);
 
             string Mark(string runProperties) => $"<w:p><w:pPr>{frame}<w:rPr>{runProperties}</w:rPr></w:pPr></w:p>";
             PdfPage[] Render(string first, string? content = null) =>
