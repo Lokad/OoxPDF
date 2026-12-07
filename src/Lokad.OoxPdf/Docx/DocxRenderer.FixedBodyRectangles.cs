@@ -112,7 +112,7 @@ internal sealed partial class DocxRenderer
             if (!TryResolveFixedRectangleLineBounds(line, out double bottom, out double top) ||
                 top > trial.Band.Bottom && bottom < trial.Band.Top) return null;
         }
-        return proposed with { FloatingDrawings = [placed with { AdmittedBodyWrapRectangle = true }] };
+        return proposed with { FloatingDrawings = [placed with { AdmittedBodyRectangle = true }] };
 
         (int?, double, double, string) LinePosition(DocxTextLineLayout line)
         {

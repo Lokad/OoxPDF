@@ -626,6 +626,11 @@ internal sealed partial class DocxLayoutEngine
                 useSquareCellContentEdge: applied?.SquareRectangle is { } squarePlan &&
                     ReferenceEquals(squarePlan.Drawing, drawing));
 
+            if (drawing.IsHiddenBodyAnchorRectangle && hasBodyParagraphOwner &&
+                sourceBlock?.AnchorTextLine is { OwnsHiddenAnchorRectangle: true } &&
+                layouts[i] is { PlacedX: not null, PlacedTop: not null })
+                layouts[i] = layouts[i] with { AdmittedBodyRectangle = true };
+
             if (drawing.IsCellSquareWrapRectangle && cellAnchor is { } squareOwner && anchorPageIndex is int squarePage)
             {
                 var placed = layouts[i];
@@ -1714,6 +1719,19 @@ internal sealed partial class DocxLayoutEngine
             "outsidemargin" => oddPage ? last : first,
             _ => reference
         };
+    }
+
+    private static Dictionary<int, DocxFloatingDrawing>? IndexHiddenBodyAnchorRectangles(DocxDocument document, CancellationToken token)
+    {
+        Dictionary<int, DocxFloatingDrawing>? index = null;
+        foreach (var drawing in document.FloatingDrawings)
+        {
+            token.ThrowIfCancellationRequested();
+            if (drawing.IsHiddenBodyAnchorRectangle && drawing.HasBodyParagraphOwner(document.BodyElements) &&
+                (drawing.LayoutBlockIndex ?? drawing.SourceBlockIndex) is int block)
+                (index ??= []).TryAdd(block, drawing);
+        }
+        return index;
     }
 
     private static Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?> IndexParagraphRectangularPictures(

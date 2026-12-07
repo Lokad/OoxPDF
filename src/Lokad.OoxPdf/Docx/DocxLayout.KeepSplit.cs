@@ -740,7 +740,8 @@ internal sealed partial class DocxLayoutEngine
     private static double EstimateParagraphContentHeight(DocxParagraph paragraph, double availableWidth, IDocxTextMeasurer textMeasurer, double defaultTabStopPoints, DocxPageNumber? pageNumber, double fixedScale, bool scaleExactBodyAdvances,
         bool scaleMinimumBodyAdvances = false, CancellationToken cancellationToken = default,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null, int? pageCount = null,
-        bool allowJustifiedSpaceCompression = false, bool wrapDefaultTabsAtEdge = false)
+        bool allowJustifiedSpaceCompression = false, bool wrapDefaultTabsAtEdge = false,
+        bool requireCompleteTextWidth = false)
     {
         double height = 0d;
         double fontSize = GetParagraphFontSize(paragraph);
@@ -777,6 +778,10 @@ internal sealed partial class DocxLayoutEngine
             for (int index = 0; index < lines.Length; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (requireCompleteTextWidth && !FitsLineAdvance(MeasureDrawableTextSpansForLayout(lines[index].Spans,
+                    fontSize, textMeasurer, lines[index].TabStopsOverride ?? tabStops, defaultTabStopPoints * fixedScale, pageNumber),
+                    index == 0 ? firstParagraphWidth : continuationParagraphWidth))
+                    return double.PositiveInfinity;
                 height += profile.Source == DocxLineHeightSource.BodySingleLineAuto
                     ? ResolveWrappedBodyLineProfile(paragraph, profile, fontSize, lines[index], textMeasurer, useLineMetrics).Profile.LineHeight
                     : lineHeight;

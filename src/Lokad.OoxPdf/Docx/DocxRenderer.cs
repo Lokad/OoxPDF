@@ -1220,7 +1220,7 @@ internal sealed partial class DocxRenderer
                 if (original.PlacedX != placed.PlacedX || original.PlacedTop != placed.PlacedTop ||
                     !BodyWrapRectangleClearsFollowingParagraph(displaced, placed, bodyRuleLines ??= new(), cancellationToken)) return null;
                 retained ??= displaced.FloatingDrawings.ToArray();
-                retained[index] = placed with { AdmittedBodyWrapRectangle = true };
+                retained[index] = placed with { AdmittedBodyRectangle = true };
                 continue;
             }
             bool vmlTextBox = original.Drawing.IsVmlBodyTextBox;
@@ -1621,8 +1621,8 @@ internal sealed partial class DocxRenderer
                 }
                 if (!reportedIgnored && ((drawing.Drawing.NeedsSourcePosition || drawing.Drawing.IsPageHeaderWrapRectangle) &&
                     (drawing.PlacedX is null || drawing.PlacedTop is null) ||
-                    (drawing.Drawing.IsBodyWrapRectangle || drawing.Drawing.IsBodyOwnerWrapRectangle || drawing.Drawing.IsFixedBodyWrapRectangle) &&
-                    !drawing.AdmittedBodyWrapRectangle ||
+                    (drawing.Drawing.IsBodyWrapRectangle || drawing.Drawing.IsBodyOwnerWrapRectangle || drawing.Drawing.IsFixedBodyWrapRectangle ||
+                        drawing.Drawing.IsHiddenBodyAnchorRectangle) && !drawing.AdmittedBodyRectangle ||
                     drawing.Drawing.IsCellSquareWrapRectangle && !drawing.AdmittedCellSquareWrapRectangle))
                 {
                     diagnosticSink(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_FLOATING_DRAWING", OoxPdfSeverity.Warning,

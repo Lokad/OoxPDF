@@ -86,7 +86,10 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   A fitting rectangle at the occupied bottom of its exact owner line can
   remain with that line while following text advances to the next page.
   An eligible plain keep-with-next chain reserves the same rectangle before
-  admitting its paragraphs together.
+  admitting its paragraphs together. A fitting no-wrap rectangle can paint
+  from an otherwise empty body paragraph with a hidden paragraph mark. The
+  rectangle shares a fitting successor's line top or stays on the outgoing
+  page before an explicit paragraph page break.
   Square-wrapped opening pictures can split plain static text across both sides
   when it fits on the existing row.
   Eligible column-relative square pictures and fixed textboxes wrap an opening

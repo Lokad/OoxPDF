@@ -106,7 +106,7 @@ internal sealed record DocxFloatingDrawingLayout(
 {
     // The measured body line owning a paragraph-top reference, when resolved.
     public DocxTextLineLayout? AnchorTextLine { get; init; }
-    public bool AdmittedBodyWrapRectangle { get; init; }
+    public bool AdmittedBodyRectangle { get; init; }
     public bool AdmittedCellSquareWrapRectangle { get; init; }
     public DocxTextLineLayout? SourcePositionLine { get; init; }
     public bool ApproximatesCellWrap { get; init; }
@@ -2308,6 +2308,7 @@ internal sealed partial class DocxLayoutEngine
         // Admit a source keep-with-next group once, including when it starts on an
         // empty page. An oversized group may flow across pages; its suffixes must
         // not each request another fresh page. Keep-lines remains paragraph-owned.
+        var hiddenBodyAnchorRectangles = IndexHiddenBodyAnchorRectangles(document, cancellationToken);
         int keepChainEndIndex = -1;
         int groupedParagraphBorderEnd = -1;
         (DocxFloatingDrawing Drawing, int Follower, int Page)? keptFollowingWrap = null;
@@ -4351,13 +4352,15 @@ internal sealed partial class DocxLayoutEngine
             }
             else if (paragraph.Images.Count == 0 && paragraph.InlineTextBoxes.Count == 0)
             {
-                cursorY = ResolveBodyWrapCursor(cursorY, lineHeight);
+                bool ownsRectangle = CanPlaceHiddenBodyAnchor();
+                double advance = ownsRectangle ? 0d : lineHeight;
+                cursorY = ResolveBodyWrapCursor(cursorY, advance);
                 if (paragraphWraps is not null && paragraph is { ListLabel: null, InlineReferences.Count: 0, FieldReferences.Count: 0 })
                     cursorY = ClearOwnParagraphWrap(elementIndex, cursorY, lineHeight, CurrentParagraphFrameBottom(), glyphless: true);
-                if (cursorY - lineHeight < CurrentParagraphFrameBottom() &&
+                if (cursorY - advance < CurrentParagraphFrameBottom() &&
                     (HasCurrentColumnContent() || continuousColumnBand is not null || CanDrainFootnoteReserve()))
                 {
-                    AdvanceForOverflowingItem(lineHeight, elementIndex, () => CurrentParagraphFrameBottom());
+                    AdvanceForOverflowingItem(advance, elementIndex, () => CurrentParagraphFrameBottom());
                 }
 
                 cursorY -= ResolveListLabelFirstLineExtraLeading(paragraph, paragraphFontSize, textMeasurer);
@@ -4369,16 +4372,60 @@ internal sealed partial class DocxLayoutEngine
                 currentItems.Add(new DocxTextLineLayout(
                     string.Empty, styleRun, paragraphFontSize, x, cursorY - baselineOffset, 0d, [],
                     SourceBlockIndex: elementIndex, SourceParagraphIndex: 0, SourceLineIndex: 0, Story: DocxStoryId.Body(),
-                    LineHeight: lineHeight, AppliedBeforeSpacing: spacingProfile.AppliedBeforeSpacing, IsFirstParagraphLine: true,
+                    LineHeight: advance, AppliedBeforeSpacing: spacingProfile.AppliedBeforeSpacing, IsFirstParagraphLine: true,
                     EndsWithIntraTokenBreak: false, SingleLineHeight: null, ListLabelSingleLineHeight: null,
                     BodyWindowsLineHeight: null, ListLabelWindowsLineHeight: null, EffectiveLineSpacingFactor: null,
                     PendingAfterSpacing: null,
                     ParagraphBeforeSpacing: spacingProfile.ParagraphBeforeSpacing, ParagraphAfterSpacing: spacingProfile.ParagraphAfterSpacing,
                     ContextualSpacingSuppressed: spacingProfile.ContextualSpacingSuppressed,
                     SourceParagraph: paragraph, LineHeightSource: lineHeightProfile.Source,
-                    EmitsTerminalParagraphMark: false, FirstLineInsetPoints: baselineOffset));
-                cursorY -= lineHeight;
+                    EmitsTerminalParagraphMark: false, FirstLineInsetPoints: baselineOffset)
+                { OwnsHiddenAnchorRectangle = ownsRectangle });
+                cursorY -= advance;
                 activeColumnHasContent = true;
+
+                bool CanPlaceHiddenBodyAnchor()
+                {
+                    if (hiddenBodyAnchorRectangles?.GetValueOrDefault(elementIndex) is not { Revisions.Count: 0 } rectangle ||
+                        paragraphSpacingScale != 1d || page.ColumnFrames.Count != 1 || continuousColumnBand is not null ||
+                        !HasCurrentColumnContent() || hasNormalNotes || ResolveBodyWrapBands() is not null ||
+                        !HasDistanceBasedParagraphSpacing(paragraph) || spacingProfile.AppliedBeforeSpacing != 0d ||
+                        spacingProfile.ParagraphAfterSpacing != 0d || elementIndex <= keepChainEndIndex || keepRules.KeepLines == true || elementIndex + 1 >= document.BodyElements.Count ||
+                        ReadEmuPoints(rectangle.ExtentCyValue) is not (> 0d and double height) ||
+                        ReadEmuPoints(rectangle.ExtentCxValue) is not (> 0d and double extentWidth) ||
+                        ReadEmuPoints(rectangle.HorizontalOffsetValue) is not (>= 0d and double offset) ||
+                        cursorY > page.Height || cursorY - height < CurrentParagraphFrameBottom())
+                        return false;
+
+                    var reference = new DocxAnchorReferenceFrame(page.MarginLeft, page.Width - page.MarginRight);
+                    if (ResolveHorizontalPlacement(reference, extentWidth, null, offset).Position is not double left ||
+                        left < 0d || left + extentWidth > page.Width || currentItems.LastOrDefault() is not DocxTextLineLayout previous ||
+                        previous.X + previous.Width > left && !PlainLineInkClearsRectangle(previous, cursorY, above: true))
+                        return false;
+
+                    // An explicit following break belongs to the next text
+                    // paragraph; the glyphless owner stays on its current sheet.
+                    DocxBodyElement following = document.BodyElements[elementIndex + 1];
+                    if (following is DocxPageBreakElement { SourceKind: DocxBreakSourceKind.PageBreakBefore }) return true;
+
+                    // A normal successor can share this top if all of its lines
+                    // fit here and its authored text area clears the rectangle.
+                    // Kept or otherwise moving successors retain their old slot.
+                    if (following is not DocxParagraphElement { Revisions.Count: 0, Paragraph: { } next } ||
+                        textMeasurer is null || !IsPlainKeepChainParagraph(next) ||
+                        next is not { SpacingBeforePoints: 0d, SpacingAfterPoints: 0d, DrawingOwners.Count: 0,
+                            InlineReferences.Count: 0, Shading: null, HasParagraphBorders: false, FieldReferences.Count: 0,
+                            KeepRules: { KeepLines: not true, KeepNext: not true } } ||
+                        !HasDistanceBasedParagraphSpacing(next) || !IsExactLineSpacing(next.EffectiveProperties) ||
+                        left < x + width - GetParagraphRightInset(next, 1d))
+                        return false;
+
+                    double required = EstimateParagraphContentHeight(next, width, textMeasurer, defaultTabStopPoints,
+                        CurrentPageNumber(), 1d, scaleExactBodyAdvances: false, cancellationToken: cancellationToken,
+                        allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15, wrapDefaultTabsAtEdge: true,
+                        requireCompleteTextWidth: true);
+                    return FitsLineAdvance(required, cursorY - CurrentParagraphFrameBottom());
+                }
             }
 
             for (int imageIndex = 0; imageIndex < paragraph.Images.Count; imageIndex++)
@@ -4657,7 +4704,7 @@ internal sealed partial class DocxLayoutEngine
                     if (ownerRectangle)
                     {
                         confirmedRectangles ??= floatingDrawings.ToArray();
-                        confirmedRectangles[index] = drawing with { AdmittedBodyWrapRectangle = true };
+                        confirmedRectangles[index] = drawing with { AdmittedBodyRectangle = true };
                     }
                 }
             }

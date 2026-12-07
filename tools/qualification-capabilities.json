@@ -19423,6 +19423,7 @@
     "=DocxOpeningStaticTopBottomPictureReservesItsMeasuredFrame",
     "=DocxOpeningSquareFooterPictureWrapsBothSidesOnOneBaseline",
     "=DocxParagraphTopBottomPictureClearsItsOwnLabel",
+    "=DocxHiddenMarkRectangleKeepsItsFrameWithoutConsumingAFlowLine",
     "=DocxTopBottomBodyRectangleKeepsItsOwnLineOnTheAdmittedPage",
     "=DocxTopBottomBodyRectangleAtOwnerBottomClearsFollowingParagraph",
     "=DocxSideBodyRectangleMovesItsOwnerAndPreservesFollowingWrap",

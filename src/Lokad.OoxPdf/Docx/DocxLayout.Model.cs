@@ -154,6 +154,7 @@ internal sealed record DocxTextLineLayout(
     // heights are authored distances; automatic heights already contain metric scaling.
     public double? BodyLineBoxBaselineInsetPoints { get; init; }
     public double? BodyLineBoxHeightPoints { get; init; }
+    public bool OwnsHiddenAnchorRectangle { get; init; }
     public DocxParagraphPaintFrame? ParagraphTopBorderFrame { get; init; }
     public DocxParagraphPaintFrame? ParagraphBottomBorderFrame { get; init; }
     public DocxParagraphPaintFrame? ParagraphBoxBorderFrame { get; init; }

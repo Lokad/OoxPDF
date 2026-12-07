@@ -338,7 +338,7 @@ internal sealed partial class DocxRenderer
         {
             RenderFloatingTextBox(drawing, textBoxLayout, placedX, placedTop, width, height, graphics, pageImages, fontResources, markupContext, pageNumber, pageCount, diagnosticSink, cancellationToken, imageCache, ref imageIndex, navigation, drawingClip);
         }
-        else if ((drawing.Drawing.IsPageHeaderWrapRectangle || drawing.AdmittedBodyWrapRectangle ||
+        else if ((drawing.Drawing.IsPageHeaderWrapRectangle || drawing.AdmittedBodyRectangle ||
                 drawing.AdmittedCellSquareWrapRectangle) && drawing.Drawing.TextBoxBackingFill is { } backing)
         {
             PdfRectangle? cellClip = drawing.AdmittedCellSquareWrapRectangle ? drawingClip : null;
