@@ -4655,6 +4655,50 @@ internal static class DocxTableCellsTests
         TestAssert.Equal(11d, line.FontSize);
     }
 
+    public static void DocxTableSplitRowPaintsCompleteMergedTextOnce()
+    {
+        var heading = new DocxTableRow([Cell("Heading"), Cell("Column")], 12d) with { IsHeader = true, HeaderValue = "1" };
+        var filler = new DocxTableRow([Cell("Filler"), Cell("Spacer")], 40d);
+        var split = new DocxTableRow([
+            Cell("Merge A", "Merge B") with { HasVerticalMerge = true, VerticalMergeValue = "restart" },
+            Cell("Peer 1", "Peer 2", "Peer 3", "Peer 4", "Peer 5", "Peer 6", "Peer 7", "Peer 8")
+        ], 80d);
+        var continuation = new DocxTableRow([
+            Cell() with { HasVerticalMerge = true }, Cell("Following")
+        ], 16d);
+        var table = new DocxTable(null, [75d, 75d], [heading, filler, split, continuation]);
+        var document = new DocxDocument(170d, 110d, 10d, 10d, 10d, 10d, DocxPageSettings.Empty,
+            [], [], [], [new DocxTableElement(table)]);
+
+        foreach (var geometry in new[]
+        {
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout,
+            OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup
+        })
+        {
+            var pages = new DocxLayoutEngine(geometry)
+                .Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None).Pages;
+            var rows = pages.SelectMany(page => page.Items.OfType<DocxTableRowLayout>()).ToArray();
+            var restart = rows.Where(row => row.RowIndex == 2).ToArray();
+            TestAssert.Equal(2, restart.Length);
+            TestAssert.True(restart[0].Cells[0].TextLines.Select(line => line.Text).SequenceEqual(["Merge A", "Merge B"]),
+                "The first fragment must contain both measured source lines.");
+            TestAssert.Equal(0, restart[1].Cells[0].TextLines.Count);
+            TestAssert.True(restart.SelectMany(row => row.Cells[1].TextLines).Select(line => line.Text)
+                .SequenceEqual(Enumerable.Range(1, 8).Select(index => "Peer " + index)),
+                "The peer cell must retain all eight source lines in order.");
+            TestAssert.True(rows.Any(row => row.IsRepeatedHeader), "The continuation page must repeat the header.");
+            var last = rows.Single(row => row.RowIndex == 3);
+            TestAssert.True(last.Cells[0].IsVerticalMergeContinuation, "The following row must retain its merge decoration.");
+            TestAssert.Equal(0, last.Cells[0].TextLines.Count);
+            TestAssert.Equal("Following", last.Cells[1].TextLines.Single().Text);
+        }
+
+        static DocxTableCell Cell(params string[] text) => new(
+            text.Select(value => DocxTests.CreateDocxLayoutParagraph(value, 10d, 10d)).ToArray(),
+            null, null, null, null, [], DocxTableCellMargins.Empty);
+    }
+
     public static void DocxTableLayoutStageHonorsCantSplitRowsAtPageBoundary()
     {
         var first = new DocxTableRow([new DocxTableCell([DocxTests.CreateDocxLayoutParagraph("First")], null, null, null, null, [], DocxTableCellMargins.Empty)], 60d);

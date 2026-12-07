@@ -16326,6 +16326,7 @@
   "docx-merged-source-consumption": [
     "=DocxUnmatchedVerticalMergeKeepsOwnCellPaint",
     "=DocxGlyphlessMergedPictureAppearsOnceAcrossPages",
+    "=DocxTableSplitRowPaintsCompleteMergedTextOnce",
     "=DocxMergedCellOnOnePagePaintsItsSourceAndShadingOnce",
     "=DocxAlignedMergedSourcePaintsOnceAcrossPages",
     "=DocxMergedSharedBordersRetainEachNeighborRow",

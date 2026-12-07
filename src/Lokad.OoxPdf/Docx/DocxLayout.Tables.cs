@@ -682,6 +682,7 @@ internal sealed partial class DocxLayoutEngine
         int declaredKeepThroughRow = -1;
         int? previousRowPage = null;
         DocxTableFirstPageRows? firstPageRows = null;
+        HashSet<DocxTableCell>? consumedSplitMergeSources = null;
         Action advanceFrame = () => AdvanceTableFrame(physicalPage: false);
         void AdvanceTableFrame(bool physicalPage)
         {
@@ -745,7 +746,8 @@ internal sealed partial class DocxLayoutEngine
                 if (rowIndex < headerSourcePages.Length) headerSourcePages[rowIndex] = getPageNumber();
                 AddTableRowLayout(table, frame.Context, row, rowIndex, rowHeights, frame.EffectiveColumns,
                     frame.Scale, textMeasurer, defaultTabStopPoints, getPageNumber, ref currentItems,
-                    ref cursorY, paragraphSpacingScale, cellMemo, admittedHeight: remainingPageHeight);
+                    ref cursorY, paragraphSpacingScale, cellMemo, admittedHeight: remainingPageHeight,
+                    consumedSplitMergeSources: consumedSplitMergeSources);
                 markBoundaryContent();
                 previousRowPage = getPageNumber().Physical;
                 frameContainsNonHeadingContent |= !row.IsHeader;
@@ -807,10 +809,12 @@ internal sealed partial class DocxLayoutEngine
                 {
                     // Complete measured frames own explicit cuts; unknown geometry keeps
                     // the qualified median-pitch capacity and fragmentation fallback.
+                    if (consumedSplitMergeSources is null && !row.IsHeader && row.Cells.Any(cell => cell.IsVerticalMergeRestart))
+                        consumedSplitMergeSources = new(ReferenceEqualityComparer.Instance);
                     AddSplitTableRowLayout(table, row, rowIndex, frame, sourceColumnCount, headerRows, headerSourcePages, textMeasurer,
                         defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, resolveFrame,
                         fragmentBoundaries, advanceFrame, paragraphSpacingScale, splitPitch, continuationContentHeight,
-                        getFrameBottom, resolveWrapCursor, cellMemo, cellFragments);
+                        getFrameBottom, resolveWrapCursor, cellMemo, cellFragments, consumedSplitMergeSources);
                     markBoundaryContent();
                     frameContainsNonHeadingContent |= !row.IsHeader;
                     fragmented = true;
@@ -868,7 +872,7 @@ internal sealed partial class DocxLayoutEngine
             else
                 AddTableRowLayout(table, frame.Context, placedRow?.Row ?? row, rowIndex, rowHeights, frame.EffectiveColumns, frame.Scale, textMeasurer,
                     defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, paragraphSpacingScale, cellMemo,
-                    placedRowHeight: placedRow?.Height);
+                    placedRowHeight: placedRow?.Height, consumedSplitMergeSources: consumedSplitMergeSources);
             markBoundaryContent();
             previousRowPage = placementPage.Physical;
             frameContainsNonHeadingContent |= !row.IsHeader;
@@ -3370,12 +3374,13 @@ internal sealed partial class DocxLayoutEngine
         double? admittedHeight = null,
         DocxPageNumber? fieldPageNumber = null,
         bool isRepeatedHeader = false,
-        double? placedRowHeight = null)
+        double? placedRowHeight = null,
+        HashSet<DocxTableCell>? consumedSplitMergeSources = null)
     {
         double rowHeight = admittedHeight ?? placedRowHeight ?? rowHeights[rowIndex];
         var placed = CreateCompleteTableRowLayout(table, tableContext, row, rowIndex, rowHeights, effectiveColumns, scale,
             textMeasurer, defaultTabStopPoints, getPageNumber, cursorY, rowHeight, paragraphSpacingScale, cellMemo,
-            fieldPageNumber, currentItems.LastOrDefault() as DocxTableRowLayout, placedRowHeight);
+            fieldPageNumber, currentItems.LastOrDefault() as DocxTableRowLayout, placedRowHeight, consumedSplitMergeSources);
         currentItems.Add(isRepeatedHeader ? placed with { IsRepeatedHeader = true } : placed);
         cursorY -= rowHeight;
     }
@@ -3397,7 +3402,8 @@ internal sealed partial class DocxLayoutEngine
         DocxTableCellTextLinesMemo? cellMemo,
         DocxPageNumber? fieldPageNumber = null,
         DocxTableRowLayout? previousRow = null,
-        double? fullSourceRowHeight = null) =>
+        double? fullSourceRowHeight = null,
+        HashSet<DocxTableCell>? consumedSplitMergeSources = null) =>
         CreateTableRowLayout(
             table,
             tableContext,
@@ -3422,7 +3428,8 @@ internal sealed partial class DocxLayoutEngine
             adjustAtLeastBodySpacing: true,
             fieldPageNumber: fieldPageNumber,
             previousRow: previousRow,
-            fullSourceRowHeight: fullSourceRowHeight);
+            fullSourceRowHeight: fullSourceRowHeight,
+            consumedSplitMergeSources: consumedSplitMergeSources);
 
     private static double ResolveTableRowContinuationCapacity(DocxTableRow row, DocxTableLayoutFrame frame,
         IReadOnlyList<(DocxTableRow Row, int RowIndex)> headerRows, double continuationPageHeight)
@@ -3453,8 +3460,9 @@ internal sealed partial class DocxLayoutEngine
         double continuationPageHeight,
         Func<double> getFrameBottom,
         Func<DocxTableLayoutFrame, double, double, double>? resolveWrapCursor,
-        DocxTableCellTextLinesMemo? cellMemo = null,
-        IReadOnlyList<DocxCellOwnedRowFragment>? cellFragments = null)
+        DocxTableCellTextLinesMemo? cellMemo,
+        IReadOnlyList<DocxCellOwnedRowFragment>? cellFragments,
+        HashSet<DocxTableCell>? consumedSplitMergeSources)
     {
         double rowHeight = initialFrame.RowHeights[rowIndex];
         double continuationContentHeight = ResolveTableRowContinuationCapacity(row, initialFrame, headerRows, continuationPageHeight);
@@ -3506,7 +3514,8 @@ internal sealed partial class DocxLayoutEngine
                 adjustAtLeastBodySpacing: true,
                 cellSources: cellFragments?[fragmentIndex].Cells,
                 previousRow: currentItems.LastOrDefault() as DocxTableRowLayout,
-                sourceFragmentHeight: sourceFragmentHeight != fragmentHeight ? sourceFragmentHeight : null) with {
+                sourceFragmentHeight: sourceFragmentHeight != fragmentHeight ? sourceFragmentHeight : null,
+                consumedSplitMergeSources: consumedSplitMergeSources) with {
                     FootnoteReservations = cellFragments?[fragmentIndex].FootnoteReservations ?? []
                 });
             cursorY -= fragmentHeight;
@@ -3766,7 +3775,8 @@ internal sealed partial class DocxLayoutEngine
         DocxPageNumber? fieldPageNumber = null,
         DocxTableRowLayout? previousRow = null,
         double? sourceFragmentHeight = null,
-        double? fullSourceRowHeight = null)
+        double? fullSourceRowHeight = null,
+        HashSet<DocxTableCell>? consumedSplitMergeSources = null)
     {
         double[] cellWidths = GetTableRowCellWidths(row, effectiveColumns, scale);
         double rowTopPadding = ResolveTableRowTopPadding(row, paragraphSpacingScale);
@@ -3819,13 +3829,16 @@ internal sealed partial class DocxLayoutEngine
             var counterPageNumber = fieldPageNumber ?? currentPageNumber;
 
             DocxTableCell contentCell = verticalMergeOwner?.Cell ?? cell;
+            bool sourceConsumed = sourceWindow is null && (verticalMergeOwner is not null || cell.IsVerticalMergeRestart) &&
+                consumedSplitMergeSources?.Contains(contentCell) == true;
             double contentY = isVerticalMergeContinuation ? visualY : fullVisualY;
             double contentHeight = isVerticalMergeContinuation ? visualHeight : fullVisualHeight;
             double contentPaddingLeft = ResolveTableCellHorizontalEdgeInset(contentCell, "left", contentCell.Margins.LeftPoints, paragraphSpacingScale);
             double contentPaddingTop = rowTopPadding;
             double contentPaddingRight = ResolveTableCellHorizontalEdgeInset(contentCell, "right", contentCell.Margins.RightPoints, paragraphSpacingScale);
             double contentPaddingBottom = ResolveTableCellVerticalPadding(contentCell.Margins.BottomPoints, paragraphSpacingScale);
-            var (cellTextLines, cellPlacedImages, cellPlacedBoxes, cellNestedRows, cellUsedHeight, drawingAnchors, hiddenMarkBookmarks, _) = visualOwnership == DocxTableCellVisualOwnership.MissingVerticalMergeOwner
+            var (cellTextLines, cellPlacedImages, cellPlacedBoxes, cellNestedRows, cellUsedHeight, drawingAnchors, hiddenMarkBookmarks, _) =
+                sourceConsumed || visualOwnership == DocxTableCellVisualOwnership.MissingVerticalMergeOwner
                 ? (Array.Empty<DocxTextLineLayout>(), Array.Empty<DocxInlineImageLayout>(), Array.Empty<DocxInlineTextBoxLayout>(), Array.Empty<DocxTableRowLayout>(), 0d, Array.Empty<DocxPlacedDrawingAnchor>(), null, 0d)
                 : LayoutTableCellContent(contentCell, cellX, contentY, cellWidth, contentHeight, rowTopPadding, textMeasurer,
                     defaultTabStopPoints, counterPageNumber, pageCount, paragraphSpacingScale, cellMemo, currentPageIndex,
@@ -3834,12 +3847,12 @@ internal sealed partial class DocxLayoutEngine
                     squareWrap: FragmentCount == 1 && visualOwnership == DocxTableCellVisualOwnership.OwnCell
                         ? tableContext.CellWrapClearances?.GetValueOrDefault(contentCell)?.SquareRectangle
                         : null);
-            DocxCellWrapClearance? appliedWrap = visualOwnership == DocxTableCellVisualOwnership.OwnCell
+            DocxCellWrapClearance? appliedWrap = !sourceConsumed && visualOwnership == DocxTableCellVisualOwnership.OwnCell
                 ? ApplyTableCellWrap(tableContext, contentCell, FragmentCount > 1,
                     ref cellTextLines, ref cellPlacedImages, ref drawingAnchors, ref cellUsedHeight,
                     contentY + contentHeight, ref hiddenMarkBookmarks)
                 : null;
-            if (adjustAtLeastBodySpacing && FragmentCount == 1 && paragraphSpacingScale == 1d)
+            if (!sourceConsumed && adjustAtLeastBodySpacing && FragmentCount == 1 && paragraphSpacingScale == 1d)
                 (cellTextLines, cellPlacedImages) = AdjustTableMinimumLinePlacement(table, row, contentCell, cellTextLines, cellPlacedImages, textMeasurer,
                     contentHeight, rowTopPadding, cellUsedHeight, rowIndex == table.Rows.Count - 1,
                     rowIndex < tableContext.AlignedMinimumRowBottomMargins.Count ? tableContext.AlignedMinimumRowBottomMargins[rowIndex] : 0d,
@@ -3848,7 +3861,7 @@ internal sealed partial class DocxLayoutEngine
             // Publish the printed baseline before fragment membership, so the
             // admitted line is painted at the same position inside its clip.
             double fragmentBaselineScale = ResolveTableRowFragmentBaselineScale(row, paragraphSpacingScale, FragmentCount);
-            double fragmentBaselineCorrection = fragmentBaselineScale < 1d && textMeasurer is not null
+            double fragmentBaselineCorrection = !sourceConsumed && fragmentBaselineScale < 1d && textMeasurer is not null
                 ? ResolveTableCellFirstBaselineInset(DocxTableCellContent.GetMetricParagraphs(contentCell, tableContext.CancellationToken),
                     textMeasurer) * (1d - fragmentBaselineScale) : 0d;
             if (fragmentBaselineCorrection != 0d)
@@ -3879,7 +3892,8 @@ internal sealed partial class DocxLayoutEngine
                 .ToArray();
             if (sourceWindow is { VerticalOffset: > 0d } alignedWindow)
                 textLines = ShiftTextLines(textLines, -alignedWindow.VerticalOffset, 0d);
-            if (FragmentCount > 1 && drawingAnchors.Count != 0)
+            bool hasDrawingAnchors = drawingAnchors.Count != 0;
+            if (FragmentCount > 1 && hasDrawingAnchors)
             {
                 // The first admitted line owns the drawing, even when the
                 // paragraph itself continues in another physical fragment.
@@ -3937,6 +3951,17 @@ internal sealed partial class DocxLayoutEngine
                         nestedRow.Y + nestedRow.Height <= fragmentContentY + fragmentContentHeight + .001d).ToArray();
             if (sourceWindow is not null)
                 ProjectNestedMergeFragments(nestedTableRows, fragmentContentY, tableContext.CancellationToken);
+            // The first fragment can consume a complete top-aligned text
+            // source even when a taller neighbor splits the restart row.
+            if (consumedSplitMergeSources is not null && !row.IsHeader && cell.IsVerticalMergeRestart &&
+                FragmentCount > 1 && FragmentIndex == 0 && sourceWindow is null && cell.HasHorizontalTextDirection &&
+                cellTextLines.Count > 0 && textLines.Count == cellTextLines.Count &&
+                cellPlacedImages.Count == 0 && cellPlacedBoxes.Count == 0 && cellNestedRows.Count == 0 &&
+                !hasDrawingAnchors && hiddenMarkBookmarks is null && IsStaticTopAlignedMergeSource(cell) &&
+                cell.Paragraphs.All(paragraph => paragraph.InlineReferences.Count == 0) &&
+                cellTextLines.All(line => DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double bottom, out double top) &&
+                    bottom >= fragmentContentY - .000001d && top <= fragmentContentY + fragmentContentHeight + .000001d))
+                consumedSplitMergeSources.Add(cell);
             // Complete measured source content already admitted by its restart
             // row is consumed once. Continuations retain the visual cell for
             // shading/borders, without resetting that source at another origin.
