@@ -860,6 +860,7 @@
   ],
   "pptx-table-paint-ownership": [
     "PptxTableCellFillsKeepExplicitRemovalAndDirectAlpha",
+    "=PptxTableCellLinearGradientKeepsCellPaintAndLinks",
     "PptxTableParagraphDefaults",
     "PptxTableBorders",
     "PptxSyntheticExplicitTableBordersClampAtOuterEdges",

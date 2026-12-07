@@ -93,7 +93,10 @@ internal readonly record struct PptxSceneTableCell(
     XElement? TextBody,
     int LeadingParagraphsToSkip,
     bool HasUnsupportedTextOrientation,
-    bool HasUnsupportedVerticalOverflow);
+    bool HasUnsupportedVerticalOverflow)
+{
+    public (XElement Source, PptxSceneGradientFill Paint)? Gradient { get; init; }
+}
 
 internal readonly record struct PptxSceneTableCellTextStyle(RgbColor? Color, bool Bold);
 

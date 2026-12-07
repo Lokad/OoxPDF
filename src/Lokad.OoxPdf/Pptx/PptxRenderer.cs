@@ -65,7 +65,7 @@ internal sealed partial class PptxRenderer
                 cancellationToken, chartWorkbookCache, textSpanMemo, tableFrameMemo);
             IReadOnlyList<PptxPositionedTextSpan> shapeTextSpans = await ReadSceneShapeTextSpansAsync(context).ConfigureAwait(false);
             EmitUnsupportedFeatureDiagnostics(sceneSlide, slideXml, slide.PartName, slideIndex + 1, diagnosticSink,
-                warnedMustUnderstandParts, textSpanMemo);
+                warnedMustUnderstandParts, textSpanMemo, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             context = context with
             {

@@ -9,15 +9,19 @@ internal sealed partial class PptxSceneBuilder
 {
     internal const double MinimumTableCellInteriorWidthPoints = 2d;
 
-    private static PptxSceneTable ReadTable(XElement frame, PptxTheme theme, PptxColorMap colorMap, CancellationToken cancellationToken)
+    private static PptxSceneTable ReadTable(XElement frame, PptxSceneBounds? bounds, PptxTheme theme, PptxColorMap colorMap,
+        CancellationToken cancellationToken)
     {
         XElement? table = GetGraphicData(frame)?.Element(DrawingNamespace + "tbl");
         long[] sourceWidths = table?.Element(DrawingNamespace + "tblGrid")?.Elements(DrawingNamespace + "gridCol")
             .Select(ReadSourceTableColumnWidth).ToArray() ?? [];
         IReadOnlyList<double> rowHeights = ReadTableRowHeights(table);
         PptxSceneTableStyle style = ReadTableStyle(table);
+        bool allowCellGradient = bounds is { RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false } &&
+            frame.Document is { } source && source.Root?.Name == PresentationNamespace + "sld" &&
+            ReferenceEquals(frame.Parent, GetShapeTree(source)) && !IsPlaceholder(frame);
         IReadOnlyList<PptxSceneTableRow> rows = ReadTableRows(table, theme, colorMap, style, rowHeights.Count,
-            sourceWidths.Length, cancellationToken);
+            sourceWidths.Length, cancellationToken, allowCellGradient);
         bool rightToLeft = ReadTablePropertyFlag(table?.Element(DrawingNamespace + "tblPr"), "rtl");
         long[] widths = sourceWidths;
         long? gridWidth = SumPositiveTableColumnWidths(sourceWidths);
@@ -106,7 +110,7 @@ internal sealed partial class PptxSceneBuilder
             .ToArray() ?? [];
     }
 
-    internal static IReadOnlyList<PptxSceneTableRow> ReadTableRows(XElement? table, PptxTheme theme, PptxColorMap colorMap, PptxSceneTableStyle tableStyle, int rowCount, int columnCount, CancellationToken cancellationToken)
+    internal static IReadOnlyList<PptxSceneTableRow> ReadTableRows(XElement? table, PptxTheme theme, PptxColorMap colorMap, PptxSceneTableStyle tableStyle, int rowCount, int columnCount, CancellationToken cancellationToken, bool allowCellGradient = false)
     {
         if (table is null)
         {
@@ -134,7 +138,7 @@ internal sealed partial class PptxSceneBuilder
                     ReadPhysicalGridCoverage(cell, rowIndex, physicalColumn, rowCount, physicalGridExtents,
                         ref rowCoverage, out int columnSpan);
                     cells.Add(ReadTableCell(cell, theme, colorMap, tableStyle, rowIndex, physicalColumn,
-                        rowCount, columnCount, covered, columnSpan));
+                        rowCount, columnCount, covered, columnSpan, allowCellGradient));
                     continue;
                 }
 
@@ -147,7 +151,7 @@ internal sealed partial class PptxSceneBuilder
                 bool coveredContinuation = inferredContinuation || inHorizontalSpan && OoxXml.ReadBool(cell, "hMerge");
                 int columnIndex = coveredContinuation ? continuationColumn++ : nextColumn;
                 PptxSceneTableCell sceneCell = ReadTableCell(cell, theme, colorMap, tableStyle, rowIndex, columnIndex,
-                    rowCount, columnCount, inferredContinuation ? true : null);
+                    rowCount, columnCount, inferredContinuation ? true : null, allowCellGradient: allowCellGradient);
                 cells.Add(sceneCell);
                 if (!coveredContinuation)
                 {
@@ -301,17 +305,21 @@ internal sealed partial class PptxSceneBuilder
         return tableProperties.Element(DrawingNamespace + name) is not null;
     }
 
-    internal static PptxSceneTableCell ReadTableCell(XElement cell, PptxTheme theme, PptxColorMap colorMap, PptxSceneTableStyle tableStyle, int rowIndex, int columnIndex, int rowCount, int columnCount, bool? isMergedContinuation = null, int? effectiveColumnSpan = null)
+    internal static PptxSceneTableCell ReadTableCell(XElement cell, PptxTheme theme, PptxColorMap colorMap, PptxSceneTableStyle tableStyle, int rowIndex, int columnIndex, int rowCount, int columnCount, bool? isMergedContinuation = null, int? effectiveColumnSpan = null,
+        bool allowCellGradient = false)
     {
         (PptxSceneTextInsets textInsets, PptxSceneTableCellTextInsetSources textInsetSources, PptxSceneTextInsetValues textInsetValues) = ReadTableCellTextInsetInfo(cell);
         (PptxSceneTableCellVerticalAnchor verticalAnchor, string? verticalAnchorValue, PptxSceneTableCellVerticalAnchorSource verticalAnchorSource) = ReadTableCellVerticalAnchorInfo(cell);
         XElement? textBody = cell.Element(DrawingNamespace + "txBody");
         XElement? bodyProperties = textBody?.Element(DrawingNamespace + "bodyPr");
+        int columnSpan = effectiveColumnSpan ?? ReadTableCellColumnSpan(cell);
+        int rowSpan = ReadTableCellRowSpan(cell);
+        bool covered = isMergedContinuation ?? IsMergedTableCellContinuation(cell);
         return new PptxSceneTableCell(
             columnIndex,
-            effectiveColumnSpan ?? ReadTableCellColumnSpan(cell),
-            ReadTableCellRowSpan(cell),
-            isMergedContinuation ?? IsMergedTableCellContinuation(cell),
+            columnSpan,
+            rowSpan,
+            covered,
             textInsets,
             textInsetSources,
             textInsetValues,
@@ -330,7 +338,29 @@ internal sealed partial class PptxSceneBuilder
             textBody,
             CountLeadingEmptyTableCellParagraphs(textBody),
             PptxRenderer.HasUnsupportedTextOrientation((string?)bodyProperties?.Attribute("vert")),
-            HasUnsupportedTextVerticalOverflow(bodyProperties));
+            HasUnsupportedTextVerticalOverflow(bodyProperties))
+        {
+            Gradient = allowCellGradient && !covered && rowSpan == 1 && columnSpan == 1
+                ? ReadTableCellGradient(cell.Element(DrawingNamespace + "tcPr"), theme, colorMap) : null
+        };
+    }
+
+    private static (XElement Source, PptxSceneGradientFill Paint)? ReadTableCellGradient(
+        XElement? cellProperties, PptxTheme theme, PptxColorMap colorMap)
+    {
+        if (cellProperties?.Elements().FirstOrDefault(IsLocalFill) is not { } fill ||
+            fill.Name != DrawingNamespace + "gradFill" ||
+            fill.Element(DrawingNamespace + "lin") is not { } linear ||
+            fill.Element(DrawingNamespace + "path") is not null || fill.Element(DrawingNamespace + "tileRect") is not null)
+            return null;
+
+        long angle = linear.Attribute("ang") is null ? 0L : OoxXml.ParseOptionalLong(linear, "ang", -1L);
+        if (angle is < 0L or >= 21600000L ||
+            (angle % 5400000L != 0L && !OoxBoolean.IsXmlFalse((string?)linear.Attribute("scaled"), StringComparison.Ordinal)))
+            return null;
+
+        PptxSceneGradientFill gradient = ReadLinearGradient(fill, theme, colorMap);
+        return gradient is { HasGradient: true, HasUnsupportedGradient: false } ? (fill, gradient) : null;
     }
 
     private static int CountLeadingEmptyTableCellParagraphs(XElement? textBody)

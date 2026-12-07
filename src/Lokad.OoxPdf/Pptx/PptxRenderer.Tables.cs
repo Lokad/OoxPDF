@@ -47,7 +47,8 @@ internal sealed partial class PptxRenderer
         IReadOnlyList<TableBorderLine> ExplicitBorders,
         int TextClippedCellCount);
 
-    internal readonly record struct TableCellFill(double X, double Y, double Width, double Height, RgbColor Color, double Alpha);
+    internal readonly record struct TableCellFill(double X, double Y, double Width, double Height, RgbColor Color, double Alpha,
+        PptxSceneGradientFill? Gradient);
 
     private readonly record struct TableCellTextMeasurement(IReadOnlyList<PptxTextParagraphModel> Paragraphs,
         double? Height, TableWordArtSlots? WordArtSlots = null);
@@ -330,9 +331,10 @@ internal sealed partial class PptxRenderer
                     fill = sceneCell.StyleFill.Color;
                     fillAlpha = sceneCell.StyleFill.Alpha;
                 }
-                if (hasCellFill)
+                PptxSceneGradientFill? cellGradient = sceneCell.Gradient?.Paint;
+                if (hasCellFill || cellGradient is not null)
                 {
-                    cellFills.Add(new TableCellFill(cellX, cellBottom, columnWidth, cellHeight, fill, fillAlpha));
+                    cellFills.Add(new TableCellFill(cellX, cellBottom, columnWidth, cellHeight, fill, fillAlpha, cellGradient));
                 }
 
                 AddTableCellBorders(sceneCell.Borders, cellX, cellBottom, columnWidth, cellHeight, rowIndex, columnIndex);
@@ -668,6 +670,15 @@ internal sealed partial class PptxRenderer
     {
         foreach (TableCellFill fill in layout.CellFills)
         {
+            if (fill.Gradient is { } sourceGradient && ToGradientFill(sourceGradient) is { } gradient)
+            {
+                graphics.SaveState();
+                graphics.ClipRectangleEvenOdd(fill.X, fill.Y, fill.Width, fill.Height);
+                DrawLinearGradientFill(graphics, gradient, fill.X, fill.Y, fill.Width, fill.Height);
+                graphics.RestoreState();
+                continue;
+            }
+
             bool transparentFill = fill.Alpha < 0.999d;
             if (transparentFill)
             {

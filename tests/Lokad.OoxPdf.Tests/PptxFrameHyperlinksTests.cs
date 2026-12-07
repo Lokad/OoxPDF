@@ -172,6 +172,77 @@ internal static class PptxFrameHyperlinksTests
         }
     }
 
+    public static void PptxTableCellLinearGradientKeepsCellPaintAndLinks()
+    {
+        XNamespace p = "http://schemas.openxmlformats.org/presentationml/2006/main";
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        var solid = Render(new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "2F80ED"))));
+        var equal = Render(Gradient("2F80ED"));
+        var varying = Render(Gradient("F28C29", alpha: true));
+        AssertGradient(equal.Page, new PdfShadingStop(1d, 47, 128, 237));
+        AssertGradient(varying.Page, new PdfShadingStop(1d, 242, 140, 41));
+        TestAssert.True(varying.Page.ExtGStates.Any(state => state.FillAlpha == 0.6d), "Uniform stop alpha applies to cell shading.");
+
+        var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(solid.Page, "Cell");
+        foreach (var result in new[] { equal, varying })
+        {
+            TestAssert.Equal(0, result.Diagnostics.Count);
+            TestAssert.True(solid.Page.Annotations.SequenceEqual(result.Page.Annotations),
+                "Fill selection preserves frame and cell link ownership.");
+            TestAssert.True(glyphs.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(result.Page, "Cell")),
+                "Cell glyphs keep their paint origins and ink.");
+        }
+
+        var path = Render(Gradient("F28C29", path: true));
+        var absent = Render(null);
+        TestAssert.Equal(0, path.Page.Shadings.Count);
+        TestAssert.Equal(absent.Page.Content, path.Page.Content);
+        TestAssert.Equal("PPTX_UNSUPPORTED_GRADIENT_FILL", path.Diagnostics.Single().Id);
+
+        var turned = Render(Gradient("F28C29"), rotate: true);
+        TestAssert.Equal(0, turned.Page.Shadings.Count);
+        TestAssert.Equal("PPTX_UNSUPPORTED_GRADIENT_FILL", turned.Diagnostics.Single().Id);
+
+        XElement Gradient(string endColor, bool alpha = false, bool path = false) => new(a + "gradFill",
+            new XElement(a + "gsLst", Stop(0, "2F80ED", alpha), Stop(100000, endColor, alpha)),
+            path ? new XElement(a + "path", new XAttribute("path", "circle"))
+                : new XElement(a + "lin", new XAttribute("ang", 0), new XAttribute("scaled", 0)));
+
+        XElement Stop(int position, string color, bool alpha) => new(a + "gs", new XAttribute("pos", position),
+            new XElement(a + "srgbClr", new XAttribute("val", color),
+                alpha ? new XElement(a + "alpha", new XAttribute("val", 60000)) : null));
+
+        static void AssertGradient(PdfPage page, PdfShadingStop end)
+        {
+            PdfShadingResource resource = page.Shadings.Single();
+            var shading = TestAssert.NotNull(resource.Shading as PdfAxialShading);
+            TestAssert.Equal((72d, 432d, 216d, 432d), (shading.X0, shading.Y0, shading.X1, shading.Y1));
+            TestAssert.Equal(new PdfShadingStop(0d, 47, 128, 237), shading.Stops[0]);
+            TestAssert.Equal(end, shading.Stops[^1]);
+            TestAssert.Contains("72 396 144 72 re W* n", page.Content);
+            TestAssert.Contains("/" + resource.ResourceName + " sh", page.Content);
+            PdfContentValidator.ValidatePage(page, 0, default);
+        }
+
+        (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(XElement? fill, bool rotate = false)
+        {
+            var parts = LinkedCellTableParts(linkFrame: true);
+            const string slidePart = "ppt/slides/slide1.xml";
+            var xml = XDocument.Parse(parts[slidePart]);
+            XElement frame = xml.Descendants(p + "graphicFrame").Single();
+            frame.Descendants(a + "tcPr").Single().Add(fill);
+            if (rotate) frame.Element(p + "xfrm")!.SetAttributeValue("rot", 5400000);
+            parts[slidePart] = xml.ToString();
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = Ooxml.OoxPackage.Open(input, default);
+            var document = new Pptx.PptxReader().Read(package, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var page = new Pptx.PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, diagnostics.Add, default).ToBlockingEnumerable().Single();
+            return (page, diagnostics);
+        }
+    }
+
     public static void PptxNarrowStandaloneTableColumnsShareWrapHeightAndPaint()
     {
         const int minimumWithDefaultMargins = 208280;

@@ -9,7 +9,7 @@ namespace Lokad.OoxPdf.Pptx;
 internal sealed partial class PptxRenderer
 {
     private static void EmitUnsupportedFeatureDiagnostics(PptxSceneSlide sceneSlide, XDocument slideXml, string partName, int slideIndex, Action<OoxPdfDiagnostic>? diagnosticSink, HashSet<string> warnedParts,
-        IReadOnlyDictionary<PptxTextSpanMemoKey, IReadOnlyList<PptxPositionedTextSpan>>? textSpanMemo)
+        IReadOnlyDictionary<PptxTextSpanMemoKey, IReadOnlyList<PptxPositionedTextSpan>>? textSpanMemo, CancellationToken cancellationToken)
     {
         if (diagnosticSink is null)
         {
@@ -107,7 +107,7 @@ internal sealed partial class PptxRenderer
         }
 
         bool hasPictureBackground = sceneSlide.BackgroundCandidates().Any(candidate => candidate.Background.HasStretchPicture);
-        HashSet<XElement>? paintedOutlineGradients = null;
+        HashSet<XElement>? paintedGradients = null;
         foreach (var source in EnumerateScenePaintSources(sceneSlide))
             EmitNodeDiagnostics(source.Nodes, source.ColorMap, source.RenderPlaceholders, source.PartName ?? partName);
 
@@ -115,7 +115,7 @@ internal sealed partial class PptxRenderer
         // while drawing-owned content shares scene visibility, including groups.
         // Part-level compatibility, timing and transition checks stay independent.
         if (VisibleSlideElements(DrawingNamespace + "gradFill").Any(gradient =>
-            paintedOutlineGradients?.Contains(gradient) != true && IsUnsupportedNonShapeGradientFill(gradient)))
+            paintedGradients?.Contains(gradient) != true && IsUnsupportedNonShapeGradientFill(gradient)))
             Emit("PPTX_UNSUPPORTED_GRADIENT_FILL", "gradient fill");
         foreach (var (background, owner) in sceneSlide.BackgroundCandidates())
         {
@@ -135,7 +135,9 @@ internal sealed partial class PptxRenderer
         XElement? backgroundReference = slideXml.Root?.Element(PresentationNamespace + "cSld")?
             .Element(PresentationNamespace + "bg")?.Element(PresentationNamespace + "bgRef");
         if (PptxSceneBuilder.HasUnsupportedAlpha(slideXml, color =>
-            (backgroundReference is null || !ReferenceEquals(color.Parent, backgroundReference)) && IsNonShapeColor(color)))
+            (backgroundReference is null || !ReferenceEquals(color.Parent, backgroundReference)) &&
+            (color.Parent?.Parent?.Parent is not { } gradient || paintedGradients?.Contains(gradient) != true) &&
+            IsNonShapeColor(color)))
             Emit("PPTX_UNSUPPORTED_TRANSPARENCY", "transparency");
 
         IEnumerable<XElement> VisibleSlideElements(XName name) =>
@@ -152,7 +154,17 @@ internal sealed partial class PptxRenderer
                 if (shape?.OutlineGradient is not null &&
                     node.Source.Element(PresentationNamespace + "spPr")?
                         .Element(DrawingNamespace + "ln")?.Element(DrawingNamespace + "gradFill") is { } outlineGradient)
-                    (paintedOutlineGradients ??= []).Add(outlineGradient);
+                    (paintedGradients ??= []).Add(outlineGradient);
+                if (node.Table is { } table)
+                {
+                    foreach (PptxSceneTableRow row in table.Rows)
+                    foreach (PptxSceneTableCell cell in row.Cells)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (cell.Gradient is { } cellGradient)
+                            (paintedGradients ??= []).Add(cellGradient.Source);
+                    }
+                }
                 gradient = gradient || shape is { GradientFill.HasUnsupportedGradient: true } ||
                     shape is { GradientFill.HasGradient: true, CustomGeometry.HasGeometry: true, UsesSlideBackgroundFill: false } &&
                     !TryResolveCustomShapeFillPath(shape.CustomGeometry, out _, requireNormalFill: true) ||
