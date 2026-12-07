@@ -908,6 +908,7 @@ internal sealed record DocxInlineImage(double WidthPoints, double HeightPoints, 
     // Owning w:r properties for review decoration; an image-only run has no text.
     public DocxTextRun? SourceRunStyle { get; init; }
     public double InlineBaselineOffsetPoints { get; init; }
+    public DocxInlineArrow? InlineArrow { get; init; }
     public DocxPictureRectangle Crop { get; init; }
     public DocxPictureRectangle Fill { get; init; }
     public bool IsCroppedOut { get; init; }
@@ -928,6 +929,8 @@ internal sealed record DocxInlineImage(double WidthPoints, double HeightPoints, 
     public int SourceTextOffsetInRun { get; init; }
     public int SourceOrderInRun { get; init; }
 }
+
+internal readonly record struct DocxInlineArrow(RgbColor? Fill, RgbColor? Stroke, double StrokeWidth);
 
 internal readonly record struct DocxPictureRectangle(double Left, double Top, double Right, double Bottom)
 {

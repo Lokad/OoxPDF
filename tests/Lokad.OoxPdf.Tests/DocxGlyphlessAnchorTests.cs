@@ -3271,6 +3271,94 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxCanonicalVmlInlineArrowPaintsBeforeItsLabel()
+    {
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace v = OoxNamespaces.VmlNamespace;
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement paragraph = document.Descendants(w + "p").Single();
+        XElement pict = XElement.Parse("""
+            <w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                    xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+              <v:shapetype id="ArrowLocalType" o:spt="13" coordsize="21600,21600" adj="16200,5400"
+                           path="m@0,l@0@1,0@1,0@2@0@2@0,21600,21600,10800xe">
+                <v:stroke joinstyle="miter"/>
+                <v:formulas>
+                  <v:f eqn="val #0"/><v:f eqn="val #1"/><v:f eqn="sum height 0 #1"/>
+                  <v:f eqn="sum 10800 0 #1"/><v:f eqn="sum width 0 #0"/>
+                  <v:f eqn="prod @4 @3 10800"/><v:f eqn="sum width 0 @5"/>
+                </v:formulas>
+                <v:path o:connecttype="custom"/>
+                <v:handles><v:h position="#0,#1" xrange="0,21600" yrange="0,10800"/></v:handles>
+              </v:shapetype>
+              <v:shape type="#ArrowLocalType" style="width:120pt;height:40pt" fillcolor="#FFA500"/>
+            </w:pict>
+            """);
+        XElement shape = pict.Element(v + "shape")!;
+        XElement type = pict.Element(v + "shapetype")!;
+        XElement arrowRun = new(w + "r");
+        paragraph.ReplaceNodes(arrowRun, new XElement(w + "r", new XElement(w + "t", "TRIAGE LABEL")));
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage baseline = Paint(expectWarning: false);
+            arrowRun.Add(pict);
+            PdfPage visible = Paint(expectWarning: false);
+            var controlLabel = Label(baseline);
+            var label = Label(visible);
+            TestAssert.Equal(controlLabel.X + 120d, label.X);
+            TestAssert.True(label.Y < controlLabel.Y, "The inline arrow's height contributes to its owning line.");
+            TestAssert.Equal(0, visible.Images.Count);
+            const string pathPattern = @"(?m)^([\d.]+) ([\d.]+) m\r?\n((?:[\d.]+ [\d.]+ l\r?\n){6})h\r?\n";
+            var path = Regex.Match(visible.Content, pathPattern);
+            TestAssert.True(path.Success, "The arrow must be a closed seven-vertex vector.");
+            var points = Regex.Matches(path.Value, @"([\d.]+) ([\d.]+) [ml]")
+                .Select(match => (X: double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
+                    Y: double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture))).ToArray();
+            TestAssert.Equal(label.X, points.Max(point => point.X));
+            TestAssert.Equal(120d, points.Max(point => point.X) - points.Min(point => point.X));
+            TestAssert.Equal(40d, points.Max(point => point.Y) - points.Min(point => point.Y));
+            TestAssert.Equal(3, points.Count(point => point.X == label.X - 30d && point.Y >= label.Y + 10d));
+            TestAssert.True(visible.Content.Contains("1 0.647 0 rg", StringComparison.Ordinal) &&
+                visible.Content.Contains("0 G", StringComparison.Ordinal) &&
+                visible.Content.Contains("0.75 w", StringComparison.Ordinal) &&
+                visible.Content.Contains("B*", StringComparison.Ordinal), "The authored fill and default outline must both paint.");
+
+            shape.SetAttributeValue("stroked", "f");
+            PdfPage fillOnly = Paint(expectWarning: false);
+            TestAssert.Equal(label, Label(fillOnly));
+            TestAssert.True(fillOnly.Content.Contains("1 0.647 0 rg", StringComparison.Ordinal) &&
+                fillOnly.Content.Contains("f*", StringComparison.Ordinal) && !fillOnly.Content.Contains("B*", StringComparison.Ordinal),
+                "Disabling the outline must preserve fill and inline advance.");
+            shape.SetAttributeValue("stroked", null);
+
+            type.SetAttributeValue("adj", "15000,5400");
+            TestAssert.Equal(baseline.Content, Paint(expectWarning: true).Content);
+            type.SetAttributeValue("adj", "16200,5400");
+            shape.SetAttributeValue("fillcolor", "window");
+            TestAssert.Equal(baseline.Content, Paint(expectWarning: true).Content);
+            shape.SetAttributeValue("fillcolor", "#FFA500");
+            pict.Remove();
+
+            PdfPage Paint(bool expectWarning)
+            {
+                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                PdfPage page = Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry, diagnostics.Add).Single();
+                TestAssert.Equal(expectWarning ? 1 : 0, diagnostics.Count(diagnostic => diagnostic.Id == "DOCX_UNSUPPORTED_VML"));
+                return page;
+            }
+        }
+
+        static (double X, double Y) Label(PdfPage page)
+        {
+            var text = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                .Single(show => show.Text == "TRIAGE LABEL");
+            return (text.X, text.Y);
+        }
+    }
+
     public static void DocxOpeningParagraphSquarePictureWrapsWholeWords()
     {
         const string prefix = "MMMMMMMMMMMMMM";

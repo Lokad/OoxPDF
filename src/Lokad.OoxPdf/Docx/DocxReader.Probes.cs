@@ -493,7 +493,7 @@ internal sealed partial class DocxReader
     private static bool IsSupportedVmlElement(XElement element, OoxPackage package, IReadOnlyDictionary<string, OoxRelationship> relationships)
     {
         return IsSupportedVmlImageElement(element, package, relationships) ||
-            IsSupportedVmlTextBoxElement(element) ||
+            IsSupportedVmlTextBoxElement(element) || IsSupportedVmlArrowElement(element) ||
             IsInertVmlDefinitionElement(element);
     }
 

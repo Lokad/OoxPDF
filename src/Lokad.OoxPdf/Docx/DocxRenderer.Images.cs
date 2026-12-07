@@ -168,6 +168,11 @@ internal sealed partial class DocxRenderer
         int pageIndex, CancellationToken cancellationToken, Dictionary<string, PdfImageXObject?> imageCache, ref int imageIndex,
         IReadOnlyDictionary<FontRequest, PptxRenderer.SvgTextFont?>? svgTextFonts)
     {
+        if (image.InlineArrow is { } arrow)
+        {
+            PaintInlineArrow(graphics, paintFrame, arrow, paintFrame.Width / image.WidthPoints);
+            return true;
+        }
         PdfGraphicsBuilder.ContentMark? beforeBacking = null;
         if (image.BackingFill is { } backing)
         {
@@ -202,6 +207,31 @@ internal sealed partial class DocxRenderer
             if (beforeBacking is { } mark) graphics.TruncateContent(mark);
             return false;
         }
+    }
+
+    private static void PaintInlineArrow(PdfGraphicsBuilder graphics, PdfRectangle frame, DocxInlineArrow arrow, double scale)
+    {
+        var (x, y, width, height) = frame;
+        double shoulder = x + width * .75d;
+        double shaftBottom = y + height * .25d;
+        double shaftTop = y + height * .75d;
+        graphics.SaveState();
+        try
+        {
+            graphics.AppendPolygonPath([(shoulder, y + height), (shoulder, shaftTop), (x, shaftTop),
+                (x, shaftBottom), (shoulder, shaftBottom), (shoulder, y), (x + width, y + height / 2d)]);
+            if (arrow.Fill is { } fill) graphics.SetFillRgb(fill.Red, fill.Green, fill.Blue);
+            if (arrow.Stroke is { } stroke)
+            {
+                graphics.SetStrokeRgb(stroke.Red, stroke.Green, stroke.Blue);
+                graphics.SetLineWidth(arrow.StrokeWidth * scale);
+                graphics.SetLineJoin(0);
+                if (arrow.Fill is not null) graphics.FillAndStrokeCurrentPathEvenOdd();
+                else graphics.StrokeCurrentPath();
+            }
+            else graphics.FillCurrentPathEvenOdd();
+        }
+        finally { graphics.RestoreState(); }
     }
 
     private static void PaintDrawingGradientBacking(PdfGraphicsBuilder graphics, PdfRectangle frame,
