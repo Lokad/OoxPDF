@@ -121,10 +121,23 @@ internal static partial class PptxWorkbookOwnershipTests
         {
             var parts = Parts(PptxTests.EmbeddedChartWorkbook());
             SetHiddenColumnRuns(parts, 2, runs);
+            ChangeXml(parts, "xl/worksheets/sheet1.xml", xml =>
+            {
+                XNamespace s = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+                XNamespace vendor = "urn:ooxpdf:worksheet-visibility-test";
+                xml.Root!.Add(new XElement(s + "extLst",
+                    new XElement(s + "ext", new XAttribute("uri", "{0C5385D3-C54E-4AB5-8FE9-419A0F63A264}"),
+                        new XElement(vendor + "worksheetProperties",
+                            new XElement(s + "row", new XAttribute("r", 2), new XAttribute("hidden", 1)),
+                            new XElement(s + "col", new XAttribute("min", 1), new XAttribute("max", 1),
+                                new XAttribute("hidden", 1))))));
+            });
             var workbook = Read(parts);
             var values = workbook.ReadRangeCells("Sheet1!A2:B2");
             TestAssert.True(!values[0].ColumnHidden && values[1].ColumnHidden,
-                "Repeating a hidden range preserves adjacent visible and hidden columns.");
+                "Only worksheet column definitions can hide chart range cells.");
+            TestAssert.True(!values[0].RowHidden && !values[1].RowHidden,
+                "Row visibility comes from the owned worksheet row.");
             TestAssert.Equal("North", values[0].Text);
             TestAssert.Equal("8.2", values[1].Text);
             var lastColumns = workbook.ReadRangeCells("Sheet1!XFC2:XFD2");

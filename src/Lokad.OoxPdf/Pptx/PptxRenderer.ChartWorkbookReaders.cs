@@ -309,10 +309,14 @@ internal sealed partial class PptxRenderer
     {
         XDocument document = workbookPackage.LoadXml(worksheetPart, cancellationToken);
         OoxMemory.GrowModel(modelStorage, document, cancellationToken);
+        // Worksheet extensions can carry their own records. Only the
+        // worksheet grid and column definitions supply chart values and visibility.
+        XElement? worksheet = document.Element(SpreadsheetNamespace + "worksheet");
+        var rows = worksheet?.Element(SpreadsheetNamespace + "sheetData")?.Elements(SpreadsheetNamespace + "row") ?? [];
         var cells = new Dictionary<string, ChartWorkbookCell>(StringComparer.OrdinalIgnoreCase);
         var hiddenRows = new HashSet<int>();
         bool[] hiddenColumns = [];
-        foreach (XElement row in document.Descendants(SpreadsheetNamespace + "row"))
+        foreach (XElement row in rows)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (IsOoxmlTrue((string?)row.Attribute("hidden")) &&
@@ -324,7 +328,7 @@ internal sealed partial class PptxRenderer
             }
         }
 
-        foreach (XElement column in document.Descendants(SpreadsheetNamespace + "col"))
+        foreach (XElement column in worksheet?.Elements(SpreadsheetNamespace + "cols").Elements(SpreadsheetNamespace + "col") ?? [])
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!IsOoxmlTrue((string?)column.Attribute("hidden")) ||
@@ -351,7 +355,7 @@ internal sealed partial class PptxRenderer
             hiddenColumns.AsSpan(firstHiddenColumn, lastHiddenColumn - firstHiddenColumn + 1).Fill(true);
         }
 
-        foreach (XElement cell in document.Descendants(SpreadsheetNamespace + "c"))
+        foreach (XElement cell in rows.Elements(SpreadsheetNamespace + "c"))
         {
             cancellationToken.ThrowIfCancellationRequested();
             string? reference = (string?)cell.Attribute("r");

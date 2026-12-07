@@ -90,7 +90,9 @@ internal static partial class PptxWorkbookOwnershipTests
         const string chart = "ppt/charts/chart1.xml";
         const string embedded = "ppt/embeddings/Microsoft_Excel_Sheet1.xlsx";
         const string sharedStrings = "xl/sharedStrings.xml";
+        const string worksheet = "xl/worksheets/sheet1.xml";
         XNamespace c = OoxNamespaces.ChartNamespace;
+        XNamespace s = OoxNamespaces.SpreadsheetNamespace;
         var source = PptxInheritanceFixture.ReadParts(TestFixtures.PublicCasePath("pptx-ladder-11-chart-bar-clustered-port.pptx"),
             "9659FE5E168A7DF196D879D79C2E126D6624360BD40A9ECD75B898D7BCAEEF55");
         ChangeXml(source, chart, xml => xml.Descendants(c + "ser").Single().Element(c + "tx")!
@@ -105,7 +107,22 @@ internal static partial class PptxWorkbookOwnershipTests
             title[0][0].Origin.Y == title[1][0].Origin.Y, "The saved title words paint in order on one baseline.");
         PdfContentValidator.ValidatePage(encoded, 0, default);
 
-        PdfPage Render(string separator)
+        XNamespace metadata = "urn:ooxpdf:qualification:inert";
+        PdfPage withMetadata = Render("_x000D_", sheet => sheet.Add(new XElement(s + "extLst",
+            new XElement(s + "ext", new XAttribute("uri", "{D4687B71-4BB9-4944-8871-76FE096730AB}"),
+                new XElement(metadata + "metadata", ReplacementCell())))));
+        TestAssert.Equal(encoded.Content, withMetadata.Content);
+        PortableRenderingTests.ReadPaintedSourceLabels(withMetadata, ["Headcount", "Forecast"], fontPrefix: "CT");
+
+        PdfPage changed = Render("_x000D_", sheet => sheet.Element(s + "sheetData")!.Elements(s + "row")
+            .SelectMany(row => row.Elements(s + "c")).Single(cell => (string?)cell.Attribute("r") == "B1")
+            .ReplaceWith(ReplacementCell()));
+        PortableRenderingTests.ReadPaintedSourceLabels(changed, ["Owned", "Caption"], fontPrefix: "CT");
+
+        XElement ReplacementCell() => new(s + "c", new XAttribute("r", "B1"),
+            new XAttribute("t", "str"), new XElement(s + "v", "Owned Caption"));
+
+        PdfPage Render(string separator, Action<XElement>? editWorksheet = null)
         {
             var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
             var book = Parts(parts[embedded]);
@@ -113,6 +130,8 @@ internal static partial class PptxWorkbookOwnershipTests
             TestAssert.Contains("<t>Headcount</t>", strings);
             book[sharedStrings] = TestFixtures.Utf8(strings.Replace("<t>Headcount</t>",
                 $"<t>Headcount{separator}Forecast</t>", StringComparison.Ordinal));
+            if (editWorksheet is not null)
+                ChangeXml(book, worksheet, xml => editWorksheet(xml.Root!));
             using (var workbook = TestFixtures.CreateZipPackage(book)) parts[embedded] = workbook.ToArray();
             using var input = TestFixtures.CreateZipPackage(parts);
             return PptxTests.RenderSingleSlidePage(input, resolver);
