@@ -66,8 +66,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   admitting its paragraphs together.
   Square-wrapped opening pictures can split plain static text across both sides
   when it fits on the existing row.
-  Eligible fixed text-relative frames can move with a plain following paragraph
-  to the next column on the same page. Text wraps beside the frame there.
+  Eligible fixed text-relative frames reserve their authored height when text
+  wraps above and below them. Side-wrapped frames can move with a plain
+  following paragraph to the next column on the same page.
 - Direct table properties override styles. The first row can supply preferred
   width, indent and layout to a standalone table. Supported rows and nested
   tables continue at measured boundaries. A height without a rule is a minimum.

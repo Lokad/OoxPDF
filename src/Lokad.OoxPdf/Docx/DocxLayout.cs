@@ -610,7 +610,7 @@ internal sealed partial class DocxLayoutEngine
         foreach (var drawing in document.FloatingDrawings)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (drawing is { IsColumnRelativeLegacySideFrame: true, LayoutBlockIndex: int owner })
+            if (drawing is { IsColumnRelativeLegacyFrame: true, WrapKind: DocxFloatingWrapKind.Square, LayoutBlockIndex: int owner })
                 (columnLegacyFrames ??= []).TryAdd(owner, drawing);
         }
         bool hasSourceSectionStarts = document.FinalSectionBreak is not null && document.Settings.MirrorMargins != true;

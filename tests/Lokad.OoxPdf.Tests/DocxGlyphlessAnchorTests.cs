@@ -2442,6 +2442,70 @@ internal static class DocxGlyphlessAnchorTests
             """;
     }
 
+    public static void DocxFixedTextRelativeLegacyFrameReservesAuthoredNotBesideHeight()
+    {
+        const string spacing = """
+            <w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>
+            """;
+        const string frame = """
+            <w:framePr w:w="2000" w:h="480" w:hRule="exact" w:wrap="notBeside" w:vAnchor="text" w:hAnchor="text"/>
+            """;
+        const string runProperties = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="20"/></w:rPr>""";
+        const string trailingBreak = """<w:r><w:br w:type="page"/></w:r>""";
+        const string before = "BEFORE FRAME";
+        const string first = "FRAMED ONE";
+        const string second = "FRAMED TWO";
+        const string after = "AFTER FRAME";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+
+        foreach (var (mode, geometry) in Views())
+        {
+            var single = Render(twoLines: false, trailing: trailingBreak);
+            var pair = Render(twoLines: true, trailing: trailingBreak);
+            TestAssert.Equal(single.Single().Content, Render(twoLines: false, trailing: "").Single().Content);
+            TestAssert.Equal(pair.Single().Content, Render(twoLines: true, trailing: "").Single().Content);
+
+            var firstLine = FindLabel(single, first);
+            var following = FindLabel(single, after);
+            var prefix = FindLabel(single, before);
+            TestAssert.Equal(prefix, FindLabel(pair, before));
+            TestAssert.Equal(firstLine, FindLabel(pair, first));
+            TestAssert.Equal(following, FindLabel(pair, after));
+
+            var secondLine = FindLabel(pair, second);
+            TestAssert.True(firstLine.Page == 1 && following.Page == 1 && secondLine.Page == 1 &&
+                Math.Abs(prefix.Y - firstLine.Y - 12d) < .1d &&
+                Math.Abs(firstLine.Y - secondLine.Y - 12d) < .1d &&
+                Math.Abs(firstLine.Y - following.Y - 24d) < .1d,
+                "The follower must clear the full authored height even when the frame has one visible line.");
+            TestAssert.True(!DocxCommentsTests.ReadEmbeddedGlyphTextShows(single.Single())
+                .Any(show => show.Text.Contains(second, StringComparison.Ordinal)),
+                "Only the two-line source should paint the second label.");
+
+            double bottom = ViewportBottom(single.Single());
+            TestAssert.Equal(bottom, ViewportBottom(pair.Single()));
+            TestAssert.True(following.Y < bottom && secondLine.Y > bottom && firstLine.Y < bottom + 24d,
+                "The frame must keep both possible line baselines inside its viewport and the follower outside it.");
+
+            PdfPage[] Render(bool twoLines, string trailing)
+            {
+                string framed = $"<w:p><w:pPr>{spacing}{frame}</w:pPr>{Run(first)}";
+                if (twoLines) framed += $"<w:r><w:br/></w:r>{Run(second)}";
+                return RenderFrameBody(Paragraph(before, spacing, runProperties) + framed + trailing + "</w:p>" +
+                    Paragraph(after, spacing, runProperties), 8000, resolver, mode, geometry, width: 9600, margin: 800);
+            }
+        }
+
+        static string Run(string label) => $"<w:r>{runProperties}<w:t>{label}</w:t></w:r>";
+
+        static double ViewportBottom(PdfPage page)
+        {
+            Match clip = Regex.Match(page.Content, @"(?m)^40 (?<bottom>[-0-9.]+) 100 24 re W n");
+            TestAssert.True(clip.Success, "The exact-height frame must publish its authored 100×24pt viewport.");
+            return double.Parse(clip.Groups["bottom"].Value, CultureInfo.InvariantCulture);
+        }
+    }
+
     public static void DocxLegacyFrameNotBesideClearsFollowingParagraphWithoutMovingFrame()
     {
         const string sideFrame = """

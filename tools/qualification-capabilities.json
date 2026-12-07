@@ -19395,6 +19395,7 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "docx-glyphless-anchors": [
+    "=DocxFixedTextRelativeLegacyFrameReservesAuthoredNotBesideHeight",
     "=DocxGroupedLegacyTextFrameWrapsAtFollowingParagraph",
     "=DocxLegacyFrameRunBreaksFollowCompatibilitySetting",
     "=DocxColumnRelativeLegacyFrameKeepsSixLinesTogetherAndWrapsFollower",
