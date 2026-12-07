@@ -30,7 +30,8 @@ internal sealed partial class PptxSceneBuilder
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            XElement? chartSpace = chartXml?.Root;
+            XElement? chartSpace = chartXml?.Element(ChartNamespace + "chartSpace");
+            XElement? chart = chartSpace?.Element(ChartNamespace + "chart");
             PptxColorMap colorMap = PptxColorMap.FromElement(chartSpace?.Element(ChartNamespace + "clrMapOvr"), sourceColorMap);
             IReadOnlyDictionary<string, OoxRelationship> chartRelationships = chartPart is null
                 ? new Dictionary<string, OoxRelationship>(StringComparer.Ordinal)
@@ -47,7 +48,7 @@ internal sealed partial class PptxSceneBuilder
                 ? PptxSceneChartStyle.Undefined
                 : ReadChartStylePart(package, chartRelationships, theme, colorMap, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            XElement? plotArea = chartXml?.Descendants(ChartNamespace + "plotArea").FirstOrDefault();
+            XElement? plotArea = chart?.Element(ChartNamespace + "plotArea");
             IReadOnlyList<PptxSceneChartPlot> plots = ReadChartPlots(plotArea, theme, colorMap);
             cancellationToken.ThrowIfCancellationRequested();
             int? legacyStyleId = int.TryParse(ReadChartElementValue(chartSpace, "style"), NumberStyles.Integer,
@@ -71,7 +72,7 @@ internal sealed partial class PptxSceneBuilder
                 chartXml,
                 colorMap,
                 externalData,
-                ReadChartOptions(chartXml),
+                ReadChartOptions(chartSpace, chart),
                 paletteColors,
                 stylePart,
                 legacyStyleId,
@@ -79,8 +80,8 @@ internal sealed partial class PptxSceneBuilder
                 seriesStyleId,
                 plots,
                 axes,
-                ReadChartTitle(chartXml, theme, colorMap, plots),
-                ReadChartLegend(chartXml, theme, colorMap),
+                ReadChartTitle(chart, theme, colorMap, plots),
+                ReadChartLegend(chart, theme, colorMap),
                 ReadChartTextStyleOverride(chartSpace, theme, colorMap),
                 ReadChartManualLayout(plotArea),
                 ReadChartShapeStyle(chartSpace?.Element(ChartNamespace + "spPr"), theme, colorMap),
@@ -94,10 +95,8 @@ internal sealed partial class PptxSceneBuilder
         }
     }
 
-    private static PptxSceneChartOptions ReadChartOptions(XDocument? chartXml)
+    private static PptxSceneChartOptions ReadChartOptions(XElement? chartSpace, XElement? chart)
     {
-        XElement? chartSpace = chartXml?.Root;
-        XElement? chart = chartSpace?.Element(ChartNamespace + "chart");
         return new(
             ReadOptionalChartBoolean(chartSpace, "date1904"),
             ReadOptionalChartBoolean(chart, "plotVisOnly"),

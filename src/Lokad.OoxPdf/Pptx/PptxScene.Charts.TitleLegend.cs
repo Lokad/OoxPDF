@@ -7,11 +7,8 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxSceneBuilder
 {
-    private static PptxSceneChartTitle ReadChartTitle(XDocument? chartXml, PptxTheme theme, PptxColorMap colorMap, IReadOnlyList<PptxSceneChartPlot> plots)
+    private static PptxSceneChartTitle ReadChartTitle(XElement? chart, PptxTheme theme, PptxColorMap colorMap, IReadOnlyList<PptxSceneChartPlot> plots)
     {
-        XElement? chart = chartXml?
-            .Descendants(ChartNamespace + "chart")
-            .FirstOrDefault();
         XElement? title = chart?.Element(ChartNamespace + "title");
         XElement? titleText = title?.Element(ChartNamespace + "tx");
         PptxSceneChartTitle parsed = ReadChartTitleElement(title, theme, colorMap);
@@ -82,11 +79,9 @@ internal sealed partial class PptxSceneBuilder
         };
     }
 
-    internal static PptxSceneChartLegend ReadChartLegend(XDocument? chartXml, PptxTheme theme, PptxColorMap colorMap)
+    private static PptxSceneChartLegend ReadChartLegend(XElement? chart, PptxTheme theme, PptxColorMap colorMap)
     {
-        XElement? legend = chartXml?
-            .Descendants(ChartNamespace + "legend")
-            .FirstOrDefault();
+        XElement? legend = chart?.Element(ChartNamespace + "legend");
         if (legend is null)
         {
             return new PptxSceneChartLegend(

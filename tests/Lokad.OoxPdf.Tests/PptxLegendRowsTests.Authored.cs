@@ -143,20 +143,74 @@ internal static partial class PptxLegendRowsTests
         // paints six names in an authored144x108pt legend. A whole-page image
         // gate also passed the old candidate even though four names were clipped.
         string path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Cases", "PolarLegends", "authored-top.pptx"));
-        TestAssert.Equal("367BD89B5D867DB15B95DA48BF26F1A502982A6011612F5A76CA1D51AE3FB634",
-            Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))));
-        using var package = OoxPackage.Open(path, default);
-        var document = new PptxReader().Read(package, default);
+        var source = PptxInheritanceFixture.ReadParts(path, "367BD89B5D867DB15B95DA48BF26F1A502982A6011612F5A76CA1D51AE3FB634");
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        XNamespace metadata = "urn:ooxpdf:qualification:inert";
         var diagnostics = new List<OoxPdfDiagnostic>();
-        var page = new PptxRenderer(new PortableRenderingTests.PinnedResolver())
-            .RenderPagesAsync(document, package, diagnostics.Add, default).ToBlockingEnumerable().Single();
-        var names = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false,
-            fontResourceFilter: name => name.StartsWith("CL", StringComparison.Ordinal)).ToArray();
+        PdfPage page = Render();
+        var names = ReadNames(page);
         TestAssert.Equal(string.Concat(Enumerable.Range(1, 6).Select(i => $"Category {i}")),
             string.Concat(names.Select(show => show.Text)));
         AssertLegendTextInsideClip(names, ReadPolarLegendClip(page, 144));
         TestAssert.True(!diagnostics.Any(item => item.Message.Contains("overflowing entries", StringComparison.Ordinal)),
             "All six names fit the supplied container without shrinking their text.");
+
+        foreach (string owner in new[] { "plotArea", "chart" })
+        {
+            PdfPage foreignLegend = Render(chart =>
+                AddMetadata(owner == "chart" ? chart : chart.Element(c + owner)!,
+                    new XElement(c + "legend", Deletions())));
+            TestAssert.True(page.Content == foreignLegend.Content,
+                "A legend inside an extension cannot change the authored legend, its keys, or the plot.");
+        }
+
+        PdfPage actualDeletion = Render(chart =>
+            chart.Element(c + "legend")!.Element(c + "legendPos")!.AddAfterSelf(Deletions()));
+        TestAssert.Equal(0, ReadNames(actualDeletion).Length);
+
+        var titled = Render(chart => AddTitle(chart));
+        var foreignPlot = Render(chart => AddMetadata(AddTitle(chart), new XElement(c + "plotArea", new XElement(c + "layout"))));
+        TestAssert.True(titled.Content == foreignPlot.Content,
+            "An extension under the title cannot replace its chart's plot.");
+
+        XElement AddTitle(XElement chart)
+        {
+            var title = new XElement(c + "title", new XElement(c + "layout"));
+            chart.AddFirst(title);
+            return title;
+        }
+
+        IEnumerable<XElement> Deletions() => Enumerable.Range(0, 6).Select(index =>
+            new XElement(c + "legendEntry", new XElement(c + "idx", new XAttribute("val", index)),
+                new XElement(c + "delete", new XAttribute("val", "1"))));
+
+        void AddMetadata(XElement owner, XElement payload)
+        {
+            XElement? extensions = owner.Element(c + "extLst");
+            if (extensions is null)
+            {
+                extensions = new XElement(c + "extLst");
+                owner.Add(extensions);
+            }
+            extensions.Add(new XElement(c + "ext", new XAttribute("uri", "{C1DBEC6A-6D22-422F-9B63-FD9D4F5DBF16}"),
+                new XElement(metadata + "metadata", payload)));
+        }
+
+        PdfPage Render(Action<XElement>? mutate = null)
+        {
+            var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
+            if (mutate is not null)
+                PptxInheritanceFixture.Edit(parts, "ppt/charts/chart1.xml", chart => mutate(chart.Root!.Element(c + "chart")!));
+            using var stream = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(stream, default);
+            var document = new PptxReader().Read(package, default);
+            return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
+                .RenderPagesAsync(document, package, diagnostics.Add, default).ToBlockingEnumerable().Single();
+        }
+
+        static (PdfEmbeddedFont Font, string Text, double Size, double X, double Y)[] ReadNames(PdfPage page) =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false,
+                fontResourceFilter: name => name.StartsWith("CL", StringComparison.Ordinal)).ToArray();
     }
 
     private static void AssertLegendTextInsideClip(
