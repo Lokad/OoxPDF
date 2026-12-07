@@ -190,7 +190,7 @@ internal sealed partial class PptxRenderer
         int nonFiniteGradientPaths = 0;
         int vectorEffectStrokes = 0;
         HashSet<string>? usedGradientIds = diagnosticSink is null ? null : new(StringComparer.Ordinal);
-        var isolation = new List<(XElement Container, PdfGraphicsBuilder Parent, PdfGraphicsBuilder Child, double Opacity)>();
+        var isolation = new List<(XElement Container, PdfGraphicsBuilder Parent, PdfGraphicsBuilder Child, double Opacity, PdfRectangle Bounds)>();
         var opacityGroups = new List<(XElement Container, double Opacity)>();
         var admittedContainers = new HashSet<XElement>();
         var admittedGradientAlpha = new HashSet<string>(StringComparer.Ordinal);
@@ -208,18 +208,33 @@ internal sealed partial class PptxRenderer
             cancellationToken.ThrowIfCancellationRequested();
         }
         var pictureFrame = new PdfRectangle(imageX, imageY, imageWidth, imageHeight);
-        void OpenGroup(XElement owner, double opacity)
+        bool measureOverflow = !hasViewportClip && !clipViewport;
+        void OpenGroup(XElement owner, double opacity, PdfRectangle bounds)
         {
             var child = new PdfGraphicsBuilder();
-            isolation.Add((owner, graphics, child, opacity));
+            isolation.Add((owner, graphics, child, opacity, bounds));
             graphics = child;
         }
-        void CloseGroup(PdfRectangle? paintBounds = null)
+        void IncludeGroupPaint(PdfRectangle bounds)
+        {
+            if (isolation.Count == 0 || bounds == pictureFrame) return;
+            var group = isolation[^1];
+            var frame = group.Bounds;
+            double left = Math.Min(frame.X, bounds.X);
+            double bottom = Math.Min(frame.Y, bounds.Y);
+            double width = Math.Max(frame.X + frame.Width, bounds.X + bounds.Width) - left;
+            double height = Math.Max(frame.Y + frame.Height, bounds.Y + bounds.Height) - bottom;
+            if (!double.IsFinite(width) || !double.IsFinite(height)) return;
+            group.Bounds = new PdfRectangle(left, bottom, width, height);
+            isolation[^1] = group;
+        }
+        void CloseGroup()
         {
             var entry = isolation[^1];
             isolation.RemoveAt(isolation.Count - 1);
             graphics = entry.Parent;
-            graphics.DrawTransparencyGroup(entry.Child, paintBounds ?? pictureFrame, entry.Opacity);
+            IncludeGroupPaint(entry.Bounds);
+            graphics.DrawTransparencyGroup(entry.Child, entry.Bounds, entry.Opacity);
         }
         foreach (XElement element in EnumerateSvgPaintElements(elements, viewWidth, viewHeight, hasStylesheet,
             admittedElements, unsupportedElements, cancellationToken))
@@ -248,7 +263,7 @@ internal sealed partial class PptxRenderer
             {
                 var (container, opacity) = opacityGroups[i];
                 if (!container.Ancestors().Any(ancestor => ancestor.Name.LocalName == "use")) admittedContainers.Add(container);
-                OpenGroup(container, opacity);
+                OpenGroup(container, opacity, pictureFrame);
             }
             if (element.Name.LocalName == "text")
             {
@@ -370,8 +385,9 @@ internal sealed partial class PptxRenderer
             }
             SvgPathBounds gradientBounds = default;
             SvgPathBounds controlBounds = default;
-            bool needObjectBounds = isolateObject && !hasViewportClip && !clipViewport;
-            bool hasPathBounds = (needObjectBounds || completePath && (gradientFill || stroke.Gradient is not null)) &&
+            bool needObjectBounds = isolateObject && measureOverflow;
+            bool needGroupBounds = isolation.Count != 0 && measureOverflow;
+            bool hasPathBounds = (needObjectBounds || needGroupBounds || completePath && (gradientFill || stroke.Gradient is not null)) &&
                 TryReadSvgPathBounds(pathCommands, out gradientBounds, out controlBounds);
             bool hasGradientBounds = completePath && hasPathBounds;
             bool controlsMappable = hasPathBounds &&
@@ -468,16 +484,19 @@ internal sealed partial class PptxRenderer
                     continue;
                 }
             }
+            // A container opacity Form needs to admit the same visible paint
+            // as an object opacity Form. Nested bounds propagate when closed.
+            PdfRectangle? pathFrame = (needObjectBounds || needGroupBounds) && controlsMappable
+                ? ReadSvgObjectPaintBounds(pictureFrame, controlBounds, stroke, stroke.HasPaint ? strokeWidthPoints : 0d,
+                    sourceMinX, sourceMinY, scaleX, scaleY)
+                : null;
             PdfRectangle? objectFrame = null;
             if (isolateObject && stroke.HasPaint)
             {
-                objectFrame = !needObjectBounds ? pictureFrame : controlsMappable
-                    ? ReadSvgObjectPaintBounds(pictureFrame, controlBounds, stroke, strokeWidthPoints,
-                        sourceMinX, sourceMinY, scaleX, scaleY)
-                    : null;
-                if (objectFrame.HasValue)
+                objectFrame = needObjectBounds ? pathFrame : pictureFrame;
+                if (objectFrame is { } boundsForObject)
                 {
-                    OpenGroup(element, elementOpacity);
+                    OpenGroup(element, elementOpacity, boundsForObject);
                     paint = paint with { Opacity = paint.Opacity / elementOpacity };
                     stroke = stroke with { Opacity = stroke.Opacity / elementOpacity };
                 }
@@ -624,7 +643,8 @@ internal sealed partial class PptxRenderer
                     unreadablePaths++;
                 }
             }
-            if (objectFrame.HasValue) { CloseGroup(objectFrame); }
+            if (objectFrame.HasValue) { CloseGroup(); }
+            else if (needGroupBounds && pathFrame is { } boundsForPath) { IncludeGroupPaint(boundsForPath); }
         }
         while (isolation.Count > 0) { CloseGroup(); }
         ReportUnsupportedSvgElements(elements, diagnosticSink, slideIndex, partName, admittedElements, unsupportedElements);

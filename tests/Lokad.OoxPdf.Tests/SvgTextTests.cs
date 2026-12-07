@@ -261,6 +261,61 @@ internal static partial class SvgTextTests
         TestAssert.Equal(visible, Render(""));
     }
 
+    public static void PptxSvgVisibleOverflowSurvivesContainerOpacity()
+    {
+        const string rect = """<rect x="370" y="70" width="125" height="40" fill="#ff00ff"/>""";
+        const string grouped = """<g opacity=".5">""" + rect + "</g>";
+        const string viewportClip = "72 288 240 180 re W n";
+        const double left = 294, right = 369, bottom = 344.25, top = 389.25;
+
+        PdfPage direct = Render("visible", rect.Replace("/>", """ fill-opacity=".5"/>""", StringComparison.Ordinal));
+        PdfPage visible = Render("visible", grouped);
+        PdfPage hidden = Render("hidden", grouped);
+        PdfTransparencyGroupResource visibleResource = visible.Groups.Single();
+        PdfTransparencyGroupResource hiddenResource = hidden.Groups.Single();
+        PdfRectangle bounds = visibleResource.Group.Bounds;
+
+        TestAssert.Equal(0, direct.Groups.Count);
+        TestAssert.Equal(Fill(direct.Content), Fill(visibleResource.Group.Content));
+        TestAssert.Equal(Fill(visibleResource.Group.Content), Fill(hiddenResource.Group.Content));
+        TestAssert.Contains(FormattableString.Invariant($"{right} {bottom} l"), Fill(visibleResource.Group.Content));
+        TestAssert.True(direct.ExtGStates.Any(state => state.FillAlpha == .5 && state.StrokeAlpha == 1),
+            "The equivalent direct fill must paint with half opacity.");
+        TestAssert.True(visible.ExtGStates.Any(state => state.FillAlpha == .5 && state.StrokeAlpha == .5),
+            "The grouped fill must isolate its half opacity at the page invocation.");
+
+        TestAssert.True(bounds.X <= left && bounds.X + bounds.Width >= right &&
+            bounds.Y <= bottom && bounds.Y + bounds.Height >= top,
+            "The transparency Form must contain the entire authored fill when SVG overflow is visible.");
+        TestAssert.DoesNotContain(viewportClip, direct.Content);
+        TestAssert.DoesNotContain(viewportClip, visible.Content);
+        TestAssert.Contains($"/{visibleResource.ResourceName} Do", visible.Content);
+        TestAssert.Equal(new PdfRectangle(72, 288, 240, 180), hiddenResource.Group.Bounds);
+        int clip = hidden.Content.IndexOf(viewportClip, StringComparison.Ordinal);
+        int draw = hidden.Content.IndexOf($"/{hiddenResource.ResourceName} Do", StringComparison.Ordinal);
+        TestAssert.True(clip >= 0 && clip < draw, "Hidden overflow must clip the same fill before invoking its Form.");
+
+        static string Fill(string content) => Regex.Match(content, @"(?m)^1 0 1 rg\r?\n[\s\S]+?^f\r?$").Value;
+
+        static PdfPage Render(string overflow, string contents)
+        {
+            string svg = Svg(contents).Replace("viewBox=", $"overflow=\"{overflow}\" viewBox=", StringComparison.Ordinal);
+            string path = Input(docx: false, svg);
+            try
+            {
+                using OoxPackage package = OoxPackage.Open(path, default);
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var renderer = new PptxRenderer(new PortableRenderingTests.PinnedResolver());
+                PdfPage page = renderer.RenderPagesAsync(new PptxReader().Read(package, default), package, diagnostics.Add, default)
+                    .ToBlockingEnumerable().Single();
+                TestAssert.True(!diagnostics.Any(diagnostic => diagnostic.Id is "SVG_UNSUPPORTED_CONTENT" or "PPTX_NODE_RENDER_FAILED"),
+                    "The authored overflow and opacity must use native SVG paint.");
+                return page;
+            }
+            finally { File.Delete(path); }
+        }
+    }
+
     public static void SvgGradientTransformListsMatchExplicitMatrices()
     {
         foreach (var (gradient, geometry) in new[]
