@@ -1814,25 +1814,36 @@ internal static class PptxTypographyTests
         OoxPackage package = OoxPackage.Open(stream, CancellationToken.None);
         PptxDocument document = new PptxReader().Read(package, CancellationToken.None);
 
-        PptxTextLineLayoutSnapshot[] lines = PptxRenderer.InspectTextLayout(document, package, 0)
-            .Frames
-            .Single()
-            .Paragraphs
-            .SelectMany(paragraph => paragraph.Lines)
-            .ToArray();
+        IReadOnlyList<PptxTextParagraphLayoutSnapshot> paragraphs = PptxRenderer.InspectTextLayout(document, package, 0)
+            .Frames.Single().Paragraphs;
+        TestAssert.True(paragraphs.SelectMany(paragraph => paragraph.Lines).All(line => line.LineSpacingKind == "Multiple"),
+            "Expected the section baseline probe to keep explicit percentage line spacing.");
 
         const double officeBaselineFallback = 0.974d;
         const double normalLineHeight = 1.2d;
         const double lineSpacingCompression = 0.10d;
-        double Expected(double fontSize) => fontSize * (officeBaselineFallback - normalLineHeight * lineSpacingCompression);
 
-        TestAssert.True(lines.All(line => line.LineSpacingKind == "Multiple"), "Expected the section baseline probe to keep explicit percentage line-spacing provenance.");
-        TestAssert.True(Math.Abs(lines[0].BaselineOffset - Expected(66d)) < 0.01d,
-            $"Expected 90% explicit line spacing to move the 66pt baseline by the compressed normal line-box amount; got {lines[0].BaselineOffset.ToString("0.###", CultureInfo.InvariantCulture)}.");
-        TestAssert.True(Math.Abs(lines[2].BaselineOffset - Expected(36d)) < 0.01d,
-            $"Expected 90% explicit line spacing to move the 36pt baseline by the compressed normal line-box amount; got {lines[2].BaselineOffset.ToString("0.###", CultureInfo.InvariantCulture)}.");
-        TestAssert.True(Math.Abs(lines[3].BaselineOffset - Expected(24d)) < 0.01d,
-            $"Expected 90% explicit line spacing to move the 24pt baseline by the compressed normal line-box amount; got {lines[3].BaselineOffset.ToString("0.###", CultureInfo.InvariantCulture)}.");
+        CheckParagraph("Office PDF", 66d);
+        CheckParagraph("Large text boxes reveal first-baseline placement.", 36d);
+        CheckParagraph("Public synthetic text avoids private document content.", 24d);
+
+        void CheckParagraph(string sourceText, double fontSize)
+        {
+            // A substitute font can wrap an earlier paragraph onto another line.
+            // Look up the authored run and verify every line of its paragraph.
+            IReadOnlyList<PptxTextLineLayoutSnapshot> lines = paragraphs
+                .Single(paragraph => paragraph.Lines.Any(line => line.Spans.Any(span => span.SourceText == sourceText)))
+                .Lines;
+            double expected = fontSize * (officeBaselineFallback - normalLineHeight * lineSpacingCompression);
+
+            foreach (PptxTextLineLayoutSnapshot line in lines)
+            {
+                TestAssert.True(Math.Abs(line.MaxFontSize - fontSize) < 0.01d,
+                    $"Expected {fontSize} pt text in the source paragraph \"{sourceText}\".");
+                TestAssert.True(Math.Abs(line.BaselineOffset - expected) < 0.01d,
+                    $"Expected the compressed baseline for \"{sourceText}\", got {line.BaselineOffset.ToString("0.###", CultureInfo.InvariantCulture)} pt.");
+            }
+        }
     }
 
     public static void PptxSyntheticTrailingBreakUsesEndParagraphFontSize()
