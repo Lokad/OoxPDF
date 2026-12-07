@@ -466,7 +466,9 @@ internal sealed partial class DocxRenderer
                 return await PreparePageNumberedLayoutAsync(original, resolver, context, geometry, diagnostics,
                     cancellationToken, fontCache, placePictureFrameMark: false).ConfigureAwait(false);
             DocxLegacyParagraphFrame[] fallbackFrames = [];
-            if (document.LegacyParagraphFrames.Any(IsAutomaticPageParagraphFrame))
+            if (document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsVmlBodyTextBox))
+                fallbackFrames = original.LegacyParagraphFrames.Where(frame => !frame.Drawing.IsVmlBodyTextBox).ToArray();
+            else if (document.LegacyParagraphFrames.Any(IsAutomaticPageParagraphFrame))
                 fallbackFrames = original.LegacyParagraphFrames.Where(frame => !IsAutomaticPageParagraphFrame(frame)).ToArray();
             else if (document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsFixedLegacyParagraphFrame))
                 fallbackFrames = original.LegacyParagraphFrames.Where(frame => !frame.Drawing.IsFixedLegacyParagraphFrame).ToArray();
@@ -666,6 +668,8 @@ internal sealed partial class DocxRenderer
                     return admittedRectangle;
             }
 
+            bool hasDeferredVmlTextBox = markupContext.WordCompatiblePrintScale == 1d &&
+                document.LegacyParagraphFrames.Count(frame => frame.Drawing.IsVmlBodyTextBox) == 1;
             bool hasFixedLegacyFrames = document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsFixedLegacyParagraphFrame);
             var scope = document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsLegacyTopAndBottomFrame)
                 ? LegacyWrapScope.SideParagraphFrames
@@ -678,7 +682,7 @@ internal sealed partial class DocxRenderer
             if (paragraphWraps is not null &&
                 TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope, paragraphWraps: paragraphWraps) is { } withParagraphWraps)
                 return withParagraphWraps;
-            if (floatingBands is not null || cellClearances is not null || scope != LegacyWrapScope.All)
+            if (floatingBands is not null || cellClearances is not null || scope != LegacyWrapScope.All || hasDeferredVmlTextBox)
             {
                 if (TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope) is { } admitted) return admitted;
                 if (admittedParagraphPictures)
@@ -688,28 +692,28 @@ internal sealed partial class DocxRenderer
                     floatingBands = ResolveFloatingWrapBands(document, first, markupContext, cancellationToken,
                         out affectedDrawings, out _, scope);
                     if ((floatingBands is not null || cellClearances is not null) &&
-                        TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope) is { } withoutParagraphPictures)
+                        TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope, canConfirmVmlTextBox: false) is { } withoutParagraphPictures)
                         return withoutParagraphPictures;
                 }
                 if (floatingBands is not null && cellClearances is not null)
                 {
                     // Measure ownership without applying body bands from the old
                     // pagination. Confirm the resulting projections once.
-                    if (TryWrap(first, null, [], cellClearances) is { } cellsOnly &&
+                    if (TryWrap(first, null, [], cellClearances, canConfirmVmlTextBox: false) is { } cellsOnly &&
                         ResolveFloatingWrapBands(document, cellsOnly, markupContext, cancellationToken,
                             out var revisedDrawings, out _, scope) is { } revisedBands &&
                         IncludesOriginalBodyBands(affectedDrawings, revisedDrawings, cancellationToken) &&
-                        TryWrap(cellsOnly, revisedBands, revisedDrawings, cellClearances, scope) is { } combined)
+                        TryWrap(cellsOnly, revisedBands, revisedDrawings, cellClearances, scope, canConfirmVmlTextBox: false) is { } combined)
                         return combined;
 
-                    if (TryWrap(first, floatingBands, affectedDrawings, null, scope) is { } bodyOnly) return bodyOnly;
+                    if (TryWrap(first, floatingBands, affectedDrawings, null, scope, canConfirmVmlTextBox: false) is { } bodyOnly) return bodyOnly;
                 }
             }
 
             DocxLayout? TryWrap(DocxLayout reference, IReadOnlyDictionary<int, DocxPageWrapBands>? bands,
                 IReadOnlyList<(int Index, bool WrapsOwnLine)> drawings, IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? clearances,
                 LegacyWrapScope wrapScope = LegacyWrapScope.All, bool canReflowLegacyAnchors = true,
-                IReadOnlyDictionary<int, List<DocxFloatingDrawingLayout>>? paragraphWraps = null)
+                IReadOnlyDictionary<int, List<DocxFloatingDrawingLayout>>? paragraphWraps = null, bool canConfirmVmlTextBox = true)
             {
                 DocxLayout displaced = paragraphWraps is null
                     ? engine.Create(document, scaledTextMeasurer, cancellationToken, fontResources.TextMeasurer,
@@ -726,7 +730,7 @@ internal sealed partial class DocxRenderer
                     var fitting = new Dictionary<DocxTableCell, DocxCellWrapClearance>(
                         clearances.Where(entry => entry.Value.SquareRectangle is not { CrossesPhysicalPage: true }),
                         ReferenceEqualityComparer.Instance);
-                    return TryWrap(reference, bands, drawings, fitting, wrapScope, canReflowLegacyAnchors, paragraphWraps);
+                    return TryWrap(reference, bands, drawings, fitting, wrapScope, canReflowLegacyAnchors, paragraphWraps, canConfirmVmlTextBox);
                 }
                 DocxLayout wrapped = displaced;
                 if (bands is not null)
@@ -743,7 +747,7 @@ internal sealed partial class DocxRenderer
                                 cancellationToken, out var revisedDrawings, out _, wrapScope) is not { } revisedBands ||
                             !IncludesOriginalBodyBands(drawings, revisedDrawings, cancellationToken)) return null;
                         return TryWrap(wrapped, revisedBands, revisedDrawings, clearances, wrapScope,
-                            canReflowLegacyAnchors: false);
+                            canReflowLegacyAnchors: false, canConfirmVmlTextBox: canConfirmVmlTextBox);
                     }
                 }
                 if (wrapScope != LegacyWrapScope.All)
@@ -756,8 +760,20 @@ internal sealed partial class DocxRenderer
                     if (ResolveFloatingWrapBands(document, wrapped, markupContext, cancellationToken,
                             out var completeDrawings, out _, nextScope) is not { } completeBands ||
                         !IncludesOriginalBodyBands(drawings, completeDrawings, cancellationToken)) return null;
-                    return TryWrap(wrapped, completeBands, completeDrawings, clearances, nextScope, canReflowLegacyAnchors: false);
+                    return TryWrap(wrapped, completeBands, completeDrawings, clearances, nextScope,
+                        canReflowLegacyAnchors: false, canConfirmVmlTextBox: canConfirmVmlTextBox);
                 }
+
+                // The note's paragraph origin is measured after other wrapping
+                // has settled. Retain all of those bands in the confirmation.
+                if (hasDeferredVmlTextBox && canConfirmVmlTextBox &&
+                    ResolveFloatingWrapBands(document, wrapped, markupContext, cancellationToken,
+                        out var noteDrawings, out _, wrapScope, includeParagraphPictures: admittedParagraphPictures,
+                        includeVmlTextBox: true) is { } noteBands &&
+                    noteDrawings.Any(entry => wrapped.FloatingDrawings[entry.Index].Drawing.IsVmlBodyTextBox) &&
+                    IncludesOriginalBodyBands(drawings, noteDrawings, cancellationToken))
+                    return TryWrap(wrapped, noteBands, noteDrawings, clearances, wrapScope,
+                        canReflowLegacyAnchors: false, paragraphWraps: paragraphWraps, canConfirmVmlTextBox: false) ?? wrapped;
 
                 return bands is null || document.LegacyParagraphFrames.Count == 0 ? wrapped :
                     wrapped with { AdmittedLegacyParagraphFrames = AllLegacyParagraphFramesAdmitted(document, wrapped,
@@ -872,7 +888,7 @@ internal sealed partial class DocxRenderer
     private static IReadOnlyDictionary<int, DocxPageWrapBands>? ResolveFloatingWrapBands(DocxDocument document, DocxLayout layout,
         DocxMarkupContext markupContext, CancellationToken cancellationToken,
         out List<(int Index, bool WrapsOwnLine)> affectedDrawings, out bool admittedParagraphPictures, LegacyWrapScope scope,
-        bool includeParagraphPictures = false)
+        bool includeParagraphPictures = false, bool includeVmlTextBox = false)
     {
         affectedDrawings = [];
         admittedParagraphPictures = false;
@@ -887,7 +903,8 @@ internal sealed partial class DocxRenderer
             cancellationToken.ThrowIfCancellationRequested();
             var drawing = drawings[index];
             var source = drawing.Drawing;
-            if (scope != LegacyWrapScope.All && source.IsBodyWrapRectangle ||
+            if (source.IsVmlBodyTextBox && !includeVmlTextBox ||
+                scope != LegacyWrapScope.All && source.IsBodyWrapRectangle ||
                 scope == LegacyWrapScope.SideParagraphFrames && source.IsLegacyTopAndBottomFrame ||
                 scope != LegacyWrapScope.All && source.IsFixedLegacyParagraphFrame) continue;
             string? side = source.SquareWrapSide;
@@ -923,6 +940,9 @@ internal sealed partial class DocxRenderer
                 continue;
 
             var page = layout.Pages[pageIndex];
+            if (source.IsVmlBodyTextBox && (page.ColumnFrames.Count != 1 || drawing.PageStartIndex != pageIndex ||
+                drawing.PageEndIndex != pageIndex || drawing.AnchorTextLine is not { IsFirstParagraphLine: true } ownerLine ||
+                !string.IsNullOrWhiteSpace(ownerLine.Text))) continue;
             var frame = bandsByPage?.GetValueOrDefault(pageIndex);
             var projection = frame?.PrintOffsets;
             if (markupContext.WordCompatiblePrintScale != 1d)
@@ -957,7 +977,7 @@ internal sealed partial class DocxRenderer
             if (top <= bottom) continue;
 
             bool affectsColumn = false;
-            bool intersectsSourceLine = (UsesSourceLine(drawing) || source.IsLegacyTopAndBottomFrame) &&
+            bool intersectsSourceLine = (UsesSourceLine(drawing) || source.IsLegacyTopAndBottomFrame || source.IsVmlBodyTextBox) &&
                 drawing.VerticalReferenceTop is double sourceTop && drawing.VerticalReferenceBottom is double sourceBottom &&
                 top > sourceBottom && bottom < sourceTop;
             // A legacy side frame below its anchor cannot rewrap earlier
@@ -1188,18 +1208,19 @@ internal sealed partial class DocxRenderer
                 retained[index] = placed with { AdmittedBodyWrapRectangle = true };
                 continue;
             }
-            if (original.PlacedX == placed.PlacedX && original.PlacedTop == placed.PlacedTop) continue;
+            bool vmlTextBox = original.Drawing.IsVmlBodyTextBox;
+            if (!vmlTextBox && original.PlacedX == placed.PlacedX && original.PlacedTop == placed.PlacedTop) continue;
 
             bool legacyTopAndBottom = original.Drawing.IsLegacyTopAndBottomFrame;
             if (original.Drawing.IsLegacyParagraphFrame && !original.Drawing.IsFixedLegacyParagraphFrame &&
-                !legacyTopAndBottom && original.PlacedX == placed.PlacedX && placed.PlacedTop is not null)
+                !legacyTopAndBottom && !vmlTextBox && original.PlacedX == placed.PlacedX && placed.PlacedTop is not null)
             {
                 reflowedLegacyAnchors = true;
                 continue;
             }
 
-            var before = legacyTopAndBottom ? original.AnchorTextLine : original.SourcePositionLine;
-            var after = legacyTopAndBottom ? placed.AnchorTextLine : placed.SourcePositionLine;
+            var before = legacyTopAndBottom || vmlTextBox ? original.AnchorTextLine : original.SourcePositionLine;
+            var after = legacyTopAndBottom || vmlTextBox ? placed.AnchorTextLine : placed.SourcePositionLine;
             if (!wrapsOwnLine || before is null || after is null ||
                 before.SourceBlockIndex != after.SourceBlockIndex || before.SourceParagraphIndex != after.SourceParagraphIndex)
                 return null;
@@ -1207,6 +1228,12 @@ internal sealed partial class DocxRenderer
             if (legacyTopAndBottom && (original.PlacedX != placed.PlacedX ||
                 original.WrapExclusionTop is not double top || original.WrapExclusionHeight is not double height ||
                 placed.AnchorBlockVerticalTop is not double movedTop || Math.Abs(top - height - movedTop) > .000001d))
+                return null;
+
+            if (vmlTextBox && (original.PlacedX != placed.PlacedX ||
+                original.WrapExclusionTop is not double oldTop || original.WrapExclusionHeight is not double oldHeight ||
+                placed.AnchorBlockVerticalTop is not double ownerTop || ownerTop > oldTop - oldHeight ||
+                placed.PageStartIndex != original.PageStartIndex || placed.PageEndIndex != original.PageEndIndex))
                 return null;
 
             // A line can move out of its own exclusion without moving the

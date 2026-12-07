@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Pptx;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
 namespace Lokad.OoxPdf.Docx;
@@ -66,6 +67,70 @@ internal sealed partial class DocxReader
         }
     }
 
+    private static bool TryReadStockBodyVmlTextBox(XElement paragraph, int block,
+        out XElement content, out DocxFloatingDrawing drawing)
+    {
+        content = null!;
+        drawing = null!;
+        XNamespace w = WordprocessingNamespace, v = VmlNamespace, w10 = "urn:schemas-microsoft-com:office:word";
+        if (paragraph.Parent?.Name != w + "body" ||
+            paragraph.Element(w + "pPr")?.Elements().Any(property => property.Name != w + "jc") == true ||
+            paragraph.Elements().Where(child => child.Name != w + "pPr").Take(2).ToArray() is not [var run] ||
+            run.Name != w + "r" || run.HasAttributes || run.Elements().Take(2).ToArray() is not [var pict] ||
+            pict.Name != w + "pict" || pict.Elements().Take(3).ToArray() is not [var type, var shape] ||
+            shape.Name != v + "shape" || (string?)shape.Attribute("type") is not { } reference || !IsStockVmlTextBoxType(pict, reference) ||
+            type.Elements(v + "stroke").Any(stroke => stroke.HasElements || stroke.Attributes().Any(attribute =>
+                !attribute.IsNamespaceDeclaration && (attribute.Name != "joinstyle" || attribute.Value != "miter"))) ||
+            shape.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && (attribute.Name.Namespace != XNamespace.None ||
+                attribute.Name.LocalName is not ("id" or "type" or "style" or "fillcolor"))) ||
+            (string?)shape.Attribute("fillcolor") is not ['#', ..] fill || !RgbColor.TryParse(fill[1..], out var color) ||
+            shape.Elements().Take(3).ToArray() is not [var box, var wrap] || box.Name != v + "textbox" || box.HasAttributes ||
+            wrap.Name != w10 + "wrap" || wrap.HasElements || (string?)wrap.Attribute("type") != "topAndBottom" ||
+            wrap.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != "type" &&
+                !(attribute.Name.Namespace == XNamespace.None && attribute.Name.LocalName is "anchorx" or "anchory" && attribute.Value == "text")) ||
+            box.Elements().Take(2).ToArray() is not [var story] || story.Name != w + "txbxContent" ||
+            story.Elements().Take(2).ToArray() is not [var note] || note.Name != w + "p" ||
+            !note.Elements().Any() || note.Elements().Any(textRun => textRun.Name != w + "r" ||
+                textRun.Elements().Take(2).ToArray() is not [var text] || text.Name != w + "t" || text.HasElements) ||
+            !TryReadStockVmlWrapSize(shape, out int width, out int height, out uint zOrder))
+            return false;
+
+        // Word uses column and paragraph references when the corresponding
+        // VML text anchor is omitted. The solid outline extends by half its width.
+        content = story;
+        drawing = new DocxFloatingDrawing(null, null, null, null, null, zOrder.ToString(CultureInfo.InvariantCulture), "0", null, null, null,
+            width.ToString(CultureInfo.InvariantCulture), height.ToString(CultureInfo.InvariantCulture), "column", null, "0", "paragraph", null, "0",
+            DocxFloatingWrapKind.TopAndBottom, null, null, null, block, block,
+            "91440", "45720", "91440", "45720", "9525", "000000")
+        {
+            LayoutBlockIndex = block, IsLegacyParagraphFrame = true, IsVmlBodyTextBox = true,
+            WrapEffectExtentPoints = (.375d, .375d, .375d, .375d), TextBoxBackingFill = (color, 1d)
+        };
+        return true;
+    }
+
+    private static bool TryReadStockVmlWrapSize(XElement shape, out int width, out int height, out uint zOrder)
+    {
+        width = height = 0;
+        zOrder = 0;
+        if (ReadVmlTextBoxStyle(shape) is not { } properties) return false;
+        return properties.Remove("position", out var position) && position.Equals("absolute", StringComparison.OrdinalIgnoreCase) &&
+            properties.Remove("margin-left", out var left) && TryParseVmlLengthPoints(left, out double x, allowNonPositive: true) && x == 0d &&
+            properties.Remove("margin-top", out var top) && TryParseVmlLengthPoints(top, out double y, allowNonPositive: true) && y == 0d &&
+            properties.Remove("z-index", out var z) && uint.TryParse(z, NumberStyles.None, CultureInfo.InvariantCulture, out zOrder) &&
+            ReadSize("width", out width) && ReadSize("height", out height) && properties.Count == 0;
+
+        bool ReadSize(string name, out int extent)
+        {
+            extent = 0;
+            if (!properties.Remove(name, out var value) || !TryParseVmlLengthPoints(value, out double points)) return false;
+            double emu = Math.Round(points * 12700d);
+            if (emu is < 1d or > int.MaxValue) return false;
+            extent = (int)emu;
+            return true;
+        }
+    }
+
     private readonly record struct VmlTextBoxFrame(int X, int Y, int Width, int Height, uint ZOrder);
 
     private static bool TryReadPositionedVmlTextBox(XElement pict, out XElement content, out VmlTextBoxFrame frame)
@@ -86,26 +151,11 @@ internal sealed partial class DocxReader
             ((string?)box.Attribute("inset"))?.Split(',') is not [var left, var top, var right, var bottom] ||
             !IsZeroLength(left) || !IsZeroLength(top) || !IsZeroLength(right) || !IsZeroLength(bottom) ||
             box.Elements().Take(2).ToArray() is not [var story] || story.Name != w + "txbxContent" ||
-            !story.HasElements || story.Elements().Any(child => child.Name != w + "p") ||
-            (string?)shape.Attribute("style") is not { } style)
+            !story.HasElements || story.Elements().Any(child => child.Name != w + "p"))
             return false;
 
-        var properties = new Dictionary<string, string>(StringComparer.Ordinal);
-        ReadOnlySpan<char> declarations = style;
-        foreach (Range range in declarations.Split(';'))
-        {
-            var declaration = declarations[range].Trim();
-            if (declaration.IsEmpty) continue;
-            int separator = declaration.IndexOf(':');
-            if (separator <= 0) return false;
-            string name = declaration[..separator].Trim().ToString().ToLowerInvariant();
-            if (name is not ("position" or "mso-position-horizontal-relative" or "mso-position-vertical-relative" or
-                "mso-position-horizontal" or "mso-position-vertical" or "margin-left" or "margin-top" or "width" or "height" or "z-index") ||
-                !properties.TryAdd(name, declaration[(separator + 1)..].Trim().ToString()))
-                return false;
-        }
-
-        if (!properties.Remove("position", out var position) || !position.Equals("absolute", StringComparison.OrdinalIgnoreCase) ||
+        if (ReadVmlTextBoxStyle(shape) is not { } properties ||
+            !properties.Remove("position", out var position) || !position.Equals("absolute", StringComparison.OrdinalIgnoreCase) ||
             !properties.Remove("mso-position-horizontal-relative", out var horizontal) || !horizontal.Equals("margin", StringComparison.OrdinalIgnoreCase) ||
             !properties.Remove("mso-position-vertical-relative", out var vertical) || !vertical.Equals("margin", StringComparison.OrdinalIgnoreCase) ||
             !IsDefaultOrAbsolute("mso-position-horizontal") || !IsDefaultOrAbsolute("mso-position-vertical") ||
@@ -117,6 +167,7 @@ internal sealed partial class DocxReader
         if (properties.Remove("z-index", out var stacking) &&
             !uint.TryParse(stacking, NumberStyles.None, CultureInfo.InvariantCulture, out zOrder))
             return false;
+        if (properties.Count != 0) return false;
         content = story;
         frame = new(x, y, width, height, zOrder);
         return true;
@@ -136,6 +187,23 @@ internal sealed partial class DocxReader
             result = (int)emus;
             return true;
         }
+    }
+
+    private static Dictionary<string, string>? ReadVmlTextBoxStyle(XElement shape)
+    {
+        if ((string?)shape.Attribute("style") is not { } style) return null;
+        var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+        ReadOnlySpan<char> declarations = style;
+        foreach (Range range in declarations.Split(';'))
+        {
+            var declaration = declarations[range].Trim();
+            if (declaration.IsEmpty) continue;
+            int separator = declaration.IndexOf(':');
+            if (separator <= 0) return null;
+            string name = declaration[..separator].Trim().ToString().ToLowerInvariant();
+            if (!properties.TryAdd(name, declaration[(separator + 1)..].Trim().ToString())) return null;
+        }
+        return properties;
     }
 
     private static bool IsStockVmlTextBoxType(XElement pict, string reference)

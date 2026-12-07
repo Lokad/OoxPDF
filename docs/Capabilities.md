@@ -83,6 +83,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   drawings marked hidden consume no paint or wrap space. Fitting child tables and
   text boxes can stay together. Eligible oversized objects can continue at
   measured boundaries. Unmeasured or overlapping fragments use layout fallbacks.
+  A stock VML textbox with one plain paragraph can use a solid backing and
+  top-and-bottom wrap. If the measured frame cannot fit or keep its page owner,
+  the textbox text stays in body flow.
   Plain DrawingML inline picture frames use whole-twip heights for line fit and
   paint. Pictures with missing media keep their layout space.
   In eligible automatic-spacing lines, the line reserves space for the offset

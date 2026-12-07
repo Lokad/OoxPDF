@@ -242,6 +242,9 @@ internal sealed partial class DocxReader
                 bool canTrackLegacyFrame = (canPlaceFramedPicture || pendingLegacyFrame is not null ||
                     pendingLegacyTableFrame is not null) &&
                     comments is null && inheritedRevision is null && flowFields.Count == 0;
+                bool canTrackVmlTextBox = element.Element(WordprocessingNamespace + "r")?.Element(WordprocessingNamespace + "pict") is not null &&
+                    comments is null && inheritedRevision is null && leadingBookmarks is not { Count: > 0 } &&
+                    flowFields.Count == 0 && !canConsumeStyleSeparator && FindMergePredecessor(elements, mergeDeletedMarks) is null;
                 DocxParagraph? paragraph = ReadParagraph(element, styles, numbering, numberingCounters, package, relationships, tableCellStyle: null, inlineReferenceCounters: inlineReferenceCounters, documentSettings: documentSettings, inheritedRevision: inheritedRevision, markupMode: markupMode, cancellationToken: cancellationToken,
                     leadingBookmarks: leadingBookmarks, flowFields: flowFields, retainUnmatchedCommentStarts: projectCommentSelections,
                     leadingInlineCommentBoundaries: inlineCommentBoundaries);
@@ -291,6 +294,21 @@ internal sealed partial class DocxReader
                     if (canTrackLegacyFrame && framedPicture is null && flowFields.Count == 0)
                         TrackLegacyParagraphFrame(element, paragraph, blockIndex, precedingLegacyPictureFrame,
                             ref pendingLegacyFrame, ref pendingLegacyTableFrame, ref legacyParagraphFrames, cancellationToken);
+                    if (canTrackVmlTextBox && blockIndex == elements.Count - 1 && flowFields.Count == 0 &&
+                        !hasHiddenMark && precedingHiddenMarks is null &&
+                        TryReadStockBodyVmlTextBox(element, blockIndex, out var textBox, out var drawing))
+                    {
+                        var boxBody = ReadTextBoxBodyElements(textBox, styles, numbering, documentSettings, package, relationships,
+                            markupMode, cancellationToken);
+                        if (boxBody is [DocxParagraphElement { Paragraph: { } note }] && DocxPlainBodyFrame.IsPlainParagraph(note) &&
+                            ReadParagraph(new XElement(element.Name, paragraphProperties is null ? null : new XElement(paragraphProperties)),
+                                styles, numbering, new DocxNumberingCounters(), package, relationships, tableCellStyle: null,
+                                inlineReferenceCounters: null, documentSettings: documentSettings, inheritedRevision: null, markupMode: markupMode,
+                                cancellationToken: cancellationToken) is { PageBreakBefore: false } mark &&
+                            DocxPlainBodyFrame.IsPlainParagraph(mark))
+                            (legacyParagraphFrames ??= []).Add(new(blockIndex, 1, drawing with { TextBoxBodyElements = boxBody },
+                                VmlOwnerMark: new(mark)));
+                    }
                     precedingLegacyPictureFrame = framedPicture is null ? null : element;
                 }
 

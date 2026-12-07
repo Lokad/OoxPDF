@@ -22,11 +22,20 @@ internal sealed partial class DocxRenderer
             body ??= document.BodyElements.ToArray();
             drawings ??= [.. document.FloatingDrawings];
             selected ??= [];
+            var drawing = group.Drawing;
+            if (group.VmlOwnerMark is { } mark)
+            {
+                // The fallback body contains the flattened text. Retain the
+                // mark at the same source slot while the box owns that text.
+                body[group.FirstMemberBlock] = mark;
+                drawings.Add(drawing);
+                selected.Add(group);
+                continue;
+            }
             var members = new DocxBodyElement[group.MemberCount];
             Array.Copy(body, group.FirstMemberBlock, members, 0, group.MemberCount);
             // Leave the source slots in place for drawings, sections and links.
             Array.Fill(body, DocxFramedParagraphSlot.Instance, group.FirstMemberBlock, group.MemberCount);
-            var drawing = group.Drawing;
             // A leading picture paragraph and the next page frame can be
             // distinct frames on the same initial page. Keep their source slots
             // and use the same measured following body anchor to place both.
@@ -158,24 +167,17 @@ internal sealed partial class DocxRenderer
             }
         }
 
-        if (drawing.Drawing.TextBoxBodyElements is [DocxTableElement])
+        bool containsTable = drawing.Drawing.TextBoxBodyElements is [DocxTableElement];
+        if ((drawing.Drawing.IsVmlBodyTextBox || containsTable) &&
+            IntersectsAnotherFrame(layout, drawing, pageIndex, left, top, width, bottom, token)) return false;
+
+        if (containsTable)
         {
             if (story.TableRows is not [{ FragmentCount: 1, Cells: [_] } row] ||
                 row.Table.TableX < -.000001d || row.Table.TableX + row.Table.ResolvedTableWidth > width + .000001d ||
                 row.Y + row.Height > .000001d || row.Y < -height - .000001d)
                 return false;
 
-            // Body wrapping handles ordinary flow. Independently positioned
-            // drawings must leave the entire table viewport visible.
-            foreach (var other in layout.FloatingDrawings.Concat(layout.StaticFloatingDrawings))
-            {
-                token.ThrowIfCancellationRequested();
-                if (ReferenceEquals(drawing.Drawing, other.Drawing) || other.AnchorPageIndex != pageIndex ||
-                    other is not { PlacedX: double otherLeft, PlacedTop: double otherTop,
-                        ExtentWidthPoints: double otherWidth, ExtentHeightPoints: double otherHeight }) continue;
-                if (left < otherLeft + otherWidth && left + width > otherLeft &&
-                    top > otherTop - otherHeight && bottom < otherTop) return false;
-            }
             return true;
         }
 
@@ -189,6 +191,23 @@ internal sealed partial class DocxRenderer
             if (line.X < -.000001d || line.X + line.Width > contentWidth + .000001d) return false;
         }
         return true;
+    }
+
+    private static bool IntersectsAnotherFrame(DocxLayout layout, DocxFloatingDrawingLayout drawing, int pageIndex,
+        double left, double top, double width, double bottom, CancellationToken token)
+    {
+        // Body bands clear ordinary flow. Another drawing can still cover the
+        // retained viewport or become covered by the new foreground frame.
+        foreach (var other in layout.FloatingDrawings.Concat(layout.StaticFloatingDrawings))
+        {
+            token.ThrowIfCancellationRequested();
+            if (ReferenceEquals(drawing.Drawing, other.Drawing) || other.AnchorPageIndex != pageIndex ||
+                other is not { PlacedX: double otherLeft, PlacedTop: double otherTop,
+                    ExtentWidthPoints: double otherWidth, ExtentHeightPoints: double otherHeight }) continue;
+            if (left < otherLeft + otherWidth && left + width > otherLeft &&
+                top > otherTop - otherHeight && bottom < otherTop) return true;
+        }
+        return false;
     }
 
     private static bool LegacyFrameTextFitsViewport(DocxLayout layout, DocxFloatingDrawingLayout drawing,

@@ -3356,6 +3356,102 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxStockBodyVmlTextboxKeepsRelativeFrameAndMark()
+    {
+        const string noteText = "NOTE ALPHA BETA GAMMA DELTA";
+        var parts = ReadParts(CreateDocument());
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace v = OoxNamespaces.VmlNamespace;
+        XNamespace w10 = "urn:schemas-microsoft-com:office:word";
+        var document = XDocument.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+        XElement preceding = document.Descendants(w + "p").Single();
+        preceding.ReplaceNodes(new XElement(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", 0),
+            new XAttribute(w + "after", 0), new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", "exact"))),
+            new XElement(w + "r", new XElement(w + "t", "FIRST"), new XElement(w + "br"),
+                new XElement(w + "t", "PENULTIMATE"), new XElement(w + "br"), new XElement(w + "t", "TERMINAL")));
+        XElement mark = new(w + "p");
+        XElement following = new(w + "p", new XElement(w + "r", new XElement(w + "t", "FOLLOWING")));
+        preceding.AddAfterSelf(mark, following);
+        XElement pict = XElement.Parse("""
+            <w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                    xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"
+                    xmlns:w10="urn:schemas-microsoft-com:office:word">
+              <v:shapetype id="LocalNote" o:spt="202" coordsize="21600,21600" path="m,l,21600r21600,l21600,xe">
+                <v:stroke joinstyle="miter"/>
+                <v:path gradientshapeok="t" o:connecttype="rect"/>
+              </v:shapetype>
+              <v:shape type="#LocalNote" style="width:150pt;height:52pt;margin-top:0;margin-left:0;position:absolute;z-index:7" fillcolor="#E8F0FA">
+                <v:textbox><w:txbxContent><w:p><w:r><w:t/></w:r></w:p></w:txbxContent></v:textbox>
+                <w10:wrap type="topAndBottom"/>
+              </v:shape>
+            </w:pict>
+            """);
+        pict.Descendants(w + "t").Single().Value = noteText;
+        XElement shape = pict.Element(v + "shape")!;
+        XElement wrap = shape.Element(w10 + "wrap")!;
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage empty = Paint(mode, geometry);
+            var originalLines = Lines(empty);
+            var run = new XElement(w + "r", pict);
+            mark.Add(run);
+            PdfPage placed = Paint(mode, geometry);
+            wrap.SetAttributeValue("anchorx", "text");
+            wrap.SetAttributeValue("anchory", "text");
+            TestAssert.Equal(placed.Content, Paint(mode, geometry).Content);
+            wrap.SetAttributeValue("anchorx", null);
+            wrap.SetAttributeValue("anchory", null);
+            var paintedFrame = Regex.Match(placed.Content,
+                @"0\.91 0\.941 0\.98 rg\s+([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) re f");
+            TestAssert.True(paintedFrame.Success, "The stock floating note paints its solid rectangular backing.");
+            var (x, y, width, height) = (Number(1), Number(2), Number(3), Number(4));
+            TestAssert.Equal((72d, 150d, 52d), (x, width, height));
+            var lines = Lines(placed);
+            TestAssert.Equal(originalLines.Single(line => line.Text == "PENULTIMATE"),
+                lines.Single(line => line.Text == "PENULTIMATE"));
+            var terminal = lines.Single(line => line.Text == "TERMINAL");
+            var next = lines.Single(line => line.Text == "FOLLOWING");
+            TestAssert.True(terminal.Y < y && next.Y < terminal.Y &&
+                lines.Single(line => line.Text == "PENULTIMATE").Y > y + height,
+                "Only the preceding terminal line clears below the box. The next paragraph follows it.");
+            TestAssert.True(Math.Abs((terminal.Y - next.Y) -
+                (originalLines.Single(line => line.Text == "TERMINAL").Y - originalLines.Single(line => line.Text == "FOLLOWING").Y)) < .001d,
+                "The glyphless owner keeps its original line advance below the preceding source line.");
+            var note = lines.Where(line => line.X > x).ToArray();
+            TestAssert.Equal(noteText, string.Join(" ", note.Select(line => line.Text.Trim())));
+            TestAssert.Equal(2, note.Length);
+            TestAssert.True(note.All(line => line.Y > y && line.Y < y + height), "Both note lines paint inside their own viewport.");
+
+            var style = shape.Attribute("style")!;
+            string stock = style.Value;
+            style.Value = stock.Replace("height:52pt", "height:800pt", StringComparison.Ordinal);
+            PdfPage rejected = Paint(mode, geometry);
+            wrap.SetAttributeValue("anchorx", "page");
+            PdfPage unsupported = Paint(mode, geometry);
+            TestAssert.Equal(unsupported.Content, rejected.Content);
+            TestAssert.Equal(noteText, Lines(rejected).Single(line => line.Text == noteText).Text);
+            TestAssert.True(!rejected.Content.Contains("0.91 0.941 0.98 rg", StringComparison.Ordinal),
+                "A rejected box keeps its original flattened text without painting an unchecked foreground frame.");
+            wrap.SetAttributeValue("anchorx", null);
+            style.Value = stock;
+            run.Remove();
+            pict.Remove();
+
+            double Number(int index) => double.Parse(paintedFrame.Groups[index].Value, CultureInfo.InvariantCulture);
+        }
+
+        PdfPage Paint(OoxPdfDocxMarkupMode mode, OoxPdfDocxMarkupGeometryMode geometry)
+        {
+            parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+            return Render(TestFixtures.WriteTempPackage(".docx", parts), resolver, mode, geometry).Single();
+        }
+
+        static (string Text, double X, double Y)[] Lines(PdfPage page) =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                .Where(show => !string.IsNullOrWhiteSpace(show.Text)).Select(show => (show.Text.Trim(), show.X, show.Y)).ToArray();
+    }
+
     public static void DocxCanonicalVmlInlineArrowPaintsBeforeItsLabel()
     {
         var parts = ReadParts(CreateDocument());

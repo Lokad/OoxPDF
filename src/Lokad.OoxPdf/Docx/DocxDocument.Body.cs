@@ -65,6 +65,7 @@ internal sealed record DocxFloatingDrawing(
     public bool IsFixedBodyWrapRectangle { get; init; }
     public bool IsCellSquareWrapRectangle { get; init; }
     public bool IsLegacyParagraphFrame { get; init; }
+    public bool IsVmlBodyTextBox { get; init; }
     public double? LegacyPictureFrameHorizontalSpacePoints { get; init; }
     public bool HasLegacyPictureFrameMark => LegacyPictureFrameHorizontalSpacePoints.HasValue && TextBoxBodyElements.Count != 0;
     public bool IsFixedLegacyParagraphFrame => IsLegacyParagraphFrame && VerticalRelativeFromValue is "page" or "margin";
@@ -72,7 +73,8 @@ internal sealed record DocxFloatingDrawing(
         HorizontalRelativeFromValue == "margin" && VerticalRelativeFromValue == "margin" && ExtentCyValue is null;
     public bool IsAutomaticPageLegacyFrame => IsLegacyParagraphFrame && VerticalRelativeFromValue == "page" &&
         WrapKind == DocxFloatingWrapKind.TopAndBottom && ExtentCyValue is null;
-    public bool IsLegacyTopAndBottomFrame => IsLegacyParagraphFrame && !IsFixedLegacyParagraphFrame && WrapKind == DocxFloatingWrapKind.TopAndBottom;
+    public bool IsLegacyTopAndBottomFrame => IsLegacyParagraphFrame && !IsFixedLegacyParagraphFrame &&
+        !IsVmlBodyTextBox && WrapKind == DocxFloatingWrapKind.TopAndBottom;
     public (RgbColor Color, double Alpha)? TextBoxBackingFill { get; init; }
     public (bool Vertical, RgbColor Start, RgbColor End)? TextBoxGradientBacking { get; init; }
     // SourceBlockIndex identifies the authored source. Layout uses the block
@@ -125,7 +127,7 @@ internal sealed record DocxFramedParagraphSlot : DocxBodyElement
 }
 
 internal sealed record DocxLegacyParagraphFrame(int FirstMemberBlock, int MemberCount, DocxFloatingDrawing Drawing,
-    bool HasVanishedLeadingMark = false);
+    bool HasVanishedLeadingMark = false, DocxParagraphElement? VmlOwnerMark = null);
 
 internal sealed record DocxTableElement(DocxTable Table) : DocxBodyElement;
 
