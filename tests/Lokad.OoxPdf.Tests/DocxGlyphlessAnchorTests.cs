@@ -2618,6 +2618,18 @@ internal static class DocxGlyphlessAnchorTests
 
     public static void DocxDirectInlineRectanglesKeepTheirSignedExactBodyFrames()
     {
+        const string styles = """
+            <w:style w:type="character" w:styleId="RaisedBase">
+              <w:rPr><w:position w:val="+10"/></w:rPr>
+            </w:style>
+            <w:style w:type="character" w:styleId="Raised"><w:basedOn w:val="RaisedBase"/></w:style>
+            <w:style w:type="character" w:styleId="Lowered">
+              <w:rPr><w:position w:val="-30"/></w:rPr>
+            </w:style>
+            """;
+        const string raisedStyle = """<w:rStyle w:val="Raised"/>""";
+        const string loweredStyle = """<w:rStyle w:val="Lowered"/>""";
+        const string neutral = """<w:position w:val="0"/>""";
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var (mode, geometry) in Views())
         {
@@ -2641,30 +2653,44 @@ internal static class DocxGlyphlessAnchorTests
                 Math.Abs(lowered.Y - baseline.Y + 15d) < .001d &&
                 Math.Abs(raised.X + 24d - between.X) < .001d && Math.Abs(lowered.X + 24d - after.X) < .001d,
                 "The full authored vectors consume their inline widths and retain signed external paint.");
+
+            var inherited = Render(Shape(10, format: raisedStyle) + Text("Between") + Shape(-30, format: loweredStyle));
+            TestAssert.Equal(page.Content, inherited.Single().Content);
+            var zero = Render(Shape(10, format: neutral) + Text("Between") + Shape(-30, format: neutral));
+            var overridden = Render(Shape(10, format: raisedStyle + neutral) + Text("Between") +
+                Shape(-30, format: loweredStyle + neutral));
+            TestAssert.Equal(zero.Single().Content, overridden.Single().Content);
+
             var rejected = Render(Shape(10, "5400000") + Text("Between") + Shape(-30, "5400000"));
             TestAssert.DoesNotContain("24 24 re f", rejected.Single().Content);
             TestAssert.Equal(FindLabel(rejected, "Following"), FindLabel(pages, "Following"));
 
             PdfPage[] Render(string inline) => RenderFrameBody(
                 $"<w:p><w:pPr>{RectangleOwnerSpacing(24)}</w:pPr>" + Text("BeforeBoth") + inline + Text("AfterBoth") +
-                "</w:p>" + Paragraph("Following", RectangleOwnerSpacing(12)), 15840, resolver, mode, geometry);
+                "</w:p>" + Paragraph("Following", RectangleOwnerSpacing(12)), 15840, resolver, mode, geometry,
+                runStyles: styles);
         }
 
         static string Text(string value) => $"<w:r><w:t>{value}</w:t></w:r>";
-        static string Shape(int halfPoints, string rotation = "0") => $"""
-            <w:r><w:rPr><w:position w:val="{halfPoints}"/></w:rPr>
-              <w:drawing xmlns:wp="{OoxNamespaces.WordprocessingDrawingNamespace}" xmlns:a="{OoxNamespaces.DrawingNamespace}"
-                         xmlns:wps="{OoxNamespaces.WordprocessingShapeNamespace}">
-                <wp:inline><wp:extent cx="304800" cy="304800"/><wp:docPr id="{(halfPoints > 0 ? 1 : 2)}" name="Box"/>
-                  <a:graphic><a:graphicData uri="{OoxNamespaces.WordprocessingShapeNamespace}">
-                    <wps:wsp><wps:cNvSpPr/><wps:spPr>
-                      <a:xfrm rot="{rotation}"><a:off x="0" y="0"/><a:ext cx="304800" cy="304800"/></a:xfrm>
-                      <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
-                      <a:solidFill><a:srgbClr val="12BFD8"/></a:solidFill><a:ln><a:noFill/></a:ln>
-                    </wps:spPr><wps:bodyPr><a:noAutofit/></wps:bodyPr></wps:wsp>
-                  </a:graphicData></a:graphic></wp:inline>
-              </w:drawing></w:r>
-            """;
+
+        static string Shape(int halfPoints, string rotation = "0", string? format = null)
+        {
+            format ??= $"""<w:position w:val="{halfPoints}"/>""";
+            return $"""
+                <w:r><w:rPr>{format}</w:rPr>
+                  <w:drawing xmlns:wp="{OoxNamespaces.WordprocessingDrawingNamespace}" xmlns:a="{OoxNamespaces.DrawingNamespace}"
+                             xmlns:wps="{OoxNamespaces.WordprocessingShapeNamespace}">
+                    <wp:inline><wp:extent cx="304800" cy="304800"/><wp:docPr id="{(halfPoints > 0 ? 1 : 2)}" name="Box"/>
+                      <a:graphic><a:graphicData uri="{OoxNamespaces.WordprocessingShapeNamespace}">
+                        <wps:wsp><wps:cNvSpPr/><wps:spPr>
+                          <a:xfrm rot="{rotation}"><a:off x="0" y="0"/><a:ext cx="304800" cy="304800"/></a:xfrm>
+                          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                          <a:solidFill><a:srgbClr val="12BFD8"/></a:solidFill><a:ln><a:noFill/></a:ln>
+                        </wps:spPr><wps:bodyPr><a:noAutofit/></wps:bodyPr></wps:wsp>
+                      </a:graphicData></a:graphic></wp:inline>
+                  </w:drawing></w:r>
+                """;
+        }
     }
 
     public static void DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing()
@@ -3062,7 +3088,8 @@ internal static class DocxGlyphlessAnchorTests
 
     private static PdfPage[] RenderFrameBody(string body, int height, IFontResolver resolver, OoxPdfDocxMarkupMode mode,
         OoxPdfDocxMarkupGeometryMode geometry, string? compatibility = null, int columns = 1,
-        Action<OoxPdfDiagnostic>? diagnosticSink = null, int width = 12240, int margin = 720, int columnGap = 720)
+        Action<OoxPdfDiagnostic>? diagnosticSink = null, int width = 12240, int margin = 720, int columnGap = 720,
+        string? runStyles = null)
     {
         string columnSetup = columns == 1 ? "" : $"""<w:cols w:num="{columns}" w:space="{columnGap}"/>""";
         var parts = new Dictionary<string, string>
@@ -3084,9 +3111,21 @@ internal static class DocxGlyphlessAnchorTests
             parts["word/settings.xml"] = $"""
                 <w:settings xmlns:w="{OoxNamespaces.WordprocessingNamespace}"><w:compat>{compatibility}</w:compat></w:settings>
                 """;
-            parts["word/_rels/document.xml.rels"] = """
+        }
+        if (runStyles is not null)
+        {
+            parts["word/styles.xml"] = $"""
+                <w:styles xmlns:w="{OoxNamespaces.WordprocessingNamespace}">{runStyles}</w:styles>
+                """;
+        }
+        if (compatibility is not null || runStyles is not null)
+        {
+            const string settings = """<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>""";
+            const string styles = """<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>""";
+            parts["word/_rels/document.xml.rels"] = $"""
                 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                  <Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                  {(compatibility is null ? "" : settings)}
+                  {(runStyles is null ? "" : styles)}
                 </Relationships>
                 """;
         }

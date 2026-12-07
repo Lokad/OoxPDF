@@ -40,6 +40,7 @@ internal sealed partial class DocxReader
     {
         public bool ForceComplexScript { get; init; }
         public double? ComplexScriptFontSize { get; init; }
+        public double? BaselinePositionPoints { get; init; }
         public double? SelectedFontSize => (ForceComplexScript ? ComplexScriptFontSize : null) ?? FontSize;
         public string? KerningMinimumHalfPointsValue { get; init; }
         public static DocxResolvedRunProperties Empty { get; } = new(null, null, null, null, null, null, null, null, null, DocxRunFonts.Empty, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
@@ -96,6 +97,7 @@ internal sealed partial class DocxReader
                 other.UnderlineColorHex ?? UnderlineColorHex)
             {
                 ComplexScriptFontSize = other.ComplexScriptFontSize ?? ComplexScriptFontSize,
+                BaselinePositionPoints = other.BaselinePositionPoints ?? BaselinePositionPoints,
                 KerningMinimumHalfPointsValue = other.KerningMinimumHalfPointsValue ?? KerningMinimumHalfPointsValue
             };
         }

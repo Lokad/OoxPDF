@@ -897,7 +897,7 @@ internal sealed partial class DocxReader
                     DocxResolvedRunProperties resultStyle, DocxRunStyleResolution resultResolution)
                 {
                     int ownerIndex = drawingSourceIndex ?? sourceRunIndex;
-                    RunDrawings stored = ReadRunDrawings(resultRun, ownerIndex, resultStyle.Hidden == true, runRevision);
+                    RunDrawings stored = ReadRunDrawings(resultRun, ownerIndex, resultStyle, runRevision);
                     int firstDrawing = resultDrawingOrder;
                     List<DocxInlineItem>? drawings = null;
                     if (stored.Pictures.Count != 0 || stored.TextBoxes.Count != 0)
@@ -1114,7 +1114,7 @@ internal sealed partial class DocxReader
             // Record authored picture children before processing field boundaries.
             bool hasComplexFieldMarkup = run.Elements().Any(IsComplexFieldMarkupElement);
             HashSet<XElement>? fieldPictureChildren = null;
-            RunDrawings runDrawings = ReadRunDrawings(run, currentSourceRunIndex, resolvedRun.Hidden == true, revision,
+            RunDrawings runDrawings = ReadRunDrawings(run, currentSourceRunIndex, resolvedRun, revision,
                 hasComplexFieldMarkup ? RecordPictureChild : null);
             if (runDrawings.TextBoxes.Count != 0) EnsureInlineContent();
             if (resolvedRun.Hidden != true && revision is null && !hasComplexFieldMarkup && CurrentComplexField() is null &&
@@ -1259,11 +1259,13 @@ internal sealed partial class DocxReader
             }
         }
 
-        RunDrawings ReadRunDrawings(XElement run, int index, bool hidden, DocxRevisionInfo? revision,
+        RunDrawings ReadRunDrawings(XElement run, int index, DocxResolvedRunProperties properties, DocxRevisionInfo? revision,
             Action<XElement>? recordPictureSource = null)
         {
-            if (!hidden) return ReadInlineDrawings(run, styles, numbering, documentSettings, package, relationships,
-                markupMode, revision, cancellationToken, index, recordPictureSource);
+            if (properties.Hidden != true)
+                return ReadInlineDrawings(run, styles, numbering, documentSettings, package, relationships,
+                    markupMode, revision, cancellationToken, index, properties.BaselinePositionPoints.GetValueOrDefault(),
+                    recordPictureSource);
             foreach (var inline in EnumerateRunOwnedDrawings(run, WordprocessingDrawingNamespace + "inline", cancellationToken))
                 hiddenDrawingEquationSourceCount += InspectEquationSources(inline, markupMode, cancellationToken).Count;
             foreach (var textBox in EnumerateRunOwnedDrawings(run, VmlNamespace + "textbox", cancellationToken))
