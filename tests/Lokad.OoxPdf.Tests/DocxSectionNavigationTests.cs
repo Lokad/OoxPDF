@@ -14,6 +14,43 @@ internal static class DocxSectionNavigationTests
     private static readonly XNamespace W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     private static readonly XNamespace R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
+    public static void DocxVerticalBodySectionReportsItsOwnTextDirection()
+    {
+        foreach (var mode in Modes)
+        {
+            foreach (var directions in new[] { ("lrTb", "lrTb"), ("tbRl", "lrTb"), ("lrTb", "tbLrV") })
+            {
+                XElement Section(string direction) => new(W + "sectPr",
+                    new XElement(W + "textDirection", new XAttribute(W + "val", direction)));
+                var terminal = Section(directions.Item2);
+                terminal.Add(new XElement(W + "sectPrChange", new XAttribute(W + "id", 1), Section("tbRl")));
+                var paragraph = new XElement(W + "p",
+                    new XElement(W + "pPr", Section(directions.Item1)),
+                    new XElement(W + "r", new XElement(W + "t", "Body text stays in order")));
+                var body = new XElement(W + "body",
+                    new XElement(W + "sdt", new XElement(W + "sdtContent", paragraph)), terminal);
+                using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/document.xml"] = new XElement(W + "document", body).ToString(SaveOptions.DisableFormatting),
+                });
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var document = new DocxReader().Read(OoxPackage.Open(input, default), diagnostics.Add, default, mode);
+                TestAssert.Equal("Body text stays in order", string.Concat(document.Paragraphs.Single().Runs.Select(run => run.Text)));
+                TestAssert.Equal(0, document.Tables.Count);
+                TestAssert.Equal(0, diagnostics.Count(d => d.Id == "DOCX_TABLE_TEXT_DIRECTION"));
+                var sectionWarnings = diagnostics.Where(d => d.Id == "DOCX_SECTION_TEXT_DIRECTION").ToArray();
+                TestAssert.Equal(directions == ("lrTb", "lrTb") ? 0 : 1, sectionWarnings.Length);
+                if (sectionWarnings.SingleOrDefault() is { } warning)
+                {
+                    TestAssert.Equal("/word/document.xml", warning.PartName);
+                    TestAssert.Equal("Horizontal body flow", warning.Fallback);
+                }
+            }
+        }
+    }
+
     public static void DocxContinuousTerminalColumnsKeepTheirPhysicalPageBand()
     {
         foreach (var mode in Modes)

@@ -334,6 +334,11 @@ internal sealed partial class DocxReader
             Emit("DOCX_TABLE_TEXT_DIRECTION", "table cell text direction", partName, "Approximated");
         }
 
+        if (HasUnsupportedSectionTextDirection(body, revisionFilteringMarkupMode, cancellationToken))
+        {
+            Emit("DOCX_SECTION_TEXT_DIRECTION", "section text direction", partName, "Horizontal body flow");
+        }
+
         XDocument? numbering = LoadRelatedXmlPart(package, partName, NumberingRelationshipType, out string? numberingPartName, cancellationToken, diagnosticSink, warnedParts);
         if (numbering is not null &&
             numbering.Descendants(WordprocessingNamespace + "lvl")
@@ -761,16 +766,28 @@ internal sealed partial class DocxReader
                 IsUnsupportedVisibleBorderStyle((string?)element.Attribute(WordprocessingNamespace + "val")));
     }
 
-    private static bool HasUnsupportedTableCellTextDirection(XDocument document)
+    private static bool HasUnsupportedTableCellTextDirection(XDocument document) =>
+        document.Descendants(WordprocessingNamespace + "tcPr")
+            .Elements(WordprocessingNamespace + "textDirection")
+            .Any(IsUnsupportedTextDirection);
+
+    private static bool HasUnsupportedSectionTextDirection(XElement? body, OoxPdfDocxMarkupMode markupMode,
+        CancellationToken cancellationToken)
     {
-        return document
-            .Descendants(WordprocessingNamespace + "textDirection")
-            .Any(IsUnsupportedTableCellTextDirection);
+        if (body is null) return false;
+
+        XNamespace w = WordprocessingNamespace;
+        if (IsUnsupportedTextDirection(body.Elements(w + "sectPr").LastOrDefault()?.Element(w + "textDirection")))
+            return true;
+
+        return EnumerateRevisionScopedChildren(body.Elements(), markupMode, cancellationToken, [w + "p"])
+            .Any(paragraph => IsUnsupportedTextDirection(paragraph.Element.Element(w + "pPr")?
+                .Element(w + "sectPr")?.Element(w + "textDirection")));
     }
 
-    private static bool IsUnsupportedTableCellTextDirection(XElement textDirection)
+    private static bool IsUnsupportedTextDirection(XElement? textDirection)
     {
-        string? value = (string?)textDirection.Attribute(WordprocessingNamespace + "val");
+        string? value = (string?)textDirection?.Attribute(WordprocessingNamespace + "val");
         return !DocxTableCell.IsHorizontalTextDirection(value) || DocxTableCell.RequestsEastAsianTextRotation(value);
     }
 

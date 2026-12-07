@@ -7909,6 +7909,7 @@
     "DocxLineSpacingInheritance"
   ],
   "section-navigation": [
+    "DocxVerticalBodySectionReportsItsOwnTextDirection",
     "DocxSectionNavigation",
     "DocxParagraphEndBookmarks",
     "DocxLayoutStageOwnsSelectedStaticHeaderFooterLines",
