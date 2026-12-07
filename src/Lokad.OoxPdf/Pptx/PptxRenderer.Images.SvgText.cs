@@ -631,12 +631,14 @@ internal sealed partial class PptxRenderer
             double alpha = fill.Alpha * fillOpacity;
             if (fill.Color is null || alpha == 0d) return true;
 
-            var effective = new SvgTextPaint(fill.Color, alpha);
             // All painted glyphs must share their innermost opacity owner and
             // therefore the same ancestor scopes. Hidden glyphs only advance.
+            // Compare fill opacity at the precision written to the PDF.
             if (commonPaint is { } existing &&
-                (effective != existing || !ReferenceEquals(commonOpacity.Scope, ownerOpacity.Scope))) return false;
-            commonPaint = effective;
+                (existing.Color != fill.Color || !ReferenceEquals(commonOpacity.Scope, ownerOpacity.Scope) ||
+                    (existing.Alpha != alpha &&
+                        PdfDocumentWriter.FormatNumber(existing.Alpha) != PdfDocumentWriter.FormatNumber(alpha)))) return false;
+            commonPaint = new SvgTextPaint(fill.Color, alpha);
             commonOpacity = ownerOpacity;
             paintsGlyph = true;
             return true;

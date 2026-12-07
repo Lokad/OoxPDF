@@ -883,6 +883,10 @@ internal static partial class SvgTextTests
             Picture("""<tspan fill="rgba(17,34,51,.5)" fill-opacity=".75">LABEL</tspan>""",
                 """fill="#112233" fill-opacity=".25" """),
             pdf => TestAssert.Equal(5, LabelPaths(pdf)), "0 1 0 rg");
+        const string sameFillOpacity = """fill="#112233" fill-opacity=".56" """;
+        AssertSvgPaintInBothFormats(Picture("LABEL", sameFillOpacity),
+            Picture("""LA<tspan fill="rgba(17,34,51,.7)" fill-opacity=".8">BE</tspan>L""", sameFillOpacity),
+            pdf => TestAssert.Equal(5, LabelPaths(pdf)), "/ca 0.56 /CA 1", "0 1 0 rg");
     }
 
     public static void SvgLabelsUseMetricsFromAdvancingGlyphOwners()
