@@ -521,6 +521,64 @@ internal static class PptxTypographyTests
         }
     }
 
+    public static void PptxFittingMixedSizeWordArtUsesEachRunFaceCell()
+    {
+        const string label = "Wxyz";
+        const string noWrap = """lIns="0" rIns="0" tIns="0" bIns="0" wrap="none" """;
+        const int shapeWidth = 220 * 12_700;
+        const int shapeHeight = 140 * 12_700;
+        // T11's mixed-size column uses each glyph's face cell and centers all
+        // four glyphs in the widest cell. These metrics bind the portable face.
+        const double cellSidePerPoint = 24.4453125 / 18d;
+        const double descenderPerPoint = 483d / 2048d;
+        double[] sizes = [12, 12, 28, 28];
+        string firstRun = VerticalProbeRun("Wx", size: 1200);
+        string runs = firstRun + VerticalProbeRun("yz", size: 2800);
+        PdfPage page = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, runs);
+        PdfPage linkedPage = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap,
+            firstRun + VerticalProbeRun("yz", link: true, size: 2800));
+        PdfPage horizontalPage = RenderVerticalTextProbe("horz", shapeWidth, shapeHeight, noWrap, runs);
+        var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, label);
+        var linked = PortableRenderingTests.ReadPaintedSourceLabel(linkedPage, label);
+        var horizontal = PortableRenderingTests.ReadPaintedSourceLabel(horizontalPage, label);
+        var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page).ToArray();
+        TestAssert.Equal(label.Length, glyphs.Count);
+        TestAssert.Equal(label.Length, linked.Count);
+        TestAssert.Equal(label.Length, horizontal.Count);
+        TestAssert.Equal("W|x|y|z", string.Join('|', shows.Select(show => show.Text)));
+
+        double cellTop = page.Height - 150;
+        double columnSide = cellSidePerPoint * 28;
+        for (int i = 0; i < label.Length; ++i)
+        {
+            double size = sizes[i];
+            double cellSide = cellSidePerPoint * size;
+            double advance = shows[i].Font.MeasureTextPoints(shows[i].Text, size, kerningEnabled: false);
+            double expectedX = 12 + (columnSide - advance) / 2;
+            double expectedY = cellTop - cellSide + descenderPerPoint * size;
+            TestAssert.True(Math.Abs(glyphs[i].Origin.X - expectedX) < .02 &&
+                Math.Abs(glyphs[i].Origin.Y - expectedY) < .02,
+                $"The cell for {label[i]} places its origin at ({expectedX}, {expectedY}), " +
+                $"but the PDF shows {glyphs[i].Origin}.");
+            TestAssert.Equal(horizontal[i].Size, glyphs[i].Size);
+            TestAssert.True(Math.Abs(glyphs[i].Ink.Width - horizontal[i].Ink.Width) < .02 &&
+                Math.Abs(glyphs[i].Ink.Height - horizontal[i].Ink.Height) < .02,
+                "Each glyph paints as upright ink at its authored size.");
+            TestAssert.Equal(glyphs[i], linked[i]);
+            cellTop -= cellSide;
+        }
+
+        TestAssert.Equal(0, page.Annotations.Count);
+        TestAssert.True(linkedPage.Annotations.Count == 2 && linkedPage.Annotations.Zip(linked.Skip(2)).All(pair =>
+            pair.First.Uri == VerticalProbeUri && Math.Abs(pair.First.X - pair.Second.Origin.X) < .02 &&
+            pair.First.Y <= pair.Second.Origin.Y && pair.First.Y + pair.First.Height >= pair.Second.Origin.Y &&
+            pair.First.Y + pair.First.Height < linked[1].Origin.Y),
+            "Only the second source run owns links, with one hit box per painted glyph.");
+
+        PdfPage shortPage = RenderVerticalTextProbe("wordArtVert", shapeWidth, 80 * 12_700, noWrap, runs);
+        TestAssert.Contains("0 -1 1 0", shortPage.Content);
+    }
+
     public static void PptxStackedWordArtStartsOneColumnPerFittingParagraph()
     {
         const string label = "Wxyz";
@@ -757,8 +815,8 @@ internal static class PptxTypographyTests
     private static string VerticalProbeParagraph(string runs) =>
         $"""<a:p><a:pPr marL="0" indent="0" algn="l"/>{runs}</a:p>""";
 
-    private static string VerticalProbeRun(string text, bool link = false) => $$"""
-        <a:r><a:rPr sz="1800" kern="0"><a:latin typeface="Arial"/>{{(link ? """<a:hlinkClick r:id="paintedLink"/>""" : "")}}</a:rPr><a:t>{{text}}</a:t></a:r>
+    private static string VerticalProbeRun(string text, bool link = false, int size = 1800) => $$"""
+        <a:r><a:rPr sz="{{size}}" kern="0"><a:latin typeface="Arial"/>{{(link ? """<a:hlinkClick r:id="paintedLink"/>""" : "")}}</a:rPr><a:t>{{text}}</a:t></a:r>
         """;
 
     public static void PptxSyntheticTextOrientationVariantsProduceTransforms()
