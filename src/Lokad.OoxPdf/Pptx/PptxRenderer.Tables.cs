@@ -43,6 +43,7 @@ internal sealed partial class PptxRenderer
         double YTop,
         double Width,
         double Height,
+        double GridHeight,
         TableDefaultGrid? DefaultGrid,
         IReadOnlyList<TableBorderLine> ExplicitBorders,
         int TextClippedCellCount);
@@ -115,13 +116,15 @@ internal sealed partial class PptxRenderer
         }
         // A standalone table's grid owns its physical width. Grouped tables
         // retain their established frame-relative scaling path.
-        if (transform == GroupTransform.Identity && node.Table?.GridWidth is long gridWidth &&
-            !node.Source.Ancestors(PresentationNamespace + "grpSp").Any())
+        if (IsStandaloneTableFrame(node, transform) && node.Table?.GridWidth is long gridWidth)
         {
             source = source with { Width = gridWidth };
         }
         return transform.Apply(source);
     }
+
+    private static bool IsStandaloneTableFrame(PptxSceneNode node, GroupTransform transform) =>
+        transform == GroupTransform.Identity && !node.Source.Ancestors(PresentationNamespace + "grpSp").Any();
 
     // Font preparation and paint reuse one layout per node, bounds and color map.
     // Paint emits the style diagnostic in slide order.
@@ -164,10 +167,19 @@ internal sealed partial class PptxRenderer
         }
     }
 
-    private static IReadOnlyList<PptxPositionedTextSpan> RenderTableFrame(PptxRenderContext context, PptxSceneNode node,
-        PdfGraphicsBuilder graphics, GroupTransform transform, PptxColorMap colorMap, string? sourcePartName)
+    private static TableFrameLayout? GetPreparedTableFrameLayout(PptxRenderContext context, PptxSceneNode node,
+        ShapeBounds? bounds, PptxColorMap colorMap)
     {
-        ShapeBounds? bounds = GetTableFrameBounds(node, transform);
+        if (bounds is null || node.Table is null) return null;
+        var key = new PptxTableFrameMemoKey(node, bounds, colorMap);
+        if (context.TableFrameMemo is null || !context.TableFrameMemo.TryGetValue(key, out TableFrameLayout? layout))
+            throw new InvalidOperationException("Table layout must be prepared before painting.");
+        return layout;
+    }
+
+    private static void RenderTableFrame(PptxRenderContext context, PptxSceneNode node,
+        PdfGraphicsBuilder graphics, ShapeBounds? bounds, TableFrameLayout? layout, string? sourcePartName)
+    {
         // The style diagnostic keeps its paint-order emission (once per painted table);
         // the layout itself comes from the shared per-slide computation.
         if (bounds is not null && node.Table is not null)
@@ -175,14 +187,7 @@ internal sealed partial class PptxRenderer
             EmitUnsupportedTableStyleDiagnostic(context, node.Table);
         }
 
-        if (bounds is null || node.Table is null) return [];
-        var key = new PptxTableFrameMemoKey(node, bounds, colorMap);
-        if (context.TableFrameMemo is null || !context.TableFrameMemo.TryGetValue(key, out TableFrameLayout? layout))
-            throw new InvalidOperationException("Table layout must be prepared before painting.");
-        if (layout is null)
-        {
-            return [];
-        }
+        if (layout is null) return;
 
         if (layout.TextClippedCellCount > 0)
         {
@@ -197,7 +202,6 @@ internal sealed partial class PptxRenderer
         }
 
         RenderTableFrameLayout(graphics, layout);
-        return layout.TextSpans;
     }
 
     private static async ValueTask<TableFrameLayout?> BuildTableFrameLayoutAsync(PptxRenderContext context, ShapeBounds? bounds, PptxSceneTable? sceneTable, PptxColorMap colorMap)
@@ -364,7 +368,8 @@ internal sealed partial class PptxRenderer
             rowTops[rowIndex + 1] = yTop;
         }
 
-        double paintedTableHeight = grewToFitText ? Math.Max(frameHeight, frameTop - yTop) : frameHeight;
+        double gridHeight = frameTop - yTop;
+        double paintedTableHeight = grewToFitText ? Math.Max(frameHeight, gridHeight) : frameHeight;
         TableDefaultGrid? defaultGrid = null;
         if (canKeepPartialGrid || !TableHasExplicitBorders(table))
         {
@@ -384,7 +389,8 @@ internal sealed partial class PptxRenderer
                 skippedHorizontalGridSegments);
         }
 
-        return new TableFrameLayout(textSpans, textFrames ?? [], cellFills, frameX, frameTop, frameWidth, paintedTableHeight, defaultGrid, explicitBorders, textClippedCellCount);
+        return new TableFrameLayout(textSpans, textFrames ?? [], cellFills, frameX, frameTop, frameWidth,
+            paintedTableHeight, gridHeight, defaultGrid, explicitBorders, textClippedCellCount);
 
         void AddTableCellBorders(PptxSceneTableCellBorders cellBorders, double x, double y, double width, double height,
             int row, int column)

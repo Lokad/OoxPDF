@@ -216,11 +216,18 @@ internal sealed partial class PptxRenderer
                 break;
             case PptxSceneNodeKind.Table:
                 BeginSlideNodeClip(context, graphics);
+                ShapeBounds? tableBounds = GetTableFrameBounds(node, transform);
+                TableFrameLayout? tableLayout = GetPreparedTableFrameLayout(context, node, tableBounds, sourceColorMap);
+                // A zero-height standalone frame can still own a painted table.
+                PdfRectangle? tableLinkBounds = tableBounds is { Height: 0 } &&
+                    tableLayout is { Width: > 0d, GridHeight: > 0d } && IsStandaloneTableFrame(node, transform)
+                    ? new PdfRectangle(tableLayout.X, tableLayout.YTop - tableLayout.GridHeight, tableLayout.Width, tableLayout.GridHeight)
+                    : null;
                 // Frame-level links go first so cell-run links sit above them.
-                AddNodeHyperlinkAnnotation(node, context, sourcePartName, transform, linkAnnotations, reportedHyperlinkIds);
-                IReadOnlyList<PptxPositionedTextSpan> tableTextSpans = RenderTableFrame(context, node, graphics, transform, sourceColorMap, sourcePartName);
+                AddNodeHyperlinkAnnotation(node, context, sourcePartName, transform, linkAnnotations, reportedHyperlinkIds, tableLinkBounds);
+                RenderTableFrame(context, node, graphics, tableBounds, tableLayout, sourcePartName);
                 var tableHyperlinkScope = new PptxTextHyperlinkScope(context, sourcePartName, linkAnnotations, reportedHyperlinkIds);
-                DrawTextSpansWithFonts(tableTextSpans, graphics, fonts, tableHyperlinkScope, cancellationToken);
+                DrawTextSpansWithFonts(tableLayout?.TextSpans ?? [], graphics, fonts, tableHyperlinkScope, cancellationToken);
                 EndSlideNodeClip(graphics);
                 break;
             case PptxSceneNodeKind.UnknownGraphicFrame:

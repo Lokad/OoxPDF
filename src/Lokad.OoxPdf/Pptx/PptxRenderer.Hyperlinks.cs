@@ -18,7 +18,7 @@ internal sealed partial class PptxRenderer
         GroupTransform transform,
         List<PdfLinkAnnotation> annotations,
         HashSet<string> reportedIds,
-        PdfRectangle? paintedStrokeBounds = null)
+        PdfRectangle? paintedBounds = null)
     {
         if (!node.HyperlinkClick.IsDefined ||
             node.Kind is PptxSceneNodeKind.Unknown)
@@ -26,7 +26,7 @@ internal sealed partial class PptxRenderer
             return;
         }
 
-        PdfRectangle? candidate = paintedStrokeBounds ?? GetNodeLinkFrame(node, context, transform);
+        PdfRectangle? candidate = paintedBounds ?? GetNodeLinkFrame(node, context, transform);
         if (candidate is not { } frame ||
             !TryIntersectWithSlideBounds(frame.X, frame.Y, frame.Width, frame.Height, context.Document,
                 out double x, out double y, out double width, out double height))

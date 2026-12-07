@@ -120,19 +120,19 @@ internal static class PptxFrameHyperlinksTests
         XNamespace p = "http://schemas.openxmlformats.org/presentationml/2006/main";
         XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
-        PdfPage zero = Render(frame =>
-        {
-            XElement transform = frame.Element(p + "xfrm")!;
-            transform.ReplaceNodes(
-                new XElement(a + "off", new XAttribute("x", 0), new XAttribute("y", 0)),
-                new XElement(a + "ext", new XAttribute("cx", 0), new XAttribute("cy", 0)));
-        });
+        PdfPage zero = Render(frame => SetOriginFrame(frame, 0, 0));
+        PdfPage explicitFrame = Render(frame => SetOriginFrame(frame, 1828800, 914400));
         PdfPage missing = Render(frame => frame.Element(p + "xfrm")!.Remove());
         TestAssert.Equal(zero.Content, missing.Content);
+        TestAssert.Equal(explicitFrame.Content, missing.Content);
         TestAssert.True(zero.Annotations.SequenceEqual(missing.Annotations), "Frame recovery preserves the zero-frame annotations.");
+        TestAssert.True(explicitFrame.Annotations.SequenceEqual(missing.Annotations),
+            "The recovered table's frame and cell links match the explicitly sized table.");
+        TestAssert.Equal(2, missing.Annotations.Count);
+        TestAssert.Equal("https://example.invalid/table", missing.Annotations[0].Uri);
         var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(missing, "Cell");
         TestAssert.Equal(4, glyphs.Count);
-        var link = missing.Annotations.Single();
+        var link = missing.Annotations[1];
         TestAssert.Equal("https://example.invalid/cell", link.Uri);
         TestAssert.True(glyphs.All(glyph => glyph.Ink.X >= link.X - .01d &&
             glyph.Ink.X + glyph.Ink.Width <= link.X + link.Width + .01d), "The recovered cell link covers the visible glyphs.");
@@ -156,6 +156,10 @@ internal static class PptxFrameHyperlinksTests
             TestAssert.Equal(0, DocxCommentsTests.ReadEmbeddedGlyphTextShows(unsupported).Count());
             TestAssert.Equal(0, unsupported.Annotations.Count);
         }
+
+        void SetOriginFrame(XElement frame, long width, long height) => frame.Element(p + "xfrm")!.ReplaceNodes(
+            new XElement(a + "off", new XAttribute("x", 0), new XAttribute("y", 0)),
+            new XElement(a + "ext", new XAttribute("cx", width), new XAttribute("cy", height)));
 
         PdfPage Render(Action<XElement> edit)
         {
