@@ -16,17 +16,16 @@ internal static class DocxPageFootnoteNumbering
 
     // Numbering owns measured marker/note pages. Font and leading purposes keep
     // their existing plain-body admission through IsEligibleDocument above.
-    private static bool IsEligibleInlineNumberingDocument(DocxDocument document, CancellationToken token) =>
-        DocxPlainBodyFrame.HasKnownBodyFrame(document) &&
-        HasEligibleNoteSettings(document, includeContinuousRestart: false) &&
+    private static bool HasSupportedNumberingSource(DocxDocument document, CancellationToken token) =>
         // Check the content of normal footnotes when their physical owners are known.
         document.RelatedStories.All(story => story.Kind != DocxRelatedStoryKind.Footnote ||
             story.IsNormalStoryType || IsPlainFootnoteStory(story)) &&
-        document.BodyElements.Count != 0 && HasNumberingSourceElements(document.BodyElements, token) &&
+        document.BodyElements.Count != 0 && HasNumberingSourceElements(document.BodyElements, token, body: true) &&
         DocxBlockTraversal.EnumerateBodyParagraphs(document).All(paragraph => DocxPlainBodyFrame.IsPlainParagraph(paragraph) ||
             paragraph.InlineContent is not null && DocxInlineContent.HasSupportedSourceOwner(paragraph, token: token));
 
-    private static bool HasNumberingSourceElements(IReadOnlyList<DocxBodyElement> elements, CancellationToken token)
+    private static bool HasNumberingSourceElements(IReadOnlyList<DocxBodyElement> elements, CancellationToken token,
+        bool body = false)
     {
         foreach (var element in elements)
         {
@@ -49,6 +48,10 @@ internal static class DocxPageFootnoteNumbering
                     }
                 }
             }
+            else if (element is DocxSectionBreakElement section && body)
+            {
+                if (!StartsOnNextPage(section)) return false;
+            }
             else if (element is not (DocxPageBreakElement or DocxImplicitParagraphElement) || element.Revisions.Count != 0) return false;
         }
         return true;
@@ -56,13 +59,53 @@ internal static class DocxPageFootnoteNumbering
 
     private static bool HasEligibleNoteSettings(DocxDocument document, bool includeContinuousRestart)
     {
-        if (document.FinalSectionBreak is null || !document.Settings.FootnoteReferenceSettings.HasKnownNumberRestart) return false;
-        var settings = document.FinalSectionBreak.PageSettings.FootnoteReferenceSettings;
-        return (settings.NumberRestartValue == "eachPage" || includeContinuousRestart &&
+        return document.FinalSectionBreak is { } section && document.Settings.FootnoteReferenceSettings.HasKnownNumberRestart &&
+            HasEligibleNoteSettings(section.PageSettings.FootnoteReferenceSettings, includeContinuousRestart);
+    }
+
+    private static bool HasEligibleNoteSettings(DocxNoteReferenceSettings settings, bool includeContinuousRestart) =>
+        (settings.NumberRestartValue == "eachPage" || includeContinuousRestart &&
                 settings.NumberRestartValue is "continuous" or "eachSect") &&
             settings.EffectiveNumberFormat is null or "decimal" or "decimalZero" &&
             (settings.NumberStartValue is null || settings.HasSupportedNumberStart) &&
             settings.PlacesSectionFootnotesAtPageBottom;
+
+    private static bool StartsOnNextPage(DocxSectionBreakElement section) =>
+        section is { TypeValue: null or DocxSectionBreakType.NextPage, Revisions.Count: 0 };
+
+    private static List<(int Start, int End, DocxNoteReferenceSettings Settings)> FindNumberingSections(
+        DocxDocument source, CancellationToken token)
+    {
+        var sections = new List<(int Start, int End, DocxNoteReferenceSettings Settings)>();
+        var elements = source.BodyElements;
+        int start = 0;
+        for (int end = 0; end < elements.Count; end++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (elements[end] is not DocxSectionBreakElement section) continue;
+            // The closing section event follows its carrier paragraph.
+            AddSection(end, section);
+            start = end + 1;
+        }
+        var final = source.FinalSectionBreak!;
+        // A terminal section's type controls how it starts after the last
+        // internal boundary. Shared physical pages need a separate policy.
+        if (start != 0 && !StartsOnNextPage(final)) return [];
+        AddSection(elements.Count, final);
+        return sections;
+
+        void AddSection(int end, DocxSectionBreakElement section)
+        {
+            var settings = section.PageSettings.FootnoteReferenceSettings;
+            if (end > start && HasEligibleNoteSettings(settings, includeContinuousRestart: false))
+                sections.Add((start, end, settings));
+        }
+    }
+
+    private static IEnumerable<DocxBodyElement> EnumerateSectionBody(IReadOnlyList<DocxBodyElement> elements, int start, int end)
+    {
+        for (int index = start; index < end; index++)
+            yield return elements[index];
     }
 
     private static bool IsPlainFootnoteStory(DocxRelatedStory story) =>
@@ -78,39 +121,47 @@ internal static class DocxPageFootnoteNumbering
         cancellationToken.ThrowIfCancellationRequested();
         numbered = source;
         referencePages = new Dictionary<string, int>();
-        if ((!IsEligibleDocument(source) && !IsEligibleInlineNumberingDocument(source, cancellationToken)) ||
+        if (!DocxPlainBodyFrame.HasKnownBodyFrame(source) || !source.Settings.FootnoteReferenceSettings.HasKnownNumberRestart ||
+            !source.RelatedStories.Any(story => story.Kind == DocxRelatedStoryKind.Footnote && story.IsNormalStoryType)) return false;
+        var sections = FindNumberingSections(source, cancellationToken);
+        if (sections.Count == 0 || !HasSupportedNumberingSource(source, cancellationToken) ||
             !TryMapReferencePages(source, layout, out var pages, allowWrappedBody,
             calibriPolicy: calibriPolicy, ownerScope: ownerScope, forNumbering: true, cancellationToken: cancellationToken)) return false;
-        var settings = source.FinalSectionBreak!.PageSettings.FootnoteReferenceSettings;
-        var counts = new Dictionary<int, int>();
         var labels = new Dictionary<string, (string Before, string After)>(StringComparer.Ordinal);
         var replacements = new Dictionary<DocxParagraph, DocxParagraph>(ReferenceEqualityComparer.Instance);
-        foreach (var paragraph in DocxBlockTraversal.EnumerateBodyParagraphs(source))
+        foreach (var (start, end, settings) in sections)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!paragraph.InlineReferences.Any(IsFootnoteReference)) continue;
-            var runLabels = new Dictionary<DocxTextRun, string>(ReferenceEqualityComparer.Instance);
-            var references = new List<DocxInlineReference>();
-            foreach (var reference in paragraph.InlineReferences)
+            var counts = new Dictionary<int, int>();
+            foreach (var paragraph in DocxBlockTraversal.EnumerateBodyParagraphs(EnumerateSectionBody(source.BodyElements, start, end)))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!IsFootnoteReference(reference)) { references.Add(reference); continue; }
-                // A custom glyph owns a page and destination but does not consume
-                // an automatic counter value or acquire generated marker text.
-                if (reference.CustomMarkText is not null) { references.Add(reference); continue; }
-                int page = pages[reference.Id!];
-                counts.TryGetValue(page, out int count);
-                int value = checked((settings.NumberStart ?? 1) + count);
-                counts[page] = count + 1;
-                string label = value.ToString(settings.EffectiveNumberFormat == "decimalZero" ? "D2" : "D", CultureInfo.InvariantCulture);
-                runLabels.Add(reference.DisplayRun!, label);
-                references.Add(reference with { DisplayText = label });
-                labels.Add(reference.Id!, (reference.DisplayText!, label));
+                if (!paragraph.InlineReferences.Any(IsFootnoteReference)) continue;
+                var runLabels = new Dictionary<DocxTextRun, string>(ReferenceEqualityComparer.Instance);
+                var references = new List<DocxInlineReference>();
+                foreach (var reference in paragraph.InlineReferences)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    // A custom glyph owns a page and destination without
+                    // consuming an automatic counter value.
+                    if (!IsFootnoteReference(reference) || reference.CustomMarkText is not null)
+                    {
+                        references.Add(reference);
+                        continue;
+                    }
+                    int page = pages[reference.Id!];
+                    counts.TryGetValue(page, out int count);
+                    int value = checked((settings.NumberStart ?? 1) + count);
+                    counts[page] = count + 1;
+                    string label = value.ToString(settings.EffectiveNumberFormat == "decimalZero" ? "D2" : "D", CultureInfo.InvariantCulture);
+                    runLabels.Add(reference.DisplayRun!, label);
+                    references.Add(reference with { DisplayText = label });
+                    labels.Add(reference.Id!, (reference.DisplayText!, label));
+                }
+                // Only the owned generated marker changes. Several markers can
+                // share an XML run; authored text keeps its original identity.
+                if (!TryReplaceMarkerRuns(paragraph, runLabels, references, out var replacement)) return false;
+                replacements.Add(paragraph, replacement);
             }
-            // Only the owned generated marker changes. Several markers can
-            // share an XML run; authored text keeps its original identity.
-            if (!TryReplaceMarkerRuns(paragraph, runLabels, references, out var replacement)) return false;
-            replacements.Add(paragraph, replacement);
         }
         // Complete ownership was validated, but unchanged labels need neither
         // a replacement document nor the coordinator's font/layout retry.
@@ -124,7 +175,8 @@ internal static class DocxPageFootnoteNumbering
             // Only automatic stories appear in the replacement-label map.
             if (!labels.TryGetValue(story.Id, out var label)) continue;
             if (story.Paragraphs.Count != 1 || story.Paragraphs[0].Runs.Count == 0 ||
-                story.Paragraphs[0].Runs[0].Text != label.Before) return false;
+                story.Paragraphs[0].Runs[0] is not { IsAutomaticNoteStoryMarker: true } marker ||
+                marker.Text != label.Before) return false;
             var p = story.Paragraphs[0];
             replacements.Add(p, p with { Runs = [p.Runs[0] with { Text = label.After }, .. p.Runs.Skip(1)] });
         }

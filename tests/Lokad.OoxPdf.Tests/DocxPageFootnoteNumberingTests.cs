@@ -438,6 +438,80 @@ internal static partial class DocxPageFootnoteNumberingTests
         TestAssert.True(!DocxPageFootnoteNumbering.IsEligibleDocument(unknown), "Unrecognized source metadata retains explicit fallback.");
     }
 
+    public static void DocxPageFootnoteNumbersRestartInAnEarlierSectionAndKeepLaterLabels()
+    {
+        var source = ReadSections("nextPage");
+        var first = CreateLayout(source);
+        TestAssert.True(DocxPageFootnoteNumbering.TryCreateDocument(source, first, out var numbered, out var owners),
+            "An earlier eachPage section can renumber its complete note owners.");
+        TestAssert.Equal("105,106,107,108,109", BodyLabels(source));
+        TestAssert.Equal("1,2,1,2,109", BodyLabels(numbered));
+        TestAssert.Equal("1,1,2,2,3", string.Join(',', new[] { "37", "4", "73", "8", "91" }.Select(id => owners[id])));
+        TestAssert.True(DocxPageFootnoteNumbering.HasStableNumberingPages(numbered, CreateLayout(numbered), owners),
+            "The closing carrier and the later section retain their marker and complete note pages after the retry.");
+
+        var renderer = new DocxRenderer(new TestFaceFontResolver(), OoxPdfDocxMarkupMode.AllMarkup,
+            OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+        var pages = renderer.RenderPagesAsync(source, null, CancellationToken.None).ToBlockingEnumerable().ToArray();
+        TestAssert.Equal(3, pages.Length);
+        (string Name, string Label)[][] expected =
+        [
+            [("Alpha", "1"), ("Bravo", "2")],
+            [("Charlie", "1"), ("Delta", "2")],
+            [("Epsilon", "109")]
+        ];
+        for (int pageIndex = 0; pageIndex < pages.Length; pageIndex++)
+        {
+            var page = pages[pageIndex];
+            string text = DecodeText(page);
+            foreach (var (name, label) in expected[pageIndex])
+            {
+                TestAssert.Contains(name + " before note 105 " + label + " and after note 108.", text);
+                TestAssert.Contains(label + " Public destination " + name + ".", text);
+            }
+            TestAssert.Equal(expected[pageIndex].Length, page.Annotations.Count);
+            TestAssert.Equal(expected[pageIndex].Length, page.Annotations.Select(link => link.Destination).Distinct().Count());
+            TestAssert.True(page.Annotations.All(link => link.Destination is { } target && target.PageIndex == pageIndex),
+                "Each authored marker still links to its own note on the same page.");
+        }
+
+        var continuous = ReadSections("continuous");
+        TestAssert.True(!DocxPageFootnoteNumbering.TryCreateDocument(continuous, CreateLayout(continuous), out var fallback, out _) &&
+            ReferenceEquals(continuous, fallback), "A continuous section transition keeps the existing fallback.");
+
+        static string BodyLabels(DocxDocument document) =>
+            string.Join(',', document.Paragraphs.SelectMany(paragraph => paragraph.InlineReferences).Select(reference => reference.DisplayText));
+
+        static DocxDocument ReadSections(string nextSectionType) => ReadFixture(runBreak: true, modify: (xml, _, notes) =>
+        {
+            var body = xml.Root!.Element(Word + "body")!;
+            var final = body.Element(Word + "sectPr")!;
+            var lastMarker = body.Elements(Word + "p").Last();
+            var closing = new XElement(final);
+            var firstNoteSettings = closing.Element(Word + "footnotePr")!;
+            firstNoteSettings.Elements(Word + "numFmt").Remove();
+            firstNoteSettings.Elements(Word + "numStart").Remove();
+            lastMarker.Element(Word + "pPr")!.Add(closing);
+
+            final.SetElementValue(Word + "type", null);
+            final.Element(Word + "footnotePr")!.AddAfterSelf(
+                new XElement(Word + "type", new XAttribute(Word + "val", nextSectionType)));
+            var laterNoteSettings = final.Element(Word + "footnotePr")!;
+            laterNoteSettings.Element(Word + "numFmt")!.SetAttributeValue(Word + "val", "upperLetter");
+
+            var laterMarker = new XElement(lastMarker);
+            laterMarker.Descendants(Word + "sectPr").Remove();
+            laterMarker.Descendants(Word + "t").First().Value = "Epsilon before note 105 ";
+            laterMarker.Descendants(Word + "footnoteReference").Single().SetAttributeValue(Word + "id", "91");
+            final.AddBeforeSelf(laterMarker);
+
+            var laterNote = new XElement(notes.Root!.Elements(Word + "footnote").Last());
+            laterNote.SetAttributeValue(Word + "id", "91");
+            laterNote.Descendants(Word + "t").First().Value = " Public destination Epsilon.";
+            notes.Root!.Add(laterNote);
+        });
+    }
+
     internal static string DecodeText(PdfPage page)
     {
         var text = new StringBuilder();
