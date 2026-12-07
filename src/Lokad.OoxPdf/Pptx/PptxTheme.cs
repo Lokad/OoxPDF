@@ -19,7 +19,8 @@ internal sealed class PptxTheme
         IReadOnlyList<XElement> backgroundFillStyles,
         IReadOnlyList<XElement> lineStyles,
         IReadOnlyList<XElement> effectStyles,
-        string? shapeTextAnchor = null)
+        string? shapeTextAnchor = null,
+        string? partName = null)
     {
         Colors = colors;
         MajorLatinFont = majorLatinFont;
@@ -33,6 +34,7 @@ internal sealed class PptxTheme
         LineStyles = lineStyles;
         EffectStyles = effectStyles;
         ShapeTextAnchor = shapeTextAnchor;
+        PartName = partName;
     }
 
     public IReadOnlyDictionary<string, RgbColor> Colors { get; }
@@ -58,9 +60,11 @@ internal sealed class PptxTheme
 
     public string? ShapeTextAnchor { get; }
 
+    public string? PartName { get; }
+
     public static PptxTheme Empty { get; } = new(new Dictionary<string, RgbColor>(), null, null, null, null, null, null, [], [], [], []);
 
-    public static PptxTheme Parse(XDocument document, CancellationToken cancellationToken)
+    public static PptxTheme Parse(XDocument document, CancellationToken cancellationToken, string? partName = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         XElement? schemes = OoxXml.ReadDrawingThemeElements(document);
@@ -95,7 +99,7 @@ internal sealed class PptxTheme
         string? shapeTextAnchor = (string?)document.Root?.Element(DrawingNamespace + "objectDefaults")?
             .Element(DrawingNamespace + "spDef")?.Element(DrawingNamespace + "bodyPr")?.Attribute("anchor");
         return new PptxTheme(colors, major.Latin, major.EastAsian, major.ComplexScript, minor.Latin, minor.EastAsian, minor.ComplexScript,
-            fillStyles, backgroundFillStyles, lineStyles, effectStyles, shapeTextAnchor);
+            fillStyles, backgroundFillStyles, lineStyles, effectStyles, shapeTextAnchor, partName);
     }
 
     internal static IReadOnlyDictionary<string, RgbColor> ReadColors(XDocument document, CancellationToken cancellationToken) =>

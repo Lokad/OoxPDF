@@ -68,13 +68,7 @@ internal static partial class PptxInheritanceTests
         {
             var parts = Parts("background-inheritance");
             var (ownerPart, _, _) = BackgroundLayers[owner];
-            parts["ppt/media/background-regression.png"] = TestFixtures.CreateRgbPng(2, 1, [255, 0, 0, 0, 0, 255]);
-            Edit(parts, "[Content_Types].xml", xml =>
-            {
-                var name = xml.Root!.Name.Namespace + "Default";
-                if (!xml.Root.Elements(name).Any(element => (string?)element.Attribute("Extension") == "png"))
-                    xml.Root.Add(new XElement(name, new XAttribute("Extension", "png"), new XAttribute("ContentType", "image/png")));
-            });
+            AddBackgroundPictureAsset(parts);
             int partSeparator = ownerPart.LastIndexOf('/');
             string rels = ownerPart[..partSeparator] + "/_rels" + ownerPart[partSeparator..] + ".rels";
             Edit(parts, rels, xml => xml.Root!.Add(new XElement(xml.Root.Name.Namespace + "Relationship",
@@ -128,6 +122,90 @@ internal static partial class PptxInheritanceTests
                 });
             }
         }
+    }
+
+    public static void PptxInheritanceResolvesThemePictureBackgroundFromThemeRelationship()
+    {
+        const string theme = "ppt/theme/theme1.xml";
+        const string themeRelationships = "ppt/theme/_rels/theme1.xml.rels";
+        const string image = "../media/background-regression.png";
+        const string imageId = "backgroundImage";
+        XNamespace opc = "http://schemas.openxmlformats.org/package/2006/relationships";
+        var template = Parts("background-inheritance");
+        AddBackgroundPictureAsset(template);
+
+        foreach (var (owner, _, _) in BackgroundLayers)
+        {
+            var direct = new Dictionary<string, byte[]>(template);
+            var themed = new Dictionary<string, byte[]>(template);
+            foreach (var layer in BackgroundLayers)
+            {
+                SetBackground(direct, layer.Part, null);
+                SetBackground(themed, layer.Part, null);
+            }
+
+            SetBackground(direct, owner, new XElement(P + "bgPr", PictureFill(DarkColor("srgbClr", "204060"))));
+            int separator = owner.LastIndexOf('/');
+            string ownerRelationships = owner[..separator] + "/_rels" + owner[separator..] + ".rels";
+            Edit(direct, ownerRelationships, xml => xml.Root!.Add(ImageRelationship()));
+
+            int index = 0;
+            Edit(themed, theme, xml =>
+            {
+                XElement styles = xml.Descendants(A + "bgFillStyleLst").Single();
+                index = 1001 + styles.Elements().Count();
+                styles.Add(PictureFill(DarkColor("schemeClr", "phClr")));
+            });
+            SetBackground(themed, owner, new XElement(P + "bgRef", new XAttribute("idx", index), DarkColor("srgbClr", "204060")));
+            var expected = RenderBackground(direct);
+            var unbound = RenderBackground(themed);
+            Edit(themed, ownerRelationships, xml => xml.Root!.Add(ImageRelationship()));
+            var wrongOwner = RenderBackground(themed);
+            foreach (var result in new[] { unbound, wrongOwner })
+            {
+                TestAssert.Equal(0, result.Page.Images.Count);
+                TestAssert.Equal("IMAGE_MISSING_RELATIONSHIP", result.Diagnostics.Single().Id);
+            }
+            TestAssert.Equal(unbound.Page.Content, wrongOwner.Page.Content);
+
+            themed[themeRelationships] = Encoding.UTF8.GetBytes(new XElement(opc + "Relationships", ImageRelationship()).ToString());
+            var actual = RenderBackground(themed);
+            TestAssert.Equal(0, actual.Diagnostics.Count);
+            TestAssert.Equal(expected.Page.Content, actual.Page.Content);
+            TestAssert.True(expected.Page.Images.Single().Image.HasIdenticalContent(actual.Page.Images.Single().Image),
+                "The theme relationship resolves the same image and applies the reference's duotone color.");
+            TestAssert.True(actual.Page.ExtGStates.Any(state => state.FillAlpha == 0.5d), "Theme references preserve picture opacity.");
+        }
+
+        static XElement DarkColor(string name, string color) => new(A + name, new XAttribute("val", color));
+
+        static XElement PictureFill(XElement dark) => new(A + "blipFill",
+            new XElement(A + "blip", new XAttribute(R + "embed", imageId),
+                new XElement(A + "duotone", dark, DarkColor("srgbClr", "E0F0FA")),
+                new XElement(A + "alphaModFix", new XAttribute("amt", "50000"))),
+            new XElement(A + "srcRect"), new XElement(A + "stretch", new XElement(A + "fillRect")));
+
+        XElement ImageRelationship() => new(opc + "Relationship", new XAttribute("Id", imageId),
+            new XAttribute("Type", R.NamespaceName + "/image"), new XAttribute("Target", image));
+
+        static (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) RenderBackground(Dictionary<string, byte[]> parts)
+        {
+            PdfPage page = default;
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            WithDeck(parts, (document, package) => page = Render(document, package, diagnostics)[0]);
+            return (page, diagnostics);
+        }
+    }
+
+    private static void AddBackgroundPictureAsset(Dictionary<string, byte[]> parts)
+    {
+        parts["ppt/media/background-regression.png"] = TestFixtures.CreateRgbPng(2, 1, [255, 0, 0, 0, 0, 255]);
+        Edit(parts, "[Content_Types].xml", xml =>
+        {
+            var name = xml.Root!.Name.Namespace + "Default";
+            if (!xml.Root.Elements(name).Any(element => (string?)element.Attribute("Extension") == "png"))
+                xml.Root.Add(new XElement(name, new XAttribute("Extension", "png"), new XAttribute("ContentType", "image/png")));
+        });
     }
 
     public static void PptxExplicitMasterColorMapRestoresVisibleSlideTitle()

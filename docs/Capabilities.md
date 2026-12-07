@@ -197,8 +197,9 @@ or shrink. Shape paint can clip at the slide edge.
   rotating shape mask. A shape requesting the slide background can sample
   its opaque solid or supported linear gradient at the shape's slide position.
   Stretched embedded raster backgrounds paint from the selected slide, layout
-  or master. Tiling, theme picture references and shape sampling of picture
-  backgrounds use diagnosed fallbacks.
+  or master. Background style references resolve embedded images in the theme
+  part. Tiling and shape sampling of picture backgrounds use diagnosed
+  fallbacks.
   A shape inheriting a supported linear gradient clips the paint to its own
   contour while the gradient spans the group frame.
 - For direct slide shapes and pictures, an explicit fixed outer-shadow direction

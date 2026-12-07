@@ -58,9 +58,10 @@ internal static class PptxColorResolver
         PptxTheme theme,
         PptxColorMap colorMap,
         out RgbColor color,
-        out double alpha)
+        out double alpha,
+        XElement? placeholderColorContainer = null)
     {
-        return TryReadColorWithAlpha(colorContainer: null, declaration, theme, colorMap, placeholderColorContainer: null, out color, out alpha);
+        return TryReadColorWithAlpha(colorContainer: null, declaration, theme, colorMap, placeholderColorContainer, out color, out alpha);
     }
 
     private static bool TryReadColorWithAlpha(

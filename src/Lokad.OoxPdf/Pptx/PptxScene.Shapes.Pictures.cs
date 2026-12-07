@@ -30,7 +30,8 @@ internal sealed partial class PptxSceneBuilder
     private static (PptxSceneShapePictureFill Style, string? RelationshipId, XElement? SamplingBlip, XElement? Fill)
         ReadDrawingPictureFill(XElement? shapeProperties, XElement? inheritedGroupFill = null)
     {
-        XElement? localFill = shapeProperties?.Element(DrawingNamespace + "blipFill");
+        XElement? localFill = shapeProperties?.Name == DrawingNamespace + "blipFill"
+            ? shapeProperties : shapeProperties?.Element(DrawingNamespace + "blipFill");
         XElement? groupFill = localFill is null && inheritedGroupFill?.Name == DrawingNamespace + "blipFill"
             ? inheritedGroupFill : null;
         if ((localFill ?? groupFill) is not { } blipFill) return default;
@@ -85,7 +86,8 @@ internal sealed partial class PptxSceneBuilder
             fill is null ? default : ReadPercentageRectangle(fill, allowOutset: true), alpha, alphaValue, hasTile);
     }
 
-    internal static PptxSceneImageRecolor ReadImageRecolor(XElement? blip, PptxTheme theme, PptxColorMap colorMap)
+    internal static PptxSceneImageRecolor ReadImageRecolor(XElement? blip, PptxTheme theme, PptxColorMap colorMap,
+        XElement? placeholderColorContainer = null)
     {
         if (blip is null)
         {
@@ -131,8 +133,8 @@ internal sealed partial class PptxSceneBuilder
         {
             XElement[] colors = duotone.Elements().Take(2).ToArray();
             if (colors.Length == 2 &&
-                PptxColorResolver.TryReadColorDeclarationWithAlpha(colors[0], theme, colorMap, out RgbColor dark, out _) &&
-                PptxColorResolver.TryReadColorDeclarationWithAlpha(colors[1], theme, colorMap, out RgbColor light, out _))
+                PptxColorResolver.TryReadColorDeclarationWithAlpha(colors[0], theme, colorMap, out RgbColor dark, out _, placeholderColorContainer) &&
+                PptxColorResolver.TryReadColorDeclarationWithAlpha(colors[1], theme, colorMap, out RgbColor light, out _, placeholderColorContainer))
             {
                 return new(PptxSceneImageRecolorKind.Duotone, Dark: dark, Light: light);
             }

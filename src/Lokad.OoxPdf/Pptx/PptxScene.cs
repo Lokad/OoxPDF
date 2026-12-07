@@ -12,6 +12,7 @@ internal sealed partial class PptxSceneBuilder
     private const double MinimumStrokeWidth = 0.1d;
     private const double SceneEffectTolerance = 0.001d;
     private const string HyperlinkRelationshipType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    private const string ImageRelationshipType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
     private const string SlideLayoutRelationshipType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout";
     private const string SlideMasterRelationshipType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster";
     private const string ThemeRelationshipType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme";
@@ -104,9 +105,9 @@ internal sealed partial class PptxSceneBuilder
                     masterColorMap,
                     layoutColorMap,
                     slideColorMap,
-                    ReadBackground(masterXml, theme, masterColorMap, masterRelationships),
-                    ReadBackground(layoutXml, theme, layoutColorMap, layoutRelationships),
-                    ReadBackground(slideXml, theme, slideColorMap, slideRelationships),
+                    ReadBackground(masterXml, theme, masterColorMap, masterRelationships, package, cancellationToken),
+                    ReadBackground(layoutXml, theme, layoutColorMap, layoutRelationships, package, cancellationToken),
+                    ReadBackground(slideXml, theme, slideColorMap, slideRelationships, package, cancellationToken),
                     HasSlideTransition(slideXml),
                     HasSlideTiming(slideXml),
                     HasSlideOleObject(slideXml),
@@ -134,7 +135,7 @@ internal sealed partial class PptxSceneBuilder
             {
                 XDocument themeXml = package.LoadXml(part, cancellationToken);
                 OoxMemory.GrowModel(modelStorage, themeXml, cancellationToken);
-                themes.Add(part.Name, parsed = PptxTheme.Parse(themeXml, cancellationToken));
+                themes.Add(part.Name, parsed = PptxTheme.Parse(themeXml, cancellationToken, part.Name));
             }
             return parsed;
         }
@@ -225,7 +226,7 @@ internal sealed partial class PptxSceneBuilder
         source.Root?.Element(PresentationNamespace + "cSld")?.Element(PresentationNamespace + "spTree");
 
     private static PptxSceneBackground ReadBackground(XDocument? xml, PptxTheme theme, PptxColorMap colorMap,
-        IReadOnlyDictionary<string, OoxRelationship> relationships)
+        IReadOnlyDictionary<string, OoxRelationship> relationships, OoxPackage package, CancellationToken cancellationToken)
     {
         XElement? background = xml?.Root?
             .Element(PresentationNamespace + "cSld")?
@@ -234,26 +235,40 @@ internal sealed partial class PptxSceneBuilder
         if (properties?.Element(DrawingNamespace + "noFill") is not null)
             return PptxSceneBackground.NoFill;
 
-        var (picture, relationshipId, samplingBlip, _) = ReadDrawingPictureFill(properties);
-        if (picture.HasPicture)
+        XElement? reference = properties is null ? background?.Element(PresentationNamespace + "bgRef") : null;
+        XElement? style = null;
+        if (reference is not null)
+        {
+            int index = PptxFormatSchemeResolver.ReadIndex(reference, defaultValue: -1);
+            style = theme.GetFillStyle(index);
+            if (index is 0 or 1000 || style?.Name == DrawingNamespace + "noFill")
+                return PptxSceneBackground.NoFill;
+        }
+
+        var (picture, relationshipId, samplingBlip, _) = ReadDrawingPictureFill(properties ?? style);
+        if (picture.HasPicture && (reference is null || !picture.HasTile))
+        {
+            // A style's blip belongs to the theme part that supplied the fill.
+            string? target = null;
+            if (reference is null)
+                target = ResolveRelationshipTarget(relationshipId, relationships);
+            else if (theme.PartName is string partName && relationshipId is not null &&
+                package.GetRelationshipDictionary(partName, cancellationToken).TryGetValue(relationshipId, out var themeRelationship) &&
+                !themeRelationship.IsExternal && themeRelationship.Type == ImageRelationshipType)
+                target = themeRelationship.ResolvedTarget;
             return new PptxSceneBackground
             {
                 PictureFill = picture with
                 {
-                    TargetPartName = ResolveRelationshipTarget(relationshipId, relationships),
-                    Recolor = ReadImageRecolor(samplingBlip, theme, colorMap)
+                    TargetPartName = target,
+                    Recolor = ReadImageRecolor(samplingBlip, theme, colorMap, reference)
                 }
             };
+        }
 
-        XElement? reference = properties is null ? background?.Element(PresentationNamespace + "bgRef") : null;
         XElement? gradientSource = properties?.Element(DrawingNamespace + "gradFill");
         if (reference is not null)
         {
-            int index = PptxFormatSchemeResolver.ReadIndex(reference, defaultValue: -1);
-            XElement? style = theme.GetFillStyle(index);
-            if (index is 0 or 1000 || style?.Name == DrawingNamespace + "noFill")
-                return PptxSceneBackground.NoFill;
-
             properties = style?.Name == DrawingNamespace + "solidFill" ? style : null;
             gradientSource = style?.Name == DrawingNamespace + "gradFill" ? style : null;
         }
