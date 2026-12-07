@@ -75,20 +75,13 @@ internal static partial class PptxTableMergeTests
         Near(144, frame.FrameWidth, .000001, "The cell keeps its source grid width.");
 
         PdfPage? canonical = null;
-        foreach (var (compact, omitFlag) in new[] { (false, false), (false, true), (true, false) })
+        foreach (bool omitFlag in new[] { false, true })
             WithSlide("merged", xml => {
                 XElement covered = xml.Descendants(A + "tr").First().Elements(A + "tc").ElementAt(1);
-                if (compact)
-                {
-                    covered.Remove();
-                }
-                else
-                {
-                    if (omitFlag)
-                        covered.Attribute("hMerge")!.Remove();
-                    covered.Descendants(A + "t").Single().Value = "Covered label";
-                    AddRunLink(covered);
-                }
+                if (omitFlag)
+                    covered.Attribute("hMerge")!.Remove();
+                covered.Descendants(A + "t").Single().Value = "Covered label";
+                AddRunLink(covered);
                 AddRunLink(TailCell(xml));
             }, path => {
                 var source = Read(path);
@@ -290,12 +283,76 @@ internal static partial class PptxTableMergeTests
         }
     }
 
-    public static void PptxMergedTableHeightMatchesCompactRecovery()
+    public static void PptxShortTableRowsKeepPhysicalMergeOwnership()
+    {
+        foreach (string? flag in new[] { null, "hMerge", "vMerge" })
+        {
+            PdfPage canonical = Render(flag, shortRow: false);
+            PdfPage shortRow = Render(flag, shortRow: true);
+            var expected = ReadPaint(canonical);
+            var actual = ReadPaint(shortRow);
+            TestAssert.True(expected.SequenceEqual(actual),
+                "A short row preserves the native saved form's exposed labels and physical origins.");
+            TestAssert.True(canonical.Annotations.SequenceEqual(shortRow.Annotations),
+                "Only painted physical cells supply their run links.");
+            string? covered = flag == "hMerge" ? "r1c2" : flag == "vMerge" ? "r2c1" : null;
+            TestAssert.Equal(covered is null ? 7 : 6, actual.Length);
+            TestAssert.True(covered is null || actual.All(show => show.Text != covered),
+                "An authored run in a covered physical slot cannot paint.");
+            Near(actual.Single(show => show.Text == "r1c3").X, actual.Single(show => show.Text == "r2c3").X,
+                .001, "Both surviving third-column labels keep the same physical edge.");
+        }
+
+        // This older compact spelling removes the actual interior continuation.
+        // The next stored cell stays at its physical ordinal, inside the span.
+        WithSlide("merged", xml =>
+        {
+            xml.Descendants(A + "tr").First().Elements(A + "tc").ElementAt(1).Remove();
+            AddRunLink(TailCell(xml));
+        }, path =>
+        {
+            var (document, package) = Read(path);
+            using (package)
+            {
+                PdfPage page = new PptxRenderer(new TestFaceFontResolver()).RenderPagesAsync(document, package, null, default)
+                    .ToBlockingEnumerable().Single();
+                var paint = ReadPaint(page);
+                TestAssert.True(paint.Any(show => show.Text == "Below right") && paint.All(show => show.Text != "Right tail"),
+                    "Only the exposed row's tail paints.");
+                TestAssert.Equal(0, page.Annotations.Count);
+            }
+        }, AddMergeTestLinkRelationship);
+
+        static (string Text, double X, double Y)[] ReadPaint(PdfPage page) =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true)
+                .Select(show => (show.Text, show.X, show.Y)).ToArray();
+
+        static PdfPage Render(string? flag, bool shortRow) => RenderLabeledRectangle(cells =>
+        {
+            int row = flag == "vMerge" ? 1 : 0;
+            if (flag is not null)
+            {
+                bool horizontal = flag == "hMerge";
+                cells[0][0].SetAttributeValue(horizontal ? "gridSpan" : "rowSpan", "2");
+                if (!shortRow)
+                    cells[row][horizontal ? 1 : 0].SetAttributeValue(flag, "1");
+            }
+
+            XElement last = cells[row][3];
+            if (shortRow)
+                last.Remove();
+            else
+                last.ReplaceNodes(new XElement(A + "txBody", new XElement(A + "bodyPr"),
+                    new XElement(A + "lstStyle"), new XElement(A + "p")), new XElement(A + "tcPr"));
+        }, addColumn: true);
+    }
+
+    public static void PptxMergedTableHeightMatchesFlaglessRecovery()
     {
         double? firstHeight = null;
-        foreach (bool compact in new[] { false, true })
+        foreach (bool omitFlag in new[] { false, true })
             WithSlide("merged", xml => {
-                if (compact) xml.Descendants(A + "tr").First().Elements(A + "tc").ElementAt(1).Remove();
+                if (omitFlag) xml.Descendants(A + "tr").First().Elements(A + "tc").ElementAt(1).Attribute("hMerge")!.Remove();
                 // Exercise the existing content-minimum path; a tightly declared
                 // frame deliberately retains its fixed rows instead of expanding.
                 xml.Descendants(P + "xfrm").Single().Element(A + "ext")!.SetAttributeValue("cy", 3048000);

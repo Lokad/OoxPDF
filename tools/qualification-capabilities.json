@@ -869,7 +869,8 @@
     "TableFrameComputedOncePerNode",
     "PptxMergedTableNeighborsKeepAllSourceContent",
     "PptxMergedTableColumnsKeepStyleAndLinkOwnership",
-    "PptxMergedTableHeightMatchesCompactRecovery",
+    "PptxMergedTableHeightMatchesFlaglessRecovery",
+    "=PptxShortTableRowsKeepPhysicalMergeOwnership",
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "font-source-unicode-identity": [
@@ -7311,7 +7312,8 @@
     "=PptxHorizontalTableCellColumnsShareFullWidthAndRowGrowth",
     "PptxMergedTableNeighborsKeepAllSourceContent",
     "PptxMergedTableColumnsKeepStyleAndLinkOwnership",
-    "PptxMergedTableHeightMatchesCompactRecovery",
+    "PptxMergedTableHeightMatchesFlaglessRecovery",
+    "=PptxShortTableRowsKeepPhysicalMergeOwnership",
     "PptxTableParagraphDefaults",
     "TableCellSpansPreserveSourceContentAndDeclaredFrame",
     "TableStyleTextAgreesBetweenSceneAndSpans",
@@ -18371,7 +18373,7 @@
     "PptxJustifiedTextLayoutDistributesWrappedLines",
     "PptxMergedTableColumnsKeepStyleAndLinkOwnership",
     "PptxMergedTableGeometryMatchesIndependentOfficeOrigins",
-    "PptxMergedTableHeightMatchesCompactRecovery",
+    "PptxMergedTableHeightMatchesFlaglessRecovery",
     "PptxMergedTableNeighborsKeepAllSourceContent",
     "PptxMissingKerningUsesIndependentOfficeThresholdBelowAndAtEquality",
     "PptxMongolianVerticalEmitsClockwiseRowMatrices",

@@ -113,7 +113,7 @@ internal sealed partial class PptxSceneBuilder
             return [];
         }
 
-        TableSpanExtent[]? completeGridExtents = ValidateCompleteTableGrid(table, rowCount, columnCount, cancellationToken);
+        TableSpanExtent[]? physicalGridExtents = ValidatePhysicalTableGrid(table, rowCount, columnCount, cancellationToken);
         var rows = new List<PptxSceneTableRow>();
         int rowIndex = 0;
         foreach (XElement row in table.Elements(DrawingNamespace + "tr"))
@@ -122,16 +122,16 @@ internal sealed partial class PptxSceneBuilder
             var cells = new List<PptxSceneTableCell>();
             int nextColumn = 0;
             int continuationColumn = 0;
-            bool completeGridRow = completeGridExtents is null && row.Elements(DrawingNamespace + "tc").Count() == columnCount;
+            bool completeGridRow = physicalGridExtents is null && row.Elements(DrawingNamespace + "tc").Count() == columnCount;
             bool canInferHorizontalContinuation = false;
             TableRowCoverage rowCoverage = default;
             foreach (XElement cell in row.Elements(DrawingNamespace + "tc"))
             {
-                if (completeGridExtents is not null)
+                if (physicalGridExtents is not null)
                 {
                     int physicalColumn = cells.Count;
-                    bool covered = completeGridExtents[physicalColumn].RowEnd > rowIndex;
-                    ReadCompleteGridCoverage(cell, rowIndex, physicalColumn, rowCount, completeGridExtents,
+                    bool covered = physicalGridExtents[physicalColumn].RowEnd > rowIndex;
+                    ReadPhysicalGridCoverage(cell, rowIndex, physicalColumn, rowCount, physicalGridExtents,
                         ref rowCoverage, out int columnSpan);
                     cells.Add(ReadTableCell(cell, theme, colorMap, tableStyle, rowIndex, physicalColumn,
                         rowCount, columnCount, covered, columnSpan));
@@ -168,10 +168,10 @@ internal sealed partial class PptxSceneBuilder
         return rows;
     }
 
-    // A compact row has no physical slot for one or more continuations. Keep
-    // the legacy interpretation unless every physical slot can be resolved
-    // from the declared rectangle spans and compatible flags.
-    private static TableSpanExtent[]? ValidateCompleteTableGrid(XElement table, int rowCount, int columnCount,
+    // PowerPoint keeps existing cells at their physical ordinals in a short
+    // row and fills the trailing slots with empty cells when saving it.
+    // Invalid spans, conflicting flags and excess cells keep the legacy path.
+    private static TableSpanExtent[]? ValidatePhysicalTableGrid(XElement table, int rowCount, int columnCount,
         CancellationToken cancellationToken)
     {
         if (rowCount == 0 || columnCount == 0)
@@ -187,11 +187,11 @@ internal sealed partial class PptxSceneBuilder
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (columnIndex == columnCount ||
-                    !ReadCompleteGridCoverage(cell, rowIndex, columnIndex++, rowCount, extents,
+                    !ReadPhysicalGridCoverage(cell, rowIndex, columnIndex++, rowCount, extents,
                         ref rowCoverage, out _))
                     return null;
             }
-            if (columnIndex != columnCount)
+            if (columnIndex == 0)
                 return null;
             rowIndex++;
         }
@@ -208,7 +208,7 @@ internal sealed partial class PptxSceneBuilder
         public int ClippedHorizontalEnd;
     }
 
-    private static bool ReadCompleteGridCoverage(XElement cell, int row, int column, int rowCount, TableSpanExtent[] extents,
+    private static bool ReadPhysicalGridCoverage(XElement cell, int row, int column, int rowCount, TableSpanExtent[] extents,
         ref TableRowCoverage rowCoverage, out int columnSpan)
     {
         TableSpanExtent owner = extents[column];
