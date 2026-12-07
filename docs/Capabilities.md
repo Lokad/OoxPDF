@@ -29,6 +29,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   and static-story layouts. Bookmarks, links and supported revision metadata
   retain their owners. Inline bidirectional overrides and embeddings preserve
   source order and report an approximation.
+- A standalone PNG or JPEG in an ordinary fixed-width cell retains its
+  authored size and clips at the cell. Plain rectangular inline text boxes
+  with explicit `noAutofit` use the authored height as their child viewport.
 - Native math can compose a default four-sided border around literal text or
   simple right scripts. The border dimensions are approximate. A hidden
   literal phantom preserves its measured space without painting its glyphs.
@@ -207,6 +210,8 @@ or shrink. Shape paint can clip at the slide edge.
   fallbacks.
   A shape inheriting a supported linear gradient clips the paint to its own
   contour while the gradient spans the group frame.
+- An explicit scaled linear gradient follows the aspect ratio of an unrotated,
+  unreflected direct slide rectangle. Office color interpolation is approximate.
 - For direct slide shapes and pictures, an explicit fixed outer-shadow direction
   stays in slide coordinates when the object rotates or flips. Grouped shadow direction is approximate.
 - A direct non-placeholder outline without a style owner uses mapped `bg1`
