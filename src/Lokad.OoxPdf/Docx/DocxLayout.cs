@@ -627,7 +627,7 @@ internal sealed partial class DocxLayoutEngine
             (Math.Abs(paragraphSpacingScale - 1d) < 0.000001d ||
              Math.Abs(paragraphSpacingScale - WordCompatibleAllMarkupParagraphSpacingScale) < 0.000001d);
         int currentSectionStartIndex = 0;
-        bool pendingContinuousTableStart = false;
+        bool pendingContinuousContentStart = false;
         DocxBodyColumnBand? continuousColumnBand = null;
         List<DocxBodyColumnBand>? completedColumnBands = null;
         DocxBalancedColumnPlan? balancedColumnPlan = null;
@@ -826,11 +826,11 @@ internal sealed partial class DocxLayoutEngine
             // charges once per final page and repagination never double-charges.
             OoxConversionBudget.Current?.ThrowIfLayoutPagesExceedBudget(pages.Count);
             if (!prepareNextPage) return;
-            if (pendingContinuousTableStart)
+            if (pendingContinuousContentStart)
             {
-                pendingContinuousTableStart = false;
+                pendingContinuousContentStart = false;
                 // The outgoing page is published with its original stories.
-                // Rebind only if the first incoming table placed no row here.
+                // Rebind only if the first incoming block placed nothing here.
                 if (!isSectionParityFiller && !currentItems.Any(item => item.GetSourceBlockIndex() >= currentSectionStartIndex))
                     BindSectionPageStart(applyPageNumberStart: true);
             }
@@ -2736,11 +2736,16 @@ internal sealed partial class DocxLayoutEngine
                         ApplyActiveColumnFrame();
                         activeColumnHasContent = false;
                     }
-                    pendingContinuousTableStart = admitBoundary && continuous && !hasNormalNotes && !hasFloatingDrawings &&
+                    pendingContinuousContentStart = admitBoundary && continuous && !hasNormalNotes && !hasFloatingDrawings &&
                         following.PageSettings is { TitlePage: true, PageNumberStart: not null } &&
-                        document.BodyElements[elementIndex + 1] is DocxTableElement
-                        { Table: { HasTextRelativeVerticalPosition: true, Revisions.Count: 0 } table } &&
-                        !table.Rows.Any(row => row.PageBreakBefore);
+                        document.BodyElements[elementIndex + 1] switch
+                        {
+                            DocxTableElement { Table: { HasTextRelativeVerticalPosition: true, Revisions.Count: 0 } table } =>
+                                !table.Rows.Any(row => row.PageBreakBefore),
+                            DocxParagraphElement { Revisions.Count: 0, Paragraph: { PageBreakBefore: false, Images: [var picture] } openingParagraph } =>
+                                DocxPlainBodyFrame.IsPlainPictureOnlyParagraph(openingParagraph) && IsUntransformedEmbeddedPicture(picture),
+                            _ => false
+                        };
                 }
 
                 pendingSpacingAfter = 0d;
@@ -2891,7 +2896,7 @@ internal sealed partial class DocxLayoutEngine
                     pages[completedPagesBeforeTable].Items.Skip(itemCountBeforeTable).FirstOrDefault() is
                         DocxTableRowLayout { RowIndex: 0 } firstRow && firstRow.Table.SourceBlockIndex == elementIndex)
                     legacyKeepContinuationIndex = elementIndex + 1;
-                pendingContinuousTableStart = false;
+                pendingContinuousContentStart = false;
                 if (scaleBaselineOffsetTransitions &&
                     (completedPagesBeforeTable == pages.Count || projectsReviewTableFrames) && textMeasurer is not null)
                 {

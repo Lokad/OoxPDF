@@ -864,6 +864,83 @@ internal static class DocxSectionNavigationTests
                 ExactParagraph(text)));
     }
 
+    public static void DocxContinuousSectionRestartsWhenItsFirstInlinePictureMoves()
+    {
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in Modes)
+        foreach (bool moves in new[] { true, false })
+        {
+            int outgoingLineCount = moves ? 51 : 40;
+            WithMutation("two-title", (parts, xml) =>
+            {
+                XElement body = xml.Root!.Element(W + "body")!;
+                XElement[] paragraphs = body.Elements(W + "p").ToArray();
+                XElement outgoing = paragraphs[0].Element(W + "pPr")!.Element(W + "sectPr")!;
+                XElement incoming = body.Element(W + "sectPr")!;
+                incoming.Element(W + "type")!.SetAttributeValue(W + "val", "continuous");
+                incoming.Element(W + "pgMar")!.AddAfterSelf(new XElement(W + "pgNumType", new XAttribute(W + "start", 1)));
+                AddFooter(parts, incoming, "default", "CONTINUOUS DEFAULT ", appendPage: true, lockSectionCount: false);
+                AddFooter(parts, incoming, "first", "CONTINUOUS FIRST ", appendPage: true, lockSectionCount: false);
+
+                for (int line = 1; line <= outgoingLineCount; line++)
+                    paragraphs[0].AddBeforeSelf(ExactParagraph($"OUTGOING {line:00}"));
+                paragraphs[0].ReplaceWith(new XElement(W + "p", new XElement(W + "pPr", Spacing(), new XElement(outgoing))));
+                XElement picture = XElement.Parse($"""
+                    <w:p xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{OoxNamespaces.WordprocessingDrawingNamespace}"
+                         xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                         xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                      {TestFixtures.DocxInlinePngRun}
+                    </w:p>
+                    """);
+                var extent = picture.Descendants(OoxNamespaces.WordprocessingDrawingNamespace + "extent").Single();
+                extent.SetAttributeValue("cx", 100 * 12700);
+                extent.SetAttributeValue("cy", 100 * 12700);
+                paragraphs[1].ReplaceWith(picture, ExactParagraph("AFTER PICTURE"),
+                    ExactParagraph("INCOMING CONTINUATION", pageBreak: true));
+
+                var relationships = XDocument.Parse(Encoding.UTF8.GetString(parts["word/_rels/document.xml.rels"]));
+                relationships.Root!.Add(new XElement(relationships.Root.Name.Namespace + "Relationship",
+                    new XAttribute("Id", "rIdImage1"), new XAttribute("Target", "media/section-picture.png"),
+                    new XAttribute("Type", R.NamespaceName + "/image")));
+                parts["word/_rels/document.xml.rels"] = Encoding.UTF8.GetBytes(relationships.ToString());
+                var types = XDocument.Parse(Encoding.UTF8.GetString(parts["[Content_Types].xml"]));
+                types.Root!.Add(new XElement(types.Root.Name.Namespace + "Override",
+                    new XAttribute("PartName", "/word/media/section-picture.png"), new XAttribute("ContentType", "image/png")));
+                parts["[Content_Types].xml"] = Encoding.UTF8.GetBytes(types.ToString());
+                parts["word/media/section-picture.png"] = TestFixtures.CreateTinyStoredRgbPng();
+            }, path =>
+            {
+                var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                    : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+                var pages = Render(path, mode, new DocxRenderer(fonts, mode, geometry));
+                TestAssert.Equal(moves ? 3 : 2, pages.Length);
+                int picturePage = moves ? 1 : 0;
+                var page = pages[picturePage];
+                var image = page.Images.Single();
+                TestAssert.Contains("/" + image.ResourceName + " Do", page.Content);
+                TestAssert.Equal(1, pages.Sum(item => item.Images.Count));
+                TestAssert.Contains("AFTER PICTURE", Text(page));
+                TestAssert.Contains($"OUTGOING {outgoingLineCount:00}", Text(pages[0]));
+                TestAssert.Contains("FIRST SECTION DEFAULT", Text(pages[0]));
+                TestAssert.DoesNotContain("CONTINUOUS FIRST", Text(pages[0]));
+                TestAssert.DoesNotContain("CONTINUOUS DEFAULT", Text(pages[0]));
+                if (moves)
+                    TestAssert.Contains("CONTINUOUS FIRST 1 OF 2", Text(page));
+                TestAssert.Contains("INCOMING CONTINUATION", Text(pages[^1]));
+                TestAssert.Contains("CONTINUOUS DEFAULT 2 OF 2", Text(pages[^1]));
+                TestAssert.DoesNotContain("CONTINUOUS FIRST", Text(pages[^1]));
+            });
+        }
+
+        static XElement Spacing() => new(W + "spacing",
+            new XAttribute(W + "before", 0), new XAttribute(W + "after", 0),
+            new XAttribute(W + "line", 240), new XAttribute(W + "lineRule", "exact"));
+
+        static XElement ExactParagraph(string text, bool pageBreak = false) => new(W + "p",
+            new XElement(W + "pPr", pageBreak ? new XElement(W + "pageBreakBefore") : null, Spacing()),
+            new XElement(W + "r", new XElement(W + "t", text)));
+    }
+
     public static void DocxDuplicateBookmarkUsesAuthoredOrderAndKeepsFirstRepeatedPlacement()
     {
         foreach (var mode in Modes)

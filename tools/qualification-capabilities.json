@@ -1612,6 +1612,7 @@
     "DocxSectionStartsKeepPictureAndTableContentOnOwnedPages",
     "=DocxCompleteContinuousSectionsOmitOnlyTheFallbackWarning",
     "=DocxContinuousSectionRestartsWhenItsFirstPositionedTableMoves",
+    "=DocxContinuousSectionRestartsWhenItsFirstInlinePictureMoves",
     "=DocxPositionedTableClearOnlyContinuousCarrierKeepsSectionBoundary",
     "DocxSectionStartsKeepCommentAndMixedContentOnOwnedPages",
     "DocxSectionStartOwnershipKeepsNoteAndFrameAdmissionFallbacks",
