@@ -2424,6 +2424,64 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxHiddenMarkRectangleStaysInOutgoingContinuousColumn()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var admitted = Render(offset: 90);
+            TestAssert.Equal(2, admitted.Pages.Length);
+            const string rectangle = "126 696 100 24 re f";
+            TestAssert.Contains(rectangle, admitted.Pages[0].Content);
+            TestAssert.DoesNotContain("100 24 re f", admitted.Pages[1].Content);
+            TestAssert.True(admitted.Diagnostics.All(diagnostic => diagnostic.Id != "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
+                "The full stored rectangle has its left-column source owner.");
+
+            var left = FindLabel(admitted.Pages, "Left top");
+            var right = FindLabel(admitted.Pages, "Right top");
+            TestAssert.Equal((1, 36d), (left.Page, left.X));
+            TestAssert.Equal((1, 315d, left.Y), right);
+            TestAssert.Equal((1, 315d, right.Y - 12d), FindLabel(admitted.Pages, "Right next"));
+            TestAssert.Equal(2, FindLabel(admitted.Pages, "Following page").Page);
+
+            foreach (var (offset, height) in new[] { (200, 24), (90, 700) })
+            {
+                var rejected = Render(offset, height);
+                TestAssert.Equal(3, rejected.Pages.Length);
+                TestAssert.Equal(2, FindLabel(rejected.Pages, "Left top").Page);
+                TestAssert.Equal(2, FindLabel(rejected.Pages, "Right top").Page);
+                TestAssert.Equal(3, FindLabel(rejected.Pages, "Following page").Page);
+                TestAssert.True(rejected.Pages.All(page => !page.Content.Contains($"100 {height} re f", StringComparison.Ordinal)) &&
+                    rejected.Diagnostics.Any(diagnostic => diagnostic.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
+                    "A rectangle crossing its own column or body edge retains the existing fallback.");
+            }
+
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(int offset, int height = 24)
+            {
+                string spacing = RectangleOwnerSpacing(12);
+                string earlier = Paragraph("Earlier line", spacing + Section(continuous: false));
+                string anchor = OwnerRectangle(height, false, "<wp:wrapNone/>", width: 100, horizontalReference: "column")
+                    .Replace("""relativeFrom="column"><wp:posOffset>0""",
+                        $"""relativeFrom="column"><wp:posOffset>{offset * 12700}""", StringComparison.Ordinal);
+                string carrier = $"<w:p><w:pPr>{spacing}<w:rPr><w:vanish/></w:rPr></w:pPr>{anchor}</w:p>";
+                string right = $"""
+                    <w:p><w:pPr>{spacing}</w:pPr><w:r><w:br w:type="column"/></w:r><w:r><w:t>Right top</w:t></w:r></w:p>
+                    """;
+                string body = earlier + Paragraph("Left top", spacing) + Paragraph("Left next", spacing) + carrier + right +
+                    Paragraph("Right next", spacing + Section(continuous: true)) + Paragraph("Following page", spacing);
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                return (RenderFrameBody(body, 15840, resolver, mode, geometry, diagnosticSink: diagnostics.Add), diagnostics);
+            }
+        }
+
+        static string Section(bool continuous) => $"""
+            <w:sectPr><w:type w:val="{(continuous ? "continuous" : "nextPage")}"/>
+              <w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/>
+              {(continuous ? """<w:cols w:num="2" w:space="360"/>""" : string.Empty)}
+            </w:sectPr>
+            """;
+    }
+
     public static void DocxHiddenCellRectanglesFollowTheirVisibleLinesAcrossRowFragments()
     {
         const string fillSuffix = " 100 24 re f";

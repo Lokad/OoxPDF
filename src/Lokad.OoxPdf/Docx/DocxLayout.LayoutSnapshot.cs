@@ -323,8 +323,7 @@ internal sealed partial record DocxLayoutSnapshot(
         var bands = page.ContinuousColumnBands;
         IReadOnlyList<DocxLayoutItemSnapshot> items = bands.Count == 0
             ? page.Items.Select(item => ToSnapshot(item, page.ColumnFrames)).ToArray()
-            : page.Items.Select(item => ToSnapshot(item,
-                bands.FirstOrDefault(band => band.Contains(item.GetSourceBlockIndex()))?.Columns ?? page.ColumnFrames)).ToArray();
+            : page.Items.Select(item => ToSnapshot(item, page.ResolveSourceColumnFrames(item.GetSourceBlockIndex()))).ToArray();
         IReadOnlyList<DocxLayoutItemSnapshot> placedRelatedItems = page.PlacedRelatedStories
             .SelectMany(story => story.TextLines
                 .Cast<DocxLayoutItem>()

@@ -770,7 +770,8 @@ internal sealed partial class DocxReader
                 IsOffset(horizontal, "column") && OoxUnits.ReadCoordinateEmus(horizontal!.Element(wp + "posOffset")!.Value) == 0 &&
                 IsOffset(vertical, "paragraph") && OoxUnits.ReadCoordinateEmus(vertical!.Element(wp + "posOffset")!.Value) > 0 &&
                 topAndBottom,
-            WrapRectangleFrame.HiddenBodyParagraph => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
+            WrapRectangleFrame.HiddenBodyParagraph => (IsOffset(horizontal, "margin") || IsOffset(horizontal, "column")) &&
+                IsOffset(vertical, "paragraph") &&
                 OoxUnits.ReadCoordinateEmus((string?)vertical?.Element(wp + "posOffset")) == 0 &&
                 IsHiddenRectangleCarrier(),
             WrapRectangleFrame.HiddenCellParagraph => anchor.Element(wp + "wrapNone") is not null &&

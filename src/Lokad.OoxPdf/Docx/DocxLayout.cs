@@ -608,6 +608,7 @@ internal sealed partial class DocxLayoutEngine
         var continuationFooterTopByPage = new Dictionary<(DocxPageSettings, double, DocxPageNumber, int, int), (double Body, double Note, double? Physical, bool CompleteContent)>();
         var plainFootnoteFooterFrames = new Dictionary<(DocxPageSettings, double, double, double, double, double, double, int, int), DocxLayoutPage?>();
         bool hasFloatingDrawings = document.FloatingDrawings.Count != 0;
+        var hiddenBodyAnchorRectangles = IndexHiddenBodyAnchorRectangles(document, cancellationToken);
         Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?>? paragraphRectangularPictures = null;
         Dictionary<int, DocxFloatingDrawing>? columnLegacyFrames = null;
         foreach (var drawing in document.FloatingDrawings)
@@ -2023,18 +2024,18 @@ internal sealed partial class DocxLayoutEngine
         bool HasCurrentColumnContent() => activeColumnHasContent;
 
         bool HasCompatibleColumnBandFrame(DocxPageGeometry incoming) =>
-            useSourceSectionStarts && HasPageContent() && paragraphSpacingScale == 1d &&
+            hasSourceSectionStarts && HasPageContent() && paragraphSpacingScale == 1d &&
             page.ColumnFrames.Count == 1 && incoming.ColumnFrames.Count > 1 &&
             HasMatchingSectionPageBox(page, incoming) && incoming.PageSettings.PageNumberStart is null &&
             page.PageSettings.PageNumberFormat == incoming.PageSettings.PageNumberFormat;
 
         bool CanStartColumnBand(DocxPageGeometry incoming) =>
-            HasCompatibleColumnBandFrame(incoming) && !HasStaticSectionContent(page.PageSettings) &&
+            useSourceSectionStarts && HasCompatibleColumnBandFrame(incoming) && !HasStaticSectionContent(page.PageSettings) &&
             !HasStaticSectionContent(incoming.PageSettings);
 
         bool CanOpenTerminalBandBeforePositionedHeader(DocxPageGeometry incoming, int firstSourceBlockIndex)
         {
-            if (!usePositionedStaticTables || !HasCompatibleColumnBandFrame(incoming) ||
+            if (!usePositionedStaticTables || !useSourceSectionStarts || !HasCompatibleColumnBandFrame(incoming) ||
                 ResolveBodyWrapBands() is not null) return false;
 
             int current = ProjectCurrentPageNumber();
@@ -2151,7 +2152,54 @@ internal sealed partial class DocxLayoutEngine
             return plan;
         }
 
-        (int End, DocxEffectiveSectionSettings Following, int? ExplicitBreak)? FindContinuousColumnEnd(int start)
+        DocxBalancedColumnPlan? PlanHiddenAnchorColumnBand(DocxPageGeometry incoming, int firstSourceBlockIndex, double top)
+        {
+            if (hiddenBodyAnchorRectangles is null || hasNormalNotes || document.Settings.NoColumnBalance ||
+                !HasCompatibleColumnBandFrame(incoming) || HasStaticSectionContent(page.PageSettings) ||
+                HasStaticSectionContent(incoming.PageSettings) || ResolveBodyWrapBands() is not null ||
+                textMeasurer is null || incoming.ColumnFrames is not [var left, var right] || left.Width != right.Width ||
+                FindContinuousColumnEnd(firstSourceBlockIndex, beforeNextPage: true) is not { ExplicitBreak: int columnBreak } closing ||
+                document.BodyElements[columnBreak] is not DocxManualBreakElement { OutgoingEmptyLine: not null } ||
+                hiddenBodyAnchorRectangles.GetValueOrDefault(columnBreak - 1) is not { Revisions.Count: 0 } rectangle ||
+                rectangle.EffectiveHorizontalRelativeFromValue != "column" ||
+                ReadEmuPoints(rectangle.HorizontalOffsetValue) is not (>= 0d and double offset) ||
+                ReadEmuPoints(rectangle.ExtentCxValue) is not (> 0d and double extent) ||
+                ReadEmuPoints(rectangle.ExtentCyValue) is not (> 0d and double height) ||
+                columnBreak <= firstSourceBlockIndex + 1 || offset + extent > left.Width)
+                return null;
+
+            double rectangleLeft = left.X + offset;
+            foreach (DocxLayoutItem item in currentItems)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (item is not DocxTextLineLayout line) return null;
+                if (line.X < rectangleLeft + extent && line.X + line.Width > rectangleLeft &&
+                    !PlainLineInkClearsRectangle(line, top, above: true)) return null;
+                if (line.SourceParagraph is not { DrawingOwners.Count: > 0 }) continue;
+                if (line is not { OwnsHiddenAnchorRectangle: true, SourceBlockIndex: int block, FirstLineInsetPoints: double inset } ||
+                    hiddenBodyAnchorRectangles.GetValueOrDefault(block) is not { } placedAbove ||
+                    ReadEmuPoints(placedAbove.ExtentCyValue) is not (> 0d and double placedHeight) ||
+                    line.BaselineY + inset - placedHeight < top)
+                    return null;
+            }
+
+            for (int index = firstSourceBlockIndex; index < closing.End; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (index != columnBreak - 1 && document.BodyElements[index] is DocxParagraphElement
+                    { Paragraph.DrawingOwners.Count: > 0 })
+                    return null;
+            }
+
+            // Budget the existing empty slot in the fit. An admitted no-wrap
+            // rectangle can suppress that slot when its outgoing frame is live.
+            return MeasureBalancedColumnPlan(document.BodyElements, firstSourceBlockIndex, closing.End, left.Width,
+                top - CurrentFrameBottom(), textMeasurer, defaultTabStopPoints, CurrentPageNumber(),
+                document.Settings.CompatibilityMode == 15, cancellationToken, columnBreak, out _,
+                outgoingHiddenAnchorHeight: height);
+        }
+
+        (int End, DocxEffectiveSectionSettings Following, int? ExplicitBreak)? FindContinuousColumnEnd(int start, bool beforeNextPage = false)
         {
             int? explicitBreakIndex = null;
             for (int end = start; end < document.BodyElements.Count; end++)
@@ -2168,7 +2216,9 @@ internal sealed partial class DocxLayoutEngine
                     continue;
                 }
                 if (block is not DocxSectionBreakElement { Revisions.Count: 0 } ||
-                    ResolveFollowingSectionSettings(end) is not { SectionProperties.BreakTypeValue: "continuous" } following)
+                    ResolveFollowingSectionSettings(end) is not { } following ||
+                    (beforeNextPage ? following.SectionProperties.BreakTypeValue is not (null or "nextPage")
+                        : following.SectionProperties.BreakTypeValue != "continuous"))
                     return null;
                 return (end, following, explicitBreakIndex);
             }
@@ -2308,7 +2358,6 @@ internal sealed partial class DocxLayoutEngine
         // Admit a source keep-with-next group once, including when it starts on an
         // empty page. An oversized group may flow across pages; its suffixes must
         // not each request another fresh page. Keep-lines remains paragraph-owned.
-        var hiddenBodyAnchorRectangles = IndexHiddenBodyAnchorRectangles(document, cancellationToken);
         int keepChainEndIndex = -1;
         int groupedParagraphBorderEnd = -1;
         (DocxFloatingDrawing Drawing, int Follower, int Page)? keptFollowingWrap = null;
@@ -2576,7 +2625,9 @@ internal sealed partial class DocxLayoutEngine
                                     cursorY - pendingSpacingAfter)) is not null
                                 : CanStartTerminalColumnBand(nextGeometry, elementIndex + 1) ||
                                   (incomingBalance = PlanBalancedColumnBand(nextGeometry, elementIndex + 1, cursorY - pendingSpacingAfter,
-                                      out incomingStreamEnd)) is not null || incomingStreamEnd is not null))
+                                      out incomingStreamEnd)) is not null || incomingStreamEnd is not null) ||
+                            (incomingBalance = PlanHiddenAnchorColumnBand(nextGeometry, elementIndex + 1,
+                                cursorY - pendingSpacingAfter)) is not null)
                         {
                             // The incoming continuous section owns these live
                             // column origins. The preceding section owns the sheet.
@@ -4388,7 +4439,7 @@ internal sealed partial class DocxLayoutEngine
                 {
                     moveWithKeptSuccessor = false;
                     if (hiddenBodyAnchorRectangles?.GetValueOrDefault(elementIndex) is not { Revisions.Count: 0 } rectangle ||
-                        paragraphSpacingScale != 1d || page.ColumnFrames.Count != 1 || continuousColumnBand is not null ||
+                        paragraphSpacingScale != 1d ||
                         !HasCurrentColumnContent() || hasNormalNotes || ResolveBodyWrapBands() is not null ||
                         !HasDistanceBasedParagraphSpacing(paragraph) || spacingProfile.AppliedBeforeSpacing != 0d ||
                         spacingProfile.ParagraphAfterSpacing != 0d || elementIndex <= keepChainEndIndex || keepRules.KeepLines == true || elementIndex + 1 >= document.BodyElements.Count ||
@@ -4398,16 +4449,40 @@ internal sealed partial class DocxLayoutEngine
                         cursorY > page.Height)
                         return false;
 
-                    var reference = new DocxAnchorReferenceFrame(page.MarginLeft, page.Width - page.MarginRight);
+                    DocxBodyElement following = document.BodyElements[elementIndex + 1];
+                    bool columnOwner = rectangle.EffectiveHorizontalRelativeFromValue == "column";
+                    if (columnOwner)
+                    {
+                        if (continuousColumnBand is not { Columns.Count: 2 } band || activeColumnIndex != 0 ||
+                            balancedColumnPlan?.RightStartBlockIndex != elementIndex + 1 ||
+                            following is not DocxManualBreakElement { SourceKind: DocxBreakSourceKind.RunBreak,
+                                Value: "column", BreakCount: 1, OutgoingEmptyLine: not null } ||
+                            offset + extentWidth > band.Columns[0].Width)
+                            return false;
+                    }
+                    else if (page.ColumnFrames.Count != 1 || continuousColumnBand is not null) return false;
+
+                    var reference = columnOwner ? new DocxAnchorReferenceFrame(x, x + width)
+                        : new DocxAnchorReferenceFrame(page.MarginLeft, page.Width - page.MarginRight);
                     if (ResolveHorizontalPlacement(reference, extentWidth, null, offset).Position is not double left ||
                         left < 0d || left + extentWidth > page.Width) return false;
 
-                    DocxBodyElement following = document.BodyElements[elementIndex + 1];
                     double frameBottom = CurrentParagraphFrameBottom();
                     bool fitsHere = cursorY - height >= frameBottom &&
                         currentItems.LastOrDefault() is DocxTextLineLayout previous &&
                         (previous.X + previous.Width <= left || PlainLineInkClearsRectangle(previous, cursorY, above: true));
 
+                    if (columnOwner)
+                    {
+                        if (!fitsHere) return false;
+                        foreach (DocxTextLineLayout line in currentItems.OfType<DocxTextLineLayout>())
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (line.X < left + extentWidth && line.X + line.Width > left &&
+                                !PlainLineInkClearsRectangle(line, cursorY, above: true)) return false;
+                        }
+                        return true;
+                    }
                     // An explicit following break belongs to the next text
                     // paragraph; the glyphless owner stays on its current sheet.
                     if (following is DocxPageBreakElement { SourceKind: DocxBreakSourceKind.PageBreakBefore }) return fitsHere;

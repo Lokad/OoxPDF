@@ -26,6 +26,8 @@ internal sealed record DocxLayoutPage(
     IReadOnlyList<DocxLayoutItem> Items)
 {
     internal IReadOnlyList<DocxBodyColumnBand> ContinuousColumnBands { get; init; } = [];
+    internal IReadOnlyList<DocxLayoutColumnFrame> ResolveSourceColumnFrames(int? sourceBlockIndex) =>
+        ContinuousColumnBands.FirstOrDefault(band => band.Contains(sourceBlockIndex))?.Columns ?? ColumnFrames;
     public bool HasFixedTopMargin { get; init; }
     public bool HasFixedBottomMargin { get; init; }
     // A physical wrap band consumes space after this source origin is measured.

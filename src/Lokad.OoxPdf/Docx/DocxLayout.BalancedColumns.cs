@@ -56,7 +56,7 @@ internal sealed partial class DocxLayoutEngine
         int start, int end, double width, double availableDepth, IDocxTextMeasurer measurer, double defaultTabStop,
         DocxPageNumber page, bool justifySpaces, CancellationToken token, int? explicitBreakIndex,
         out bool exceedsCapacity, DocxWrappedTextLine[]? startingLines = null, int startingLineIndex = 0,
-        double consumedBefore = 0d, bool terminalFootnoteBand = false)
+        double consumedBefore = 0d, bool terminalFootnoteBand = false, double? outgoingHiddenAnchorHeight = null)
     {
         exceedsCapacity = false;
         if (!(availableDepth > 0d)) return null;
@@ -103,6 +103,10 @@ internal sealed partial class DocxLayoutEngine
             if (elements[index] is not DocxParagraphElement element || !IsMeasuredColumnParagraph(element, terminalFootnoteBand)) return null;
             var paragraph = element.Paragraph;
             var spacing = ResolveParagraphSpacingProfile(previous, paragraph, after, 1d);
+            if (outgoingHiddenAnchorHeight is double anchorHeight && index == explicitBreakIndex - 1 &&
+                (!HasDistanceBasedParagraphSpacing(paragraph) || spacing.AppliedBeforeSpacing != 0d ||
+                 spacing.ParagraphAfterSpacing != 0d || !FitsLineAdvance(anchorHeight, availableDepth - depth)))
+                return null;
             var rightSpacing = ResolveParagraphSpacingProfile(null, paragraph, 0d, 1d);
             double size = GetParagraphFontSize(paragraph);
             double left = GetParagraphFirstLineTextStartOffset(paragraph, size, measurer, 1d, defaultTabStop);

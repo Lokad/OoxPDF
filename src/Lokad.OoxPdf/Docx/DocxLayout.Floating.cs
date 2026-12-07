@@ -1396,7 +1396,9 @@ internal sealed partial class DocxLayoutEngine
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
             horizontalRelativeFrom, anchorPage, anchorPageIndex,
             textFrame?.ColumnIndex ?? paragraphReferenceBounds?.FirstColumnIndex ?? sourceBlock?.FirstColumnIndex,
-            hasCharacterOffset ? textFrame : null);
+            hasCharacterOffset ? textFrame : null,
+            drawing.IsHiddenBodyAnchorRectangle && horizontalRelativeFrom == "column"
+                ? anchorPage?.ResolveSourceColumnFrames(drawing.LayoutBlockIndex ?? drawing.SourceBlockIndex) : null);
         if (directStaticCell is { ContentPaddingLeft: 0d } staticCell && anchorPage is not null &&
             drawing.WrapKind == DocxFloatingWrapKind.None && horizontalRelativeFrom == "column" &&
             string.IsNullOrEmpty(horizontalAlign) && drawing.HorizontalOffsetFraction is null &&
@@ -1669,13 +1671,15 @@ internal sealed partial class DocxLayoutEngine
         DocxLayoutPage? page,
         int? pageIndex,
         int? sourceColumnIndex,
-        DocxDrawingTextFrame? textFrame)
+        DocxDrawingTextFrame? textFrame,
+        IReadOnlyList<DocxLayoutColumnFrame>? sourceFrames = null)
     {
         if (page is null)
         {
             return null;
         }
 
+        var frames = sourceFrames ?? page.ColumnFrames;
         return ResolveFacingMargin(reference, pageIndex, "leftmargin", "rightmargin") switch
         {
             "page" => new DocxAnchorReferenceFrame(0d, page.Width),
@@ -1683,9 +1687,9 @@ internal sealed partial class DocxLayoutEngine
             "leftmargin" => new DocxAnchorReferenceFrame(0d, page.MarginLeft),
             // The review lane reserves body width without moving the physical margin band.
             "rightmargin" => new DocxAnchorReferenceFrame(page.Width - page.MarginRight + page.MarkupMarginReservePoints, page.Width),
-            "column" when page.ColumnFrames.Count == 1 => new DocxAnchorReferenceFrame(page.ColumnFrames[0].X, page.ColumnFrames[0].X + page.ColumnFrames[0].Width),
-            "column" when sourceColumnIndex is { } columnIndex && columnIndex >= 0 && columnIndex < page.ColumnFrames.Count =>
-                new DocxAnchorReferenceFrame(page.ColumnFrames[columnIndex].X, page.ColumnFrames[columnIndex].X + page.ColumnFrames[columnIndex].Width),
+            "column" when frames.Count == 1 => new DocxAnchorReferenceFrame(frames[0].X, frames[0].X + frames[0].Width),
+            "column" when sourceColumnIndex is { } columnIndex && columnIndex >= 0 && columnIndex < frames.Count =>
+                new DocxAnchorReferenceFrame(frames[columnIndex].X, frames[columnIndex].X + frames[columnIndex].Width),
             "character" when textFrame is { } frame => new(frame.CharacterX, frame.CharacterX),
             _ => null
         };
@@ -1889,7 +1893,9 @@ internal sealed partial class DocxLayoutEngine
 
     private static int? ResolveItemColumnIndex(DocxLayoutPage page, DocxLayoutItem item)
     {
-        return ResolveItemColumnIndex(page.ColumnFrames, item);
+        var frames = item is DocxTextLineLayout { OwnsHiddenAnchorRectangle: true }
+            ? page.ResolveSourceColumnFrames(item.GetSourceBlockIndex()) : page.ColumnFrames;
+        return ResolveItemColumnIndex(frames, item);
     }
 
     private static int? ResolveItemColumnIndex(IReadOnlyList<DocxLayoutColumnFrame> frames, DocxLayoutItem item)
