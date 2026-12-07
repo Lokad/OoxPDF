@@ -1467,10 +1467,19 @@ internal sealed partial class DocxLayoutEngine
                 _ => horizontalAlign
             };
         }
+        double? measurementWidth = drawing.HasIntrinsicLegacyFrameWidth ? horizontalReference?.Size : extentWidth;
+        DocxRelatedStoryLayout? textBoxLayout = measuredTextBox ?? CreateFloatingTextBoxLayout(
+            anchorPageIndex is { } index ? anchorPage?.GetPageNumber(index + 1) ?? new DocxPageNumber(index + 1) : null,
+            measurementWidth);
+        if (drawing.HasIntrinsicLegacyFrameWidth &&
+            textBoxLayout is { HasResolvedCounterInputs: true, TextLines: [{ X: 0d, Width: > 0d and double lineWidth }] } &&
+            lineWidth <= measurementWidth)
+        {
+            // The one measured line supplies both the wrapping extent and the paint viewport.
+            extentWidth = lineWidth;
+        }
         DocxAnchorPlacement horizontalPlacement = ResolveHorizontalPlacement(horizontalReference, extentWidth,
             horizontalAlign, horizontalOffset);
-        DocxRelatedStoryLayout? textBoxLayout = measuredTextBox ?? CreateFloatingTextBoxLayout(
-            anchorPageIndex is { } index ? anchorPage?.GetPageNumber(index + 1) ?? new DocxPageNumber(index + 1) : null);
         if (drawing.IsLegacyParagraphFrame && extentHeight is null && textBoxLayout is { ContentHeight: > 0d } legacyFrame)
         {
             var (_, topInset, _, bottomInset) = ResolveTextBoxContentInsets(drawing);
@@ -1561,11 +1570,9 @@ internal sealed partial class DocxLayoutEngine
             story,
             textBoxLayout) { AnchorTextLine = sourceBlock?.AnchorTextLine, SourcePositionLine = textFrame?.Line };
 
-        DocxRelatedStoryLayout? CreateFloatingTextBoxLayout(DocxPageNumber? pageNumber)
+        DocxRelatedStoryLayout? CreateFloatingTextBoxLayout(DocxPageNumber? pageNumber, double? frameWidth)
         {
-            if (drawing.TextBoxBodyElements.Count == 0 ||
-                extentWidth is not { } width ||
-                width <= 0d)
+            if (drawing.TextBoxBodyElements.Count == 0 || frameWidth is not (> 0d and double width))
             {
                 return null;
             }

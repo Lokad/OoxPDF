@@ -58,7 +58,8 @@ internal sealed partial class DocxReader
              SamePageFrameWithUnstatedHorizontalProperties(current.Properties, frame)) &&
             XNode.DeepEquals(current.Border, border))
         {
-            if (HasOnlyParagraphText(source, token, allowSmartTags: current.Drawing.IsAutomaticPageLegacyFrame,
+            if (!current.Drawing.HasIntrinsicLegacyFrameWidth &&
+                HasOnlyParagraphText(source, token, allowSmartTags: current.Drawing.IsAutomaticPageLegacyFrame,
                 allowLineBreaks: current.Drawing.IsAutomaticMarginLegacySideFrame || current.Drawing.IsColumnRelativeLegacyFrame,
                 ignoreHardBreaks: ignoreHardBreaks))
                 pending = current with { LastParagraph = source, Count = current.Count + 1 };
@@ -66,7 +67,9 @@ internal sealed partial class DocxReader
         else if (ReadLegacyParagraphFrame(frame, border) is { } drawing &&
             (preceding?.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is null ||
              ReferenceEquals(preceding, precedingLegacyPictureFrame) && drawing.IsAutomaticPageLegacyFrame) &&
-            HasOnlyParagraphText(source, token, allowSmartTags: drawing.IsAutomaticPageLegacyFrame,
+            (!drawing.HasIntrinsicLegacyFrameWidth || DocxPlainBodyFrame.IsPlainParagraph(paragraph)) &&
+            HasOnlyParagraphText(source, token, allowTabs: !drawing.HasIntrinsicLegacyFrameWidth,
+                allowSmartTags: drawing.IsAutomaticPageLegacyFrame,
                 allowLineBreaks: drawing.IsAutomaticMarginLegacySideFrame || drawing.IsColumnRelativeLegacyFrame,
                 ignoreHardBreaks: ignoreHardBreaks))
         {
@@ -277,6 +280,7 @@ internal sealed partial class DocxReader
         string? align = ReadToken(frame, "xAlign");
         string? wrap = ReadToken(frame, "wrap");
         string? heightRule = ReadToken(frame, "hRule");
+        int? width = ReadFrameTwips(frame, "w");
         int? height = ReadFrameTwips(frame, "h");
         int? x = ReadFrameTwips(frame, "x");
         int? y = ReadFrameTwips(frame, "y");
@@ -294,6 +298,10 @@ internal sealed partial class DocxReader
         // text-relative y belongs to the first following paragraph in that column.
         bool columnFrame = horizontalReference == "text" && verticalReference == "text" &&
             wrap is ("around" or "notBeside") && heightRule == "exact" && align is null && (x is null or 0) && (y is null or >= 0);
+        // An omitted width is intrinsic for a direct, unbordered side frame.
+        // An explicit zero width retains its existing flow behavior.
+        bool intrinsicWidth = frame.Attribute(WordprocessingNamespace + "w") is null && border is null &&
+            horizontalReference == "margin" && verticalReference == "text" && wrap == "around";
         bool invalidHeight = heightRule == "exact" ? height is not > 0 :
             frame.Attribute(WordprocessingNamespace + "h") is not null &&
             (height is null or < 0 || heightRule is null && height != 0);
@@ -303,7 +311,7 @@ internal sealed partial class DocxReader
                     ("w" or "h" or "hRule" or "hAnchor" or "vAnchor" or "wrap" or "x" or "xAlign" or "y" or "hSpace" or "vSpace" or "anchorLock"))) ||
             anchorLock is not null && (verticalReference != "page" ||
                 !OoxBoolean.IsTrue(anchorLock.Value) && !OoxBoolean.IsOff(anchorLock.Value)) ||
-            ReadFrameTwips(frame, "w") is not int width || width <= 0 ||
+            (!intrinsicWidth && width is not > 0) ||
             heightRule is not (null or "auto" or "exact") ||
             invalidHeight ||
             !columnFrame && horizontalReference is not ("margin" or "page") ||
@@ -319,7 +327,7 @@ internal sealed partial class DocxReader
             !TryReadLegacyFrameOutline(border, out long strokeEmus, out long paddingEmus, out string? strokeColor))
             return null;
 
-        long extent = FrameTwipsToEmus(width) + strokeEmus + 2 * paddingEmus;
+        long? extent = width is int twips ? FrameTwipsToEmus(twips) + strokeEmus + 2 * paddingEmus : null;
         string? fixedHeight = heightRule == "exact" ? ToOffsetEmus(height!.Value) : null;
         string inset = paddingEmus.ToString(CultureInfo.InvariantCulture);
         string horizontalGap = ToOffsetEmus(hSpace ?? 0);
@@ -329,7 +337,7 @@ internal sealed partial class DocxReader
             DistanceLeftValue: horizontalGap, DistanceRightValue: horizontalGap,
             SimplePositionValue: "0", RelativeHeightValue: "0", BehindDocumentValue: "0", LockedValue: null,
             LayoutInCellValue: null, AllowOverlapValue: null,
-            ExtentCxValue: extent.ToString(CultureInfo.InvariantCulture), ExtentCyValue: fixedHeight,
+            ExtentCxValue: extent?.ToString(CultureInfo.InvariantCulture), ExtentCyValue: fixedHeight,
             HorizontalRelativeFromValue: columnFrame ? "column" : horizontalReference, HorizontalAlignValue: align,
             HorizontalOffsetValue: columnFrame ? "0" : x is int offset ? ToOffsetEmus(offset) : null,
             VerticalRelativeFromValue: verticalReference == "text" ? "paragraph" : verticalReference,

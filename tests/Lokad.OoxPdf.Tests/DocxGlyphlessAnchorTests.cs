@@ -1937,6 +1937,43 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxLegacyFrameUsesMeasuredWidthWhenOmitted()
+    {
+        const string frameLabel = "Measured frame";
+        const string following = "OwnerStart words fill the first interval and continue through the ordinary paragraph until OwnerEnd";
+        const string line = """<w:spacing w:after="0" w:line="240" w:lineRule="exact"/>""";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage[] Render(string properties) => RenderFrameBody(Paragraph("Previous", line) +
+                Paragraph(frameLabel, line + properties) + Paragraph(following, line), 15840, resolver, mode, geometry);
+            string Frame(string position, string size = "") =>
+                $"""<w:framePr w:wrap="around" w:vAnchor="text" w:hAnchor="margin" {position} {size}/>""";
+
+            var ordinary = Render("");
+            foreach (var (position, size) in new[]
+            {
+                ("""w:x='2200'""", """w:h='720' w:hRule='exact'"""),
+                ("""w:xAlign='right'""", ""),
+            })
+            {
+                var pages = Render(Frame(position, size));
+                TestAssert.Equal(1, pages.Length);
+                var label = FindLabel(pages, frameLabel);
+                var owner = FindLabel(pages, "OwnerStart");
+                TestAssert.True(label.X - owner.X >= 109d && Math.Abs(label.Y - owner.Y) < 1d,
+                    "The measured frame must paint next to its following paragraph on the same baseline.");
+                TestAssert.Equal(FindLabel(ordinary, "Previous"), FindLabel(pages, "Previous"));
+                TestAssert.Equal(1, FindLabel(pages, "OwnerEnd").Page);
+            }
+
+            var explicitZero = Render(Frame("""w:xAlign='right'""", """w:w='0'"""));
+            var tooShort = Render(Frame("""w:xAlign='right'""", """w:h='40' w:hRule='exact'"""));
+            TestAssert.Equal(ordinary.Single().Content, explicitZero.Single().Content);
+            TestAssert.Equal(ordinary.Single().Content, tooShort.Single().Content);
+        }
+    }
+
     public static void DocxSingleExactLegacyTextFrameReservesAuthoredWrapHeight()
     {
         const string shading = """<w:shd w:val="clear" w:fill="12BFD8"/>""";
