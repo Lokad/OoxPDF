@@ -156,6 +156,9 @@ internal sealed record DocxManualBreakElement(DocxBreakSourceKind SourceKind, st
     // A leading break in a text-bearing paragraph can occupy an empty line in
     // the outgoing column. It is separate from the break-only continuation mark.
     public DocxParagraph? OutgoingEmptyLine { get; init; }
+    // The following flow paragraph already owns the terminal mark of a
+    // text-bearing paragraph whose last payload is this column break.
+    public bool HasTerminalColumnMark { get; init; }
     // A break-only paragraph can cross several columns while owning one mark.
     public int BreakCount { get; init; } = 1;
 }

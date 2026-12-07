@@ -268,6 +268,81 @@ internal static class DocxSectionNavigationTests
         }
     }
 
+    public static void DocxBalancedColumnsKeepIncomingColumnBreakMarks()
+    {
+        foreach (var mode in Modes)
+        {
+            var pages = Layout(mode).Pages;
+            TestAssert.Equal(2, pages.Count);
+            var first = pages[0];
+            TestAssert.Equal(3, first.ContinuousColumnBands.Count);
+            var lines = first.Items.OfType<DocxTextLineLayout>().Where(line => !string.IsNullOrWhiteSpace(line.Text))
+                .ToDictionary(line => line.Text.TrimEnd());
+            double left = first.ColumnFrames[0].X;
+            for (int i = 0; i < first.ContinuousColumnBands.Count; i++)
+            {
+                string example = ((char)('A' + i)).ToString();
+                var band = first.ContinuousColumnBands[i];
+                var before = lines[example + " before"];
+                var after = lines[example + " after"];
+                TestAssert.Equal(left, before.X);
+                TestAssert.Equal(band.Columns[1].X, after.X);
+                TestAssert.Equal(12d, before.BaselineY - after.BaselineY);
+                TestAssert.True(band.Contains(before.SourceBlockIndex) && band.Contains(after.SourceBlockIndex),
+                    "Both visible labels must keep their authored two-column band.");
+            }
+            TestAssert.Equal(left, lines["D caption"].X);
+            TestAssert.Equal(12d, lines["C after"].BaselineY - lines["D caption"].BaselineY);
+            TestAssert.Equal("D body", pages[1].Items.OfType<DocxTextLineLayout>().Single().Text.TrimEnd());
+
+            var fallback = Layout(mode, formattedTerminalBreak: true).Pages;
+            TestAssert.Equal(1, fallback[0].ContinuousColumnBands.Count);
+            TestAssert.True(fallback.Skip(1).SelectMany(page => page.Items).OfType<DocxTextLineLayout>()
+                .Any(line => line.Text.TrimEnd() == "B after"), "A formatted terminal break retains the sequential fallback.");
+        }
+
+        static DocxLayout Layout(OoxPdfDocxMarkupMode mode, bool formattedTerminalBreak = false)
+        {
+            XElement Section(bool continuous, bool twoColumns = false) => new(W + "sectPr",
+                AttrNode("type", ("val", continuous ? "continuous" : "nextPage")),
+                AttrNode("pgSz", ("w", 12240), ("h", 8000)),
+                AttrNode("pgMar", ("top", 240), ("bottom", 240), ("left", 720), ("right", 720)),
+                twoColumns ? AttrNode("cols", ("num", 2), ("space", 360)) : null);
+            XElement Paragraph(string? text, XElement? section = null, XElement? breakRun = null, bool pageBreak = false) =>
+                new(W + "p",
+                    new XElement(W + "pPr", pageBreak ? new XElement(W + "pageBreakBefore") : null,
+                        AttrNode("spacing", ("before", 0), ("after", 0), ("line", 240), ("lineRule", "exact")), section),
+                    text is null ? null : new XElement(W + "r", new XElement(W + "t", text)), breakRun);
+            XElement BreakRun(bool hint = false, bool format = false) => new(W + "r",
+                format ? new XElement(W + "rPr", new XElement(W + "b")) : null,
+                AttrNode("br", ("type", "column")), hint ? new XElement(W + "lastRenderedPageBreak") : null);
+
+            XElement body = new(W + "body",
+                Paragraph("A caption", Section(continuous: false)),
+                Paragraph("A before"), Paragraph(null, breakRun: BreakRun()),
+                Paragraph("A after", Section(continuous: true, twoColumns: true)),
+                Paragraph("B caption", Section(continuous: true)),
+                Paragraph("B before", breakRun: BreakRun(format: formattedTerminalBreak)),
+                Paragraph("B after", Section(continuous: true, twoColumns: true)),
+                Paragraph("C caption", Section(continuous: true)),
+                Paragraph("C before"), Paragraph(null, breakRun: BreakRun(hint: true)),
+                Paragraph("C after", Section(continuous: true, twoColumns: true)),
+                Paragraph("D caption", Section(continuous: true)),
+                Paragraph("D body", pageBreak: true), Section(continuous: false));
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/document.xml"] = new XElement(W + "document", body).ToString(SaveOptions.DisableFormatting),
+            });
+            return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(DocxTests.ReadDocx(input, mode), new DocxTests.FamilyWidthTextMeasurer(), default);
+
+            static XElement AttrNode(string name, params (string Name, object Value)[] attributes) =>
+                new(W + name, attributes.Select(attribute => new XAttribute(W + attribute.Name, attribute.Value)));
+        }
+    }
+
     public static void DocxStreamedContinuousColumnsBalanceOnlyTheRemainingSource()
     {
         foreach (var mode in Modes)

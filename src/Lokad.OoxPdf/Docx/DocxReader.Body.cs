@@ -189,6 +189,16 @@ internal sealed partial class DocxReader
                                         numberingCounters, package, relationships, null, null, documentSettings, null, markupMode,
                                         cancellationToken, continuesAfterBreak: true) };
                                 }
+                                else if (i == 1 && parts.Count == 3 && inheritedRevision is null && sourceNumbering is null &&
+                                    paragraphs[0] is { Runs.Count: > 0 } &&
+                                    parts[2].Paragraph is { } tail && tail.Elements().All(child => child.Name == WordprocessingNamespace + "pPr") &&
+                                    element.Elements().LastOrDefault(child => !DocxSourceXml.IsLastRenderedPageBreakHintRun(child)) is { } lastRun &&
+                                    lastRun.Name == WordprocessingNamespace + "r" &&
+                                    lastRun.Elements().Where(child => !DocxSourceXml.IsLastRenderedPageBreakHint(child)).Take(2).ToArray()
+                                        is [var terminal] && VisibleColumnBreak(terminal))
+                                {
+                                    columnBreak = columnBreak with { HasTerminalColumnMark = true };
+                                }
                                 elements.Add(columnBreak);
                             }
                             else

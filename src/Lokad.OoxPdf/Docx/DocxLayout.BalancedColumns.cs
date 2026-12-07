@@ -23,6 +23,22 @@ internal sealed partial class DocxLayoutEngine
         element is DocxParagraphElement paragraph && IsPlainColumnParagraph(paragraph, allowFootnotes) &&
         !DocxMathParagraphPolicy.NeedsOrderedInlineLayout(paragraph.Paragraph, null);
 
+    private static bool IsMeasuredColumnBreak(DocxManualBreakElement columnBreak) =>
+        columnBreak.BreakParagraph is { } mark
+            ? DocxPlainBodyFrame.IsPlainParagraph(mark) && mark is
+                { PageBreakBefore: false, Runs: [{ Text.Length: 0, SourceRunIndex: -1 }], InlineReferences.Count: 0, Hyperlinks.Count: 0,
+                    BookmarkAnchors.Count: 0, CommentRanges.Count: 0, Revisions.Count: 0, Shading: null,
+                    KeepRules: { KeepNext: not true, KeepLines: not true }, HasStyleSeparator: false }
+            : columnBreak.OutgoingEmptyLine is not null || columnBreak.HasTerminalColumnMark;
+
+    private static (double Advance, double After) ResolveColumnBreakMark(
+        DocxParagraph? previous, DocxParagraph mark, double pendingAfter, double scale, IDocxTextMeasurer? measurer)
+    {
+        var spacing = ResolveParagraphSpacingProfile(previous, mark, pendingAfter, scale);
+        double extraBefore = Math.Max(0d, spacing.AppliedBeforeSpacing - spacing.PendingAfterSpacing);
+        return (extraBefore + ResolveLineHeight(mark, GetParagraphFontSize(mark), measurer), spacing.ParagraphAfterSpacing);
+    }
+
     private static DocxWrappedTextLine[] WrapBodyParagraph(
         DocxParagraph paragraph, IReadOnlyList<DocxTextSpan> spans, double firstWidth, double continuationWidth,
         double fontSize, IDocxTextMeasurer textMeasurer, IReadOnlyList<DocxTabStop> tabs, double defaultTab,
@@ -60,12 +76,24 @@ internal sealed partial class DocxLayoutEngine
                 {
                     if (!FitsLineAdvance(depth + after, availableDepth)) return null;
                 }
-                else
+                else if (columnBreak.OutgoingEmptyLine is { } emptyLine)
                 {
-                    if (columnBreak.OutgoingEmptyLine is not { } emptyLine) return null;
                     var breakSpacing = ResolveParagraphSpacingProfile(previous, emptyLine, after, 1d);
                     breakAdvance = breakSpacing.AppliedBeforeSpacing + ResolveLineHeight(emptyLine, GetParagraphFontSize(emptyLine), measurer);
                     if (!double.IsFinite(breakAdvance) || breakAdvance <= 0d || depth + breakAdvance > availableDepth) return null;
+                }
+                else
+                {
+                    if (!FitsLineAdvance(depth + after, availableDepth)) return null;
+                    if (columnBreak.BreakParagraph is { } mark)
+                    {
+                        (depth, after) = ResolveColumnBreakMark(previous, mark, after, 1d, measurer);
+                        if (!double.IsFinite(depth) || depth <= 0d || !FitsLineAdvance(depth, availableDepth)) return null;
+                        lineDepth += depth;
+                        previous = mark;
+                        continue;
+                    }
+                    if (!columnBreak.HasTerminalColumnMark) return null;
                 }
                 depth = 0d;
                 after = 0d;

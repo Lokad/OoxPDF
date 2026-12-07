@@ -2160,7 +2160,7 @@ internal sealed partial class DocxLayoutEngine
                 var block = document.BodyElements[end];
                 if (block is DocxParagraphElement) continue;
                 if (block is DocxManualBreakElement { SourceKind: DocxBreakSourceKind.RunBreak, Value: "column",
-                    BreakCount: 1, BreakParagraph: null, OutgoingEmptyLine: not null, Revisions.Count: 0 } &&
+                    BreakCount: 1, Revisions.Count: 0 } columnBreak && IsMeasuredColumnBreak(columnBreak) &&
                     explicitBreakIndex is null && end > start &&
                     end + 1 < document.BodyElements.Count && document.BodyElements[end + 1] is DocxParagraphElement)
                 {
@@ -2496,20 +2496,19 @@ internal sealed partial class DocxLayoutEngine
                         pendingSpacingAfter = 0d;
                     }
                     DocxParagraph? breakParagraph = manualBreak.BreakParagraph;
-                    DocxParagraphSpacingProfile? breakSpacing = breakParagraph is null ? null
-                        : ResolveParagraphSpacingProfile(previousParagraph, breakParagraph, pendingSpacingAfter, paragraphSpacingScale);
+                    var breakMark = breakParagraph is null ? default
+                        : ResolveColumnBreakMark(previousParagraph, breakParagraph, pendingSpacingAfter, paragraphSpacingScale, textMeasurer);
                     for (int breakIndex = 0; breakIndex < manualBreak.BreakCount; breakIndex++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         AdvanceColumnOrPage();
                     }
-                    if (breakParagraph is not null && breakSpacing is not null)
+                    if (breakParagraph is not null)
                     {
                         // Word 16 column controls: the paragraph mark resumes in the
                         // next frame, carrying only before-spacing beyond the old after-gap.
-                        double extraBefore = Math.Max(0d, breakSpacing.AppliedBeforeSpacing - breakSpacing.PendingAfterSpacing);
-                        cursorY -= extraBefore + ResolveLineHeight(breakParagraph, GetParagraphFontSize(breakParagraph), textMeasurer);
-                        pendingSpacingAfter = breakSpacing.ParagraphAfterSpacing;
+                        cursorY -= breakMark.Advance;
+                        pendingSpacingAfter = breakMark.After;
                         previousParagraph = breakParagraph;
                         activeColumnHasContent = true;
                     }
