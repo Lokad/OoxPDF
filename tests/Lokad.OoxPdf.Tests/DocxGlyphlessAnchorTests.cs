@@ -1865,6 +1865,78 @@ internal static class DocxGlyphlessAnchorTests
             """;
     }
 
+    public static void DocxColumnRelativeLegacyFrameKeepsSixLinesTogetherAndWrapsFollower()
+    {
+        const string spacing = """
+            <w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>
+            """;
+        const string frame = """
+            <w:framePr w:w="2000" w:h="1440" w:hRule="exact" w:wrap="around"
+                       w:vAnchor="text" w:hAnchor="text" w:y="20"/>
+            """;
+        const string runProperties = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="20"/></w:rPr>""";
+        const string ignoredBreak = """<w:br w:type="page"/>""";
+        const string follower = "AFTER FRAME";
+        string[] labels = Enumerable.Range(1, 6).Select(number => $"FRAME {number}").ToArray();
+        string[] prefixLabels = Enumerable.Range(1, 23).Select(number => $"FILLER {number:D2}").ToArray();
+        string prefix = string.Concat(prefixLabels.Select(label => Paragraph(label, spacing, runProperties)));
+        string shortPrefix = string.Concat(prefixLabels.Take(19).Select(label => Paragraph(label, spacing, runProperties)));
+        string following = Paragraph(follower, spacing, runProperties);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+
+        foreach (var (mode, geometry) in Views())
+        {
+            var moved = Render(prefix + FramedParagraph(ignoredBreak) + following);
+            CheckFrame(moved, columnX: 260d);
+            var unbroken = Render(prefix + FramedParagraph("") + following);
+            TestAssert.Equal(moved.Single().Content, unbroken.Single().Content);
+
+            var prefixOnly = Render(prefix);
+            foreach (string label in prefixLabels)
+                TestAssert.Equal(FindLabel(prefixOnly, label), FindLabel(moved, label));
+
+            CheckFrame(Render(shortPrefix + FramedParagraph(ignoredBreak) + following), columnX: 40d);
+
+            PdfPage[] Render(string body) =>
+                RenderFrameBody(body, 8000, resolver, mode, geometry, columns: 2, width: 9600, margin: 800, columnGap: 800);
+        }
+
+        string FramedParagraph(string leading)
+        {
+            string runs = string.Join("<w:r><w:br/></w:r>", labels.Select((label, index) =>
+                $"<w:r>{runProperties}{(index == 0 ? leading : "")}<w:t>{label}</w:t></w:r>"));
+            return $"<w:p><w:pPr>{spacing}{frame}</w:pPr>{runs}</w:p>";
+        }
+
+        void CheckFrame(PdfPage[] pages, double columnX)
+        {
+            TestAssert.Equal(1, pages.Length);
+            var first = FindLabel(pages, labels[0]);
+            var last = FindLabel(pages, labels[^1]);
+            for (int index = 0; index < labels.Length; index++)
+            {
+                var line = FindLabel(pages, labels[index]);
+                TestAssert.True(line.Page == 1 && Math.Abs(line.X - columnX) < .1d &&
+                    Math.Abs(first.Y - line.Y - 12d * index) < .1d,
+                    $"All six frame lines must share column origin {columnX} and the authored 12pt cadence.");
+            }
+
+            var after = FindLabel(pages, follower);
+            TestAssert.True(after.Page == 1 && Math.Abs(after.X - columnX - 100d) < .1d &&
+                Math.Abs(after.Y - first.Y - 1d) < 1d,
+                "The following paragraph must paint beside the first line at the frame's right edge.");
+
+            bool hasCompleteViewport = Regex.Matches(pages[0].Content, @"(?m)^([-0-9.]+) ([-0-9.]+) 100 72 re W n")
+                .Any(match =>
+                {
+                    double left = double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+                    double bottom = double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
+                    return Math.Abs(left - columnX) < .1d && last.Y - bottom > 1d && bottom + 72d - first.Y > 1d;
+                });
+            TestAssert.True(hasCompleteViewport, "The complete frame must paint in its authored 100×72pt viewport.");
+        }
+    }
+
     public static void DocxSingleExactLegacyTextFrameReservesAuthoredWrapHeight()
     {
         const string shading = """<w:shd w:val="clear" w:fill="12BFD8"/>""";
@@ -2619,9 +2691,9 @@ internal static class DocxGlyphlessAnchorTests
 
     private static PdfPage[] RenderFrameBody(string body, int height, IFontResolver resolver, OoxPdfDocxMarkupMode mode,
         OoxPdfDocxMarkupGeometryMode geometry, string? compatibility = null, int columns = 1,
-        Action<OoxPdfDiagnostic>? diagnosticSink = null)
+        Action<OoxPdfDiagnostic>? diagnosticSink = null, int width = 12240, int margin = 720, int columnGap = 720)
     {
-        string columnSetup = columns == 1 ? "" : $"""<w:cols w:num="{columns}" w:space="720"/>""";
+        string columnSetup = columns == 1 ? "" : $"""<w:cols w:num="{columns}" w:space="{columnGap}"/>""";
         var parts = new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
@@ -2629,8 +2701,8 @@ internal static class DocxGlyphlessAnchorTests
             ["word/document.xml"] = $"""
                 <w:document xmlns:w="{OoxNamespaces.WordprocessingNamespace}"><w:body>
                   {body}
-                  <w:sectPr><w:pgSz w:w="12240" w:h="{height}"/>
-                    <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/>
+                  <w:sectPr><w:pgSz w:w="{width}" w:h="{height}"/>
+                    <w:pgMar w:top="{margin}" w:bottom="{margin}" w:left="{margin}" w:right="{margin}"/>
                     {columnSetup}
                   </w:sectPr>
                 </w:body></w:document>

@@ -19397,6 +19397,7 @@
   "docx-glyphless-anchors": [
     "=DocxGroupedLegacyTextFrameWrapsAtFollowingParagraph",
     "=DocxLegacyFrameRunBreaksFollowCompatibilitySetting",
+    "=DocxColumnRelativeLegacyFrameKeepsSixLinesTogetherAndWrapsFollower",
     "=DocxLineRelativeSquarePictureRetainsPaintAndNavigation",
     "=DocxFixedSquareRectangleRehomesItsOwnerAndPreservesEarlierText",
     "=DocxHeaderMarginPictureUsesDisplacedBodyEdges",
@@ -20267,6 +20268,7 @@
     "EmergencyWrapCancellationDuringLongGrowThrows"
   ],
   "docx-mixed-column-flow": [
+    "=DocxColumnRelativeLegacyFrameKeepsSixLinesTogetherAndWrapsFollower",
     "DocxPositionedHeaderTablesClearColumnsAndKeepBodyInkOnTheSheet",
     "DocxPositionedFooterTablesReserveCoveredColumnsAndLetTextResume",
     "DocxColumnAdmission",

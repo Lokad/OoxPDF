@@ -606,6 +606,13 @@ internal sealed partial class DocxLayoutEngine
         var plainFootnoteFooterFrames = new Dictionary<(DocxPageSettings, double, double, double, double, double, double, int, int), DocxLayoutPage?>();
         bool hasFloatingDrawings = document.FloatingDrawings.Count != 0;
         Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?>? paragraphRectangularPictures = null;
+        Dictionary<int, DocxFloatingDrawing>? columnLegacyFrames = null;
+        foreach (var drawing in document.FloatingDrawings)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (drawing is { IsColumnRelativeLegacySideFrame: true, LayoutBlockIndex: int owner })
+                (columnLegacyFrames ??= []).TryAdd(owner, drawing);
+        }
         bool hasSourceSectionStarts = document.FinalSectionBreak is not null && document.Settings.MirrorMargins != true;
         bool useSourceSectionStarts = hasSourceSectionStarts && !hasFloatingDrawings;
         bool? hasOnlyUnwrappedPageRelativeBodyDrawings = null;
@@ -1937,6 +1944,36 @@ internal sealed partial class DocxLayoutEngine
             }
         }
 
+        bool TryAdvanceColumnForLegacyFrame(int sourceBlockIndex, DocxParagraph paragraph, double beforeSpacing)
+        {
+            if (columnLegacyFrames is null || !columnLegacyFrames.TryGetValue(sourceBlockIndex, out var drawing) ||
+                !HasCurrentColumnContent() || continuousColumnBand is not null || balancedColumnPlan is not null ||
+                paragraphSpacingScale != 1d || hasNormalNotes || HasStaticSectionContent(page.PageSettings) ||
+                activeColumnIndex + 1 >= page.ColumnFrames.Count || !DocxPlainBodyFrame.IsPlainParagraph(paragraph) ||
+                paragraph.PageBreakBefore || paragraph.KeepRules is { KeepLines: true } or { KeepNext: true } ||
+                ReadEmuPoints(drawing.ExtentCxValue) is not double width ||
+                ReadEmuPoints(drawing.ExtentCyValue) is not double height ||
+                ReadEmuPoints(drawing.VerticalOffsetValue) is not double offset ||
+                ReadEmuPoints(drawing.DistanceTopValue) > offset ||
+                ReadEmuPoints(drawing.DistanceLeftValue) != 0d)
+                return false;
+
+            double required = offset + height + (ReadEmuPoints(drawing.DistanceBottomValue) ?? 0d);
+            double frameBottom = CurrentParagraphFrameBottom();
+            if (FitsLineAdvance(required, cursorY - beforeSpacing - frameBottom)) return false;
+
+            var next = page.ColumnFrames[activeColumnIndex + 1];
+            double clearWidth = next.Width - width - (ReadEmuPoints(drawing.DistanceRightValue) ?? 0d);
+            double top = page.Height - page.MarginTop;
+            double nextBefore = ResolveParagraphSpacingProfile(null, paragraph, 0d, paragraphSpacingScale).AppliedBeforeSpacing;
+            if (clearWidth <= 0d || !FitsLineAdvance(required, top - nextBefore - frameBottom)) return false;
+
+            // Reserve the fixed frame with its owner before any of the latter's
+            // lines are wrapped. Both passes then bind the same column.
+            AdvanceColumnOrPage();
+            return true;
+        }
+
         void AdvanceColumnOrPage(int? nextColumn = null)
         {
             int targetColumn = nextColumn ?? activeColumnIndex + 1;
@@ -2916,6 +2953,8 @@ internal sealed partial class DocxLayoutEngine
                 AdvanceColumnOrPage();
             RegisterInFlightFootnotesForSourceBlock(elementIndex);
             DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph, pendingSpacingAfter, paragraphSpacingScale);
+            if (TryAdvanceColumnForLegacyFrame(elementIndex, paragraph, spacingProfile.AppliedBeforeSpacing))
+                spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph, pendingSpacingAfter, paragraphSpacingScale);
             // The laid-in-flow table has already consumed the clearance. A
             // textless owner at an admitted continuous boundary has no further
             // paragraph slot; the next block still processes the section event.

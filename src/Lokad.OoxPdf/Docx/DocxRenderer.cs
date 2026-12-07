@@ -466,7 +466,9 @@ internal sealed partial class DocxRenderer
                 return await PreparePageNumberedLayoutAsync(original, resolver, context, geometry, diagnostics,
                     cancellationToken, fontCache, placePictureFrameMark: false).ConfigureAwait(false);
             DocxLegacyParagraphFrame[] fallbackFrames = [];
-            if (document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsVmlBodyTextBox))
+            if (document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsColumnRelativeLegacySideFrame))
+                fallbackFrames = original.LegacyParagraphFrames.Where(frame => !frame.Drawing.IsColumnRelativeLegacySideFrame).ToArray();
+            else if (document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsVmlBodyTextBox))
                 fallbackFrames = original.LegacyParagraphFrames.Where(frame => !frame.Drawing.IsVmlBodyTextBox).ToArray();
             else if (document.LegacyParagraphFrames.Any(IsAutomaticPageParagraphFrame))
                 fallbackFrames = original.LegacyParagraphFrames.Where(frame => !IsAutomaticPageParagraphFrame(frame)).ToArray();

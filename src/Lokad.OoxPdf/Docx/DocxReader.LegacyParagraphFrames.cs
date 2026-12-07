@@ -59,14 +59,16 @@ internal sealed partial class DocxReader
             XNode.DeepEquals(current.Border, border))
         {
             if (HasOnlyParagraphText(source, token, allowSmartTags: current.Drawing.IsAutomaticPageLegacyFrame,
-                allowLineBreaks: current.Drawing.IsAutomaticMarginLegacySideFrame, ignoreHardBreaks: ignoreHardBreaks))
+                allowLineBreaks: current.Drawing.IsAutomaticMarginLegacySideFrame || current.Drawing.IsColumnRelativeLegacySideFrame,
+                ignoreHardBreaks: ignoreHardBreaks))
                 pending = current with { LastParagraph = source, Count = current.Count + 1 };
         }
         else if (ReadLegacyParagraphFrame(frame, border) is { } drawing &&
             (preceding?.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is null ||
              ReferenceEquals(preceding, precedingLegacyPictureFrame) && drawing.IsAutomaticPageLegacyFrame) &&
             HasOnlyParagraphText(source, token, allowSmartTags: drawing.IsAutomaticPageLegacyFrame,
-                allowLineBreaks: drawing.IsAutomaticMarginLegacySideFrame, ignoreHardBreaks: ignoreHardBreaks))
+                allowLineBreaks: drawing.IsAutomaticMarginLegacySideFrame || drawing.IsColumnRelativeLegacySideFrame,
+                ignoreHardBreaks: ignoreHardBreaks))
         {
             XNamespace w = WordprocessingNamespace;
             bool vanishedMark = drawing.IsAutomaticMarginLegacySideFrame && paragraph.Shading is null &&
@@ -283,6 +285,10 @@ internal sealed partial class DocxReader
             wrap == "notBeside" && heightRule is (null or "auto") && y is >= 0;
         bool automaticMarginFrame = horizontalReference == "margin" && verticalReference == "margin" &&
             heightRule is null or "auto";
+        // An implicit text-relative x starts at the live body column. The
+        // text-relative y belongs to the first following paragraph in that column.
+        bool columnSideFrame = horizontalReference == "text" && verticalReference == "text" &&
+            wrap == "around" && heightRule == "exact" && align is null && (x is null or 0) && (y is null or >= 0);
         bool invalidHeight = heightRule == "exact" ? height is not > 0 :
             frame.Attribute(WordprocessingNamespace + "h") is not null &&
             (height is null or < 0 || heightRule is null && height != 0);
@@ -295,12 +301,12 @@ internal sealed partial class DocxReader
             ReadFrameTwips(frame, "w") is not int width || width <= 0 ||
             heightRule is not (null or "auto" or "exact") ||
             invalidHeight ||
-            horizontalReference is not ("margin" or "page") ||
+            !columnSideFrame && horizontalReference is not ("margin" or "page") ||
             !automaticPageFrame && verticalReference != "text" && (verticalReference is not ("margin" or "page") ||
                 (!automaticMarginFrame && heightRule != "exact") || wrap != "around" || y is not >= 0) ||
             wrap is not ("around" or "notBeside") ||
             align is not (null or "left" or "center" or "right" or "inside" or "outside") ||
-            align is null && x is null ||
+            !columnSideFrame && align is null && x is null ||
             frame.Attribute(WordprocessingNamespace + "x") is not null && x is null ||
             frame.Attribute(WordprocessingNamespace + "y") is not null && y is null ||
             frame.Attribute(WordprocessingNamespace + "hSpace") is not null && hSpace is not >= 0 ||
@@ -319,8 +325,8 @@ internal sealed partial class DocxReader
             SimplePositionValue: "0", RelativeHeightValue: "0", BehindDocumentValue: "0", LockedValue: null,
             LayoutInCellValue: null, AllowOverlapValue: null,
             ExtentCxValue: extent.ToString(CultureInfo.InvariantCulture), ExtentCyValue: fixedHeight,
-            HorizontalRelativeFromValue: horizontalReference, HorizontalAlignValue: align,
-            HorizontalOffsetValue: x is int offset ? ToOffsetEmus(offset) : null,
+            HorizontalRelativeFromValue: columnSideFrame ? "column" : horizontalReference, HorizontalAlignValue: align,
+            HorizontalOffsetValue: columnSideFrame ? "0" : x is int offset ? ToOffsetEmus(offset) : null,
             VerticalRelativeFromValue: verticalReference == "text" ? "paragraph" : verticalReference,
             VerticalAlignValue: null, VerticalOffsetValue: ToOffsetEmus(y ?? 0),
             WrapKind: wrap == "around" ? DocxFloatingWrapKind.Square : DocxFloatingWrapKind.TopAndBottom,

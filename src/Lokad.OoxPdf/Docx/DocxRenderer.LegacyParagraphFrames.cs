@@ -144,6 +144,11 @@ internal sealed partial class DocxRenderer
             bottom < page.MarginBottom + footer - .000001d)
             return false;
 
+        if (drawing.Drawing.IsColumnRelativeLegacySideFrame &&
+            (drawing.AnchorColumnIndex is not int columnIndex || (uint)columnIndex >= (uint)page.ColumnFrames.Count ||
+             left < page.ColumnFrames[columnIndex].X || left + width >= page.ColumnFrames[columnIndex].X + page.ColumnFrames[columnIndex].Width))
+            return false;
+
         foreach (var note in page.PlacedRelatedStories)
         {
             token.ThrowIfCancellationRequested();
@@ -168,7 +173,7 @@ internal sealed partial class DocxRenderer
         }
 
         bool containsTable = drawing.Drawing.TextBoxBodyElements is [DocxTableElement];
-        if ((drawing.Drawing.IsVmlBodyTextBox || containsTable) &&
+        if ((drawing.Drawing.IsVmlBodyTextBox || drawing.Drawing.IsColumnRelativeLegacySideFrame || containsTable) &&
             IntersectsAnotherFrame(layout, drawing, pageIndex, left, top, width, bottom, token)) return false;
 
         if (containsTable)
