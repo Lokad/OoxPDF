@@ -3724,6 +3724,8 @@ internal sealed partial class DocxLayoutEngine
                         paragraph, lineHeightProfile, paragraphFontSize, line, textMeasurer, useLineMetrics);
                     double lineBaselineHeight = lineProfile.LineHeight;
                     double lineAdvance = scalesExactBodyAdvance ? lineHeight : lineBaselineHeight;
+                    double sourceMinimumLeading = scalesMinimumBodyAdvance && lineHeightProfile.SingleLineHeight is { } naturalHeight
+                        ? Math.Max(0d, baselineLineHeight - naturalHeight) / paragraphSpacingScale : 0d;
                     double? lineTypographicInset = ReferenceEquals(metricParagraph, paragraph) ? typographicBaselineInset :
                         DocxLineMetrics.ResolveUniformBodyTypographicBaselineInset(metricParagraph, lineFontSize, textMeasurer);
                     // RV05 calibration (Word 16.0): the image top pins to the natural line top,
@@ -3775,8 +3777,19 @@ internal sealed partial class DocxLayoutEngine
                         // Adjoining declarations can form a shared border, including
                         // declarations supplied by paragraph styles. This path owns
                         // only an isolated terminal edge in an ordinary body slot.
-                        return paragraph.BottomBorder is { } border &&
-                            lineProfile.Source == DocxLineHeightSource.BodySingleLineAuto && CanUseIsolatedBorder() ? border : null;
+                        if (paragraph.BottomBorder is not { } border ||
+                            lineProfile.Source is not (DocxLineHeightSource.BodySingleLineAuto or
+                                DocxLineHeightSource.ExactLineSpacing or DocxLineHeightSource.AtLeastLineSpacing) ||
+                            !CanUseIsolatedBorder())
+                            return null;
+
+                        // Exact spacing can leave descenders below the line box.
+                        if (lineProfile.Source == DocxLineHeightSource.ExactLineSpacing &&
+                            (textMeasurer is not DocxFontPlanTextMeasurer fontPlan ||
+                             !LineInkClearsBorder(fontPlan, double.PositiveInfinity,
+                                 lineAdvance + extraBelow + border.SpacePoints - ResolveRawBaselineOffset())))
+                            return null;
+                        return border;
                     }
 
                     DocxParagraphBottomBorder? ResolveBodyParagraphBoxBorder()
@@ -3794,15 +3807,21 @@ internal sealed partial class DocxLayoutEngine
 
                         double inset = lineTypographicInset ??
                             ResolveOrderedBodyBaselineInset(metricParagraph, lineFontSize, lineBaselineHeight, borderFontPlan);
+                        return LineInkClearsBorder(borderFontPlan, inset + border.SpacePoints,
+                            lineAdvance - inset + border.SpacePoints) ? border : null;
+                    }
+
+                    bool LineInkClearsBorder(DocxFontPlanTextMeasurer fontPlan, double above, double below)
+                    {
                         foreach (var span in line.Spans)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             if (string.IsNullOrWhiteSpace(span.Text)) continue;
-                            if (!borderFontPlan.TryMeasurePlainTextInkVerticalBounds(span, out double ascent, out double descent) ||
-                                ascent >= inset + border.SpacePoints || descent >= lineAdvance - inset + border.SpacePoints)
-                                return null;
+                            if (!fontPlan.TryMeasurePlainTextInkVerticalBounds(span, out double ascent, out double descent) ||
+                                ascent >= above || descent >= below)
+                                return false;
                         }
-                        return border;
+                        return true;
                     }
 
                     bool CanUseIsolatedBorder() => lines.Length == 1 && paragraphSpacingScale == 1d &&
@@ -3892,8 +3911,6 @@ internal sealed partial class DocxLayoutEngine
                     cursorY = candidateTop;
                     double frameBottom = CurrentParagraphFrameBottom(admissionAfter);
                     bool lastLine = lineIndex == lines.Length - 1;
-                    double sourceMinimumLeading = scalesMinimumBodyAdvance && lineHeightProfile.SingleLineHeight is { } naturalHeight
-                        ? Math.Max(0d, baselineLineHeight - naturalHeight) / paragraphSpacingScale : 0d;
                     double? measuredBaselineOffset = null;
                     if (firstLine && lastLine && spacingProfile.AppliedBeforeSpacing > 0d &&
                         HasTrailingTableContextualOwner(paragraph, elementIndex))

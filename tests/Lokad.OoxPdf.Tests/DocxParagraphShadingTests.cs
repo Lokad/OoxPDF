@@ -412,25 +412,20 @@ internal static partial class DocxParagraphShadingTests
             foreach (var (kind, size, space, stripe, stripeCount, reserve) in new[]
                 { ("single", 6, 6, .72d, 1, 6.75d), ("thick", 12, 6, 1.44d, 1, 7.5d), ("double", 8, 8, .96d, 2, 11d) })
             {
-                PdfPage page = Render(mode, kind, size, space).Single();
-                var bands = ReadBorderRectangles(page);
-                TestAssert.Equal(stripeCount, bands.Length);
-                TestAssert.True(bands.All(band => Math.Abs(band.Height - stripe) < .001d && band.Width > 400d &&
-                    band.X == bands[0].X && band.Width == bands[0].Width),
-                    "A centered line still owns the full paragraph-width rule at the authored thickness.");
-                if (stripeCount == 2)
-                    TestAssert.True(Math.Abs(bands[1].Y - bands[0].Y - 2d * stripe) < .001d,
-                        "The double border has an unpainted gap equal to either stripe.");
-
-                var source = Lines(baseline);
-                var painted = Lines(page);
-                TestAssert.Equal(source["Owner · line"], painted["Owner · line"]);
-                double moved = source["Following line"].Y - painted["Following line"].Y;
-                TestAssert.True(Math.Abs(moved - reserve) < .001d,
-                    "The border and its gap add to the slot independently of collapsed 8pt after and 14pt before spacing.");
-                TestAssert.True(bands[^1].Y + bands[^1].Height <= painted["Owner · line"].Y - space &&
-                    bands[0].Y > painted["Following line"].Y, "The complete rule fits between owner and successor paint.");
+                CheckBorder(baseline, Render(mode, kind, size, space).Single(), "1E2761", space, stripe, stripeCount, reserve);
             }
+
+            foreach (string lineRule in new[] { "exact", "atLeast" })
+            {
+                var withoutBorder = Render(mode, lineRule: lineRule).Single();
+                var withBorder = Render(mode, "single", 17, 12, lineRule: lineRule, color: "CE1730").Single();
+                CheckBorder(withoutBorder, withBorder, "CE1730", space: 12, stripe: 2.04d, stripeCount: 1, reserve: 14.125d);
+            }
+
+            var cramped = Render(mode, lineRule: "exact", lineSpacing: 80, ownerText: "Owner pqyg line", ownerHalfPoints: 48).Single();
+            var crampedBorder = Render(mode, "single", 17, 0, lineRule: "exact", lineSpacing: 80, color: "CE1730",
+                ownerText: "Owner pqyg line", ownerHalfPoints: 48).Single();
+            TestAssert.Equal(cramped.Content, crampedBorder.Content);
 
             foreach (var (kind, adjacent, between) in new[]
                 { ("nil", false, false), ("single", true, false), ("single", false, true), ("double", true, false),
@@ -452,6 +447,27 @@ internal static partial class DocxParagraphShadingTests
             }
         }
 
+        static void CheckBorder(PdfPage baseline, PdfPage page, string color, int space, double stripe, int stripeCount, double reserve)
+        {
+            var bands = ReadBorderRectangles(page, color);
+            TestAssert.Equal(stripeCount, bands.Length);
+            TestAssert.True(bands.All(band => Math.Abs(band.Height - stripe) < .001d && band.Width > 400d &&
+                band.X == bands[0].X && band.Width == bands[0].Width),
+                "A centered line still owns the full paragraph-width rule at the authored thickness.");
+            if (stripeCount == 2)
+                TestAssert.True(Math.Abs(bands[1].Y - bands[0].Y - 2d * stripe) < .001d,
+                    "The double border has an unpainted gap equal to either stripe.");
+
+            var source = Lines(baseline);
+            var painted = Lines(page);
+            TestAssert.Equal(source["Owner · line"], painted["Owner · line"]);
+            double moved = source["Following line"].Y - painted["Following line"].Y;
+            TestAssert.True(Math.Abs(moved - reserve) < .001d,
+                "The border and its gap add to the slot independently of collapsed paragraph spacing.");
+            TestAssert.True(bands[^1].Y + bands[^1].Height <= painted["Owner · line"].Y - space &&
+                bands[0].Y > painted["Following line"].Y, "The complete rule fits between owner and successor paint.");
+        }
+
         static Dictionary<string, (double X, double Y)> Lines(PdfPage page) =>
             DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false)
                 .Where(show => show.Text.Length != 0).GroupBy(show => show.Y)
@@ -459,7 +475,8 @@ internal static partial class DocxParagraphShadingTests
                     group => (group.First().X, group.Key));
 
         static PdfPage[] Render(OoxPdfDocxMarkupMode mode, string? kind = null, int size = 6, int space = 6,
-            bool adjacent = false, bool between = false, int? shortPageHeight = null)
+            bool adjacent = false, bool between = false, int? shortPageHeight = null, string? lineRule = null,
+            int lineSpacing = 360, string color = "1E2761", string ownerText = "Owner · line", int ownerHalfPoints = 22)
         {
             var document = DocxInlineCompositionTests.ReadMutation("ParagraphShading/flow", mode, false, false, (xml, w, _) =>
             {
@@ -478,13 +495,17 @@ internal static partial class DocxParagraphShadingTests
                             new XElement(w + "r", new XElement(w + "t", text))));
                 }
                 XElement Edge(string name) => new(w + name, new XAttribute(w + "val", kind!),
-                    new XAttribute(w + "color", "1E2761"), new XAttribute(w + "sz", size), new XAttribute(w + "space", space));
+                    new XAttribute(w + "color", color), new XAttribute(w + "sz", size), new XAttribute(w + "space", space));
                 XElement? Border(bool admit) => kind is null || !admit ? null :
                     new XElement(w + "pBdr", Edge("bottom"), between ? Edge("between") : null);
+                var ownerSpacing = lineRule is null
+                    ? new XElement(w + "spacing", new XAttribute(w + "after", 160))
+                    : new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 120),
+                        new XAttribute(w + "line", lineSpacing), new XAttribute(w + "lineRule", lineRule));
                 section.AddBeforeSelf(new XElement(w + "p",
-                    new XElement(w + "pPr", Border(true), new XElement(w + "spacing", new XAttribute(w + "after", 160)),
-                        new XElement(w + "jc", new XAttribute(w + "val", "center"))),
-                    new XElement(w + "r", new XElement(w + "t", "Owner · line"))));
+                    new XElement(w + "pPr", Border(true), ownerSpacing, new XElement(w + "jc", new XAttribute(w + "val", "center"))),
+                    new XElement(w + "r", lineRule is null ? null : new XElement(w + "rPr",
+                        new XElement(w + "sz", new XAttribute(w + "val", ownerHalfPoints))), new XElement(w + "t", ownerText))));
                 section.AddBeforeSelf(new XElement(w + "p",
                     new XElement(w + "pPr", Border(adjacent), new XElement(w + "spacing", new XAttribute(w + "before", 280))),
                     new XElement(w + "r", new XElement(w + "t", "Following line"))));
@@ -900,9 +921,9 @@ internal static partial class DocxParagraphShadingTests
 
     internal sealed record PaintRectangle(string Color, double X, double Y, double Width, double Height, int Position);
 
-    private static PaintRectangle[] ReadBorderRectangles(PdfPage page)
+    private static PaintRectangle[] ReadBorderRectangles(PdfPage page, string color = "1E2761")
     {
-        var first = ReadRectangles(page.Content).SingleOrDefault(rect => rect.Color == "1E2761");
+        var first = ReadRectangles(page.Content).SingleOrDefault(rect => rect.Color == color);
         if (first is null) return [];
 
         // The painter sets the fill color once for the complete border.
