@@ -55,9 +55,14 @@ internal sealed partial class DocxRenderer
             if (frame is not { } edge) return;
             var color = ReadColor(border.Edge.Color);
             graphics.SetFillRgb(color.Red, color.Green, color.Blue);
-            RenderTableBorderStrip(graphics, border.Edge, text.X + edge.OffsetX + ResolveTextEmissionXOffset(markupContext),
-                text.BaselineY + edge.BaselineInset - edge.Height - ResolveTextEmissionBaselineOffset(markupContext),
-                edge.Width, edge.Height, DocxTableBorderOrientation.Horizontal);
+            double x = text.X + edge.OffsetX + ResolveTextEmissionXOffset(markupContext);
+            double y = text.BaselineY + edge.BaselineInset - edge.Height - ResolveTextEmissionBaselineOffset(markupContext);
+            if (DocxTableBorderGeometry.ResolveParagraphCompoundBands(border.Edge) is { } bands)
+                RenderCompoundTableBorderStrip(graphics, x, y, edge.Width, edge.Height,
+                    DocxTableBorderOrientation.Horizontal, [bands.Outer, bands.Center, bands.Outer], bands.Gap);
+            else
+                RenderTableBorderStrip(graphics, border.Edge, x, y, edge.Width, edge.Height,
+                    DocxTableBorderOrientation.Horizontal);
         }
     }
 }

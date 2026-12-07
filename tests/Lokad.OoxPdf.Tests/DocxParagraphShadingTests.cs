@@ -90,11 +90,32 @@ internal static partial class DocxParagraphShadingTests
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
             var ordinary = Render(mode, "omitted").Single();
-            var page = Render(mode, "group").Single();
-            const double stripe = 1.44d;
-            const double nominalBand = 4.5d;
+            foreach (var (kind, size, stripes, gap) in new[]
+            {
+                ("double", 12, new[] { 1.5d, 1.5d }, 1.5d),
+                ("triple", 12, new[] { 1.5d, 1.5d, 1.5d }, 1.5d),
+                ("thinThickThinSmallGap", 4, new[] { .75d, .5d, .75d }, .75d),
+                ("thinThickThinLargeGap", 4, new[] { .75d, 1.5d, .75d }, .5d)
+            })
+            {
+                var page = Render(mode, "group", kind: kind, authoredSize: size).Single();
+                AssertGroup(ordinary, page, stripes, gap);
+            }
+
+            foreach (var (variant, height, auto, kind) in new[] { ("group", 84, false, "triple"),
+                ("different", 792, false, "double"), ("group", 792, true, "thinThickThinLargeGap"),
+                ("overlong", 792, false, "double"), ("group", 792, false, "thinThickMediumGap") })
+                TestAssert.True(Render(mode, variant, height, auto, kind).Select(p => p.Content)
+                    .SequenceEqual(Render(mode, variant == "overlong" ? "omitted-long" : "omitted", height, auto).Select(p => p.Content)),
+                    "A pressured, nonmatching, automatic, multiline or unsupported group retains its unbordered source layout.");
+        }
+
+        static void AssertGroup(PdfPage ordinary, PdfPage page, double[] stripes, double gap)
+        {
             const double edgeSpace = 4d;
             const double line = 12d;
+            const double visibleScale = .96d;
+            double nominalBand = stripes.Sum() + (stripes.Length - 1) * gap;
             var baselines = Baselines(page);
             var baseline = Baselines(ordinary);
             double separation = line + 2d * edgeSpace + nominalBand;
@@ -108,23 +129,22 @@ internal static partial class DocxParagraphShadingTests
             var spans = Regex.Matches(page.Content, @"(?m)^([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) re f\r?$")
                 .Select(match => (X: Read(match, 1), Y: Read(match, 2), Width: Read(match, 3), Height: Read(match, 4)))
                 .OrderByDescending(band => band.Y).ToArray();
-            TestAssert.Equal(8, spans.Length);
-            TestAssert.True(spans.All(band => Math.Abs(band.Height - stripe) < .001d &&
-                band.X == spans[0].X && band.Width == spans[0].Width && band.Width > 400d),
-                "All four double-rule slots paint both equal-width strips.");
-            for (int i = 0; i < spans.Length; i += 2)
-                TestAssert.True(Math.Abs(spans[i].Y - spans[i + 1].Y - 2d * stripe) < .001d, "The rule leaves one strip of clear gap.");
-            TestAssert.True(spans[1].Y > baselines["Group one"] &&
-                spans[2].Y < baselines["Group one"] && spans[3].Y > baselines["Group two"] &&
-                spans[4].Y < baselines["Group two"] && spans[5].Y > baselines["Group three"] &&
-                spans[6].Y < baselines["Group three"] && spans[7].Y > baselines["After"],
-                "Exterior and between strips stay in their individual text-free slots.");
-
-            foreach (var (variant, height, auto) in new[] { ("group", 84, false), ("different", 792, false),
-                ("group", 792, true), ("overlong", 792, false) })
-                TestAssert.True(Render(mode, variant, height, auto).Select(p => p.Content)
-                    .SequenceEqual(Render(mode, variant == "overlong" ? "omitted-long" : "omitted", height, auto).Select(p => p.Content)),
-                    "A pressured, nonmatching, automatic or multiline group retains its unbordered source layout.");
+            TestAssert.Equal(4 * stripes.Length, spans.Length);
+            var labels = new[] { "Before", "Group one", "Group two", "Group three", "After" };
+            for (int i = 0; i < spans.Length; i++)
+            {
+                var band = spans[i];
+                int stripe = i % stripes.Length;
+                int slot = i / stripes.Length;
+                TestAssert.True(Math.Abs(band.Height - stripes[stripe] * visibleScale) < .001d &&
+                    band.X == spans[0].X && band.Width == spans[0].Width && band.Width > 400d,
+                    "Every strip paints the selected style's measured width across the group.");
+                if (stripe != 0)
+                    TestAssert.True(Math.Abs(spans[i - 1].Y - band.Y - band.Height - gap * visibleScale) < .001d,
+                        "Adjacent strips leave the selected style's clear gap.");
+                TestAssert.True(band.Y > baselines[labels[slot + 1]] && band.Y + band.Height < baselines[labels[slot]],
+                    "Exterior and between strips stay in their individual text-free slots.");
+            }
         }
 
         static double Read(Match match, int index) => double.Parse(match.Groups[index].Value, CultureInfo.InvariantCulture);
@@ -134,7 +154,8 @@ internal static partial class DocxParagraphShadingTests
                 .Where(show => show.Text.Length != 0).GroupBy(show => show.Y).ToDictionary(
                     group => string.Concat(group.Select(show => show.Text)).TrimEnd(), group => group.Key);
 
-        static PdfPage[] Render(OoxPdfDocxMarkupMode mode, string variant, int height = 792, bool auto = false)
+        static PdfPage[] Render(OoxPdfDocxMarkupMode mode, string variant, int height = 792, bool auto = false,
+            string kind = "double", int authoredSize = 12)
         {
             var document = DocxInlineCompositionTests.ReadMutation("ParagraphShading/flow", mode, false, false, (xml, w, _) =>
             {
@@ -148,12 +169,12 @@ internal static partial class DocxParagraphShadingTests
                 for (int i = 0; i < 5; i++)
                 {
                     bool member = i is >= 1 and <= 3;
-                    int size = variant == "different" && i == 2 ? 24 : 12;
+                    int size = variant == "different" && i == 2 ? 24 : authoredSize;
                     string label = new[] { "Before", "Group one", "Group two", "Group three", "After" }[i];
                     if (i == 2 && variant is "overlong" or "omitted-long") label = string.Concat(Enumerable.Repeat(label + " ", 35));
                     XElement? borders = member && !variant.StartsWith("omitted", StringComparison.Ordinal) ?
                         new XElement(w + "pBdr", new[] { "top", "bottom", "between" }.Select(edge => new XElement(w + edge,
-                            new XAttribute(w + "val", "double"), new XAttribute(w + "sz", size),
+                            new XAttribute(w + "val", kind), new XAttribute(w + "sz", size),
                             new XAttribute(w + "space", 4), new XAttribute(w + "color", "1E2761")))) : null;
                     section.AddBeforeSelf(new XElement(w + "p", new XElement(w + "pPr", borders,
                         new XElement(w + "spacing", new XAttribute(w + "before", 0), new XAttribute(w + "after", 0),

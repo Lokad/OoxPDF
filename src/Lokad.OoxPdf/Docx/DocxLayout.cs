@@ -3697,10 +3697,10 @@ internal sealed partial class DocxLayoutEngine
                     double admissionAdvance = lineAdvance + tailAdvance;
                     if (groupedBorder is not null)
                         extraAbove += groupedBorder.SpacePoints + (startsBorderGroup
-                            ? DocxTableBorderGeometry.ResolveNominalWidth(groupedBorder.Edge) : 0d);
+                            ? DocxTableBorderGeometry.ResolveParagraphNominalWidth(groupedBorder.Edge) : 0d);
                     var bottomBorder = groupedBorder ?? ResolveBodyParagraphBottomBorder();
                     double borderAdvance = bottomBorder is null ? 0d :
-                        bottomBorder.SpacePoints + DocxTableBorderGeometry.ResolveNominalWidth(bottomBorder.Edge);
+                        bottomBorder.SpacePoints + DocxTableBorderGeometry.ResolveParagraphNominalWidth(bottomBorder.Edge);
                     if (bottomBorder is not null && !FitsLineAdvance(extraAbove + lineAdvance + extraBelow + borderAdvance,
                         page.Height - page.MarginTop - ResolveCurrentStaticClearances().Header - CurrentParagraphFrameBottom()))
                     {

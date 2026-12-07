@@ -74,7 +74,7 @@ internal sealed partial class DocxLayoutEngine
     private static DocxParagraphPaintFrame CreateParagraphTopBorderFrame(DocxParagraph paragraph,
         DocxParagraphBottomBorder border, double frameX, double frameWidth, double lineX, double lineTopFromBaseline)
     {
-        double height = DocxTableBorderGeometry.ResolveVisibleWidth(border.Edge);
+        double height = DocxTableBorderGeometry.ResolveParagraphVisibleWidth(border.Edge);
         return CreateParagraphPaintFrame(paragraph, frameX, frameWidth, lineX,
             lineTopFromBaseline + border.SpacePoints + height, height, 1d);
     }
@@ -82,7 +82,7 @@ internal sealed partial class DocxLayoutEngine
     private static DocxParagraphPaintFrame CreateParagraphBottomBorderFrame(DocxParagraph paragraph,
         DocxParagraphBottomBorder border, double frameX, double frameWidth, double lineX, double lineBottomFromBaseline) =>
         CreateParagraphPaintFrame(paragraph, frameX, frameWidth, lineX,
-            lineBottomFromBaseline - border.SpacePoints, DocxTableBorderGeometry.ResolveVisibleWidth(border.Edge), 1d);
+            lineBottomFromBaseline - border.SpacePoints, DocxTableBorderGeometry.ResolveParagraphVisibleWidth(border.Edge), 1d);
 
     private static int ResolveFittingParagraphBorderGroup(IReadOnlyList<DocxBodyElement> elements, int start,
         DocxWrappedTextLine[] firstLines, double width, double availableHeight, DocxFontPlanTextMeasurer measurer,
@@ -98,7 +98,7 @@ internal sealed partial class DocxLayoutEngine
         var owner = first.Paragraph;
         double left = ParagraphShadingLeftInset(owner, 1d);
         double right = GetParagraphRightInset(owner, 1d);
-        double band = DocxTableBorderGeometry.ResolveNominalWidth(border.Edge);
+        double band = DocxTableBorderGeometry.ResolveParagraphNominalWidth(border.Edge);
         double required = band;
         int index = start;
         // Preflight the complete same-frame group through the ordinary wrapper

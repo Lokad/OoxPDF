@@ -91,10 +91,25 @@ internal static class DocxTableBorderGeometry
         return Classify(border?.Value) == DocxTableBorderKind.Suppressed;
     }
 
-    public static double ResolveVisibleWidth(DocxTableCellBorder? border)
-    {
-        return ResolveNominalWidth(border) * WordPdfBorderWidthScale;
-    }
+    public static double ResolveVisibleWidth(DocxTableCellBorder? border) =>
+        ResolveNominalWidth(border) * WordPdfBorderWidthScale;
+
+    public static double ResolveParagraphVisibleWidth(DocxTableCellBorder border) =>
+        ResolveParagraphNominalWidth(border) * WordPdfBorderWidthScale;
+
+    public static double ResolveParagraphNominalWidth(DocxTableCellBorder border) =>
+        ResolveParagraphCompoundBands(border) is { } bands ? 2d * (bands.Outer + bands.Gap) + bands.Center :
+        border.Value == "triple" ? 5d * ResolveNominalWidth(border) : ResolveNominalWidth(border);
+
+    public static (double Outer, double Center, double Gap)? ResolveParagraphCompoundBands(DocxTableCellBorder border) =>
+        border.Value switch
+        {
+            // Exact horizontal Word paragraph controls at .5, 1.5 and 3 pt.
+            // Small-gap varies the center, while large-gap varies both gaps.
+            "thinThickThinSmallGap" => (0.75d, ResolveNominalWidth(border), 0.75d),
+            "thinThickThinLargeGap" => (0.75d, 1.5d, ResolveNominalWidth(border)),
+            _ => null
+        };
 
     public static double ResolveLeftVerticalBorderWidth(DocxTableCellLayout cell)
     {

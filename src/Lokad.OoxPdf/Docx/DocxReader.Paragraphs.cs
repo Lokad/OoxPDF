@@ -2752,7 +2752,7 @@ internal sealed partial class DocxReader
             properties?.Element(w + "pBdr") is not { } borders ||
             borders.Elements().Take(4).ToArray() is not [var top, var bottom, var between] ||
             top.Name != w + "top" || bottom.Name != w + "bottom" || between.Name != w + "between" ||
-            ReadParagraphBorder(bottom, themeColors) is not { Edge.Value: "double" } border ||
+            ReadParagraphBorder(bottom, themeColors, grouped: true) is not { } border ||
             !HasMatchingAttributes(top, bottom) || !HasMatchingAttributes(between, bottom))
             return null;
         return border;
@@ -2763,7 +2763,7 @@ internal sealed partial class DocxReader
     }
 
     private static DocxParagraphBottomBorder? ReadParagraphBorder(XElement bottom,
-        IReadOnlyDictionary<string, string>? themeColors)
+        IReadOnlyDictionary<string, string>? themeColors, bool grouped = false)
     {
         XNamespace w = WordprocessingNamespace;
         if (bottom.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
@@ -2771,8 +2771,10 @@ internal sealed partial class DocxReader
             return null;
 
         var edge = ReadBorderElement(bottom, themeColors);
-        if (edge.Value is not ("single" or "thick" or "double") ||
-            edge.Color is not (null or "auto") && !RgbColor.TryParse(edge.Color, out _) ||
+        bool supported = grouped
+            ? edge.Value is "double" or "triple" || DocxTableBorderGeometry.ResolveParagraphCompoundBands(edge) is not null
+            : edge.Value is "single" or "thick" or "double";
+        if (!supported || edge.Color is not (null or "auto") && !RgbColor.TryParse(edge.Color, out _) ||
             !int.TryParse(edge.SizeValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int eighths) || eighths is < 2 or > 96)
             return null;
         string? rawSpace = (string?)bottom.Attribute(w + "space");
