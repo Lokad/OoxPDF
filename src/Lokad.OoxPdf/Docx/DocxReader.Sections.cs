@@ -134,10 +134,14 @@ internal sealed partial class DocxReader
                         if (documentSettings?.CompatibilityMode == 15 && !table.HasFloatingPosition &&
                             element.Parent?.Name == WordprocessingNamespace + "ftr" && tableFragments is not { Count: > 1 })
                             table = table with { AllowsCenteredFooterTopBorder = true };
-                        if (table.HasFloatingPosition && element.Parent?.Name == WordprocessingNamespace + "hdr" &&
+                        if (table.HasFloatingPosition && element.Parent?.Name is { } owner &&
+                            (owner == WordprocessingNamespace + "hdr" || owner == WordprocessingNamespace + "ftr") &&
                             tableFragments is not { Count: > 1 } &&
                             element.Element(WordprocessingNamespace + "tblPr")?.Element(WordprocessingNamespace + "tblpPr") is { } position)
-                            table = table with { PagePosition = ReadPageTablePosition(position) };
+                            table = table with
+                            {
+                                PagePosition = ReadPageTablePosition(position, allowVerticalMargin: owner == WordprocessingNamespace + "ftr")
+                            };
                         BindFloatingDrawingBlocks(element, tableFragments, floatingBlocks, bodyElements.Count, cancellationToken);
                         bodyElements.Add(DocxBodyElementFactory.CreateTable(table));
                     }

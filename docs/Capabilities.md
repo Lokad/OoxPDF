@@ -74,8 +74,11 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   page offsets paint at their own positions and clear the full width of each
   covered body column. A clear neighboring column remains available. When all
   columns are exhausted, the sheet can still admit its first visible body line.
-  Positioned footers, partial-column wraps and overlapping static tables use
-  flow fallback. Effective direct body positions that fall back report
+  Eligible direct footer tables support page offsets and vertical offsets from
+  the top margin. Body text resumes below a middle-of-page footer and its
+  clearance when room remains. A lower footer table reserves space in the
+  columns it covers. Partial-column wraps and physically overlapping static
+  tables use flow fallback. Effective direct body positions that fall back report
   `DOCX_FLOATING_TABLE_FLOW_FALLBACK`.
   Eligible oversized body rows can continue under their declared exact or minimum
   rule. In a multicolumn body, an oversized declared kept row with overflowing

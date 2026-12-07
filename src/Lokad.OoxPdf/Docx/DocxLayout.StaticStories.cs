@@ -217,7 +217,7 @@ internal sealed partial class DocxLayoutEngine
         IDocxTextMeasurer? unscaledTextMeasurer,
         CancellationToken cancellationToken,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
-        IReadOnlyDictionary<int, DocxStaticStoryLayoutResult>? positionedHeaders = null)
+        IReadOnlyDictionary<(int Page, bool Header), DocxStaticStoryLayoutResult>? positionedStories = null)
     {
         var drawings = new List<DocxFloatingDrawingLayout>();
         var staticMetrics = textMeasurer as IDocxStaticTextMetricsProvider;
@@ -248,7 +248,7 @@ internal sealed partial class DocxLayoutEngine
             var selectedFooter = SelectStaticHeaderFooter(page.PageSettings, header: false, variant);
             var headerDrawings = SelectStaticHeaderFooterDrawings(page.PageSettings, header: true, variant);
             var footerDrawings = SelectStaticHeaderFooterDrawings(page.PageSettings, header: false, variant);
-            DocxStaticStoryLayoutResult headerLayout = positionedHeaders?.GetValueOrDefault(pageIndex + 1) ??
+            DocxStaticStoryLayoutResult headerLayout = positionedStories?.GetValueOrDefault((pageIndex + 1, true)) ??
                 CreatePageStaticStoryLayout(
                     page, selectedHeader,
                     page.MarginLeft,
@@ -263,7 +263,8 @@ internal sealed partial class DocxLayoutEngine
                     paragraphSpacingScale,
                     unscaledLineMetrics,
                     cancellationToken, mathEquations, unscaledTextMeasurer);
-            DocxStaticStoryLayoutResult footerLayout = CreatePageStaticStoryLayout(
+            DocxStaticStoryLayoutResult footerLayout = positionedStories?.GetValueOrDefault((pageIndex + 1, false)) ??
+                CreatePageStaticStoryLayout(
                     page, selectedFooter,
                     page.MarginLeft,
                     bodyWidth,
@@ -373,6 +374,7 @@ internal sealed partial class DocxLayoutEngine
         var lines = new List<DocxTextLineLayout>();
         var images = new List<DocxInlineImageLayout>();
         var tableRows = new List<DocxTableRowLayout>();
+        List<DocxTableRowLayout>? positionedRows = null;
         var boxes = new List<DocxInlineTextBoxLayout>();
         Dictionary<DocxParagraphDrawingOwner, DocxPlacedDrawingAnchor>? drawingAnchors = null;
         double cursorY = startY;
@@ -388,7 +390,7 @@ internal sealed partial class DocxLayoutEngine
             {
                 if (positionedTables?.TryGetValue(elementIndex, out var positioned) == true)
                 {
-                    AppendCompleteTableRows(tableRows.Add, null, tableElement.Table, positioned.Frame, positioned.Top,
+                    AppendCompleteTableRows((positionedRows ??= []).Add, null, tableElement.Table, positioned.Frame, positioned.Top,
                         DocxStoryId.HeaderOrFooter(isHeader, story.VariantType), textMeasurer, defaultTabStopPoints,
                         paragraphSpacingScale, pageNumber, pageCount, cancellationToken);
                     tableIndex++;
@@ -889,14 +891,15 @@ internal sealed partial class DocxLayoutEngine
             DrawingAnchors = drawingAnchors, StaticWrapLineBoxes = staticWrapLineBoxes,
             DetachedHeaderFrame = detachedHeaderFrame
         };
-        if (footerFrameLines is not null)
+        if (footerFrameLines is not null || positionedRows is not null)
         {
-            // The authored no-wrap lines paint on the physical page. Only the
-            // ordinary footer flow contributes to the body's occupied edge.
+            // Physical tables and no-wrap lines keep their page coordinates.
+            // Measure the ordinary footer before appending that paint.
             result = result with
             {
-                BodyFooterContentTop = ResolveStaticFooterContentTop(result, unscaledLineMetrics),
-                TextLines = [.. result.TextLines, .. footerFrameLines]
+                BodyFooterContentTop = isHeader ? null : ResolveStaticFooterContentTop(result, unscaledLineMetrics),
+                TextLines = footerFrameLines is null ? result.TextLines : [.. result.TextLines, .. footerFrameLines],
+                TableRows = positionedRows is null ? result.TableRows : [.. result.TableRows, .. positionedRows]
             };
         }
         return result;

@@ -50,56 +50,115 @@ internal static partial class DocxHeaderFooterTests
 
             PdfPage[] Render(int height, bool positioned, bool includeRight = true)
             {
-                const string types = "<Override PartName=\"/word/header.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>";
-                using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
-                {
-                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>", types + "</Types>", StringComparison.Ordinal),
-                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
-                    ["word/_rels/document.xml.rels"] = $$"""
-                        <Relationships xmlns="{{PackageRelationshipsNamespace}}">
-                          <Relationship Id="header" Type="{{RelationshipsNamespace}}/header" Target="header.xml"/>
-                        </Relationships>
-                        """,
-                    ["word/document.xml"] = $$"""
-                        <w:document xmlns:w="{{WordprocessingNamespace}}" xmlns:r="{{RelationshipsNamespace}}"><w:body>
-                          {{string.Concat(labels.Select(Paragraph))}}
-                          <w:sectPr><w:headerReference w:type="default" r:id="header"/>
-                            <w:pgSz w:w="6000" w:h="4800"/><w:pgMar w:top="480" w:bottom="720" w:left="480" w:right="480" w:header="120"/>
-                            <w:cols w:num="2" w:space="240"/>
-                          </w:sectPr></w:body></w:document>
-                        """,
-                    ["word/header.xml"] = $$"""
-                        <w:hdr xmlns:w="{{WordprocessingNamespace}}">
-                          {{Paragraph(header)}}{{Table(480, leftTable)}}{{(includeRight ? Table(3120, rightTable) : "")}}
-                        </w:hdr>
-                        """
-                });
-                return renderer.RenderPagesAsync(DocxTests.ReadDocx(input, mode), null, default).ToBlockingEnumerable().ToArray();
+                string story = StaticTableWrapParagraph(header) + Table(480, leftTable, folio: true);
+                if (includeRight) story += Table(3120, rightTable, folio: false);
+                return RenderStaticTableWrapDocument(renderer, mode, labels, story, header: true);
 
-                string Table(int x, string text)
+                string Table(int x, string text, bool folio)
                 {
                     string anchor = positioned
                         ? $"""<w:tblpPr w:horzAnchor="page" w:vertAnchor="page" w:tblpX="{x}" w:tblpY="480"/>""" : "";
                     const string pageField = """<w:fldSimple w:instr=" PAGE "><w:r><w:t>0</w:t></w:r></w:fldSimple>""";
-                    string cell = Paragraph(text);
-                    if (text == leftTable)
-                        cell = cell.Replace("</w:p>", pageField + "</w:p>", StringComparison.Ordinal);
-                    return $"""
-                        <w:tbl><w:tblPr>{anchor}<w:tblW w:w="2400" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
-                          <w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid>
-                          <w:tr><w:trPr><w:trHeight w:val="{height * 20}" w:hRule="exact"/></w:trPr><w:tc>{cell}</w:tc></w:tr>
-                        </w:tbl>
-                        """;
+                    return StaticTableWrapTable(anchor, 2400, height, StaticTableWrapParagraph(text, folio ? pageField : ""));
                 }
             }
         }
-
-        static string Paragraph(string text) => $"""
-            <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr>
-              <w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>{text}</w:t></w:r>
-            </w:p>
-            """;
     }
+
+    public static void DocxPositionedFooterTablesReserveCoveredColumnsAndLetTextResume()
+    {
+        const string footer = "OrdinaryFooter", table = "PositionedTable";
+        string[] labels = Enumerable.Range(1, 20).Select(i => FormattableString.Invariant($"BodyLine{i:00}")).ToArray();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            string nearBottom = """<w:tblpPr w:horzAnchor="page" w:vertAnchor="page" w:tblpX="480" w:tblpY="2640"/>""";
+            PdfPage leftOnly = Render(nearBottom, width: 2400, height: 80, labels).Single();
+            var left = PortableRenderingTests.ReadPaintedSourceLabels(leftOnly, [.. labels, table, footer]);
+            TestAssert.True(left.Take(9).All(line => line[0].Origin.X == 24) &&
+                left.Skip(9).Take(11).All(line => line[0].Origin.X == 156) &&
+                left[9][0].Origin.Y == left[0][0].Origin.Y,
+                "The left footer table limits its own column and leaves the next column's full frame available.");
+
+            var fullWidth = Render(nearBottom, width: 5040, height: 80, labels);
+            TestAssert.Equal(2, fullWidth.Length);
+            var firstSheet = PortableRenderingTests.ReadPaintedSourceLabels(fullWidth[0], [.. labels[..18], table, footer]);
+            PortableRenderingTests.ReadPaintedSourceLabels(fullWidth[1], [.. labels[18..], table, footer]);
+            TestAssert.True(firstSheet.Take(9).All(line => line[0].Origin.X == 24) &&
+                firstSheet.Skip(9).Take(9).All(line => line[0].Origin.X == 156),
+                "A full-width footer connected to the lower edge limits both columns.");
+            TestAssert.Equal(left[20][0].Origin, firstSheet[18][0].Origin);
+            TestAssert.Equal(left[21][0].Origin, firstSheet[19][0].Origin);
+
+            string midPage = """
+                <w:tblpPr w:horzAnchor="page" w:vertAnchor="margin" w:tblpX="480" w:tblpY="720"
+                    w:topFromText="200" w:bottomFromText="300"/>
+                """;
+            string[] shortBody = labels[..4];
+            var middle = PortableRenderingTests.ReadPaintedSourceLabels(Render(midPage, 5040, 36, shortBody).Single(),
+                [.. shortBody, table, footer]);
+            var shiftedFooter = PortableRenderingTests.ReadPaintedSourceLabels(
+                Render(midPage, 5040, 36, shortBody, footerDistance: 480).Single(), [.. shortBody, table, footer]);
+            TestAssert.True(middle[1][0].Origin.Y > middle[4][0].Origin.Y &&
+                middle[2][0].Origin.Y < middle[4][0].Origin.Y - 36,
+                "Body text resumes below the middle-of-page footer and its clearance on the same sheet.");
+            for (int i = 0; i <= shortBody.Length; i++)
+                TestAssert.Equal(middle[i][0].Origin, shiftedFooter[i][0].Origin);
+            TestAssert.True(shiftedFooter[5][0].Origin.Y > middle[5][0].Origin.Y,
+                "Footer distance moves ordinary footer text while the positioned table retains its margin anchor.");
+
+            PdfPage[] Render(string anchor, int width, int height, string[] body, int footerDistance = 120)
+            {
+                string story = StaticTableWrapTable(anchor, width, height, StaticTableWrapParagraph(table)) +
+                    StaticTableWrapParagraph(footer);
+                return RenderStaticTableWrapDocument(renderer, mode, body, story, header: false, footerDistance);
+            }
+        }
+    }
+
+    private static PdfPage[] RenderStaticTableWrapDocument(DocxRenderer renderer, OoxPdfDocxMarkupMode mode,
+        IReadOnlyList<string> labels, string story, bool header, int footerDistance = 120)
+    {
+        string part = header ? "header" : "footer";
+        string root = header ? "hdr" : "ftr";
+        string types = $"""<Override PartName="/word/{part}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{part}+xml"/>""";
+        using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+        {
+            ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>", types + "</Types>", StringComparison.Ordinal),
+            ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+            ["word/_rels/document.xml.rels"] = $$"""
+                <Relationships xmlns="{{PackageRelationshipsNamespace}}">
+                  <Relationship Id="staticStory" Type="{{RelationshipsNamespace}}/{{part}}" Target="{{part}}.xml"/>
+                </Relationships>
+                """,
+            ["word/document.xml"] = $$"""
+                <w:document xmlns:w="{{WordprocessingNamespace}}" xmlns:r="{{RelationshipsNamespace}}"><w:body>
+                  {{string.Concat(labels.Select(label => StaticTableWrapParagraph(label)))}}
+                  <w:sectPr><w:{{part}}Reference w:type="default" r:id="staticStory"/>
+                    <w:pgSz w:w="6000" w:h="4800"/>
+                    <w:pgMar w:top="480" w:bottom="720" w:left="480" w:right="480" w:header="120" w:footer="{{footerDistance}}"/>
+                    <w:cols w:num="2" w:space="240"/>
+                  </w:sectPr></w:body></w:document>
+                """,
+            [$"word/{part}.xml"] = $"""<w:{root} xmlns:w="{WordprocessingNamespace}">{story}</w:{root}>"""
+        });
+        return renderer.RenderPagesAsync(DocxTests.ReadDocx(input, mode), null, default).ToBlockingEnumerable().ToArray();
+    }
+
+    private static string StaticTableWrapParagraph(string text, string field = "") => $"""
+        <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr>
+          <w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>{text}</w:t></w:r>{field}
+        </w:p>
+        """;
+
+    private static string StaticTableWrapTable(string anchor, int width, int height, string content) => $"""
+        <w:tbl><w:tblPr>{anchor}<w:tblW w:w="{width}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+          <w:tblGrid><w:gridCol w:w="{width}"/></w:tblGrid>
+          <w:tr><w:trPr><w:trHeight w:val="{height * 20}" w:hRule="exact"/></w:trPr><w:tc>{content}</w:tc></w:tr>
+        </w:tbl>
+        """;
 
     public static void DocxPageRelativeHeaderRectangleWrapsEarlierTextAndProtectsBodyFrame()
     {

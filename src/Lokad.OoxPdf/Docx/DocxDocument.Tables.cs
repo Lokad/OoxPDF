@@ -106,7 +106,8 @@ internal sealed record DocxTable(
 }
 
 internal sealed record DocxPageTablePosition(double X, double Y,
-    double LeftClearance, double TopClearance, double RightClearance, double BottomClearance);
+    double LeftClearance, double TopClearance, double RightClearance, double BottomClearance,
+    bool VerticalFromMargin = false);
 
 // Keep the authored width and type for inspection alongside the effective unit.
 internal enum DocxTableWidthKind

@@ -393,10 +393,12 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static DocxPageTablePosition? ReadPageTablePosition(XElement position)
+    private static DocxPageTablePosition? ReadPageTablePosition(XElement position, bool allowVerticalMargin = false)
     {
         XNamespace w = WordprocessingNamespace;
-        if (ReadToken(position, "horzAnchor") != "page" || ReadToken(position, "vertAnchor") != "page" ||
+        string? vertical = ReadToken(position, "vertAnchor");
+        bool fromMargin = allowVerticalMargin && vertical == "margin";
+        if (ReadToken(position, "horzAnchor") != "page" || (vertical != "page" && !fromMargin) ||
             position.Attribute(w + "tblpXSpec") is not null || position.Attribute(w + "tblpYSpec") is not null ||
             ReadTwipsAttribute(position, w + "tblpX") is not double x ||
             ReadTwipsAttribute(position, w + "tblpY") is not double y ||
@@ -404,7 +406,7 @@ internal sealed partial class DocxReader
             !ReadClearance("topFromText", out double top) || !ReadClearance("bottomFromText", out double bottom))
             return null;
 
-        return new DocxPageTablePosition(x, y, left, top, right, bottom);
+        return new DocxPageTablePosition(x, y, left, top, right, bottom, fromMargin);
 
         bool ReadClearance(string name, out double value)
         {

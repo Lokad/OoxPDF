@@ -357,28 +357,30 @@ internal sealed partial class DocxLayoutEngine
         }
     }
 
-    private sealed record DocxPositionedHeader(
-        DocxStaticStoryLayoutResult Layout, DocxColumnWrapBands?[] Bands);
+    private sealed record DocxPositionedStaticStory(
+        DocxStaticStoryLayoutResult Layout, DocxColumnWrapBands?[] Bands, IReadOnlyList<PdfRectangle> TableBounds);
 
-    private static bool HasPositionedHeaderTables(IReadOnlyList<DocxBodyElement> elements) =>
+    private static bool HasPositionedStaticTables(IReadOnlyList<DocxBodyElement> elements) =>
         elements.Any(element => element is DocxTableElement { Table.PagePosition: not null });
 
-    private static DocxPositionedHeader? MeasurePositionedHeader(
-        DocxLayoutPage page, DocxPageNumber number, int pageCount, IDocxTextMeasurer measurer,
+    private static DocxPositionedStaticStory? MeasurePositionedStaticStory(
+        DocxLayoutPage page, bool header, DocxPageNumber number, int pageCount, IDocxTextMeasurer measurer,
         IDocxStaticTextMetricsProvider staticMetrics, double tabStop, IDocxTextMeasurer? unscaledMeasurer,
-        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations, CancellationToken token)
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations, CancellationToken token,
+        IReadOnlyList<PdfRectangle>? otherStoryTables)
     {
         string variant = GetStaticStoryVariant(page.PageSettings, number, page.SectionFirstPageNumber);
-        var story = SelectStaticHeaderFooter(page.PageSettings, header: true, variant);
-        if (!HasPositionedHeaderTables(story.BodyElements) ||
-            SelectStaticHeaderFooterDrawings(page.PageSettings, header: true, variant).Drawings.Count != 0 ||
+        var story = SelectStaticHeaderFooter(page.PageSettings, header, variant);
+        if ((!header && page.HasFixedBottomMargin) || !HasPositionedStaticTables(story.BodyElements) ||
+            SelectStaticHeaderFooterDrawings(page.PageSettings, header, variant).Drawings.Count != 0 ||
             (DocxFieldText.GetDependencies(story.BodyElements, token) & DocxCounterDependencies.PageCount) != 0)
             return null;
 
         var placements = new Dictionary<int, (DocxTableLayoutFrame Frame, double Top)>();
-        var rectangles = new List<PdfRectangle>();
+        var tableBounds = new List<PdfRectangle>();
         var bands = new DocxColumnWrapBands?[page.ColumnFrames.Count];
         double bodyTop = page.Height - page.MarginTop;
+        double exclusionEdge = header ? double.NegativeInfinity : double.PositiveInfinity;
         // Column geometry can round at an authored twip boundary.
         const double twip = 1d / 20d;
         for (int index = 0; index < story.BodyElements.Count; index++)
@@ -391,8 +393,9 @@ internal sealed partial class DocxLayoutEngine
                     continue;
                 case DocxTableElement { Table: { PagePosition: { } position } table }:
                 {
-                    if (MeasurePageTable(table, placements.Count, index, page.Width, page.Height, measurer,
-                            tabStop, number, pageCount, mathEquations, token) is not { } measured)
+                    if ((position.VerticalFromMargin && page.HasFixedTopMargin) ||
+                        MeasurePageTable(table, placements.Count, index, page.Width, page.Height, measurer,
+                            tabStop, number, pageCount, mathEquations, token, page.MarginTop) is not { } measured)
                         return null;
 
                     var (frame, bounds) = measured;
@@ -401,13 +404,12 @@ internal sealed partial class DocxLayoutEngine
                     double left = position.X - position.LeftClearance;
                     double right = position.X + bounds.Width + position.RightClearance;
                     double top = bounds.Y + bounds.Height;
-                    if (top > page.Height) return null;
+                    if (top > page.Height || tableBounds.Any(prior => Intersects(prior, bounds)) ||
+                        otherStoryTables?.Any(prior => Intersects(prior, bounds)) == true) return null;
+                    tableBounds.Add(bounds);
                     double clearTop = top + position.TopClearance;
                     double clearBottom = bounds.Y - position.BottomClearance;
-                    if (rectangles.Any(rect => left < rect.X + rect.Width && right > rect.X &&
-                            clearBottom < rect.Y + rect.Height && clearTop > rect.Y))
-                        return null;
-                    rectangles.Add(new(left, clearBottom, right - left, clearTop - clearBottom));
+                    exclusionEdge = header ? Math.Max(exclusionEdge, clearTop) : Math.Min(exclusionEdge, clearBottom);
 
                     double bandTop = Math.Min(bodyTop, clearTop);
                     double bandBottom = Math.Max(page.MarginBottom, clearBottom);
@@ -435,14 +437,65 @@ internal sealed partial class DocxLayoutEngine
             if (column?.Vertical is { } vertical) DocxVerticalWrapBand.SortAndMerge(vertical, token);
 
         double width = Math.Max(1d, page.Width - page.MarginLeft - page.MarginRight);
-        var layout = CreatePageStaticStoryLayout(page, story, page.MarginLeft, width,
-            page.Height - ResolveHeaderDistance(page), true, number, pageCount, measurer, staticMetrics,
-            tabStop, 1d, (unscaledMeasurer as IDocxLineMetricsProvider) ?? (measurer as IDocxLineMetricsProvider),
-            token, mathEquations, unscaledMeasurer, placements);
-        if (layout.TextLines.Any(DocxInlineLineGeometry.HasTextOrMath) &&
-            rectangles.Any(rect => rect.Y + rect.Height > ResolveStaticHeaderContentBottom(layout)))
+        double start = header ? page.Height - ResolveHeaderDistance(page) : ResolveFooterDistance(page);
+        var lineMetrics = (unscaledMeasurer as IDocxLineMetricsProvider) ?? (measurer as IDocxLineMetricsProvider);
+        var layout = CreatePageStaticStoryLayout(page, story, page.MarginLeft, width, start, header, number, pageCount,
+            measurer, staticMetrics, tabStop, 1d, lineMetrics, token, mathEquations, unscaledMeasurer, placements);
+        double flowEdge = header ? ResolveStaticHeaderContentBottom(layout) : ResolveStaticFooterContentTop(layout, lineMetrics);
+        if ((header ? exclusionEdge > flowEdge : exclusionEdge < flowEdge) &&
+            layout.TextLines.Any(DocxInlineLineGeometry.HasTextOrMath))
             return null;
-        return new(layout, bands);
+
+        if (!header)
+            layout = layout with { BodyFooterContentTop = FoldSharedFooterBand(bands, page.MarginBottom, flowEdge, token) };
+        return new(layout, bands, tableBounds);
+
+        static bool Intersects(PdfRectangle first, PdfRectangle second) =>
+            first.X < second.X + second.Width && second.X < first.X + first.Width &&
+            first.Y < second.Y + second.Height && second.Y < first.Y + first.Height;
+    }
+
+    private static double FoldSharedFooterBand(DocxColumnWrapBands?[] bands, double marginBottom,
+        double ordinaryTop, CancellationToken token)
+    {
+        double bodyBottom = Math.Max(marginBottom, ordinaryTop);
+        if (bands.FirstOrDefault()?.Vertical is not { Count: > 0 } first) return ordinaryTop;
+        DocxVerticalWrapBand edge = first[^1];
+        if (edge.Bottom > bodyBottom || edge.Top <= bodyBottom ||
+            bands.Any(column => column?.Vertical is not { Count: > 0 } vertical || vertical[^1] != edge))
+            return ordinaryTop;
+
+        // A connected exclusion shared by every column is an ordinary lower
+        // edge. It also bounds columns that open later on this same sheet.
+        for (int i = 0; i < bands.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var vertical = bands[i]!.Vertical!;
+            vertical.RemoveAt(vertical.Count - 1);
+            if (vertical.Count == 0) bands[i] = null;
+        }
+        return edge.Top;
+    }
+
+    private static DocxColumnWrapBands?[]? MergeStaticTableBands(DocxColumnWrapBands?[]? header,
+        DocxColumnWrapBands?[]? footer, CancellationToken token)
+    {
+        if (header is null || footer is null) return header ?? footer;
+        var bands = new DocxColumnWrapBands?[header.Length];
+        for (int i = 0; i < bands.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (header[i]?.Vertical is not { } upper || footer[i]?.Vertical is not { } lower)
+            {
+                bands[i] = header[i] ?? footer[i];
+                continue;
+            }
+
+            List<DocxVerticalWrapBand> vertical = [.. upper, .. lower];
+            DocxVerticalWrapBand.SortAndMerge(vertical, token);
+            bands[i] = new() { Vertical = vertical };
+        }
+        return bands;
     }
 
     private static DocxStaticStoryLayoutResult CreatePageStaticStoryLayout(
@@ -495,7 +548,8 @@ internal sealed partial class DocxLayoutEngine
                     BodyFooterContentTop = top,
                     PhysicalFooterFrameTop = double.IsFinite(top) ? top : null
                 };
-                layout = PlaceFooterTableDrawingFrames(layout, page.MarginBottom, token);
+                if (positionedTables is null)
+                    layout = PlaceFooterTableDrawingFrames(layout, page.MarginBottom, token);
             }
             return picture is null ? layout : WrapOpeningStaticPicture(page, picture, story, layout, x, width,
                 isHeader, pageNumber, pageCount, textMeasurer, defaultTabStopPoints, token);

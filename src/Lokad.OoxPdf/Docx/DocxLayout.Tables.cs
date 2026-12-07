@@ -423,14 +423,17 @@ internal sealed partial class DocxLayoutEngine
     private static (DocxTableLayoutFrame Frame, PdfRectangle Bounds)? MeasurePageTable(
         DocxTable table, int tableIndex, int sourceBlockIndex, double pageWidth, double pageHeight,
         IDocxTextMeasurer? measurer, double tabStop, DocxPageNumber pageNumber, int? pageCount,
-        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations, CancellationToken token)
+        IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations, CancellationToken token,
+        double marginTop = 0d)
     {
         if (table.PagePosition is not { } position || table is not
             { Alignment: DocxTextAlignment.Left, IndentPoints: null or 0d, HasExplicitGrid: true, Revisions.Count: 0 } ||
             table.EffectivePreferredWidth.Kind == DocxTableWidthKind.Percent ||
-            table.Rows.Any(row => row.PageBreakBefore) ||
-            position.X >= pageWidth || position.Y >= pageHeight)
+            table.Rows.Any(row => row.PageBreakBefore) || position.X >= pageWidth)
             return null;
+
+        double pageY = position.Y + (position.VerticalFromMargin ? marginTop : 0d);
+        if (pageY >= pageHeight) return null;
 
         var (widthKind, preferredWidth) = table.EffectivePreferredWidth;
         double tableWidth = preferredWidth ?? table.ColumnWidthsPoints.Sum();
@@ -443,7 +446,7 @@ internal sealed partial class DocxLayoutEngine
             anchorAuthoredCellText: widthKind == DocxTableWidthKind.Dxa);
         double left = frame.TableX;
         double right = left + frame.Context.ResolvedTableWidth;
-        double top = pageHeight - position.Y;
+        double top = pageHeight - pageY;
         double bottom = top - frame.RowHeights.Sum();
         if (!(left >= 0d && right <= pageWidth && bottom >= 0d && bottom < top))
             return null;

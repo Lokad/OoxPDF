@@ -20173,6 +20173,7 @@
   ],
   "docx-fixed-static-frames": [
     "DocxPositionedHeaderTablesClearColumnsAndKeepBodyInkOnTheSheet",
+    "DocxPositionedFooterTablesReserveCoveredColumnsAndLetTextResume",
     "=DocxStaticInlineEquationKeepsDrawingCompanions",
     "DocxBuiltInFallbackKeepsPageLocalNotePaintsAndWarnings",
     "DocxActiveMarginStoriesKeepPageLocalNotePaints",
@@ -20234,6 +20235,7 @@
   ],
   "docx-column-admission": [
     "DocxPositionedHeaderTablesClearColumnsAndKeepBodyInkOnTheSheet",
+    "DocxPositionedFooterTablesReserveCoveredColumnsAndLetTextResume",
     "DocxColumnAdmission",
     "DocxColumnWidthsRetainHardBreaksTabsAndPageCounters",
     "DocxSectionBreakCustomColumnsCreatePageOwnedFrames",
@@ -20266,6 +20268,7 @@
   ],
   "docx-mixed-column-flow": [
     "DocxPositionedHeaderTablesClearColumnsAndKeepBodyInkOnTheSheet",
+    "DocxPositionedFooterTablesReserveCoveredColumnsAndLetTextResume",
     "DocxColumnAdmission",
     "DocxColumnWidthsRetainHardBreaksTabsAndPageCounters",
     "DocxInlineCompositionBodyCursor",
