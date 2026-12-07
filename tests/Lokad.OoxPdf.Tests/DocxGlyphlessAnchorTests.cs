@@ -2187,6 +2187,16 @@ internal static class DocxGlyphlessAnchorTests
             AssertRectangle(moved, expectedPage: 2, expectedTop: 756);
             TestAssert.Equal(FindLabel(ordinary, "Prior label"), FindLabel(moved, "Prior label"));
 
+            const string neutral = """ rot="0" flipH="false" flipV="0" """;
+            var omittedDefaults = Render(prefixHeight: 696, rectangleHeight: 30, transformAttributes: "");
+            var explicitDefaults = Render(prefixHeight: 696, rectangleHeight: 30, transformAttributes: neutral);
+            AssertRectangle(explicitDefaults, expectedPage: 2, expectedTop: 756);
+            TestAssert.True(moved.Select(page => page.Content).SequenceEqual(omittedDefaults.Select(page => page.Content)) &&
+                omittedDefaults.Select(page => page.Content).SequenceEqual(explicitDefaults.Select(page => page.Content)),
+                "The identity transform must preserve the rectangle, text positions and page owners.");
+            var quarterTurn = Render(prefixHeight: 696, rectangleHeight: 30, transformAttributes: """ rot="5400000" """);
+            TestAssert.Equal(ordinary.Single().Content, quarterTurn.Single().Content);
+
             var oversized = Render(prefixHeight: 696, rectangleHeight: 714);
             TestAssert.Equal(ordinary.Single().Content, oversized.Single().Content);
             var hidden = Render(prefixHeight: 696, rectangleHeight: 30, hiddenDrawing: true);
@@ -2195,9 +2205,17 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(Render(prefixHeight: 696, rectangleHeight: null, fieldOwned: true).Single().Content,
                 field.Single().Content);
 
-            PdfPage[] Render(int prefixHeight, int? rectangleHeight, bool hiddenDrawing = false, bool fieldOwned = false)
+            PdfPage[] Render(int prefixHeight, int? rectangleHeight, bool hiddenDrawing = false, bool fieldOwned = false,
+                string? transformAttributes = null)
             {
                 string anchor = rectangleHeight is int height ? OwnerRectangle(height, hiddenDrawing) : string.Empty;
+                if (rectangleHeight is int transformHeight && transformAttributes is not null)
+                {
+                    string transform = $"""
+                        <a:xfrm{transformAttributes}><a:off x="0" y="0"/><a:ext cx="{144 * 12700}" cy="{transformHeight * 12700}"/></a:xfrm>
+                        """;
+                    anchor = anchor.Replace("<wps:spPr>", "<wps:spPr>" + transform, StringComparison.Ordinal);
+                }
                 if (fieldOwned)
                     anchor = $"""
                         <w:r><w:fldChar w:fldCharType="begin"/></w:r>

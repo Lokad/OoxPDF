@@ -777,7 +777,8 @@ internal sealed partial class DocxReader
                 !((wrapsOwner || cell) && bodyProperties.Elements().Take(2).ToArray() is [var fit] && fit.Name == a + "noAutofit" &&
                     HasPlainTextBoxFlow(shape, bodyProperties))) return null;
         if (shape.Element(a + "xfrm") is { } transform &&
-            (transform.HasAttributes || transform.Elements().ToArray() is not [var offset, var extent] ||
+            (transform.Attributes().Any(attribute => !IsIdentityTransformAttribute(attribute)) ||
+             transform.Elements().ToArray() is not [var offset, var extent] ||
              offset.Name != a + "off" || OoxUnits.ReadCoordinateEmus((string?)offset.Attribute("x")) != 0 ||
              OoxUnits.ReadCoordinateEmus((string?)offset.Attribute("y")) != 0 || extent.Name != a + "ext" ||
              OoxUnits.ReadCoordinateEmus((string?)extent.Attribute("cx")) != OoxUnits.ReadCoordinateEmus((string?)anchor.Element(wp + "extent")?.Attribute("cx")) ||
@@ -807,6 +808,16 @@ internal sealed partial class DocxReader
 
         bool HasNoLine(XElement? line) => fixedBody && line is null ||
             line?.Elements().ToArray() is [var fill] && fill.Name == a + "noFill";
+
+        static bool IsIdentityTransformAttribute(XAttribute attribute) =>
+            attribute.IsNamespaceDeclaration || attribute.Name.Namespace == XNamespace.None &&
+            (attribute.Name.LocalName switch
+            {
+                "rot" => int.TryParse(OoxXml.TrimXmlToken(attribute.Value), NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out int angle) && angle == 0,
+                "flipH" or "flipV" => OoxBoolean.IsXmlFalse(attribute.Value, StringComparison.Ordinal),
+                _ => false
+            });
 
         bool IsOffset(XElement? position, string reference) => (string?)position?.Attribute("relativeFrom") == reference &&
             position!.Elements().ToArray() is [var offset] && offset.Name == wp + "posOffset" &&
