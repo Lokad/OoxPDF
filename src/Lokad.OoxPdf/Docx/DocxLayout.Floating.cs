@@ -623,11 +623,17 @@ internal sealed partial class DocxLayoutEngine
                 bodyCellAnchor: cellAnchor,
                 paragraphReferenceBounds: paragraphReference,
                 hasBodyParagraphOwner: hasBodyParagraphOwner,
-                useSquareCellContentEdge: applied?.SquareRectangle is { } squarePlan &&
-                    ReferenceEquals(squarePlan.Drawing, drawing));
+                useCellContentEdge: drawing.IsHiddenCellAnchorRectangle && cellAnchor is { HiddenRectangleUsesFollowingLine: true } ||
+                    applied?.SquareRectangle is { } squarePlan && ReferenceEquals(squarePlan.Drawing, drawing));
 
             if (drawing.IsHiddenBodyAnchorRectangle && hasBodyParagraphOwner &&
                 sourceBlock?.AnchorTextLine is { OwnsHiddenAnchorRectangle: true } &&
+                layouts[i] is { PlacedX: not null, PlacedTop: not null })
+                layouts[i] = layouts[i] with { AdmittedBodyRectangle = true };
+
+            // The page owns this no-wrap rectangle, even where it extends
+            // below the cell fragment that owns its source paragraph.
+            if (drawing.IsHiddenCellAnchorRectangle && cellAnchor is { HiddenRectangleUsesFollowingLine: true } &&
                 layouts[i] is { PlacedX: not null, PlacedTop: not null })
                 layouts[i] = layouts[i] with { AdmittedBodyRectangle = true };
 
@@ -831,7 +837,7 @@ internal sealed partial class DocxLayoutEngine
         int PageIndex, int? ColumnIndex, double CharacterX, double Top, double Bottom, DocxTextLineLayout Line);
 
     private sealed record DocxMeasuredCellAnchor(DocxLayoutSourceBlockBounds Bounds, DocxTableCellClipSnapshot Clip,
-        DocxTableCellLayout Cell, DocxTableRowLayout Row, double? DrawingOnlyAlignmentOffset);
+        DocxTableCellLayout Cell, DocxTableRowLayout Row, double? DrawingOnlyAlignmentOffset, bool HiddenRectangleUsesFollowingLine);
 
     private static bool TryMeasureCellPicture(DocxFloatingDrawingLayout drawing, DocxDrawingTextFrame source,
         DocxTableCellClipSnapshot clip, double scale, out PdfRectangle exclusion)
@@ -1011,7 +1017,7 @@ internal sealed partial class DocxLayoutEngine
                 bool admitted = false;
                 foreach (var (anchor, clip, _, cell, ownerRow) in EnumerateCellDrawingAnchors(row, null, cancellationToken))
                     admitted |= anchors.TryAdd(anchor.Owner, new(new(pageIndex, pageIndex, column, anchor.Top, anchor.Bottom),
-                        clip, cell, ownerRow, anchor.DrawingOnlyAlignmentOffset));
+                        clip, cell, ownerRow, anchor.DrawingOnlyAlignmentOffset, anchor.FollowingParagraphIndex is not null));
                 if (!usePrintedLines || !admitted) continue;
 
                 // The row's finalized lines include its Review projection and
@@ -1360,7 +1366,7 @@ internal sealed partial class DocxLayoutEngine
         DocxLayoutSourceBlockBounds? paragraphReferenceBounds = null,
         DocxAnchorReferenceFrame? headerMarginFrame = null,
         DocxTableCellLayout? directStaticCell = null,
-        bool hasBodyParagraphOwner = false, bool useSquareCellContentEdge = false)
+        bool hasBodyParagraphOwner = false, bool useCellContentEdge = false)
     {
         var simplePosition = drawing.SimplePositionPoints;
         // Paragraph-opening anchors also work when the body line uses the
@@ -1404,12 +1410,12 @@ internal sealed partial class DocxLayoutEngine
             horizontalReference = new DocxAnchorReferenceFrame(staticCell.X, staticCell.X + staticCell.Width);
         }
         bool usesCellContentEdge = false;
-        if ((isSquareCellShapeAutoFit || useSquareCellContentEdge) &&
+        if ((isSquareCellShapeAutoFit || useCellContentEdge) &&
             horizontalRelativeFrom == "column" && string.IsNullOrEmpty(horizontalAlign) &&
             drawing.HorizontalOffsetFraction is null && horizontalAbsoluteOffset is >= 0d &&
             extentWidth is > 0d && bodyCellAnchor is { Cell: { } cell })
         {
-            // A fitting in-cell square box takes its absolute offset from the
+            // A fitting in-cell rectangle takes its column offset from the
             // cell content edge, independently of paragraph indent and Y.
             double start = cell.X + cell.ContentPaddingLeft;
             double end = cell.X + cell.Width - cell.ContentPaddingRight;

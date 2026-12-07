@@ -3835,13 +3835,16 @@ internal sealed partial class DocxLayoutEngine
                 // The first admitted line owns the drawing, even when the
                 // paragraph itself continues in another physical fragment.
                 var owners = new HashSet<DocxParagraphDrawingOwner>();
+                HashSet<int>? successorParagraphs = drawingAnchors.Any(anchor => anchor.FollowingParagraphIndex is not null) ? [] : null;
                 foreach (var line in textLines)
                 {
                     tableContext.CancellationToken.ThrowIfCancellationRequested();
-                    if (line is { IsFirstParagraphLine: true, SourceParagraph: { } paragraph })
-                        owners.UnionWith(paragraph.DrawingOwners);
+                    if (line is not { IsFirstParagraphLine: true, SourceParagraph: { } paragraph }) continue;
+                    owners.UnionWith(paragraph.DrawingOwners);
+                    if (line.SourceParagraphIndex is { } successor) successorParagraphs?.Add(successor);
                 }
-                drawingAnchors = drawingAnchors.Where(anchor => owners.Contains(anchor.Owner)).Select(anchor =>
+                drawingAnchors = drawingAnchors.Where(anchor => anchor.FollowingParagraphIndex is { } following
+                    ? successorParagraphs!.Contains(following) : owners.Contains(anchor.Owner)).Select(anchor =>
                 {
                     var placed = anchor.TranslateY(fragmentBaselineCorrection);
                     return placed with { Bottom = Math.Max(fragmentContentY, placed.Bottom) };

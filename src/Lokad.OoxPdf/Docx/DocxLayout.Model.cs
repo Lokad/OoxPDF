@@ -441,6 +441,7 @@ internal readonly record struct DocxPlacedDrawingAnchor(DocxParagraphDrawingOwne
     double? DrawingOnlyAlignmentOffset = null)
 {
     public double OpeningBeforeSpacing { get; init; }
+    public int? FollowingParagraphIndex { get; init; }
 
     public DocxPlacedDrawingAnchor TranslateY(double delta) => this with { Top = Top + delta, Bottom = Bottom + delta };
 

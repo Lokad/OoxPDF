@@ -75,6 +75,25 @@ internal sealed partial class DocxLayoutEngine
         return lines[..^1];
     }
 
+    private static DocxParagraphDrawingOwner? ResolveHiddenCellRectangleCarrier(DocxTableCell cell,
+        IReadOnlyList<DocxBodyElement> elements, int index, DocxParagraph paragraph, double textWidth,
+        DocxParagraphSpacingProfile spacing, DocxTableCellLayoutContext context)
+    {
+        if (context.TextMeasurer is null || context.ParentCellContentWidth is not null ||
+            !cell.HasHorizontalTextDirection || cell.ParticipatesInVerticalMerge ||
+            cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top ||
+            paragraph.DrawingOwners is not [var owner] ||
+            owner.HiddenCellRectangleRightEdgeOffset is not { } right || right * context.ParagraphSpacingScale > textWidth ||
+            spacing is not { AppliedBeforeSpacing: 0d, ParagraphAfterSpacing: 0d } ||
+            paragraph is not { Revisions.Count: 0, BookmarkAnchors.Count: 0, CommentRanges.Count: 0 } ||
+            index + 1 >= elements.Count || elements[index + 1] is not DocxParagraphElement { Revisions.Count: 0, Paragraph: { } following } ||
+            following is not { DrawingOwners.Count: 0, SpacingBeforePoints: 0d, InlineReferences.Count: 0 } ||
+            following.EffectiveProperties.KeepRules is { KeepLines: true } or { KeepNext: true } ||
+            !IsPlainKeepChainParagraph(following) || !following.Runs.Any(run => !string.IsNullOrWhiteSpace(run.Text)))
+            return null;
+        return owner;
+    }
+
     // R16: small immutable cell-layout environment shared by the cell measure and
     // layout passes. Metrics (width-independent scales), dynamic field state (page
     // inputs), and shared services (measurer, memo) travel as one value instead of a
@@ -269,6 +288,8 @@ internal sealed partial class DocxLayoutEngine
                 continue;
             DocxParagraphSpacingProfile spacingProfile = ResolveTableCellParagraphSpacingProfile(cell, previousParagraph,
                 paragraph, pendingSpacingAfter, paragraphSpacingScale, elementIndex == 0, elementIndex == bodyElements.Count - 1);
+            if (ResolveHiddenCellRectangleCarrier(cell, bodyElements, elementIndex, paragraph, textWidth, spacingProfile, measureContext) is not null)
+                continue;
             contentHeight += spacingProfile.AppliedBeforeSpacing;
             if (hiddenMark is not null && elementIndex == bodyElements.Count - 1)
             {
@@ -720,6 +741,13 @@ internal sealed partial class DocxLayoutEngine
             int paragraphLineStart = lines.Count;
             DocxParagraphSpacingProfile spacingProfile = ResolveTableCellParagraphSpacingProfile(cell, previousParagraph,
                 paragraph, pendingSpacingAfter, context.ParagraphSpacingScale, elementIndex == 0, elementIndex == bodyElements.Count - 1);
+            if (ResolveHiddenCellRectangleCarrier(cell, bodyElements, elementIndex, paragraph, textWidth, spacingProfile, context) is { } hiddenRectangle)
+            {
+                double ownerTop = cursorY + cellFirstBaselineInset;
+                anchors!.Add(new(hiddenRectangle, ownerTop, ownerTop) { FollowingParagraphIndex = paragraphIndex + 1 });
+                paragraphIndex++;
+                continue;
+            }
             cursorY -= spacingProfile.AppliedBeforeSpacing;
             if (omitFinalMark && elementIndex == bodyElements.Count - 1)
             {

@@ -62,6 +62,7 @@ internal sealed record DocxFloatingDrawing(
     public bool IsBodyWrapRectangle { get; init; }
     public bool IsBodyOwnerWrapRectangle { get; init; }
     public bool IsHiddenBodyAnchorRectangle { get; init; }
+    public bool IsHiddenCellAnchorRectangle { get; init; }
     public bool IsBodyFollowingWrapRectangle => IsBodyOwnerWrapRectangle && EffectiveHorizontalRelativeFromValue == "column";
     public bool IsFixedBodyWrapRectangle { get; init; }
     public bool IsCellSquareWrapRectangle { get; init; }
@@ -105,7 +106,11 @@ internal sealed record DocxFloatingDrawing(
         body[block] is DocxParagraphElement;
 }
 
-internal sealed class DocxParagraphDrawingOwner { }
+internal sealed class DocxParagraphDrawingOwner
+{
+    // Assigned after filtering the drawing's field and revision ownership.
+    public double? HiddenCellRectangleRightEdgeOffset { get; set; }
+}
 internal sealed class DocxDrawingTextSource { }
 
 internal readonly record struct DocxDrawingTextPosition(

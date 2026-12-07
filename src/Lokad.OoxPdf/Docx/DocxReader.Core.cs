@@ -385,6 +385,7 @@ internal sealed partial class DocxReader
         cancellationToken.ThrowIfCancellationRequested();
         Dictionary<XElement, int>? paragraphIndexes = null;
         Dictionary<XElement, int>? blockIndexes = null;
+        HashSet<XElement>? fieldDrawingOwners = null;
         HashSet<XElement>? fieldDrawings = null;
         var drawings = new List<DocxFloatingDrawing>();
         var owners = EnumerateDrawingPayload(source, WordprocessingDrawingNamespace + "anchor", cancellationToken,
@@ -421,18 +422,24 @@ internal sealed partial class DocxReader
                 FindInheritedRevision(anchor, markupMode),
                 markupMode,
                 cancellationToken, sourcePartName);
-            if ((drawing.IsBodyOwnerWrapRectangle || drawing.IsCellSquareWrapRectangle || drawing.IsHiddenBodyAnchorRectangle) &&
+            if ((drawing.IsBodyOwnerWrapRectangle || drawing.IsCellSquareWrapRectangle || drawing.IsHiddenBodyAnchorRectangle ||
+                 drawing.IsHiddenCellAnchorRectangle) &&
                 anchor.Parent is { Parent: { } run } carrier)
             {
                 if (IsHiddenMainStoryDrawingRun(run, styles)) continue;
-                if (fieldDrawings is null)
+                if (run.Parent?.Parent is { } fieldOwner &&
+                    (fieldDrawingOwners ??= new(ReferenceEqualityComparer.Instance)).Add(fieldOwner))
                 {
-                    fieldDrawings = new(ReferenceEqualityComparer.Instance);
-                    if (run.Parent?.Parent is { } body)
-                        ReadComplexFieldFlow(body, markupMode, cancellationToken, child => fieldDrawings.Add(child));
+                    fieldDrawings ??= new(ReferenceEqualityComparer.Instance);
+                    ReadComplexFieldFlow(fieldOwner, markupMode, cancellationToken, child => fieldDrawings.Add(child));
                 }
-                if (fieldDrawings.Contains(carrier)) continue;
+                if (fieldDrawings?.Contains(carrier) == true) continue;
             }
+            if (drawing is { IsHiddenCellAnchorRectangle: true, ParagraphOwner: { } hiddenOwner, Revisions.Count: 0 } &&
+                OoxUnits.ReadCoordinateEmus(drawing.HorizontalOffsetValue) is >= 0 and long offset &&
+                OoxUnits.ReadCoordinateEmus(drawing.ExtentCxValue) is > 0 and long width &&
+                OoxUnits.ReadCoordinateEmus(drawing.ExtentCyValue) is > 0)
+                hiddenOwner.HiddenCellRectangleRightEdgeOffset = OoxUnits.EmuToPoints(offset) + OoxUnits.EmuToPoints(width);
             drawings.Add(drawing);
         }
 
@@ -616,6 +623,7 @@ internal sealed partial class DocxReader
             ? ReadPageHeaderWrapFill(anchor, themeColors, cancellationToken) : null;
         RgbColor? bodyFill = ReadBodyWrapFill(anchor, themeColors, cancellationToken, out var bodyRectangleFrame);
         RgbColor? cellFill = ReadCellSquareWrapFill(anchor, themeColors, cancellationToken);
+        RgbColor? hiddenCellFill = cellFill is null ? ReadHiddenCellAnchorFill(anchor, themeColors, cancellationToken) : null;
         XElement? backingBlip = ReadTextBoxBackingBlip(textBoxContent);
         string? relationshipId = ReadDrawingImageRelationshipId(anchor, cancellationToken, backingBlip);
         DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, styles.RunThemeColors, revision, cancellationToken, backingBlip);
@@ -686,7 +694,8 @@ internal sealed partial class DocxReader
             IsHiddenBodyAnchorRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.HiddenBodyParagraph,
             IsFixedBodyWrapRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.FixedBody,
             IsCellSquareWrapRectangle = cellFill is not null,
-            TextBoxBackingFill = (headerFill ?? bodyFill ?? cellFill) is { } wrapColor
+            IsHiddenCellAnchorRectangle = hiddenCellFill is not null,
+            TextBoxBackingFill = (headerFill ?? bodyFill ?? cellFill ?? hiddenCellFill) is { } wrapColor
                 ? (wrapColor, 1d) : ReadTextBoxBacking(textBoxContent, themeColors),
             TextBoxGradientBacking = ReadTextBoxGradientBacking(textBoxContent, themeColors)
         };
@@ -703,13 +712,16 @@ internal sealed partial class DocxReader
     // A direct, untransformed rectangle can share one physical paint path.
     // Header rectangles may carry an empty textbox; body wrapping keeps that
     // payload on its existing textbox path.
-    private enum WrapRectangleFrame { Header, BodyParagraph, BodyParagraphOwner, FixedBody, Cell, HiddenBodyParagraph }
+    private enum WrapRectangleFrame { Header, BodyParagraph, BodyParagraphOwner, FixedBody, Cell, HiddenBodyParagraph, HiddenCellParagraph }
 
     private static RgbColor? ReadPageHeaderWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors,
         CancellationToken token) => ReadPlainWrapFill(anchor, WrapRectangleFrame.Header, themeColors, token);
 
     private static RgbColor? ReadCellSquareWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors,
         CancellationToken token) => ReadPlainWrapFill(anchor, WrapRectangleFrame.Cell, themeColors, token);
+
+    private static RgbColor? ReadHiddenCellAnchorFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors,
+        CancellationToken token) => ReadPlainWrapFill(anchor, WrapRectangleFrame.HiddenCellParagraph, themeColors, token);
 
     private static RgbColor? ReadBodyWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors,
         CancellationToken token, out WrapRectangleFrame frame)
@@ -733,9 +745,9 @@ internal sealed partial class DocxReader
         XNamespace wps = WordprocessingShapeNamespace;
         bool body = frame != WrapRectangleFrame.Header;
         bool wrapsOwner = frame == WrapRectangleFrame.BodyParagraphOwner;
-        bool hiddenOwner = frame == WrapRectangleFrame.HiddenBodyParagraph;
+        bool hiddenOwner = frame is WrapRectangleFrame.HiddenBodyParagraph or WrapRectangleFrame.HiddenCellParagraph;
         bool fixedBody = frame == WrapRectangleFrame.FixedBody;
-        bool cell = frame == WrapRectangleFrame.Cell;
+        bool cell = frame is WrapRectangleFrame.Cell or WrapRectangleFrame.HiddenCellParagraph;
         if (anchor.Parent is not { } drawing || drawing.Name != w + "drawing" ||
             drawing.Parent is not { } run || run.Name != w + "r") return null;
         var owner = DocxSourceXml.FindInlineSourceOwner(run, token);
@@ -760,6 +772,12 @@ internal sealed partial class DocxReader
                 topAndBottom,
             WrapRectangleFrame.HiddenBodyParagraph => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
                 OoxUnits.ReadCoordinateEmus((string?)vertical?.Element(wp + "posOffset")) == 0 &&
+                IsHiddenRectangleCarrier(),
+            WrapRectangleFrame.HiddenCellParagraph => anchor.Element(wp + "wrapNone") is not null &&
+                IsOffset(horizontal, "column") && IsOffset(vertical, "paragraph") &&
+                OoxUnits.ReadCoordinateEmus(vertical!.Element(wp + "posOffset")!.Value) == 0 &&
+                OoxBoolean.IsTrue((string?)anchor.Attribute("layoutInCell")) && IsDirectBodyCell() &&
+                ReadOnOff(owner.Parent?.Parent?.Element(w + "trPr")?.Element(w + "tblHeader")) != true &&
                 IsHiddenRectangleCarrier(),
             WrapRectangleFrame.Cell => square && IsOffset(horizontal, "column") && IsOffset(vertical, "paragraph") &&
                 OoxUnits.ReadCoordinateEmus(horizontal!.Element(wp + "posOffset")!.Value) == 0 &&
@@ -819,9 +837,11 @@ internal sealed partial class DocxReader
 
         // Markup compatibility has already selected and projected the active
         // run payload. Admit only the opening drawing in a direct body cell.
+        bool IsDirectBodyCell() => owner!.Parent?.Parent?.Parent?.Parent?.Name == w + "body";
+
         bool IsDirectOpeningCellRectangle() =>
-            owner!.Parent?.Parent?.Parent?.Parent?.Name == w + "body" &&
-            owner.Parent.Elements().Where(child => child.Name != w + "tcPr").Take(2).ToArray() is [var paragraph] &&
+            IsDirectBodyCell() &&
+            owner!.Parent!.Elements().Where(child => child.Name != w + "tcPr").Take(2).ToArray() is [var paragraph] &&
             ReferenceEquals(paragraph, owner) && owner.Descendants(wp + "anchor").Take(2).Count() == 1 &&
             IsOpeningOwnerRun() &&
             run.Elements().Where(child => child.Name != w + "rPr").Take(2).ToArray() is [var payload] &&

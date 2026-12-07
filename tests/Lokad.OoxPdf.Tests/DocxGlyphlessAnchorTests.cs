@@ -2424,6 +2424,66 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxHiddenCellRectanglesFollowTheirVisibleLinesAcrossRowFragments()
+    {
+        const string fillSuffix = " 100 24 re f";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        string shape = OwnerRectangle(24, false, "<wp:wrapNone/>", width: 100, horizontalReference: "column")
+            .Replace("<wp:anchor ", "<wp:anchor layoutInCell=\"1\" ", StringComparison.Ordinal)
+            .Replace("""relativeFrom="column"><wp:posOffset>0""",
+                """relativeFrom="column"><wp:posOffset>3048000""", StringComparison.Ordinal);
+        foreach (var (mode, geometry) in Views())
+        {
+            var (hidden, diagnostics) = Render("<w:vanish/>");
+            var (ordinary, _) = Render(null);
+            var (visible, rejected) = Render("""<w:vanish w:val="0"/>""");
+            TestAssert.Equal(2, hidden.Length);
+            TestAssert.Equal(2, ordinary.Length);
+            TestAssert.True(diagnostics.All(d => d.Id != "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
+                "Both admitted cell owners paint their rectangles.");
+            TestAssert.True(rejected.Any(d => d.Id == "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
+                "An explicit visible paragraph mark keeps the ordinary fallback.");
+
+            var fills = DocxNoteClippingTests.ReadPhysicalPaintFrames(hidden[0], includeVisibleFills: true)
+                .Where(frame => frame.Block.EndsWith(fillSuffix, StringComparison.Ordinal)).ToArray();
+            TestAssert.True(fills.Length == 2 && fills[0].Block == "276 372 100 24 re f" &&
+                fills[1].Block == "276 24 100 24 re f" && fills[1].Clip.Y <= 24d,
+                "The second no-wrap rectangle paints below its own row fragment, on the same sheet.");
+            TestAssert.True(!hidden[1].Content.Contains(fillSuffix, StringComparison.Ordinal) &&
+                visible.All(page => !page.Content.Contains(fillSuffix, StringComparison.Ordinal)),
+                "Neither the continuation fragment nor the unqualified visible-mark case repeats the rectangle.");
+
+            PortableRenderingTests.ReadPaintedSourceLabels(hidden[0], Enumerable.Range(1, 59).Select(Label).ToArray());
+            PortableRenderingTests.ReadPaintedSourceLabels(hidden[1], Enumerable.Range(60, 5).Select(Label).ToArray());
+            foreach (string text in new[] { Label(29), Label(30), Label(59), Label(60), "After row" })
+                TestAssert.Equal(FindLabel(ordinary, text), FindLabel(hidden, text));
+            TestAssert.Equal(2, FindLabel(visible, Label(59)).Page);
+            TestAssert.True(Math.Abs(FindLabel(hidden, Label(30)).Y - FindLabel(visible, Label(30)).Y - 12d) < .001d &&
+                FindLabel(hidden, "After row").Y > FindLabel(visible, "After row").Y,
+                "The explicitly visible mark still consumes its line and lowers following flow.");
+
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(string? mark)
+            {
+                string carrier = mark is null ? string.Empty
+                    : $"<w:p><w:pPr>{RectangleOwnerSpacing(12)}<w:rPr>{mark}</w:rPr></w:pPr>{shape}</w:p>";
+                string contents = string.Concat(Enumerable.Range(1, 64).Select(n =>
+                    (n is 30 or 59 ? carrier : string.Empty) + Paragraph(Label(n), RectangleOwnerSpacing(12))));
+                string table = $"""
+                    <w:tbl><w:tblPr><w:tblW w:w="10000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+                      <w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+                    </w:tblPr><w:tblGrid><w:gridCol w:w="10000"/></w:tblGrid>
+                    <w:tr><w:tc><w:tcPr><w:tcW w:w="10000" w:type="dxa"/></w:tcPr>{contents}</w:tc></w:tr></w:tbl>
+                    """;
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var pages = RenderFrameBody(Paragraph("Before row", RectangleOwnerSpacing(12)) + table +
+                    Paragraph("After row", RectangleOwnerSpacing(12)), 15840, resolver, mode, geometry, diagnosticSink: diagnostics.Add);
+                return (pages, diagnostics);
+            }
+        }
+
+        static string Label(int number) => $"Line {number:00}";
+    }
+
     public static void DocxSideBodyRectangleMovesItsOwnerAndPreservesFollowingWrap()
     {
         const string square = """<wp:wrapSquare wrapText="bothSides"/>""";
