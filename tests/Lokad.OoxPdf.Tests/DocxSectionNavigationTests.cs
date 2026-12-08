@@ -1238,6 +1238,7 @@ internal static class DocxSectionNavigationTests
     public static void DocxStaticSectionTotalKeepsItsSlotBetweenPageFields()
     {
         foreach (var mode in Modes)
+        foreach (bool twoColumns in new[] { false, true })
         foreach (var (instruction, expected) in new[]
         {
             ("SECTIONPAGES \\* Arabic \\* MERGEFORMAT", 2),
@@ -1250,6 +1251,8 @@ internal static class DocxSectionNavigationTests
             incoming.Elements(W + "footerReference").Remove();
             incoming.Elements(W + "titlePg").Remove();
             incoming.Elements(W + "pgNumType").Remove();
+            incoming.Elements(W + "cols").Remove();
+            if (twoColumns) incoming.Add(new XElement(W + "cols", new XAttribute(W + "num", 2)));
             incoming.AddFirst(new XElement(W + "footerReference", new XAttribute(W + "type", "default"),
                 new XAttribute(R + "id", "combined-section-total")));
             incoming.AddBeforeSelf(new XElement(W + "p", new XElement(W + "pPr", new XElement(W + "pageBreakBefore")),

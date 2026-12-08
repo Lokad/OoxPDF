@@ -214,7 +214,7 @@ internal sealed partial class DocxLayoutEngine
             var page = pages[index];
             int physical = index + 1;
             int first = page.SectionFirstPageNumber;
-            if (page.IsSectionParityFiller || page.PlacedRelatedStories.Count != 0 || page.ColumnFrames.Count != 1 ||
+            if (page.IsSectionParityFiller || page.PlacedRelatedStories.Count != 0 ||
                 first <= 0 || first > physical)
                 return [];
 
