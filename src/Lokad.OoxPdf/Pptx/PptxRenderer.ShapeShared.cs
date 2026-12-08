@@ -65,13 +65,13 @@ internal sealed partial class PptxRenderer
             XElement? parentTransform = parentProperties?.Element(transformName);
             XElement? offset = parentTransform?.Element(childOffsetName);
             XElement? extent = parentTransform?.Element(childExtentName);
-            // Uniform scale and a half-turn both preserve the leaf-axis bands
-            // within a plain wrapper that occupies the parent's child frame.
+            // A plain uniform wrapper that covers the parent's child frame
+            // keeps the leaf-axis bands. Its children can use their own origin.
             if (transform is null || properties is null || properties.Elements().Any(child => child != transform) ||
                 properties.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
                 OoxXml.ReadBool(transform, "flipH") || OoxXml.ReadBool(transform, "flipV") ||
                 !SameCoordinates(transform.Element(DrawingNamespace + "off"), offset, "x", "y") ||
-                !SameCoordinates(transform.Element(childOffsetName), offset, "x", "y") ||
+                ReadCoordinatePair(transform.Element(childOffsetName), "x", "y") is null ||
                 !SameCoordinates(transform.Element(DrawingNamespace + "ext"), extent, "cx", "cy") ||
                 !HasUniformScale(extent, transform.Element(childExtentName)) ||
                 PptxSceneBuilder.ReadTransformRotationDegrees(transform) is not (0d or 180d or -180d))
@@ -87,13 +87,14 @@ internal sealed partial class PptxRenderer
             OoxXml.ParseOptionalLong(childExtents, "cx", 0) > 0 &&
             OoxXml.ParseOptionalLong(childExtents, "cy", 0) > 0;
 
-        static bool SameCoordinates(XElement? first, XElement? second, string x, string y)
+        static bool SameCoordinates(XElement? first, XElement? second, string x, string y) =>
+            ReadCoordinatePair(first, x, y) is { } coordinates && coordinates == ReadCoordinatePair(second, x, y);
+
+        static (long X, long Y)? ReadCoordinatePair(XElement? element, string x, string y)
         {
-            long left = OoxXml.ReadOptionalLong(first, x, long.MinValue);
-            long top = OoxXml.ReadOptionalLong(first, y, long.MinValue);
-            return left != long.MinValue && top != long.MinValue &&
-                left == OoxXml.ReadOptionalLong(second, x, long.MinValue) &&
-                top == OoxXml.ReadOptionalLong(second, y, long.MinValue);
+            long left = OoxXml.ReadOptionalLong(element, x, long.MinValue);
+            long top = OoxXml.ReadOptionalLong(element, y, long.MinValue);
+            return left != long.MinValue && top != long.MinValue ? (left, top) : null;
         }
 
         static bool HasUniformScale(XElement? extent, XElement? childExtent)

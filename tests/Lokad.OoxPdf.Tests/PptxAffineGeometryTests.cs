@@ -75,6 +75,16 @@ internal static class PptxAffineGeometryTests
                 TestAssert.Equal(direct.Annotations.Single(), nested.Annotations.Single());
             }
 
+            const int childX = -48, childY = 20;
+            string rebasedLeaf = AffineLinkRectangle(90, false, 90 + childX, 85 + childY, 120, 30);
+            string rebasedSibling = AffineLinkRectangle(0, false, 140 + childX, 220 + childY, 120, 30,
+                id: 4, color: "00FF00", linked: false);
+            string rebased = ScaleAffineLinkChildren(rebasedLeaf + rebasedSibling, id: 5, offsetX: 0, offsetY: 0,
+                outputWidth: 240, childX: childX, childY: childY);
+            PdfPage nestedRebased = RenderLinkPage(ScaleAffineLinkChildren(rebased, angle: turn));
+            TestAssert.Equal(direct.Content, nestedRebased.Content);
+            TestAssert.Equal(direct.Annotations.Single(), nestedRebased.Annotations.Single());
+
             // A uniform inner 2x and halved outer scales reproduce the direct mapping.
             PdfPage factored = RenderLinkPage(ScaleAffineLinkChildren(zoomed,
                 inputWidth: 480, inputHeight: 600, angle: turn));
@@ -119,6 +129,17 @@ internal static class PptxAffineGeometryTests
                 TestAssert.Equal(direct.Content, nested.Content);
                 TestAssert.Equal(direct.Annotations.Single(), nested.Annotations.Single());
             }
+
+            const int childX = 12, childY = -17;
+            string rebasedLeaf = AffineLinkRectangle(270, false, frameWidth - 90 - 120 + childX,
+                frameHeight - 85 - 30 + childY, 120, 30);
+            string rebasedSibling = AffineLinkRectangle(180, false, frameWidth - 60 - 80 + childX,
+                frameHeight - 220 - 30 + childY, 80, 30, id: 4, color: "00FF00", linked: false);
+            string rebased = ScaleAffineLinkChildren(rebasedLeaf + rebasedSibling, id: 5, offsetX: 0, offsetY: 0,
+                outputWidth: frameWidth, angle: 180, childX: childX, childY: childY);
+            PdfPage nestedRebased = RenderLinkPage(ScaleAffineLinkChildren(rebased, angle: outerTurn));
+            TestAssert.Equal(direct.Content, nestedRebased.Content);
+            TestAssert.Equal(direct.Annotations.Single(), nestedRebased.Annotations.Single());
         }
 
         // A quarter-turn of the same inner frame retains the legacy mapped
@@ -293,10 +314,10 @@ internal static class PptxAffineGeometryTests
 
     private static string ScaleAffineLinkChildren(string children, int id = 3, int inputWidth = 240,
         int offsetX = 36, int offsetY = 54, int outputWidth = 480, int angle = 0,
-        int inputHeight = 300, int outputHeight = 300) => $$"""
+        int inputHeight = 300, int outputHeight = 300, int childX = 0, int childY = 0) => $$"""
         <p:grpSp><p:nvGrpSpPr><p:cNvPr id="{{id}}" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm rot="{{angle * 60000}}">
         <a:off x="{{offsetX * 12700}}" y="{{offsetY * 12700}}"/><a:ext cx="{{outputWidth * 12700}}" cy="{{outputHeight * 12700}}"/>
-        <a:chOff x="0" y="0"/><a:chExt cx="{{inputWidth * 12700}}" cy="{{inputHeight * 12700}}"/>
+        <a:chOff x="{{childX * 12700}}" y="{{childY * 12700}}"/><a:chExt cx="{{inputWidth * 12700}}" cy="{{inputHeight * 12700}}"/>
         </a:xfrm></p:grpSpPr>{{children}}</p:grpSp>
         """;
 

@@ -243,7 +243,8 @@ or sits alone on the line after a terminal soft break.
 Within one nonuniform group, supported text-free vector shapes and their links
 use the turned scale axes for local angles in [45°, 135°) and [225°, 315°).
 Uniform wrappers with zero or half-turn rotation preserve this placement
-when they share the parent's child frame.
+when their outer frame matches the parent's child frame. The wrapper can
+use a different origin for its children.
 Other inner rotations combined with nonuniform group scaling are approximate,
 including an inner quarter-turn. Shape paint and hyperlink regions can shift
 or shrink. Shape paint can clip at the slide edge.
