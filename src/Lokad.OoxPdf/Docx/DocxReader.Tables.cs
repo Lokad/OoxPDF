@@ -48,8 +48,7 @@ internal sealed partial class DocxReader
         DocxTextAlignment alignment = ReadAlignment(ReadAlignmentValue(tableProperties)) ??
             tableStyle.Table.Alignment ?? DocxTextAlignment.Left;
         bool visualRightToLeft = (ReadTableVisualDirection(tableProperties) ?? tableStyle.Table.VisualRightToLeft) == true;
-        // The flow still owns one left-to-right grid for the complete table.
-        // Joined fragments and bidiVisual tables retain their established placement.
+        // Keep the existing fallback alignment for joined and bidiVisual tables.
         if (alignment is not (DocxTextAlignment.Center or DocxTextAlignment.Right) || fragments is { Count: > 1 } || visualRightToLeft)
             alignment = DocxTextAlignment.Left;
         bool isCustomStyle = resolvedStyle is { HasCompleteInheritance: true, UsesTableNormal: false };
@@ -95,6 +94,11 @@ internal sealed partial class DocxReader
             break;
         }
         bool hasAuthoredIndent = tableIndent is not null || tableStyle.Table.IndentValue is not null;
+        var alignmentName = WordprocessingNamespace + "jc";
+        bool hasMirrorableTableProperties = visualRightToLeft && !hasJoinedFragments && !hasAuthoredIndent &&
+            tableProperties?.Element(alignmentName) is null && tableStyle.Table.Alignment is null &&
+            tableStyle.ConditionalRegions.Count == 0 && !HasLateralTableBorders(tableStyle.Cell.Borders) &&
+            HasUniformLateralTableBorders(tableStyle.TableBorders);
         bool anchorsStyleGrid = isCustomStyle && !hasAuthoredIndent;
         double? resolvedTableIndentPoints = tableIndent is not null
             ? ReadDxaWidth(tableIndent, allowNegativeMeasure: true) : tableStyle.Table.IndentPoints;
@@ -146,6 +150,7 @@ internal sealed partial class DocxReader
             var leadingBookmarks = part.LeadingBookmarks;
             DocxTableCellMargins partMargins = ReadDefaultCellMargins(part.Properties);
             IReadOnlyList<DocxTableCellBorder> partBorders = ReadTableBorders(part.Properties, styles.RunThemeColors);
+            hasMirrorableTableProperties = hasMirrorableTableProperties && HasUniformLateralTableBorders(partBorders);
             if (!hasJoinedFragments &&
                 ReadTableCellSpacingPoints(tableCellSpacing) is > 0d &&
                 DocxTableBorderGeometry.Find(partBorders, "top") is { Value: "single" } top &&
@@ -164,6 +169,9 @@ internal sealed partial class DocxReader
                 DocxTableLook rowLook = ReadRowTableLook(row, part.Properties);
                 IReadOnlyList<DocxTableCellBorder> rowTableBorders = ReadTableBorders(rowExceptions, styles.RunThemeColors);
                 XElement? rowProperties = row.Element(WordprocessingNamespace + "trPr");
+                hasMirrorableTableProperties = hasMirrorableTableProperties &&
+                    rowProperties?.Element(alignmentName) is null && rowExceptions?.Element(alignmentName) is null &&
+                    !HasLateralTableBorders(rowTableBorders);
                 if (alignment is DocxTextAlignment.Center or DocxTextAlignment.Right &&
                     ReadAlignment(ReadAlignmentValue(rowProperties) ?? ReadAlignmentValue(rowExceptions)) is { } rowAlignment &&
                     rowAlignment != alignment)
@@ -334,6 +342,9 @@ internal sealed partial class DocxReader
                         out var pageOpeningTopBorder,
                         out var pageClosingBottomBorder);
                     var (margins, gridAnchorMargins) = ResolveCellMargins(cellProperties);
+                    hasMirrorableTableProperties = hasMirrorableTableProperties &&
+                        !HasLateralTableBorders(directBorders) && margins.LeftPoints == margins.RightPoints &&
+                        gridAnchorMargins?.LeftPoints == gridAnchorMargins?.RightPoints;
                     int gridSpan = gridMappings is null ? sourceSpan : Math.Max(1,
                         gridMappings[sourceIndex][nextSourceColumn] - gridMappings[sourceIndex][sourceColumn]);
                     string? mergeValue = (string?)verticalMerge?.Attribute(WordprocessingNamespace + "val");
@@ -537,6 +548,7 @@ internal sealed partial class DocxReader
             Revisions = tableRevisions,
             Alignment = alignment,
             VisualRightToLeft = visualRightToLeft,
+            HasMirrorableTableProperties = hasMirrorableTableProperties,
             UniformOuterBorder = uniformOuterBorder,
             HasFloatingPosition = HasTablePosition(tableProperties),
             IsRaisedTextRelativeFloat = !hasJoinedFragments && tableRevisions.Count == 0 &&
@@ -1066,6 +1078,21 @@ internal sealed partial class DocxReader
         XElement? tableProperties, IReadOnlyDictionary<string, string>? themeColors)
     {
         return ReadBorderElements(tableProperties?.Element(WordprocessingNamespace + "tblBorders"), themeColors);
+    }
+
+    private static bool HasLateralTableBorders(IReadOnlyList<DocxTableCellBorder> borders) => borders.Any(border =>
+        border.Edge is "left" or "right" or "start" or "end" or "insideV");
+
+    private static bool HasUniformLateralTableBorders(IReadOnlyList<DocxTableCellBorder> borders)
+    {
+        // The existing left/right border projection is sufficient when the two
+        // exterior strokes and every seam have the same appearance.
+        if (!HasLateralTableBorders(borders)) return true;
+        if (borders.Any(border => border.Edge is "start" or "end")) return false;
+        return DocxTableBorderGeometry.Find(borders, "left") is { Value: "single" } left &&
+            DocxTableBorderGeometry.ResolveVisibleWidth(left) > 0d &&
+            left.HasSameStroke(DocxTableBorderGeometry.Find(borders, "right")) &&
+            left.HasSameStroke(DocxTableBorderGeometry.Find(borders, "insideV"));
     }
 
     private static DocxTableLook ReadTableLook(XElement? tableProperties)

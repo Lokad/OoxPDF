@@ -513,6 +513,7 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<double> ResolvedColumnWidths)
     {
         public bool FitsNestedPictures { get; init; }
+        public bool PlacesCellsRightToLeft { get; init; }
     }
 
     public DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode markupGeometryMode, double wordCompatiblePrintScale = WordCompatibleAllMarkupParagraphSpacingScale, IReadOnlyDictionary<string, string>? commentMarkerLabels = null, bool useCompleteFootnoteReserve = false, OoxPdfDocxMarkupGeometryMode? requestedGeometryMode = null, int? knownPageCount = null)
@@ -3270,6 +3271,7 @@ internal sealed partial class DocxLayoutEngine
                         headerSourcePages: headerSourcePages, cellWrapClearances: cellWrapClearances,
                         physicalPageWidth: page.Width, fitLaterColumnToPaper: activeColumnIndex > 0,
                         physicalBodyHeight: page.ColumnFrames.Count > 1 ? page.Height - page.MarginTop - page.MarginBottom : null,
+                        isBodyTable: true,
                         separateBodyRows: !hasTableWrap && noteAdmission is null &&
                             inFlightNotes.Count == 0 && !HasStaticSectionContent(page.PageSettings));
                     // Reuse a complete table admission while placing rows in

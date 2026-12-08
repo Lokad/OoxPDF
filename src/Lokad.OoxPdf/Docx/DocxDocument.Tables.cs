@@ -32,6 +32,7 @@ internal sealed record DocxTable(
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];
     public DocxTextAlignment Alignment { get; init; }
     internal bool VisualRightToLeft { get; init; }
+    internal bool HasMirrorableTableProperties { get; init; }
     public string? ContextualRowMarkStyleId { get; init; }
     public bool HasFloatingPosition { get; init; }
     public bool AllowsCenteredFooterTopBorder { get; init; }

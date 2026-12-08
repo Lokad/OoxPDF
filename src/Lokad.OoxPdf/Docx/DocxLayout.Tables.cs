@@ -2020,17 +2020,17 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances = null,
         double? physicalPageWidth = null, bool fitLaterColumnToPaper = false, double? physicalBodyHeight = null,
         bool isNestedInCell = false, bool fitStandalonePictures = false, bool separateNestedBorders = false,
-        bool separateBodyRows = false)
+        bool separateBodyRows = false, bool isBodyTable = false)
     {
         DocxResolvedTableGrid ordinaryGrid = ResolveTableGrid(table, x, availableWidth, paragraphSpacingScale,
             textMeasurer, defaultTabStopPoints, pageNumber, pageCount, commentMarkerLabels, mathEquations,
             cancellationToken, anchorAuthoredCellText, headerSourcePages, physicalPageWidth, fitLaterColumnToPaper,
-            isNestedInCell, fitStandalonePictures);
+            isNestedInCell, fitStandalonePictures, isBodyTable);
         DocxSeparatedTableBorder? separatedBorder = null;
         DocxResolvedTableGrid grid = ordinaryGrid;
         bool separateBorders = isNestedInCell ? separateNestedBorders :
             adjustAlignedMinimumMargins && allowAutomaticMinimumGridPlacement && (table.Rows.Count == 1 || separateBodyRows);
-        if (separateBorders && paragraphSpacingScale == 1d &&
+        if (separateBorders && !ordinaryGrid.PlacesCellsRightToLeft && paragraphSpacingScale == 1d &&
             ResolveSeparatedTableGrid(table, ordinaryGrid, x, availableWidth, isNestedInCell, cancellationToken, out var border) is { } separatedGrid)
         {
             separatedBorder = border;
@@ -2059,7 +2059,7 @@ internal sealed partial class DocxLayoutEngine
             table.Revisions) { PageCount = pageCount, PageContentHeight = pageContentHeight, MathEquations = mathEquations, CancellationToken = cancellationToken,
                 SourceMeasurements = sourceMeasurements, CellWrapClearances = cellWrapClearances,
                 ParentCellContentWidth = parentCellContentWidth, FitsNestedPictures = grid.FitsNestedPictures,
-                SeparatedBorder = separatedBorder };
+                SeparatedBorder = separatedBorder, PlacesCellsRightToLeft = grid.PlacesCellsRightToLeft };
         var rowHeights = new double[table.Rows.Count];
         var rowBottomMargins = new double[table.Rows.Count];
         var boundaryMinimumRowHeights = new double[table.Rows.Count];
@@ -2359,7 +2359,7 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
         CancellationToken cancellationToken, bool anchorAuthoredCellText,
         IReadOnlyList<DocxPageNumber?>? headerSourcePages, double? physicalPageWidth, bool fitLaterColumnToPaper,
-        bool isNestedInCell, bool fitStandalonePictures)
+        bool isNestedInCell, bool fitStandalonePictures, bool isBodyTable)
     {
         // W6-a1: fixed table geometry joins scaled space (fixed lengths times the layout
         // scale) so the uniform shift-composition maps frames like body text. Percent and
@@ -2465,7 +2465,16 @@ internal sealed partial class DocxLayoutEngine
         if (fitStandalonePictures && TryMeasureNestedPercentagePictures(table, fixedScale, cancellationToken) is { } pictureWidth)
             targetTableWidth = Math.Max(targetTableWidth, Math.Min(pictureWidth, tableAvailableWidth));
         bool fitsNestedPictures = false;
+        bool canMirrorAutoFit = isBodyTable && table.HasMirrorableTableProperties;
+        bool mirrorAutoFit = false;
         IReadOnlyList<double> effectiveColumns = GetEffectiveTableColumnWidths(targetTableWidth);
+        if (mirrorAutoFit)
+        {
+            double leadingInset = gridX - tableX;
+            double left = x + availableWidth - leadingInset - targetTableWidth;
+            return new DocxResolvedTableGrid(left, targetTableWidth, effectiveColumns, 1d, effectiveColumns)
+                { PlacesCellsRightToLeft = true };
+        }
         // AutoFit can replace the preferred width while resolving the tracks.
         // Alignment places the resulting grid in the owning container.
         gridX = table.Alignment switch
@@ -2713,8 +2722,9 @@ internal sealed partial class DocxLayoutEngine
             return table.Rows.Count > 0;
         }
 
-        double[]? ResolveAutoFitWidthsFromCells(int columnCount)
+        double[]? ResolveAutoFitWidthsFromCells(int columnCount, out bool compress)
         {
+            compress = false;
             if (table is not { LayoutValue: null or "autofit", HasExplicitGrid: true, HasFloatingPosition: false,
                     EffectivePreferredWidth: (DocxTableWidthKind.Auto, not > 0d) } ||
                 !string.Equals(table.PreferredWidthType, "auto", StringComparison.OrdinalIgnoreCase))
@@ -2750,7 +2760,7 @@ internal sealed partial class DocxLayoutEngine
                     }
                     else
                     {
-                        if (table.VisualRightToLeft) return null;
+                        if (table.VisualRightToLeft && !canMirrorAutoFit) return null;
                         hasPartialSpans |= cell.GridSpan < columnCount;
                         spansByEnd ??= new Dictionary<int, (double Preferred, double Minimum)>?[columnCount + 1];
                         var spans = spansByEnd[end] ??= new Dictionary<int, (double Preferred, double Minimum)>();
@@ -2771,7 +2781,7 @@ internal sealed partial class DocxLayoutEngine
             for (int column = 0; column < skippedColumns; column++)
                 if (widths[column] <= 0d) widths[column] = gridPoints[column];
 
-            bool compress = widths.Sum() > tableAvailableWidth;
+            compress = widths.Sum() > tableAvailableWidth;
             if (compress && hasPartialSpans) return null;
             double[]? floors = compress ? new double[columnCount] : null;
 
@@ -2874,9 +2884,10 @@ internal sealed partial class DocxLayoutEngine
             if (UsesSavedOverwideAutoFitGrid(columnCount, preferredTableWidth))
                 return gridPoints;
 
-            if (ResolveAutoFitWidthsFromCells(columnCount) is { } authoredWidths)
+            if (ResolveAutoFitWidthsFromCells(columnCount, out bool compress) is { } authoredWidths)
             {
                 targetTableWidth = authoredWidths.Sum();
+                mirrorAutoFit = canMirrorAutoFit && !compress;
                 return authoredWidths;
             }
 
@@ -4196,7 +4207,9 @@ internal sealed partial class DocxLayoutEngine
         double rowTopPadding = ResolveTableRowTopPadding(row, paragraphSpacingScale);
         double fullRowHeight = fullSourceRowHeight ?? rowHeights[rowIndex];
         double fragmentOffsetFromRowTop = logicalRowTopY - cursorY;
-        double cellX = tableContext.TableX + effectiveColumns.Take(row.GridBefore).Sum() * scale;
+        bool placeFromRight = tableContext.PlacesCellsRightToLeft;
+        double cellX = placeFromRight ? tableContext.TableX + tableContext.ResolvedTableWidth
+            : tableContext.TableX + effectiveColumns.Take(row.GridBefore).Sum() * scale;
         double cellSpacing = (table.ResolveCellSpacing(row) ?? 0d) * paragraphSpacingScale;
         double cellY = cursorY - rowHeight;
         double topInset = 0d, bottomInset = 0d;
@@ -4212,6 +4225,7 @@ internal sealed partial class DocxLayoutEngine
         for (int columnIndex = 0; columnIndex < row.Cells.Count; columnIndex++)
         {
             double cellWidth = cellWidths[columnIndex];
+            if (placeFromRight) cellX -= cellWidth;
             DocxTableCell cell = row.Cells[columnIndex];
             DocxCellSourceWindow? sourceWindow = cellSources?[columnIndex];
             double fullCellY = (sourceWindow is { } source ? cursorY + source.Offset : logicalRowTopY) - fullRowHeight + bottomInset;
@@ -4451,7 +4465,7 @@ internal sealed partial class DocxLayoutEngine
                 WrapSourceTopOffset = appliedWrap?.FromFragmentedRow == true
                     ? contentY + contentHeight - cursorY + fragmentBaselineCorrection : 0d
             });
-            cellX += cellWidth + cellSpacing;
+            if (!placeFromRight) cellX += cellWidth + cellSpacing;
             gridColumnIndex += Math.Max(1, cell.GridSpan);
         }
 

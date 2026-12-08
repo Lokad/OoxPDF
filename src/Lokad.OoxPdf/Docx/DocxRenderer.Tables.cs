@@ -258,7 +258,7 @@ internal sealed partial class DocxRenderer
             geometryRow.Cells.Count != 0 &&
             (HasVisibleBorder(geometryRow) || previousRow is not null && HasVisibleBorder(previousRow) ||
              geometryNextRow is not null && HasVisibleBorder(geometryNextRow));
-        double borderOriginX = scaleBorders ? geometryRow.Cells[0].X : 0d;
+        double borderOriginX = scaleBorders ? geometryRow.CellFromLeft(0).X : 0d;
         double borderOriginY = scaleBorders ? geometryRow.Y : 0d;
         DocxTableRowLayout borderRow = scaleBorders ? ProjectBorderGeometry(geometryRow) : geometryRow;
         DocxTableRowLayout? borderNextRow = scaleBorders && geometryNextRow is not null ? ProjectBorderGeometry(geometryNextRow) : geometryNextRow;
@@ -551,6 +551,8 @@ internal sealed partial class DocxRenderer
         {
             return;
         }
+        if (row.Table.PlacesCellsRightToLeft)
+            (firstCell, lastCell) = (lastCell, firstCell);
 
         DocxTableCellBorder? firstHorizontal = DocxTableBorderGeometry.Find(firstCell.VisualCell.Borders, edge);
         DocxTableCellBorder? lastHorizontal = DocxTableBorderGeometry.Find(lastCell.VisualCell.Borders, edge);
@@ -671,7 +673,7 @@ internal sealed partial class DocxRenderer
         for (int cellIndex = 0; cellIndex < row.Cells.Count; cellIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            DocxTableCellLayout cellLayout = row.Cells[cellIndex];
+            DocxTableCellLayout cellLayout = row.CellFromLeft(cellIndex);
             if (cellLayout.VisualOwnership == DocxTableCellVisualOwnership.MissingVerticalMergeOwner)
             {
                 continue;
@@ -691,7 +693,7 @@ internal sealed partial class DocxRenderer
                 continue;
             }
 
-            DocxTableCellLayout nextCell = row.Cells[cellIndex + 1];
+            DocxTableCellLayout nextCell = row.CellFromLeft(cellIndex + 1);
             DocxTableCell nextVisualCell = nextCell.VisualCell;
             DocxTableCellBorder? nextLeft = DocxTableBorderGeometry.Find(nextVisualCell.Borders, "left") ?? DocxTableBorderGeometry.Find(nextVisualCell.Borders, "start");
             if (!DocxTableBorderGeometry.IsSuppressed(right) && !DocxTableBorderGeometry.IsSuppressed(nextLeft))

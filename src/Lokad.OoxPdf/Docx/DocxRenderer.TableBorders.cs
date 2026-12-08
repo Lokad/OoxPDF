@@ -77,7 +77,7 @@ internal sealed partial class DocxRenderer
         for (int cellIndex = 0; cellIndex < row.Cells.Count; cellIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            DocxTableCellLayout cellLayout = row.Cells[cellIndex];
+            DocxTableCellLayout cellLayout = row.CellFromLeft(cellIndex);
             bool paintsCell = ShouldRenderTableCellVisualFragment(cellLayout);
             if (!paintsCell && cellLayout.VerticalMergeOwner?.CoveredBottom is null)
             {
@@ -105,7 +105,7 @@ internal sealed partial class DocxRenderer
                 continue;
             }
 
-            DocxTableCellLayout nextCell = row.Cells[cellIndex + 1];
+            DocxTableCellLayout nextCell = row.CellFromLeft(cellIndex + 1);
             // A shared edge belongs to both cells. A covered continuation
             // may meet a different neighbor even though it has no own paint.
             // Same-row restarts already painted their common span together.

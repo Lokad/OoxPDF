@@ -384,6 +384,9 @@ internal sealed record DocxTableRowLayout(
     public bool IsRepeatedHeader { get; init; }
     public IReadOnlyList<DocxFootnoteHeadReservation> FootnoteReservations { get; init; } = [];
     public IReadOnlyList<DocxBookmarkAnchor>? BookmarkAnchors { get; init; }
+
+    public DocxTableCellLayout CellFromLeft(int index) =>
+        Cells[Table.PlacesCellsRightToLeft ? Cells.Count - 1 - index : index];
 }
 
 // Cell content measurements are retained from the existing row-height pass;
@@ -423,6 +426,7 @@ internal sealed record DocxTableLayoutContext(
     public double PageContentHeight { get; init; }
     public double? ParentCellContentWidth { get; init; }
     public bool FitsNestedPictures { get; init; }
+    public bool PlacesCellsRightToLeft { get; init; }
     public IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? MathEquations { get; init; }
     public CancellationToken CancellationToken { get; init; }
     public IReadOnlyList<DocxTableRowMeasurement> SourceMeasurements { get; init; } = [];

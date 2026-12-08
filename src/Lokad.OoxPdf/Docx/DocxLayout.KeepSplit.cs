@@ -654,7 +654,7 @@ internal sealed partial class DocxLayoutEngine
                 cancellationToken, pageNumber, pageCount: pageCount, paragraphSpacingScale,
                 adjustAlignedMinimumMargins: true, alignedMinimumAvailableHeight: Math.Max(0d, remainingHeight),
                 allowAutomaticMinimumGridPlacement: allowAutomaticMinimumGridPlacement,
-                mathEquations: mathEquations, physicalPageWidth: physicalPageWidth);
+                mathEquations: mathEquations, physicalPageWidth: physicalPageWidth, isBodyTable: true);
             if (canFlowThroughTable && frame.RowHeights[0] <= remainingHeight &&
                 TryMeasureFullyLinkedExactTable(table, frame.RowHeights, cancellationToken, out double tableHeight))
             {

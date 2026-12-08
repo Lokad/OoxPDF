@@ -7142,6 +7142,7 @@
     "DocxInlineCompositionMixedObjectsSurviveBodyCellHeaderAndFooterPlacement"
   ],
   "docx-natural-table-width": [
+    "=DocxDefaultRightToLeftAutoFitPreservesSourceCellsClipsAndLinks",
     "=DocxAutomaticTableFullWidthRowsPreserveOrdinaryTracks",
     "=DocxAutomaticTableOverlappingSpanWidthsShareTrackBoundaries",
     "=DocxAutomaticTableWithOnlyFullWidthRowsUsesOccupiedWidth",
