@@ -34,6 +34,9 @@ internal static partial class DocxHeaderFooterTests
                 TestAssert.Equal(behind.Content, Render(WrapRule(Rule(behind: true), wrapper), picture).Content);
                 TestAssert.Equal(ahead.Content, Render(WrapRule(Rule(behind: false), wrapper), picture).Content);
             }
+            TestAssert.Equal(ahead.Content, Render(Rule(behind: false, transform: """rot="+21600000" """), picture).Content);
+            TestAssert.Equal(behind.Content, Render(WrapRule(Rule(behind: true, transform: """rot="-21600000" """),
+                "smartTag"), picture).Content);
             TestAssert.True(diagnostics.All(item => item.Id != unsupported), "The supported header rules need no warning.");
             TestAssert.Equal(0, ruleOnly.Images.Count);
             _ = ReadStroke(ruleOnly);

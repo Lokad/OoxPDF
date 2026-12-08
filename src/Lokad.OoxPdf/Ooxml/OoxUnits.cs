@@ -19,6 +19,13 @@ internal static class OoxUnits
         return twips / TwipsPerPoint;
     }
 
+    public static double NormalizeDrawingAngleDegrees(long angle)
+    {
+        const long unitsPerDegree = 60_000L;
+        const long unitsPerTurn = 360L * unitsPerDegree;
+        return (angle % unitsPerTurn) / (double)unitsPerDegree;
+    }
+
     public static long? ReadSectionTwipsMeasure(string? value, bool allowNegativeMeasure = false)
     {
         if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long twips))

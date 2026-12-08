@@ -2450,13 +2450,14 @@ internal static class DocxGlyphlessAnchorTests
                     $"The {wrapper.Name} wrapper must preserve the rectangle and the text on both pages.");
             }
 
-            const string neutral = """ rot="0" flipH="false" flipV="0" """;
-            var omittedDefaults = Render(prefixHeight: 696, rectangleHeight: 30, transformAttributes: "");
-            var explicitDefaults = Render(prefixHeight: 696, rectangleHeight: 30, transformAttributes: neutral);
-            AssertRectangle(explicitDefaults, expectedPage: 2, expectedTop: 756);
-            TestAssert.True(moved.Select(page => page.Content).SequenceEqual(omittedDefaults.Select(page => page.Content)) &&
-                omittedDefaults.Select(page => page.Content).SequenceEqual(explicitDefaults.Select(page => page.Content)),
-                "The identity transform must preserve the rectangle, text positions and page owners.");
+            foreach (string transform in new[] { "", """ rot="0" flipH="false" flipV="0" """,
+                """ rot="+21600000" """, """ rot="-21600000" """ })
+            {
+                var identity = Render(prefixHeight: 696, rectangleHeight: 30, transformAttributes: transform);
+                AssertRectangle(identity, expectedPage: 2, expectedTop: 756);
+                TestAssert.True(moved.Select(page => page.Content).SequenceEqual(identity.Select(page => page.Content)),
+                    "The identity transform must preserve the rectangle, text positions and page owners.");
+            }
             var quarterTurn = Render(prefixHeight: 696, rectangleHeight: 30, transformAttributes: """ rot="5400000" """);
             TestAssert.Equal(ordinary.Single().Content, quarterTurn.Single().Content);
 

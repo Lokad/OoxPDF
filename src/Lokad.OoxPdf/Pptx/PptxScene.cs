@@ -509,12 +509,10 @@ internal sealed partial class PptxSceneBuilder
 
     internal static double ReadTransformRotationDegrees(XElement transform)
     {
-        const long unitsPerDegree = 60_000L;
-        const long unitsPerTurn = 360L * unitsPerDegree;
         long rotation = transform.Attribute("rot") is { } attribute
             ? long.Parse(attribute.Value, CultureInfo.InvariantCulture)
             : 0L;
-        return (rotation % unitsPerTurn) / (double)unitsPerDegree;
+        return OoxUnits.NormalizeDrawingAngleDegrees(rotation);
     }
 
     internal static bool IsAbsentOrGeometryFreeTransform(XElement? transform) =>

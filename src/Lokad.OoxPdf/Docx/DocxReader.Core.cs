@@ -1127,12 +1127,15 @@ internal sealed partial class DocxReader
             attribute.IsNamespaceDeclaration || attribute.Name.Namespace == XNamespace.None &&
             (attribute.Name.LocalName switch
             {
-                "rot" => int.TryParse(OoxXml.TrimXmlToken(attribute.Value), NumberStyles.AllowLeadingSign,
-                    CultureInfo.InvariantCulture, out int angle) && angle == 0,
+                "rot" => IsWholeDrawingTurn(attribute.Value),
                 "flipH" or "flipV" => OoxBoolean.IsXmlFalse(attribute.Value, StringComparison.Ordinal),
                 _ => false
             });
     }
+
+    private static bool IsWholeDrawingTurn(string value) =>
+        int.TryParse(OoxXml.TrimXmlToken(value), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int angle) &&
+        OoxUnits.NormalizeDrawingAngleDegrees(angle) == 0d;
 
     private static (double Left, double Top, double Right, double Bottom)? ReadEffectExtent(XElement? element)
     {
@@ -1218,8 +1221,8 @@ internal sealed partial class DocxReader
             !OoxXml.ParseOptionalBool(transform, "flipH") && !OoxXml.ParseOptionalBool(transform, "flipV");
 
         string? AttributeToken(string name) => OoxXml.TrimXmlToken((string?)bodyProperties.Attribute(name));
-        static bool IsUnrotated(XElement? element) => element?.Attribute("rot") is null ||
-            OoxXml.ReadOptionalDouble(element, "rot", double.NaN) == 0d;
+        static bool IsUnrotated(XElement? element) => element?.Attribute("rot") is not { } rotation ||
+            IsWholeDrawingTurn(rotation.Value) || OoxXml.ReadOptionalDouble(element, "rot", double.NaN) == 0d;
     }
 
     private static (string? WidthEmuValue, string? ColorHex) ReadTextBoxOutline(
