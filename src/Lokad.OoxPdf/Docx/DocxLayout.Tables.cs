@@ -2730,6 +2730,7 @@ internal sealed partial class DocxLayoutEngine
 
             var widths = new double[columnCount];
             double fullSpanPreference = 0d;
+            bool hasOrdinaryRows = false;
             foreach (var row in table.Rows)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -2740,6 +2741,7 @@ internal sealed partial class DocxLayoutEngine
                     continue;
                 }
                 if (!IsRegularAutoFitWidthRow(row, columnCount)) return null;
+                hasOrdinaryRows = true;
 
                 for (int column = 0; column < columnCount; column++)
                 {
@@ -2751,7 +2753,7 @@ internal sealed partial class DocxLayoutEngine
                         widths[column] = Math.Max(widths[column], preferred * fixedScale);
                 }
             }
-            if (widths.Any(width => width <= 0d) || fullSpanPreference > tableAvailableWidth) return null;
+            if (fullSpanPreference > tableAvailableWidth || hasOrdinaryRows && widths.Any(width => width <= 0d)) return null;
             bool compress = widths.Sum() > tableAvailableWidth;
             double[]? floors = compress ? new double[columnCount] : null;
             double fullSpanMinimum = 0d;
@@ -2779,6 +2781,18 @@ internal sealed partial class DocxLayoutEngine
                     if (floors is not null) floors[column] = Math.Max(floors[column], minimum);
                 }
             }
+            if (!hasOrdinaryRows)
+            {
+                double occupiedWidth = Math.Max(fullSpanPreference, fullSpanMinimum);
+                if (occupiedWidth <= 0d || occupiedWidth > tableAvailableWidth || gridPoints.Any(width => width <= 0d))
+                    return null;
+
+                // Every row occupies the complete table. The saved grid only
+                // divides that width into tracks with no separate cell edges.
+                double spanScale = occupiedWidth / gridTableWidth;
+                return gridPoints.Select(width => width * spanScale).ToArray();
+            }
+
             double ordinaryWidth = widths.Sum();
             double tableWidth = Math.Max(ordinaryWidth, fullSpanPreference);
             if (fullSpanMinimum > Math.Min(tableWidth, tableAvailableWidth) + .001d) return null;

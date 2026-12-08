@@ -878,6 +878,74 @@ internal static class DocxTablesLayoutTests
                 new DocxTests.FamilyWidthTextMeasurer(), default).Pages.Single().Items.OfType<DocxTableRowLayout>().ToArray();
     }
 
+    public static void DocxAutomaticTableWithOnlyFullWidthRowsUsesOccupiedWidth()
+    {
+        const double pictureWidth = 120d;
+        const double pictureHeight = 30d;
+        const double padding = .5d;
+        const double tolerance = .001d;
+        var shortLabel = DocxTests.CreateDocxLayoutParagraph("Short row", 10d, 12d);
+        var wideLabel = DocxTests.CreateDocxLayoutParagraph("Wide row", 10d, 12d);
+        var authored = AutomaticTable([50d, 50d], [Span(shortLabel, 80, 2), Span(wideLabel, 300, 2)]);
+        var labelRows = Layout(authored);
+        AssertSpans(labelRows, 300d, [150d, 150d]);
+        TestAssert.Equal("Short row", labelRows[0].Cells.Single().TextLines.Single().Text.TrimEnd());
+        TestAssert.Equal("Wide row", labelRows[1].Cells.Single().TextLines.Single().Text.TrimEnd());
+
+        var picture = new DocxInlineImage(pictureWidth, pictureHeight, "image/png", TestFixtures.CreateTinyStoredRgbPng(), "span.png")
+        { SourceRunIndex = 0 };
+        var pictureParagraph = new DocxParagraph([], [picture], null, DocxTextAlignment.Left, null, 0d, 0d, 1d,
+            null, DocxParagraphSpacing.Empty, DocxParagraphKeepRules.Empty, null)
+        { InlineContent = [new DocxInlinePicture(picture)] };
+        var occupied = AutomaticTable([20d, 30d, 50d], [Span(pictureParagraph, 50, 3)]);
+        var pictureRows = Layout(occupied);
+        AssertSpans(pictureRows, pictureWidth + 2 * padding, [24.2d, 36.3d, 60.5d]);
+        var cell = pictureRows.Single().Cells.Single();
+        var placed = cell.InlineImages.Single();
+        TestAssert.Equal(pictureWidth, placed.Width);
+        TestAssert.Equal(pictureHeight, placed.Height);
+        TestAssert.True(placed.X >= cell.X + cell.ContentPaddingLeft - tolerance &&
+            placed.X + placed.Width <= cell.X + cell.Width - cell.ContentPaddingRight + tolerance,
+            "The whole authored picture fits within the widened span's padded frame.");
+
+        var overwide = AutomaticTable([50d, 50d], [Span(wideLabel, 360, 2)]);
+        var fallback = Layout(overwide with { PreferredWidthType = null, PreferredWidthValue = null });
+        var refusedWidth = Layout(overwide);
+        TestAssert.True(refusedWidth.Single().Table.ResolvedColumnWidths.SequenceEqual(fallback.Single().Table.ResolvedColumnWidths),
+            "A whole span wider than the body retains the previous grid.");
+        TestAssert.Equal("Wide row", refusedWidth.Single().Cells.Single().TextLines.Single().Text.TrimEnd());
+
+        static DocxTable AutomaticTable(double[] savedGrid, DocxTableRow[] rows) => new("autofit", savedGrid, rows)
+        { PreferredWidthType = "auto", PreferredWidthValue = "0" };
+
+        static DocxTableRow Span(DocxParagraph paragraph, int width, int span) => new(
+        [
+            new DocxTableCell([paragraph], null, null, null, null, [],
+                DocxTableCellMargins.Empty with { LeftPoints = padding, RightPoints = padding },
+                PreferredWidthPoints: width, PreferredWidthValue: (width * 20).ToString(CultureInfo.InvariantCulture),
+                PreferredWidthType: "dxa", GridSpan: span, GridSpanValue: span.ToString(CultureInfo.InvariantCulture))
+        ], null);
+
+        static DocxTableRowLayout[] Layout(DocxTable table) => new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(DocxTests.CreateLayoutTestDocument([new DocxTableElement(table)]) with { PageWidthPoints = 360d },
+                new DocxTests.FamilyWidthTextMeasurer(), default).Pages.Single().Items.OfType<DocxTableRowLayout>().ToArray();
+
+        static void AssertSpans(DocxTableRowLayout[] rows, double total, double[] expectedTracks)
+        {
+            TestAssert.True(rows.Length > 0, "The full-width rows are placed.");
+            foreach (var row in rows)
+            {
+                TestAssert.True(Math.Abs(row.Table.ResolvedTableWidth - total) < tolerance &&
+                    Math.Abs(row.Cells.Single().Width - total) < tolerance, "The whole cell spans the resolved table width.");
+                TestAssert.Equal(expectedTracks.Length, row.Table.ResolvedColumnWidths.Count);
+                for (int index = 0; index < expectedTracks.Length; index++)
+                    TestAssert.True(row.Table.ResolvedColumnWidths[index] > 0d &&
+                        Math.Abs(row.Table.ResolvedColumnWidths[index] - expectedTracks[index]) < tolerance,
+                        "Each saved subdivision keeps its share of the resolved table width.");
+            }
+        }
+    }
+
     public static void DocxAutomaticTableCompressionKeepsFixedNestedTableAndWholeWord()
     {
         const string wholeWord = "ABCDEFGHIJKLMN";
