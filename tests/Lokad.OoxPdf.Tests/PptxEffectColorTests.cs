@@ -229,14 +229,16 @@ internal static class PptxEffectColorTests
             TestAssert.True(rgb.SequenceEqual(turnedRgb), "The hatch tile is identical after a full turn.");
         }
         foreach (var group in new[] { (0, 0, 0), (76200, 127000, 0) })
+        foreach (bool inheritPattern in new[] { false, true })
         {
-            (PdfPage grouped, var groupDiagnostics) = Render("cross", group: group);
+            (PdfPage grouped, var groupDiagnostics) = Render("cross", group: group, inheritPattern: inheritPattern);
             TestAssert.Equal(0, groupDiagnostics.Count);
             TestAssert.Equal(page.Content, grouped.Content);
             PdfTilingPattern groupedTile = grouped.Patterns.Single().Pattern;
             TestAssert.Equal((tile.XStep, tile.YStep, tile.Matrix), (groupedTile.XStep, groupedTile.YStep, groupedTile.Matrix));
             byte[] groupedRgb = TestFixtures.InflateZlib(groupedTile.Images.Single().Image.Bytes);
-            TestAssert.True(rgb.SequenceEqual(groupedRgb), "Translation-only groups preserve the tile colors and page phase.");
+            TestAssert.True(rgb.SequenceEqual(groupedRgb),
+                "A group with the same physical frame preserves both local and inherited tile colors and page phase.");
         }
 
         var scaledGroup = (0, 0, 254000);
@@ -245,6 +247,11 @@ internal static class PptxEffectColorTests
         TestAssert.Equal(0, scaled.Patterns.Count);
         TestAssert.Equal(scaledUnsupported.Content, scaled.Content);
         TestAssert.Equal("PPTX_UNSUPPORTED_PATTERN_FILL", scaleDiagnostics.Single().Id);
+
+        (PdfPage widerGroup, var widerDiagnostics) =
+            Render("cross", group: scaledGroup, inheritPattern: true, preserveChildScale: true);
+        TestAssert.Equal(0, widerGroup.Patterns.Count);
+        TestAssert.Equal("PPTX_UNSUPPORTED_PATTERN_FILL", widerDiagnostics.Single().Id);
 
         (PdfPage rotated, var rotationDiagnostics) = Render("cross", rotation: 60_000L);
         TestAssert.Equal(0, rotated.Patterns.Count);
@@ -257,11 +264,16 @@ internal static class PptxEffectColorTests
         TestAssert.Equal("PPTX_UNSUPPORTED_PATTERN_FILL", unsupportedDiagnostics.Single().Id);
         TestAssert.True(translucentDiagnostics.Any(item => item.Id == "PPTX_UNSUPPORTED_PATTERN_FILL"),
             "Unsupported pattern alpha keeps its diagnosed fallback.");
+        (PdfPage translucentGroup, var translucentGroupDiagnostics) =
+            Render("cross", """<a:alpha val="50000"/>""", group: (0, 0, 0), inheritPattern: true);
+        TestAssert.Equal(0, translucentGroup.Patterns.Count);
+        TestAssert.Equal(1, translucentGroupDiagnostics.Count(item => item.Id == "PPTX_UNSUPPORTED_PATTERN_FILL"));
         TestAssert.Equal(unsupported.Content[unsupported.Content.IndexOf(diagonalPaint, StringComparison.Ordinal)..],
             page.Content[page.Content.IndexOf(diagonalPaint, StringComparison.Ordinal)..]);
 
         static (PdfPage Page, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(string pattern, string alpha = "",
-            long rotation = 0L, (int X, int Y, int WidthDelta)? group = null)
+            long rotation = 0L, (int X, int Y, int WidthDelta)? group = null,
+            bool inheritPattern = false, bool preserveChildScale = false)
         {
             const string slidePart = "ppt/slides/slide1.xml";
             var parts = new Dictionary<string, string>
@@ -305,7 +317,8 @@ internal static class PptxEffectColorTests
                 XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
                 var slide = XDocument.Parse(parts[slidePart]);
                 XElement shape = slide.Descendants(p + "sp").First();
-                XElement transform = shape.Element(p + "spPr")!.Element(a + "xfrm")!;
+                XElement properties = shape.Element(p + "spPr")!;
+                XElement transform = properties.Element(a + "xfrm")!;
                 XElement offset = transform.Element(a + "off")!;
                 XElement extent = transform.Element(a + "ext")!;
                 var parentOffset = new XElement(offset);
@@ -313,13 +326,19 @@ internal static class PptxEffectColorTests
                 offset.SetAttributeValue("x", (int)parentOffset.Attribute("x")! - placement.X);
                 offset.SetAttributeValue("y", (int)parentOffset.Attribute("y")! - placement.Y);
                 parentExtent.SetAttributeValue("cx", (int)extent.Attribute("cx")! + placement.WidthDelta);
+                var groupProperties = new XElement(p + "grpSpPr", new XElement(a + "xfrm",
+                    parentOffset, parentExtent, new XElement(a + "chOff", offset.Attributes()),
+                    new XElement(a + "chExt", (preserveChildScale ? parentExtent : extent).Attributes())));
+                if (inheritPattern)
+                {
+                    XElement fill = properties.Element(a + "pattFill")!;
+                    fill.ReplaceWith(new XElement(a + "grpFill"));
+                    groupProperties.Add(fill);
+                }
                 var wrapper = new XElement(p + "grpSp",
                     new XElement(p + "nvGrpSpPr",
                         new XElement(p + "cNvPr", new XAttribute("id", 4), new XAttribute("name", "Pattern group")),
-                        new XElement(p + "cNvGrpSpPr"), new XElement(p + "nvPr")),
-                    new XElement(p + "grpSpPr", new XElement(a + "xfrm",
-                        parentOffset, parentExtent,
-                        new XElement(a + "chOff", offset.Attributes()), new XElement(a + "chExt", extent.Attributes()))));
+                        new XElement(p + "cNvGrpSpPr"), new XElement(p + "nvPr")), groupProperties);
                 shape.ReplaceWith(wrapper);
                 wrapper.Add(shape);
                 parts[slidePart] = slide.ToString();

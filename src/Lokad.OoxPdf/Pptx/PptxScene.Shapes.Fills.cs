@@ -85,13 +85,13 @@ internal sealed partial class PptxSceneBuilder
     {
         linear = gradientFill.Element(DrawingNamespace + "lin");
         return linear is not null || gradientFill.Element(DrawingNamespace + "path") is null &&
-            (useDefaultShade || HasAuthoredGroupGradientFrame(gradientFill));
+            (useDefaultShade || HasAuthoredGroupFillFrame(gradientFill));
     }
 
-    private static bool HasAuthoredGroupGradientFrame(XElement gradientFill) =>
-        gradientFill.Parent is { } properties && properties.Name == PresentationNamespace + "grpSpPr" &&
+    private static bool HasAuthoredGroupFillFrame(XElement fill) =>
+        fill.Parent is { } properties && properties.Name == PresentationNamespace + "grpSpPr" &&
         properties.Parent is { } group && group.Name == PresentationNamespace + "grpSp" &&
-        ReferenceEquals(ReadOwnGroupFill(group), gradientFill) &&
+        ReferenceEquals(ReadOwnGroupFill(group), fill) &&
         properties.Element(DrawingNamespace + "xfrm") is { } transform &&
         transform.Element(DrawingNamespace + "off") is not null &&
         transform.Element(DrawingNamespace + "ext") is { } extents &&
@@ -101,7 +101,7 @@ internal sealed partial class PptxSceneBuilder
     {
         XName? ownerName = gradientFill.Parent?.Name;
         if ((ownerName != PresentationNamespace + "spPr" && ownerName != PresentationNamespace + "bgPr" &&
-             !HasAuthoredGroupGradientFrame(gradientFill)) ||
+             !HasAuthoredGroupFillFrame(gradientFill)) ||
             UsesTitleShading(gradientFill.Parent) ||
             !TryReadLinearShade(gradientFill, useDefaultShade, out _) ||
             gradientFill.Element(DrawingNamespace + "gsLst") is not { } stopList)
@@ -134,24 +134,31 @@ internal sealed partial class PptxSceneBuilder
         return true;
     }
 
-    private static PptxScenePatternFill ReadShapePatternFill(XElement? shapeProperties, string? shapePreset,
-        bool hasCustomGeometry, PptxSceneBounds? bounds, PptxTheme theme, PptxColorMap colorMap)
+    private static PptxScenePatternFill ReadShapePatternFill(XElement? shapeProperties, XElement? inheritedGroupFill,
+        string? shapePreset, bool hasCustomGeometry, PptxSceneBounds? bounds, PptxTheme theme, PptxColorMap colorMap)
     {
-        XElement? patternFill = shapeProperties?.Element(DrawingNamespace + "pattFill");
+        XElement? groupPattern = inheritedGroupFill?.Name == DrawingNamespace + "pattFill" &&
+            (string?)inheritedGroupFill.Attribute("prst") == "cross" ? inheritedGroupFill : null;
+        XElement? patternFill = shapeProperties?.Element(DrawingNamespace + "pattFill") ?? groupPattern;
         if (patternFill is null)
         {
             return default;
         }
 
         string? preset = (string?)patternFill.Attribute("prst");
+        bool usesGroupPattern = ReferenceEquals(patternFill, groupPattern);
         if (preset == "cross" && shapePreset == "rect" && !hasCustomGeometry &&
             bounds is { WidthEmu: > 0L, HeightEmu: > 0L } &&
             shapeProperties?.Parent is { } shape &&
             IsUntransformedSlideShape(shape, bounds, allowTranslationGroups: true) &&
             !OoxBoolean.IsXmlTrue((string?)shape.Attribute("useBgFill")) &&
-            shapeProperties.Elements().Count(IsLocalFill) == 1)
+            shapeProperties.Elements().Count(IsLocalFill) == 1 &&
+            (!usesGroupPattern || SharesPatternGroupFrame(shape, bounds, patternFill)))
         {
-            return ReadPatternFill(patternFill, preset, theme, colorMap, requireOpaqueColors: true);
+            return ReadPatternFill(patternFill, preset, theme, colorMap, requireOpaqueColors: true) with
+            {
+                GroupSource = usesGroupPattern ? patternFill : null
+            };
         }
 
         if (preset is null || !IsSupportedDiagonalPatternFill(preset))
@@ -160,6 +167,17 @@ internal sealed partial class PptxSceneBuilder
         }
 
         return ReadPatternFill(patternFill, preset, theme, colorMap);
+    }
+
+    private static bool SharesPatternGroupFrame(XElement shape, PptxSceneBounds bounds, XElement patternFill)
+    {
+        if (shape.Parent is not { } group || patternFill.Parent?.Parent != group ||
+            !HasAuthoredGroupFillFrame(patternFill)) return false;
+
+        // The unscaled group maps its child viewport onto the authored frame.
+        var frame = ReadGroupTransform(group);
+        return (bounds.XEmu, bounds.YEmu, bounds.WidthEmu, bounds.HeightEmu) ==
+            (frame.ChildOffsetX, frame.ChildOffsetY, frame.Width, frame.Height);
     }
 
     private static PptxScenePatternFill ReadPatternFill(

@@ -297,7 +297,10 @@ internal readonly record struct PptxScenePatternFill(
     string Preset,
     RgbColor Foreground,
     RgbColor Background,
-    bool IsFullyTransparent = false);
+    bool IsFullyTransparent = false)
+{
+    public XElement? GroupSource { get; init; }
+}
 
 internal readonly record struct PptxSceneShapePictureFill(
     bool HasPicture,

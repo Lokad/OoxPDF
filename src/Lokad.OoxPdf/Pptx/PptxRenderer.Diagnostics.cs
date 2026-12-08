@@ -108,6 +108,7 @@ internal sealed partial class PptxRenderer
 
         bool hasPictureBackground = sceneSlide.BackgroundCandidates().Any(candidate => candidate.Background.HasStretchPicture);
         HashSet<XElement>? paintedGradients = null;
+        HashSet<XElement>? paintedPatterns = null;
         foreach (var source in EnumerateScenePaintSources(sceneSlide))
             EmitNodeDiagnostics(source.Nodes, source.ColorMap, source.RenderPlaceholders, source.PartName ?? partName);
 
@@ -126,7 +127,9 @@ internal sealed partial class PptxRenderer
             if (background.PictureFill.HasTile)
                 Emit("PPTX_UNSUPPORTED_IMAGE_TILE", "tiled background image fill", owner);
         }
-        if (VisibleSlideElements(DrawingNamespace + "pattFill").Any(IsUnsupportedNonShapePatternFill))
+        if (VisibleSlideElements(DrawingNamespace + "pattFill").Any(fill =>
+            IsUnsupportedNonShapePatternFill(fill) &&
+            (paintedPatterns?.Contains(fill) != true || HasNonShapeGroupFillRecipient(fill))))
             Emit("PPTX_UNSUPPORTED_PATTERN_FILL", "pattern fill");
         if (VisibleSlideElements(DrawingNamespace + "bodyPr").Any(IsUnsupportedNonShapeTextOrientation))
             Emit("PPTX_UNSUPPORTED_TEXT_ORIENTATION", "vertical text");
@@ -170,6 +173,8 @@ internal sealed partial class PptxRenderer
                     !TryResolveCustomShapeFillPath(shape.CustomGeometry, out _, requireNormalFill: true) ||
                     shape is { GradientFill.HasGradient: true, UsesGroupGradientFill: true,
                         CustomGeometry.HasGeometry: false, UsesSlideBackgroundFill: false } && !CanClipPresetFill(shape.Preset);
+                if (shape is { PatternFill: { HasPattern: true, GroupSource: { } groupPattern } })
+                    (paintedPatterns ??= []).Add(groupPattern);
                 pattern = pattern || shape is { PatternFill.HasUnsupportedPattern: true };
                 orientation = orientation || HasUnsupportedSceneTextOrientation(node);
                 overflow = overflow || HasUnsupportedSceneTextVerticalOverflow(node, colorMap, renderPlaceholders, textSpanMemo);
@@ -289,16 +294,19 @@ internal sealed partial class PptxRenderer
         if (properties?.Name == PresentationNamespace + "spPr") return false;
         if (!PptxSceneBuilder.HasSupportedAuthoredGradientFill(gradientFill)) return true;
 
-        // A supported group declaration can still be selected by a recipient
-        // that lacks gradient paint, such as a picture backing or text run.
-        return properties?.Name == PresentationNamespace + "grpSpPr" && properties.Parent is { } group &&
-            group.Descendants(DrawingNamespace + "grpFill").Any(fill =>
-                fill.Parent is { } owner && owner.Name != PresentationNamespace + "grpSpPr" &&
-                (owner.Name != PresentationNamespace + "spPr" ||
-                    owner.Parent?.Name != PresentationNamespace + "sp" && owner.Parent?.Name != PresentationNamespace + "cxnSp") &&
-                PptxSceneBuilder.IsVisibleDrawingContent(fill) &&
-                ReferenceEquals(PptxSceneBuilder.ReadInheritedGroupFill(owner), gradientFill));
+        return HasNonShapeGroupFillRecipient(gradientFill);
     }
+
+    // Pictures and text runs may select the same declaration as an ordinary
+    // shape even when their paint path cannot use that fill.
+    private static bool HasNonShapeGroupFillRecipient(XElement source) =>
+        source.Parent is { } properties && properties.Name == PresentationNamespace + "grpSpPr" &&
+        properties.Parent is { } group && group.Descendants(DrawingNamespace + "grpFill").Any(fill =>
+            fill.Parent is { } owner && owner.Name != PresentationNamespace + "grpSpPr" &&
+            (owner.Name != PresentationNamespace + "spPr" ||
+                owner.Parent?.Name != PresentationNamespace + "sp" && owner.Parent?.Name != PresentationNamespace + "cxnSp") &&
+            PptxSceneBuilder.IsVisibleDrawingContent(fill) &&
+            ReferenceEquals(PptxSceneBuilder.ReadInheritedGroupFill(owner), source));
 
     private static bool HasUnsupportedEffect(PptxSceneNode node)
     {

@@ -92,7 +92,7 @@ internal sealed partial class PptxSceneBuilder
             noFill,
             fill,
             gradient,
-            ReadShapePatternFill(shapeProperties, preset, hasCustomGeometry, bounds, theme, colorMap),
+            ReadShapePatternFill(shapeProperties, inheritedGroupFill, preset, hasCustomGeometry, bounds, theme, colorMap),
             ReadShapePictureFill(shapeProperties, inheritedGroupFill, package, relationships, theme, colorMap),
             HasUnsupportedAlpha(shapeProperties, useDefaultGradientShade: useDefaultGradientShade),
             TryReadGlow(effectOwner, theme, colorMap, out PptxSceneGlow glow, effectReference) ? glow : default,
