@@ -1522,6 +1522,57 @@ internal static class DocxSectionNavigationTests
         });
     }
 
+    public static void DocxContinuousColumnsRestartOnlyWhenTheOpeningSourceCannotFit()
+    {
+        foreach (var mode in Modes)
+        foreach (bool kept in new[] { true, false })
+        WithMutation("two-title", (parts, xml) =>
+        {
+            XElement body = xml.Root!.Element(W + "body")!;
+            XElement[] paragraphs = body.Elements(W + "p").ToArray();
+            XElement outgoing = paragraphs[0].Element(W + "pPr")!.Element(W + "sectPr")!;
+            XElement incoming = body.Element(W + "sectPr")!;
+            foreach (XElement section in new[] { outgoing, incoming })
+            {
+                section.Element(W + "pgSz")!.ReplaceAttributes(new XAttribute(W + "w", 9600), new XAttribute(W + "h", 8000));
+                section.Element(W + "pgMar")!.ReplaceAttributes(new XAttribute(W + "top", 800), new XAttribute(W + "bottom", 800),
+                    new XAttribute(W + "left", 800), new XAttribute(W + "right", 800),
+                    new XAttribute(W + "header", 400), new XAttribute(W + "footer", 400));
+            }
+
+            incoming.Element(W + "type")!.SetAttributeValue(W + "val", "continuous");
+            incoming.Add(new XElement(W + "cols", new XAttribute(W + "num", 2), new XAttribute(W + "space", 800)),
+                new XElement(W + "pgNumType", new XAttribute(W + "start", 1)));
+            AddFooter(parts, incoming, "default", "INCOMING DEFAULT ", appendPage: true);
+            AddFooter(parts, incoming, "first", "INCOMING FIRST ", appendPage: true);
+            for (int line = 1; line <= 23; line++)
+                paragraphs[0].AddBeforeSelf(SectionRestartParagraph($"OUTGOING {line:00}"));
+            paragraphs[0].ReplaceWith(new XElement(W + "p", new XElement(W + "pPr", SectionRestartSpacing(), new XElement(outgoing))));
+
+            var first = SectionRestartParagraph("INCOMING ONE");
+            if (kept)
+            {
+                first.Element(W + "pPr")!.Add(new XElement(W + "keepLines"));
+                for (int line = 2; line <= 6; line++)
+                    first.Add(new XElement(W + "r", new XElement(W + "br"), new XElement(W + "t", $"INCOMING {line:00}")));
+            }
+
+            paragraphs[1].ReplaceWith(first, SectionRestartParagraph("AFTER OPENING"),
+                SectionRestartParagraph("INCOMING CONTINUATION", pageBreak: true));
+        }, path =>
+        {
+            var pages = Render(path, mode);
+            TestAssert.Equal(3, pages.Length);
+            TestAssert.Contains("FIRST SECTION DEFAULT", Text(pages[0]));
+            TestAssert.DoesNotContain("INCOMING ONE", Text(pages[0]));
+            TestAssert.Contains("INCOMING ONE", Text(pages[1]));
+            TestAssert.Contains("INCOMING CONTINUATION", Text(pages[2]));
+            var (first, continuation) = kept ? (1, 2) : (2, 3);
+            TestAssert.Contains($"INCOMING FIRST {first}", Text(pages[1]));
+            TestAssert.Contains($"INCOMING DEFAULT {continuation}", Text(pages[2]));
+        });
+    }
+
     private static XElement SectionRestartSpacing() => new(W + "spacing",
         new XAttribute(W + "before", 0), new XAttribute(W + "after", 0),
         new XAttribute(W + "line", 240), new XAttribute(W + "lineRule", "exact"));

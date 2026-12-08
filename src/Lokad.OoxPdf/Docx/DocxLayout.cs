@@ -617,6 +617,17 @@ internal sealed partial class DocxLayoutEngine
             if (drawing is { IsColumnRelativeLegacyFrame: true, WrapKind: DocxFloatingWrapKind.Square, LayoutBlockIndex: int owner })
                 (columnLegacyFrames ??= []).TryAdd(owner, drawing);
         }
+        Dictionary<int, DocxFloatingDrawing>? openingColumnLegacyFrames = null;
+        if (columnLegacyFrames is not null)
+        {
+            foreach (var frame in document.LegacyParagraphFrames)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (frame.Drawing.IsColumnRelativeLegacyFrame &&
+                    document.BodyElements[frame.FirstMemberBlock] is DocxFramedParagraphSlot)
+                    (openingColumnLegacyFrames ??= []).TryAdd(frame.FirstMemberBlock, frame.Drawing);
+            }
+        }
         bool hasSourceSectionStarts = document.FinalSectionBreak is not null && document.Settings.MirrorMargins != true;
         bool useSourceSectionStarts = hasSourceSectionStarts && !hasFloatingDrawings;
         bool? hasOnlyUnwrappedPageRelativeBodyDrawings = null;
@@ -2120,6 +2131,35 @@ internal sealed partial class DocxLayoutEngine
             return true;
         }
 
+        bool ContinuousOpeningCannotFit(int firstBlock)
+        {
+            if (paragraphSpacingScale != 1d || hasNormalNotes || ResolveBodyWrapBands() is not null)
+                return false;
+
+            double available = cursorY - CurrentParagraphFrameBottom();
+            if (openingColumnLegacyFrames?.GetValueOrDefault(firstBlock) is { } frame &&
+                ReadEmuPoints(frame.ExtentCyValue) is > 0d and double height &&
+                ReadEmuPoints(frame.VerticalOffsetValue) is >= 0d and double offset)
+                return !FitsLineAdvance(height + offset, available);
+
+            if (document.BodyElements[firstBlock] is not DocxParagraphElement
+                { Revisions.Count: 0, Paragraph: { LineSpacingPoints: > 0d and double lineHeight,
+                    KeepRules.KeepLines: true } paragraph } ||
+                !DocxPlainBodyFrame.HasFixedLineFlow(paragraph) || !DocxPlainBodyFrame.IsPlainParagraph(paragraph))
+                return false;
+
+            // Hard line breaks and exact leading prove a lower bound before
+            // wrapping. Font substitution cannot shorten the kept paragraph.
+            double required = lineHeight;
+            foreach (var run in paragraph.Runs)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!run.EffectiveProperties.Hidden)
+                    required += run.Text.AsSpan().Count('\n') * lineHeight;
+            }
+            return !FitsLineAdvance(required, available);
+        }
+
         bool CanStartTerminalColumnBand(DocxPageGeometry incoming, int firstSourceBlockIndex)
         {
             // Authored breaks assign every column in this terminal section.
@@ -2833,6 +2873,14 @@ internal sealed partial class DocxLayoutEngine
                 if (confirmContinuousForWarning && !startsNewPage)
                     admittedContinuousSectionBreaks++;
                 bool finishedOutgoingPage = startsNewPage && HasPageContent();
+                // A fallback turn alone cannot prove that the incoming first
+                // source starts a sheet. Keep the outgoing folio when a source
+                // could still share its page, even if substituted text wraps.
+                bool continuousTitleStart = finishedOutgoingPage &&
+                    following is { PageSettings: { TitlePage: true, PageNumberStart: not null } } &&
+                    (matchingContinuousStoryFrame ||
+                     following.SectionProperties.BreakTypeValue == "continuous" &&
+                     ContinuousOpeningCannotFit(elementIndex + 1));
                 (int SectionEnd, DocxEffectiveSectionSettings Incoming)? ordinarySectionStart =
                     finishedOutgoingPage && following is not null && boundaryType is null or DocxSectionBreakType.NextPage &&
                     DocxSectionBreakTypeExtensions.FromValue(following.SectionProperties.BreakTypeValue) is null or DocxSectionBreakType.NextPage
@@ -2876,10 +2924,7 @@ internal sealed partial class DocxLayoutEngine
                     // Bind the displayed restart after the physical filler decision.
                     bool incomingParityStart = following is not null &&
                         boundaryType is DocxSectionBreakType.OddPage or DocxSectionBreakType.EvenPage;
-                    // A continuous boundary can still give a new physical sheet to
-                    // the incoming title story. Bind its displayed restart there.
-                    bool continuousTitleStart = finishedOutgoingPage && matchingContinuousStoryFrame &&
-                        section.PageSettings is { TitlePage: true, PageNumberStart: not null };
+
                     ApplySectionAfterBreak(section, ordinaryPageStart || incomingParityStart || columnStartsNewPage || continuousTitleStart);
                     if (ordinaryPageStart && !HasPageContent() && paragraphSpacingScale == 1d && useSourceSectionStarts &&
                         !hasNormalNotes && !document.Settings.NoColumnBalance && textMeasurer is not null &&
