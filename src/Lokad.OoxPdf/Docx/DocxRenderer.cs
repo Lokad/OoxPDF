@@ -759,7 +759,7 @@ internal sealed partial class DocxRenderer
                 if (bands is not null)
                 {
                     if (!WrapBandsMatchPlacedPages(displaced, markupContext, bands, cancellationToken) ||
-                        KeepAdmittedWrapFrames(reference, displaced, drawings, cancellationToken) is not { } placement)
+                        KeepAdmittedWrapFrames(reference, displaced, bands, drawings, cancellationToken) is not { } placement)
                         return null;
                     wrapped = placement.Layout;
                     if (placement.ReflowedLegacyAnchors)
@@ -1345,6 +1345,7 @@ internal sealed partial class DocxRenderer
     }
 
     private static (DocxLayout Layout, bool ReflowedLegacyAnchors)? KeepAdmittedWrapFrames(DocxLayout first, DocxLayout displaced,
+        IReadOnlyDictionary<int, DocxPageWrapBands> bands,
         IReadOnlyList<(int Index, bool WrapsOwnLine)> affectedDrawings, CancellationToken cancellationToken)
     {
         DocxFloatingDrawingLayout[]? retained = null;
@@ -1409,7 +1410,60 @@ internal sealed partial class DocxRenderer
                 TextBoxLayout = placed.TextBoxLayout
             };
         }
+
+        if (!reflowedLegacyAnchors && first.FloatingDrawings.Count == displaced.FloatingDrawings.Count &&
+            affectedDrawings.Count < displaced.FloatingDrawings.Count)
+            for (int index = 0; index < displaced.FloatingDrawings.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var placed = displaced.FloatingDrawings[index];
+                var original = first.FloatingDrawings[index];
+                if (!KeepsNoWrapTextBoxAtSource(original, placed, bands, cancellationToken)) continue;
+
+                // Clearance changes the text slot, while the textbox keeps its
+                // original vertical viewport and the now-placed source line.
+                retained ??= displaced.FloatingDrawings.ToArray();
+                retained[index] = placed with
+                {
+                    PlacedTop = original.PlacedTop,
+                    VerticalReferenceTop = original.VerticalReferenceTop,
+                    VerticalReferenceBottom = original.VerticalReferenceBottom
+                };
+            }
+
         return (retained is null ? displaced : displaced with { FloatingDrawings = retained }, reflowedLegacyAnchors);
+    }
+
+    private static bool KeepsNoWrapTextBoxAtSource(DocxFloatingDrawingLayout original, DocxFloatingDrawingLayout placed,
+        IReadOnlyDictionary<int, DocxPageWrapBands> bands, CancellationToken token)
+    {
+        if (placed.Drawing is not { WrapKind: DocxFloatingWrapKind.None, LayoutBlockIndex: int block,
+                ParagraphOwner: null, NeedsSourcePosition: false, Revisions.Count: 0,
+                HasFixedTextBoxFlowClip: true, HasEffectFreeTextBoxFrame: true,
+                Image: null, VerticalOffsetFraction: null, TextBoxBackingFill.Alpha: 1d } source ||
+            !ReferenceEquals(source, original.Drawing) || OoxBoolean.IsTrue(source.BehindDocumentValue) ||
+            !string.Equals(source.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(source.EffectiveHorizontalRelativeFromValue, "margin", StringComparison.OrdinalIgnoreCase) ||
+            placed is not { AnchorPageIndex: int page, AnchorColumnIndex: 0,
+                VerticalPlacementSource: DocxAnchorPlacementSource.Offset, VerticalOffsetPoints: 0d,
+                AnchorBlockVerticalTop: double newTop, AnchorTextLine: {
+                    SourceBlockIndex: int owner, IsFirstParagraphLine: true, SourceParagraph: { } paragraph,
+                    LineHeight: > 0d and double height } line,
+                TextBoxLayout: { TextLines.Count: > 0, InlineImages.Count: 0, TableRows.Count: 0 } } ||
+            original is not { AnchorColumnIndex: 0, AnchorBlockVerticalTop: double oldTop,
+                AnchorTextLine: { IsFirstParagraphLine: true } oldLine } || owner != block ||
+            original.AnchorPageIndex != page || original.PageStartIndex != page || original.PageEndIndex != page ||
+            placed.PageStartIndex != page || placed.PageEndIndex != page ||
+            original.PlacedX != placed.PlacedX || original.PlacedTop != oldTop || placed.PlacedTop != newTop || newTop >= oldTop ||
+            original.AnchorBlockVerticalBottom != oldLine.BaselineY || placed.AnchorBlockVerticalBottom != line.BaselineY ||
+            !ReferenceEquals(paragraph, oldLine.SourceParagraph) || oldLine.LineHeight != height ||
+            !DocxPlainBodyFrame.IsPlainParagraph(paragraph) || string.IsNullOrWhiteSpace(line.Text) ||
+            bands.GetValueOrDefault(page) is not { PrintOffsets: null, ColumnBands:
+                [{ OpeningHangingTextBox: null, Side: null, ParagraphClearanceTops: null,
+                    FixedBodyDrawingOwners: { } owners, Vertical: { } vertical }] } || owners.Contains(block))
+            return false;
+
+        return Math.Abs(DocxVerticalWrapBand.ResolveCursor(vertical, oldTop, height, token) - newTop) <= .000001d;
     }
 
     private DocxMarkupContext ResolveEffectiveMarkupContext(DocxDocument document, CancellationToken cancellationToken = default)

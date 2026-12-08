@@ -3322,14 +3322,14 @@ internal static class DocxGlyphlessAnchorTests
         {
             foreach (var (offset, visibleOwner) in new[] { (30, true), (50, true), (30, false) })
             {
-                string owner = $"<w:p><w:pPr>{spacing}</w:pPr>" + Box(fixedCaption, 1, 451, "page", 0, "D9E2F3") +
-                    Box(hangingCaption, 2, 300, "paragraph", offset, "E2EFD9") +
+                string owner = $"<w:p><w:pPr>{spacing}</w:pPr>" + WrapTextBox(fixedCaption, spacing, 1, 451, "page", 0, "D9E2F3") +
+                    WrapTextBox(hangingCaption, spacing, 2, 300, "paragraph", offset, "E2EFD9") +
                     (visibleOwner ? $"<w:r><w:t>{ownerLabel}</w:t></w:r>" : "") + "</w:p>";
                 PdfPage page = RenderFrameBody(owner + Paragraph(firstFollower, spacing) + Paragraph(secondFollower, spacing),
                     15840, fonts, mode, geometry, width: 11900, margin: 1440).Single();
 
-                double fixedBottom = BoxBottom(page, 451);
-                double hangingBottom = BoxBottom(page, 300);
+                double fixedBottom = TextBoxFillBottom(page, 72, 451, 100);
+                double hangingBottom = TextBoxFillBottom(page, 72, 300, 100);
                 TestAssert.Equal(page.Height - 100d, fixedBottom);
                 TestAssert.Equal(page.Height - 72d - offset - 100d, hangingBottom);
                 AssertLabelInsideBox(page, fixedCaption, fixedBottom);
@@ -3357,27 +3357,86 @@ internal static class DocxGlyphlessAnchorTests
             }
         }
 
-        static double BoxBottom(PdfPage page, int width)
-        {
-            var matches = Regex.Matches(page.Content, $@"(?m)^72 (?<y>[-\d.]+) {width} 100 re f\b");
-            TestAssert.Equal(1, matches.Count);
-            return double.Parse(matches[0].Groups["y"].Value, CultureInfo.InvariantCulture);
-        }
-
         static void AssertLabelInsideBox(PdfPage page, string caption, double bottom) =>
             TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(page, caption)
                 .All(glyph => glyph.Ink.Y > bottom && glyph.Ink.Y + glyph.Ink.Height < bottom + 100d),
                 "The caption paints inside its own box.");
+    }
 
-        string Box(string caption, int id, int width, string verticalReference, int offset, string color) => $$"""
+    public static void DocxNoWrapTextboxKeepsItsParagraphOriginAcrossFixedTopBottomBand()
+    {
+        const string prefix = "Earlier line";
+        const string owner = "ANCHOR LABEL";
+        const string following = "Following line";
+        const string caption = "Red marker";
+        const int nominalOwnerTop = 72 + 13;
+        const int bandTop = 97;
+        string spacing = RectangleOwnerSpacing(13);
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage displaced = Paint(bandTop, fixedWrap: true, explicitMarker: false);
+            PdfPage explicitPage = Paint(bandTop, fixedWrap: true, explicitMarker: true);
+            PdfPage noBand = Paint(bandTop, fixedWrap: false, explicitMarker: false);
+            PdfPage fitting = Paint(99, fixedWrap: true, explicitMarker: false);
+            double fixedBottom = TextBoxFillBottom(displaced, 72, 451, 100);
+            TestAssert.Equal(displaced.Height - bandTop - 100d, fixedBottom);
+            TestAssert.Equal(fixedBottom, TextBoxFillBottom(explicitPage, 72, 451, 100));
+            TestAssert.Equal(fixedBottom, TextBoxFillBottom(noBand, 72, 451, 100));
+            double markerBottom = TextBoxFillBottom(displaced, 372, 72, 14);
+            TestAssert.Equal(displaced.Height - nominalOwnerTop - 14d, markerBottom);
+            foreach (PdfPage control in new[] { explicitPage, noBand, fitting })
+            {
+                TestAssert.Equal(markerBottom, TextBoxFillBottom(control, 372, 72, 14));
+                TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(displaced, caption)
+                    .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(control, caption)),
+                    "The marker's text and paint keep the unwrapped owner origin.");
+            }
+            foreach (string label in new[] { prefix, owner, following })
+                TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(displaced, label)
+                    .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(explicitPage, label)),
+                    "Using an explicit marker page position preserves the body's admitted text geometry.");
+            TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(displaced, owner)
+                .Concat(PortableRenderingTests.ReadPaintedSourceLabel(displaced, following))
+                .All(glyph => glyph.Ink.Y + glyph.Ink.Height < fixedBottom),
+                "The wrapping band clears the full ink of the owner and its follower.");
+            TestAssert.Equal(FindLabel([noBand], owner), FindLabel([fitting], owner));
+            TestAssert.True(FindLabel([noBand], owner).Y > displaced.Height - bandTop,
+                "The ordinary owner baseline stays above the fixed box with wrapping disabled.");
+
+            PdfPage Paint(int top, bool fixedWrap, bool explicitMarker)
+            {
+                string initial = $"<w:p><w:pPr>{spacing}</w:pPr>" + WrapTextBox("Fixed box", spacing, 1, 451,
+                    "page", top, "D9E2F3", wrap: fixedWrap ? "wrapTopAndBottom" : "wrapNone", horizontalReference: "margin") +
+                    $"<w:r><w:t>{prefix}</w:t></w:r></w:p>";
+                string marked = $"<w:p><w:pPr>{spacing}</w:pPr><w:r><w:t>{owner}</w:t></w:r>" +
+                    WrapTextBox(caption, spacing, 2, 72, explicitMarker ? "page" : "paragraph",
+                        explicitMarker ? nominalOwnerTop : 0, "FF0000", "wrapNone", height: 14, horizontalOffset: 300,
+                        horizontalReference: "margin") + "</w:p>";
+                return RenderFrameBody(initial + marked + Paragraph(following, spacing),
+                    15840, fonts, mode, geometry, width: 11900, margin: 1440).Single();
+            }
+        }
+    }
+
+    private static double TextBoxFillBottom(PdfPage page, int x, int width, int height)
+    {
+        var matches = Regex.Matches(page.Content, $@"(?m)^{x} (?<y>[-\d.]+) {width} {height} re f\b");
+        TestAssert.Equal(1, matches.Count);
+        return double.Parse(matches[0].Groups["y"].Value, CultureInfo.InvariantCulture);
+    }
+
+    private static string WrapTextBox(string caption, string spacing, int id, int width, string verticalReference, int offset,
+        string color, string wrap = "wrapTopAndBottom", int height = 100, int horizontalOffset = 0,
+        string horizontalReference = "column") => $$"""
             <w:r><w:drawing xmlns:wp="{{OoxNamespaces.WordprocessingDrawingNamespace}}" xmlns:a="{{OoxNamespaces.DrawingNamespace}}"
                             xmlns:wps="{{OoxNamespaces.WordprocessingShapeNamespace}}">
               <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{{id}}"
                          behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
-                <wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH>
+                <wp:positionH relativeFrom="{{horizontalReference}}"><wp:posOffset>{{horizontalOffset * 12700}}</wp:posOffset></wp:positionH>
                 <wp:positionV relativeFrom="{{verticalReference}}"><wp:posOffset>{{offset * 12700}}</wp:posOffset></wp:positionV>
-                <wp:extent cx="{{width * 12700}}" cy="1270000"/><wp:effectExtent l="0" t="0" r="0" b="0"/>
-                <wp:wrapTopAndBottom/><wp:docPr id="{{id}}" name="{{caption}}"/>
+                <wp:extent cx="{{width * 12700}}" cy="{{height * 12700}}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>
+                <wp:{{wrap}}/><wp:docPr id="{{id}}" name="{{caption}}"/>
                 <a:graphic><a:graphicData uri="{{OoxNamespaces.WordprocessingShapeNamespace}}">
                   <wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
                     <a:solidFill><a:srgbClr val="{{color}}"/></a:solidFill><a:ln><a:noFill/></a:ln></wps:spPr>
@@ -3388,7 +3447,6 @@ internal static class DocxGlyphlessAnchorTests
               </wp:anchor>
             </w:drawing></w:r>
             """;
-    }
 
     public static void DocxFixedTopBottomBandsFitParagraphSpacingWithItsLine()
     {

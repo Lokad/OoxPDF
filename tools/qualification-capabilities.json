@@ -19453,6 +19453,7 @@
     "=DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing",
     "=DocxFixedTopBottomBandsFitParagraphSpacingWithItsLine",
     "=DocxOpeningHangingTextboxKeepsItsUnwrappedAnchorAndClearsBodyInk",
+    "=DocxNoWrapTextboxKeepsItsParagraphOriginAcrossFixedTopBottomBand",
     "=DocxGlyphlessAutofitHonorsFixedNoWrapWidthFloors",
     "=DocxCellTextSizingPreservesPicturesAndCaption",
     "=DocxGlyphlessCellPicturesUseTheCellWidthWithTextSizing",
