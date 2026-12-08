@@ -67,7 +67,8 @@ internal sealed partial class PptxSceneBuilder
         bool hasCustomGeometry = shapeProperties?.Element(DrawingNamespace + "custGeom") is not null;
         bool noFill = shapeProperties?.Element(DrawingNamespace + "noFill") is not null;
         // PowerPoint leaves these closed contours unstroked when the direct line is empty.
-        bool emptyClosedOutline = explicitLine is { HasAttributes: false, HasElements: false } &&
+        bool emptyClosedOutline = explicitLine is { HasElements: false } &&
+            explicitLine.Attributes().All(attribute => attribute.IsNamespaceDeclaration) &&
             shape.Name == PresentationNamespace + "sp" && !hasCustomGeometry &&
             (preset == "rect" && noFill || preset == "chevron" && fill.HasFill);
         PptxSceneGradientFill? outlineGradient = ReadShapeOutlineGradient(

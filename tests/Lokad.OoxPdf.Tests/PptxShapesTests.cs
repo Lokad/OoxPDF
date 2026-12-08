@@ -1348,7 +1348,10 @@ internal static partial class PptxShapesTests
         {
             string absent = Render("");
             TestAssert.Equal(absent, Render("<a:ln/>"));
-            TestAssert.True(Regex.IsMatch(Render("""<a:ln w="0"/>"""), @"(?m)^0 w$"),
+            TestAssert.Equal(absent, Render("""<a:ln xmlns:unused="urn:lokad:unused"/>"""));
+            string hairline = Render("""<a:ln w="0"/>""");
+            TestAssert.Equal(hairline, Render("""<a:ln w="0" xmlns:unused="urn:lokad:unused"/>"""));
+            TestAssert.True(Regex.IsMatch(hairline, @"(?m)^0 w$"),
                 "An explicitly authored hairline must still paint.");
 
             string Render(string line)
