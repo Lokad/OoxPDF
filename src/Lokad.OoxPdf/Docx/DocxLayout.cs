@@ -3388,12 +3388,14 @@ internal sealed partial class DocxLayoutEngine
             {
                 DocxParagraph? predecessor = elementIndex > 1 &&
                     document.BodyElements[elementIndex - 2] is DocxParagraphElement preceding ? preceding.Paragraph : null;
-                if (predecessor is null || HasDistanceBasedParagraphSpacing(predecessor) && predecessor.Spacing.ContextualSpacing != true)
+                if (explicitBreak.FollowingParagraphBeforeSpacingPoints.HasValue || predecessor is null ||
+                    HasDistanceBasedParagraphSpacing(predecessor) && predecessor.Spacing.ContextualSpacing != true)
                 {
                     bool modernPageStartInSameSection = document.Settings.CompatibilityMode == 15 &&
                         predecessor is not null && elementIndex - 2 >= currentSectionStartIndex;
                     spacingProfile = ResolveExplicitPageStartSpacing(spacingProfile, explicitBreak.SourceKind,
-                        (predecessor?.SpacingAfterPoints ?? 0d) * paragraphSpacingScale, modernPageStartInSameSection);
+                        (predecessor?.SpacingAfterPoints ?? 0d) * paragraphSpacingScale, modernPageStartInSameSection,
+                        explicitBreak.FollowingParagraphBeforeSpacingPoints * paragraphSpacingScale);
                 }
             }
             var openingBands = ResolveBodyWrapBands();

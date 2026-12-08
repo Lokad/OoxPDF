@@ -7,6 +7,63 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxExplicitPageStartSpacingTests
 {
+    public static void DocxExplicitPageStartKeepsBeforeAfterLeadingRunBreakInMode14()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (var (shape, compatibility, suppress, before) in new (string, int, string?, double)[]
+        {
+            ("same run", 14, null, 48d), ("separate runs", 14, "0", 48d),
+            ("same run", 14, "1", 0d), ("standalone", 14, null, 0d),
+            ("after text", 14, null, 0d), ("same run", 15, null, 0d)
+        })
+        {
+            var lineBreak = new XElement(W + "br", new XAttribute(W + "type", "page"));
+            var results = new XElement(W + "p", new XElement(W + "pPr",
+                new XElement(W + "spacing", new XAttribute(W + "before", "960"))));
+            var textRun = Run("Results");
+            if (shape == "same run") textRun.AddFirst(lineBreak);
+            if (shape == "after text") results.Add(Run("Outgoing content"));
+            if (shape is "after text" or "separate runs") results.Add(new XElement(W + "r", lineBreak));
+            results.Add(textRun);
+            var body = new XElement(W + "body", new XElement(W + "p", Run("Intro")),
+                shape == "standalone" ? new XElement(W + "p", new XElement(W + "r", lineBreak)) : null, results,
+                new XElement(W + "sectPr", new XElement(W + "pgSz", new XAttribute(W + "w", "12240"), new XAttribute(W + "h", "15840")),
+                    new XElement(W + "pgMar", new XAttribute(W + "top", "1440"), new XAttribute(W + "bottom", "1440"))));
+            var settings = new XElement(W + "settings", new XElement(W + "compat", new XElement(W + "compatSetting",
+                new XAttribute(W + "name", "compatibilityMode"), new XAttribute(W + "uri", "http://schemas.microsoft.com/office/word"),
+                new XAttribute(W + "val", compatibility)), suppress is null ? null :
+                    new XElement(W + "suppressSpBfAfterPgBrk", new XAttribute(W + "val", suppress))));
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/_rels/document.xml.rels"] = """
+                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                      <Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                    </Relationships>
+                    """,
+                ["word/settings.xml"] = settings.ToString(SaveOptions.DisableFormatting),
+                ["word/document.xml"] = new XElement(W + "document", body).ToString(SaveOptions.DisableFormatting)
+            });
+            var source = DocxTests.ReadDocx(input, mode);
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var layout = Layout(source, geometry);
+            TestAssert.Equal(2, layout.Pages.Count);
+            var line = layout.Pages[1].Items.OfType<DocxTextLineLayout>().Single(candidate => candidate.Text.Trim() == "Results");
+            TestAssert.Equal(before, line.AppliedBeforeSpacing!.Value);
+            TestAssert.Equal(0d, line.PendingAfterSpacing!.Value);
+            if (mode == OoxPdfDocxMarkupMode.AllMarkup && before > 0d)
+            {
+                var scaled = Layout(source, geometry, .8d);
+                var scaledLine = scaled.Pages[1].Items.OfType<DocxTextLineLayout>().Single(candidate => candidate.Text.Trim() == "Results");
+                TestAssert.Equal(0d, scaledLine.AppliedBeforeSpacing!.Value);
+            }
+        }
+
+        static XElement Run(string text) => new(W + "r", new XElement(W + "t", text));
+    }
+
     public static void DocxExplicitPageStartMode15SuppressesBeforeWithinItsSection()
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })

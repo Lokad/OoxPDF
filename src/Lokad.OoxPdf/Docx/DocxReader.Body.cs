@@ -203,7 +203,15 @@ internal sealed partial class DocxReader
                             }
                             else
                             {
-                                elements.Add(DocxBodyElementFactory.CreatePageBreak(DocxBreakSourceKind.RunBreak, part.BreakValue, null, null));
+                                var pageBreak = DocxBodyElementFactory.CreatePageBreak(DocxBreakSourceKind.RunBreak, part.BreakValue, null, null);
+                                // The opening break has no preceding fragment. Its first
+                                // following line still belongs to the source paragraph.
+                                if (i == 0 && documentSettings is { CompatibilityMode: 14, SuppressSpacingBeforeAfterPageBreak: false } &&
+                                    parts.Count > 1 && parts[1] is { StartsAfterBreak: true, IsFirstFragment: true } &&
+                                    paragraphs[1] is { SpacingBeforePoints: > 0d, Spacing.ContextualSpacing: not true } follower &&
+                                    DocxLayoutEngine.HasDistanceBasedParagraphSpacing(follower))
+                                    pageBreak = pageBreak with { FollowingParagraphBeforeSpacingPoints = follower.SpacingBeforePoints };
+                                elements.Add(pageBreak);
                             }
 
                             continue;

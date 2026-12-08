@@ -476,14 +476,19 @@ internal sealed partial class DocxLayoutEngine
 
     private static DocxParagraphSpacingProfile ResolveExplicitPageStartSpacing(
         DocxParagraphSpacingProfile spacing, DocxBreakSourceKind breakKind, double precedingAfter,
-        bool modernPageStartInSameSection)
+        bool modernPageStartInSameSection, double? followingParagraphBeforeSpacing)
     {
         // Word 2013+ also consumes the whole before-gap at a paragraph page
         // break inside the same section. Earlier modes retain the difference.
         // Keep authored before/after metadata; only consumed advance changes.
         return breakKind switch
         {
-            DocxBreakSourceKind.RunBreak => spacing with { AppliedBeforeSpacing = 0d, PendingAfterSpacing = 0d },
+            DocxBreakSourceKind.RunBreak => spacing with
+            {
+                AppliedBeforeSpacing = followingParagraphBeforeSpacing ?? 0d,
+                ParagraphBeforeSpacing = followingParagraphBeforeSpacing ?? spacing.ParagraphBeforeSpacing,
+                PendingAfterSpacing = 0d
+            },
             DocxBreakSourceKind.PageBreakBefore => spacing with
             {
                 AppliedBeforeSpacing = modernPageStartInSameSection ? 0d : Math.Max(0d, spacing.ParagraphBeforeSpacing - precedingAfter),

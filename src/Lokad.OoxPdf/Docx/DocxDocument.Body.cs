@@ -169,6 +169,7 @@ internal sealed record DocxImplicitParagraphElement(DocxBreakSourceKind SourceKi
 internal sealed record DocxPageBreakElement(DocxBreakSourceKind SourceKind, string? Value, DocxParagraph? BreakParagraph) : DocxBodyElement
 {
     public int BreakCount { get; init; } = 1;
+    public double? FollowingParagraphBeforeSpacingPoints { get; init; }
 }
 
 internal sealed record DocxManualBreakElement(DocxBreakSourceKind SourceKind, string? Value, DocxParagraph? BreakParagraph) : DocxBodyElement

@@ -296,6 +296,7 @@ internal sealed partial class DocxReader
             SuppressHangingIndentTab = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "noTabHangInd")) == true,
             NoColumnBalance = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "noColumnBalance")) == true,
             ShowBreaksInFrames = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "showBreaksInFrames")) == true,
+            SuppressSpacingBeforeAfterPageBreak = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "suppressSpBfAfterPgBrk")) == true,
             GutterAtTop = ReadOnOff(root.Element(WordprocessingNamespace + "gutterAtTop")) == true &&
                 hasMirroredMargins != true &&
                 ReadOnOff(root.Element(WordprocessingNamespace + "bookFoldPrinting")) != true &&
