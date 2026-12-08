@@ -123,7 +123,7 @@ internal sealed partial class DocxReader
         XElement? drawing = source.Elements(w + "r").FirstOrDefault()?.Element(w + "drawing");
         if (drawing?.Elements().Take(2).ToArray() is not [var inline] ||
             inline.Name != WordprocessingDrawingNamespace + "inline" ||
-            !HasOnlyParagraphText(source, token, allowTabs: false, inlineDrawing: drawing) ||
+            !HasOnlyParagraphText(source, token, allowTabs: false, allowNonPrintingMarkers: true, inlineDrawing: drawing) ||
             ReadLegacyParagraphFrame(frame, border, dropCap: null, useImplicitMarginOffset: true) is not { } parsed)
             return null;
 

@@ -1682,27 +1682,34 @@ internal static class DocxGlyphlessAnchorTests
         string[] labels = Enumerable.Range(1, 23).Select(number => $"Filler {number:D2}").ToArray();
         string fitting = Document(18, frame);
         string overflowing = Document(23, frame);
+        string proofed = Document(23, frame, proofedCaption: true);
         string oversized = Document(23, frame, pictureHeight: 340);
         string oversizedInline = Document(23, "", pictureHeight: 340);
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var (mode, geometry) in Views())
         {
             CheckFrame(Render(fitting, resolver, mode, geometry), lastPrefix: labels[17], expectedPage: 1);
-            CheckFrame(Render(overflowing, resolver, mode, geometry), lastPrefix: labels[22], expectedPage: 2);
+            var overflowingPages = Render(overflowing, resolver, mode, geometry);
+            CheckFrame(overflowingPages, lastPrefix: labels[22], expectedPage: 2);
+            TestAssert.True(Render(proofed, resolver, mode, geometry).Select(page => page.Content)
+                .SequenceEqual(overflowingPages.Select(page => page.Content)),
+                "Spelling markers must preserve picture, caption and following text geometry.");
             TestAssert.True(Render(oversized, resolver, mode, geometry).Select(page => page.Content)
                 .SequenceEqual(Render(oversizedInline, resolver, mode, geometry).Select(page => page.Content)),
                 "A frame that cannot fit on a fresh page retains the original picture and caption flow.");
         }
 
-        string Document(int prefixCount, string properties, int pictureHeight = 80)
+        string Document(int prefixCount, string properties, int pictureHeight = 80, bool proofedCaption = false)
         {
             string prefix = string.Concat(labels.Take(prefixCount).Select(label => Paragraph(label, exact)));
             string picture = TestFixtures.DocxInlinePngRun.Replace("cx=\"914400\" cy=\"914400\"",
                 FormattableString.Invariant($"cx=\"1016000\" cy=\"{pictureHeight * 12700}\""), StringComparison.Ordinal);
+            string beforeCaption = proofedCaption ? """<w:proofErr w:type="spellStart"/>""" : "";
+            string afterCaption = proofedCaption ? """<w:proofErr w:type="spellEnd"/>""" : "";
             string input = TestFixtures.WriteDocxInlinePng($"""
                 {prefix}
                 <w:p><w:pPr><w:spacing w:before="0" w:after="0"/>{properties}</w:pPr>
-                {picture}<w:r><w:t>{caption}</w:t></w:r></w:p>
+                {picture}{beforeCaption}<w:r><w:t>{caption}</w:t></w:r>{afterCaption}</w:p>
                 {Paragraph(follower, exact)}
                 """, TestFixtures.CreateRgbPng(1, 1, [255, 0, 0]));
             var parts = ReadParts(input);
