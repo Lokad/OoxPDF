@@ -87,10 +87,10 @@ internal sealed partial class PptxRenderer
         }
         if (!hyperlink.IsDefined)
         {
-            // Use the selected list level from the slide shape itself. Layout and
-            // master properties can carry relationship IDs owned by another part.
+            // Use the selected list level from a text body on this slide.
+            // Layout and master defaults can own relationships in another part.
             if (listDefaults is not null && PptxSceneBuilder.ReadHyperlinkClick(listDefaults) is { IsDefined: true } listClick &&
-                OoxXml.IsSlideShapeListRunProperties(listDefaults, static child => child.Parent))
+                OoxXml.IsSlideOwnedTextBodyListRunProperties(listDefaults, static child => child.Parent))
             {
                 hyperlinkProperties = listDefaults;
                 hyperlink = listClick;

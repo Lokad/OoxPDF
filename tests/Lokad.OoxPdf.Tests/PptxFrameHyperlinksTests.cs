@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
+using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
 using static Lokad.OoxPdf.Tests.PptxHyperlinksTests;
 
@@ -34,6 +35,85 @@ internal static class PptxFrameHyperlinksTests
             glyph.Ink.Y >= cell.Y - .01d && glyph.Ink.Y + glyph.Ink.Height <= cell.Y + cell.Height + .01d),
             "The cell link covers all four painted letters.");
         TestAssert.True(diagnostics.All(d => d.Id != "PPTX_UNSUPPORTED_HYPERLINK" && d.Id != "PPTX_UNSUPPORTED_HYPERLINK_ACTION"), "Resolvable frame and cell links should not emit hyperlink diagnostics.");
+        CheckLocalCellListHyperlinks();
+    }
+
+    private static void CheckLocalCellListHyperlinks()
+    {
+        PdfPage direct = Render(runLink: "rIdCellLink");
+        PdfPage paragraph = Render(paragraphLink: "rIdCellLink");
+        PdfPage list = Render(listLevel: "lvl1pPr");
+        foreach (PdfPage equivalent in new[] { paragraph, list })
+        {
+            TestAssert.Equal(direct.Content, equivalent.Content);
+            TestAssert.True(direct.Annotations.SequenceEqual(equivalent.Annotations),
+                "The local selected list default keeps the cell link and its exact hitbox.");
+        }
+        TestAssert.Equal("https://example.invalid/cell", list.Annotations[1].Uri);
+        TestAssert.Contains("1 0 0 rg", list.Content);
+
+        foreach (PdfPage inactive in new[] { Render(listLevel: "lvl2pPr"), Render(listLevel: "lvl1pPr", foreignPayload: true) })
+        {
+            TestAssert.Equal(direct.Content, inactive.Content);
+            TestAssert.Equal(direct.Annotations[0], inactive.Annotations.Single());
+        }
+        PdfPage paragraphOverride = Render(listLevel: "lvl1pPr", paragraphLink: "rIdFrameLink");
+        PdfPage runOverride = Render(listLevel: "lvl1pPr", paragraphLink: "rIdCellLink", runLink: "rIdFrameLink");
+        foreach (PdfPage overridden in new[] { paragraphOverride, runOverride })
+        {
+            TestAssert.Equal(direct.Content, overridden.Content);
+            TestAssert.Equal(2, overridden.Annotations.Count);
+            TestAssert.Equal("https://example.invalid/table", overridden.Annotations[1].Uri);
+        }
+
+        static PdfPage Render(string? listLevel = null, string? paragraphLink = null, string? runLink = null,
+            bool foreignPayload = false)
+        {
+            var parts = LinkedCellTableParts(linkFrame: true);
+            XNamespace a = OoxNamespaces.DrawingNamespace;
+            XNamespace r = OoxNamespaces.RelationshipsNamespace;
+            XNamespace ahyp = OoxNamespaces.DrawingHyperlinkColorNamespace;
+            XNamespace mc = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+            const string slidePart = "ppt/slides/slide1.xml";
+            var slide = XDocument.Parse(parts[slidePart]);
+            slide.Root!.SetAttributeValue(XNamespace.Xmlns + "ahyp", ahyp.NamespaceName);
+            slide.Root!.SetAttributeValue(mc + "Ignorable", "ahyp");
+            XElement body = slide.Descendants(a + "txBody").Single();
+            XElement paragraph = body.Element(a + "p")!;
+            XElement run = paragraph.Descendants(a + "rPr").Single();
+            run.Element(a + "hlinkClick")!.Remove();
+            run.SetAttributeValue("u", "none");
+            run.AddFirst(new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "FF0000"))));
+            if (listLevel is not null)
+                body.Element(a + "lstStyle")!.Add(new XElement(a + listLevel,
+                    new XElement(a + "defRPr", Click("rIdCellLink"))));
+            if (paragraphLink is not null)
+                paragraph.AddFirst(new XElement(a + "pPr", new XElement(a + "defRPr", Click(paragraphLink))));
+            if (runLink is not null) run.Add(Click(runLink));
+            if (foreignPayload)
+                slide.Descendants(a + "graphicData").Single().SetAttributeValue("uri", "urn:foreign:graphic");
+            parts[slidePart] = slide.ToString(SaveOptions.DisableFormatting);
+
+            const string presentationRels = "ppt/_rels/presentation.xml.rels";
+            parts[presentationRels] = parts[presentationRels].Replace("</Relationships>", """
+                <Relationship Id="theme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/></Relationships>
+                """, StringComparison.Ordinal);
+            parts["[Content_Types].xml"] = parts["[Content_Types].xml"].Replace("</Types>", """
+                <Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>
+                """, StringComparison.Ordinal);
+            parts["ppt/theme/theme1.xml"] = """
+                <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Link">
+                  <a:themeElements><a:clrScheme name="Link"><a:hlink><a:srgbClr val="FFFFFF"/></a:hlink></a:clrScheme></a:themeElements>
+                </a:theme>
+                """;
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return PptxTests.RenderSingleSlidePage(input, new PortableRenderingTests.PinnedResolver());
+
+            XElement Click(string id) => new(a + "hlinkClick", new XAttribute(r + "id", id),
+                new XElement(a + "extLst", new XElement(a + "ext",
+                    new XAttribute("uri", "{A12FA001-AC4F-418D-AE19-62706E023703}"),
+                    new XElement(ahyp + "hlinkClr", new XAttribute("val", "tx")))));
+        }
     }
 
     public static void PptxStandaloneTableGridOwnsPaintAndLinks()

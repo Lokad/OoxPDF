@@ -127,21 +127,40 @@ internal static class OoxXml
             parentOf(paragraph) is { } body &&
             (body.Name == PresentationNamespace + "txBody" && parentOf(body)?.Name == PresentationNamespace + "sp" ||
              body.Name == DrawingNamespace + "txBody" && parentOf(body)?.Name == DrawingNamespace + "tc");
-        return paragraphTextOwner || IsSlideShapeListRunProperties(properties, parentOf);
+        return paragraphTextOwner || IsSlideOwnedTextBodyListRunProperties(properties, parentOf);
     }
 
-    internal static bool IsSlideShapeListRunProperties(XElement properties, Func<XElement, XElement?> parentOf)
+    internal static bool IsSlideOwnedTextBodyListRunProperties(XElement properties, Func<XElement, XElement?> parentOf)
     {
         if (properties.Name != DrawingNamespace + "defRPr" ||
             parentOf(properties) is not { } level || level.Name.Namespace != DrawingNamespace ||
             level.Name.LocalName is not ("defPPr" or "lvl1pPr" or "lvl2pPr" or "lvl3pPr" or "lvl4pPr" or
                 "lvl5pPr" or "lvl6pPr" or "lvl7pPr" or "lvl8pPr" or "lvl9pPr") ||
             parentOf(level) is not { } list || list.Name != DrawingNamespace + "lstStyle" ||
-            parentOf(list) is not { } body || body.Name != PresentationNamespace + "txBody" ||
-            parentOf(body) is not { } shape || shape.Name != PresentationNamespace + "sp")
+            parentOf(list) is not { } body || parentOf(body) is not { } bodyOwner)
             return false;
 
-        XElement? container = parentOf(shape);
+        XElement owner;
+        if (body.Name == PresentationNamespace + "txBody" && bodyOwner.Name == PresentationNamespace + "sp")
+        {
+            owner = bodyOwner;
+        }
+        else if (body.Name == DrawingNamespace + "txBody" && bodyOwner.Name == DrawingNamespace + "tc" &&
+            parentOf(bodyOwner) is { } row && row.Name == DrawingNamespace + "tr" &&
+            parentOf(row) is { } table && table.Name == DrawingNamespace + "tbl" &&
+            parentOf(table) is { } graphicData && graphicData.Name == DrawingNamespace + "graphicData" &&
+            (string?)graphicData.Attribute("uri") == "http://schemas.openxmlformats.org/drawingml/2006/table" &&
+            parentOf(graphicData) is { } graphic && graphic.Name == DrawingNamespace + "graphic" &&
+            parentOf(graphic) is { } frame && frame.Name == PresentationNamespace + "graphicFrame")
+        {
+            owner = frame;
+        }
+        else
+        {
+            return false;
+        }
+
+        XElement? container = parentOf(owner);
         while (container?.Name == PresentationNamespace + "grpSp")
             container = parentOf(container);
 
