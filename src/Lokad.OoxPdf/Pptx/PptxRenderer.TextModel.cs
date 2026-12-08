@@ -267,9 +267,10 @@ internal sealed partial class PptxRenderer
             orientation == PptxTextOrientation.Horizontal &&
             bodyProperties is
             {
-                ColumnCount: 1, RotationValue: null, RightToLeftColumns: false,
+                ColumnCount: 1, RightToLeftColumns: false,
                 ClipsTextHorizontally: false, VerticalOverflow: PptxTextVerticalOverflow.Overflow
             } &&
+            (bodyProperties.RotationValue is null || bodyProperties.RotationDegrees == 0d) &&
             (HasAbsentAutofit(bodyProperties) || HasNoAutoFit(bodyProperties)) &&
             shape.Name == PresentationNamespace + "sp" &&
             (shape.Parent?.Name == PresentationNamespace + "spTree" ||

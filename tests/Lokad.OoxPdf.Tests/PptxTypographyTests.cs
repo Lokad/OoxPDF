@@ -314,14 +314,24 @@ internal static class PptxTypographyTests
             PdfPage groupedHorizontal = RenderRectangleText(label, angle, flipH: true,
                 composeShapes: shape => WrapRectangleTextProbe(shape) + panel);
             TestAssert.Equal(horizontalPage.Content, groupedHorizontal.Content);
+            foreach (string zeroRotation in new[] { "0", "+0" })
+            {
+                PdfPage explicitZero = RenderRectangleText(label, angle, flipH: true,
+                    composeShapes: shape => shape + panel, bodyRotation: zeroRotation);
+                TestAssert.Equal(horizontalPage.Content, explicitZero.Content);
+                PortableRenderingTests.ReadPaintedSourceLabel(explicitZero, label);
+            }
             var horizontal = PortableRenderingTests.ReadPaintedSourceLabel(groupedHorizontal, label);
-            var vertical = PortableRenderingTests.ReadPaintedSourceLabel(RenderRectangleText(label, angle, flipV: true), label);
+            PdfPage verticalPage = RenderRectangleText(label, angle, flipV: true);
+            var vertical = PortableRenderingTests.ReadPaintedSourceLabel(verticalPage, label);
             PdfPage bothPage = RenderRectangleText(label, angle, flipH: true, flipV: true);
             PdfPage groupedBoth = RenderRectangleText(label, angle, flipH: true, flipV: true, composeShapes: WrapRectangleTextProbe);
             TestAssert.Equal(bothPage.Content, groupedBoth.Content);
             var both = PortableRenderingTests.ReadPaintedSourceLabel(groupedBoth, label);
             TestAssert.True(plain.SequenceEqual(horizontal), "The horizontal flip leaves both glyph origins and ink unchanged.");
             TestAssert.True(vertical.SequenceEqual(both), "The vertical half-turn survives when both flip flags are authored.");
+            PdfPage malformed = RenderRectangleText(label, angle, flipH: true, bodyRotation: "invalid");
+            TestAssert.Equal(verticalPage.Content, malformed.Content);
 
             var plainAdvance = plain[1].Origin - plain[0].Origin;
             var verticalAdvance = vertical[1].Origin - vertical[0].Origin;
@@ -357,16 +367,23 @@ internal static class PptxTypographyTests
 
         foreach (int angle in new[] { 0, 30, 90, 180, 270 })
         {
-            var upright = PortableRenderingTests.ReadPaintedSourceLabel(
-                RenderRectangleText(label, angle, upright: true), label);
+            PdfPage uprightPage = RenderRectangleText(label, angle, upright: true);
+            var upright = PortableRenderingTests.ReadPaintedSourceLabel(uprightPage, label);
             TestAssert.True((angle is 90 or 270 ? centeredSwap : original).SequenceEqual(upright),
                 $"The painted upright glyphs at {angle} degrees match the equivalent unturned frame.");
+            if (angle is 90 or 270)
+            {
+                PdfPage explicitZero = RenderRectangleText(label, angle, upright: true, bodyRotation: "0");
+                TestAssert.Equal(uprightPage.Content, explicitZero.Content);
+            }
         }
     }
 
     private static PdfPage RenderRectangleText(string label, int angle, bool flipH = false, bool flipV = false,
-        bool upright = false, bool swappedFrame = false, Func<string, string>? composeShapes = null)
+        bool upright = false, bool swappedFrame = false, Func<string, string>? composeShapes = null,
+        string? bodyRotation = null)
     {
+        string rotationAttribute = bodyRotation is null ? "" : $""" rot="{bodyRotation}" """;
         string shape = $$"""
             <p:sp>
                 <p:spPr>
@@ -377,7 +394,7 @@ internal static class PptxTypographyTests
                     <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
                 </p:spPr>
                 <p:txBody>
-                    <a:bodyPr anchor="t" wrap="square" lIns="0" rIns="0" tIns="0" bIns="0" upright="{{(upright ? 1 : 0)}}"/><a:lstStyle/>
+                    <a:bodyPr anchor="t" wrap="square" lIns="0" rIns="0" tIns="0" bIns="0" upright="{{(upright ? 1 : 0)}}"{{rotationAttribute}}/><a:lstStyle/>
                     <a:p><a:pPr algn="l"/><a:r><a:rPr sz="4000"><a:latin typeface="Arial"/></a:rPr><a:t>{{label}}</a:t></a:r></a:p>
                 </p:txBody>
             </p:sp>
