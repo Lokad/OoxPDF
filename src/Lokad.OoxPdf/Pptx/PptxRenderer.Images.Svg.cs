@@ -3825,7 +3825,7 @@ internal sealed partial class PptxRenderer
             if (viewport.Parent is null || viewport.Name.LocalName != "svg") continue;
             if (viewport.Name.Namespace != element.Name.Namespace ||
                 !HasIdentityViewBox(viewport.Attribute("viewBox"), viewWidth, viewHeight) ||
-                viewport.Attribute("transform") is not null || viewport.Attribute("style") is not null ||
+                !HasIdentityViewportMatrix(viewport.Attribute("transform")) || viewport.Attribute("style") is not null ||
                 (string?)viewport.Attribute("overflow") != "visible" ||
                 !AtOrigin(viewport.Attribute("x")) || !AtOrigin(viewport.Attribute("y")) ||
                 !TryReadSvgViewportLength(viewport, ((string?)viewport.Attribute("width")).AsSpan(), viewWidth,
@@ -3841,13 +3841,22 @@ internal sealed partial class PptxRenderer
         static bool AtOrigin(XAttribute? coordinate) => coordinate is null ||
             TryReadSvgLength(coordinate.Value.AsSpan(), out double length) && length == 0d;
 
-        static bool HasIdentityViewBox(XAttribute? viewBox, double width, double height)
-        {
-            if (viewBox is null) return true;
+        static bool HasIdentityViewBox(XAttribute? viewBox, double width, double height) =>
+            viewBox is null || HasExactNumbers(viewBox.Value, [0d, 0d, width, height]);
 
+        static bool HasIdentityViewportMatrix(XAttribute? transform)
+        {
+            if (transform is null) return true;
+            const string prefix = "matrix(";
+            var text = transform.Value.AsSpan().Trim(" \t\r\n");
+            return text.StartsWith(prefix, StringComparison.Ordinal) && text[^1] == ')' &&
+                HasExactNumbers(text[prefix.Length..^1], [1d, 0d, 0d, 1d, 0d, 0d]);
+        }
+
+        static bool HasExactNumbers(ReadOnlySpan<char> source, ReadOnlySpan<double> expected)
+        {
             const string whitespace = " \t\r\n";
-            ReadOnlySpan<char> source = viewBox.Value.AsSpan().Trim(whitespace);
-            ReadOnlySpan<double> expected = [0d, 0d, width, height];
+            source = source.Trim(whitespace);
             int count = 0, end = 0;
             foreach (var token in SvgNumberRegex().EnumerateMatches(source))
             {
