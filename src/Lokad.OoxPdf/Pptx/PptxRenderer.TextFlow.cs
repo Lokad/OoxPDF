@@ -838,13 +838,16 @@ internal sealed partial class PptxRenderer
             allowTranslationGroup && !IsPlaceholder(frame.Shape) &&
             PptxSceneBuilder.IsInSlideShapeTree(frame.Shape, allowTranslationGroups: true, requireAuthoredGroupExtents: true)) &&
         frame.Shape.Document?.Root?.Name == PresentationNamespace + "sld" &&
-        (frame.TextBody.Element(DrawingNamespace + "bodyPr")?.Element(DrawingNamespace + "prstTxWarp") is not { } warp ||
-            OoxXml.TrimXmlToken((string?)warp.Attribute("prst")) == "textNoShape") &&
+        HasNoTextWarp(frame.TextBody) &&
         frame.BodyProperties is
         {
             VerticalAnchor: TextVerticalAnchor.Top, AnchorCenter: not true, RightToLeftColumns: false,
             ClipsTextHorizontally: false, VerticalOverflow: PptxTextVerticalOverflow.Overflow
         };
+
+    private static bool HasNoTextWarp(XElement textBody) =>
+        textBody.Element(DrawingNamespace + "bodyPr")?.Element(DrawingNamespace + "prstTxWarp") is not { } warp ||
+        OoxXml.TrimXmlToken((string?)warp.Attribute("prst")) == "textNoShape";
 
     private static bool UsesOrdinaryLineSpacing(PptxTextParagraphModel paragraph) =>
         !paragraph.HasManualLineBreak && paragraph.Style is { LineSpacing.IsExplicit: false, SpacingBefore: 0d, SpacingAfter: 0d };

@@ -499,9 +499,12 @@ internal static class PptxTablesTests
     {
         foreach (var (orientation, sign) in new[] { ("wordArtVert", 1), ("wordArtVertRtl", -1) })
         {
-            var (page, frame) = Render(orientation, rowHeight: 24);
+            var (omittedWarp, omittedFrame) = Render(orientation, rowHeight: 24);
+            var (page, frame) = Render(orientation, rowHeight: 24, warpPreset: "textNoShape");
             TestAssert.Equal(24d, frame.FrameHeight);
+            TestAssert.Equal(omittedFrame.FrameHeight, frame.FrameHeight);
             TestAssert.Equal("TableCellProperties", frame.OrientationSource);
+            TestAssert.Equal(omittedWarp.Content, page.Content);
             var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, "v1v2");
             TestAssert.True(glyphs.All(glyph => Math.Abs(glyph.Origin.Y - glyphs[0].Origin.Y) < .001),
                 "All four glyphs paint on the same row baseline.");
@@ -515,15 +518,26 @@ internal static class PptxTablesTests
         var (ordinary, _) = Render(null, rowHeight: 48);
         TestAssert.Equal(ordinary.Content, taller.Content);
 
+        var (activeWarp, activeFrame) = Render("wordArtVert", rowHeight: 24, warpPreset: "textArchUp");
+        var (ordinaryAt24, ordinaryAt24Frame) = Render(null, rowHeight: 24);
+        TestAssert.Equal(ordinaryAt24Frame.FrameHeight, activeFrame.FrameHeight);
+        TestAssert.Equal(ordinaryAt24.Content, activeWarp.Content);
+
         var (compressed, compressedFrame) = Render("wordArtVert", rowHeight: 6, pitch: 6, first: "I", second: "I");
         var (compressedFallback, fallbackFrame) = Render(null, rowHeight: 6, pitch: 6, first: "I", second: "I");
         TestAssert.Equal(fallbackFrame.FrameHeight, compressedFrame.FrameHeight);
         TestAssert.Equal(compressedFallback.Content, compressed.Content);
+        var (compressedNoWarp, compressedNoWarpFrame) = Render("wordArtVert", rowHeight: 6, pitch: 6,
+            first: "I", second: "I", warpPreset: "textNoShape");
+        TestAssert.Equal(compressedFrame.FrameHeight, compressedNoWarpFrame.FrameHeight);
+        TestAssert.Equal(compressed.Content, compressedNoWarp.Content);
 
         static (PdfPage Page, PptxTextFrameModelSnapshot Frame) Render(
-            string? orientation, int rowHeight, int pitch = 24, string first = "v1", string second = "v2")
+            string? orientation, int rowHeight, int pitch = 24, string first = "v1", string second = "v2", string? warpPreset = null)
         {
             string orientationAttribute = orientation is null ? string.Empty : $"vert=\"{orientation}\"";
+            string bodyProperties = warpPreset is null ? "<a:bodyPr/>" :
+                $"""<a:bodyPr><a:prstTxWarp prst="{warpPreset}"/></a:bodyPr>""";
             using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
             {
                 ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
@@ -538,7 +552,7 @@ internal static class PptxTablesTests
                           <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">
                             <a:tbl><a:tblGrid><a:gridCol w="1524000"/></a:tblGrid>
                               <a:tr h="{{rowHeight * 12700}}"><a:tc>
-                                <a:txBody><a:bodyPr/><a:lstStyle/><a:p>
+                                <a:txBody>{{bodyProperties}}<a:lstStyle/><a:p>
                                   <a:pPr><a:lnSpc><a:spcPts val="{{pitch * 100}}"/></a:lnSpc></a:pPr>
                                   <a:r><a:rPr sz="2000"><a:latin typeface="Arial"/></a:rPr><a:t>{{first}}</a:t></a:r>
                                   <a:br/>

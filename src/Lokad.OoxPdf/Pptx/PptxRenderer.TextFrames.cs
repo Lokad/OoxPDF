@@ -20,7 +20,7 @@ internal sealed partial class PptxRenderer
                 BodyProperties: { OrientationValue: null, VerticalAnchor: TextVerticalAnchor.Top,
                     AnchorCenter: not true, RightToLeftColumns: false } } ||
             !(HasAbsentAutofit(frame.BodyProperties) || HasNoAutoFit(frame.BodyProperties)) ||
-            frame.TextBody.Element(DrawingNamespace + "bodyPr")?.Element(DrawingNamespace + "prstTxWarp") is not null ||
+            !HasNoTextWarp(frame.TextBody) ||
             frame.Paragraphs is not [var paragraph] || !UsesUnindentedVisibleParagraph(paragraph) ||
             paragraph.Style is not { LineSpacing: { IsAbsolute: true, IsExplicit: true } spacing, SpacingBefore: 0d, SpacingAfter: 0d } ||
             paragraph.Runs.Count == 0)
