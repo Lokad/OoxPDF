@@ -68,6 +68,16 @@ internal static class DocxSectionNavigationTests
             TestAssert.Equal(band.Columns[0].X, left.X);
             TestAssert.Equal(band.Columns[1].X, right.X);
 
+            var spaced = Layout(mode, height: 8000, after: 960).Pages.Single();
+            var spacedBand = spaced.ContinuousColumnBands.Single();
+            var (spacedLeft, spacedRight) = (Find(spaced, "Left line"), Find(spaced, "Right line"));
+            TestAssert.Equal(band.Top - 48d, spacedBand.Top);
+            TestAssert.Equal(owner.BaselineY, Find(spaced, "Ending line").BaselineY);
+            TestAssert.Equal(left.BaselineY - 48d, spacedLeft.BaselineY);
+            TestAssert.Equal(right.BaselineY - 48d, spacedRight.BaselineY);
+            TestAssert.Equal(left.X, spacedLeft.X);
+            TestAssert.Equal(right.X, spacedRight.X);
+
             // Three 12pt outgoing lines leave only 5pt on this sheet.
             // Neither empty column may consume a new 12pt line below the margin.
             DocxLayout shallow = Layout(mode, height: 1300);
@@ -99,7 +109,7 @@ internal static class DocxSectionNavigationTests
             .Single(line => line.Text.TrimEnd() == text);
 
         static DocxLayout Layout(OoxPdfDocxMarkupMode mode, int height, string incomingType = "continuous",
-            string? format = null, int columnCount = 2)
+            string? format = null, int columnCount = 2, int after = 0)
         {
             XElement Section(string type, bool columns = false) => new(W + "sectPr",
                 new XElement(W + "type", new XAttribute(W + "val", type)),
@@ -110,7 +120,7 @@ internal static class DocxSectionNavigationTests
                 columns ? new XElement(W + "cols", new XAttribute(W + "num", columnCount), new XAttribute(W + "space", 360)) : null);
 
             XElement Line(string text, XElement? section = null, bool breakBefore = false) => new(W + "p",
-                new XElement(W + "pPr", new XElement(W + "spacing", new XAttribute(W + "before", 0), new XAttribute(W + "after", 0),
+                new XElement(W + "pPr", new XElement(W + "spacing", new XAttribute(W + "before", 0), new XAttribute(W + "after", section is null ? 0 : after),
                     new XAttribute(W + "line", 240), new XAttribute(W + "lineRule", "exact")), section),
                 new XElement(W + "r", breakBefore ? new XElement(W + "br", new XAttribute(W + "type", "column")) : null,
                     new XElement(W + "t", text)));

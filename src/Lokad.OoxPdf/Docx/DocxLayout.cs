@@ -2683,6 +2683,7 @@ internal sealed partial class DocxLayoutEngine
                     {
                         DocxPageGeometry nextGeometry = ResolveSectionGeometry(document, following, reserveMarkupMargin,
                             retuneReserveToPrintScale, reservePrintScale, pages.Count + 1);
+                        bool opensBeforePositionedHeader;
                         if (!HasMatchingSectionPaperSize(page, nextGeometry))
                         {
                             // Each physical page has one paper size.
@@ -2693,7 +2694,7 @@ internal sealed partial class DocxLayoutEngine
                             boundaryType = followingType;
                             admitBoundary = true;
                         }
-                        else if (CanOpenTerminalBandBeforePositionedHeader(nextGeometry, elementIndex + 1) ||
+                        else if ((opensBeforePositionedHeader = CanOpenTerminalBandBeforePositionedHeader(nextGeometry, elementIndex + 1)) ||
                             CanStartColumnBand(nextGeometry) &&
                             (hasNormalNotes
                                 ? (incomingBalance = PlanTerminalFootnoteColumnBand(nextGeometry, elementIndex + 1,
@@ -2707,8 +2708,7 @@ internal sealed partial class DocxLayoutEngine
                         {
                             // The incoming continuous section owns these live
                             // column origins. The preceding section owns the sheet.
-                            double top = !opensSequentialColumnBand && incomingBalance is null && incomingStreamEnd is null
-                                ? cursorY : cursorY - pendingSpacingAfter;
+                            double top = opensBeforePositionedHeader ? cursorY : cursorY - pendingSpacingAfter;
                             incomingColumnBand = new(elementIndex + 1, top, nextGeometry.ColumnFrames)
                             { IsSequentialBeforeNextPage = opensSequentialColumnBand };
                             boundaryType = followingType;
