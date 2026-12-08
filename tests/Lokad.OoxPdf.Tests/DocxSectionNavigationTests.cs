@@ -129,6 +129,76 @@ internal static class DocxSectionNavigationTests
         }
     }
 
+    public static void DocxSequentialColumnsRetainSpaceBeforeOnlyInMidSheetBand()
+    {
+        foreach (var mode in Modes)
+        {
+            foreach (var (rightText, keepNext, firstPainted, startGap) in new[]
+            {
+                ("Right heading", true, "Right heading", 12d),
+                ("", false, "Right successor", 24d),
+                ("Right prose", false, "Right prose", 12d)
+            })
+            {
+                using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/document.xml"] = new XElement(W + "document", new XElement(W + "body",
+                        Lines(["Opening 1", "Opening 2", "Opening 3"], after: 240, section: Section("nextPage", columns: false)),
+                        Lines(["Left heading"], before: 240),
+                        Lines(Enumerable.Range(1, 9).Select(index => $"Left fill {index}").ToArray()),
+                        Lines([rightText], before: 240, keepNext: keepNext),
+                        Lines(["Right successor"], section: Section("continuous", columns: true)),
+                        Lines(Enumerable.Range(1, 14).Select(index => $"Page-top left {index}").ToArray()),
+                        Lines(["Page-top right"], before: 240),
+                        Section("nextPage", columns: true))).ToString(SaveOptions.DisableFormatting),
+                });
+                var layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                    .Create(DocxTests.ReadDocx(input, mode), new DocxTests.FamilyWidthTextMeasurer(), default);
+
+                TestAssert.Equal(2, layout.Pages.Count);
+                var shared = layout.Pages[0];
+                var band = shared.ContinuousColumnBands.Single();
+                var left = Find(shared, "Left heading");
+                var right = Find(shared, firstPainted);
+                TestAssert.Equal(band.Columns[0].X, left.X);
+                TestAssert.Equal(band.Columns[0].X, Find(shared, "Left fill 9").X);
+                TestAssert.Equal(band.Columns[1].X, right.X);
+                TestAssert.Equal(band.Columns[1].X, Find(shared, "Right successor").X);
+                TestAssert.Equal(24d, Find(shared, "Opening 3").BaselineY - left.BaselineY);
+                TestAssert.Equal(startGap, left.BaselineY - right.BaselineY);
+
+                var pageTop = layout.Pages[1];
+                TestAssert.Equal(0, pageTop.ContinuousColumnBands.Count);
+                var fullHeightLeft = Find(pageTop, "Page-top left 1");
+                var fullHeightRight = Find(pageTop, "Page-top right");
+                TestAssert.Equal(pageTop.ColumnFrames[0].X, fullHeightLeft.X);
+                TestAssert.Equal(pageTop.ColumnFrames[1].X, fullHeightRight.X);
+                TestAssert.Equal(fullHeightLeft.BaselineY, fullHeightRight.BaselineY);
+            }
+        }
+
+        static DocxTextLineLayout Find(DocxLayoutPage page, string text) =>
+            page.Items.OfType<DocxTextLineLayout>().Single(line => line.Text.TrimEnd() == text);
+
+        static XElement Section(string type, bool columns) => new(W + "sectPr",
+            new XElement(W + "type", new XAttribute(W + "val", type)),
+            new XElement(W + "pgSz", new XAttribute(W + "w", 12240), new XAttribute(W + "h", 4000)),
+            new XElement(W + "pgMar", new XAttribute(W + "top", 240), new XAttribute(W + "bottom", 240),
+                new XAttribute(W + "left", 720), new XAttribute(W + "right", 720)),
+            columns ? new XElement(W + "cols", new XAttribute(W + "num", 2), new XAttribute(W + "space", 360)) : null);
+
+        static XElement Lines(string[] text, int before = 0, int after = 0, bool keepNext = false, XElement? section = null) =>
+            new(W + "p",
+                new XElement(W + "pPr", keepNext ? new XElement(W + "keepNext") : null,
+                    new XElement(W + "spacing", new XAttribute(W + "before", before), new XAttribute(W + "after", after),
+                        new XAttribute(W + "line", 240), new XAttribute(W + "lineRule", "exact")), section),
+                new XElement(W + "r", text.SelectMany((line, index) => index == 0
+                    ? new[] { new XElement(W + "t", line) }
+                    : new[] { new XElement(W + "br"), new XElement(W + "t", line) })));
+    }
+
     public static void DocxBalancedContinuousColumnsResumeAfterBothOwners()
     {
         foreach (var mode in Modes)

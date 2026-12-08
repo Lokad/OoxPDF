@@ -5,22 +5,23 @@ internal sealed partial class DocxLayoutEngine
     private sealed record DocxBalancedColumnPlan(int EndBlockIndex, int? RightStartBlockIndex, int RightStartLineIndex,
         IReadOnlyDictionary<int, DocxWrappedTextLine[]> ParagraphLines, double BreakLineAdvance = 0d);
 
-    private static bool IsPlainColumnParagraph(DocxBodyElement element, bool allowFootnotes = false) =>
+    private static bool IsPlainColumnParagraph(DocxBodyElement element, bool allowFootnotes = false, bool allowKeeps = false) =>
         element is DocxParagraphElement
         {
             Revisions.Count: 0,
             Paragraph: { PageBreakBefore: false, HasStyleSeparator: false, CommentRanges.Count: 0,
-                KeepRules: { KeepLines: not true, KeepNext: not true }, Images.Count: 0, InlineTextBoxes.Count: 0,
+                Images.Count: 0, InlineTextBoxes.Count: 0,
                 Equations.Count: 0, FieldReferences.Count: 0, ListLabel: null, HasDeletedParagraphMark: false } paragraph
-        } && (paragraph.InlineReferences.Count == 0 ||
+        } && (allowKeeps || paragraph.KeepRules is { KeepLines: not true, KeepNext: not true }) &&
+        (paragraph.InlineReferences.Count == 0 ||
             allowFootnotes && paragraph.InlineReferences.All(reference => reference.Kind == DocxRelatedStoryKind.Footnote)) &&
         paragraph.DeletedText.Length == 0 &&
         DocxInlineContent.HasOnlyNonRenderingRevisionMetadata(paragraph, paragraph.Revisions) &&
         !DocxInlineContent.HasContentRevisionRanges(paragraph) &&
         paragraph.Runs.All(run => run.Revision is null && run.Revisions.Count == 0);
 
-    private static bool IsMeasuredColumnParagraph(DocxBodyElement element, bool allowFootnotes = false) =>
-        element is DocxParagraphElement paragraph && IsPlainColumnParagraph(paragraph, allowFootnotes) &&
+    private static bool IsMeasuredColumnParagraph(DocxBodyElement element, bool allowFootnotes = false, bool allowKeeps = false) =>
+        element is DocxParagraphElement paragraph && IsPlainColumnParagraph(paragraph, allowFootnotes, allowKeeps) &&
         !DocxMathParagraphPolicy.NeedsOrderedInlineLayout(paragraph.Paragraph, null);
 
     private static bool IsMeasuredColumnBreak(DocxManualBreakElement columnBreak) =>

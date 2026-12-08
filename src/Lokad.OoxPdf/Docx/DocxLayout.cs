@@ -1326,7 +1326,8 @@ internal sealed partial class DocxLayoutEngine
             !FitsLineAdvance(advance, cursorY - bottom) &&
             NextStaticTableColumnWithRoom(activeColumnIndex + 1, advance, bottom) < columns.Length;
 
-        void AdvanceForOverflowingItem(double itemHeight, int sourceBlockIndex, Func<double>? admissionBottom = null)
+        void AdvanceForOverflowingItem(double itemHeight, int sourceBlockIndex, Func<double>? admissionBottom = null,
+            double paragraphBefore = 0d)
         {
             // Retry the same container capacity that rejected this item. Printed
             // paragraph admission can be stricter than the legacy body frame.
@@ -1335,7 +1336,7 @@ internal sealed partial class DocxLayoutEngine
             // If all nominal columns are exhausted, the fresh sheet still
             // admits its first item in the first column.
             AdvanceColumnOrPage(staticTableBands is null ? null :
-                NextStaticTableColumnWithRoom(activeColumnIndex + 1, itemHeight, frameBottom()));
+                NextStaticTableColumnWithRoom(activeColumnIndex + 1, itemHeight, frameBottom()), paragraphBefore);
             RegisterInFlightFootnotesForSourceBlock(sourceBlockIndex);
             cursorY = ResolveBodyWrapCursor(cursorY, itemHeight);
             if (staticTableBands is not null && CanSkipEmptyStaticTableColumn(itemHeight, frameBottom()))
@@ -1998,7 +1999,7 @@ internal sealed partial class DocxLayoutEngine
             return true;
         }
 
-        void AdvanceColumnOrPage(int? nextColumn = null)
+        void AdvanceColumnOrPage(int? nextColumn = null, double paragraphBefore = 0d)
         {
             int targetColumn = nextColumn ?? activeColumnIndex + 1;
             if (targetColumn < (continuousColumnBand?.Columns.Count ?? page.ColumnFrames.Count))
@@ -2008,6 +2009,7 @@ internal sealed partial class DocxLayoutEngine
                 activeColumnIndex = targetColumn;
                 ApplyActiveColumnFrame();
                 cursorY = continuousColumnBand?.Top ?? ResolvePageStartCursor();
+                if (continuousColumnBand?.IsSequentialBeforeNextPage == true) cursorY -= paragraphBefore;
                 pendingSpacingAfter = 0d;
                 previousParagraph = null;
                 firstBodyLineBaselineOffset = null;
@@ -2062,6 +2064,24 @@ internal sealed partial class DocxLayoutEngine
             var next = CreatePageFrame([], owner: incoming) with { SectionFirstPageNumber = current };
             return MeasurePositionedStoryForPage(next, current + 1, header: true) is not null &&
                 CanStreamPlainColumnSections(firstSourceBlockIndex, document.BodyElements.Count);
+        }
+
+        bool CanStartSequentialColumnBand(DocxPageGeometry incoming, int firstSourceBlockIndex)
+        {
+            if (incoming.ColumnFrames is not [var left, var right] || left.Width != right.Width ||
+                ResolveBodyWrapBands() is not null ||
+                FindContinuousColumnEnd(firstSourceBlockIndex, beforeNextPage: true) is not { ExplicitBreak: null } closing ||
+                closing.End == firstSourceBlockIndex)
+                return false;
+
+            // A next-page section starts after ordinary column overflow. Keep
+            // the current sheet owner and use the incoming columns for its text.
+            for (int index = firstSourceBlockIndex; index < closing.End; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!IsMeasuredColumnParagraph(document.BodyElements[index], allowKeeps: true)) return false;
+            }
+            return true;
         }
 
         bool CanStartTerminalColumnBand(DocxPageGeometry incoming, int firstSourceBlockIndex)
@@ -2597,6 +2617,7 @@ internal sealed partial class DocxLayoutEngine
                 bool confirmContinuousForWarning = false;
                 bool advanceSectionColumn = false;
                 bool matchingContinuousStoryFrame = false;
+                bool opensSequentialColumnBand = false;
                 DocxBodyColumnBand? incomingColumnBand = null;
                 DocxBalancedColumnPlan? incomingBalance = null;
                 int? incomingStreamEnd = null;
@@ -2644,6 +2665,7 @@ internal sealed partial class DocxLayoutEngine
                                 ? (incomingBalance = PlanTerminalFootnoteColumnBand(nextGeometry, elementIndex + 1,
                                     cursorY - pendingSpacingAfter)) is not null
                                 : CanStartTerminalColumnBand(nextGeometry, elementIndex + 1) ||
+                                  (opensSequentialColumnBand = CanStartSequentialColumnBand(nextGeometry, elementIndex + 1)) ||
                                   (incomingBalance = PlanBalancedColumnBand(nextGeometry, elementIndex + 1, cursorY - pendingSpacingAfter,
                                       out incomingStreamEnd)) is not null || incomingStreamEnd is not null) ||
                             (incomingBalance = PlanHiddenAnchorColumnBand(nextGeometry, elementIndex + 1,
@@ -2651,8 +2673,10 @@ internal sealed partial class DocxLayoutEngine
                         {
                             // The incoming continuous section owns these live
                             // column origins. The preceding section owns the sheet.
-                            double top = incomingBalance is null && incomingStreamEnd is null ? cursorY : cursorY - pendingSpacingAfter;
-                            incomingColumnBand = new(elementIndex + 1, top, nextGeometry.ColumnFrames);
+                            double top = !opensSequentialColumnBand && incomingBalance is null && incomingStreamEnd is null
+                                ? cursorY : cursorY - pendingSpacingAfter;
+                            incomingColumnBand = new(elementIndex + 1, top, nextGeometry.ColumnFrames)
+                            { IsSequentialBeforeNextPage = opensSequentialColumnBand };
                             boundaryType = followingType;
                             admitBoundary = true;
                         }
@@ -2812,7 +2836,9 @@ internal sealed partial class DocxLayoutEngine
                         continuousColumnBand = incomingColumnBand;
                         balancedColumnPlan = incomingBalance;
                         streamedColumnEnd = incomingStreamEnd;
-                        cursorY = incomingColumnBand.Top;
+                        // Collapse the outgoing after-space with the first
+                        // paragraph before-space in the first column only.
+                        cursorY = incomingColumnBand.Top + (opensSequentialColumnBand ? pendingSpacingAfter : 0d);
                         activeColumnIndex = 0;
                         ApplyActiveColumnFrame();
                         activeColumnHasContent = false;
@@ -2829,7 +2855,7 @@ internal sealed partial class DocxLayoutEngine
                         };
                 }
 
-                pendingSpacingAfter = 0d;
+                if (!opensSequentialColumnBand) pendingSpacingAfter = 0d;
                 previousParagraph = null;
                 firstBodyLineBaselineOffset = null;
                 currentSectionStartIndex = elementIndex + 1;
@@ -3159,7 +3185,7 @@ internal sealed partial class DocxLayoutEngine
                         legacyTableKeepFlow = (keepBlocks[^1], pages.Count);
                     if (keptTop - keepHeight < keepBottom && hasKeepAdmissionContent)
                     {
-                        AdvanceColumnOrPage();
+                        AdvanceColumnOrPage(paragraphBefore: spacingProfile.ParagraphBeforeSpacing);
                         RegisterInFlightFootnotesForSourceBlock(elementIndex);
                     }
                     else cursorY = keptTop;
@@ -3665,7 +3691,7 @@ internal sealed partial class DocxLayoutEngine
                         paragraphFontSize, lineHeight, textMeasurer, CurrentParagraphFrameBottom(),
                         HasCurrentColumnContent(), cancellationToken, canSplitTail: canResumeText, bodyGridPitch: bodyGridPitch))
                 {
-                    AdvanceColumnOrPage();
+                    AdvanceColumnOrPage(paragraphBefore: spacingProfile.ParagraphBeforeSpacing);
                     RegisterInFlightFootnotesForSourceBlock(elementIndex);
                 }
 
@@ -3962,7 +3988,8 @@ internal sealed partial class DocxLayoutEngine
                          !CanFitWithoutTrailingAutoLeading()) ||
                         (reserveTail && ShouldMoveTerminalPictureTail()))
                     {
-                        AdvanceForOverflowingItem(admissionHeight, elementIndex, () => CurrentParagraphFrameBottom(admissionAfter));
+                        AdvanceForOverflowingItem(admissionHeight, elementIndex, () => CurrentParagraphFrameBottom(admissionAfter),
+                            firstLine ? spacingProfile.ParagraphBeforeSpacing : 0d);
                         TryBalanceStreamedColumnSuffix(elementIndex, lineIndex, lines);
                         if (bottomBorder is not null || boxBorder is not null || sideBands is not null ||
                             canResumeText && ResolveBodyWrapBands()?.Side is not null ||
@@ -4477,7 +4504,7 @@ internal sealed partial class DocxLayoutEngine
                 if (cursorY - advance < CurrentParagraphFrameBottom() &&
                     (HasCurrentColumnContent() || continuousColumnBand is not null || CanDrainFootnoteReserve()))
                 {
-                    AdvanceForOverflowingItem(advance, elementIndex, () => CurrentParagraphFrameBottom());
+                    AdvanceForOverflowingItem(advance, elementIndex, () => CurrentParagraphFrameBottom(), spacingProfile.ParagraphBeforeSpacing);
                 }
 
                 cursorY -= ResolveListLabelFirstLineExtraLeading(paragraph, paragraphFontSize, textMeasurer);

@@ -61,6 +61,8 @@ internal sealed record DocxLayoutPage(
 internal sealed record DocxBodyColumnBand(int FirstSourceBlockIndex, double Top, IReadOnlyList<DocxLayoutColumnFrame> Columns,
     int? EndSourceBlockIndex = null)
 {
+    public bool IsSequentialBeforeNextPage { get; init; }
+
     public bool Contains(int? sourceBlockIndex) => sourceBlockIndex >= FirstSourceBlockIndex &&
         (EndSourceBlockIndex is null || sourceBlockIndex < EndSourceBlockIndex);
 }
