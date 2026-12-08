@@ -353,7 +353,8 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
                 continue;
             }
 
-            widthPoints += MeasureSingleFontRawText(text.AsSpan(span.Start, span.Length), fontSize, spanFont, pairKerningEnabled);
+            widthPoints += DocxTextAdvances.MeasureEmbeddedGlyphAdvance(spanFont, text.AsSpan(span.Start, span.Length),
+                fontSize, pairKerningEnabled, cancellationToken);
         }
 
         return DocxTextSpacing.AddCharacterSpacing(widthPoints, run, text);
@@ -367,15 +368,15 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
 
         // The coverage chain for one run need not include the next run's
         // scalar. Kerning belongs to the two glyphs only when they share a face.
-        var (leftFont, leftGlyph) = ResolveCoveredGlyph(left, last);
+        var (leftFont, leftGlyph) = ResolveMeasuredGlyph(left, last);
         if (leftFont is null) return spacing;
-        var (rightFont, rightGlyph) = ResolveCoveredGlyph(right, first);
+        var (rightFont, rightGlyph) = ResolveMeasuredGlyph(right, first);
         return ReferenceEquals(leftFont, rightFont)
             ? spacing + leftFont.GetKerning(leftGlyph, rightGlyph) * fontSize / leftFont.UnitsPerEm
             : spacing;
     }
 
-    private (OpenTypeFont? Font, ushort Glyph) ResolveCoveredGlyph(DocxTextRun run, Rune rune)
+    private (OpenTypeFont? Font, ushort Glyph) ResolveMeasuredGlyph(DocxTextRun run, Rune rune)
     {
         DocxResolvedRunTypeface? resolved = ResolveRun(run);
         if ((resolved?.Resolution ?? fallbackResolution) is not { } resolution ||
@@ -393,34 +394,18 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
             if (glyph != 0) return candidate.UnitsPerEm == 0 ? default : (candidate, glyph);
         }
 
-        return default;
+        glyph = DocxTextAdvances.ResolveEmbeddedGlyph(primary, rune, out _);
+        return glyph == 0 ? default : (primary, glyph);
     }
 
-    private double MeasureSingleFontText(DocxTextRun? run, string text, double fontSize, OpenTypeFont font) =>
-        DocxTextSpacing.AddCharacterSpacing(MeasureSingleFontRawText(text, fontSize, font, UsesPairKerning(run)), run, text);
+    private double MeasureSingleFontText(DocxTextRun? run, string text, double fontSize, OpenTypeFont font)
+    {
+        double advance = DocxTextAdvances.MeasureEmbeddedGlyphAdvance(font, text, fontSize, UsesPairKerning(run), cancellationToken);
+        return DocxTextSpacing.AddCharacterSpacing(advance, run, text);
+    }
 
     private bool UsesPairKerning(DocxTextRun? run) => run is null ||
         (resolveSourceAdvances ? DocxTextAdvances.Resolve(run).PairKerningEnabled : run.PairKerningEnabled);
-
-    private double MeasureSingleFontRawText(ReadOnlySpan<char> text, double fontSize, OpenTypeFont font, bool pairKerningEnabled)
-    {
-        double units = 0d;
-        ushort previousGlyph = 0;
-        foreach (Rune rune in text.EnumerateRunes())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            ushort glyph = font.MapCodePoint(rune.Value);
-            if (pairKerningEnabled && previousGlyph != 0 && glyph != 0)
-            {
-                units += font.GetKerning(previousGlyph, glyph);
-            }
-
-            units += font.GetAdvanceWidth(glyph);
-            previousGlyph = glyph;
-        }
-
-        return units * fontSize / font.UnitsPerEm;
-    }
 
     public double MeasureSingleLineHeight(DocxTextRun? run, double fontSize)
     {

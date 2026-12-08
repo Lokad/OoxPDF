@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Fonts;
@@ -24,7 +23,7 @@ internal sealed partial class DocxRenderer
         bool syntheticItalic,
         Func<ushort, double, int, bool>? stopObservingGlyphs = null)
     {
-        string emissionText = SubstituteUncoveredGlyphs(resource.Embedded, text);
+        string emissionText = DocxTextAdvances.SubstituteUncoveredGlyphs(resource.Embedded.Font, text);
         var (positioningArray, _) = resource.Embedded.EncodeGlyphText(emissionText, plan.PositioningCharacterSpacing,
             plan.PdfFontSize, forcePositioningArray: true, kerningEnabled: plan.PairKerningEnabled,
             nominalAdvanceFontSize: plan.NominalAdvanceFontSize, stopObservingGlyphs: stopObservingGlyphs);
@@ -61,36 +60,6 @@ internal sealed partial class DocxRenderer
             double bottom = y + bounds.YMin * scale;
             return observe(new PdfRectangle(left, bottom, right - left, (bounds.YMax - bounds.YMin) * scale), origin, glyph);
         };
-    }
-
-    // Preparation reports missing glyphs once per family. The subset carries
-    // a question mark when the face provides one and a covered run needs it.
-    private static string SubstituteUncoveredGlyphs(PdfEmbeddedFont embedded, string text)
-    {
-        bool clean = true;
-        foreach (Rune rune in text.EnumerateRunes())
-        {
-            if (!PdfFallbackFont.IsNonRenderedControl(rune) && embedded.Font.MapCodePoint(rune.Value) == 0)
-            {
-                clean = false;
-                break;
-            }
-        }
-
-        if (clean)
-        {
-            return text;
-        }
-
-        // Layout constructs keep their pass-through (emission drops them exactly
-        // as before); only genuinely missing graphics become question mark.
-        var builder = new StringBuilder(text.Length);
-        foreach (Rune rune in text.EnumerateRunes())
-        {
-            builder.Append(PdfFallbackFont.IsNonRenderedControl(rune) || embedded.Font.MapCodePoint(rune.Value) != 0 ? rune.ToString() : "?");
-        }
-
-        return builder.ToString();
     }
 
     private static bool ShouldApplySyntheticBold(DocxTextRun style, DocxRunFontResource resource)
@@ -578,6 +547,7 @@ internal sealed partial class DocxRenderer
             return 0d;
         }
 
+        text = DocxTextAdvances.SubstituteUncoveredGlyphs(embedded.Font, text);
         int glyphGapCount = Math.Max(0, DocxTextEmissionPlanner.CountMappedGlyphs(text, embedded) - 1);
         return embedded.MeasureTextPoints(text, plan.PdfFontSize, kerningEnabled: plan.PairKerningEnabled) +
             (plan.PositioningCharacterSpacing + plan.PdfCharacterSpacing) * glyphGapCount;

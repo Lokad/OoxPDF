@@ -673,7 +673,7 @@ internal sealed partial class DocxRenderer
                 if (expansionRoom >= 0d && candidate.MarginCommentText is { } commentText &&
                     (labelEmbedded is not null || fallbackFont is not null))
                 {
-                    string body = labelEmbedded is null ? commentText : SubstituteUncoveredGlyphs(labelEmbedded, commentText);
+                    string body = labelEmbedded is null ? commentText : DocxTextAdvances.SubstituteUncoveredGlyphs(labelEmbedded.Font, commentText);
                     var rows = WrapMarginBalloonBody(body, labelEmbedded, fallbackFont, area.Width, cancellationToken);
                     double extraHeight = Math.Max(0, rows.Length - 1) * MarginBalloonLinePitch;
                     if (extraHeight <= expansionRoom)
@@ -1182,8 +1182,8 @@ internal sealed partial class DocxRenderer
                 labelEmbedded is not null &&
                 bodyEmbedded is not null)
             {
-                string title = SubstituteUncoveredGlyphs(labelEmbedded, candidate.WordCompatibleTitle ?? candidate.Title);
-                string body = SubstituteUncoveredGlyphs(bodyEmbedded, candidate.WordCompatibleBody ?? string.Empty);
+                string title = DocxTextAdvances.SubstituteUncoveredGlyphs(labelEmbedded.Font, candidate.WordCompatibleTitle ?? candidate.Title);
+                string body = DocxTextAdvances.SubstituteUncoveredGlyphs(bodyEmbedded.Font, candidate.WordCompatibleBody ?? string.Empty);
                 double fontSize = 9d * markupContext.WordCompatiblePrintScale;
                 TryResolveWordCompatibleBalloonTextInsets(labelEmbedded, bodyEmbedded,
                     markupContext.WordCompatiblePrintScale, candidate.WordCompatibleBodyLineHeightEm, candidate.WordCompatibleBodyParts,
@@ -1608,9 +1608,9 @@ internal sealed partial class DocxRenderer
             : placement.Body;
         if (labelResource is not null)
         {
-            title = SubstituteUncoveredGlyphs(labelResource.Embedded, title);
+            title = DocxTextAdvances.SubstituteUncoveredGlyphs(labelResource.Embedded.Font, title);
             if (placement.MarginCommentRows is null)
-                body = SubstituteUncoveredGlyphs(labelResource.Embedded, body);
+                body = DocxTextAdvances.SubstituteUncoveredGlyphs(labelResource.Embedded.Font, body);
         }
 
         DrawBalloonText(graphics, labelResource, title, placement.X + 3d, placement.Y + placement.Height - 7d, 5.5d,
@@ -1714,8 +1714,8 @@ internal sealed partial class DocxRenderer
         double wordCompatiblePrintScale,
         CancellationToken cancellationToken)
     {
-        string title = SubstituteUncoveredGlyphs(labelResource.Embedded, placement.WordCompatibleTitle ?? placement.Title);
-        string body = SubstituteUncoveredGlyphs(bodyResource.Embedded, placement.WordCompatibleBody ?? string.Empty);
+        string title = DocxTextAdvances.SubstituteUncoveredGlyphs(labelResource.Embedded.Font, placement.WordCompatibleTitle ?? placement.Title);
+        string body = DocxTextAdvances.SubstituteUncoveredGlyphs(bodyResource.Embedded.Font, placement.WordCompatibleBody ?? string.Empty);
         double fontSize = 9d * wordCompatiblePrintScale;
         double textX = placement.X + ResolveWordCompatibleBalloonTextInsetX(wordCompatiblePrintScale);
         TryResolveWordCompatibleBalloonTextInsets(labelResource.Embedded, bodyResource.Embedded,

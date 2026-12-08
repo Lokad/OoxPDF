@@ -759,7 +759,7 @@ internal sealed partial class DocxRenderer
                     .FirstOrDefault(resource => resource is not null);
             if (labelResource is not null)
             {
-                string glyphHex = labelResource.Embedded.EncodeGlyphHex(SubstituteUncoveredGlyphs(labelResource.Embedded, label));
+                string glyphHex = labelResource.Embedded.EncodeGlyphHex(DocxTextAdvances.SubstituteUncoveredGlyphs(labelResource.Embedded.Font, label));
                 if (glyphHex.Length != 0)
                 {
                     graphics.DrawGlyphText(labelResource.Name, labelFontSize, markerX + 1.5d, markerY + 1.4d, 0, 0, 0, glyphHex, italic: false, characterSpacing: 0d, textRenderingMode: 0, strokeRed: 0, strokeGreen: 0, strokeBlue: 0, strokeWidth: 0d);

@@ -241,6 +241,7 @@ internal static class DocxTextEmissionPlanner
         double layoutWidth,
         DocxTextEmissionPlan plan)
     {
+        text = DocxTextAdvances.SubstituteUncoveredGlyphs(embedded.Font, text);
         int glyphCount = CountMappedGlyphs(text, embedded);
         int glyphGapCount = Math.Max(0, glyphCount - 1);
         double naturalPdfWidth = embedded.MeasureTextPoints(text, plan.PdfFontSize, kerningEnabled: plan.PairKerningEnabled);

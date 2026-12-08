@@ -294,7 +294,48 @@ internal static class DocxCoreTests
         }
     }
 
-    private static DocxDocument ReadSpacingProbe(string paragraphs)
+    public static void DocxMissingGlyphReplacementKeepsPhysicalAdvanceAcrossRunSplits()
+    {
+        const string period = "\u3002";
+        const string bracket = "\uFF09";
+        const string paintedText = "P??H";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(resolver, mode, geometry);
+            var literal = Render(paintedText);
+            TestAssert.Equal(0, literal.Diagnostics.Count);
+            var expected = PortableRenderingTests.ReadPaintedSourceLabel(literal.Page, paintedText);
+
+            var whole = Render("P" + period + bracket + "H");
+            var split = Render("P" + period, bracket, "H");
+            TestAssert.Equal(whole.Diagnostics.Single(), split.Diagnostics.Single());
+            foreach (var variant in new[] { whole, split })
+            {
+                var warning = variant.Diagnostics.Single();
+                TestAssert.Equal("FONT_MISSING_GLYPHS", warning.Id);
+                TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+                TestAssert.Contains("U+3002, U+FF09", warning.Message);
+                var actual = PortableRenderingTests.ReadPaintedSourceLabel(variant.Page, paintedText);
+                TestAssert.True(expected.Zip(actual).All(pair => Vector2.Distance(pair.First.Origin, pair.Second.Origin) < .01f),
+                    "Both painted replacements and the following marker must stay at the literal question-mark positions.");
+            }
+
+            (PdfPage Page, List<OoxPdfDiagnostic> Diagnostics) Render(params string[] texts)
+            {
+                string runs = string.Concat(texts.Select(text => $"<w:r><w:rPr><w:sz w:val=\"24\"/></w:rPr><w:t>{text}</w:t></w:r>"));
+                var document = ReadSpacingProbe($"<w:p>{runs}</w:p>", mode);
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                var page = renderer.RenderPagesAsync(document, diagnostics.Add, CancellationToken.None)
+                    .ToBlockingEnumerable().Single();
+                return (page, diagnostics);
+            }
+        }
+    }
+
+    private static DocxDocument ReadSpacingProbe(string paragraphs, OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final)
     {
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
         {
@@ -322,7 +363,7 @@ internal static class DocxCoreTests
                 </w:document>
                 """
         });
-        return DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final);
+        return DocxTests.ReadDocx(input, mode);
     }
 
     public static void OfficePdfTextProfileExposesWordNumberedListCharacterSpacing()

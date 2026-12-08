@@ -648,7 +648,8 @@ internal sealed class DocxEmbeddedTextMeasurer(PdfEmbeddedFont embedded) : IDocx
 {
     public double MeasureText(DocxTextRun? run, string text, double fontSize)
     {
-        return DocxTextSpacing.AddCharacterSpacing(embedded.MeasureTextPoints(text, fontSize), run, text);
+        double width = DocxTextAdvances.MeasureEmbeddedGlyphAdvance(embedded.Font, text, fontSize, pairKerningEnabled: true, cancellationToken: default);
+        return DocxTextSpacing.AddCharacterSpacing(width, run, text);
     }
 
     public double MeasureSingleLineHeight(DocxTextRun? run, double fontSize)
