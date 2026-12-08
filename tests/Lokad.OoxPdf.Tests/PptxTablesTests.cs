@@ -340,6 +340,47 @@ internal static class PptxTablesTests
         TestAssert.True(horizontal[^1].Origin.X > horizontal[0].Origin.X &&
             Math.Abs(horizontal[^1].Origin.Y - horizontal[0].Origin.Y) < .01d,
             "An explicit horizontal body direction must retain the horizontal label.");
+
+        const string uri = "https://example.invalid/vertical-cell";
+        PdfPage compact = RenderMergedRowTestTable(72, 48,
+            MergedRowTestRow(24,
+                CompactVerticalCell("vert", "v1", "v2"),
+                CompactVerticalCell("vert270", "u1", "u2")) +
+            MergedRowTestRow(24, MergedRowTestCell(["Below"], 12), MergedRowTestCell([], 12)),
+            null, cellLink: uri);
+        AssertCompactCell("v1", "v2", x: 72d, downward: true);
+        AssertCompactCell("u1", "u2", x: 277d, downward: false);
+        TestAssert.Equal(5, PortableRenderingTests.ReadPaintedSourceLabel(compact, "Below").Count);
+
+        static string CompactVerticalCell(string direction, string first, string second)
+        {
+            const string properties = """<a:rPr sz="1200"><a:latin typeface="DejaVu Sans"/><a:hlinkClick r:id="rIdCellLink"/></a:rPr>""";
+            return $$"""
+                <a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>
+                  <a:pPr><a:lnSpc><a:spcPts val="2400"/></a:lnSpc><a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="0"/></a:spcAft></a:pPr>
+                  <a:r>{{properties}}<a:t>{{first}}</a:t></a:r><a:br/><a:r>{{properties}}<a:t>{{second}}</a:t></a:r>
+                </a:p></a:txBody><a:tcPr marL="0" marR="0" marT="0" marB="0" anchor="t" vert="{{direction}}"/></a:tc>
+                """;
+        }
+
+        void AssertCompactCell(string first, string second, double x, bool downward)
+        {
+            var clip = new PdfRectangle(x, compact.Height - 96d, 205d, 24d);
+            var lines = PortableRenderingTests.ReadPaintedSourceLabels(compact, [first, second], requiredClip: clip);
+            double direction = downward ? -1d : 1d;
+            TestAssert.True(direction * (lines[0][1].Origin.Y - lines[0][0].Origin.Y) > 0d &&
+                direction * (lines[1][0].Origin.X - lines[0][0].Origin.X) > 0d,
+                "Each vertical line and its following lane follow the authored writing direction.");
+            foreach (var glyph in lines.SelectMany(line => line))
+            {
+                TestAssert.True(compact.Annotations.Any(link => link.Uri == uri &&
+                    link.X >= clip.X - .01d && link.X + link.Width <= clip.X + clip.Width + .01d &&
+                    link.Y >= clip.Y - .01d && link.Y + link.Height <= clip.Y + clip.Height + .01d &&
+                    glyph.Ink.X >= link.X - .01d && glyph.Ink.X + glyph.Ink.Width <= link.X + link.Width + .01d &&
+                    glyph.Ink.Y >= link.Y - .01d && glyph.Ink.Y + glyph.Ink.Height <= link.Y + link.Height + .01d),
+                    "The link stays inside the same physical cell and covers the visible glyph.");
+            }
+        }
     }
 
     private static string MergedRowTestRow(int height, string left, string right) =>
@@ -358,10 +399,12 @@ internal static class PptxTablesTests
         return $$"""<a:tc {{merge}}><a:txBody><a:bodyPr wrap="square"{{bodyMode}}/><a:lstStyle/>{{paragraphs}}</a:txBody><a:tcPr marL="76200" marR="76200" marT="25400" marB="25400" anchor="t"{{cellMode}}/></a:tc>""";
     }
 
-    private static PdfPage RenderMergedRowTestTable(int top, int height, string rows, Action<OoxPdfDiagnostic>? sink)
+    private static PdfPage RenderMergedRowTestTable(int top, int height, string rows, Action<OoxPdfDiagnostic>? sink,
+        string? cellLink = null)
     {
         string slide = FormattableString.Invariant($$"""
-            <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
               <p:cSld><p:spTree><p:graphicFrame><p:xfrm>
                 <a:off x="914400" y="{{top * 12700}}"/><a:ext cx="5207000" cy="{{height * 12700}}"/>
               </p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>
@@ -369,7 +412,16 @@ internal static class PptxTablesTests
               </a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld>
             </p:sld>
             """);
-        using var input = TestFixtures.CreateZipPackage(PptxTests.BasicSlidePackageEntries(slide));
+        var parts = PptxTests.BasicSlidePackageEntries(slide);
+        if (cellLink is not null)
+        {
+            parts["ppt/slides/_rels/slide1.xml.rels"] = $$"""
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="rIdCellLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{{cellLink}}" TargetMode="External"/>
+                </Relationships>
+                """;
+        }
+        using var input = TestFixtures.CreateZipPackage(parts);
         using var package = OoxPackage.Open(input, default);
         return new PptxRenderer(new PortableRenderingTests.PinnedResolver())
             .RenderPagesAsync(new PptxReader().Read(package, default), package, sink, default)

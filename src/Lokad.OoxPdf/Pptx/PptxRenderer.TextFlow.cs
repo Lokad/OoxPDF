@@ -1070,6 +1070,21 @@ internal sealed partial class PptxRenderer
         // An explicit bodyPr rotation rotates only the glyphs. A shape's
         // writing mode exchanges the crop axes as well as the flow axes.
         var bounds = frame.Bounds;
+        if (frame.TableRowIndex.HasValue &&
+            frame.Orientation is (PptxTextOrientation.Vertical or PptxTextOrientation.Vertical270) &&
+            frame.BodyProperties.RotationDegrees.GetValueOrDefault() == 0d)
+        {
+            // Vertical cell flow swaps width and height around the cell center.
+            // The glyph transform already positions the text in the physical
+            // cell, so both paint and links need that cell's unswapped clip.
+            double cellHeight = OoxUnits.EmuToPoints(bounds.Height);
+            TryIntersectWithSlideBounds(OoxUnits.EmuToPoints(bounds.X),
+                document.SlideHeightPoints - OoxUnits.EmuToPoints(bounds.Y) - cellHeight,
+                OoxUnits.EmuToPoints(bounds.Width), cellHeight, document,
+                out double cellX, out double cellY, out double clipWidth, out double clipHeight);
+            return run with { ClipX = cellX, ClipY = cellY, ClipWidth = clipWidth, ClipHeight = clipHeight };
+        }
+
         if (!frame.TableRowIndex.HasValue)
         {
             double writingModeRotation = ShapeWritingModeClipRotation(bounds, frame.Orientation);
