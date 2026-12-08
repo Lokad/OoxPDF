@@ -2401,6 +2401,15 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(ordinary.Single().Content, Render(31).Single().Content);
             TestAssert.Equal(ordinary.Single().Content, Render(30, offset: 11).Single().Content);
 
+            var margin = Render(6, horizontalReference: "margin", horizontalOffset: 120);
+            TestAssert.Equal(1, margin.Length);
+            TestAssert.True(Regex.IsMatch(margin[0].Content, @"(?m)^156 60 144 6 re f\b"),
+                "A margin-relative rectangle retains its authored horizontal offset and starts at the owner line's bottom.");
+            TestAssert.Equal(FindLabel(ordinary, "Owner label"), FindLabel(margin, "Owner label"));
+            TestAssert.Equal(FindLabel(fitting, "Following label"), FindLabel(margin, "Following label"));
+            TestAssert.Equal(ordinary.Single().Content,
+                Render(6, offset: 11, horizontalReference: "margin", horizontalOffset: 120).Single().Content);
+
             var keptControl = Render(null, keep: true);
             var kept = Render(30, keep: true);
             TestAssert.Equal(2, kept.Length);
@@ -2416,9 +2425,11 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.True(tallControl.Select(page => page.Content).SequenceEqual(rejectedInk.Select(page => page.Content)),
                 "Oversized follower ink rejects the reservation and retains the original paragraph flow.");
 
-            PdfPage[] Render(int? height, int offset = 12, bool keep = false, bool tallFollower = false)
+            PdfPage[] Render(int? height, int offset = 12, bool keep = false, bool tallFollower = false,
+                string horizontalReference = "column", int horizontalOffset = 0)
             {
-                string anchor = height is int extent ? OwnerRectangle(extent, false, horizontalReference: "column", verticalOffset: offset) : string.Empty;
+                string anchor = height is int extent ? OwnerRectangle(extent, false, horizontalReference: horizontalReference,
+                    verticalOffset: offset, horizontalOffset: horizontalOffset) : string.Empty;
                 string keepProperties = keep ? "<w:keepNext/>" + RectangleOwnerSpacing(12) : RectangleOwnerSpacing(12);
                 string owner = $"<w:p><w:pPr>{keepProperties}</w:pPr>{anchor}<w:r><w:t>Owner label</w:t></w:r></w:p>";
                 string followerStyle = tallFollower ? """<w:rPr><w:sz w:val="72"/></w:rPr>""" : string.Empty;
@@ -2773,11 +2784,11 @@ internal static class DocxGlyphlessAnchorTests
         $"""<w:spacing w:before="0" w:after="0" w:line="{height * 20}" w:lineRule="exact"/>""";
 
     private static string OwnerRectangle(int height, bool hidden, string wrap = "<wp:wrapTopAndBottom/>", int width = 144,
-        string horizontalReference = "margin", int verticalOffset = 0) => $"""
+        string horizontalReference = "margin", int verticalOffset = 0, int horizontalOffset = 0) => $"""
         <w:r>{(hidden ? "<w:rPr><w:vanish/></w:rPr>" : string.Empty)}<w:drawing xmlns:wp="{OoxNamespaces.WordprocessingDrawingNamespace}"
                         xmlns:a="{OoxNamespaces.DrawingNamespace}" xmlns:wps="{OoxNamespaces.WordprocessingShapeNamespace}">
           <wp:anchor behindDoc="0" simplePos="0">
-            <wp:positionH relativeFrom="{horizontalReference}"><wp:posOffset>0</wp:posOffset></wp:positionH>
+            <wp:positionH relativeFrom="{horizontalReference}"><wp:posOffset>{horizontalOffset * 12700}</wp:posOffset></wp:positionH>
             <wp:positionV relativeFrom="paragraph"><wp:posOffset>{verticalOffset * 12700}</wp:posOffset></wp:positionV>
             <wp:extent cx="{width * 12700}" cy="{height * 12700}"/>{wrap}
             <a:graphic><a:graphicData uri="{OoxNamespaces.WordprocessingShapeNamespace}">

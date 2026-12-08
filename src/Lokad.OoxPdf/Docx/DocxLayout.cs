@@ -2406,7 +2406,8 @@ internal sealed partial class DocxLayoutEngine
         {
             if (!allowKeptFollowingWrap || paragraphWraps is null || chain.Count < 2 || chain[^1] - chain[0] + 1 != chain.Count ||
                 paragraphWraps.GetValueOrDefault(chain[^2]) is not
-                    [{ Drawing.IsBodyFollowingWrapRectangle: true, WrapExclusionHeight: > 0d } rectangle] ||
+                    [{ Drawing: { IsBodyFollowingWrapRectangle: true, EffectiveHorizontalRelativeFromValue: "column" },
+                        WrapExclusionHeight: > 0d } rectangle] ||
                 hasNormalNotes || paragraphSpacingScale != 1d || page.ColumnFrames.Count != 1)
                 return null;
             foreach (int block in chain)

@@ -785,12 +785,11 @@ internal sealed partial class DocxReader
             WrapRectangleFrame.Header => IsOffset(horizontal, "page") && IsOffset(vertical, "page") &&
                 (topAndBottom || square),
             WrapRectangleFrame.BodyParagraph => IsOffset(horizontal, "page") && IsOffset(vertical, "paragraph") && topAndBottom,
-            WrapRectangleFrame.BodyParagraphOwner => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
-                (ownerOffset == 0 && topAndBottom ||
-                 (ownerOffset == 0 || ownerOffset > 0 && square) && IsOpeningSideRectangle()) ||
-                IsOffset(horizontal, "column") && OoxUnits.ReadCoordinateEmus(horizontal!.Element(wp + "posOffset")!.Value) == 0 &&
-                IsOffset(vertical, "paragraph") && ownerOffset > 0 &&
-                topAndBottom,
+            WrapRectangleFrame.BodyParagraphOwner => IsOffset(vertical, "paragraph") &&
+                (IsOffset(horizontal, "margin") &&
+                    (topAndBottom || (ownerOffset == 0 || square) && IsOpeningSideRectangle()) ||
+                 topAndBottom && ownerOffset > 0 && IsOffset(horizontal, "column") &&
+                    OoxUnits.ReadCoordinateEmus(horizontal!.Element(wp + "posOffset")!.Value) == 0),
             WrapRectangleFrame.HiddenBodyParagraph => (IsOffset(horizontal, "margin") || IsOffset(horizontal, "column")) &&
                 IsOffset(vertical, "paragraph") &&
                 OoxUnits.ReadCoordinateEmus((string?)vertical?.Element(wp + "posOffset")) == 0 &&

@@ -64,7 +64,8 @@ internal sealed record DocxFloatingDrawing(
     public bool IsHiddenBodyAnchorRectangle { get; init; }
     public bool IsHiddenCellAnchorRectangle { get; init; }
     public bool IsCellBackgroundRectangle { get; init; }
-    public bool IsBodyFollowingWrapRectangle => IsBodyOwnerWrapRectangle && EffectiveHorizontalRelativeFromValue == "column";
+    public bool IsBodyFollowingWrapRectangle => IsBodyOwnerWrapRectangle && WrapKind == DocxFloatingWrapKind.TopAndBottom &&
+        OoxUnits.ReadCoordinateEmus(VerticalOffsetValue) is > 0;
     internal bool IsBelowOwnerSquareWrapRectangle => IsBodyOwnerWrapRectangle && WrapKind == DocxFloatingWrapKind.Square &&
         EffectiveHorizontalRelativeFromValue == "margin" && OoxUnits.ReadCoordinateEmus(VerticalOffsetValue) is > 0;
     public bool IsFixedBodyWrapRectangle { get; init; }
