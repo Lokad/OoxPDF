@@ -699,7 +699,9 @@ internal sealed partial class DocxReader
                 HasEffectFreeTextBoxFrame(anchor, textBoxContent),
             IsPageHeaderWrapRectangle = headerFill is not null,
             IsBodyWrapRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraph,
-            IsBodyOwnerWrapRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraphOwner,
+            IsBodyOwnerWrapRectangle = bodyFill is not null &&
+                bodyRectangleFrame is WrapRectangleFrame.BodyParagraphOwner or WrapRectangleFrame.BodyParagraphOwnerPair,
+            FollowsOpeningBodySquareWrapRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraphOwnerPair,
             IsBodyForegroundRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.BodyForeground,
             IsHiddenBodyAnchorRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.HiddenBodyParagraph,
             IsFixedBodyWrapRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.FixedBody,
@@ -725,7 +727,8 @@ internal sealed partial class DocxReader
     // payload on its existing textbox path.
     private enum WrapRectangleFrame
     {
-        Header, BodyParagraph, BodyParagraphOwner, BodyForeground, FixedBody, Cell, HiddenBodyParagraph, HiddenCellParagraph, CellBackground
+        Header, BodyParagraph, BodyParagraphOwner, BodyParagraphOwnerPair, BodyForeground, FixedBody, Cell,
+        HiddenBodyParagraph, HiddenCellParagraph, CellBackground
     }
 
     private static RgbColor? ReadPageHeaderWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors,
@@ -751,11 +754,40 @@ internal sealed partial class DocxReader
             "paragraph" when anchor.Element(wp + "wrapNone") is not null =>
                 OoxUnits.ReadCoordinateEmus((string?)anchor.Element(wp + "positionV")?.Element(wp + "posOffset")) is > 0
                     ? WrapRectangleFrame.BodyForeground : WrapRectangleFrame.HiddenBodyParagraph,
+            "paragraph" when FollowsOpeningBodySquareWrapRectangle(anchor) => WrapRectangleFrame.BodyParagraphOwnerPair,
             "paragraph" when ReadAnchorReferenceToken(anchor.Element(wp + "positionH")) is "margin" or "column" =>
                 WrapRectangleFrame.BodyParagraphOwner,
             _ => WrapRectangleFrame.BodyParagraph
         };
         return ReadPlainWrapFill(anchor, frame, themeColors, token);
+    }
+
+    private static bool FollowsOpeningBodySquareWrapRectangle(XElement anchor)
+    {
+        XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace;
+        if (anchor.Element(wp + "wrapSquare") is null ||
+            anchor.Parent?.Parent?.Parent is not { } paragraph || paragraph.Name != w + "p" ||
+            paragraph.Parent?.Name != w + "body") return false;
+
+        // Keep the first anchor on its existing single-shape path. Only a
+        // second drawing-only run can extend this opening prefix.
+        var prefix = paragraph.Elements().Take(4).Where(child => child.Name != w + "pPr").Take(3).ToArray();
+        if (prefix is not [var first, var second, ..] ||
+            ReadAnchor(first) is not { } firstAnchor || ReadAnchor(second) is not { } secondAnchor ||
+            anchor != secondAnchor ||
+            prefix.Length == 3 && ReadAnchor(prefix[2]) is not null) return false;
+        return IsOpeningSquare(firstAnchor) && IsOpeningSquare(secondAnchor);
+
+        XElement? ReadAnchor(XElement child) => child.Name == w + "r" &&
+            child.Elements().Where(runChild => runChild.Name != w + "rPr").Take(2).ToArray() is [var drawing] &&
+            drawing.Name == w + "drawing" && drawing.Elements().Take(2).ToArray() is [var onlyAnchor] &&
+            onlyAnchor.Name == wp + "anchor" ? onlyAnchor : null;
+
+        bool IsOpeningSquare(XElement candidate) =>
+            ReadAnchorReferenceToken(candidate.Element(wp + "positionH")) == "margin" &&
+            ReadAnchorReferenceToken(candidate.Element(wp + "positionV")) == "paragraph" &&
+            OoxUnits.ReadCoordinateEmus((string?)candidate.Element(wp + "positionV")?.Element(wp + "posOffset")) == 0 &&
+            (string?)candidate.Element(wp + "wrapSquare")?.Attribute("wrapText") == "bothSides";
     }
 
     private static bool IsAbsentOrFalseDrawingFlag(XAttribute? attribute) =>
@@ -767,7 +799,7 @@ internal sealed partial class DocxReader
         XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace;
         XNamespace wps = WordprocessingShapeNamespace;
         bool body = frame != WrapRectangleFrame.Header;
-        bool wrapsOwner = frame == WrapRectangleFrame.BodyParagraphOwner;
+        bool wrapsOwner = frame is WrapRectangleFrame.BodyParagraphOwner or WrapRectangleFrame.BodyParagraphOwnerPair;
         bool bodyForeground = frame == WrapRectangleFrame.BodyForeground;
         bool hiddenOwner = frame is WrapRectangleFrame.HiddenBodyParagraph or WrapRectangleFrame.HiddenCellParagraph;
         bool fixedBody = frame == WrapRectangleFrame.FixedBody;
@@ -795,6 +827,8 @@ internal sealed partial class DocxReader
                     (topAndBottom || (ownerOffset == 0 || square) && IsOpeningSideRectangle()) ||
                  topAndBottom && ownerOffset > 0 && IsOffset(horizontal, "column") &&
                     OoxUnits.ReadCoordinateEmus(horizontal!.Element(wp + "posOffset")!.Value) == 0),
+            WrapRectangleFrame.BodyParagraphOwnerPair => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
+                square && ownerOffset == 0,
             WrapRectangleFrame.BodyForeground => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
                 IsOpeningOwnerRun() && IsDrawingOnlyRun() && HasZeroEffectExtent(),
             WrapRectangleFrame.HiddenBodyParagraph => (IsOffset(horizontal, "margin") || IsOffset(horizontal, "column")) &&

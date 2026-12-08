@@ -62,6 +62,15 @@ internal sealed partial class DocxRenderer
         };
     }
 
+    private static void ProbePositionedGlyphInk(DocxTextEmissionSegment segment, PdfEmbeddedFont embedded,
+        DocxTextEmissionPlan plan, CancellationToken token, Func<PdfRectangle?, double, ushort, bool> observe)
+    {
+        embedded.EncodeGlyphText(DocxTextAdvances.SubstituteUncoveredGlyphs(embedded.Font, segment.Text), plan.PositioningCharacterSpacing,
+            plan.PdfFontSize, forcePositioningArray: true, kerningEnabled: plan.PairKerningEnabled,
+            nominalAdvanceFontSize: plan.NominalAdvanceFontSize,
+            stopObservingGlyphs: ObserveGlyphInk(embedded, segment, plan, token, observe));
+    }
+
     private static bool ShouldApplySyntheticBold(DocxTextRun style, DocxRunFontResource resource)
     {
         return style.EffectiveProperties.Bold && !resource.Resolution.Bold;

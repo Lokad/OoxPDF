@@ -1075,6 +1075,32 @@ internal sealed partial class DocxLayoutEngine
                 DocxSideWrapSide.Both, ownerIndex));
         }
 
+        void PlaceOpeningSquareWrapPair(DocxFloatingDrawingLayout first, DocxFloatingDrawingLayout second,
+            int ownerIndex, double minimumWidth)
+        {
+            double ownerTop = cursorY;
+            if (ResolveBodyWrapBands() is not null ||
+                ResolveParagraphWrapBand(first, ownerTop) is not { } band ||
+                ResolveParagraphWrapBand(second, ownerTop) != band || band.Top != ownerTop)
+                return;
+
+            var (left, right) = first.WrapExclusionX <= second.WrapExclusionX ? (first, second) : (second, first);
+            double leftEdge = left.WrapExclusionX!.Value;
+            double leftEnd = leftEdge + left.WrapExclusionWidth!.Value;
+            double rightEdge = right.WrapExclusionX!.Value;
+            double rightEnd = rightEdge + right.WrapExclusionWidth!.Value;
+            // The authored pair leaves one continuous interval between the
+            // body edges. Reject the pair before installing either band if
+            // it would need another frame or cannot offer that interval.
+            if (Math.Abs(leftEdge - x) > .000001d || Math.Abs(rightEnd - (x + width)) > .000001d ||
+                rightEdge - leftEnd < minimumWidth) return;
+
+            AddParagraphWrapBand(left, band, ownerTop,
+                new(band.Top, band.Bottom, leftEdge, leftEnd, DocxSideWrapSide.Both, ownerIndex));
+            AddParagraphWrapBand(right, band, ownerTop,
+                new(band.Top, band.Bottom, rightEdge, rightEnd, DocxSideWrapSide.Both, ownerIndex));
+        }
+
         bool TryRehomeOwnWrapRectangle(DocxFloatingDrawingLayout drawing, int ownerIndex, double required,
             double frameBottom, ref double ownerTop, out DocxVerticalWrapBand band)
         {
@@ -1137,8 +1163,8 @@ internal sealed partial class DocxLayoutEngine
             }
             if (side is { } sideBand)
             {
-                // Side admission checked that this physical frame has no other bands.
-                paragraphBands.Side = [sideBand];
+                // Opening pairs register both bands in left-to-right order.
+                (paragraphBands.Side ??= []).Add(sideBand);
             }
             else
             {
@@ -3894,11 +3920,24 @@ internal sealed partial class DocxLayoutEngine
                         spacingProfile.AppliedBeforeSpacing == 0d && admissionAfter == 0d;
                     if (ownWrapLine && sideBands is null && paragraphWraps?.GetValueOrDefault(elementIndex) is
                             [{ Drawing: { IsBodyOwnerWrapRectangle: true, IsBelowOwnerSquareWrapRectangle: false,
+                                FollowsOpeningBodySquareWrapRectangle: false,
                                 WrapKind: DocxFloatingWrapKind.Square or DocxFloatingWrapKind.Tight } } sideRectangle] &&
                         !string.IsNullOrWhiteSpace(line.Text) && DocxPlainBodyFrame.HasPlainTextContent(paragraph))
                     {
                         PlaceOwnSideWrap(sideRectangle, elementIndex, admissionAdvance, CurrentParagraphFrameBottom(admissionAfter),
                             DrawableAdvance(line) + textStartOffset + rightInset, canRehomeRectangle);
+                        sideBands = ResolveBodyWrapBands()?.Side;
+                    }
+                    if (lineIndex == 0 && sideBands is null && canResumeText &&
+                        lineProfile.Source == DocxLineHeightSource.ExactLineSpacing &&
+                        paragraph is { InlineReferences.Count: 0, FieldReferences.Count: 0, Shading: null } &&
+                        paragraphWraps?.GetValueOrDefault(elementIndex) is
+                            [{ Drawing: { IsBodyOwnerWrapRectangle: true, WrapKind: DocxFloatingWrapKind.Square } } firstRectangle,
+                             { Drawing.FollowsOpeningBodySquareWrapRectangle: true } secondRectangle] &&
+                        !string.IsNullOrWhiteSpace(line.Text) && DocxPlainBodyFrame.IsPlainParagraph(paragraph))
+                    {
+                        PlaceOpeningSquareWrapPair(firstRectangle, secondRectangle, elementIndex,
+                            Math.Max(textStartOffset, continuationTextStartOffset) + rightInset + 1d);
                         sideBands = ResolveBodyWrapBands()?.Side;
                     }
                     // A vertical wrap gap can separate lines on the same page.
@@ -4886,6 +4925,8 @@ internal sealed partial class DocxLayoutEngine
                     (!ownerRectangle || drawing.Drawing.WrapKind == DocxFloatingWrapKind.TopAndBottom ||
                      drawing.PageStartIndex == band.Page && drawing.PageEndIndex == band.Page &&
                      drawing.AnchorTextLine is { Segments.Count: > 0 } ownerLine &&
+                        (!drawing.Drawing.FollowsOpeningBodySquareWrapRectangle ||
+                         ownerLine.FirstLineInsetPoints is double ownerInset && Math.Abs(top - ownerLine.BaselineY - ownerInset) <= .000001d) &&
                         (drawing.Drawing.IsBelowOwnerSquareWrapRectangle
                             ? ownerLine.FirstLineInsetPoints is double inset && ownerLine.LineHeight is double height &&
                                 top <= ownerLine.BaselineY + inset - height + .000001d &&

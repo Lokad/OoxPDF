@@ -2445,6 +2445,85 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxOpeningBodyRectanglesWrapTheSameParagraphTogether()
+    {
+        const string square = """<wp:wrapSquare wrapText="bothSides"/>""";
+        const string leftFill = "36 732 120 24 re f";
+        const string rightFill = "456 732 120 24 re f";
+        const string unsupported = "DOCX_UNSUPPORTED_FLOATING_DRAWING";
+        string text = string.Join(' ', Enumerable.Range(1, 24).Select(number => $"item{number:D2}"));
+        string left = OwnerRectangle(24, false, square, width: 120);
+        string right = OwnerRectangle(24, false, square, width: 120, horizontalOffset: 420);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage placed = Render(left + right);
+            TestAssert.Contains(leftFill, placed.Content);
+            TestAssert.Contains(rightFill, placed.Content);
+            TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != unsupported),
+                "Both admitted rectangles have foreground paint.");
+            var lines = DocxCommentsTests.ReadEmbeddedGlyphTextShows(placed, usePageCoordinates: true, honorActualText: false)
+                .Where(show => !string.IsNullOrWhiteSpace(show.Text)).GroupBy(show => show.Y).ToArray();
+            TestAssert.Equal(text, string.Join(' ', lines.Select(line => string.Concat(line.Select(show => show.Text)).Trim())));
+            TestAssert.True(lines.Length >= 3, "The paragraph continues below both rectangles.");
+            TestAssert.Equal(156d, lines[0].First().X);
+            TestAssert.Equal(156d, lines[1].First().X);
+            TestAssert.Equal(36d, lines[2].First().X);
+            TestAssert.Equal(12d, lines[0].Key - lines[1].Key);
+
+            var ordinary = Render("");
+            var touching = Render(left + OwnerRectangle(24, false, square, width: 420, horizontalOffset: 120));
+            TestAssert.Equal(ordinary.Content, touching.Content);
+            TestAssert.True(diagnostics.Any(diagnostic => diagnostic.Id == unsupported),
+                "An unusable corridor retains the original unsupported-drawing fallback.");
+
+            var interrupted = Render(left + "<w:r><w:t>Opening text </w:t></w:r>" + right);
+            TestAssert.Equal(Render("<w:r><w:t>Opening text </w:t></w:r>").Content, interrupted.Content);
+
+            const string shortText = "<w:r><w:t>Short control</w:t></w:r>";
+            var single = Render(left, shortText);
+            TestAssert.Contains(leftFill, single.Content);
+            var unsupportedPeer = Render(left + right.Replace("prst=\"rect\"", "prst=\"ellipse\"", StringComparison.Ordinal), shortText);
+            TestAssert.Equal(single.Content, unsupportedPeer.Content);
+            var hiddenPeer = Render(left + OwnerRectangle(24, true, square, width: 120, horizontalOffset: 420), shortText);
+            TestAssert.Equal(single.Content, hiddenPeer.Content);
+
+            const string tallTail = """
+                <w:r><w:t>Small first line</w:t><w:br/><w:t>Small second line</w:t><w:br/></w:r>
+                <w:r><w:rPr><w:sz w:val="48"/></w:rPr><w:t>Large tail</w:t></w:r>
+                """;
+            var withoutTailWrap = Render("", tallTail);
+            var rejectedInk = Render(left + right, tallTail);
+            TestAssert.Equal(withoutTailWrap.Content, rejectedInk.Content);
+            TestAssert.True(diagnostics.Any(diagnostic => diagnostic.Id == unsupported),
+                "A full-width glyph above its allotted slot can intersect the foreground paint.");
+
+            string nextOwner = $"<w:p><w:pPr><w:pageBreakBefore/>{RectangleOwnerSpacing(12)}</w:pPr>{left}{shortText}</w:p>";
+            var separateOwners = RenderBody(left + right, tallTail, nextOwner);
+            TestAssert.Equal(2, separateOwners.Length);
+            TestAssert.True(ReadOrigins(withoutTailWrap).SequenceEqual(ReadOrigins(separateOwners[0])),
+                "The first page keeps the fallback glyph geometry when another owner still wraps.");
+            TestAssert.DoesNotContain(leftFill, separateOwners[0].Content);
+            TestAssert.DoesNotContain(rightFill, separateOwners[0].Content);
+            TestAssert.Contains(leftFill, separateOwners[1].Content);
+
+            static IEnumerable<(string Text, double X, double Y, double Size)> ReadOrigins(PdfPage page) =>
+                DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false)
+                    .Select(show => (show.Text, show.X, show.Y, show.Size));
+
+            PdfPage Render(string opening, string? content = null)
+                => RenderBody(opening, content ?? $"<w:r><w:t>{text}</w:t></w:r>").Single();
+
+            PdfPage[] RenderBody(string opening, string content, string after = "")
+            {
+                diagnostics.Clear();
+                string owner = $"<w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>{opening}{content}</w:p>";
+                return RenderFrameBody(owner + after, 15840, resolver, mode, geometry, diagnosticSink: diagnostics.Add);
+            }
+        }
+    }
+
     public static void DocxForegroundBodyRectangleKeepsItsOwnerAndFollowingLine()
     {
         const string fill = "156 708 144 24 re f";

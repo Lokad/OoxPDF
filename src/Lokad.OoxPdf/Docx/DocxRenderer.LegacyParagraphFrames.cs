@@ -248,7 +248,7 @@ internal sealed partial class DocxRenderer
                 // the measured advance. Probe the actual PDF glyph placements.
                 var plan = DocxTextEmissionPlanner.CreateForEmissionSegment(segment);
                 bool clipped = false;
-                var observe = ObserveGlyphInk(embedded, segment, plan, token, (paint, originX, glyph) =>
+                ProbePositionedGlyphInk(segment, embedded, plan, token, (paint, originX, glyph) =>
                 {
                     if (paint is not { } ink || ink.X + ink.Width > clipRight || ink.Y < clip.Y || ink.Y + ink.Height > clipTop)
                         return clipped = true;
@@ -259,9 +259,6 @@ internal sealed partial class DocxRenderer
                     return clipped = !allowsLeadingBearing || originX < clip.X || advance <= 0d ||
                         originX + advance > clipRight || ink.X + ink.Width / 2d <= clip.X;
                 });
-                embedded.EncodeGlyphText(DocxTextAdvances.SubstituteUncoveredGlyphs(embedded.Font, segment.Text), plan.PositioningCharacterSpacing,
-                    plan.PdfFontSize, forcePositioningArray: true, kerningEnabled: plan.PairKerningEnabled,
-                    nominalAdvanceFontSize: plan.NominalAdvanceFontSize, stopObservingGlyphs: observe);
                 if (clipped) return false;
             }
         }

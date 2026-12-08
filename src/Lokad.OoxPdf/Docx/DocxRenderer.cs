@@ -681,9 +681,21 @@ internal sealed partial class DocxRenderer
             var cellClearances = CollectCellWrapClearances(first.FloatingDrawings, cancellationToken);
             var paragraphWraps = scope == LegacyWrapScope.All && markupContext.WordCompatiblePrintScale == 1d
                 ? MeasureParagraphWraps(first, cancellationToken) : null;
-            if (paragraphWraps is not null &&
-                TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope, paragraphWraps: paragraphWraps) is { } withParagraphWraps)
-                return withParagraphWraps;
+            if (paragraphWraps is not null)
+            {
+                if (TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope, paragraphWraps: paragraphWraps) is { } withParagraphWraps)
+                    return withParagraphWraps;
+                if (paragraphWraps.Count > 1 && paragraphWraps.Values.Any(boxes => boxes.Any(box => box.Drawing.FollowsOpeningBodySquareWrapRectangle)))
+                {
+                    // A rejected pair must not revoke a separate measured
+                    // paragraph wrap that could be admitted on its own.
+                    var independentWraps = paragraphWraps.Where(entry =>
+                        !entry.Value.Any(box => box.Drawing.FollowsOpeningBodySquareWrapRectangle)).ToDictionary();
+                    if (independentWraps.Count > 0 &&
+                        TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope, paragraphWraps: independentWraps) is { } independent)
+                        return independent;
+                }
+            }
             if (floatingBands is not null || cellClearances is not null || scope != LegacyWrapScope.All || hasDeferredVmlTextBox)
             {
                 if (TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope) is { } admitted) return admitted;
@@ -752,6 +764,8 @@ internal sealed partial class DocxRenderer
                             canReflowLegacyAnchors: false, canConfirmVmlTextBox: canConfirmVmlTextBox);
                     }
                 }
+                if (paragraphWraps is not null &&
+                    !OpeningSquareWrapPairsClearText(wrapped, fontResources, markupContext, cancellationToken)) return null;
                 if (wrapScope != LegacyWrapScope.All)
                 {
                     // Measure full-width frames at their owners before clearing
@@ -795,9 +809,12 @@ internal sealed partial class DocxRenderer
     private static Dictionary<int, List<DocxFloatingDrawingLayout>>? MeasureParagraphWraps(DocxLayout layout, CancellationToken token)
     {
         Dictionary<int, List<DocxFloatingDrawingLayout>>? byBlock = null;
+        HashSet<int>? pairedBlocks = null;
         foreach (var drawing in layout.FloatingDrawings)
         {
             token.ThrowIfCancellationRequested();
+            if (drawing.Drawing is { FollowsOpeningBodySquareWrapRectangle: true, Revisions.Count: 0, LayoutBlockIndex: int pairedBlock })
+                (pairedBlocks ??= []).Add(pairedBlock);
             if (drawing is not { AnchorPageIndex: int pageIndex, AnchorColumnIndex: 0, AnchorTextLine: { } line,
                     AnchorBlockVerticalTop: double ownerTop, WrapExclusionX: double left, WrapExclusionWidth: > 0d and double width,
                     WrapExclusionTop: double top, WrapExclusionHeight: > 0d and double height,
@@ -830,7 +847,15 @@ internal sealed partial class DocxRenderer
             if (!byBlock.TryGetValue(block, out var boxes)) byBlock.Add(block, boxes = []);
             boxes.Add(drawing);
         }
-        return byBlock;
+        if (pairedBlocks is not null && byBlock is not null)
+            foreach (int block in pairedBlocks)
+            {
+                token.ThrowIfCancellationRequested();
+                if (byBlock.GetValueOrDefault(block) is not
+                    [{ Drawing.IsBodyOwnerWrapRectangle: true }, { Drawing.FollowsOpeningBodySquareWrapRectangle: true }])
+                    byBlock.Remove(block);
+            }
+        return byBlock is { Count: > 0 } ? byBlock : null;
     }
 
     private static bool HasBodyOwnerWrapTop(DocxFloatingDrawing drawing, DocxTextLineLayout line, double ownerTop, double bandTop)
@@ -842,6 +867,57 @@ internal sealed partial class DocxRenderer
             ? line is { LineHeightSource: DocxLineHeightSource.ExactLineSpacing, LineHeight: > 0d and double exactHeight } &&
               Math.Abs(ownerTop - exactHeight - bandTop) <= .000001d
             : bandTop == ownerTop;
+    }
+
+    private static bool OpeningSquareWrapPairsClearText(DocxLayout layout, DocxFontResources fonts,
+        DocxMarkupContext context, CancellationToken token)
+    {
+        DocxFloatingDrawingLayout? previous = null;
+        foreach (var drawing in layout.FloatingDrawings)
+        {
+            token.ThrowIfCancellationRequested();
+            if (drawing is { AdmittedBodyRectangle: true, Drawing.FollowsOpeningBodySquareWrapRectangle: true,
+                Drawing.LayoutBlockIndex: int block, AnchorPageIndex: int pageIndex })
+            {
+                if (previous is not { AdmittedBodyRectangle: true } || previous.Drawing.LayoutBlockIndex != block ||
+                    previous.AnchorPageIndex != pageIndex) return false;
+
+                PdfRectangle first = WrittenFrame(previous), second = WrittenFrame(drawing);
+                var page = layout.Pages[pageIndex];
+                var pageContext = WithPageTextEmissionOffsets(context, layout, pageIndex, separatePlainHeaderOrigins: false);
+                foreach (var item in page.Items)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (item is not DocxTextLineLayout { SourceBlockIndex: int sourceBlock } line ||
+                        sourceBlock < block - 1 || sourceBlock > block + 1) continue;
+
+                    // Glyphs can exceed an exact line slot. Check the owner
+                    // and the adjacent text against the actual foreground fills.
+                    foreach (var segment in CreateTextEmissionSegments(line, fonts, page.GetPageNumber(pageIndex + 1),
+                        layout.Pages.Count, ResolveTextEmissionFontScale(pageContext), ResolveTextEmissionBaselineOffset(pageContext),
+                        ResolveTextEmissionXOffset(pageContext), UsesWordCompatibleAllMarkupTextProfile(pageContext), token))
+                    {
+                        if (segment.IsTerminalLineSpace || string.IsNullOrWhiteSpace(segment.Text)) continue;
+                        if (segment.Resource is not { Embedded: { } embedded }) return false;
+                        bool intersects = false;
+                        var plan = DocxTextEmissionPlanner.CreateForEmissionSegment(segment);
+                        ProbePositionedGlyphInk(segment, embedded, plan, token, (paint, _, _) =>
+                            intersects = paint is not { } ink || Intersects(ink, first) || Intersects(ink, second));
+                        if (intersects) return false;
+                    }
+                }
+            }
+            previous = drawing;
+        }
+        return true;
+
+        static PdfRectangle WrittenFrame(DocxFloatingDrawingLayout drawing) => ResolveWrittenRectangle(
+            new(drawing.PlacedX!.Value, drawing.PlacedTop!.Value - drawing.ExtentHeightPoints!.Value,
+                drawing.ExtentWidthPoints!.Value, drawing.ExtentHeightPoints.Value));
+
+        static bool Intersects(PdfRectangle ink, PdfRectangle rectangle) =>
+            ink.X < rectangle.X + rectangle.Width && ink.X + ink.Width > rectangle.X &&
+            ink.Y < rectangle.Y + rectangle.Height && ink.Y + ink.Height > rectangle.Y;
     }
 
     private static bool IncludesOriginalBodyBands(IReadOnlyList<(int Index, bool WrapsOwnLine)> original,
