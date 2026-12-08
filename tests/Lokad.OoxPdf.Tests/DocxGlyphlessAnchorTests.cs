@@ -1295,6 +1295,7 @@ internal static class DocxGlyphlessAnchorTests
                 var link = split[1].Annotations.Single();
                 TestAssert.Equal(uri, link.Uri);
                 TestAssert.Equal(new PdfRectangle(60, 260, 380, 100), new PdfRectangle(link.X, link.Y, link.Width, link.Height));
+                CheckEditingRange(split, prefix);
                 var contour = Paint(prefix, prefix == 6000 ? "wrapTight" : "wrapThrough");
                 TestAssert.True(split.Select(page => page.Content).SequenceEqual(contour.Select(page => page.Content)),
                     "A full-frame contour preserves all line and picture owners through the split.");
@@ -1342,6 +1343,7 @@ internal static class DocxGlyphlessAnchorTests
                 var link = recovered[1].Annotations.Single();
                 TestAssert.Equal(uri, link.Uri);
                 TestAssert.Equal(new PdfRectangle(60, 260, 380, 100), new PdfRectangle(link.X, link.Y, link.Width, link.Height));
+                CheckEditingRange(recovered, 6600);
 
                 var leadingFitting = Paint(1200);
                 TestAssert.Equal(1, leadingFitting.Length);
@@ -1362,6 +1364,21 @@ internal static class DocxGlyphlessAnchorTests
             prefixSpacing.Attribute(w + "after")!.Remove();
             drawingRun.Remove();
             textRun.AddAfterSelf(drawingRun);
+
+            void CheckEditingRange(PdfPage[] expected, int prefix)
+            {
+                var start = new XElement(w + "proofErr", new XAttribute(w + "type", "spellStart"));
+                var end = new XElement(w + "proofErr", new XAttribute(w + "type", "spellEnd"));
+                drawingRun.AddBeforeSelf(start);
+                drawingRun.AddAfterSelf(end);
+                var edited = Paint(prefix);
+                start.Remove();
+                end.Remove();
+                TestAssert.True(expected.Select(page => page.Content).SequenceEqual(edited.Select(page => page.Content)),
+                    "An editing range preserves painted owner lines and picture placement on both pages.");
+                TestAssert.Equal(expected[1].Annotations.Single(), edited[1].Annotations.Single());
+                TestAssert.Equal(0, edited[0].Annotations.Count);
+            }
 
             PdfPage[] Paint(int prefixHeight, string wrapName = "wrapSquare")
             {

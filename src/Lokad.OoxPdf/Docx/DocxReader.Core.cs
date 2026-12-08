@@ -509,15 +509,15 @@ internal sealed partial class DocxReader
                 element.RemoveAnnotations<DocxParagraphDrawingOwner>();
     }
 
-    private static bool RecordsDrawingSourcePosition(XElement anchor) =>
+    private static bool RecordsDrawingSourcePosition(XElement anchor, CancellationToken token) =>
         IsVisibleDrawingPayload(anchor) &&
         (DocxFloatingDrawing.IsTextRelativeReference(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionH")), horizontal: true) ||
          DocxFloatingDrawing.IsTextRelativeReference(ReadAnchorReferenceToken(anchor.Element(WordprocessingDrawingNamespace + "positionV")), horizontal: false) ||
-         IsBoundaryBodyWrapDrawing(anchor));
+         IsBoundaryBodyWrapDrawing(anchor, token));
 
     // Keep source ownership for paragraph-relative pictures at either boundary
     // and square textboxes that open the paragraph.
-    private static bool IsBoundaryBodyWrapDrawing(XElement anchor)
+    private static bool IsBoundaryBodyWrapDrawing(XElement anchor, CancellationToken token)
     {
         XNamespace wp = WordprocessingDrawingNamespace;
         XNamespace w = WordprocessingNamespace;
@@ -527,18 +527,32 @@ internal sealed partial class DocxReader
             !string.Equals(ReadAnchorReferenceToken(anchor.Element(wp + "positionV")), "paragraph", StringComparison.OrdinalIgnoreCase))
             return false;
 
-        bool opensParagraph = paragraph.Elements().FirstOrDefault(element => element.Name != w + "pPr") == run &&
-            run.Elements().FirstOrDefault(element => element.Name != w + "rPr") == drawing;
+        bool opensParagraph = run.Elements().FirstOrDefault(element => element.Name != w + "rPr") == drawing &&
+            HasOnlyBoundaryMarkup(run.ElementsBeforeSelf(), allowParagraphProperties: true);
         var payload = anchor.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData");
         string? squareSide = DocxFloatingWrapKindExtensions.ReadSquareWrapSide((string?)anchor.Element(wp + "wrapSquare")?.Attribute("wrapText"));
         if (payload?.Element(PictureNamespace + "pic") is not null)
-            return (opensParagraph || paragraph.Elements().LastOrDefault() == run && run.Elements().LastOrDefault() == drawing) &&
+            return (opensParagraph || !drawing.ElementsAfterSelf().Any() && HasOnlyBoundaryMarkup(run.ElementsAfterSelf())) &&
                 (squareSide is not null || HasFullImageContour(anchor, anchor.Element(wp + "wrapTight") ?? anchor.Element(wp + "wrapThrough")));
 
         return opensParagraph && squareSide == "bothsides" &&
             ReadAnchorReferenceToken(anchor.Element(wp + "positionH")) == "column" &&
             payload?.Element(WordprocessingShapeNamespace + "wsp")?.Element(WordprocessingShapeNamespace + "txbx") is not null;
+
+        bool HasOnlyBoundaryMarkup(IEnumerable<XElement> elements, bool allowParagraphProperties = false)
+        {
+            foreach (XElement element in elements)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!(allowParagraphProperties && element.Name == w + "pPr") && !IsTransparentDrawingBoundaryMarker(element))
+                    return false;
+            }
+            return true;
+        }
     }
+
+    private static bool IsTransparentDrawingBoundaryMarker(XElement element) =>
+        DocxSourceXml.IsBookmarkMarker(element) || DocxSourceXml.IsNonPrintingMarker(element);
 
     private static bool HasFullImageContour(XElement anchor, XElement? wrap) =>
         anchor.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData")?.Element(PictureNamespace + "pic") is not null &&
@@ -809,8 +823,7 @@ internal sealed partial class DocxReader
             foreach (XElement child in DocxSourceXml.StoredChildren(owner, inlineSdtBoundaries))
             {
                 token.ThrowIfCancellationRequested();
-                if ((owner == paragraph && child.Name == w + "pPr") || DocxSourceXml.IsBookmarkMarker(child) ||
-                    DocxSourceXml.IsNonPrintingMarker(child)) continue;
+                if ((owner == paragraph && child.Name == w + "pPr") || IsTransparentDrawingBoundaryMarker(child)) continue;
                 if (DocxSourceXml.IsTransparentInlineContainer(child))
                 {
                     foreach (XElement item in StoredOpeningItems(child)) yield return item;

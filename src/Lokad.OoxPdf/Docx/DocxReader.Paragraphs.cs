@@ -1483,7 +1483,7 @@ internal sealed partial class DocxReader
                 if (resolvedRun.Hidden != true &&
                     child.Name == WordprocessingNamespace + "drawing" &&
                     child.Element(WordprocessingDrawingNamespace + "anchor") is { } anchor &&
-                    RecordsDrawingSourcePosition(anchor) &&
+                    RecordsDrawingSourcePosition(anchor, cancellationToken) &&
                     (field is null || complexFieldStack.All(item => item is { InResult: true, HasLockedResult: true })))
                 {
                     if (anchor.Annotation<DocxDrawingTextSource>() is not { } source)
