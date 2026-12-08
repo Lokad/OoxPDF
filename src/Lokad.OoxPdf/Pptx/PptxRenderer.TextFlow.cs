@@ -830,11 +830,12 @@ internal sealed partial class PptxRenderer
         (HasAbsentAutofit(frame.BodyProperties) || HasNoAutoFit(frame.BodyProperties)) &&
         (string?)frame.Shape.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst") == "rect";
 
-    private static bool UsesOrdinaryTopAnchoredSlideTextFrame(PptxTextFrameModel frame) =>
+    private static bool UsesOrdinaryTopAnchoredSlideTextFrame(PptxTextFrameModel frame, bool allowTranslationGroup = false) =>
         UsesOrdinaryRectangularTextFrame(frame) &&
         frame.InheritedPlaceholderCount == 0 &&
         frame.Shape.Name == PresentationNamespace + "sp" &&
-        frame.Shape.Parent?.Name == PresentationNamespace + "spTree" &&
+        (frame.Shape.Parent?.Name == PresentationNamespace + "spTree" ||
+            allowTranslationGroup && IsTranslationGroupedSlideShape(frame.Shape)) &&
         frame.Shape.Document?.Root?.Name == PresentationNamespace + "sld" &&
         frame.TextBody.Element(DrawingNamespace + "bodyPr")?.Element(DrawingNamespace + "prstTxWarp") is null &&
         frame.BodyProperties is
@@ -842,6 +843,24 @@ internal sealed partial class PptxRenderer
             VerticalAnchor: TextVerticalAnchor.Top, AnchorCenter: not true, RightToLeftColumns: false,
             ClipsTextHorizontally: false, VerticalOverflow: PptxTextVerticalOverflow.Overflow
         };
+
+    private static bool IsTranslationGroupedSlideShape(XElement shape)
+    {
+        if (shape.Parent is not { } group || group.Name != PresentationNamespace + "grpSp" ||
+            group.Parent?.Name != PresentationNamespace + "spTree" ||
+            group.Parent.Parent?.Name != PresentationNamespace + "cSld" ||
+            group.Parent.Parent.Parent?.Name != PresentationNamespace + "sld" || IsPlaceholder(shape))
+            return false;
+
+        // The frame already carries the mapped bounds. Require both authored
+        // group extents so the unscaled malformed fallback is kept separate.
+        XElement? childExtents = group.Element(PresentationNamespace + "grpSpPr")?
+            .Element(DrawingNamespace + "xfrm")?.Element(DrawingNamespace + "chExt");
+        return childExtents is not null && PptxSceneBuilder.ReadGroupTransform(group) is
+            { Width: > 0, Height: > 0, ScaleX: 1d, ScaleY: 1d, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false } &&
+            OoxXml.ParseOptionalLong(childExtents, "cx", 0L) > 0L &&
+            OoxXml.ParseOptionalLong(childExtents, "cy", 0L) > 0L;
+    }
 
     private static bool UsesOrdinaryLineSpacing(PptxTextParagraphModel paragraph) =>
         !paragraph.HasManualLineBreak && paragraph.Style is { LineSpacing.IsExplicit: false, SpacingBefore: 0d, SpacingAfter: 0d };

@@ -88,7 +88,7 @@ internal sealed partial class PptxRenderer
         PptxTextFrameModel frame = flowFrame.Model;
         TableWordArtSlots? slots = frame.WordArtSlots;
         if (frame.Orientation is not (PptxTextOrientation.WordArtVertical or PptxTextOrientation.WordArtVerticalRightToLeft) ||
-            slots is null && !UsesOrdinaryTopAnchoredSlideTextFrame(frame) ||
+            slots is null && !UsesOrdinaryTopAnchoredSlideTextFrame(frame, allowTranslationGroup: true) ||
             flowFrame.Paragraphs.Count == 0 ||
             flowFrame.Paragraphs[0].Runs.Count == 0)
         {

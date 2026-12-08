@@ -579,6 +579,58 @@ internal static class PptxTypographyTests
         TestAssert.Contains("0 -1 1 0", shortPage.Content);
     }
 
+    public static void PptxFittingStackedWordArtKeepsPaintInEquivalentSlideGroups()
+    {
+        const string label = "Wxyz";
+        const string noWrap = """lIns="0" rIns="0" tIns="0" bIns="0" wrap="none" """;
+        const int shapeWidth = 220 * 12_700;
+        const int shapeHeight = 140 * 12_700;
+        const int left = 12 * 12_700;
+        const int top = 150 * 12_700;
+        // The panel covers the rotated fallback at the right edge of the
+        // frame. The upright column at the left edge stays visible.
+        const string panel = """
+            <p:sp><p:spPr>
+              <a:xfrm><a:off x="2387600" y="1816100"/><a:ext cx="685800" cy="787400"/></a:xfrm>
+              <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+              <a:ln><a:noFill/></a:ln>
+            </p:spPr></p:sp>
+            """;
+        string runs = VerticalProbeRun("Wx", size: 1200) + VerticalProbeRun("yz", size: 2800);
+        PdfPage direct = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, runs,
+            composeShapes: shape => shape + panel);
+        var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(direct, label);
+        TestAssert.Equal(label.Length, glyphs.Count);
+        TestAssert.True(glyphs.All(glyph => glyph.Ink.X + glyph.Ink.Width < 188),
+            "The upright glyphs remain at the left of the foreground panel.");
+
+        PdfPage neutral = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, runs,
+            composeShapes: shape => Wrap(shape, 0, 0, shapeWidth));
+        PdfPage translated = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, runs,
+            composeShapes: shape => Wrap(shape, 5 * 12_700, 8 * 12_700, shapeWidth));
+        TestAssert.Equal(direct.Content, neutral.Content);
+        TestAssert.Equal(direct.Content, translated.Content);
+
+        PdfPage scaled = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, runs,
+            composeShapes: shape => Wrap(shape, 0, 0, shapeWidth * 2));
+        TestAssert.Contains("0 -1 1 0", scaled.Content);
+
+        static string Wrap(string shape, int dx, int dy, int groupWidth)
+        {
+            string local = shape.Replace($"""<a:off x="{left}" y="{top}"/>""",
+                $"""<a:off x="{left - dx}" y="{top - dy}"/>""", StringComparison.Ordinal);
+            return $"""
+                <p:grpSp>
+                  <p:grpSpPr><a:xfrm>
+                    <a:off x="{left + dx}" y="{top + dy}"/><a:ext cx="{groupWidth}" cy="{shapeHeight}"/>
+                    <a:chOff x="{left}" y="{top}"/><a:chExt cx="{shapeWidth}" cy="{shapeHeight}"/>
+                  </a:xfrm></p:grpSpPr>
+                  {local}
+                </p:grpSp>{panel}
+                """;
+        }
+    }
+
     public static void PptxStackedWordArtStartsOneColumnPerFittingParagraph()
     {
         const string label = "Wxyz";
@@ -778,8 +830,21 @@ internal static class PptxTypographyTests
     }
 
     private static PdfPage RenderVerticalTextProbe(string orientation, int width, int height, string bodyAttributes,
-        string runs, int x = 152400, string? additionalParagraphs = null, string? shapeExtensions = null)
+        string runs, int x = 152400, string? additionalParagraphs = null, string? shapeExtensions = null,
+        Func<string, string>? composeShapes = null)
     {
+        string shape = $$"""
+            <p:sp>
+              <p:spPr>
+                <a:xfrm><a:off x="{{x}}" y="1905000"/><a:ext cx="{{width}}" cy="{{height}}"/></a:xfrm>
+                <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
+              </p:spPr>
+              <p:txBody>
+                <a:bodyPr vert="{{orientation}}" anchor="t" {{bodyAttributes}}/>
+                <a:lstStyle/>{{VerticalProbeParagraph(runs)}}{{additionalParagraphs}}
+              </p:txBody>{{shapeExtensions}}
+            </p:sp>
+            """;
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
@@ -793,16 +858,7 @@ internal static class PptxTypographyTests
                 """,
             ["ppt/slides/slide1.xml"] = $$"""
                 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-                  <p:cSld><p:spTree><p:sp>
-                    <p:spPr>
-                      <a:xfrm><a:off x="{{x}}" y="1905000"/><a:ext cx="{{width}}" cy="{{height}}"/></a:xfrm>
-                      <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
-                    </p:spPr>
-                    <p:txBody>
-                      <a:bodyPr vert="{{orientation}}" anchor="t" {{bodyAttributes}}/>
-                      <a:lstStyle/>{{VerticalProbeParagraph(runs)}}{{additionalParagraphs}}
-                    </p:txBody>{{shapeExtensions}}
-                  </p:sp></p:spTree></p:cSld>
+                  <p:cSld><p:spTree>{{composeShapes?.Invoke(shape) ?? shape}}</p:spTree></p:cSld>
                 </p:sld>
                 """
         });
