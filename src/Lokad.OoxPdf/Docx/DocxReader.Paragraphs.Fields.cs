@@ -143,13 +143,9 @@ internal sealed partial class DocxReader
         ReadOnlySpan<char> switches = code[switchIndex..];
         while (!switches.IsEmpty)
         {
-            if (!switches.StartsWith("\\*", StringComparison.Ordinal)) return DocxCounterFormat.Decimal;
-            switches = switches[2..];
-            int next = switches.IndexOf('\\');
-            ReadOnlySpan<char> token = (next < 0 ? switches : switches[..next]).Trim();
-            if (token.Length >= 2 && token[0] == '"' && token[^1] == '"')
-                token = token[1..^1];
-            switches = next < 0 ? default : switches[next..];
+            if (!TryReadGeneralFormattingSwitch(switches, out var token, out var remaining))
+                return DocxCounterFormat.Decimal;
+            switches = remaining;
             if (IsFieldCharacterFormat(token) && !hasCharacterFormat)
             {
                 hasCharacterFormat = true;
@@ -170,6 +166,40 @@ internal sealed partial class DocxReader
             if (format is null) return DocxCounterFormat.Decimal;
         }
         return format;
+    }
+
+    private static bool CanBindStaticSectionPageTotal(string? instruction)
+    {
+        ReadOnlySpan<char> code = instruction.AsSpan();
+        int firstSwitch = code.IndexOf('\\');
+        ReadOnlySpan<char> opcode = firstSwitch < 0 ? code : code[..firstSwitch];
+        if (!opcode.Trim().Equals("SECTIONPAGES", StringComparison.OrdinalIgnoreCase)) return false;
+        if (firstSwitch < 0) return true;
+
+        bool hasArabic = false, hasMergeFormat = false;
+        ReadOnlySpan<char> switches = code[firstSwitch..];
+        while (!switches.IsEmpty)
+        {
+            if (!TryReadGeneralFormattingSwitch(switches, out var token, out var remaining)) return false;
+            if (!hasArabic && token.Equals("Arabic", StringComparison.OrdinalIgnoreCase)) hasArabic = true;
+            else if (!hasMergeFormat && token.Equals("MERGEFORMAT", StringComparison.OrdinalIgnoreCase)) hasMergeFormat = true;
+            else return false;
+            switches = remaining;
+        }
+        return true;
+    }
+
+    private static bool TryReadGeneralFormattingSwitch(ReadOnlySpan<char> switches,
+        out ReadOnlySpan<char> token, out ReadOnlySpan<char> remaining)
+    {
+        token = remaining = default;
+        if (!switches.StartsWith("\\*", StringComparison.Ordinal)) return false;
+        switches = switches[2..];
+        int next = switches.IndexOf('\\');
+        remaining = next < 0 ? default : switches[next..];
+        token = (next < 0 ? switches : switches[..next]).Trim();
+        if (token.Length >= 2 && token[0] == '"' && token[^1] == '"') token = token[1..^1];
+        return true;
     }
 
     private static bool UsesDefaultDynamicFieldFormatting(ReadOnlySpan<char> instruction, DocxFieldKind kind) => kind switch

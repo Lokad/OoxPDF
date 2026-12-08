@@ -2158,7 +2158,7 @@ internal sealed partial class DocxReader
             HasSeparate = hasSeparate,
             HasCachedResult = hasCachedResult,
             CanUpdateStaticSectionPages = canUpdateStaticSectionPages && rendersCachedResult &&
-                runs.Count - fieldTextRunIndex == 1 && instruction.AsSpan().Trim().Equals("SECTIONPAGES", StringComparison.OrdinalIgnoreCase),
+                runs.Count - fieldTextRunIndex == 1 && CanBindStaticSectionPageTotal(instruction),
             HasEmptyLockedCounterResult = hasClosedLockedResult && kind.IsDynamic() &&
                 placeholder is null && !hasCachedResult && runs.Count == fieldTextRunIndex,
             RendersCachedResult = rendersCachedResult,

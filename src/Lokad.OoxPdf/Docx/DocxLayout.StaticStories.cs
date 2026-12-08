@@ -155,18 +155,41 @@ internal sealed partial class DocxLayoutEngine
         if (field is null || (uint)field.TextRunIndex >= (uint)paragraph.Runs.Count)
             return layout;
 
-        var segment = line.Segments[^1];
         var run = paragraph.Runs[field.TextRunIndex];
         string saved = run.Text;
-        if (!ReferenceEquals(segment.StyleRun, run) || segment.Text != saved || saved.Length == 0 ||
-            saved.AsSpan().IndexOfAnyExceptInRange('0', '9') >= 0 || !line.Text.EndsWith(saved, StringComparison.Ordinal))
+        if (saved.Length == 0 || saved.AsSpan().IndexOfAnyExceptInRange('0', '9') >= 0)
             return layout;
+
+        int index = line.Segments.Count - 1;
+        int fieldOffset = line.Text.Length - saved.Length;
+        var terminal = line.Segments[index];
+        if (!ReferenceEquals(terminal.StyleRun, run) || terminal.Text != saved ||
+            !line.Text.EndsWith(saved, StringComparison.Ordinal))
+        {
+            index = -1;
+            int offset = 0;
+            for (int i = 0; i < line.Segments.Count; i++)
+            {
+                var part = line.Segments[i];
+                if (part.Text.Length > line.Text.Length - offset ||
+                    !line.Text.AsSpan(offset, part.Text.Length).SequenceEqual(part.Text)) return layout;
+                if (ReferenceEquals(part.StyleRun, run))
+                {
+                    if (index >= 0 || part.Text != saved) return layout;
+                    index = i;
+                    fieldOffset = offset;
+                }
+                offset += part.Text.Length;
+            }
+            if (index < 0 || offset != line.Text.Length) return layout;
+        }
 
         sectionPageSpans ??= MeasureStaticSectionPageSpans(pages, token);
         if (!sectionPageSpans.TryGetValue(page.SectionProperties, out var span))
             return layout;
 
         string total = (span.Last - span.First + 1).ToString(CultureInfo.InvariantCulture);
+        var segment = line.Segments[index];
         double size = segment.FontSize ?? line.FontSize;
         if (total == saved || total.Length != saved.Length ||
             !measurer.HasPrimaryGlyphCoverage(run, saved) || !measurer.HasPrimaryGlyphCoverage(run, total) ||
@@ -176,8 +199,9 @@ internal sealed partial class DocxLayoutEngine
         // Only a complete, equal-advance number can take the measured slot.
         // Leave the original run intact for source formatting and references.
         var segments = line.Segments.ToArray();
-        segments[^1] = segment with { Text = total };
-        return layout with { TextLines = [line with { Segments = segments, Text = line.Text[..^saved.Length] + total }] };
+        segments[index] = segment with { Text = total };
+        return layout with { TextLines = [line with { Segments = segments,
+            Text = string.Concat(line.Text.AsSpan(0, fieldOffset), total, line.Text.AsSpan(fieldOffset + saved.Length)) }] };
     }
 
     private static Dictionary<DocxSectionLayoutProperties, (int First, int Last)> MeasureStaticSectionPageSpans(

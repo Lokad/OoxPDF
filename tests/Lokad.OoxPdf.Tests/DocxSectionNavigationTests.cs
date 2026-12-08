@@ -1235,6 +1235,48 @@ internal static class DocxSectionNavigationTests
         });
     }
 
+    public static void DocxStaticSectionTotalKeepsItsSlotBetweenPageFields()
+    {
+        foreach (var mode in Modes)
+        foreach (var (instruction, expected) in new[]
+        {
+            ("SECTIONPAGES \\* Arabic \\* MERGEFORMAT", 2),
+            ("SECTIONPAGES \\* Roman \\* MERGEFORMAT", 7),
+        })
+        WithMutation("two-title", (parts, xml) =>
+        {
+            XElement body = xml.Root!.Element(W + "body")!;
+            XElement incoming = body.Element(W + "sectPr")!;
+            incoming.Elements(W + "footerReference").Remove();
+            incoming.Elements(W + "titlePg").Remove();
+            incoming.Elements(W + "pgNumType").Remove();
+            incoming.AddFirst(new XElement(W + "footerReference", new XAttribute(W + "type", "default"),
+                new XAttribute(R + "id", "combined-section-total")));
+            incoming.AddBeforeSelf(new XElement(W + "p", new XElement(W + "pPr", new XElement(W + "pageBreakBefore")),
+                Run("LAST SHEET")));
+            AddStoryPart(parts, "combined-section-total", "footer", new XElement(W + "ftr", new XElement(W + "p",
+                Run("Page "), Field("PAGE"), Run(" of "), Field(instruction), Run(" ("), Field("NUMPAGES"), Run(" in total)"))));
+        }, path =>
+        {
+            PdfPage[] pages = Render(path, mode);
+            TestAssert.Equal(3, pages.Length);
+            TestAssert.Contains($"Page 2 of {expected} (3 in total)", Text(pages[1]));
+            TestAssert.Contains($"Page 3 of {expected} (3 in total)", Text(pages[2]));
+        });
+
+        static XElement Run(string text) => new(W + "r", new XElement(W + "t",
+            new XAttribute(XNamespace.Xml + "space", "preserve"), text));
+
+        static XElement[] Field(string instruction) =>
+        [
+            Marker("begin"),
+            new(W + "r", new XElement(W + "instrText", new XAttribute(XNamespace.Xml + "space", "preserve"), instruction)),
+            Marker("separate"), Run("7"), Marker("end"),
+        ];
+
+        static XElement Marker(string type) => new(W + "r", new XElement(W + "fldChar", new XAttribute(W + "fldCharType", type)));
+    }
+
     public static void DocxContinuousSectionRestartsWhenItsFirstPositionedTableMoves()
     {
         foreach (var mode in Modes)
