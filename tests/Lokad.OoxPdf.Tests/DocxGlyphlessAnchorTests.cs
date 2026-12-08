@@ -2661,6 +2661,17 @@ internal static class DocxGlyphlessAnchorTests
             foreach (string label in new[] { "Earlier line", "Owner label", "Following label" })
                 TestAssert.Equal(FindLabel(ordinary, label), FindLabel(placed, label));
 
+            const string proofStart = """<w:proofErr w:type="spellStart"/>""";
+            const string proofEnd = """<w:proofErr w:type="spellEnd"/>""";
+            TestAssert.Equal(content, Render(proofStart + anchor + proofEnd).Single().Content);
+            TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != unsupported),
+                "A proofing range preserves the opening rectangle's foreground paint.");
+
+            const string precedingText = "<w:r><w:t>Opening text</w:t></w:r>";
+            TestAssert.Equal(Render(precedingText).Single().Content, Render(precedingText + anchor).Single().Content);
+            TestAssert.Equal(1, diagnostics.Count(diagnostic => diagnostic.Id == unsupported));
+            diagnostics.Clear();
+
             var outside = Render(OwnerRectangle(800, false, "<wp:wrapNone/>", verticalOffset: 12, horizontalOffset: 120));
             TestAssert.Equal(ordinary.Single().Content, outside.Single().Content);
             TestAssert.Equal(1, diagnostics.Count(diagnostic => diagnostic.Id == unsupported));
@@ -5600,7 +5611,17 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(ordinary.Single().Content, Render(48, squareWidth: 492).Single().Content);
             TestAssert.Equal(Render(grid: 10400).Single().Content, Render(48, grid: 10400).Single().Content);
 
-            PdfPage[] Render(int? height = null, int grid = 10800, int squareWidth = 48)
+            const string permissionStart = """<w:permStart w:id="901" w:edGrp="everyone"/>""";
+            const string permissionEnd = """<w:permEnd w:id="901"/>""";
+            TestAssert.Equal(wrapped.Single().Content,
+                Render(48, beforeRectangle: permissionStart, afterRectangle: permissionEnd).Single().Content);
+            const string commentStart = """<w:commentRangeStart w:id="901"/>""";
+            const string commentEnd = """<w:commentRangeEnd w:id="901"/>""";
+            TestAssert.Equal(Render(beforeRectangle: commentStart, afterRectangle: commentEnd).Single().Content,
+                Render(48, beforeRectangle: commentStart, afterRectangle: commentEnd).Single().Content);
+
+            PdfPage[] Render(int? height = null, int grid = 10800, int squareWidth = 48,
+                string beforeRectangle = "", string afterRectangle = "")
             {
                 string spacing = RectangleOwnerSpacing(12);
                 string rectangle = height is not int extent ? string.Empty :
@@ -5616,7 +5637,7 @@ internal static class DocxGlyphlessAnchorTests
                       </w:tblPr><w:tblGrid><w:gridCol w:w="{grid}"/></w:tblGrid>
                       <w:tr><w:tc><w:tcPr><w:tcW w:w="{grid}" w:type="dxa"/></w:tcPr>
                         {Paragraph("First cell line", spacing)}
-                        <w:p><w:pPr>{spacing}</w:pPr>{rectangle}<w:r><w:t>Square owner</w:t></w:r></w:p>
+                        <w:p><w:pPr>{spacing}</w:pPr>{beforeRectangle}{rectangle}{afterRectangle}<w:r><w:t>Square owner</w:t></w:r></w:p>
                         {Paragraph("Third cell line", spacing)}
                       </w:tc></w:tr></w:tbl>
                     {Paragraph("After table", spacing)}

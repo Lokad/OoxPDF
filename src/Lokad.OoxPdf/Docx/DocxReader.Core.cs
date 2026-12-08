@@ -860,7 +860,7 @@ internal sealed partial class DocxReader
             WrapRectangleFrame.BodyParagraphOwnerPair => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
                 square && ownerOffset == 0,
             WrapRectangleFrame.BodyForeground => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
-                IsOpeningOwnerRun() && IsDrawingOnlyRun() && HasZeroEffectExtent(),
+                IsOpeningOwnerAnchor() && IsDrawingOnlyRun() && HasZeroEffectExtent(),
             WrapRectangleFrame.HiddenBodyParagraph => (IsOffset(horizontal, "margin") || IsOffset(horizontal, "column")) &&
                 IsOffset(vertical, "paragraph") &&
                 OoxUnits.ReadCoordinateEmus((string?)vertical?.Element(wp + "posOffset")) == 0 &&
@@ -872,14 +872,15 @@ internal sealed partial class DocxReader
                 ReadOnOff(owner.Parent?.Parent?.Element(w + "trPr")?.Element(w + "tblHeader")) != true &&
                 IsHiddenRectangleCarrier(),
             WrapRectangleFrame.Cell => square && OoxBoolean.IsTrue((string?)anchor.Attribute("layoutInCell")) &&
-                IsDirectBodyCell() && IsOpeningOwnerRun() &&
-                (IsOffset(horizontal, "column") && IsOffset(vertical, "paragraph") &&
+                IsDirectBodyCell() &&
+                (IsOffset(horizontal, "column") && IsOffset(vertical, "paragraph") && IsOpeningOwnerRun() &&
                     OoxUnits.ReadCoordinateEmus(horizontal!.Element(wp + "posOffset")!.Value) == 0 &&
                     OoxUnits.ReadCoordinateEmus(vertical!.Element(wp + "posOffset")!.Value) == 0 &&
                     IsOnlyCellParagraph() &&
                     run.Elements().Where(child => child.Name != w + "rPr").Take(2).ToArray() is [var payload] &&
                     ReferenceEquals(payload, drawing) ||
-                 IsMarginAlignment(horizontal, "right") && IsMarginAlignment(vertical, "bottom") && IsDrawingOnlyRun()),
+                 IsMarginAlignment(horizontal, "right") && IsMarginAlignment(vertical, "bottom") &&
+                    IsOpeningOwnerAnchor() && IsDrawingOnlyRun()),
             WrapRectangleFrame.CellBackground => anchor.Element(wp + "wrapNone") is not null &&
                 IsOffset(horizontal, "page") && IsOffset(vertical, "paragraph") &&
                 OoxBoolean.IsTrue((string?)anchor.Attribute("layoutInCell")) && IsDirectBodyCell() &&
@@ -932,8 +933,11 @@ internal sealed partial class DocxReader
             ReferenceEquals(paragraph, owner) && owner.Descendants(wp + "anchor").Take(2).Count() == 1;
 
         bool IsOpeningSideRectangle() =>
-            EnumerateOpeningBodyDrawingAnchors(owner, token, inlineSdtBoundaries: false).FirstOrDefault() == anchor &&
+            IsOpeningOwnerAnchor() &&
             (square || HasFullRectangularContour(anchor, anchor.Element(wp + "wrapTight")));
+
+        bool IsOpeningOwnerAnchor() =>
+            EnumerateOpeningBodyDrawingAnchors(owner, token, inlineSdtBoundaries: false).FirstOrDefault() == anchor;
 
         bool IsOpeningOwnerRun()
         {
