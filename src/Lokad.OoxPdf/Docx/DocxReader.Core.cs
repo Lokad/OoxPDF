@@ -430,7 +430,8 @@ internal sealed partial class DocxReader
                 FindInheritedRevision(anchor, markupMode),
                 markupMode,
                 cancellationToken, sourcePartName);
-            if ((drawing.IsBodyOwnerWrapRectangle || drawing.IsCellSquareWrapRectangle || drawing.IsHiddenBodyAnchorRectangle ||
+            if ((drawing.IsBodyOwnerWrapRectangle || drawing.IsBodyForegroundRectangle ||
+                 drawing.IsCellSquareWrapRectangle || drawing.IsHiddenBodyAnchorRectangle ||
                  drawing.IsHiddenCellAnchorRectangle || drawing.IsCellBackgroundRectangle) &&
                 anchor.Parent is { Parent: { } run } carrier)
             {
@@ -699,6 +700,7 @@ internal sealed partial class DocxReader
             IsPageHeaderWrapRectangle = headerFill is not null,
             IsBodyWrapRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraph,
             IsBodyOwnerWrapRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraphOwner,
+            IsBodyForegroundRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.BodyForeground,
             IsHiddenBodyAnchorRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.HiddenBodyParagraph,
             IsFixedBodyWrapRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.FixedBody,
             IsCellSquareWrapRectangle = cellFill is not null,
@@ -723,7 +725,7 @@ internal sealed partial class DocxReader
     // payload on its existing textbox path.
     private enum WrapRectangleFrame
     {
-        Header, BodyParagraph, BodyParagraphOwner, FixedBody, Cell, HiddenBodyParagraph, HiddenCellParagraph, CellBackground
+        Header, BodyParagraph, BodyParagraphOwner, BodyForeground, FixedBody, Cell, HiddenBodyParagraph, HiddenCellParagraph, CellBackground
     }
 
     private static RgbColor? ReadPageHeaderWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors,
@@ -746,7 +748,9 @@ internal sealed partial class DocxReader
         frame = ReadAnchorReferenceToken(anchor.Element(wp + "positionV")) switch
         {
             "page" or "margin" => WrapRectangleFrame.FixedBody,
-            "paragraph" when anchor.Element(wp + "wrapNone") is not null => WrapRectangleFrame.HiddenBodyParagraph,
+            "paragraph" when anchor.Element(wp + "wrapNone") is not null =>
+                OoxUnits.ReadCoordinateEmus((string?)anchor.Element(wp + "positionV")?.Element(wp + "posOffset")) is > 0
+                    ? WrapRectangleFrame.BodyForeground : WrapRectangleFrame.HiddenBodyParagraph,
             "paragraph" when ReadAnchorReferenceToken(anchor.Element(wp + "positionH")) is "margin" or "column" =>
                 WrapRectangleFrame.BodyParagraphOwner,
             _ => WrapRectangleFrame.BodyParagraph
@@ -764,6 +768,7 @@ internal sealed partial class DocxReader
         XNamespace wps = WordprocessingShapeNamespace;
         bool body = frame != WrapRectangleFrame.Header;
         bool wrapsOwner = frame == WrapRectangleFrame.BodyParagraphOwner;
+        bool bodyForeground = frame == WrapRectangleFrame.BodyForeground;
         bool hiddenOwner = frame is WrapRectangleFrame.HiddenBodyParagraph or WrapRectangleFrame.HiddenCellParagraph;
         bool fixedBody = frame == WrapRectangleFrame.FixedBody;
         bool cellBackground = frame == WrapRectangleFrame.CellBackground;
@@ -790,6 +795,8 @@ internal sealed partial class DocxReader
                     (topAndBottom || (ownerOffset == 0 || square) && IsOpeningSideRectangle()) ||
                  topAndBottom && ownerOffset > 0 && IsOffset(horizontal, "column") &&
                     OoxUnits.ReadCoordinateEmus(horizontal!.Element(wp + "posOffset")!.Value) == 0),
+            WrapRectangleFrame.BodyForeground => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
+                IsOpeningOwnerRun() && IsDrawingOnlyRun() && HasZeroEffectExtent(),
             WrapRectangleFrame.HiddenBodyParagraph => (IsOffset(horizontal, "margin") || IsOffset(horizontal, "column")) &&
                 IsOffset(vertical, "paragraph") &&
                 OoxUnits.ReadCoordinateEmus((string?)vertical?.Element(wp + "posOffset")) == 0 &&
@@ -812,7 +819,7 @@ internal sealed partial class DocxReader
                 (IsOffset(vertical, "page") || IsOffset(vertical, "margin")) && square
         };
         if (!wrapsInFrame) return null;
-        if (body && (!wrapsOwner && !cell && !hiddenOwner && (owner.ElementsAfterSelf().FirstOrDefault() is not { } following || following.Name != w + "p" ||
+        if (body && (!wrapsOwner && !bodyForeground && !cell && !hiddenOwner && (owner.ElementsAfterSelf().FirstOrDefault() is not { } following || following.Name != w + "p" ||
                 BlocksPlainRectangleForBidi(following)) ||
             BlocksPlainRectangleForBidi(owner) ||
             anchor.Element(wp + "effectExtent") is { } anchorEffect && ReadEffectExtent(anchorEffect) is null ||
@@ -820,7 +827,7 @@ internal sealed partial class DocxReader
             ReadEffectExtent(wrapEffect) is null ||
             cell && anchor.Element(wp + "wrapSquare")?.Element(wp + "effectExtent") is { } squareEffect &&
             ReadEffectExtent(squareEffect) is null)) return null;
-        if (ReadPlainWpsRectangle(anchor, themeColors, fixedBody, wrapsOwner || cell || hiddenOwner,
+        if (ReadPlainWpsRectangle(anchor, themeColors, fixedBody, wrapsOwner || bodyForeground || cell || hiddenOwner,
                 out bool hasUnsupportedEffects) is not { } rectangle || hasUnsupportedEffects)
             return null;
         var (ownerShape, opaqueFill) = rectangle;
@@ -837,10 +844,15 @@ internal sealed partial class DocxReader
             mark.Name == w + "rPr" && mark.Elements().Take(2).ToArray() is [var vanish] && vanish.Name == w + "vanish" && ReadOnOff(vanish) == true &&
             owner.Elements().Where(child => child.Name != w + "pPr").Take(2).ToArray() is [var onlyRun] &&
             ReferenceEquals(onlyRun, run) &&
+            IsDrawingOnlyRun() && HasZeroEffectExtent();
+
+        bool IsDrawingOnlyRun() =>
             run.Elements().Where(child => child.Name != w + "rPr").Take(2).ToArray() is [var payload] &&
             ReferenceEquals(payload, drawing) && drawing.Elements().Take(2).ToArray() is [var onlyAnchor] &&
-            ReferenceEquals(onlyAnchor, anchor) &&
-            (anchor.Element(wp + "effectExtent") is not { } effect || ReadEffectExtent(effect) == (0d, 0d, 0d, 0d));
+            ReferenceEquals(onlyAnchor, anchor);
+
+        bool HasZeroEffectExtent() =>
+            anchor.Element(wp + "effectExtent") is not { } effect || ReadEffectExtent(effect) == (0d, 0d, 0d, 0d);
 
         // Markup compatibility has already selected and projected the active
         // run payload. Admit only the opening drawing in a direct body cell.

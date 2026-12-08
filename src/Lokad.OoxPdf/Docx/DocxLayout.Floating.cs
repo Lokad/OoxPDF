@@ -631,6 +631,22 @@ internal sealed partial class DocxLayoutEngine
                 layouts[i] is { PlacedX: not null, PlacedTop: not null })
                 layouts[i] = layouts[i] with { AdmittedBodyRectangle = true };
 
+            // Foreground paint uses the ordinary anchor frame and adds no
+            // exclusion or line height. Require a fully placed owner.
+            if (drawing is { IsBodyForegroundRectangle: true, Revisions.Count: 0 } &&
+                paragraphSpacingScale == 1d && hasBodyParagraphOwner &&
+                sourceBlock is { AnchorTextLine: {
+                    AppliedBeforeSpacing: 0d, ParagraphBeforeSpacing: 0d } ownerLine } foregroundOwner &&
+                foregroundOwner.FirstPageIndex == foregroundOwner.LastPageIndex &&
+                foregroundOwner.VerticalBottom == ownerLine.BaselineY &&
+                DocxInlineLineGeometry.HasTextOrMath(ownerLine) &&
+                DocxInlineLineGeometry.TryGetExactBodyLineBox(ownerLine, out _) &&
+                anchorPage is not null && layouts[i] is { PlacedX: >= 0d and double rectangleX, PlacedTop: double rectangleTop,
+                    ExtentWidthPoints: > 0d and double rectangleWidth, ExtentHeightPoints: > 0d and double rectangleHeight } &&
+                rectangleX + rectangleWidth <= anchorPage.Width && rectangleTop <= anchorPage.Height &&
+                rectangleTop - rectangleHeight >= 0d)
+                layouts[i] = layouts[i] with { AdmittedBodyRectangle = true };
+
             // The page owns this no-wrap rectangle, even where it extends
             // below the cell fragment that owns its source paragraph.
             if ((drawing.IsHiddenCellAnchorRectangle && cellAnchor is { HiddenRectangleUsesFollowingLine: true } ||

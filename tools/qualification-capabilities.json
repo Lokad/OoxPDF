@@ -19441,6 +19441,7 @@
     "=DocxHiddenCellRectanglesFollowTheirVisibleLinesAcrossRowFragments",
     "=DocxTopBottomBodyRectangleKeepsItsOwnLineOnTheAdmittedPage",
     "=DocxTopBottomBodyRectangleAtOwnerBottomClearsFollowingParagraph",
+    "=DocxForegroundBodyRectangleKeepsItsOwnerAndFollowingLine",
     "=DocxSideBodyRectangleMovesItsOwnerAndPreservesFollowingWrap",
     "=DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing",
     "=DocxGlyphlessAutofitHonorsFixedNoWrapWidthFloors",

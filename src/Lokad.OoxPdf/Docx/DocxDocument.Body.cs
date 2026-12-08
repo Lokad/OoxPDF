@@ -61,6 +61,7 @@ internal sealed record DocxFloatingDrawing(
     public bool IsPageHeaderWrapRectangle { get; init; }
     public bool IsBodyWrapRectangle { get; init; }
     public bool IsBodyOwnerWrapRectangle { get; init; }
+    public bool IsBodyForegroundRectangle { get; init; }
     public bool IsHiddenBodyAnchorRectangle { get; init; }
     public bool IsHiddenCellAnchorRectangle { get; init; }
     public bool IsCellBackgroundRectangle { get; init; }

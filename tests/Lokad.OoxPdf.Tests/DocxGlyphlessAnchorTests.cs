@@ -2445,6 +2445,40 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxForegroundBodyRectangleKeepsItsOwnerAndFollowingLine()
+    {
+        const string fill = "156 708 144 24 re f";
+        const string unsupported = "DOCX_UNSUPPORTED_FLOATING_DRAWING";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var ordinary = Render("");
+            string anchor = OwnerRectangle(24, false, "<wp:wrapNone/>", verticalOffset: 12, horizontalOffset: 120);
+            var placed = Render(anchor);
+            string content = placed.Single().Content;
+            TestAssert.True(content.IndexOf(fill, StringComparison.Ordinal) > content.LastIndexOf("\nET", StringComparison.Ordinal),
+                "The full authored rectangle paints once in the foreground after text.");
+            TestAssert.Equal(1, Regex.Matches(content, Regex.Escape(fill)).Count);
+            TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != unsupported),
+                "A painted foreground rectangle does not report an unsupported drawing.");
+            foreach (string label in new[] { "Earlier line", "Owner label", "Following label" })
+                TestAssert.Equal(FindLabel(ordinary, label), FindLabel(placed, label));
+
+            var outside = Render(OwnerRectangle(800, false, "<wp:wrapNone/>", verticalOffset: 12, horizontalOffset: 120));
+            TestAssert.Equal(ordinary.Single().Content, outside.Single().Content);
+            TestAssert.Equal(1, diagnostics.Count(diagnostic => diagnostic.Id == unsupported));
+
+            PdfPage[] Render(string drawing)
+            {
+                string spacing = RectangleOwnerSpacing(12);
+                string owner = $"<w:p><w:pPr>{spacing}</w:pPr>{drawing}<w:r><w:t>Owner label</w:t></w:r></w:p>";
+                return RenderFrameBody(Paragraph("Earlier line", spacing) + owner + Paragraph("Following label", spacing),
+                    15840, resolver, mode, geometry, diagnosticSink: diagnostics.Add);
+            }
+        }
+    }
+
     public static void DocxHiddenMarkRectangleKeepsItsFrameWithoutConsumingAFlowLine()
     {
         const string shapePaint = "396 720 100 24 re f";
