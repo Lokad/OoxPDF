@@ -211,19 +211,35 @@ internal static partial class PptxInheritanceTests
             int inheritedX = layoutHasFrame ? 80 : 40;
             PdfPage inherited = RenderPlaceholderFrames(master, layout, PaintedSlide(""));
             PdfPage materialized = RenderPlaceholderFrames(master, layout, PaintedSlide(PlaceholderFrame(inheritedX)));
-            PdfPage emptyTransform = RenderPlaceholderFrames(master, layout, PaintedSlide("<a:xfrm/>"));
-
             AssertPaint(inherited, inheritedX);
             TestAssert.Equal(materialized.Content, inherited.Content);
             TestAssert.Equal(materialized.Annotations.Single(), inherited.Annotations.Single());
-            TestAssert.Equal(inherited.Content, emptyTransform.Content);
-            TestAssert.Equal(inherited.Annotations.Single(), emptyTransform.Annotations.Single());
+            foreach (string local in new[] { "<a:xfrm/>", "<a:xfrm flipH='0'/>", "<a:xfrm rot='+0' flipV='false'/>" })
+            {
+                PdfPage equivalent = RenderPlaceholderFrames(master, layout, PaintedSlide(local));
+                TestAssert.Equal(inherited.Content, equivalent.Content);
+                TestAssert.Equal(inherited.Annotations.Single(), equivalent.Annotations.Single());
+            }
             AssertPaint(RenderPlaceholderFrames(master, layout, PaintedSlide(PlaceholderFrame(120))), 120);
         }
 
-        PdfPage partial = RenderPlaceholderFrames(master, "", PaintedSlide("<a:xfrm><a:off x='0' y='0'/></a:xfrm>"));
-        TestAssert.DoesNotContain("0 1 0 rg", partial.Content);
-        TestAssert.Equal("INHERITED".Length, PortableRenderingTests.ReadPaintedSourceLabel(partial, "INHERITED").Count);
+        foreach (string local in new[] { "<a:xfrm><a:off x='0' y='0'/></a:xfrm>", "<a:xfrm flipH='1'/>", "<a:xfrm rot='5400000'/>" })
+        {
+            PdfPage unresolved = RenderPlaceholderFrames(master, "", PaintedSlide(local));
+            TestAssert.DoesNotContain("0 1 0 rg", unresolved.Content);
+            TestAssert.Equal("INHERITED".Length, PortableRenderingTests.ReadPaintedSourceLabel(unresolved, "INHERITED").Count);
+        }
+
+        string reflectedLayout = PlaceholderShape("1", PlaceholderFrame(80).Replace("<a:xfrm>", "<a:xfrm flipV='1'>", StringComparison.Ordinal));
+        PdfPage reflected = RenderPlaceholderFrames(master, reflectedLayout, PaintedSlide(""));
+        TestAssert.Contains("0 1 0 rg", reflected.Content);
+        PdfPage sameReflection = RenderPlaceholderFrames(master, reflectedLayout, PaintedSlide("<a:xfrm flipH='false'/>"));
+        TestAssert.Equal(reflected.Content, sameReflection.Content);
+        TestAssert.Equal(reflected.Annotations.Single(), sameReflection.Annotations.Single());
+
+        PdfPage conflicting = RenderPlaceholderFrames(master, reflectedLayout, PaintedSlide("<a:xfrm flipV='0'/>"));
+        TestAssert.DoesNotContain("0 1 0 rg", conflicting.Content);
+        TestAssert.Equal(reflected.Annotations.Single(), conflicting.Annotations.Single());
 
         static string PaintedSlide(string frame) => PlaceholderShape("1", frame, "INHERITED", link: true, fill: "00FF00");
 

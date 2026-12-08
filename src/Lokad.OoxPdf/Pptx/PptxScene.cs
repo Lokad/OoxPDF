@@ -449,12 +449,11 @@ internal sealed partial class PptxSceneBuilder
             element.Element(PresentationNamespace + "grpSpPr")?
                 .Element(DrawingNamespace + "xfrm") ??
             element.Element(PresentationNamespace + "xfrm");
-        if (element.Name == PresentationNamespace + "pic" &&
-            (transform is null || !transform.HasElements && string.IsNullOrWhiteSpace(transform.Value)))
+        if (element.Name == PresentationNamespace + "pic" && IsAbsentOrGeometryFreeTransform(transform))
         {
             XElement? layoutPlaceholder = PptxPlaceholderMatcher.FindPictureLayoutPlaceholder(element, placeholderSources);
             XElement? layoutTransform = layoutPlaceholder?.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "xfrm");
-            if (transform is null || HasMatchingDefaultPictureOrientation(transform, layoutTransform))
+            if (HasMatchingDefaultTransformOrientation(transform, layoutTransform))
                 transform = layoutTransform;
         }
         if (transform is null)
@@ -479,8 +478,11 @@ internal sealed partial class PptxSceneBuilder
             OoxXml.ReadBool(transform, "flipV"));
     }
 
-    private static bool HasMatchingDefaultPictureOrientation(XElement transform, XElement? layoutTransform)
+    internal static bool HasMatchingDefaultTransformOrientation(XElement? transform, XElement? inheritedTransform)
     {
+        if (transform is null)
+            return true;
+
         foreach (XAttribute attribute in transform.Attributes())
         {
             if (attribute.IsNamespaceDeclaration)
@@ -488,13 +490,13 @@ internal sealed partial class PptxSceneBuilder
             if (attribute.Name.Namespace != XNamespace.None)
                 return false;
 
-            // An unmentioned axis still belongs to the layout transform.
+            // An unmentioned axis still belongs to the inherited transform.
             string name = attribute.Name.LocalName;
-            string? inherited = (string?)layoutTransform?.Attribute(attribute.Name);
+            string? inherited = (string?)inheritedTransform?.Attribute(attribute.Name);
             bool matches = name switch
             {
                 "rot" => OoxXml.ReadOptionalLong(transform, name, -1L) == 0L &&
-                    (inherited is null || OoxXml.ReadOptionalLong(layoutTransform, name, -1L) == 0L),
+                    (inherited is null || OoxXml.ReadOptionalLong(inheritedTransform, name, -1L) == 0L),
                 "flipH" or "flipV" => OoxBoolean.IsXmlFalse(attribute.Value, StringComparison.Ordinal) &&
                     (inherited is null || OoxBoolean.IsXmlFalse(inherited, StringComparison.Ordinal)),
                 _ => false
@@ -515,9 +517,8 @@ internal sealed partial class PptxSceneBuilder
         return (rotation % unitsPerTurn) / (double)unitsPerDegree;
     }
 
-    internal static bool IsAbsentOrEmptyTransform(XElement? value) =>
-        value is null || (!value.HasElements && string.IsNullOrWhiteSpace(value.Value) &&
-            value.Attributes().All(attribute => attribute.IsNamespaceDeclaration));
+    internal static bool IsAbsentOrGeometryFreeTransform(XElement? transform) =>
+        transform is null || (!transform.HasElements && string.IsNullOrWhiteSpace(transform.Value));
 
     private static PptxScenePicture ReadPicture(
         XElement picture,

@@ -157,25 +157,33 @@ internal sealed partial class PptxRenderer
     }
 
     private static ShapeBounds? ReadShapeBounds(XElement shape, IReadOnlyList<XElement> inheritedPlaceholders,
-        out bool usesInheritedShapeBounds)
+        out bool usesInheritedShapeBounds, bool requireInheritableTransform = false)
     {
         usesInheritedShapeBounds = false;
-        if (ReadOwnerBounds(shape) is { } direct) return direct;
+        XElement? localTransform = ReadOwnerTransform(shape);
+        if (localTransform is not null && ReadBoundsFromTransform(localTransform) is { } direct) return direct;
+        if (requireInheritableTransform && !PptxSceneBuilder.IsAbsentOrGeometryFreeTransform(localTransform))
+            return null;
+
         // Inherited sources are ordered master then layout. An empty nearer
         // placeholder does not erase a usable frame supplied by a lower owner.
         for (int index = inheritedPlaceholders.Count - 1; index >= 0; index--)
         {
-            if (ReadOwnerBounds(inheritedPlaceholders[index]) is { } inherited)
+            XElement? inheritedTransform = ReadOwnerTransform(inheritedPlaceholders[index]);
+            if (inheritedTransform is not null && ReadBoundsFromTransform(inheritedTransform) is { } inherited)
             {
+                if (requireInheritableTransform &&
+                    !PptxSceneBuilder.HasMatchingDefaultTransformOrientation(localTransform, inheritedTransform))
+                    return null;
+
                 usesInheritedShapeBounds = true;
                 return inherited;
             }
         }
         return null;
 
-        static ShapeBounds? ReadOwnerBounds(XElement owner) =>
-            owner.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "xfrm") is { } transform
-                ? ReadBoundsFromTransform(transform) : null;
+        static XElement? ReadOwnerTransform(XElement owner) =>
+            owner.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "xfrm");
     }
 
     private static ShapeBounds? ReadBoundsFromTransform(XElement transform)

@@ -111,17 +111,16 @@ internal sealed partial class PptxRenderer
         string? sourcePartName)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (shape.Shape is null || shape.Source.Element(PresentationNamespace + "spPr") is not { } properties)
+        if (shape.Shape is null || shape.Source.Element(PresentationNamespace + "spPr") is null)
         {
             return null;
         }
 
         ShapeBounds? bounds = shape.Bounds is { } direct ? ToShapeBounds(direct) : null;
-        if (bounds is null && shape.Kind == PptxSceneNodeKind.Shape && shape.IsPlaceholder &&
-            PptxSceneBuilder.IsAbsentOrEmptyTransform(properties.Element(DrawingNamespace + "xfrm")))
+        if (bounds is null && shape.Kind == PptxSceneNodeKind.Shape && shape.IsPlaceholder)
         {
             // Only the frame comes from the same placeholder owner as the text.
-            bounds = ReadInheritedSceneShapeBounds(shape, context);
+            bounds = ReadInheritedSceneShapeBounds(shape, context, requireInheritableTransform: true);
         }
         if (bounds is null)
         {
@@ -188,8 +187,9 @@ internal sealed partial class PptxRenderer
             cancellationToken);
     }
 
-    private static ShapeBounds? ReadInheritedSceneShapeBounds(PptxSceneNode node, PptxRenderContext context) =>
-        ReadShapeBounds(node.Source, FindInheritedPlaceholderShapes(node.Source, context.InheritedXml), out _);
+    private static ShapeBounds? ReadInheritedSceneShapeBounds(PptxSceneNode node, PptxRenderContext context,
+        bool requireInheritableTransform = false) =>
+        ReadShapeBounds(node.Source, FindInheritedPlaceholderShapes(node.Source, context.InheritedXml), out _, requireInheritableTransform);
 
     private static PdfRectangle? RenderShape(
         PptxDocument document,
