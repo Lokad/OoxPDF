@@ -1296,6 +1296,7 @@ internal static class DocxGlyphlessAnchorTests
                 TestAssert.Equal(uri, link.Uri);
                 TestAssert.Equal(new PdfRectangle(60, 260, 380, 100), new PdfRectangle(link.X, link.Y, link.Width, link.Height));
                 CheckEditingRange(split, prefix);
+                if (prefix == 6600) CheckStoredContainers(split);
                 var contour = Paint(prefix, prefix == 6000 ? "wrapTight" : "wrapThrough");
                 TestAssert.True(split.Select(page => page.Content).SequenceEqual(contour.Select(page => page.Content)),
                     "A full-frame contour preserves all line and picture owners through the split.");
@@ -1344,6 +1345,7 @@ internal static class DocxGlyphlessAnchorTests
                 TestAssert.Equal(uri, link.Uri);
                 TestAssert.Equal(new PdfRectangle(60, 260, 380, 100), new PdfRectangle(link.X, link.Y, link.Width, link.Height));
                 CheckEditingRange(recovered, 6600);
+                if (behind == 1) CheckStoredContainers(recovered);
 
                 var leadingFitting = Paint(1200);
                 TestAssert.Equal(1, leadingFitting.Length);
@@ -1378,6 +1380,28 @@ internal static class DocxGlyphlessAnchorTests
                     "An editing range preserves painted owner lines and picture placement on both pages.");
                 TestAssert.Equal(expected[1].Annotations.Single(), edited[1].Annotations.Single());
                 TestAssert.Equal(0, edited[0].Annotations.Count);
+            }
+
+            void CheckStoredContainers(PdfPage[] expected)
+            {
+                foreach (var wrapper in new[]
+                {
+                    new XElement(w + "smartTag", new XElement(w + "smartTagPr")),
+                    new XElement(w + "customXml", new XElement(w + "customXmlPr")),
+                    new XElement(w + "sdt", new XElement(w + "sdtPr"), new XElement(w + "sdtContent")),
+                })
+                {
+                    drawingRun.AddBeforeSelf(wrapper);
+                    drawingRun.Remove();
+                    (wrapper.Element(w + "sdtContent") ?? wrapper).Add(drawingRun);
+                    var edited = Paint(6600);
+                    drawingRun.Remove();
+                    wrapper.ReplaceWith(drawingRun);
+                    TestAssert.True(expected.Select(page => page.Content).SequenceEqual(edited.Select(page => page.Content)),
+                        $"A stored {wrapper.Name.LocalName} preserves the picture and its paragraph continuation.");
+                    TestAssert.Equal(expected[1].Annotations.Single(), edited[1].Annotations.Single());
+                    TestAssert.Equal(0, edited[0].Annotations.Count);
+                }
             }
 
             PdfPage[] Paint(int prefixHeight, string wrapName = "wrapSquare")

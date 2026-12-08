@@ -521,31 +521,39 @@ internal sealed partial class DocxReader
     {
         XNamespace wp = WordprocessingDrawingNamespace;
         XNamespace w = WordprocessingNamespace;
-        if (anchor.Parent is not { } drawing || drawing.Parent is not { } run || run.Parent is not { } paragraph ||
-            drawing.Name != w + "drawing" || run.Name != w + "r" || paragraph.Name != w + "p" ||
+        if (anchor.Parent is not { } drawing || drawing.Parent is not { } run ||
+            drawing.Name != w + "drawing" || run.Name != w + "r" ||
+            DocxSourceXml.FindInlineSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
             paragraph.Parent?.Name != w + "body" ||
             !string.Equals(ReadAnchorReferenceToken(anchor.Element(wp + "positionV")), "paragraph", StringComparison.OrdinalIgnoreCase))
             return false;
 
         bool opensParagraph = run.Elements().FirstOrDefault(element => element.Name != w + "rPr") == drawing &&
-            HasOnlyBoundaryMarkup(run.ElementsBeforeSelf(), allowParagraphProperties: true);
+            IsAtParagraphBoundary(opening: true);
         var payload = anchor.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData");
         string? squareSide = DocxFloatingWrapKindExtensions.ReadSquareWrapSide((string?)anchor.Element(wp + "wrapSquare")?.Attribute("wrapText"));
         if (payload?.Element(PictureNamespace + "pic") is not null)
-            return (opensParagraph || !drawing.ElementsAfterSelf().Any() && HasOnlyBoundaryMarkup(run.ElementsAfterSelf())) &&
+            return (opensParagraph || !drawing.ElementsAfterSelf().Any() && IsAtParagraphBoundary(opening: false)) &&
                 (squareSide is not null || HasFullImageContour(anchor, anchor.Element(wp + "wrapTight") ?? anchor.Element(wp + "wrapThrough")));
 
         return opensParagraph && squareSide == "bothsides" &&
             ReadAnchorReferenceToken(anchor.Element(wp + "positionH")) == "column" &&
             payload?.Element(WordprocessingShapeNamespace + "wsp")?.Element(WordprocessingShapeNamespace + "txbx") is not null;
 
-        bool HasOnlyBoundaryMarkup(IEnumerable<XElement> elements, bool allowParagraphProperties = false)
+        bool IsAtParagraphBoundary(bool opening)
         {
-            foreach (XElement element in elements)
+            for (XElement item = run; item != paragraph; item = item.Parent!)
             {
                 token.ThrowIfCancellationRequested();
-                if (!(allowParagraphProperties && element.Name == w + "pPr") && !IsTransparentDrawingBoundaryMarker(element))
-                    return false;
+                XElement owner = item.Parent!;
+                var siblings = opening ? item.ElementsBeforeSelf() : item.ElementsAfterSelf();
+                foreach (XElement sibling in siblings)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (opening && owner == paragraph && sibling.Name == w + "pPr") continue;
+                    if (DocxSourceXml.IsStoredChild(owner, sibling, inlineSdtBoundaries: true) &&
+                        !IsTransparentDrawingBoundaryMarker(sibling)) return false;
+                }
             }
             return true;
         }

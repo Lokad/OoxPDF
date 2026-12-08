@@ -398,7 +398,7 @@ internal static class DocxSourceXml
             ? element.Elements().Where(child => IsStoredChild(element, child, inlineSdtBoundaries))
             : element.Elements();
 
-    private static bool IsStoredChild(XElement owner, XElement child, bool inlineSdtBoundaries = false)
+    public static bool IsStoredChild(XElement owner, XElement child, bool inlineSdtBoundaries = false)
     {
         if (owner.Name == WordprocessingNamespace + "sdt")
             // MS-OI29500 §2.1.203 permits bookmark and comment boundaries on inline controls.
