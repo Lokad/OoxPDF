@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Fonts;
@@ -56,7 +58,14 @@ internal static partial class DocxInlineCompositionTests
             foreach (string value in new[] { label, "ROW 1", "ROW 2", "ROW 3" })
                 TestAssert.Equal(1, text.Split(value, StringSplitOptions.None).Length - 1);
             foreach (var page in pages)
+            {
                 TestAssert.Equal(1, page.Content.Split("0.125 0.251 0.376 rg", StringSplitOptions.None).Length - 1);
+                var fill = Regex.Match(page.Content,
+                    @"(?m)^0\.125 0\.251 0\.376 rg\r?\n[-\d.]+ [-\d.]+ 150 (?<height>[\d.]+) re f\b");
+                TestAssert.True(fill.Success, "The merged cell emits its shaded rectangle at the authored width.");
+                TestAssert.Equal(spansPages ? 48d : 144d,
+                    double.Parse(fill.Groups["height"].Value, CultureInfo.InvariantCulture));
+            }
             if (spansPages)
             {
                 for (int i = 0; i < pages.Length; i++)

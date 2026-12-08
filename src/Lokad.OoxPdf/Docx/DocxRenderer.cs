@@ -2805,6 +2805,8 @@ internal sealed partial class DocxRenderer
         RenderParagraphBackgrounds(items, graphics, markupContext, cancellationToken);
         List<DocxInlineImageLayout>? foregroundRectangles = null;
         DocxTableRowLayout? nextRowGeometry = null;
+        int bodyTableFragmentEnd = 0;
+        double bodyTableFragmentBottom = 0d;
         bool checkHeaderText = checkStaticText;
         bool checkFooterText = checkStaticText;
         for (int i = 0; i < items.Count; i++)
@@ -2837,9 +2839,13 @@ internal sealed partial class DocxRenderer
 
             DocxTableRowLayout? previousRow = i > 0 ? items[i - 1] as DocxTableRowLayout : null;
             DocxTableRowLayout? nextRow = i + 1 < items.Count ? items[i + 1] as DocxTableRowLayout : null;
+            if (i >= bodyTableFragmentEnd && bodyPartName is not null &&
+                items[i] is DocxTableRowLayout { IsRepeatedHeader: false } row &&
+                row.Cells.Any(cell => cell.Cell.IsVerticalMergeRestart && cell.Height > row.Height))
+                (bodyTableFragmentEnd, bodyTableFragmentBottom) = MeasureBodyTableFragment(items, i, row, cancellationToken);
             RenderLayoutItem(items[i], previousRow, nextRow, ref nextRowGeometry, graphics, pageImages, fontResources, markupContext,
                 diagnosticSink, pageNumber, pageCount, cancellationToken, imageCache, ref imageIndex, navigation,
-                background, bodyPartName);
+                background, bodyPartName, i < bodyTableFragmentEnd ? bodyTableFragmentBottom : null);
         }
 
         // Plain inline shapes reserve their measured slot and paint over later body text.
@@ -2866,7 +2872,8 @@ internal sealed partial class DocxRenderer
         ref int imageIndex,
         PictureNavigation navigation,
         RgbColor? background = null,
-        string? bodyPartName = null)
+        string? bodyPartName = null,
+        double? bodyTableFragmentBottom = null)
     {
         // emission helpers observe the conversion token so a
         // cancelled conversion fails fast inside large pages, not just between them.
@@ -2885,12 +2892,29 @@ internal sealed partial class DocxRenderer
             case DocxTableRowLayout row:
                 RenderTableRow(row, IsAdjacentTableRow(previousRow, row) ? previousRow : null, IsAdjacentTableRow(row, nextRow) ? nextRow : null,
                     ref nextRowGeometry, graphics, pageImages, fontResources, markupContext, diagnosticSink, pageNumber, pageCount,
-                    cancellationToken, imageCache, ref imageIndex, navigation, background, bodyPartName);
+                    cancellationToken, imageCache, ref imageIndex, navigation, background, bodyPartName, bodyTableFragmentBottom);
                 break;
             case DocxInlineTextBoxLayout textBox:
                 RenderInlineTextBox(textBox, graphics, pageImages, fontResources, markupContext, diagnosticSink, pageNumber, pageCount, cancellationToken, imageCache, ref imageIndex, navigation, background: background);
                 break;
         }
+    }
+
+    private static (int End, double Bottom) MeasureBodyTableFragment(
+        IReadOnlyList<DocxLayoutItem> items, int start, DocxTableRowLayout row, CancellationToken token)
+    {
+        int end = start + 1;
+        // The same source table can restart higher on the same page in
+        // another column. Only rows in this physical fragment own its paint.
+        while (end < items.Count && items[end] is DocxTableRowLayout { IsRepeatedHeader: false } next &&
+            IsAdjacentTableRow(row, next) && next.Table.SourceBlockIndex == row.Table.SourceBlockIndex &&
+            next.Table.TableX == row.Table.TableX && next.Y + next.Height <= row.Y + .001d)
+        {
+            token.ThrowIfCancellationRequested();
+            row = next;
+            end++;
+        }
+        return (end, row.Y);
     }
 
     private static OoxPdfDocxMarkupGeometryMode ResolveEffectiveMarkupGeometryMode(DocxMarkupContext context)

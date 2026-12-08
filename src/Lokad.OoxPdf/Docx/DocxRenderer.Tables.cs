@@ -193,7 +193,8 @@ internal sealed partial class DocxRenderer
         ref int imageIndex,
         PictureNavigation navigation,
         RgbColor? background = null,
-        string? bodyPartName = null)
+        string? bodyPartName = null,
+        double? bodyTableFragmentBottom = null)
     {
         // Office A/B (comment-table and w6-celltuckborders probes, Word-COM rendered):
         // the first-pin emission shift moves text but table geometry was painted raw, so
@@ -229,7 +230,18 @@ internal sealed partial class DocxRenderer
             }
 
             DocxTableCell cell = cellLayout.VisualCell;
-            RenderShadingFill(cell.FillHex, cell.ShadingValue, cell.ShadingColor, graphics, cellLayout.X, cellLayout.Y, cellLayout.Width, cellLayout.Height);
+            double bottom = cellLayout.Y;
+            double height = cellLayout.Height;
+            if (cellLayout.Cell.IsVerticalMergeRestart && bodyTableFragmentBottom is double placedBottom &&
+                placedBottom - geometryYOffset > bottom)
+            {
+                // The logical span still owns text and borders. Only the
+                // shading is limited to the rows placed in this fragment.
+                double paintedBottom = placedBottom - geometryYOffset;
+                height -= paintedBottom - bottom;
+                bottom = paintedBottom;
+            }
+            RenderShadingFill(cell.FillHex, cell.ShadingValue, cell.ShadingColor, graphics, cellLayout.X, bottom, cellLayout.Width, height);
         }
 
         double printScale = row.ReviewBorderPrintScale;
