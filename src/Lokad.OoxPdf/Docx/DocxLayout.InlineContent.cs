@@ -14,6 +14,7 @@ internal sealed record DocxMeasuredInlineFragment(DocxInlineItem Source, double 
     public double? MathContinuationAdvance { get; init; }
     public IReadOnlyList<DocxTextSegmentLayout> TextSegments { get; init; } = [];
     public DocxInlineTextBoxLayout? TextBox { get; init; }
+    public DocxDottedTabLeader? DottedTabLeader { get; init; }
     public (double Height, double BottomOffset)? PositionedPicture { get; init; }
     public DocxCounterDependencies CounterDependencies { get; init; }
 }
@@ -270,6 +271,7 @@ internal sealed partial class DocxLayoutEngine
         if (measured.ListLabelSegments.Count != 0 && paragraph.ListLabel is { } label)
             text.Append(label.DisplayText).Append(label.SuffixValue switch { "nothing" => string.Empty, "space" => " ", _ => "\t" });
         double offset = measured.LeadingTabAdvance;
+        DocxDottedTabLeader? leadingDots = null;
         foreach (var fragment in measured.Fragments)
         {
             offset += fragment.LeadingAdvance;
@@ -283,8 +285,11 @@ internal sealed partial class DocxLayoutEngine
             if (fragment.Text.Count != 0)
             {
                 foreach (var segment in fragment.TextSegments)
+                {
                     segments.Add(segment with { X = segment.X + x + offset,
-                        BaselineOffsetY = segment.BaselineOffsetY * scale });
+                        BaselineOffsetY = segment.BaselineOffsetY * scale, DottedTabLeader = leadingDots ?? segment.DottedTabLeader });
+                    leadingDots = null;
+                }
                 foreach (var segment in fragment.TextSegments) text.Append(segment.Text);
             }
             else if (fragment.Math is { } math) equations.Add(new(math, offset));
@@ -310,6 +315,7 @@ internal sealed partial class DocxLayoutEngine
                     x + offset, pageIndex) with
                 { SourceBlockIndex = sourceBlock, SourceParagraphIndex = sourceParagraph, SourceLineIndex = sourceLine, Story = story });
             else if (fragment.Source is DocxInlineTab) text.Append('\t');
+            leadingDots = fragment.DottedTabLeader;
             if (sourceExtents is not null && fragment.Source is not DocxInlineDiagramFootprint)
                 sourceExtents.Add(fragment.VisibleSourceExtent is { } visible
                     ? visible with { StartOffset = offset + visible.StartOffset, EndOffset = offset + visible.EndOffset }
@@ -395,7 +401,7 @@ internal sealed partial class DocxLayoutEngine
             while (index < segments.Count)
             {
                 var next = segments[index];
-                if (first.Role != DocxTextSegmentRole.Text || next.Role != first.Role || first.SourceTextRunIndex < 0 ||
+                if (first.Role != DocxTextSegmentRole.Text || next.Role != first.Role || next.DottedTabLeader is not null || first.SourceTextRunIndex < 0 ||
                     next.SourceTextRunIndex != first.SourceTextRunIndex ||
                     next.SourceTextOffsetInRun != first.SourceTextOffsetInRun + length ||
                     !ReferenceEquals(first.StyleRun, next.StyleRun) || !ReferenceEquals(first.FallbackFace, next.FallbackFace) ||
@@ -1033,7 +1039,7 @@ internal sealed partial class DocxLayoutEngine
                 if (stopAfterFirstLine) { lines = output; return true; }
                 index++; continue;
             }
-            if (Atom(index).Source is DocxInlineTab)
+            if (Atom(index).Source is DocxInlineTab tab)
             {
                 double defaultStop = defaultTabStopPoints * scale;
                 // Resolve only positioning stops. Bar stops are decorative, and
@@ -1054,7 +1060,9 @@ internal sealed partial class DocxLayoutEngine
                     if (stopAfterFirstLine) { lines = output; return true; }
                     tabStop = nextStop;
                 }
-                current.Add(Atom(index) with { Advance = start - advance });
+                double gap = start - advance;
+                current.Add(Atom(index) with { Advance = gap,
+                    DottedTabLeader = tabStop.LeaderValue == "dot" && gap > 0d ? new(tab.Run, gap) : null });
                 advance = start;
                 alignedTabField = tabStop.Kind != DocxTabStopKind.Left;
                 index++;

@@ -217,7 +217,15 @@ internal sealed record DocxTextSegmentLayout(
     int SourceTextRunIndex,
     int SourceTextOffsetInRun,
     DocxTextSegmentRole Role,
-    PdfFallbackFontResource? FallbackFace = null);
+    PdfFallbackFontResource? FallbackFace = null)
+{
+    public DocxDottedTabLeader? DottedTabLeader { get; init; }
+}
+
+internal sealed record DocxDottedTabLeader(DocxTextRun Run, double Width)
+{
+    public DocxDottedTabLeader Scale(double scale) => this with { Width = Width * scale };
+}
 
 internal enum DocxTextSegmentRole
 {
@@ -521,4 +529,10 @@ internal sealed record DocxTextEmissionSegment(
     int SourceTextOffsetInRun,
     DocxTextSegmentRole Role,
     PdfFallbackFontResource? FallbackFace = null,
-    double FontScale = 1d);
+    double FontScale = 1d)
+{
+    public DocxDottedTabLeaderPaint? DottedTabLeader { get; init; }
+}
+
+internal sealed record DocxDottedTabLeaderPaint(
+    DocxDottedTabLeader Leader, OpenTypeFont? Font, double Baseline, RgbColor Color);

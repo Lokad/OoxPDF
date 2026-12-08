@@ -124,7 +124,7 @@ internal sealed partial class DocxLayoutEngine
         double currentWidth = 0d;
         foreach (DocxTabField field in fields)
         {
-            if (!field.StartsAfterTab)
+            if (field.TabRun is null)
             {
                 currentWidth = AddTextFieldSegments(segments, field.Spans, lineX + currentWidth, fontSize, textMeasurer) - lineX;
                 continue;
@@ -134,7 +134,12 @@ internal sealed partial class DocxLayoutEngine
             var (fieldWidth, decimalAlignmentWidth) = MeasureTextFieldSpans(field.Spans, fontSize, textMeasurer,
                 alignDecimal: tabStop.Kind == DocxTabStopKind.Decimal);
             var (fieldStart, fieldEnd) = GetAlignedTabFieldBounds(tabStop, fieldWidth, decimalAlignmentWidth);
+            int firstSegment = segments.Count;
             AddTextFieldSegments(segments, field.Spans, lineX + fieldStart, fontSize, textMeasurer);
+            if (tabStop.LeaderValue == "dot" && fieldStart > currentWidth && segments.Count > firstSegment)
+            {
+                segments[firstSegment] = segments[firstSegment] with { DottedTabLeader = new(field.TabRun, fieldStart - currentWidth) };
+            }
             currentWidth = fieldEnd;
         }
 
@@ -154,7 +159,7 @@ internal sealed partial class DocxLayoutEngine
         double currentWidth = 0d;
         foreach (DocxTabField field in fields)
         {
-            if (!field.StartsAfterTab)
+            if (field.TabRun is null)
             {
                 currentWidth += MeasureTextFieldSpans(field.Spans, fontSize, textMeasurer).Width;
                 continue;
@@ -441,14 +446,9 @@ internal sealed partial class DocxLayoutEngine
         return c == ' ';
     }
 
-    private sealed class DocxTabField
+    private sealed class DocxTabField(DocxTextRun? tabRun)
     {
-        public DocxTabField(bool startsAfterTab)
-        {
-            StartsAfterTab = startsAfterTab;
-        }
-
-        public bool StartsAfterTab { get; }
+        public DocxTextRun? TabRun { get; } = tabRun;
 
         public List<DocxTextSpan> Spans { get; } = [];
     }
@@ -457,7 +457,7 @@ internal sealed partial class DocxLayoutEngine
 
     private static IReadOnlyList<DocxTabField> SplitTabFields(IReadOnlyList<DocxTextSpan> spans)
     {
-        var fields = new List<DocxTabField> { new(startsAfterTab: false) };
+        var fields = new List<DocxTabField> { new(tabRun: null) };
         foreach (DocxTextSpan span in spans)
         {
             int start = 0;
@@ -469,7 +469,7 @@ internal sealed partial class DocxLayoutEngine
                 }
 
                 AddTabFieldSpan(fields[^1], span, start, i);
-                fields.Add(new DocxTabField(startsAfterTab: true));
+                fields.Add(new DocxTabField(span.StyleRun));
                 start = i + 1;
             }
 

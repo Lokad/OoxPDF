@@ -62,18 +62,44 @@ internal static class DocxTabCascadeTests
         }
     }
 
+    public static void DocxDottedTabLeaderPaintPreservesTextAndTabs()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (string container in new[] { "body", "cell", "header" })
+        {
+            var renderer = new DocxRenderer(resolver, mode, mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var plain = renderer.RenderPagesAsync(Read("style-add", true, container, mode, paintLeader: false), null, default)
+                .ToBlockingEnumerable().Single();
+            var dotted = renderer.RenderPagesAsync(Read("style-add", true, container, mode), null, default)
+                .ToBlockingEnumerable().Single();
+
+            var plainText = DocxCommentsTests.ReadEmbeddedGlyphTextShows(plain, true, includeTextTransforms: true)
+                .Select(show => (show.Text, show.Size, show.X, show.Y));
+            var dottedText = DocxCommentsTests.ReadEmbeddedGlyphTextShows(dotted, true, includeTextTransforms: true)
+                .Select(show => (show.Text, show.Size, show.X, show.Y));
+            TestAssert.True(plainText.SequenceEqual(dottedText), $"A tab leader must preserve the text and advances in {container}/{mode}.");
+            TestAssert.True(CountDashedStrokes(dotted.Content) == CountDashedStrokes(plain.Content) + 1,
+                $"The dotted tab should add one dashed stroke in {container}/{mode}.");
+        }
+
+        static int CountDashedStrokes(string paint) =>
+            paint.Split('\n').Count(operation => operation.AsSpan().TrimEnd().EndsWith("] 0 d", StringComparison.Ordinal));
+    }
+
     private static DocxParagraph Owner(DocxDocument document) =>
         DocxBlockTraversal.EnumerateSourceParagraphs(document).Distinct<DocxParagraph>(ReferenceEqualityComparer.Instance)
             .Single(paragraph => paragraph.Runs.Any(run => run.Text.Contains('A')));
 
     private static DocxDocument Read(string kind, bool flattened, string container = "body",
-        OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final)
+        OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final, bool paintLeader = true)
     {
         const string w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         const string r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         const string rel = "http://schemas.openxmlformats.org/package/2006/relationships";
         string Stop(string position, string alignment = "left", string? leader = null) =>
-            $"<w:tab w:pos=\"{position}\" w:val=\"{alignment}\"" + (leader is null ? "" : $" w:leader=\"{leader}\"") + "/>";
+            $"<w:tab w:pos=\"{position}\" w:val=\"{alignment}\"" + (leader is null || !paintLeader ? "" : $" w:leader=\"{leader}\"") + "/>";
         string baseline = Stop("01800", leader: "dot") + Stop("3600");
         string higher = Stop("5400");
         string expected = baseline + higher;

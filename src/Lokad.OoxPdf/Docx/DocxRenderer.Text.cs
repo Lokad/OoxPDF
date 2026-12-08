@@ -32,6 +32,16 @@ internal sealed partial class DocxRenderer
         }
 
         RgbColor color = ResolvePaintedRevisionColor(segment, markupContext);
+        if (segment.DottedTabLeader is { } dots)
+        {
+            double nominalSize = dots.Leader.Run.EffectiveProperties.FontSize;
+            double size = nominalSize > 0d
+                ? DocxVerticalAlignMetrics.ResolveFontSize(nominalSize, dots.Leader.Run) * segment.FontScale
+                : segment.FontSize;
+            double baseline = dots.Baseline +
+                DocxVerticalAlignMetrics.ResolveBaselineOffset(nominalSize, dots.Leader.Run) * segment.FontScale;
+            PaintDottedTabLeader(graphics, segment.X, baseline, dots.Leader.Width, size, dots.Font, dots.Color);
+        }
         if (segment.Role == DocxTextSegmentRole.JustificationSpace)
         {
             if (segment.Resource is { } spaceResource)
@@ -292,7 +302,7 @@ internal sealed partial class DocxRenderer
         bool useWordCompatibleTextProfile,
         CancellationToken cancellationToken = default,
         RgbColor? background = null,
-        bool includeJustificationSpaces = false)
+        bool includePaintOnlySegments = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         IReadOnlyList<DocxTextSegmentLayout> segments = line.Segments.Count == 0
@@ -320,7 +330,7 @@ internal sealed partial class DocxRenderer
             cancellationToken.ThrowIfCancellationRequested();
             if (segment.Role == DocxTextSegmentRole.JustificationSpace)
             {
-                if (includeJustificationSpaces && ResolveFontResource(segment.StyleRun, fontResources) is { } spaceResource &&
+                if (includePaintOnlySegments && ResolveFontResource(segment.StyleRun, fontResources) is { } spaceResource &&
                     CanEmitBlankJustificationSpace(spaceResource.Embedded))
                 {
                     emissionSegments.Add(new DocxTextEmissionSegment(segment.Text, segment.StyleRun, spaceResource,
@@ -345,6 +355,7 @@ internal sealed partial class DocxRenderer
                 continue;
             }
 
+            int firstEmission = emissionSegments.Count;
             double fontSize = ResolveTextEmissionSegmentFontSize(segment, line, fontScale);
             double baselineY = GetSegmentBaselineY(segment, line.BaselineY) - baselineOffsetY;
             int partSourceTextOffset = segment.SourceTextOffsetInRun;
@@ -397,6 +408,15 @@ internal sealed partial class DocxRenderer
                     FontScale: fontScale), fontResources, cancellationToken);
                 substitutedFieldXAdjustment += emittedWidth - part.Width;
             }
+            if (includePaintOnlySegments && segment.DottedTabLeader is { } leader && emissionSegments.Count > firstEmission)
+            {
+                var style = leader.Run.EffectiveProperties;
+                var font = ResolveFontResource(leader.Run, fontResources)?.Embedded.Font;
+                emissionSegments[firstEmission] = emissionSegments[firstEmission] with
+                {
+                    DottedTabLeader = new(leader, font, line.BaselineY - baselineOffsetY, ResolveRunTextColor(style, background))
+                };
+            }
         }
 
         if (terminalSource is { } terminal && (terminalResource is not null || terminalFallback is not null))
@@ -442,6 +462,43 @@ internal sealed partial class DocxRenderer
         }
 
         return emissionSegments;
+    }
+
+    private static void PaintDottedTabLeader(PdfGraphicsBuilder graphics, double fieldX, double baseline,
+        double width, double fontSize, OpenTypeFont? font, RgbColor color)
+    {
+        // Word uses the tab run's period cadence and ends the leader at the trailing field.
+        // A round dashed stroke keeps the decoration out of the PDF text and link ranges.
+        double pitch = .25d * fontSize, inkWidth = .1d * fontSize, inkHeight = inkWidth;
+        double centerX = pitch / 2d, centerY = inkHeight / 2d;
+        ushort period = font?.MapCodePoint('.') ?? 0;
+        if (period != 0 && font is not null &&
+            font.TryGetGlyphBounds(period, out var bounds) && bounds.XMin < bounds.XMax && bounds.YMin < bounds.YMax)
+        {
+            double units = fontSize / font.UnitsPerEm;
+            pitch = font.GetAdvanceWidth(period) * units;
+            inkWidth = (bounds.XMax - bounds.XMin) * units;
+            inkHeight = (bounds.YMax - bounds.YMin) * units;
+            centerX = (bounds.XMin + bounds.XMax) * .5d * units;
+            centerY = (bounds.YMin + bounds.YMax) * .5d * units;
+        }
+        double weight = Math.Min(inkWidth, inkHeight);
+        double dash = Math.Max(.001d, inkWidth - weight);
+        if (!double.IsFinite(width) || pitch <= dash + weight || width < pitch || weight < .001d) return;
+        double last = fieldX - pitch + centerX;
+        double first = last - (Math.Floor(width / pitch) - 1d) * pitch;
+        double y = baseline + centerY;
+        if (first - inkWidth / 2d < fieldX - width || last + inkWidth / 2d > fieldX) return;
+
+        graphics.SaveState();
+        graphics.SetStrokeRgb(color.Red, color.Green, color.Blue);
+        graphics.SetLineCap(1);
+        graphics.SetLineWidth(weight);
+        graphics.SetLineDash(dash, pitch - dash);
+        graphics.MoveTo(first - dash / 2d, y);
+        graphics.LineTo(last + dash / 2d, y);
+        graphics.StrokeCurrentPath();
+        graphics.RestoreState();
     }
 
     private static bool CanEmitBlankJustificationSpace(PdfEmbeddedFont embedded)
@@ -667,7 +724,7 @@ internal sealed partial class DocxRenderer
             ResolveTextEmissionFontScale(markupContext),
             ResolveTextEmissionBaselineOffset(markupContext),
             ResolveTextEmissionXOffset(markupContext),
-            UsesWordCompatibleAllMarkupTextProfile(markupContext), cancellationToken, background, includeJustificationSpaces: true))
+            UsesWordCompatibleAllMarkupTextProfile(markupContext), cancellationToken, background, includePaintOnlySegments: true))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (RenderTextEmissionSegment(segment, graphics, markupContext, cancellationToken, checkBelow, textClip, checkAbove))

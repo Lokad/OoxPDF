@@ -587,7 +587,8 @@ internal sealed partial class DocxLayoutEngine
                 Segments = line.Segments.Select(segment =>
                 {
                     token.ThrowIfCancellationRequested();
-                    return segment with { X = x + (segment.X - x) * scale, Width = segment.Width * scale };
+                    return segment with { X = x + (segment.X - x) * scale, Width = segment.Width * scale,
+                        DottedTabLeader = segment.DottedTabLeader?.Scale(scale) };
                 }).ToArray(),
                 LineHeight = line.LineHeight * scale,
                 AppliedBeforeSpacing = line.AppliedBeforeSpacing * scale,
