@@ -13,6 +13,7 @@ public sealed record FontFaceResolution(
     internal int WeightClass => Style.WeightClass;
     internal int FontFaceIndex => Style.FaceIndex;
     internal bool HasMathTable => Style.HasMathTable;
+    internal OpenTypeFallbackLayout FallbackLayout { get; init; }
 }
 
 public sealed record FontStyleKey(

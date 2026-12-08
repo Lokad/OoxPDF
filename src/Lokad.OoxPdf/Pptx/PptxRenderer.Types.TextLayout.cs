@@ -385,9 +385,12 @@ internal sealed partial class PptxRenderer
         {
             FontFaceResolution? primary = ResolveFontResolution(requestedFamily, bold, italic);
             if (primary is not null) yield return (primary, true);
+            // Some text faces also contain a MATH table. Compare their cmap
+            // only after exhausting the existing text fallbacks.
             foreach (FontFaceResolution resolution in resolver.GetDiscoveredFonts()
-                         .Where(f => !f.HasMathTable)
-                         .OrderBy(f => f.Bold == bold ? 0 : 1000)
+                         .Where(f => !f.HasMathTable || f.FallbackLayout == OpenTypeFallbackLayout.Latin)
+                         .OrderBy(f => f.HasMathTable)
+                         .ThenBy(f => f.Bold == bold ? 0 : 1000)
                          .ThenBy(f => f.Italic == italic ? 0 : 1000)
                          .ThenBy(f => Math.Abs(f.WeightClass - (bold ? 700 : 400)))
                          .ThenBy(f => f.FamilyName, StringComparer.OrdinalIgnoreCase)

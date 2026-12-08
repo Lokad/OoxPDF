@@ -187,6 +187,7 @@
     "PptxChartCoverageSplitsKeepMeasuredAlignmentTrackingAndStyle",
     "PptxFallbackPreservesCaseDistinctProgramIdentities",
     "PptxCustomResolverDoesNotAddAmbientGlyphFallback",
+    "=PptxFallbackUsesLatinMathFaceAfterOrdinaryTextFaces",
     "PptxSharedCatalogReusesPrimaryProgram",
     "PptxSharedResolverDeduplicatesIdenticalSubsets",
     "PptxSlideRenderLoadsEachFontProgramOnce",

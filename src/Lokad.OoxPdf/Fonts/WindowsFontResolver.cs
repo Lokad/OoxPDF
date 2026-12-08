@@ -169,7 +169,6 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
     {
         var fonts = new List<FontFaceResolution>();
         var mathFaces = new List<FontFaceResolution>();
-        var fallbackLayouts = new Dictionary<FontFaceResolution, OpenTypeFallbackLayout>();
         var aliases = new Dictionary<string, List<FontFaceResolution>>(StringComparer.OrdinalIgnoreCase);
         var sourcesByPath = new Dictionary<string, FileFontProgramSource>(StringComparer.Ordinal);
         var retention = programs ?? new FontProgramCache(MaxSnapshotRetainedBytes, StringComparer.Ordinal);
@@ -239,15 +238,11 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
                                         FaceIndex: faceIndex,
                                         HasMathTable: headers.HasMathTable),
                                     source,
-                                    IsFallback: false);
+                                    IsFallback: false) { FallbackLayout = headers.FallbackLayout };
                                 fonts.Add(face);
                                 if (headers.HasMathTable && headers.HasTrueTypeOutlines)
                                 {
                                     mathFaces.Add(face);
-                                    if (headers.FallbackLayout != OpenTypeFallbackLayout.Unknown)
-                                    {
-                                        fallbackLayouts.TryAdd(face, headers.FallbackLayout);
-                                    }
                                 }
                                 foreach (string family in headers.FamilyNames) {
                                     if (!aliases.TryGetValue(family, out List<FontFaceResolution>? familyFaces)) {
@@ -314,13 +309,13 @@ public sealed class WindowsFontResolver : IFontResolver, IFontCatalog, IDisposab
         var textFaces = faces.Where(f => !f.HasMathTable).ToArray();
         FontFaceResolution? missingTextFallback = faces.FirstOrDefault();
         if (textFaces.Length == 0 && missingTextFallback is { } first &&
-            fallbackLayouts.GetValueOrDefault(first) == OpenTypeFallbackLayout.MathOnly)
+            first.FallbackLayout == OpenTypeFallbackLayout.MathOnly)
         {
             foreach (var face in faces)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (face.Style.WeightClass == first.Style.WeightClass && face.Style.Italic == first.Style.Italic &&
-                    fallbackLayouts.GetValueOrDefault(face) == OpenTypeFallbackLayout.Latin)
+                    face.FallbackLayout == OpenTypeFallbackLayout.Latin)
                 {
                     missingTextFallback = face;
                     break;

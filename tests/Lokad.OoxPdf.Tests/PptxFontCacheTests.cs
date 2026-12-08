@@ -1,3 +1,4 @@
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
@@ -211,6 +212,80 @@ internal static partial class PptxFontCacheTests
         TestAssert.NotNull(resolve.Invoke(estimator, ["TestFont", false, false, 65]));
         TestAssert.True(resolve.Invoke(estimator, ["TestFont", false, false, 0x100]) is null,
             "An uncovered glyph must not acquire a Windows font outside the caller's resolver.");
+    }
+
+    public static void PptxFallbackUsesLatinMathFaceAfterOrdinaryTextFaces()
+    {
+        const string arrow = "\u2192";
+        const string ordinaryFallbackFamily = "Z Symbol Control";
+        string mathPath = TestFixtures.PublicCasePath("PortableFonts/DejaVuMathTeXGyre.ttf");
+        TestAssert.True(OpenTypeFont.Load(File.ReadAllBytes(mathPath)).MapCodePoint(0x2192) != 0,
+            "The math-only control must cover the authored arrow.");
+
+        using var source = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+        {
+            ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
+            ["_rels/.rels"] = PptxTests.PackageRelationship(),
+            ["ppt/_rels/presentation.xml.rels"] = PptxTests.PresentationRelationship(),
+            ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
+            ["ppt/slides/slide1.xml"] = """
+                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <p:cSld><p:spTree><p:sp>
+                    <p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="3657600" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+                    <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r>
+                      <a:rPr sz="1800"><a:latin typeface="TestFont"/></a:rPr><a:t>A&#x2192;B&#x2192;C&#x100;</a:t>
+                    </a:r></a:p></p:txBody>
+                  </p:sp></p:spTree></p:cSld>
+                </p:sld>
+                """
+        });
+        using var package = OoxPackage.Open(source, default);
+        PptxDocument document = new PptxReader().Read(package, default);
+        var diagnostics = new List<OoxPdfDiagnostic>();
+
+        PdfPage mathOnly = Render();
+        TestAssert.Equal("A?B?C?", ReadText(mathOnly));
+        TestAssert.Contains("U+2192", diagnostics.Single(d => d.Id == "FONT_MISSING_GLYPHS").Message);
+
+        AssertFaces(Render(mixedFace: true), "DejaVu Sans");
+
+        byte[] coverage = CreateDifferentCoverageFont();
+        var (cmap, size) = TestFontBuilder.GetTableRange(coverage, "cmap");
+        byte[] ordinary = TestFontBuilder.CreateFontWithFamilyNames((0x0409, ordinaryFallbackFamily));
+        AssertFaces(Render(mixedFace: true, ordinaryFace: TestFontBuilder.ReplaceTable(ordinary, "cmap", coverage.AsSpan(cmap, size).ToArray())),
+            ordinaryFallbackFamily);
+
+        PdfPage Render(bool mixedFace = false, byte[]? ordinaryFace = null)
+        {
+            diagnostics.Clear();
+            string directory = Directory.CreateTempSubdirectory("pptx-glyph-fallback-").FullName;
+            File.Copy(mathPath, Path.Combine(directory, "math.ttf"));
+            File.WriteAllBytes(Path.Combine(directory, "primary.ttf"), TestFontBuilder.CreateTestFont());
+            if (mixedFace)
+                File.Copy(TestFixtures.PublicCasePath("PortableFonts/DejaVuSans.ttf"), Path.Combine(directory, "latin.ttf"));
+            if (ordinaryFace is not null)
+                File.WriteAllBytes(Path.Combine(directory, "ordinary.ttf"), ordinaryFace);
+            using var resolver = new WindowsFontResolver(directory);
+            return new PptxRenderer(resolver).RenderPagesAsync(document, package, diagnostics.Add, default)
+                .ToBlockingEnumerable().Single();
+        }
+
+        void AssertFaces(PdfPage page, string macronFamily)
+        {
+            var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false).ToArray();
+            TestAssert.Equal("A\u2192B\u2192C\u0100", string.Concat(shows.Select(s => s.Text)));
+            var arrows = shows.Where(s => s.Text == arrow).ToArray();
+            TestAssert.Equal(2, arrows.Length);
+            TestAssert.True(arrows.All(s => s.Font.Font.FamilyName == "DejaVu Sans"),
+                "Each authored arrow uses the mixed text and math face.");
+            TestAssert.Equal(macronFamily, shows.Single(s => s.Text == "\u0100").Font.Font.FamilyName);
+            TestAssert.True(shows.Where(s => s.Text is "A" or "B" or "C").All(s => s.Font.Font.FamilyName == "TestFont"),
+                "The already covered letters keep the primary face.");
+            TestAssert.True(diagnostics.All(d => d.Id != "FONT_MISSING_GLYPHS"), "Both authored arrows are covered.");
+        }
+
+        static string ReadText(PdfPage page) => string.Concat(DocxCommentsTests
+            .ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false).Select(s => s.Text));
     }
 
     private static FontFaceResolution FontFace(string family, string id, byte[] bytes) =>
