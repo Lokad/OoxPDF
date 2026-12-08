@@ -146,11 +146,12 @@ internal sealed partial class DocxReader
             var leadingBookmarks = part.LeadingBookmarks;
             DocxTableCellMargins partMargins = ReadDefaultCellMargins(part.Properties);
             IReadOnlyList<DocxTableCellBorder> partBorders = ReadTableBorders(part.Properties, styles.RunThemeColors);
-            if (!hasJoinedFragments && part.Rows.Length == 1 &&
+            if (!hasJoinedFragments &&
                 ReadTableCellSpacingPoints(tableCellSpacing) is > 0d &&
                 DocxTableBorderGeometry.Find(partBorders, "top") is { Value: "single" } top &&
                 new[] { "left", "right", "bottom", "insideV" }.All(edge =>
-                    top.HasSameStroke(DocxTableBorderGeometry.Find(partBorders, edge))))
+                    top.HasSameStroke(DocxTableBorderGeometry.Find(partBorders, edge))) &&
+                (part.Rows.Length == 1 || top.HasSameStroke(DocxTableBorderGeometry.Find(partBorders, "insideH"))))
                 uniformOuterBorder = top;
             ReadOnlyMemory<DocxTableColumnBookmark> carriedBookmarks = default;
             Dictionary<string, int>? columnBookmarkEndRows = null;

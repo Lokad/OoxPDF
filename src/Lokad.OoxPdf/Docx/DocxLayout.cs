@@ -2956,6 +2956,8 @@ internal sealed partial class DocxLayoutEngine
                 // Complete rows own the same printed frame on every page.
                 // Text-only fragment admission is a separate eligibility policy.
                 DocxTableLayoutFrame? admittedCompleteTableFrame = null;
+                bool hasTableWrap = floatingWrapBandsByPage is not null ||
+                    ResolveParagraphWrapBands()?.Vertical is { Count: > 0 } paragraphBands && paragraphBands[^1].Bottom < cursorY;
                 void AdvanceTableBoundary(bool physicalPage)
                 {
                     if (deferredTableLeadingAfter > 0d)
@@ -3008,18 +3010,19 @@ internal sealed partial class DocxLayoutEngine
                         mathEquations: mathEquations,
                         headerSourcePages: headerSourcePages, cellWrapClearances: cellWrapClearances,
                         physicalPageRight: activeColumnIndex > 0 ? page.Width : null,
-                        physicalBodyHeight: page.ColumnFrames.Count > 1 ? page.Height - page.MarginTop - page.MarginBottom : null);
+                        physicalBodyHeight: page.ColumnFrames.Count > 1 ? page.Height - page.MarginTop - page.MarginBottom : null,
+                        separateBodyRows: !hasTableWrap && noteAdmission is null &&
+                            inFlightNotes.Count == 0 && !HasStaticSectionContent(page.PageSettings));
                     // Reuse a complete table admission while placing rows in
                     // this frame. A page or column turn remeasures at its new origin.
                     if (frame.Context.AdmittedMergeSpanHeights.Count != 0 ||
+                        bodyTable.Rows.Count > 1 && frame.Context.SeparatedBorder is not null ||
                         bodyTable.Rows.Count == 3 && (frame.Context.AutomaticTopRowContentClip ||
                             frame.Context.DeclaredTopRowContentClips.Any(admitted => admitted)))
                         admittedCompleteTableFrame = frame;
                     return frame;
                 }
 
-                bool hasTableWrap = floatingWrapBandsByPage is not null ||
-                    ResolveParagraphWrapBands()?.Vertical is { Count: > 0 } paragraphBands && paragraphBands[^1].Bottom < cursorY;
                 bool flowsThroughLegacyKeepGroup = legacyTableKeepFlow is { } keepFlow &&
                     keepFlow == (elementIndex, completedPagesBeforeTable) &&
                     !hasTableWrap && noteAdmission is null;

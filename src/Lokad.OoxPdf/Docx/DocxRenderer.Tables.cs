@@ -221,15 +221,24 @@ internal sealed partial class DocxRenderer
             checkBelow = null;
             checkClippedRow = false;
         }
+        bool hasPreviousRow = previousRow is not null, hasNextRow = nextRow is not null;
         foreach (DocxTableCellLayout cellLayout in geometryRow.Cells)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!ShouldRenderTableCellVisualFragment(cellLayout))
+            DocxTableCell cell = cellLayout.VisualCell;
+            if (row.Table.SeparatedBorder is { } border && cellLayout.Cell.ParticipatesInVerticalMerge)
             {
+                if (hasPreviousRow && bodyTableFragmentBottom.HasValue) continue;
+                var span = ResolveSeparatedCellPaintFrame(geometryRow, cellLayout, border, hasPreviousRow);
+                // Paint the lane once per fragment so shared raster edges
+                // cannot lighten a continuous fill between rows.
+                double paintedBottom = bodyTableFragmentBottom is { } fragmentBottom ? fragmentBottom - geometryYOffset : span.Y;
+                RenderShadingFill(cell.FillHex, cell.ShadingValue, cell.ShadingColor, graphics, span.X, paintedBottom,
+                    span.Width, span.Y + span.Height - paintedBottom);
                 continue;
             }
+            if (!ShouldRenderTableCellVisualFragment(cellLayout)) continue;
 
-            DocxTableCell cell = cellLayout.VisualCell;
             double bottom = cellLayout.Y;
             double height = cellLayout.Height;
             if (cellLayout.Cell.IsVerticalMergeRestart && bodyTableFragmentBottom is double placedBottom &&
@@ -260,12 +269,11 @@ internal sealed partial class DocxRenderer
         }
         if (row.Table.SeparatedBorder is { } separation)
         {
-            RenderSeparatedTableRowBorders(borderRow, separation, graphics, cancellationToken);
+            RenderSeparatedTableRowBorders(borderRow, separation, hasPreviousRow, hasNextRow, graphics, cancellationToken);
         }
         else
         {
             RowPairBorderPlan? sharedBorderPlan = RowPairBorderPlan.TryBuild(borderRow, borderNextRow, cancellationToken);
-            bool hasPreviousRow = previousRow is not null, hasNextRow = nextRow is not null;
             RenderTableRowBorders(borderRow, hasPreviousRow, hasNextRow, graphics, cancellationToken, sharedBorderPlan);
             RenderTableBorderJunctions(borderRow, hasPreviousRow, hasNextRow, graphics, cancellationToken, sharedBorderPlan);
         }

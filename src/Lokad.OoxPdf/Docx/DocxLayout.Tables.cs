@@ -708,7 +708,7 @@ internal sealed partial class DocxLayoutEngine
                 if (repeated) markBoundaryContent();
             }
             IReadOnlyList<double> rowHeights = frame.RowHeights;
-            double rowHeight = rowHeights[rowIndex];
+            double rowHeight = ResolveSeparatedRowHeight(frame, rowIndex, currentItems.LastOrDefault() as DocxTableRowLayout, reserveClosing: true);
             // Use the active printed frame. Advancing can change note and footer reserves.
             double initialGroupHeight = rowIndex == 0 && hasFrameContent()
                 ? ResolveInitialTableRowGroupHeight(table, rowHeights, continuationContentHeight, cancellationToken) : rowHeight;
@@ -731,7 +731,7 @@ internal sealed partial class DocxLayoutEngine
                 advanceFrame();
                 frame = resolveFrame();
                 rowHeights = frame.RowHeights;
-                rowHeight = rowHeights[rowIndex];
+                rowHeight = ResolveSeparatedRowHeight(frame, rowIndex, currentItems.LastOrDefault() as DocxTableRowLayout, reserveClosing: true);
                 if (resolveWrapCursor is not null) cursorY = resolveWrapCursor(frame, cursorY, rowHeight);
                 remainingPageHeight = Math.Max(0d, cursorY - getFrameBottom());
             }
@@ -850,7 +850,7 @@ internal sealed partial class DocxLayoutEngine
                     if (repeated) markBoundaryContent();
                 }
                 rowHeights = frame.RowHeights;
-                rowHeight = rowHeights[rowIndex];
+                rowHeight = ResolveSeparatedRowHeight(frame, rowIndex, currentItems.LastOrDefault() as DocxTableRowLayout, reserveClosing: true);
                 if (resolveWrapCursor is not null) cursorY = resolveWrapCursor(frame, cursorY, rowHeight);
                 remainingPageHeight = Math.Max(0d, cursorY - getFrameBottom());
             }
@@ -872,7 +872,9 @@ internal sealed partial class DocxLayoutEngine
             else
                 AddTableRowLayout(table, frame.Context, placedRow?.Row ?? row, rowIndex, rowHeights, frame.EffectiveColumns, frame.Scale, textMeasurer,
                     defaultTabStopPoints, getPageNumber, ref currentItems, ref cursorY, paragraphSpacingScale, cellMemo,
-                    placedRowHeight: placedRow?.Height, consumedMergeSources: consumedMergeSources);
+                    placedRowHeight: placedRow?.Height ?? (table.Rows.Count > 1 && frame.Context.SeparatedBorder is not null
+                        ? ResolveSeparatedRowHeight(frame, rowIndex, currentItems.LastOrDefault() as DocxTableRowLayout, reserveClosing: false)
+                        : null), consumedMergeSources: consumedMergeSources);
             markBoundaryContent();
             previousRowPage = placementPage.Physical;
             frameContainsNonHeadingContent |= !row.IsHeader;
@@ -2017,7 +2019,8 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<DocxPageNumber?>? headerSourcePages = null,
         IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances = null,
         double? physicalPageRight = null, double? physicalBodyHeight = null,
-        bool isNestedInCell = false, bool fitStandalonePictures = false, bool separateNestedBorders = false)
+        bool isNestedInCell = false, bool fitStandalonePictures = false, bool separateNestedBorders = false,
+        bool separateBodyRows = false)
     {
         DocxResolvedTableGrid ordinaryGrid = ResolveTableGrid(table, x, availableWidth, paragraphSpacingScale,
             textMeasurer, defaultTabStopPoints, pageNumber, pageCount, commentMarkerLabels, mathEquations,
@@ -2025,9 +2028,9 @@ internal sealed partial class DocxLayoutEngine
         DocxSeparatedTableBorder? separatedBorder = null;
         DocxResolvedTableGrid grid = ordinaryGrid;
         bool separateBorders = isNestedInCell ? separateNestedBorders :
-            adjustAlignedMinimumMargins && allowAutomaticMinimumGridPlacement;
+            adjustAlignedMinimumMargins && allowAutomaticMinimumGridPlacement && (table.Rows.Count == 1 || separateBodyRows);
         if (separateBorders && paragraphSpacingScale == 1d &&
-            ResolveSeparatedTableGrid(table, ordinaryGrid, x, availableWidth, isNestedInCell, out var border) is { } separatedGrid)
+            ResolveSeparatedTableGrid(table, ordinaryGrid, x, availableWidth, isNestedInCell, cancellationToken, out var border) is { } separatedGrid)
         {
             separatedBorder = border;
             grid = separatedGrid;
@@ -2127,7 +2130,13 @@ internal sealed partial class DocxLayoutEngine
             rowBottomMargins[rowIndex] = bottomMargin;
             if (sourceMeasurements.Length != 0) sourceMeasurements[rowIndex] = new(row, cellContentHeights);
             double fullHeight = ResolveTableRowHeight(row, contentHeight, paragraphSpacingScale, isLastRow, bottomMargin);
-            if (tableContext.SeparatedBorder is { } separation) fullHeight += 2d * separation.CellGap;
+            if (tableContext.SeparatedBorder is { } separation)
+            {
+                fullHeight += separation.RowTopInset(rowIndex, continuesOnPage: true);
+                // The ordinary intermediate row includes one shared rule.
+                // Separate cells own both rules, including at a page break.
+                fullHeight += isLastRow ? separation.CellGap : separation.Width;
+            }
             // A declared kept row and its overflowing content cannot fit even
             // on a fresh page. Word starts it on a physical page and clips it.
             if (physicalBodyHeight is { } bodyHeight && row.CantSplit && !row.IsHeader &&
@@ -2154,7 +2163,9 @@ internal sealed partial class DocxLayoutEngine
                 isLastRow: rowIndex == table.Rows.Count - 1, rowIndex: rowIndex);
         }
 
-        if (separatedBorder is not null && (nestedSeparationDeclined || !FitsLineAdvance(rowHeights[0], pageContentHeight)))
+        if (separatedBorder is { } existing && (nestedSeparationDeclined ||
+            rowHeights.Take(rowHeights.Length - 1).Any(height => !FitsLineAdvance(height + existing.ContinuationGap, pageContentHeight)) ||
+            !FitsLineAdvance(rowHeights[^1], pageContentHeight)))
         {
             grid = ordinaryGrid;
             tableContext = tableContext with
@@ -2162,7 +2173,9 @@ internal sealed partial class DocxLayoutEngine
                 ResolvedColumnWidths = grid.ResolvedColumnWidths, ResolvedTableWidth = grid.TargetTableWidth,
                 TableX = grid.TableX, SeparatedBorder = null
             };
-            rowHeights[0] = MeasureTableRowHeight(table.Rows[0], grid.EffectiveColumns, grid.Scale, isLastRow: true, rowIndex: 0);
+            for (int rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
+                rowHeights[rowIndex] = MeasureTableRowHeight(table.Rows[rowIndex], grid.EffectiveColumns, grid.Scale,
+                    isLastRow: rowIndex == table.Rows.Count - 1, rowIndex: rowIndex);
         }
 
         if (alignedMinimumAvailableHeight is { } mergeAvailable &&
@@ -2201,10 +2214,10 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static DocxResolvedTableGrid? ResolveSeparatedTableGrid(DocxTable table, DocxResolvedTableGrid grid,
-        double frameX, double frameWidth, bool isNestedInCell, out DocxSeparatedTableBorder border)
+        double frameX, double frameWidth, bool isNestedInCell, CancellationToken token, out DocxSeparatedTableBorder border)
     {
         border = default;
-        if (ResolveSeparatedTableBorder(table, isNestedInCell) is not { } separation ||
+        if (ResolveSeparatedTableBorder(table, isNestedInCell, token) is not { } separation ||
             table.Rows[0].Cells.Count != grid.ResolvedColumnWidths.Count)
             return null;
 
@@ -2239,31 +2252,47 @@ internal sealed partial class DocxLayoutEngine
         return grid with { TableX = tableX, TargetTableWidth = outerWidth, EffectiveColumns = innerColumns, Scale = 1d, ResolvedColumnWidths = innerColumns };
     }
 
-    private static DocxSeparatedTableBorder? ResolveSeparatedTableBorder(DocxTable table, bool isNestedInCell)
+    private static DocxSeparatedTableBorder? ResolveSeparatedTableBorder(DocxTable table, bool isNestedInCell, CancellationToken token)
     {
-        if (table is not { UniformOuterBorder: { } rule, Rows: [var row], HasExplicitGrid: true,
+        if (table is not { UniformOuterBorder: { } rule, Rows: [var first, ..], HasExplicitGrid: true,
                 HasFloatingPosition: false, Alignment: DocxTextAlignment.Left, Revisions.Count: 0 } ||
-            row is not { GridBefore: 0, HasHorizontalMerge: false, IsHeader: false, Revisions.Count: 0,
-                TablePropertyExceptionCellMargins: null, CellSpacingOverridePoints: null } ||
-            row.PageBreakBefore || !HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) ||
-            table.ResolveCellSpacing(row) is not (> 0d and double spacing) ||
+            isNestedInCell && table.Rows.Count != 1 ||
+            table.ResolveCellSpacing(first) is not (> 0d and double spacing) ||
             DocxTableBorderGeometry.ResolveVisibleWidth(rule) is not (> 0d and double width))
             return null;
 
-        foreach (var cell in row.Cells)
+        bool singleRow = table.Rows.Count == 1;
+        if (singleRow && first.Cells.Any(cell => cell.HasVerticalMerge)) return null;
+        for (int index = 0; index < table.Rows.Count; index++)
         {
-            if (cell is not { GridSpan: 1, HasVerticalMerge: false, Revisions.Count: 0, NoWrap: false,
-                    FitText: false, VerticalAlignment: DocxTableCellVerticalAlignment.Top, TextDirectionValue: null or "lrTb" } ||
-                cell.Borders.Count != 4 || cell.Borders.Any(edge => !rule.HasSameStroke(edge)) ||
-                !CanSeparateCellContent(cell, rule, width, isNestedInCell))
+            token.ThrowIfCancellationRequested();
+            var row = table.Rows[index];
+            if (row is not { GridBefore: 0, HasHorizontalMerge: false, IsHeader: false, Revisions.Count: 0,
+                    TablePropertyExceptionCellMargins: null, CellSpacingOverridePoints: null } ||
+                row.PageBreakBefore || row.Cells.Count != first.Cells.Count ||
+                !HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue))
                 return null;
+            for (int column = 0; column < row.Cells.Count; column++)
+            {
+                var cell = row.Cells[column];
+                bool continuation = index > 0 && first.Cells[column].IsVerticalMergeRestart;
+                if (cell is not { GridSpan: 1, Revisions.Count: 0, NoWrap: false,
+                        FitText: false, VerticalAlignment: DocxTableCellVerticalAlignment.Top, TextDirectionValue: null or "lrTb" } ||
+                    cell.HasVerticalMerge != (continuation || index == 0 && cell.IsVerticalMergeRestart) ||
+                    cell.IsVerticalMergeContinuation != continuation || continuation && HasMergeContinuationContent(cell) ||
+                    cell.Borders.Count != 4 || cell.Borders.Any(edge => !rule.HasSameStroke(edge)) ||
+                    !CanSeparateCellContent(cell, rule, width, canContainTable: singleRow && !isNestedInCell, token) ||
+                    !singleRow && cell.Paragraphs.Any(paragraph =>
+                        paragraph.PageBreakBefore || paragraph.EffectiveProperties.KeepRules.KeepNext == true))
+                    return null;
+            }
         }
 
         return new(rule, width, spacing);
     }
 
     private static bool CanSeparateCellContent(DocxTableCell cell, DocxTableCellBorder rule,
-        double borderWidth, bool isNestedInCell)
+        double borderWidth, bool canContainTable, CancellationToken token)
     {
         var content = DocxTableCellContent.GetBodyElements(cell);
         if (content.Count == 0 || content[0] is not DocxParagraphElement) return false;
@@ -2274,11 +2303,11 @@ internal sealed partial class DocxLayoutEngine
                 DocxPlainBodyFrame.HasFixedLineFlow(paragraph) && DocxPlainBodyFrame.IsPlainParagraph(paragraph))
                 continue;
 
-            if (isNestedInCell || containsTable || element is not DocxTableElement { Table: { } child } ||
+            if (!canContainTable || containsTable || element is not DocxTableElement { Table: { } child } ||
                 child.EffectivePreferredWidth.Kind != DocxTableWidthKind.Percent ||
                 child.IndentPoints is not (null or 0d) ||
                 !DocxTable.TryReadPercentWidth(child.PreferredWidthValue, out int percent) || percent is not (> 0 and <= 5000) ||
-                ResolveSeparatedTableBorder(child, isNestedInCell: true) is not { } nested || !rule.HasSameStroke(nested.Rule) ||
+                ResolveSeparatedTableBorder(child, isNestedInCell: true, token) is not { } nested || !rule.HasSameStroke(nested.Rule) ||
                 ResolveTableCellHorizontalEdgeInset(cell, "left", cell.Margins.LeftPoints, 1d) < borderWidth ||
                 ResolveTableCellHorizontalEdgeInset(cell, "right", cell.Margins.RightPoints, 1d) < borderWidth)
                 return false;
@@ -2286,6 +2315,22 @@ internal sealed partial class DocxLayoutEngine
             containsTable = true;
         }
         return containsTable || content.Count == 1;
+    }
+
+    private static bool IsPrecededByTableRow(DocxTableLayoutContext table, int rowIndex, DocxTableRowLayout? previous) =>
+        previous is not null && previous.RowIndex + 1 == rowIndex &&
+        previous.Table.TableIndex == table.TableIndex && previous.Table.SourceBlockIndex == table.SourceBlockIndex;
+
+    private static double ResolveSeparatedRowHeight(DocxTableLayoutFrame frame, int rowIndex,
+        DocxTableRowLayout? previous, bool reserveClosing)
+    {
+        double height = frame.RowHeights[rowIndex];
+        if (frame.Context.RowCount == 1 || frame.Context.SeparatedBorder is not { } border) return height;
+        if (rowIndex > 0 && !IsPrecededByTableRow(frame.Context, rowIndex, previous))
+            height += border.ContinuationGap - border.RowGap;
+        // The intermediate closing rule is only painted if this page ends
+        // here. Reserve its room without charging it to the next row.
+        return height + (reserveClosing && rowIndex < frame.Context.RowCount - 1 ? border.ContinuationGap : 0d);
     }
 
     private static DocxResolvedTableGrid ResolveTableGrid(DocxTable table, double x, double availableWidth,
@@ -3899,12 +3944,13 @@ internal sealed partial class DocxLayoutEngine
         double cellX = tableContext.TableX + effectiveColumns.Take(row.GridBefore).Sum() * scale;
         double cellSpacing = (table.ResolveCellSpacing(row) ?? 0d) * paragraphSpacingScale;
         double cellY = cursorY - rowHeight;
-        double verticalInset = 0d;
+        double topInset = 0d, bottomInset = 0d;
         if (tableContext.SeparatedBorder is { } separation)
         {
             cellX += separation.SideInset;
             cellSpacing = separation.CellGap;
-            verticalInset = separation.CellGap;
+            topInset = separation.RowTopInset(rowIndex, IsPrecededByTableRow(tableContext, rowIndex, previousRow));
+            bottomInset = rowIndex == table.Rows.Count - 1 ? separation.CellGap : 0d;
         }
         var cells = new List<DocxTableCellLayout>(row.Cells.Count);
         int gridColumnIndex = row.GridBefore;
@@ -3913,7 +3959,7 @@ internal sealed partial class DocxLayoutEngine
             double cellWidth = cellWidths[columnIndex];
             DocxTableCell cell = row.Cells[columnIndex];
             DocxCellSourceWindow? sourceWindow = cellSources?[columnIndex];
-            double fullCellY = (sourceWindow is { } source ? cursorY + source.Offset : logicalRowTopY) - fullRowHeight + verticalInset;
+            double fullCellY = (sourceWindow is { } source ? cursorY + source.Offset : logicalRowTopY) - fullRowHeight + bottomInset;
             bool isVerticalMergeContinuation = cell.IsVerticalMergeContinuation;
             DocxVerticalMergeOwner? verticalMergeOwner = isVerticalMergeContinuation
                 ? FindVerticalMergeRestartOwner(table, rowIndex, gridColumnIndex)
@@ -3923,14 +3969,15 @@ internal sealed partial class DocxLayoutEngine
                     ? DocxTableCellVisualOwnership.MissingVerticalMergeOwner
                     : DocxTableCellVisualOwnership.VerticalMergeOwner
                 : DocxTableCellVisualOwnership.OwnCell;
-            double visualHeight = rowHeight - 2d * verticalInset;
-            double visualY = cellY + verticalInset;
-            double fullVisualHeight = fullRowHeight - 2d * verticalInset;
+            double visualHeight = rowHeight - topInset - bottomInset;
+            double visualY = cellY + bottomInset;
+            double fullVisualHeight = fullRowHeight - topInset - bottomInset;
             double fullVisualY = fullCellY;
             if (cell.IsVerticalMergeRestart)
             {
-                fullVisualHeight = GetVerticalMergeSpanHeight(table, rowIndex, gridColumnIndex, rowHeights);
-                fullVisualY = cursorY - fullVisualHeight;
+                fullVisualHeight = GetVerticalMergeSpanHeight(table, rowIndex, gridColumnIndex, rowHeights) - topInset -
+                    (tableContext.SeparatedBorder?.CellGap ?? 0d);
+                fullVisualY = cursorY - topInset - fullVisualHeight;
                 if (FragmentCount == 1)
                 {
                     visualHeight = fullVisualHeight;

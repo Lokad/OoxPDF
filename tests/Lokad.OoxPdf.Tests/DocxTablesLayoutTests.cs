@@ -1266,6 +1266,81 @@ internal static class DocxTablesLayoutTests
             """;
     }
 
+    public static void DocxSeparatedMergedTablePlacesWholeRowsAndOwnsPageEdges()
+    {
+        var source = Read(40);
+        var layout = Layout(source);
+        var measured = layout.Pages.Select(page => page.Items.OfType<DocxTableRowLayout>().ToArray()).ToArray();
+        TestAssert.True(measured.Select(rows => rows.Length).SequenceEqual([3, 3, 2]),
+            "The closing rule reserves space before each page admits its last complete row.");
+        var rows = measured.SelectMany(page => page).ToArray();
+        TestAssert.True(rows.Select((row, i) => row.FragmentCount == 1 && row.Cells[1].TextLines.Single().Text == $"Row {i + 1}").All(value => value),
+            "Each right cell remains whole and appears once.");
+        TestAssert.Equal("Merged", rows[0].Cells[0].TextLines.Single().Text);
+        TestAssert.True(rows.Skip(1).All(row => row.Cells[0].TextLines.All(line => string.IsNullOrWhiteSpace(line.Text))),
+            "The restart keeps ownership of the merged text.");
+        TestAssert.Equal(16.96d, Math.Round(rows[0].Cells[1].TextLines[0].BaselineY - rows[1].Cells[1].TextLines[0].BaselineY, 6));
+        TestAssert.Equal(2d, Math.Round(rows[3].Cells[1].TextLines[0].BaselineY - rows[0].Cells[1].TextLines[0].BaselineY, 6));
+
+        var pdf = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), OoxPdfDocxMarkupMode.Final,
+            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout).RenderPagesAsync(source, null, default)
+            .ToBlockingEnumerable().ToArray();
+        var stripCounts = pdf.Select(page => Regex.Matches(page.Content, @"(?m)^[\d.]+ [\d.]+ [\d.]+ 0\.48 re f\b").Count);
+        TestAssert.True(stripCounts.SequenceEqual([12, 11, 9]),
+            "The renderer paints every right ring, with perimeter rules only at physical edges and one merged top rule.");
+        TestAssert.True(pdf.All(page => Regex.Matches(page.Content, @"(?m)^0\.071 0\.749 0\.847 rg\b").Count == 1),
+            "Each fragment paints the cyan merge as one continuous fill.");
+
+        foreach (var fallback in new[] { Read(0), Read(40, rowOverride: true) })
+            TestAssert.True(Layout(fallback).Pages.SelectMany(page => page.Items.OfType<DocxTableRowLayout>())
+                .All(row => row.Table.SeparatedBorder is null), "Zero or row-specific spacing retains the previous layout.");
+
+        static DocxLayout Layout(DocxDocument source) => new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(source, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None);
+
+        static DocxDocument Read(int spacing, bool rowOverride = false)
+        {
+            string borders = string.Concat(new[] { "top", "left", "bottom", "right", "insideH", "insideV" }
+                .Select(edge => $"""<w:{edge} w:val="single" w:sz="4" w:color="000000"/>"""));
+            string rows = string.Concat(Enumerable.Range(1, 8).Select(i =>
+            {
+                string properties = i == 2 && rowOverride
+                    ? """<w:trPr><w:tblCellSpacing w:w="0" w:type="dxa"/></w:trPr>""" : string.Empty;
+                string merge = i == 1 ? """<w:vMerge w:val="restart"/><w:shd w:val="clear" w:fill="12BFD8"/>""" : "<w:vMerge/>";
+                return $"""
+                    <w:tr>{properties}
+                       <w:tc><w:tcPr><w:tcW w:w="1600" w:type="dxa"/>{merge}</w:tcPr>{Paragraph(i == 1 ? "Merged" : "")}</w:tc>
+                       <w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/></w:tcPr>{Paragraph($"Row {i}")}</w:tc>
+                    </w:tr>
+                    """;
+            }));
+            var parts = new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/document.xml"] = $"""
+                    <w:document xmlns:w="{OoxNamespaces.WordprocessingNamespace}"><w:body>
+                      <w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/>
+                        <w:tblCellSpacing w:w="{spacing}" w:type="dxa"/><w:tblBorders>{borders}</w:tblBorders>
+                      </w:tblPr><w:tblGrid><w:gridCol w:w="1600"/><w:gridCol w:w="2400"/></w:tblGrid>{rows}</w:tbl>
+                      <w:sectPr><w:pgSz w:w="4900" w:h="1480"/>
+                        <w:pgMar w:top="100" w:bottom="100" w:left="100" w:right="100"/>
+                      </w:sectPr>
+                    </w:body></w:document>
+                    """
+            };
+            string path = TestFixtures.WriteTempPackage(".docx", parts);
+            try { return DocxTests.ReadDocx(path, OoxPdfDocxMarkupMode.Final); }
+            finally { File.Delete(path); }
+        }
+
+        static string Paragraph(string text) => $"""
+            <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:lineRule="exact" w:line="240"/></w:pPr>
+              <w:r><w:t>{text}</w:t></w:r>
+            </w:p>
+            """;
+    }
+
     public static void DocxTableLayoutStageBuildsParagraphTextLinesInsideCells()
     {
         string arial = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "arial.ttf");

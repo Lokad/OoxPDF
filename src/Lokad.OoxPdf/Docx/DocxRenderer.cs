@@ -2917,7 +2917,9 @@ internal sealed partial class DocxRenderer
             DocxTableRowLayout? nextRow = i + 1 < items.Count ? items[i + 1] as DocxTableRowLayout : null;
             if (i >= bodyTableFragmentEnd && bodyPartName is not null &&
                 items[i] is DocxTableRowLayout { IsRepeatedHeader: false } row &&
-                row.Cells.Any(cell => cell.Cell.IsVerticalMergeRestart && cell.Height > row.Height))
+                row.Cells.Any(cell => row.Table.SeparatedBorder is not null
+                    ? cell.Cell.ParticipatesInVerticalMerge
+                    : cell.Cell.IsVerticalMergeRestart && cell.Height > row.Height))
                 (bodyTableFragmentEnd, bodyTableFragmentBottom) = MeasureBodyTableFragment(items, i, row, cancellationToken);
             RenderLayoutItem(items[i], previousRow, nextRow, ref nextRowGeometry, graphics, pageImages, fontResources, markupContext,
                 diagnosticSink, pageNumber, pageCount, cancellationToken, imageCache, ref imageIndex, navigation,
@@ -2990,7 +2992,10 @@ internal sealed partial class DocxRenderer
             row = next;
             end++;
         }
-        return (end, row.Y);
+        double bottom = row.Y;
+        if (row.Table.SeparatedBorder is { } border && row.RowIndex == row.Table.RowCount - 1)
+            bottom += border.CellGap;
+        return (end, bottom);
     }
 
     private static OoxPdfDocxMarkupGeometryMode ResolveEffectiveMarkupGeometryMode(DocxMarkupContext context)

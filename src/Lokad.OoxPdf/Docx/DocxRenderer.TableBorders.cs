@@ -15,8 +15,21 @@ namespace Lokad.OoxPdf.Docx;
 // and merge-visibility predicates.
 internal sealed partial class DocxRenderer
 {
+    private static PdfRectangle ResolveSeparatedCellPaintFrame(DocxTableRowLayout row, DocxTableCellLayout cell,
+        DocxSeparatedTableBorder border, bool hasPreviousRow)
+    {
+        if (!cell.Cell.ParticipatesInVerticalMerge)
+            return new(cell.X, cell.Y, cell.Width, cell.Height);
+
+        // A whole-column merge covers the space that separates its neighbors.
+        // Its text still belongs to the source restart and its measured span.
+        double top = row.Y + row.Height - (hasPreviousRow ? 0d : border.RowTopInset(row.RowIndex, false));
+        double bottom = row.Y + (row.RowIndex == row.Table.RowCount - 1 ? border.CellGap : 0d);
+        return new(cell.X, bottom, cell.Width, top - bottom);
+    }
+
     private static void RenderSeparatedTableRowBorders(DocxTableRowLayout row, DocxSeparatedTableBorder border,
-        PdfGraphicsBuilder graphics, CancellationToken cancellationToken)
+        bool hasPreviousRow, bool hasNextRow, PdfGraphicsBuilder graphics, CancellationToken cancellationToken)
     {
         double width = border.Width;
         double half = width / 2d;
@@ -25,28 +38,32 @@ internal sealed partial class DocxRenderer
         double right = last.X + last.Width + border.SideInset;
         RgbColor color = ReadColor(border.Rule.Color);
         graphics.SetFillRgb(color.Red, color.Green, color.Blue);
-        graphics.FillRectangle(left - half, row.Y, width, row.Height);
-        graphics.FillRectangle(right - half, row.Y, width, row.Height);
+        double outerBottom = row.Y - (!hasNextRow && row.RowIndex < row.Table.RowCount - 1 ? border.ContinuationGap : 0d);
+        double outerTop = row.Y + row.Height;
+        graphics.FillRectangle(left - half, outerBottom, width, outerTop - outerBottom);
+        graphics.FillRectangle(right - half, outerBottom, width, outerTop - outerBottom);
         for (int index = 0; index < row.Cells.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var cell = row.Cells[index];
+            var frame = ResolveSeparatedCellPaintFrame(row, cell, border, hasPreviousRow);
             double cellRight = cell.X + cell.Width;
-            DrawHorizontal(cell.X + half, cellRight - half, cell.Y, cell.Height);
-            graphics.FillRectangle(cell.X - half, cell.Y, width, cell.Height);
-            graphics.FillRectangle(cellRight - half, cell.Y, width, cell.Height);
+            bool merged = cell.Cell.ParticipatesInVerticalMerge;
+            double cellTop = frame.Y + frame.Height;
+            if (!merged || !hasNextRow) DrawHorizontal(cell.X + half, cellRight - half, frame.Y);
+            if (!merged || row.RowIndex == 0) DrawHorizontal(cell.X + half, cellRight - half, cellTop - width);
+            if (merged && !hasPreviousRow && row.RowIndex > 0) cellTop = outerTop - width;
+            graphics.FillRectangle(cell.X - half, frame.Y, width, cellTop - frame.Y);
+            graphics.FillRectangle(cellRight - half, frame.Y, width, cellTop - frame.Y);
             // The outside strips meet the center of the grid gap. Each
             // cell ring has its own continuous top and bottom edges.
             double divider = index + 1 == row.Cells.Count ? right : (cellRight + row.Cells[index + 1].X) / 2d;
-            DrawHorizontal(left + half, divider - half, row.Y, row.Height);
+            if (!hasNextRow) DrawHorizontal(left + half, divider - half, outerBottom);
+            if (!hasPreviousRow) DrawHorizontal(left + half, divider - half, outerTop - width);
             left = divider;
         }
 
-        void DrawHorizontal(double x, double end, double y, double height)
-        {
-            graphics.FillRectangle(x, y, end - x, width);
-            graphics.FillRectangle(x, y + height - width, end - x, width);
-        }
+        void DrawHorizontal(double x, double end, double y) => graphics.FillRectangle(x, y, end - x, width);
     }
 
     private static void RenderTableRowBorders(

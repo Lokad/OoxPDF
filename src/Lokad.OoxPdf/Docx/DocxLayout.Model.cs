@@ -372,6 +372,11 @@ internal readonly record struct DocxSeparatedTableBorder(DocxTableCellBorder Rul
 {
     public double SideInset => 2d * CellSpacing + Width / 2d;
     public double CellGap => 2d * CellSpacing + Width;
+    public double RowGap => 2d * CellSpacing;
+    public double ContinuationGap => CellSpacing + Width;
+
+    public double RowTopInset(int rowIndex, bool continuesOnPage) =>
+        rowIndex == 0 ? CellGap : continuesOnPage ? RowGap : ContinuationGap;
 }
 
 internal sealed record DocxTableLayoutContext(
