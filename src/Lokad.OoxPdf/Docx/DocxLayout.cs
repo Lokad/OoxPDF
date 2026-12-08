@@ -2256,13 +2256,31 @@ internal sealed partial class DocxLayoutEngine
             return remainingBreaks == 0;
         }
 
+        DocxTextLineLayout? FindInklessSectionCarrier(int boundaryIndex)
+        {
+            if (currentItems.Count < 2 || currentItems[^2] is not DocxTextLineLayout outgoing ||
+                !DocxInlineLineGeometry.HasTextOrMath(outgoing) ||
+                currentItems[^1] is not DocxTextLineLayout
+                {
+                    SourceBlockIndex: int carrierIndex, IsFirstParagraphLine: true,
+                    AppliedBeforeSpacing: 0d, ParagraphAfterSpacing: 0d, LineHeight: > 0d,
+                    SourceParagraph:
+                    {
+                        Shading: null, Revisions.Count: 0, PropertyRevision: null, ListLabel: null,
+                        BookmarkAnchors.Count: 0, CommentRanges.Count: 0, InlineReferences.Count: 0, DrawingOwners.Count: 0
+                    }
+                } carrier ||
+                carrierIndex != boundaryIndex - 1 || DocxInlineLineGeometry.HasTextOrMath(carrier))
+                return null;
+
+            return carrier;
+        }
+
         DocxBalancedColumnPlan? PlanTerminalColumnPrefixBeforeKeptBreak(DocxSectionBreakElement sectionBreak,
             DocxPageGeometry incoming, int start, out double? replacesCarrierAt)
         {
             replacesCarrierAt = null;
             if (!useSourceSectionStarts || textMeasurer is null || hasNormalNotes || usePositionedStaticTables ||
-                currentItems.Count < 2 || currentItems[^2] is not DocxTextLineLayout outgoing ||
-                !DocxInlineLineGeometry.HasTextOrMath(outgoing) ||
                 paragraphSpacingScale != 1d || page.ColumnFrames.Count != 1 ||
                 !HasMatchingSectionPageBox(page, incoming) ||
                 !HasMatchingStaticDistances(page.PageSettings, incoming.PageSettings) ||
@@ -2270,13 +2288,8 @@ internal sealed partial class DocxLayoutEngine
                 incoming.PageSettings.PageNumberStart is { } restart && restart != CurrentPageNumber().Displayed ||
                 incoming.ColumnFrames is not [var left, var right] || left.Width != right.Width ||
                 ResolveBodyWrapBands() is not null || !sectionBreak.HasPropertyOnlyParagraphCarrier ||
-                currentItems[^1] is not DocxTextLineLayout
-                    { SourceBlockIndex: int carrierIndex, LineHeightSource: DocxLineHeightSource.ExactLineSpacing,
-                        IsFirstParagraphLine: true, AppliedBeforeSpacing: 0d, ParagraphAfterSpacing: 0d,
-                        LineHeight: > 0d and var carrierHeight, SourceParagraph: { Shading: null,
-                            Revisions.Count: 0, PropertyRevision: null, ListLabel: null,
-                            BookmarkAnchors.Count: 0, CommentRanges.Count: 0, InlineReferences.Count: 0, DrawingOwners.Count: 0 } } carrier ||
-                carrierIndex != start - 2 || DocxInlineLineGeometry.HasTextOrMath(carrier))
+                FindInklessSectionCarrier(start - 1) is not
+                    { LineHeightSource: DocxLineHeightSource.ExactLineSpacing, LineHeight: double carrierHeight })
                 return null;
 
             int end = start;
@@ -3004,6 +3017,17 @@ internal sealed partial class DocxLayoutEngine
                                     sourceBlock == elementIndex - 1)
                                 {
                                     currentItems.Clear();
+                                }
+                                else if (retainsOpenPageStories && matchingContinuousStoryFrame &&
+                                    sectionBreak.HasBareParagraphMark && paragraphSpacingScale == 1d &&
+                                    !usePositionedStaticTables && ResolveBodyWrapBands() is null &&
+                                    FindInklessSectionCarrier(elementIndex) is
+                                        { Text: "" or " ", EmitsTerminalParagraphMark: false, LineHeight: double carrierHeight })
+                                {
+                                    // The bare section mark shares the incoming line's slot.
+                                    // The outgoing page still owns its existing footer.
+                                    cursorY += carrierHeight;
+                                    currentItems.RemoveAt(currentItems.Count - 1);
                                 }
                             }
                         }

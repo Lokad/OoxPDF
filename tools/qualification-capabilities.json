@@ -1609,6 +1609,7 @@
     "DocxFontSlotsKeepSourceOffsetsAndLinkRevisionOwnership"
   ],
   "docx-section-start-ownership": [
+    "=DocxBareContinuousSectionCarrierKeepsBodyAndFooterPageOwnership",
     "=DocxContinuousSectionKeepsInheritedStaticStoriesOnOnePage",
     "=DocxPageStartedColumnsCloseContinuouslyWithInheritedStories",
     "=DocxStackedContinuousSectionMarksStopAtPhysicalPageBottom",

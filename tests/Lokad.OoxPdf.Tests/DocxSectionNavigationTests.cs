@@ -1035,6 +1035,90 @@ internal static class DocxSectionNavigationTests
                 new XAttribute(XNamespace.Xml + "space", "preserve"), text)));
     }
 
+    public static void DocxBareContinuousSectionCarrierKeepsBodyAndFooterPageOwnership()
+    {
+        const string outgoingLabel = "OUTGOING BODY LINE", incomingLabel = "INCOMING BODY LINE", laterLabel = "NEXT BODY PAGE";
+        const string oldFooter = "OUTGOING FOOTER", newFooter = "INCOMING FOOTER";
+        const double linePitch = 13d;
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in Modes)
+        {
+            var renderer = new DocxRenderer(fonts, mode, mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            PdfPage[] visibleCarrier = Paint();
+            PdfPage[] bareCarrier = Paint(separateCarrier: true);
+            PdfPage[] ordinaryBlank = Paint(addOrdinaryBlank: true);
+            PdfPage[] formattedCarrier = Paint(separateCarrier: true, explicitBefore: true);
+            foreach (var pages in new[] { visibleCarrier, bareCarrier, ordinaryBlank, formattedCarrier })
+            {
+                TestAssert.Equal(2, pages.Length);
+                TestAssert.Contains(oldFooter, Text(pages[0]));
+                TestAssert.DoesNotContain(newFooter, Text(pages[0]));
+                TestAssert.Contains(newFooter, Text(pages[1]));
+                TestAssert.DoesNotContain(oldFooter, Text(pages[1]));
+                TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(pages[0], outgoingLabel)
+                    .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(visibleCarrier[0], outgoingLabel)),
+                    "The outgoing label keeps its painted position.");
+                TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(pages[0], oldFooter)
+                    .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(visibleCarrier[0], oldFooter)),
+                    "The shared physical page keeps its outgoing footer geometry.");
+                foreach (string label in new[] { laterLabel, newFooter })
+                    TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(pages[1], label)
+                        .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(visibleCarrier[1], label)),
+                        "Later body and footer ink keep their incoming page positions.");
+            }
+
+            TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(bareCarrier[0], incomingLabel)
+                .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(visibleCarrier[0], incomingLabel)),
+                "A bare section carrier has the same incoming text geometry as the boundary on the preceding visible line.");
+            TestAssert.Equal(linePitch, Gap(bareCarrier[0]));
+            TestAssert.Equal(2d * linePitch, Gap(ordinaryBlank[0]));
+            TestAssert.True(Gap(formattedCarrier[0]) > 2d * linePitch,
+                "The explicit before-spacing keeps an occupied carrier slot in this single-column transition.");
+
+            PdfPage[] Paint(bool separateCarrier = false, bool addOrdinaryBlank = false, bool explicitBefore = false)
+            {
+                PdfPage[] pages = [];
+                WithMutation("two-default", (parts, xml) =>
+                {
+                    parts["word/styles.xml"] = Encoding.UTF8.GetBytes($"""
+                        <w:styles xmlns:w="{W}"><w:docDefaults><w:pPrDefault><w:pPr>
+                          <w:spacing w:before="0" w:after="0" w:line="260" w:lineRule="exact"/>
+                        </w:pPr></w:pPrDefault></w:docDefaults></w:styles>
+                        """);
+                    XElement body = xml.Root!.Element(W + "body")!;
+                    XElement outgoing = new(body.Descendants(W + "sectPr").First());
+                    XElement incoming = new(body.Element(W + "sectPr")!);
+                    outgoing.Elements(W + "headerReference").Remove();
+                    incoming.Elements(W + "headerReference").Remove();
+                    incoming.Element(W + "type")!.SetAttributeValue(W + "val", "continuous");
+                    AddFooter(parts, outgoing, "default", oldFooter);
+                    const string footerId = "incoming-footer";
+                    incoming.AddFirst(new XElement(W + "footerReference", new XAttribute(W + "type", "default"), new XAttribute(R + "id", footerId)));
+                    AddStoryPart(parts, footerId, "footer", new XElement(W + "ftr", Paragraph(newFooter)));
+
+                    XElement previous = Paragraph(outgoingLabel);
+                    XElement tail = Paragraph(laterLabel);
+                    tail.AddFirst(new XElement(W + "pPr", new XElement(W + "pageBreakBefore")));
+                    var boundary = new XElement(W + "pPr", outgoing);
+                    if (explicitBefore)
+                        boundary.AddFirst(new XElement(W + "spacing", new XAttribute(W + "before", 120),
+                            new XAttribute(W + "after", 0), new XAttribute(W + "line", 260), new XAttribute(W + "lineRule", "exact")));
+                    XElement? carrier = null;
+                    if (separateCarrier) carrier = new XElement(W + "p", boundary);
+                    else previous.AddFirst(boundary);
+                    body.ReplaceNodes(previous, carrier, addOrdinaryBlank ? new XElement(W + "p") : null,
+                        Paragraph(incomingLabel), tail, incoming);
+                }, path => pages = Render(path, mode, renderer));
+                return pages;
+            }
+        }
+
+        static double Gap(PdfPage page) => Math.Round(
+            PortableRenderingTests.ReadPaintedSourceLabel(page, outgoingLabel)[0].Origin.Y -
+            PortableRenderingTests.ReadPaintedSourceLabel(page, incomingLabel)[0].Origin.Y, 3);
+    }
+
     public static void DocxContinuousSectionKeepsInheritedStaticStoriesOnOnePage()
     {
         foreach (var mode in Modes)
