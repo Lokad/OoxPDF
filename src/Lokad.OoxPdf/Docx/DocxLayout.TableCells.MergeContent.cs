@@ -19,6 +19,26 @@ internal sealed partial class DocxLayoutEngine
             HasContainedInlineFrames(lines, images, top - height, top, context.CancellationToken);
     }
 
+    private static bool HasMergeContinuationContent(DocxTableCell cell) =>
+        cell.BodyElements.Any(element => element is not DocxParagraphElement) ||
+        cell.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Text.Length != 0) ||
+            paragraph.Equations.Count != 0 || paragraph.Images.Count != 0 || paragraph.InlineTextBoxes.Count != 0);
+
+    private static bool HasOnlyEmptyMergeContinuations(DocxTable table, int rowIndex, int gridColumnIndex,
+        CancellationToken token)
+    {
+        bool hasContinuation = false;
+        for (int index = rowIndex + 1; index < table.Rows.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!TryGetCellAtGridColumn(table.Rows[index], gridColumnIndex, out var cell) ||
+                cell is not { IsVerticalMergeContinuation: true }) break;
+            if (HasMergeContinuationContent(cell)) return false;
+            hasContinuation = true;
+        }
+        return hasContinuation;
+    }
+
     private static bool IsStaticTopAlignedMergeSource(DocxTableCell cell) =>
         IsStaticMergeSource(cell) && (string.IsNullOrEmpty(cell.VerticalAlignmentValue) ||
             string.Equals(cell.VerticalAlignmentValue, "top", StringComparison.OrdinalIgnoreCase));
@@ -256,8 +276,7 @@ internal sealed partial class DocxLayoutEngine
                         if (!TryGetCellAtGridColumn(table.Rows[next], gridColumn, out var continuation) ||
                             continuation is null || !continuation.IsVerticalMergeContinuation ||
                             continuation.GridSpan != cell.GridSpan) break;
-                        if (continuation.Paragraphs.Any(p => p.Runs.Any(r => r.Text.Length != 0) ||
-                            p.Equations.Count != 0 || p.Images.Count != 0 || p.InlineTextBoxes.Count != 0))
+                        if (HasMergeContinuationContent(continuation))
                         { last = first; break; }
                         last = next;
                         var covered = table.Rows[next];

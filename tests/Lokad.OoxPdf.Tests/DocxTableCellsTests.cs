@@ -4699,6 +4699,44 @@ internal static class DocxTableCellsTests
             null, null, null, null, [], DocxTableCellMargins.Empty);
     }
 
+    public static void DocxTableWholeRestartPaintsMeasuredMergedTextOnce()
+    {
+        var filler = new DocxTableRow([Cell("Filler"), Cell("Spacer")], 60d);
+        var restart = new DocxTableRow([
+            Cell("Only once") with { HasVerticalMerge = true, VerticalMergeValue = "restart",
+                FillHex = "12BFD8", ShadingValue = "clear" },
+            Cell("First")
+        ], 20d);
+        var continuation = new DocxTableRow([Cell() with { HasVerticalMerge = true }, Cell("Following")], 30d);
+
+        foreach (double spacing in new[] { 0d, 2d })
+        {
+            var table = new DocxTable(null, [75d, 75d], [filler, restart, continuation]) { CellSpacingPoints = spacing };
+            var document = new DocxDocument(170d, 100d, 10d, 10d, 10d, 10d, DocxPageSettings.Empty,
+                [], [], [], [new DocxTableElement(table)]);
+            var pages = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, new DocxTests.FamilyWidthTextMeasurer(), CancellationToken.None).Pages;
+
+            TestAssert.Equal(2, pages.Count);
+            var opening = pages[0].Items.OfType<DocxTableRowLayout>().Single(row => row.RowIndex == 1);
+            TestAssert.Equal(1, opening.FragmentCount);
+            var line = opening.Cells[0].TextLines.Single();
+            TestAssert.Equal("Only once", line.Text);
+            TestAssert.True(line is { InlineFrame: null, OccupiedLineBox: not null },
+                "Ordinary measured cell text should exercise containment without an ordered inline frame.");
+
+            var following = pages[1].Items.OfType<DocxTableRowLayout>().Single();
+            TestAssert.True(following.Cells[0].IsVerticalMergeContinuation, "The later page keeps the merge continuation.");
+            TestAssert.Equal("12BFD8", following.Cells[0].VisualCell.FillHex ?? string.Empty);
+            TestAssert.Equal(0, following.Cells[0].TextLines.Count);
+            TestAssert.Equal("Following", following.Cells[1].TextLines.Single().Text);
+        }
+
+        static DocxTableCell Cell(params string[] text) => new(
+            text.Select(value => DocxTests.CreateDocxLayoutParagraph(value, 10d, 10d)).ToArray(),
+            null, null, null, null, [], DocxTableCellMargins.Empty);
+    }
+
     public static void DocxTableLayoutStageHonorsCantSplitRowsAtPageBoundary()
     {
         var first = new DocxTableRow([new DocxTableCell([DocxTests.CreateDocxLayoutParagraph("First")], null, null, null, null, [], DocxTableCellMargins.Empty)], 60d);

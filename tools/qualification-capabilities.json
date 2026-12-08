@@ -16327,6 +16327,7 @@
     "=DocxUnmatchedVerticalMergeKeepsOwnCellPaint",
     "=DocxGlyphlessMergedPictureAppearsOnceAcrossPages",
     "=DocxTableSplitRowPaintsCompleteMergedTextOnce",
+    "=DocxTableWholeRestartPaintsMeasuredMergedTextOnce",
     "=DocxMergedCellOnOnePagePaintsItsSourceAndShadingOnce",
     "=DocxAlignedMergedSourcePaintsOnceAcrossPages",
     "=DocxMergedSharedBordersRetainEachNeighborRow",
