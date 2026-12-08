@@ -281,7 +281,7 @@ internal sealed partial class PptxRenderer
         var explicitBorders = new List<TableBorderLine>();
         bool canKeepPartialGrid = table.HasStandaloneUnmergedGrid &&
             tableStyle is { IsSupported: true, Kind: PptxBuiltInTableStyleKind.MediumStyle2 };
-        (bool Vertical, int Boundary, int Segment)? replacedGridSegment = null;
+        (bool Vertical, int Boundary, int Segment, int BorderIndex, double? FullWidth)? replacedGridSegment = null;
         int textClippedCellCount = 0;
         rowTops[0] = yTop;
         for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
@@ -376,10 +376,15 @@ internal sealed partial class PptxRenderer
         TableDefaultGrid? defaultGrid = null;
         if (canKeepPartialGrid || !TableHasExplicitBorders(table))
         {
-            if (replacedGridSegment is { } segment)
+            if (canKeepPartialGrid && replacedGridSegment is { } segment)
             {
                 bool[,] edges = segment.Vertical ? skippedVerticalGridSegments : skippedHorizontalGridSegments;
                 edges[segment.Boundary, segment.Segment] = true;
+                if (segment.FullWidth is double width && width > 0d)
+                {
+                    var border = explicitBorders[segment.BorderIndex];
+                    explicitBorders[segment.BorderIndex] = border with { Style = border.Style with { Width = width } };
+                }
             }
 
             defaultGrid = new TableDefaultGrid(
@@ -398,22 +403,19 @@ internal sealed partial class PptxRenderer
         void AddTableCellBorders(PptxSceneTableCellBorders cellBorders, double x, double y, double width, double height,
             int row, int column)
         {
-            AddTableBorder(explicitBorders, cellBorders.Left, x, y, x, y + height);
-            AddTableBorder(explicitBorders, cellBorders.Right, x + width, y, x + width, y + height);
-            AddTableBorder(explicitBorders, cellBorders.Top, x, y + height, x + width, y + height);
-            AddTableBorder(explicitBorders, cellBorders.Bottom, x, y, x + width, y);
-
-            if (canKeepPartialGrid && cellBorders.HasExplicitBorder)
-            {
-                RecordReplacement(cellBorders.Left, vertical: true, column, row);
-                RecordReplacement(cellBorders.Right, vertical: true, column + 1, row);
-                RecordReplacement(cellBorders.Top, vertical: false, row, column);
-                RecordReplacement(cellBorders.Bottom, vertical: false, row + 1, column);
-            }
+            AddSide(cellBorders.Left, x, y, x, y + height, vertical: true, column, row);
+            AddSide(cellBorders.Right, x + width, y, x + width, y + height, vertical: true, column + 1, row);
+            AddSide(cellBorders.Top, x, y + height, x + width, y + height, vertical: false, row, column);
+            AddSide(cellBorders.Bottom, x, y, x + width, y, vertical: false, row + 1, column);
         }
 
-        void RecordReplacement(PptxSceneTableCellBorder border, bool vertical, int boundary, int segment)
+        void AddSide(PptxSceneTableCellBorder border, double x1, double y1, double x2, double y2,
+            bool vertical, int boundary, int segment)
         {
+            int borderIndex = explicitBorders.Count;
+            if (border.Line.HasLine)
+                explicitBorders.Add(new TableBorderLine(x1, y1, x2, y2, border.Line));
+
             if (!canKeepPartialGrid || !border.IsSpecified)
                 return;
 
@@ -427,7 +429,10 @@ internal sealed partial class PptxRenderer
                 return;
             }
 
-            replacedGridSegment = (vertical, boundary, segment);
+            // Apply the authored width after every side has confirmed the single replacement.
+            var fullWidth = border.Line is { HasLine: true, Alpha: 1d, HasDash: false,
+                DashPreset: null or "solid", CompoundValue: null or "sng" } ? border.AuthoredWidth : null;
+            replacedGridSegment = (vertical, boundary, segment, borderIndex, fullWidth);
         }
     }
 

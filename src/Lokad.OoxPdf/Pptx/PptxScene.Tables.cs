@@ -514,11 +514,13 @@ internal sealed partial class PptxSceneBuilder
             return new PptxSceneTableCellBorder(IsSpecified: true, default);
         }
 
-        double lineWidth = line.Attribute("w") is { } widthAttribute
-            ? Math.Max(1d, OoxUnits.EmuToPoints(long.Parse(widthAttribute.Value, CultureInfo.InvariantCulture)) / 2d)
-            : 0.75d;
+        double? authoredWidth = line.Attribute("w") is { } widthAttribute
+            ? OoxUnits.EmuToPoints(long.Parse(widthAttribute.Value, CultureInfo.InvariantCulture))
+            : null;
+        double lineWidth = authoredWidth is { } width ? Math.Max(1d, width / 2d) : 0.75d;
         return new PptxSceneTableCellBorder(
             IsSpecified: true,
-            ReadSceneLineStyle(line, color, lineWidth, alpha, widthSpecified: true));
+            ReadSceneLineStyle(line, color, lineWidth, alpha, widthSpecified: true),
+            AuthoredWidth: authoredWidth);
     }
 }

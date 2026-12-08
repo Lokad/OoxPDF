@@ -873,11 +873,12 @@ internal static class PptxTablesTests
         var baselineEdges = ReadEdges(baseline);
         TestAssert.Equal(24, baselineEdges.Count);
         TestAssert.True(baselineEdges.SetEquals(ReadEdges(directPage)), "A replacement rule owns only its existing segment.");
-        TestAssert.Contains("1.5 w", directPage.Content);
+        TestAssert.Contains("3 w", directPage.Content);
         baselineEdges.Remove((180d, 396d));
         TestAssert.True(baselineEdges.SetEquals(ReadEdges(noFillPage)), "A no-fill side clears only its interior segment.");
         TestAssert.Equal(0, ReadEdges(unresolvedPage).Count);
         TestAssert.True(ReadEdges(conflict).SetEquals([(216d, 414d)]), "Conflicting sides retain the explicit-only path.");
+        TestAssert.Contains("1.5 w", conflict.Content);
 
         var labels = DocxCommentsTests.ReadEmbeddedGlyphTextShows(baseline).Select(show => (show.Text, show.X, show.Y)).ToArray();
         TestAssert.Equal(9, labels.Length);

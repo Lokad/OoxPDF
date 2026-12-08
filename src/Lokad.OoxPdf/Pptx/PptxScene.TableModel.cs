@@ -122,7 +122,8 @@ internal readonly record struct PptxSceneTableCellBorders(
     public bool HasExplicitBorder => Left.IsSpecified || Right.IsSpecified || Top.IsSpecified || Bottom.IsSpecified;
 }
 
-internal readonly record struct PptxSceneTableCellBorder(bool IsSpecified, PptxSceneLineStyle Line, bool IsNoFill = false);
+internal readonly record struct PptxSceneTableCellBorder(
+    bool IsSpecified, PptxSceneLineStyle Line, bool IsNoFill = false, double? AuthoredWidth = null);
 
 internal readonly record struct PptxSceneTextInsets(double Left, double Right, double Top, double Bottom);
 

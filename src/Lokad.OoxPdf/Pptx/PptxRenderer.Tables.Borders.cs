@@ -113,16 +113,6 @@ internal sealed partial class PptxRenderer
         }
     }
 
-    private static void AddTableBorder(List<TableBorderLine> borders, PptxSceneTableCellBorder border, double x1, double y1, double x2, double y2)
-    {
-        if (!border.Line.HasLine)
-        {
-            return;
-        }
-
-        borders.Add(new TableBorderLine(x1, y1, x2, y2, border.Line));
-    }
-
     private static void StrokeTableBorders(PdfGraphicsBuilder graphics, IReadOnlyList<TableBorderLine> borders, double tableLeft, double tableBottom, double tableRight, double tableTop)
     {
         foreach (IGrouping<TableBorderKey, TableBorderLine> group in borders.GroupBy(TableBorderKey.From))
