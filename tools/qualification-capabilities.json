@@ -19451,6 +19451,7 @@
     "=DocxDropCapUsesItsAuthoredBaselineAndSharesBodyWrap",
     "=DocxSideBodyRectangleMovesItsOwnerAndPreservesFollowingWrap",
     "=DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing",
+    "=DocxFixedTopBottomBandsFitParagraphSpacingWithItsLine",
     "=DocxGlyphlessAutofitHonorsFixedNoWrapWidthFloors",
     "=DocxCellTextSizingPreservesPicturesAndCaption",
     "=DocxGlyphlessCellPicturesUseTheCellWidthWithTextSizing",

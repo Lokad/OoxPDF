@@ -3309,6 +3309,94 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxFixedTopBottomBandsFitParagraphSpacingWithItsLine()
+    {
+        const string label = "Candidate line";
+        const string ownerLabel = "Fixed drawing owner";
+        var source = ReadParts(CreateDocument());
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        XNamespace w = OoxNamespaces.WordprocessingNamespace;
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;
+
+        foreach (var (mode, geometry) in Views())
+        {
+            var fitting = Paint(119, before: 0, after: 6);
+            var deferred = Paint(117, before: 0, after: 6);
+            var noAfter = Paint(117, before: 0, after: 0);
+            double fittingLine = FindLabel(fitting, label).Y;
+            double deferredLine = FindLabel(deferred, label).Y;
+            var fitFrames = Frames(fitting.Single());
+            var deferFrames = Frames(deferred.Single());
+            TestAssert.Equal(2, fitFrames.Length);
+            TestAssert.Equal(2, deferFrames.Length);
+            TestAssert.True(fitFrames[1].Bottom + fitFrames[1].Height < fittingLine && fittingLine < fitFrames[0].Bottom,
+                "A twelve-point line and its six-point after-space fit between the authored pictures.");
+            TestAssert.True(deferredLine < deferFrames[1].Bottom, "The smaller opening does not fit the line and its after-space.");
+            TestAssert.Equal(fittingLine, FindLabel(noAfter, label).Y);
+            TestAssert.Equal(fitFrames[0], deferFrames[0]);
+            TestAssert.True(deferFrames.SequenceEqual(Frames(noAfter.Single())), "Moving text leaves both fixed pictures in place.");
+            TestAssert.Equal(18d, Math.Round(deferredLine - FindLabel(deferred, ownerLabel).Y, 3));
+
+            var collapsedBefore = Paint(65, before: 6, after: 6, withPrefix: true);
+            var ownBefore = Paint(65, before: 12, after: 6, withPrefix: true);
+            TestAssert.True(Frames(collapsedBefore.Single()).SequenceEqual(Frames(ownBefore.Single())),
+                "Carrying the paragraph's own before-space leaves the fixed drawing in place.");
+            TestAssert.Equal(FindLabel(collapsedBefore, "Prefix"), FindLabel(ownBefore, "Prefix"));
+            var beforeLine = FindLabel(collapsedBefore, label).Y;
+            TestAssert.True(beforeLine < Frames(collapsedBefore.Single()).Single().Bottom,
+                "The paragraph with fully collapsed before-space still clears the drawing.");
+            TestAssert.Equal(6d, Math.Round(beforeLine - FindLabel(ownBefore, label).Y, 3));
+            TestAssert.Equal(18d, Math.Round(FindLabel(ownBefore, label).Y - FindLabel(ownBefore, ownerLabel).Y, 3));
+
+            PdfPage[] Paint(int lowerTop, int before, int after, bool withPrefix = false)
+            {
+                var parts = new Dictionary<string, byte[]>(source);
+                XElement document = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
+                XElement body = document.Descendants(w + "body").Single();
+                XElement section = body.Element(w + "sectPr")!;
+                section.Element(w + "pgMar")!.SetAttributeValue(w + "top", 720);
+                XElement template = body.Descendants(wp + "anchor").Single();
+                var owner = Line(ownerLabel, 0, 0);
+                if (!withPrefix) owner.Add(Anchor(1, 30, 70));
+                owner.Add(Anchor(2, lowerTop, 36));
+                body.ReplaceNodes(withPrefix ? Line("Prefix", 0, 6) : null, Line(label, before, after), owner, section);
+                parts["word/document.xml"] = TestFixtures.Utf8(document.ToString(SaveOptions.DisableFormatting));
+                using var input = TestFixtures.CreateZipPackage(parts);
+                using var package = OoxPackage.Open(input, default);
+                var documentModel = new DocxReader().Read(package, null, default, markupMode: mode);
+                return new DocxRenderer(resolver, mode, geometry).RenderPagesAsync(documentModel, null, default)
+                    .ToBlockingEnumerable().ToArray();
+
+                XElement Anchor(int id, int top, int height)
+                {
+                    XElement anchor = new(template);
+                    foreach (string edge in new[] { "distT", "distB", "distL", "distR" }) anchor.SetAttributeValue(edge, 0);
+                    anchor.Element(wp + "extent")!.ReplaceAttributes(new XAttribute("cx", 144 * 12700), new XAttribute("cy", height * 12700));
+                    anchor.Element(wp + "positionH")!.ReplaceWith(Position("positionH", 72));
+                    anchor.Element(wp + "positionV")!.ReplaceWith(Position("positionV", top));
+                    anchor.Element(wp + "docPr")?.Remove();
+                    anchor.Element(wp + "wrapSquare")!.ReplaceWith(new XElement(wp + "wrapTopAndBottom"),
+                        new XElement(wp + "docPr", new XAttribute("id", id), new XAttribute("name", $"Fixed picture {id}")));
+                    return new XElement(w + "r", new XElement(w + "drawing", anchor));
+                }
+            }
+        }
+
+        XElement Position(string name, int points) => new(wp + name,
+            new XAttribute("relativeFrom", "page"), new XElement(wp + "posOffset", points * 12700));
+
+        XElement Line(string text, int before, int after) => new(w + "p",
+            new XElement(w + "pPr", new XElement(w + "spacing", new XAttribute(w + "before", before * 20),
+                new XAttribute(w + "after", after * 20), new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", "exact"))),
+            new XElement(w + "r", new XElement(w + "rPr", new XElement(w + "sz", new XAttribute(w + "val", 20))), new XElement(w + "t", text)));
+
+        static (double Height, double Bottom)[] Frames(PdfPage page) => Regex.Matches(page.Content,
+                @"[-\d.]+ 0 0 ([-\d.]+) [-\d.]+ ([-\d.]+) cm\s+/\S+ Do")
+            .Select(match => (Height: double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
+                Bottom: double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture)))
+            .OrderByDescending(frame => frame.Bottom).ToArray();
+    }
+
     public static void DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing()
     {
         var resolver = new PortableRenderingTests.PinnedResolver();

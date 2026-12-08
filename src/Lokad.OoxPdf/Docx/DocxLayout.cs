@@ -136,6 +136,7 @@ internal sealed record DocxPageWrapBands(
 internal sealed class DocxColumnWrapBands
 {
     public List<DocxVerticalWrapBand>? Vertical { get; set; }
+    public HashSet<int>? FixedBodyDrawingOwners { get; set; }
     public List<DocxSideWrapBand>? Side { get; set; }
     public Dictionary<int, double>? ParagraphClearanceTops { get; set; }
 
@@ -293,7 +294,7 @@ internal readonly record struct DocxVerticalWrapBand(double Top, double Bottom)
     }
 
     public static double ResolveCursor(IReadOnlyList<DocxVerticalWrapBand> bands, double top, double height,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, double carriedBefore = 0d)
     {
         // Merged, descending bands let admission start at the first lower
         // obstruction, even on a page with many independent drawings.
@@ -304,14 +305,17 @@ internal readonly record struct DocxVerticalWrapBand(double Top, double Bottom)
             if (top > bands[middle].Bottom) high = middle;
             else low = middle + 1;
         }
+        double before = 0d;
         for (int i = low; i < bands.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var band = bands[i];
-            if (height == 0d ? top > band.Top : top - height >= band.Top) break;
+            if (height == 0d ? top > band.Top : top - height - before >= band.Top) break;
             top = band.Bottom;
+            // Restart the paragraph's own before-space in the next clear interval.
+            before = carriedBefore;
         }
-        return top;
+        return top - before;
     }
 }
 
@@ -4124,12 +4128,32 @@ internal sealed partial class DocxLayoutEngine
                     // A vertical wrap gap can separate lines on the same page.
                     // Reserve the widow tail for physical admission, and let each
                     // line clear the band using its own measured slot.
-                    var widowWrapBands = reserveTail ? ResolveBodyWrapBands()?.Vertical : null;
+                    var wrapBands = ResolveBodyWrapBands();
+                    var widowWrapBands = reserveTail ? wrapBands?.Vertical : null;
                     double occupiedLineHeight = extraAbove + extraBelow + lineAdvance + borderAdvance;
                     double admissionHeight = extraAbove + extraBelow + admissionAdvance + borderAdvance;
                     double wrapStart = Math.Min(cursorY - firstLeading, sideRetryTop);
-                    double candidateTop = ResolveBodyWrapCursor(wrapStart,
-                        widowWrapBands is null ? admissionHeight : occupiedLineHeight);
+                    double candidateTop = wrapStart;
+                    if (wrapBands?.Vertical is { } verticalBands)
+                    {
+                        double wrapHeight = widowWrapBands is null ? admissionHeight : occupiedLineHeight;
+                        double carriedBefore = 0d;
+                        if (wrapBands is { FixedBodyDrawingOwners: { } fixedOwners, ParagraphClearanceTops: null } &&
+                            !fixedOwners.Contains(elementIndex) && sideBands is null && firstLine && lines.Length == 1 &&
+                            (admissionAfter > 0d || spacingProfile.AppliedBeforeSpacing > 0d) &&
+                            continuousColumnBand is null && currentPageFootnoteReserveHeight == 0d && !ownWrapLine &&
+                            paragraph is { DrawingOwners.Count: 0, InlineReferences.Count: 0, HasParagraphBorders: false, Shading: null } &&
+                            keepRules.KeepLines != true && elementIndex > keepChainEndIndex &&
+                            !spacingProfile.ContextualSpacingSuppressed && paragraph.Spacing.ContextualSpacing != true &&
+                            HasDistanceBasedParagraphSpacing(paragraph) &&
+                            !string.IsNullOrWhiteSpace(line.Text) && DocxPlainBodyFrame.HasPlainTextContent(paragraph))
+                        {
+                            wrapHeight += admissionAfter;
+                            carriedBefore = Math.Max(0d, spacingProfile.AppliedBeforeSpacing - spacingProfile.PendingAfterSpacing);
+                        }
+                        candidateTop = DocxVerticalWrapBand.ResolveCursor(verticalBands, wrapStart, wrapHeight,
+                            cancellationToken, carriedBefore);
+                    }
                     double? tailWrapTop = widowWrapBands is null ? null : DocxVerticalWrapBand.ResolveCursor(
                         widowWrapBands, candidateTop - occupiedLineHeight, tailAdvance, cancellationToken);
                     if (tailWrapTop is double tailTop && sideBands?.Any(band =>

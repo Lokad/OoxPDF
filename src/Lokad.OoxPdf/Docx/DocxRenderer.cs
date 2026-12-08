@@ -1114,7 +1114,16 @@ internal sealed partial class DocxRenderer
                     (bands.Side ??= []).Add(new(top, bottom, x, rightEdge, wrapSide, firstSourceBlockIndex,
                         OwnerSoftBreaksUseFollowingInterval: wrapsOpeningDrawing && usesBothColumnIntervals));
                 }
-                else (bands.Vertical ??= []).Add(new(top, bottom));
+                else
+                {
+                    if ((bands.Vertical is null || bands.FixedBodyDrawingOwners is not null) &&
+                        usesFixedVerticalFrame && !source.IsLegacyParagraphFrame && !source.IsVmlBodyTextBox &&
+                        (source.LayoutBlockIndex ?? source.SourceBlockIndex) is int owner)
+                        (bands.FixedBodyDrawingOwners ??= []).Add(owner);
+                    else
+                        bands.FixedBodyDrawingOwners = null;
+                    (bands.Vertical ??= []).Add(new(top, bottom));
+                }
                 affectsColumn = true;
                 wrapsSourceColumn |= page.ColumnFrames.Count == 1 || drawing.AnchorColumnIndex == column.Index;
             }

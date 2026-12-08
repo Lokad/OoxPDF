@@ -85,6 +85,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   own text line. A zero-offset picture in a plain body paragraph can keep its
   anchor above the paragraph's before-spacing. Opening pictures in plain
   headers and footers reserve the measured height in body pagination.
+  Fixed top-and-bottom drawing bands reserve the resolved after-spacing
+  for a fitting single-line body paragraph. A deferred paragraph carries
+  its remaining before-spacing below the drawing.
   A fitting rectangle at the occupied bottom of its exact owner line can
   remain with that line while following text advances to the next page.
   An eligible plain keep-with-next chain reserves the same rectangle before
