@@ -114,7 +114,7 @@ internal sealed partial class DocxLayoutEngine
             double left = GetParagraphFirstLineTextStartOffset(paragraph, size, measurer, 1d, defaultTabStop);
             double continuation = GetParagraphTextStartOffset(paragraph, 1d);
             double right = GetParagraphRightInset(paragraph, 1d);
-            var tabs = paragraph.EffectiveProperties.TabStops;
+            var tabs = ResolveBodyTabStops(paragraph, 1d);
             bool resumesMeasuredParagraph = index == start && startingLines is not null;
             var lines = resumesMeasuredParagraph ? startingLines! : WrapBodyParagraph(paragraph, CreateTextSpans(paragraph.Runs, page, null),
                 Math.Max(1d, width - left - right), Math.Max(1d, width - continuation - right),

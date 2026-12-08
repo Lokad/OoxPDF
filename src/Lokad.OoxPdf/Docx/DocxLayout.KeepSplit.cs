@@ -766,7 +766,7 @@ internal sealed partial class DocxLayoutEngine
                 defaultTabStopPoints, alignBodyListMarker: true).Text;
             double firstParagraphWidth = Math.Max(1d, availableWidth - textStartOffset - GetParagraphRightInset(paragraph, fixedScale));
             double continuationParagraphWidth = Math.Max(1d, availableWidth - GetParagraphTextStartOffset(paragraph, fixedScale) - GetParagraphRightInset(paragraph, fixedScale));
-            var tabStops = ScaleTabStopPositions(paragraph.EffectiveProperties.TabStops, fixedScale);
+            var tabStops = ResolveBodyTabStops(paragraph, fixedScale);
             var lines = WrapTextLines(textSpans, firstParagraphWidth, continuationParagraphWidth, fontSize, textMeasurer,
                 tabStops, defaultTabStopPoints * fixedScale,
                 allowOverwideTokenBreaks: ShouldAllowCharacterLevelWordWrap(paragraph), dynamicFieldPageNumber: pageNumber,

@@ -3887,7 +3887,7 @@ internal sealed partial class DocxLayoutEngine
                 double paragraphWidth = Math.Max(1d, width - textStartOffset - rightInset);
                 DocxBodySideFrame FullFrame() => new(x, width, 0d, null);
                 var wrappedFrame = FullFrame();
-                var paragraphTabs = ScaleTabStopPositions(effective.TabStops, paragraphSpacingScale);
+                var paragraphTabs = ResolveBodyTabStops(paragraph, paragraphSpacingScale);
                 var firstLineTabs = ResolveFirstLineHangingTabStops(paragraph, paragraphTabs, paragraphSpacingScale);
                 double defaultParagraphTab = defaultTabStopPoints * paragraphSpacingScale;
                 DocxTextRun firstRun = paragraph.Runs[0];

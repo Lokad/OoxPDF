@@ -264,6 +264,44 @@ internal static class DocxTextWrapTests
         TestAssert.Equal(72d, line.Width);
     }
 
+    public static void DocxBodyTabStopsUseMarginCoordinatesAcrossLeftIndents()
+    {
+        foreach (int indent in new[] { 0, 440, 567 })
+        {
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/document.xml"] = $"""
+                    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                      <w:body>
+                        <w:p><w:pPr><w:ind w:left="{indent}"/><w:tabs>
+                          <w:tab w:val="left" w:pos="1100"/><w:tab w:val="right" w:leader="dot" w:pos="9060"/>
+                        </w:tabs></w:pPr>
+                          <w:r><w:t>2.1</w:t><w:tab/><w:t>Fixed parts</w:t><w:tab/><w:t>4</w:t></w:r>
+                        </w:p>
+                        <w:sectPr><w:pgSz w:w="12240" w:h="15840"/>
+                          <w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/>
+                        </w:sectPr>
+                      </w:body>
+                    </w:document>
+                    """
+            });
+            using var package = OoxPackage.Open(input, default);
+            var document = new DocxReader().Read(package, null, default, OoxPdfDocxMarkupMode.Final);
+            var line = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, new DocxTests.FamilyWidthTextMeasurer(), default)
+                .Pages.Single().Items.OfType<DocxTextLineLayout>().Single();
+            var label = line.Segments.Single(segment => segment.Text == "2.1");
+            var title = line.Segments.Single(segment => segment.Text == "Fixed parts");
+            var page = line.Segments.Single(segment => segment.Text == "4");
+            TestAssert.Equal(72d + indent / 20d, label.X);
+            TestAssert.Equal(127d, title.X);
+            TestAssert.Equal(525d, page.X + page.Width);
+            TestAssert.True(page.TabLeader is { Glyph: '.' }, "The fitting page number keeps its dot leader.");
+        }
+    }
+
     public static void DocxParagraphLayoutUsesAuthoredCenterTabStops()
     {
         string input = TestFixtures.WriteTempPackage(".docx", new Dictionary<string, string>

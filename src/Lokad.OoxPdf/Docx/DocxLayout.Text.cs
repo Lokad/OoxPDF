@@ -93,6 +93,19 @@ internal sealed partial class DocxLayoutEngine
             .ToArray();
     }
 
+    private static IReadOnlyList<DocxTabStop> ResolveBodyTabStops(DocxParagraph paragraph, double scale)
+    {
+        var stops = ScaleTabStopPositions(paragraph.EffectiveProperties.TabStops, scale);
+        double inset = GetParagraphTextStartOffset(paragraph, scale);
+        if (stops.Count == 0 || inset <= 0d || inset != GetParagraphFirstLineIndentOffset(paragraph, scale) ||
+            !DocxPlainBodyFrame.HasPlainTextContent(paragraph)) return stops;
+
+        // The authored stops use the body margin. Wrapping and painting measure from the indented line origin.
+        return stops.Select(stop => stop.PositionPoints is { } position
+            ? stop with { PositionPoints = position - inset }
+            : stop).ToArray();
+    }
+
     private static IReadOnlyList<DocxTabStop>? ResolveFirstLineHangingTabStops(DocxParagraph paragraph,
         IReadOnlyList<DocxTabStop> authoredStops, double scale)
     {

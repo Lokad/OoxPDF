@@ -19,6 +19,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 In ordinary body flow, a complete right-tab field too wide to align before
 its stop falls back to wrapped prose without that tab's leader. Earlier
 fitting tabs keep their positions and leaders.
+Plain body paragraphs with a shared left indent use margin-relative
+authored tab stops for both fit and paint.
 
 | Area | Supported | Limits |
 | --- | --- | --- |
