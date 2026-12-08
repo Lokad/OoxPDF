@@ -528,7 +528,12 @@ internal sealed partial class DocxReader
             gradient.ElementsAfterSelf(a + "gradFill").Any() ||
             OoxXml.TrimXmlToken((string?)gradient.Attribute("flip")) is not (null or "none") ||
             gradient.Element(a + "path") is not null ||
-            gradient.Element(a + "tileRect") is { HasAttributes: true } ||
+            gradient.Element(a + "tileRect")?.Attributes().Any(attribute =>
+                attribute.Name.Namespace != XNamespace.None ||
+                attribute.Name.LocalName is not ("l" or "t" or "r" or "b") ||
+                !OoxXml.TryParsePercentage(attribute.Value, out double offset) || offset != 0d ||
+                // A tiny authored percentage can round to zero in the shared parser.
+                attribute.Value.AsSpan().IndexOfAny("123456789") >= 0) == true ||
             gradient.Element(a + "lin") is not { } linear ||
             !int.TryParse(OoxXml.TrimXmlToken((string?)linear.Attribute("ang")), NumberStyles.None,
                 CultureInfo.InvariantCulture, out int angle) ||

@@ -179,6 +179,16 @@ internal static partial class DocxInlineCompositionTests
                 new[] { new PdfShadingStop(0d, 68, 114, 196), new PdfShadingStop(1d, 237, 125, 49) }),
                 "Both authored endpoint colors survive in the PDF shading.");
 
+            var zeroInsets = new XElement(a + "tileRect", new XAttribute("l", "0"), new XAttribute("t", "+0"),
+                new XAttribute("r", "-0"), new XAttribute("b", "0.0%"));
+            var explicitDefaults = Render(Gradient("schemeClr", "accent1", tileRectangle: zeroInsets));
+            TestAssert.Equal(themed.Content, explicitDefaults.Content);
+            var explicitAxial = (PdfAxialShading)explicitDefaults.Shadings.Single().Shading;
+            TestAssert.Equal((axial.X0, axial.Y0, axial.X1, axial.Y1),
+                (explicitAxial.X0, explicitAxial.Y0, explicitAxial.X1, explicitAxial.Y1));
+            TestAssert.True(axial.Stops.SequenceEqual(explicitAxial.Stops),
+                "Explicit zero tile insets preserve the gradient behind the white labels.");
+
             var (bounds, outlineOffset) = DocxNoteClippingTests.ReadPhysicalPaintFrames(themed)
                 .Where(frame => frame.Block.EndsWith(" re S", StringComparison.Ordinal))
                 .Select(frame => (Bounds: frame.Block.Split(' ').Take(4)
@@ -202,6 +212,16 @@ internal static partial class DocxInlineCompositionTests
                 "Painting the backing leaves annotations unchanged.");
             TestAssert.Equal(unbacked.Content, Render(Gradient("schemeClr", "phClr")).Content);
             TestAssert.Equal(unbacked.Content, Render(Gradient("schemeClr", "accent1", linear: false)).Content);
+            foreach (var inset in new[]
+            {
+                new XAttribute("l", "25000"), new XAttribute("l", "0.000000000000000000000000000000001%"),
+                new XAttribute("l", "invalid"), new XAttribute("unknown", "0"), new XAttribute(a + "l", "0")
+            })
+            {
+                var fallback = Render(Gradient("schemeClr", "accent1", tileRectangle: new XElement(a + "tileRect", inset)));
+                TestAssert.Equal(0, fallback.Shadings.Count);
+                TestAssert.Equal(unbacked.Content, fallback.Content);
+            }
 
             PdfPage Render(XElement fill)
             {
@@ -219,14 +239,14 @@ internal static partial class DocxInlineCompositionTests
             }
         }
 
-        XElement Gradient(string declaration, string color, bool linear = true) => new(a + "gradFill",
+        XElement Gradient(string declaration, string color, bool linear = true, XElement? tileRectangle = null) => new(a + "gradFill",
             new XElement(a + "gsLst",
                 new XElement(a + "gs", new XAttribute("pos", "0"), new XElement(a + declaration, new XAttribute("val", color))),
                 new XElement(a + "gs", new XAttribute("pos", "100000"),
                     new XElement(a + "srgbClr", new XAttribute("val", "ED7D31")))),
             linear ? new XElement(a + "lin", new XAttribute("ang", "5400000"), new XAttribute("scaled", "0"))
                 : new XElement(a + "path", new XAttribute("path", "shape")),
-            new XElement(a + "tileRect"));
+            tileRectangle ?? new XElement(a + "tileRect"));
 
         void AddTheme(ZipArchive zip)
         {
