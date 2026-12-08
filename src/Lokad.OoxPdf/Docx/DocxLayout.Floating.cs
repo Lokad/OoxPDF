@@ -242,7 +242,8 @@ internal sealed partial class DocxLayoutEngine
         double? firstStoryBaselineOffset = null,
         double transitionScale = 1d,
         double sourceStoryScale = 1d,
-        DocxTextRun? customNoteMarker = null)
+        DocxTextRun? customNoteMarker = null,
+        bool hasFixedTextBoxFlowClip = false)
     {
         IReadOnlyList<DocxTextSpan> textSpans = CreateTextSpans(paragraph.Runs, pageNumber, pageCount);
         if (textSpans.Count == 0)
@@ -320,7 +321,8 @@ internal sealed partial class DocxLayoutEngine
         }
         // RV05: ordered inline atoms (related-story path). Affined images in
         // text-mixed paragraphs attach to wrapped lines at run position.
-        DocxMidLinePlan? storyMidLinePlan = CreateMidLinePlan(paragraph, textSpans, lines, paragraphWidth, continuationParagraphWidth, storyBaselineOffset);
+        DocxMidLinePlan? storyMidLinePlan = CreateMidLinePlan(paragraph, textSpans, lines, paragraphWidth,
+            continuationParagraphWidth, storyBaselineOffset, hasFixedTextBoxFlowClip: hasFixedTextBoxFlowClip);
         var layouts = new List<DocxTextLineLayout>(lines.Length);
         var placedImages = new List<DocxInlineImageLayout>();
         double startCursorY = cursorY;
@@ -410,9 +412,13 @@ internal sealed partial class DocxLayoutEngine
                         firstLine, lineIndex == lines.Length - 1, paragraphWidth, fontSize, textMeasurer,
                         lineTabs, defaultStoryTab, pageNumber, storyMidLinePlan.LineImageWidths[lineIndex]);
                     imageShifts.Add((beforeWidth, placed.Width));
+                    // The text origin is clamped to the frame. The picture's logical start can precede its paint clip.
+                    double pictureX = lineX + beforeWidth + placed.AdvanceBefore;
+                    if (placed.KeepsFixedTextBoxExtent && paragraph is { Alignment: DocxTextAlignment.Left, ListLabel: null })
+                        pictureX += Math.Min(0d, paragraph.ResolveLeftIndent(numberingIndent: null).Points ?? 0d) * fixedScale;
                     placedImages.Add(new DocxInlineImageLayout(
                         placed.Image,
-                        lineX + beforeWidth + placed.AdvanceBefore,
+                        pictureX,
                         // RV05 calibration (Word 16.0 fnimg probe): Office footnote image bottoms sit
                         // at the text baseline (image cm bottom 85.7 against baseline 85.584), so
                         // related-story midline images anchor by the line baseline like cells.

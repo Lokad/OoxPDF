@@ -798,7 +798,8 @@ internal sealed partial class DocxLayoutEngine
         metrics is not null && image.SourceRunStyle is { } owner
             ? Math.Max(0d, metrics.MeasureWindowsDescender(owner, owner.EffectiveProperties.FontSize) - textDescender) : 0d;
 
-    private sealed record DocxMidLineImage(DocxInlineImage Image, int LineCharOffset, double Width, double Height, double AdvanceBefore, double ExtraBelow);
+    private sealed record DocxMidLineImage(DocxInlineImage Image, int LineCharOffset, double Width, double Height,
+        double AdvanceBefore, double ExtraBelow, bool KeepsFixedTextBoxExtent);
     private sealed record DocxMidLinePlan(List<DocxMidLineImage>[] ImagesByLine, double[] LineImageWidths, double[] ShiftAboveHeights, double[] SourceShiftAboveHeights, bool[] PlacedMask)
     {
         public double ExtraBelow(int lineIndex) => ImagesByLine[lineIndex].Select(image => image.ExtraBelow).DefaultIfEmpty(0d).Max();
@@ -811,7 +812,8 @@ internal sealed partial class DocxLayoutEngine
         double continuationLineMaxWidth,
         double baselineOffset,
         double imageScale = 1d,
-        IDocxTextMeasurer? textMeasurer = null)
+        IDocxTextMeasurer? textMeasurer = null,
+        bool hasFixedTextBoxFlowClip = false)
     {
         List<(int ImageIndex, DocxInlineImage Image)> affined = new List<(int ImageIndex, DocxInlineImage Image)>();
         for (int i = 0; i < paragraph.Images.Count; i++)
@@ -867,11 +869,19 @@ internal sealed partial class DocxLayoutEngine
             }
             int lineOffset = ResolveInlineImageCharOffset(lines[targetLine].Spans, image);
             double maxWidth = targetLine == 0 ? firstLineMaxWidth : continuationLineMaxWidth;
-            var (width, height) = ResolveInlineImageSize(image, maxWidth, imageScale);
+            // A terminal picture on its own soft-break line uses the authored extent under the textbox clip.
+            bool keepsFixedTextBoxExtent = hasFixedTextBoxFlowClip && lineOffset == 0 && targetLine > 0 &&
+                lines[targetLine].Text.Length == 0 && !FitsLineAdvance(image.WidthPoints * imageScale, maxWidth) &&
+                paragraph is { Images.Count: 1, Equations.Count: 0, InlineTextBoxes.Count: 0,
+                    InlineContent: [.., DocxInlineBreak, DocxInlinePicture { Image: var ownedPicture }] } &&
+                ReferenceEquals(ownedPicture, image) && DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) &&
+                SupportsAuthoredRasterPictureExtent(image);
+            var (width, height) = ResolveInlineImageSize(image, keepsFixedTextBoxExtent ? double.PositiveInfinity : maxWidth, imageScale);
             // Text-prefix measurement excludes pictures. Retain their preceding
             // advance once, so every container places the ordered objects alike.
             double extraBelow = ResolveInlineImageExtraBelow(image, textDescender, metrics);
-            imagesByLine[targetLine].Add(new DocxMidLineImage(image, lineOffset, width, height, lineImageWidths[targetLine], extraBelow));
+            imagesByLine[targetLine].Add(new DocxMidLineImage(image, lineOffset, width, height,
+                lineImageWidths[targetLine], extraBelow, keepsFixedTextBoxExtent));
             lineImageWidths[targetLine] += width;
             // RV05 calibration (Word 16.0): the image top pins to the natural line top,
             // so the baseline drops by image height minus ascent; the advance below never grows.

@@ -433,31 +433,90 @@ internal static partial class DocxInlineCompositionTests
                 return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
             }
         }
+    }
 
-        static void MoveIntoFixedTextBox(XElement paragraph, XNamespace w, XNamespace wp, XNamespace a, string autofit)
+    public static void DocxFixedTextBoxSoftBreakPictureKeepsExtentAndSignedIndent()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
-            var table = paragraph.Ancestors(w + "tbl").Single();
-            var following = table.ElementsAfterSelf(w + "p").Single();
-            paragraph.Remove();
-            following.Remove();
-            XNamespace wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
-            var anchor = XElement.Parse($$"""
-                <wp:anchor xmlns:wp="{{wp}}" xmlns:a="{{a}}" xmlns:wps="{{wps}}" distT="0" distB="0" distL="0" distR="0"
-                    relativeHeight="1" behindDoc="0" layoutInCell="1" allowOverlap="1">
-                  <wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>
-                  <wp:positionV relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionV>
-                  <wp:extent cx="5943600" cy="1524000"/><wp:wrapNone/><wp:docPr id="2" name="Fixed text box"/>
-                  <a:graphic><a:graphicData uri="{{wps}}"><wps:wsp><wps:cNvSpPr txBox="1"/>
-                    <wps:spPr><a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>
-                    <wps:txbx/><wps:bodyPr vert="horz" wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t">
-                      <a:{{autofit}}/>
-                    </wps:bodyPr>
-                  </wps:wsp></a:graphicData></a:graphic>
-                </wp:anchor>
-                """);
-            anchor.Descendants(wps + "txbx").Single().Add(new XElement(w + "txbxContent", paragraph, following));
-            table.ReplaceWith(new XElement(w + "p", PictureCellRun(w, new XElement(w + "drawing", anchor))));
+            var renderer = new DocxRenderer(resolver, mode, CachedMathGeometry(mode));
+            var original = Paint(0);
+            var indented = Paint(-200);
+            var (originalBounds, originalClip) = ReadPictureBounds(original).Single();
+            var (indentedBounds, indentedClip) = ReadPictureBounds(indented).Single();
+            TestAssert.Equal(480d, originalBounds.Width);
+            TestAssert.Equal(30d, originalBounds.Height);
+            TestAssert.Equal(originalBounds with { X = originalBounds.X - 10d }, indentedBounds);
+            TestAssert.Equal(468d, originalClip.Width);
+            TestAssert.Equal(originalClip, indentedClip);
+            foreach (string text in new[] { "Before picture.", "After picture." })
+            {
+                var before = PortableRenderingTests.ReadPaintedSourceLabel(original, text);
+                var after = PortableRenderingTests.ReadPaintedSourceLabel(indented, text);
+                TestAssert.True(before.Count > 0 && before.SequenceEqual(after),
+                    $"The signed picture inset must preserve the layout of {text}");
+            }
+            TestAssert.True(ReadPictureBounds(Paint(0, softBreak: false)).Single().Bounds.Width < 480d,
+                "A picture sharing its source line with prose keeps the fit behavior.");
+            TestAssert.True(ReadPictureBounds(Paint(0, "normAutofit")).Single().Bounds.Width < 480d,
+                "A textbox with text autofit keeps the fit behavior.");
+
+            PdfPage Paint(int leftIndent, string autofit = "noAutofit", bool softBreak = true)
+            {
+                var document = ReadMutation("docx-run-picture-visible", mode, false, false, (xml, w, _) =>
+                {
+                    var (paragraph, drawing) = CreateExactPictureCell(xml, w, 9360, 1320, 320, "After picture.");
+                    var section = xml.Root!.Element(w + "body")!.Element(w + "sectPr")!;
+                    section.Element(w + "pgSz")!.SetAttributeValue(w + "w", 12240);
+                    var margins = section.Element(w + "pgMar")!;
+                    margins.SetAttributeValue(w + "left", 1440);
+                    margins.SetAttributeValue(w + "right", 1440);
+                    var properties = paragraph.Element(w + "pPr")!;
+                    properties.Element(w + "spacing")!.ReplaceWith(new XElement(w + "spacing",
+                        new XAttribute(w + "before", "0"), new XAttribute(w + "after", "0")));
+                    properties.Add(new XElement(w + "ind", new XAttribute(w + "left", leftIndent)));
+                    XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+                    XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+                    foreach (var extent in drawing.Descendants(wp + "extent").Concat(
+                        drawing.Descendants(a + "xfrm").Elements(a + "ext")))
+                    {
+                        extent.SetAttributeValue("cx", 6096000);
+                        extent.SetAttributeValue("cy", 381000);
+                    }
+                    paragraph.Add(PictureCellRun(w, PictureCellText(w, "Before picture.")));
+                    if (softBreak) paragraph.Add(PictureCellRun(w, new XElement(w + "br"), drawing));
+                    else paragraph.Add(PictureCellRun(w, drawing));
+                    MoveIntoFixedTextBox(paragraph, w, wp, a, autofit);
+                });
+                return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+            }
         }
+    }
+
+    private static void MoveIntoFixedTextBox(XElement paragraph, XNamespace w, XNamespace wp, XNamespace a, string autofit)
+    {
+        var table = paragraph.Ancestors(w + "tbl").Single();
+        var following = table.ElementsAfterSelf(w + "p").Single();
+        paragraph.Remove();
+        following.Remove();
+        XNamespace wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+        var anchor = XElement.Parse($$"""
+            <wp:anchor xmlns:wp="{{wp}}" xmlns:a="{{a}}" xmlns:wps="{{wps}}" distT="0" distB="0" distL="0" distR="0"
+                relativeHeight="1" behindDoc="0" layoutInCell="1" allowOverlap="1">
+              <wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>
+              <wp:positionV relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionV>
+              <wp:extent cx="5943600" cy="1524000"/><wp:wrapNone/><wp:docPr id="2" name="Fixed text box"/>
+              <a:graphic><a:graphicData uri="{{wps}}"><wps:wsp><wps:cNvSpPr txBox="1"/>
+                <wps:spPr><a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>
+                <wps:txbx/><wps:bodyPr vert="horz" wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t">
+                  <a:{{autofit}}/>
+                </wps:bodyPr>
+              </wps:wsp></a:graphicData></a:graphic>
+            </wp:anchor>
+            """);
+        anchor.Descendants(wps + "txbx").Single().Add(new XElement(w + "txbxContent", paragraph, following));
+        table.ReplaceWith(new XElement(w + "p", PictureCellRun(w, new XElement(w + "drawing", anchor))));
     }
 
     private static PdfPage PaintPictureTabField(DocxRenderer renderer, OoxPdfDocxMarkupMode mode,

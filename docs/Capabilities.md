@@ -21,8 +21,9 @@ its stop falls back to wrapped prose without that tab's leader. Earlier
 fitting tabs keep their positions and leaders.
 Plain body paragraphs with a shared left indent use margin-relative
 authored tab stops for both fit and paint.
-Fixed floating textboxes clip a standalone, untransformed PNG or JPEG
-at its authored extent in an ordinary left-aligned paragraph.
+Fixed floating textboxes clip an ordinary, untransformed PNG or JPEG at
+its authored extent when it occupies a left-aligned paragraph by itself
+or sits alone on the line after a terminal soft break.
 
 | Area | Supported | Limits |
 | --- | --- | --- |

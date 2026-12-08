@@ -830,8 +830,7 @@ internal sealed partial class DocxLayoutEngine
             atoms.Fragments[0].Source is not DocxInlineTab ||
             atoms.Fragments[1] is not { Source: DocxInlinePicture { Image: var picture }, PositionedPicture: null, Advance: var advance } ||
             FitsLineAdvance(advance, width) || advance > availablePhysicalWidth ||
-            picture is not { ContentType: "image/png" or "image/jpeg", Opacity: > 0d, InlineBaselineOffsetPoints: 0d, Revisions.Count: 0 } ||
-            !IsUntransformedEmbeddedPicture(picture) ||
+            !SupportsAuthoredRasterPictureExtent(picture) ||
             atoms.Fragments[2].Source is not DocxInlineTab)
             return atoms;
 
@@ -880,6 +879,10 @@ internal sealed partial class DocxLayoutEngine
     private static bool IsUntransformedEmbeddedPicture(DocxInlineImage picture) =>
         picture is { Bytes.Length: > 0, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false,
             IsCroppedOut: false, Crop.IsEmpty: true, Fill.IsEmpty: true };
+
+    private static bool SupportsAuthoredRasterPictureExtent(DocxInlineImage picture) =>
+        picture is { ContentType: "image/png" or "image/jpeg", Opacity: > 0d, InlineBaselineOffsetPoints: 0d, Revisions.Count: 0 } &&
+        IsUntransformedEmbeddedPicture(picture);
 
     internal static bool TryRebindInlineCounters(DocxMeasuredInlineAtoms atoms, DocxPageNumber? pageNumber, int? pageCount,
         CancellationToken token, [NotNullWhen(true)] out DocxMeasuredInlineAtoms? rebound, int firstUnplacedFragment = 0)
